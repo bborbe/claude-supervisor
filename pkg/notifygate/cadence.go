@@ -37,8 +37,17 @@ const StampLayout = "2006-01-02T15:04:05"
 // Entry is one ledger record.
 //
 // ⚠️ **Field order is load-bearing.** The file is written with `sort_keys=True` on the Python
-// side, which sorts keys *within* each entry too, so a Go struct that declared these in
-// another order would write a different byte sequence for the same ledger.
+// side, which sorts keys *within* each entry too, so a Go struct that declared these in another
+// order would write a different byte sequence for the same ledger. The order below is therefore
+// alphabetical by JSON key — what `sort_keys=True` produces — not the order they mean anything
+// in.
+//
+// ⚠️ **`LastDeliveryAt`, `Owner` and `Text` are written by the Python and read by nothing.**
+// `publish_round` puts all three into every update it commits, so a writer that omitted them
+// would silently drop fields a Python-written ledger already carries. Nothing reads them today,
+// which is why their absence stayed invisible — but slice (d) is the writer, and a port that
+// shrinks the record it writes is a behaviour change dressed as tidiness. `omitempty` on all
+// three keeps a ledger written by an older Go build loadable.
 type Entry struct {
 	// Deliveries is how many times this gate identity has been published. Never below 1 in a
 	// kept entry: `0` indexes ReRaiseAfterSeconds out of range.
@@ -48,6 +57,14 @@ type Entry struct {
 	EscalatedBy string `json:"escalatedBy,omitempty"`
 	// FirstRaisedAt is the first raise, which every later re-raise is measured from.
 	FirstRaisedAt string `json:"firstRaisedAt"`
+	// LastDeliveryAt is when this identity was last published. Written, never read.
+	LastDeliveryAt string `json:"lastDeliveryAt,omitempty"`
+	// Owner is the gate's normalised owner at the time of the raise. Written, never read — and
+	// deliberately NOT the ownership key: EscalatedBy is, because `owner` is documented as
+	// "<session id or pane id>" and is unstable by construction.
+	Owner string `json:"owner,omitempty"`
+	// Text is the gate's normalised text at the time of the raise. Written, never read.
+	Text string `json:"text,omitempty"`
 }
 
 // Normalise collapses whitespace so a re-rendered gate keeps one identity.

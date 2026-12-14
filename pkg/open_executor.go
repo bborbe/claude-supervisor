@@ -524,11 +524,18 @@ func (e *openExecutor) openTabRow(
 	callerSessionID string,
 ) OpenVerdict {
 	verdict := decision.Verdict
-	if key, ok := rolePurposes[verdict.Role]; ok {
+	// Routing, the window key and the tab request's role all follow the effective
+	// role: an --interactive override on an agent row must reach the tab path with
+	// `human`, not the row's `agent` (which has no role-map key and no tab).
+	routingRole := verdict.Role
+	if decision.EffectiveRole != "" {
+		routingRole = decision.EffectiveRole
+	}
+	if key, ok := rolePurposes[routingRole]; ok {
 		verdict.WindowKey = key
 	}
 	entries, readErr := e.readRoleMap(ctx)
-	window, refusal := ResolveOpenWindow(verdict.Role, row.Vault, entries, readErr)
+	window, refusal := ResolveOpenWindow(routingRole, row.Vault, entries, readErr)
 	if refusal != nil {
 		verdict.refuse(*refusal)
 		return verdict
@@ -543,7 +550,7 @@ func (e *openExecutor) openTabRow(
 	}
 	result, err := e.deps.TabOpener.Open(sideCtx, OpenTabRequest{
 		Kind:             row.Kind,
-		Role:             verdict.Role,
+		Role:             routingRole,
 		Subject:          row.Name,
 		PagePath:         page.Path,
 		Vault:            vault,

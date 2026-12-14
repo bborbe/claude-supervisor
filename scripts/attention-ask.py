@@ -2369,9 +2369,13 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     # close of an open `permission` gate (attention-store-impl.go:1498-1506),
     # so the reaped record has no `answered_by` to read. A record whose `state`
     # is unreadable is not claimed as open either; failing closed is the point.
+    # ⚠️ `described is None` is deliberately NOT part of this test. A card the store
+    # reopened after a failed delivery keeps its stored answer, so `described` is the
+    # answer content while `state` is `open` — and requiring `described is None` printed
+    # `ANSWERED: <text>` for a gate that is live again. `state` is the field that decides,
+    # and `answered-attribution.classify` now returns NOTHING for every open item.
     if (
         verdict == attribution.NOTHING
-        and described is None
         and item.get("state") == "open"
     ):
         print("OPEN", file=out)

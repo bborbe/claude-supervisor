@@ -90,7 +90,15 @@ func (s *RosterToolServer) taskForResume(
 		}
 		vaults = listed
 	}
-	if ref := TaskBySessionIDWithIndex(ctx, vaults, s.TaskIndex, body.Resume); ref != nil {
+	ref, err := TaskBySessionIDWithIndex(ctx, s.VaultAPI, vaults, s.TaskIndex, body.Resume)
+	if err != nil {
+		return nil, errors.Wrap(
+			ctx, err,
+			"the vault index could not be read, so the resume guard could not "+
+				"resolve the session's task",
+		)
+	}
+	if ref != nil {
 		return ref, nil
 	}
 	if strings.TrimSpace(body.Task) == "" {
@@ -100,7 +108,10 @@ func (s *RosterToolServer) taskForResume(
 	if err != nil || vault == nil {
 		return nil, nil
 	}
-	status := TaskStatus(vault.Path, body.Task)
+	status, err := TaskStatus(ctx, s.VaultAPI, vault.Name, body.Task)
+	if err != nil {
+		return nil, err
+	}
 	if status == "" {
 		return nil, nil
 	}

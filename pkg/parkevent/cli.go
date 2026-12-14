@@ -81,6 +81,8 @@ func probeLiveness(ctx context.Context, sessionID string) string {
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, LivenessTimeout)
 	defer cancel()
+	// #nosec G702 -- argv, never a shell: the session id is one argument to
+	// python3 and cannot break out of it. The store is the only writer.
 	cmd := exec.CommandContext(timeoutCtx, "python3", script, "--check", sessionID)
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
@@ -148,10 +150,21 @@ func RunCLI(ctx context.Context, deps *Deps, argv []string, stdout io.Writer, st
 		return ExitUsage
 	}
 	if err != nil {
-		var missing WatchMissing
+		var missing WatchMissingError
 		if errors.As(err, &missing) {
 			fmt.Fprintln(stderr, "REFUSED\t"+err.Error())
 			return ExitMissing
+		}
+		// ⚠️ An unreadable store is exit 4, not a usage error, and it prints
+		// NOTHING to stderr: `due` has already written its own UNREADABLE line to
+		// stdout, and the Python's `main` returns EXIT_STORE_UNREADABLE without
+		// the REFUSED line every other refusal carries. Folding it into
+		// ExitUsage (2) makes the Go binary's exit code disagree with the
+		// oracle on the one path where a caller distinguishes "the store could
+		// not be read" from "you passed bad arguments".
+		var unreadable *storeUnreadableError
+		if errors.As(err, &unreadable) {
+			return ExitStoreUnreadable
 		}
 		fmt.Fprintln(stderr, "REFUSED\t"+err.Error())
 		return ExitUsage
@@ -239,7 +252,7 @@ func registerLocked(
 	repark bool,
 ) (*registerResult, error) {
 	record, err := deps.Store.Read(ctx, key)
-	var missing WatchMissing
+	var missing WatchMissingError
 	if err != nil && !errors.As(err, &missing) {
 		// An UNREADABLE record is not an absent one: it may hold live
 		// memberships, and replacing it would silently unpark every session it
@@ -407,7 +420,7 @@ func cmdRelease(ctx context.Context, deps *Deps, argv []string, stdout io.Writer
 		// A session that was never a member is reported, never "released": a typo
 		// in the session id must not read as a completed release.
 		if !containsString(record.Sessions, member) {
-			return errors.New(ctx, truncate(member, 8)+" is not a member of watch '"+record.Slug+"' "+
+			return errors.New(ctx, truncate(member)+" is not a member of watch '"+record.Slug+"' "+
 				"(members: "+shortMembers(record.Sessions)+")")
 		}
 		remaining := make([]string, 0, len(record.Sessions))
@@ -429,10 +442,10 @@ func cmdRelease(ctx context.Context, deps *Deps, argv []string, stdout io.Writer
 		return lockErr
 	}
 	if kept == 0 {
-		fmt.Fprintf(stdout, "released %s — watch %s removed (no sessions left)\n", truncate(member, 8), slug)
+		fmt.Fprintf(stdout, "released %s — watch %s removed (no sessions left)\n", truncate(member), slug)
 		return nil
 	}
-	fmt.Fprintf(stdout, "released %s — watch %s keeps %d session(s)\n", truncate(member, 8), slug, kept)
+	fmt.Fprintf(stdout, "released %s — watch %s keeps %d session(s)\n", truncate(member), slug, kept)
 	return nil
 }
 
@@ -499,7 +512,7 @@ func reportCorrupt(stdout io.Writer, corrupt []string) {
 func memberCount(members []string) string {
 	short := make([]string, 0, len(members))
 	for _, member := range members {
-		short = append(short, truncate(member, 8))
+		short = append(short, truncate(member))
 	}
 	joined := strings.Join(short, ", ")
 	if joined == "" {
@@ -514,7 +527,7 @@ func shortMembers(members []string) string {
 	}
 	short := make([]string, 0, len(members))
 	for _, member := range members {
-		short = append(short, truncate(member, 8))
+		short = append(short, truncate(member))
 	}
 	return strings.Join(short, ", ")
 }
@@ -544,11 +557,14 @@ func mustSlug(key string) string {
 	return slug
 }
 
-func truncate(value string, size int) string {
-	if len(value) <= size {
+// shortIDLen is how much of a session id a human-readable line shows.
+const shortIDLen = 8
+
+func truncate(value string) string {
+	if len(value) <= shortIDLen {
 		return value
 	}
-	return value[:size]
+	return value[:shortIDLen]
 }
 
 func itoa(n int) string { return fmt.Sprintf("%d", n) }
@@ -587,6 +603,7 @@ func escapeNonASCII(encoded []byte) []byte {
 	for _, r := range string(encoded) {
 		switch {
 		case r < 0x80:
+			// #nosec G115 -- the case guard is `r < 0x80`, so the conversion cannot truncate.
 			out.WriteByte(byte(r))
 		case r > 0xFFFF:
 			high, low := utf16.EncodeRune(r)

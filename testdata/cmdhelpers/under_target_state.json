@@ -1,0 +1,711 @@
+[
+  {
+    "name": "key sorts its members",
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-b",
+      "--row",
+      "row-a"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "under-target:manager-layer:58c37ab3a3a77f20\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "key refuses a non-slug topic",
+    "args": [
+      "key",
+      "--topic",
+      "Manager Layer",
+      "--row",
+      "row-a"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: topic 'Manager Layer' is not a slug (want ^[a-z0-9][a-z0-9._-]*$)\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "key refuses an empty row set",
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: no --row given; an empty row set has no membership to key on\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "key refuses a repeated row",
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--row",
+      "row-a"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: the row set repeats a row; membership is a set\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "write records the snapshot",
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "item-1",
+      "--row",
+      "row-a",
+      "--row",
+      "row-b",
+      "--startable",
+      "row-a",
+      "--unstartable",
+      "row-b",
+      "--now",
+      "2026-12-13T10:00:00+01:00"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "wrote <STATE>/manager-layer.json\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a",
+        "row-b"
+      ],
+      "startability": {
+        "row-a": "startable",
+        "row-b": "unstartable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "write refuses a row with no startability",
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "item-1",
+      "--row",
+      "row-a",
+      "--row",
+      "row-b",
+      "--startable",
+      "row-a",
+      "--now",
+      "2026-12-13T10:00:00+01:00"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: no startability for 'row-b'; a snapshot without a bit for every row is the fail-closed state and cannot be told from a decision\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "write refuses a startability outside the row set",
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "item-1",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a",
+      "--startable",
+      "row-z",
+      "--now",
+      "2026-12-13T10:00:00+01:00"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: a startability for 'row-z', which is not in the row set; the snapshot and the row set are the same set\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "write refuses a row classified twice",
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "item-1",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a",
+      "--unstartable",
+      "row-a",
+      "--now",
+      "2026-12-13T10:00:00+01:00"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: row 'row-a' is classified twice (startable and unstartable); a row carries one startability\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "write refuses an empty item id",
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "  ",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a",
+      "--now",
+      "2026-12-13T10:00:00+01:00"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: --item-id is empty; the state records which card was posted\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "read with no state exits 3",
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "no state recorded for manager-layer\n",
+    "exit": 3,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "read renders the snapshot",
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a",
+        "row-b"
+      ],
+      "startability": {
+        "row-a": "startable",
+        "row-b": "unstartable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "card_item_id: item-1\nposted_at:    2026-12-13T10:00:00+01:00\nkey:          under-target:manager-layer:58c37ab3a3a77f20\nstartability: 'row-a'=startable | 'row-b'=unstartable\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a",
+        "row-b"
+      ],
+      "startability": {
+        "row-a": "startable",
+        "row-b": "unstartable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "read --json",
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer",
+      "--json"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "{\n  \"card_item_id\": \"item-1\",\n  \"row_set\": [\n    \"row-a\"\n  ],\n  \"startability\": {\n    \"row-a\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-13T10:00:00+01:00\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "read renders an unrecorded bit as unrecorded",
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "card_item_id: item-1\nposted_at:    2026-12-13T10:00:00+01:00\nkey:          under-target:manager-layer:8ff7afb86816c178\nstartability: 'row-a'=(unrecorded)\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "clear removes the state",
+    "args": [
+      "clear",
+      "--topic",
+      "manager-layer"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "cleared manager-layer\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "compare with no state exits 3",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "no declined snapshot for manager-layer\n",
+    "exit": 3,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "compare re-posts on a new row",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--row",
+      "row-c",
+      "--startable",
+      "row-a",
+      "--startable",
+      "row-c"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a",
+        "row-b"
+      ],
+      "startability": {
+        "row-a": "startable",
+        "row-b": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "REPOST: the candidate set is not a subset of the declined set — 'row-c' was not in the declined batch\n",
+    "stderr": "",
+    "exit": 10,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a",
+        "row-b"
+      ],
+      "startability": {
+        "row-a": "startable",
+        "row-b": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare re-posts on an unknown this tick",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--unknown",
+      "row-a"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "REPOST: 'row-a' carries no readable startability this tick — a set that is not the ask the operator declined re-posts\n",
+    "stderr": "",
+    "exit": 10,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare re-posts on an unstartable this tick",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--unstartable",
+      "row-a"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "REPOST: 'row-a' cannot start this tick — a set that is not the ask the operator declined re-posts\n",
+    "stderr": "",
+    "exit": 10,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare re-posts on a row that became startable",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "unstartable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "REPOST: 'row-a' was unstartable in the declined snapshot and can start now — a set that is not the ask the operator declined re-posts\n",
+    "stderr": "",
+    "exit": 10,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "unstartable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare suppresses an unchanged set",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "SUPPRESS: declined ask item-1 withheld — every row is unchanged and can start\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "startable"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare fails closed on an unrecorded bit",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "SUPPRESS: declined ask item-1 withheld — no row changed, and 'row-a' carries no recorded startability, so no change can be shown\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare suppresses a recorded unknown that reads startable",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "unknown"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "SUPPRESS: declined ask item-1 withheld — 'row-a' was recorded UNKNOWN in the declined snapshot and reads startable now; the bound re-posts on a row that was UNSTARTABLE then, so this fails closed\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": [
+        "row-a"
+      ],
+      "startability": {
+        "row-a": "unknown"
+      },
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": false
+  },
+  {
+    "name": "compare refuses a corrupt state",
+    "args": [
+      "compare",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "row-a",
+      "--startable",
+      "row-a"
+    ],
+    "seed": null,
+    "corrupt": true,
+    "stdout": "",
+    "stderr": "REFUSED: the recorded state at <STATE>/manager-layer.json is unreadable (Expecting value: line 1 column 1 (char 0)); `… clear` it to start over\n",
+    "exit": 2,
+    "state_after": "CORRUPT",
+    "held_out": false
+  },
+  {
+    "name": "suppress prints the line, the capacity and the rows",
+    "args": [
+      "suppress",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "item-1",
+      "--row",
+      "row-a",
+      "--row",
+      "row-b",
+      "--live",
+      "2",
+      "--target",
+      "6"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "under-target: suppressed — declined ask item-1 withheld, row set row-a | row-b\nworkers: 2/6\nranked: row-a | row-b\n",
+    "stderr": "",
+    "exit": 0,
+    "state_after": null,
+    "held_out": false
+  },
+  {
+    "name": "read refuses a state whose row_set is a string",
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer"
+    ],
+    "seed": {
+      "card_item_id": "item-1",
+      "row_set": "row-a",
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "REFUSED: the recorded state at <STATE>/manager-layer.json has a str `row_set`; the file is corrupt\n",
+    "exit": 2,
+    "state_after": {
+      "card_item_id": "item-1",
+      "row_set": "row-a",
+      "posted_at": "2026-12-13T10:00:00+01:00"
+    },
+    "held_out": true
+  },
+  {
+    "name": "suppress refuses without the capacity",
+    "args": [
+      "suppress",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "item-1",
+      "--row",
+      "row-a"
+    ],
+    "seed": null,
+    "corrupt": false,
+    "stdout": "",
+    "stderr": "usage: under-target-state.py suppress [-h] --topic TOPIC [--row ROW]\n                                      [--state-dir STATE_DIR]\n                                      --item-id ITEM_ID --live LIVE\n                                      --target TARGET\nunder-target-state.py suppress: error: the following arguments are required: --live, --target\n",
+    "exit": 2,
+    "state_after": null,
+    "held_out": false
+  }
+]

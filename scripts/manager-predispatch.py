@@ -1300,24 +1300,26 @@ def _session_identity():
     return _IDENTITY
 
 
-_DECLARED_WAIT = None
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run gate has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 
-def _declared_wait():
-    """Import declared-wait.py — the shared `⏰ Ends:` reader.
-
-    ⚠️ **Shared, not re-derived.** `agents/manager-drive.md:134` forbids *"a fourth
-    definition of 'idle'"*, and `scripts/fleet-board.py` reads the same slot through this
-    same module. A private copy here would be exactly the drift that rule names.
-    """
-    global _DECLARED_WAIT
-    if _DECLARED_WAIT is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-        spec = importlib.util.spec_from_file_location("declared_wait", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _DECLARED_WAIT = mod
-    return _DECLARED_WAIT
+def _read_declared_wait_ids(state_dir):
+    """The live `⏰ Ends:` ids from the shipped reader, one call per run."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--json"],
+        capture_output=True, text=True, env=env, timeout=120,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return set(json.loads(out.stdout or "[]"))
 
 
 _DEFER_DATE = None
@@ -1393,7 +1395,7 @@ def declared_wait_ids():
     """
     global _DECLARED_WAIT_IDS
     if _DECLARED_WAIT_IDS is None:
-        _DECLARED_WAIT_IDS = _declared_wait().declared_wait_ids(state_dir=FEED_DIR)
+        _DECLARED_WAIT_IDS = _read_declared_wait_ids(FEED_DIR)
     return _DECLARED_WAIT_IDS
 
 
@@ -3314,6 +3316,100 @@ def derive_verdict_names(parsed, index: dict[str, str], *, strict: bool = True):
     return out, None, renamed
 
 
+def staged_classification_divergence(subject: str) -> tuple[str | None, str]:
+    """-> (reason, reading). reason set => the store has not folded in what was staged.
+
+    ⚠️ **This compares CONTENT, never timestamps, and that is the whole design.** A
+    no-change tick writes nothing: `--save` reports `SAVED no-change` and `recorded_at`
+    keeps the value from the last tick the digest moved, because `recorded_at` is an
+    *identity* ("when the digest last changed"), not a freshness value — the compare path
+    says so itself ("a quiet subject's `recorded_at` ALWAYS predates the caller's scan —
+    not because it is stale, but because it is an identity that froze"). The sweep reader,
+    meanwhile, re-stages `<slug>.buckets.json` on **every** tick it runs. So on a steady
+    subject the staged file is always newer than `recorded_at`, and an
+    `artifact_mtime > recorded_at` check would fire on every quiet tick — re-sweeping
+    forever, the exact cost the digest narrowing exists to remove.
+
+    What actually diverges is the classification itself: the store's `bucket_sets` against
+    the `<slug>.buckets.json` staged beside it. Equal means the store holds what this tick
+    computed; unequal means a tick staged a classification that was never folded in — the
+    2026-12-11 shape, where the round printed the store's `ready-to-start 0` while a fresh
+    file held five, and the drive leg then held the whole batch at clause (0)(b).
+
+    The bucket half only, deliberately. It is the half clause (0) gates on, and it is the
+    half that carries no render-time marker; the table's own currency is already `--save`'s
+    guard when a save runs.
+
+    Fail-open on the two states where there is nothing to compare: no store yet (the next
+    sweep writes one) and no staged classification (the reader did not run, so this tick
+    staged nothing). Both return `(None, …)` — the same direction every other unreadable
+    state in this script takes.
+    """
+    path = state_path(subject)
+    if not os.path.exists(path):
+        return None, "no store yet — nothing to compare against"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            stored = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"store unreadable ({exc}) — cannot compare"
+    if not isinstance(stored, dict):
+        return None, "store is not an object — cannot compare"
+    staged_from = buckets_path(subject)
+    if not os.path.exists(staged_from):
+        return None, "no staged classification this tick"
+    try:
+        with open(staged_from, encoding="utf-8") as fh:
+            staged = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        # The write door (`--write-buckets`) already refuses an unreadable set, so this is
+        # a file that arrived some other way. Report it as a divergence rather than a clean
+        # read: a staging file that cannot be parsed is not evidence of agreement.
+        return (
+            f"staged classification unreadable ({exc})",
+            f"staged: {staged_from} (unreadable)",
+        )
+    if not isinstance(staged, dict):
+        return "staged classification is not an object", f"staged: {staged_from}"
+    stored_sets = stored.get("bucket_sets")
+    if stored_sets is None:
+        # A record written before the bucket half existed, or one whose save carried none.
+        # A staged classification beside it is unambiguously unfolded.
+        return (
+            "the store holds no bucket half",
+            f"staged {sum(len(v) for v in staged.values() if isinstance(v, list))} names "
+            f"against a store with none · recorded_at "
+            f"{stored.get('recorded_at') or 'unstated'}",
+        )
+    if stored_sets == staged:
+        return (
+            None,
+            f"store and staged classification agree — "
+            f"{sum(len(v) for v in staged.values() if isinstance(v, list))} names across "
+            f"{len(staged)} buckets · recorded_at {stored.get('recorded_at') or 'unstated'}",
+        )
+    # Name the buckets that disagree, with both counts, rather than one aggregate number: a
+    # row moving between two buckets nets to zero in a total and would read as agreement.
+    moved = []
+    for name in sorted(set(stored_sets) | set(staged)):
+        was = stored_sets.get(name)
+        now = staged.get(name)
+        was_n = len(was) if isinstance(was, list) else None
+        now_n = len(now) if isinstance(now, list) else None
+        if was_n != now_n or (
+            isinstance(was, list) and isinstance(now, list) and was != now
+        ):
+            moved.append(
+                f"{name} {was_n if was_n is not None else 'absent'}"
+                f"→{now_n if now_n is not None else 'absent'}"
+            )
+    return (
+        f"staged classification differs from the store's in {len(moved)} bucket(s)",
+        f"{' · '.join(moved)} · recorded_at "
+        f"{stored.get('recorded_at') or 'unstated'}",
+    )
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="manager pre-dispatch change gate")
     ap.add_argument("--subject", required=True, help="goal or topic name")
@@ -3391,6 +3487,17 @@ def main(argv: list[str]) -> int:
             "one `<name>\\t<blocked|ready|unreadable>\\t<unmet…>\\t<entry count>` line per "
             "staged tracked row, for the sweep reader's ready-to-start / blocked-upstream "
             "decision"
+        ),
+    )
+    mode.add_argument(
+        "--staged-divergence",
+        action="store_true",
+        help=(
+            "compare the staged per-bucket classification against the store's own "
+            "`bucket_sets` — by CONTENT, never by mtime, because a no-change tick freezes "
+            "`recorded_at` while the reader re-stages every tick. Exit 10 when the store "
+            "has not folded in what was staged, 0 when it agrees or when there is nothing "
+            "to compare (no store, no staged file)"
         ),
     )
     ap.add_argument(
@@ -3968,6 +4075,20 @@ def main(argv: list[str]) -> int:
                 )
             )
         return EXIT_WRITE_OK
+
+    if args.staged_divergence:
+        # Ahead of `evaluate()` on purpose: this answers a question about the STORE, not
+        # about the tree, so it must be readable on a tick the gate would answer FROZEN —
+        # and a round that gates itself into not sweeping still needs to know that the
+        # classification it is about to print was never folded in. Running the gate first
+        # would also let an unresolvable subject mask a store that is perfectly readable.
+        divergence, reading = staged_classification_divergence(args.subject)
+        if divergence:
+            print(f"DIVERGENT {divergence}")
+            print(f"  {reading}")
+            return EXIT_DIVERGENT
+        print(f"CONSISTENT {reading}")
+        return EXIT_NOCHANGE
 
     changed, reason, payload, stored_table = evaluate(args.vault, args.subject)
 

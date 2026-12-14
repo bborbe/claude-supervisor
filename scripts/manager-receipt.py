@@ -927,26 +927,6 @@ def read_gated(s: str) -> list:
         return []
 
 
-_BOX_TABLE = None
-
-
-def box_table():
-    """`box-table.py`, imported — the ONE renderer, for the fallback box.
-
-    `docs/sweep-output.md` § Rendering names this script as the only renderer
-    (*"Never hand-draw the box"*), and it is also that file's documented fallback for
-    a sweep that cannot classify. Imported rather than re-implemented for the reason
-    its own docstring gives: display width, VS16 and OSC 8 are handled there, and a
-    second implementation drifts on every one of them.
-    """
-    global _BOX_TABLE
-    if _BOX_TABLE is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box-table.py")
-        spec = importlib.util.spec_from_file_location("box_table", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _BOX_TABLE = mod
-    return _BOX_TABLE
 
 
 #: The goal tier's frame — `Topic / Goal / Task | Session | Status | Phase | Met`
@@ -991,9 +971,45 @@ def _fallback_box(subject: str, tier: str, names: list[str]) -> str:
         header, widths = GOAL_FRAME_HEADER, GOAL_FRAME_WIDTHS
         rows = [[subject, "—", "—", "—", "—"]]
         rows += [["   " + n, "—", "—", "—", "—"] for n in names]
-    return box_table().render(
-        {"header": list(header), "rows": rows, "widths": list(widths)}, link=False
+    # The renderer is the Go subcommand now. `link=False` means no PaneFor/JumpURL is
+    # needed, so the call is a plain pipe: JSON in, box out.
+    payload = json.dumps(
+        {"header": list(header), "rows": rows, "widths": list(widths)}
     )
+    try:
+        proc = subprocess.run(
+            ["claude-wrapper", "box-table"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+            timeout=30,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.rstrip("\n")
+        reason = f"claude-wrapper box-table failed ({proc.returncode}): {proc.stderr.strip()}"
+    except (OSError, subprocess.SubprocessError) as error:
+        reason = f"claude-wrapper box-table unavailable: {error}"
+    # ⚠️ The Go binary is not on PATH on a machine that has not installed the release
+    # (CI, a fresh clone). The frozen reference copy renders identically and ships in
+    # the repo, so it is the fallback — never a hand-drawn box.
+    reference = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "testdata", "sweepgate", "reference", "box-table.py",
+    )
+    if not os.path.exists(reference):
+        raise RuntimeError(reason)
+    proc = subprocess.run(
+        [sys.executable, reference],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"{reason}; reference fallback failed ({proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout.rstrip("\n")
 
 
 def _payload_body(lines: list[str]) -> list[str]:
@@ -1536,6 +1552,67 @@ def finish(topic: str, branch: str = "", force: bool = False, reason: str = "") 
     return 0
 
 
+# The duration ring's bound. Mirrors `ARMS_KEEP` in `manager-liveness` — the same
+# rotation, one line per completed round — and `test_duration_ring_bound_matches_arms_keep`
+# asserts the two agree, so this cannot quietly become a second retention rule.
+DURATIONS_KEEP = 12
+
+
+def durations_path(s: str) -> str:
+    """`<slug>.durations` — the ring's home, beside the receipt it describes."""
+    return os.path.join(STATE_DIR, f"{s}.durations")
+
+
+def read_durations(s: str) -> list:
+    """`[(round_end_epoch, seconds), …]` from the ring, oldest first.
+
+    Unreadable or malformed lines are dropped rather than raised: this is telemetry,
+    and a damaged ring must not be able to fail a round that has already completed.
+    """
+    out = []
+    try:
+        with open(durations_path(s), encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) != 2:
+                    continue
+                try:
+                    out.append((int(float(parts[0])), int(float(parts[1]))))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
+    return out
+
+
+def record_duration(s: str, d: dict) -> None:
+    """Append this round's duration to `<slug>.durations`, trimmed to `DURATIONS_KEEP`.
+
+    ⚠️ **Nothing reads this ring yet.** The budget that will is a later change, so this
+    is additive by construction: a subject that never accrues a ring behaves exactly as
+    it does today, and no verdict consults one.
+
+    ⚠️ **The receipt is the authority; the ring is telemetry.** A round's duration is
+    only knowable once every step it owes is recorded, and goal/topic rounds are never
+    `--finish`ed — so `_round_end` (the latest artifact mtime) is the round's end, and
+    this runs from `record()` at the moment the last step lands. The caller swallows a
+    failed write: the receipt has already been written, and telemetry must never fail
+    the thing it measures.
+
+    ⚠️ **One sample is not a series.** A ring with a single line must not be calibrated
+    from; the budget's own change states the threshold it requires.
+    """
+    started = d.get("round_started_at")
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        return
+    end = _round_end(d, started)
+    if end is None:
+        return
+    seconds = int(max(end - started, 0))
+    ring = (read_durations(s) + [(int(end), seconds)])[-DURATIONS_KEEP:]
+    write_atomic(durations_path(s), "".join(f"{e} {v}\n" for e, v in ring))
+
+
 def record(topic: str, branch: str, step: str, artifact: str) -> int:
     s = slug(topic, branch)
     d = read_receipt(s)
@@ -1547,6 +1624,16 @@ def record(topic: str, branch: str, step: str, artifact: str) -> int:
     fields = d.setdefault("fields", {})
     fields[step] = artifact
     write_atomic(path(s), json.dumps(d) + "\n")
+    # ⚠️ The round is complete once every step it OWES is recorded — the only moment
+    # its duration is knowable, since goal and topic rounds are never `--finish`ed.
+    # NON-FATAL: the receipt is the authority and has just been written, so a ring
+    # that cannot be written must not fail the round. Nothing reads the ring yet, so
+    # a subject that never accrues one behaves exactly as it does today.
+    if all(fields.get(x) for x in steps_for(branch)):
+        try:
+            record_duration(s, d)
+        except OSError as err:
+            print(f"duration not recorded for {s}: {err}", file=sys.stderr)
     print(f"recorded {s} {step}")
     return 0
 

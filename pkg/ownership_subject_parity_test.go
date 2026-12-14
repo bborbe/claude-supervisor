@@ -72,6 +72,11 @@ func TestOwnershipSubjectParity(t *testing.T) {
 					}
 					return LoopStateNone, "", nil
 				},
+				// The Python read each page's frontmatter itself. vault-api does
+				// that now, so the harness serves the rows it would answer for the
+				// tree it just wrote — including no row for Corrupt, whose bytes
+				// are not UTF-8.
+				PageLister: fixturePageLister(vault),
 			}
 			got := OfSubject(
 				context.Background(), probes, vault, row.Subject, row.Branch, "", topicsDir,

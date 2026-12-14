@@ -106,6 +106,51 @@ func RoundStartedAt(subject string) (float64, bool) {
 	return asNumber(receipt["round_started_at"])
 }
 
+// RoundHeadOpen reports whether the round's receipt window was opened by a head that ran
+// THIS round, and returns that round's start.
+//
+// ⚠️ **A positive `round_started_at` is not enough, and reading it alone was a false
+// green.** The receipt persists across rounds, so a manager that skips
+// `manager-receipt.py --start` on any tick after its first still finds the PREVIOUS
+// round's positive start — and a leg that accepted it would write a document claiming a
+// window that this round never opened. Caught in review 2026-12-12 on the first cut of
+// this guard, which checked only `started > 0`.
+//
+// The discriminator is the documented meaning of `--start`: it **clears `fields`**, and
+// every leg records into `fields` as it produces its artifact. The readings leg runs
+// before any `--record` of its own round, so at that moment `fields` is empty if and only
+// if a head has run since the previous round wrote its legs. A non-empty map is therefore
+// positive evidence that `--start` did NOT run this tick — no clock, no staleness guess.
+//
+// ⚠️ **The residual gap, stated rather than hidden:** a round that skipped `--start`
+// immediately after a round that recorded nothing (an absorbed or gated tick) leaves
+// `fields` empty too, and this check cannot see that. Closing it needs a round id the leg
+// can compare against, which is a `--start` contract change and out of this guard's
+// scope; `--check`'s tail still reports the skipped head in that case.
+func RoundHeadOpen(subject string) (float64, bool) {
+	path := filepath.Join(ReceiptsDir(), Slug(subject)+".json")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return 0, false
+	}
+	receipt, ok := decoded.(map[string]interface{})
+	if !ok {
+		return 0, false
+	}
+	started, ok := asNumber(receipt["round_started_at"])
+	if !ok || started <= 0 {
+		return 0, false
+	}
+	if fields, present := receipt["fields"].(map[string]interface{}); present && len(fields) > 0 {
+		return started, false
+	}
+	return started, true
+}
+
 // ClampInterval applies the loop's own 5-minute floor.
 func ClampInterval(interval int) int {
 	if interval < 300 {

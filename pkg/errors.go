@@ -59,6 +59,9 @@ var (
 	// deliver `/effort` or `/model` without naming the sessions. Nothing is
 	// delivered.
 	ErrSlashCommandNeedsSessions = stderrors.New("slash command needs named sessions")
+	// ErrFleetGoalShape is returned when the fleet goal verb is given both input
+	// shapes or neither. Nothing is delivered.
+	ErrFleetGoalShape = stderrors.New("fleet goal needs exactly one of condition or sessions")
 	// ErrInvalidInboxRequest is returned when an inbox item is refused before
 	// anything is recorded — an empty text, a negative expiry.
 	ErrInvalidInboxRequest = stderrors.New("invalid inbox request")
