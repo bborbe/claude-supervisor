@@ -2522,6 +2522,87 @@ def loop_snapshot_path(vault: str, subject: str) -> str:
     return os.path.join(base, vname, f"{slug(subject)}.snapshot.json")
 
 
+def snapshot_tasks(tracked: list[dict]) -> dict:
+    """The loop snapshot's `tasks` map, keyed by task name.
+
+    The field set is `sweepgate.classifyTask`'s, not this module's own: the snapshot is
+    read by `--compare-tracked` (membership only), by the sweep reader (the delta), and by
+    `claude-wrapper --sweep-gate-mode=classify`, which unmarshals the whole map into that
+    struct. A writer emitting this module's richer row shape would be decoded to zero
+    values by the narrower struct, so the map carries the seven compared fields and
+    nothing else.
+
+    `liveness` defaults to `none` for a row `enrich_liveness` has not touched, matching
+    `classifyState` — an absent key and an empty string are the same word there.
+    """
+    return {
+        t["name"]: {
+            "status": t.get("status") or "",
+            "phase": t.get("phase") or "",
+            "session": t.get("session") or "",
+            "liveness": t.get("liveness") or LIVENESS_NONE,
+            "stuck": bool(t.get("stuck")),
+            "progress_hash": t.get("progress_hash") or "",
+            "met": t.get("met") or "",
+        }
+        for t in tracked
+    }
+
+
+def save_loop_snapshot(
+    vault: str, subject: str, tracked: list[dict], recorded_at: str | None = None
+) -> str:
+    """Write the loop snapshot `print_provenance` names, and return its path.
+
+    ⚠️ **`--save` wrote no snapshot at all before this.** `loop_snapshot_path()` had two
+    call sites — a `print` and a read-only `open` — so the provenance line named a file
+    this command never produced, on any run. Measured 2026-11-02 and again 2026-11-08:
+    the line printed, the path did not exist, `--compare-tracked` answered `COMPARE
+    unavailable`, and the sweep reader rendered `delta uncomputable` — so the coverage
+    gate failed open and dispatched one owner per tracked row on every tick, six to seven
+    `task-manager-agent` runs for a tracked set that had not changed.
+
+    **Written only when it must be.** `recorded_at` is the snapshot's identity, not its
+    freshness: it records *which* sweep a row set came from and is documented to advance
+    only when the digest changes (`docs/fleet-surface.md` § the model-free gate loop).
+    Writing on every `--save` would advance it every manager tick and make every quiet
+    subject read as freshly swept — the defect [[The Sweep-Gate Snapshot's recorded_at
+    Reads as Freshness but Records the Last Digest Change]] was filed for. So the caller
+    decides, and the missing-file arm is what lets a subject whose snapshot was never
+    written (or was removed) heal on the next save instead of staying blind forever.
+
+    Atomic for `save_stored`'s reason: a truncating `open(path, "w")` that fails part-way
+    leaves a truncated snapshot where a valid one stood, and the next run then diffs
+    against nothing. `os.replace` is atomic within a filesystem.
+    """
+    path = loop_snapshot_path(vault, subject)
+    payload = {
+        # Dated from the render, never from save time, so this half and the store's
+        # `recorded_at` describe the same sweep — the two files advance on different
+        # cadences, and a pair that disagreed by a save would be read as drift.
+        "recorded_at": recorded_at
+        or datetime.now().astimezone().isoformat(timespec="seconds"),
+        # Named because it is the one field that tells two writers apart in a tree both
+        # produce; nothing reads it to decide behaviour.
+        "writer": "manager-predispatch.py",
+        "fail_open": None,
+        "events": [],
+        "tasks": snapshot_tasks(tracked),
+    }
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=1)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return path
+
+
 def print_provenance(subject: str, vault: str, buckets_staged: bool) -> None:
     """Name the two provenance files `--save` sits between, labelled.
 
@@ -4378,7 +4459,18 @@ def main(argv: list[str]) -> int:
         # NOT-FROZEN indefinitely. `--save` is an explicit write, so the digest moving is
         # enough to authorise it, exactly as `digest_moved` used to be.
         digest_moved = payload.get("stored_digest") != payload.get("digest")
-        if changed or buckets_moved or digest_moved:
+        # The other half of the provenance pair. Written when the digest moved, and also
+        # when the file is simply absent — a subject whose snapshot was never written (or
+        # was removed) has no baseline, and without this arm it stays `uncomputable`
+        # forever because a settled digest never re-triggers the write. Deliberately NOT
+        # written on a settled no-change save: `recorded_at` is the snapshot's identity,
+        # not its freshness, and advancing it on a quiet tick would report every quiet
+        # subject as freshly swept.
+        write_snapshot = digest_moved or not os.path.exists(
+            loop_snapshot_path(args.vault, args.subject)
+        )
+        saved = changed or buckets_moved or digest_moved
+        if saved:
             try:
                 save_stored(
                     args.subject,
@@ -4396,11 +4488,24 @@ def main(argv: list[str]) -> int:
             print(
                 f"SAVED {reason if changed else ('digest differs' if digest_moved else 'bucket sets differ')}"
             )
-            print_provenance(args.subject, args.vault, bucket_sets is not None)
-            return EXIT_CHANGE
-        print(f"SAVED no-change ({reason})")
+        else:
+            print(f"SAVED no-change ({reason})")
+        if write_snapshot:
+            try:
+                save_loop_snapshot(
+                    args.vault, args.subject, payload["tracked"], rendered_at
+                )
+            except OSError as exc:
+                # Fail-open in the same sense the state write is: a snapshot that could not
+                # be written leaves the next tick diffing against a stale baseline, so this
+                # tick must not report a verdict it cannot replay.
+                print(
+                    f"fail-open: could not write the loop snapshot ({exc})",
+                    file=sys.stderr,
+                )
+                return EXIT_CHANGE
         print_provenance(args.subject, args.vault, bucket_sets is not None)
-        return EXIT_NOCHANGE
+        return EXIT_CHANGE if saved else EXIT_NOCHANGE
 
     if args.check:
         print(("CHANGE " + reason) if changed else "NOCHANGE")
