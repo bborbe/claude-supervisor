@@ -337,6 +337,9 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 	})
 
 	ginkgo.It("fails closed when the page cannot be read, keeping the marker", func() {
+		if os.Geteuid() == 0 {
+			ginkgo.Skip("running as root: chmod 000 is still readable")
+		}
 		page := writePage(vault, "My Goal", "---\nstopped: true\n---\n")
 		gomega.Expect(os.Chmod(page, 0o000)).To(gomega.Succeed())
 		defer func() { _ = os.Chmod(page, 0o644) }()
@@ -348,6 +351,24 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("page unreadable"))
 		gomega.Expect(marker).To(gomega.BeAnExistingFile())
+	})
+
+	ginkgo.It("reads running: no as stood down (Python truthiness spellings)", func() {
+		writePage(vault, "My Goal", "---\nrunning: no\n---\n")
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(pages.calls).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("clears a page left with only a stray stop_date by a partial clear", func() {
+		writePage(vault, "My Goal", "---\nstop_date: 2026-12-13T18:57:24+01:00\n---\n")
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(pages.calls).To(gomega.HaveLen(1))
 	})
 
 	ginkgo.It("does not rewrite SLEEPING to STOPPED when the page says stopped", func() {

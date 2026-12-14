@@ -151,16 +151,37 @@ func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate str
 	text := string(raw)
 	stoppedField, hasStopped := frontmatterValue(text, "stopped")
 	runningField, hasRunning := frontmatterValue(text, "running")
+	stopDate, hasStopDate := frontmatterValue(text, "stop_date")
 	// `running: true` is the fleet's "a session should be alive here" — it wins over
-	// a stale `stopped: true`, so an active page is never cleared.
-	pageStopped := !(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "true")) &&
-		((hasStopped && strings.EqualFold(strings.TrimSpace(stoppedField), "true")) ||
-			(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "false")))
+	// a stale `stopped: true`, so an active page is never cleared. A leftover
+	// `stop_date` counts as stood down too, so a partial clear that left only the
+	// date is retried rather than skipped.
+	pageStopped := !(hasRunning && truthy(runningField)) &&
+		((hasStopped && truthy(stoppedField)) ||
+			(hasRunning && falsy(runningField)) ||
+			(hasStopDate && strings.TrimSpace(stopDate) != ""))
 	if !pageStopped {
 		return false, "", false, nil
 	}
-	stopDate, _ = frontmatterValue(text, "stop_date")
 	return true, stopDate, true, nil
+}
+
+// truthy and falsy match the Python predecessor's value spellings (true/yes/1 and
+// false/no/0, case-insensitive) — a page spelling `running: no` must read stopped.
+func truthy(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "yes", "1":
+		return true
+	}
+	return false
+}
+
+func falsy(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "false", "no", "0":
+		return true
+	}
+	return false
 }
 
 // noopPageClearer is the default when no clearer was injected: a unit test that
