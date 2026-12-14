@@ -1,0 +1,88 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fleetreset
+
+import "path/filepath"
+
+// Stores are the five stores, under one root so a drill can point the whole verb at a
+// fixture.
+type Stores struct {
+	Root          string
+	Sessions      string
+	State         string
+	WorkerManager string
+	OpenItems     string
+	Holds         string
+	Snapshot      string
+	Lock          string
+}
+
+// NewStores derives every store path from one root.
+func NewStores(root string) Stores {
+	root = expandHome(root)
+	state := filepath.Join(root, "state")
+	return Stores{
+		Root:          root,
+		Sessions:      filepath.Join(root, "sessions"),
+		State:         state,
+		WorkerManager: filepath.Join(state, "worker-manager"),
+		OpenItems:     filepath.Join(state, "open-items"),
+		Holds:         filepath.Join(state, "session-holds.json"),
+		Snapshot:      filepath.Join(state, "fleet-snapshot.json"),
+		Lock:          filepath.Join(state, "fleet-reset.lock"),
+	}
+}
+
+// WaitDeps are the wait loop's seams.
+type WaitDeps struct {
+	Now      func() float64
+	Sleep    func(seconds float64)
+	PidAlive func(pid int) bool
+}
+
+// WaitGone polls until the pid is gone or the timeout expires, and reports whether it is
+// gone.
+//
+// ⚠️ **The final check runs AFTER the deadline**, so a pid that leaves on the last poll is
+// reported gone rather than as a survivor. Returning the loop's last reading instead would
+// make the exit race the timeout, and the caller would report `SURVIVED` for a process that
+// had already exited.
+func WaitGone(deps WaitDeps, pid int, timeout float64) bool {
+	deadline := deps.Now() + maxFloat(timeout, 0)
+	for deps.Now() < deadline {
+		if !deps.PidAlive(pid) {
+			return true
+		}
+		deps.Sleep(0.1)
+	}
+	return !deps.PidAlive(pid)
+}
+
+// maxFloat is the larger of two floats.
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// LockDeps are the lock's seams.
+//
+// ⚠️ **The lock is a seam so a dry run can be asserted to take NO lock at all** — creating
+// the lock file is itself a write, and a dry run must not write.
+type LockDeps struct {
+	Acquire func(path string) (release func(), err error)
+}
+
+// Lock takes the sidecar lock and returns its release.
+//
+// ⚠️ **Skipped entirely in a dry run.** The Python skips it for the same reason: the lock is
+// created by opening the file, and a dry run that creates a file has written.
+func Lock(deps LockDeps, path string, dryRun bool) (func(), error) {
+	if dryRun {
+		return func() {}, nil
+	}
+	return deps.Acquire(path)
+}
