@@ -86,14 +86,44 @@ func filterRowsByVault(rows []VaultAPIRow, vault string) []VaultAPIRow {
 func (s *VaultAPISubjectSource) Page(
 	ctx context.Context,
 	vaultPath, relPath string,
-) (string, bool, error) {
+) (sweepgate.PageDocument, bool, error) {
 	if _, err := vaultNameFromPath(ctx, vaultPath); err != nil {
-		return "", false, err
+		return sweepgate.PageDocument{}, false, err
 	}
 	if strings.TrimSpace(relPath) == "" {
-		return "", false, errors.Wrapf(ctx, sweepgate.ErrNoSubjectSource, "page path is empty")
+		return sweepgate.PageDocument{}, false, errors.Wrapf(ctx, sweepgate.ErrNoSubjectSource, "page path is empty")
 	}
-	return s.Client.PageText(ctx, relPath)
+	kind, id, ok := subjectKindAndName(relPath)
+	if !ok {
+		return sweepgate.PageDocument{}, false, errors.Wrapf(
+			ctx, sweepgate.ErrNoSubjectSource, "not a goal or topic page: %q", relPath)
+	}
+	page, err := s.Client.Page(ctx, kind, id)
+	if err != nil {
+		return sweepgate.PageDocument{}, false, err
+	}
+	return sweepgate.PageDocument{
+		Frontmatter: page.Frontmatter,
+		Body:        page.Body,
+		Members:     page.Members,
+	}, true, nil
+}
+
+// subjectKindAndName maps a vault-relative page path to the index's kind and id.
+//
+// The typed `/content` routes are addressed by kind and id, not by path: a path
+// in the request is the thing the typed surface exists to remove.
+func subjectKindAndName(relPath string) (kind string, id string, ok bool) {
+	clean := strings.TrimSuffix(relPath, ".md")
+	for _, candidate := range []struct{ dir, kind string }{
+		{"23 Topics/", sweepgate.SubjectKindTopic},
+		{"24 Goals/", sweepgate.SubjectKindGoal},
+	} {
+		if strings.HasPrefix(clean, candidate.dir) {
+			return candidate.kind, strings.TrimPrefix(clean, candidate.dir), true
+		}
+	}
+	return "", "", false
 }
 
 // compile-time assertion: the index-backed lister also serves subject pages.
