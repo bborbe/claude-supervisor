@@ -129,6 +129,22 @@ var _ = Describe("fleet colours", func() {
 		Expect(ok).To(BeTrue(), "a straddling record must still be found")
 		Expect(colour).To(Equal("blue"))
 	})
+
+	It("finds a record whose single line spans three or more chunks (>128 KB)", func() {
+		const chunk = 64 * 1024
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "t.jsonl")
+		record := `{"type":"agent-color","agentColor":"green","pad":"` +
+			strings.Repeat("y", 2*chunk) + `"}` + "\n"
+		prefix := strings.Repeat("a", 999) + "\n"
+		suffix := strings.Repeat("b", chunk-100) + "\n"
+		body := prefix + record + suffix
+		Expect(len(record)).To(BeNumerically(">", 2*chunk))
+		Expect(os.WriteFile(path, []byte(body), 0o644)).To(BeNil())
+		colour, ok := fleetcolours.LastColour(path)
+		Expect(ok).To(BeTrue(), "a >128 KB single line must still be found")
+		Expect(colour).To(Equal("green"))
+	})
 })
 
 var _ = Describe("Render", func() {

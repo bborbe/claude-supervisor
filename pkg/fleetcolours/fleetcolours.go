@@ -311,7 +311,12 @@ func LastColour(path string) (string, bool) {
 			if at := indexByte(chunk, '\n'); at >= 0 {
 				carry = append(carry[:0], chunk[:at]...)
 			} else {
-				carry = append(carry[:0], chunk...)
+				// No newline in this chunk: the line continues across it into the
+				// carried tail from the later chunks, so keep both (chunk precedes carry).
+				combined := make([]byte, 0, len(chunk)+len(carry))
+				combined = append(combined, chunk...)
+				combined = append(combined, carry...)
+				carry = combined
 			}
 		}
 		end = start

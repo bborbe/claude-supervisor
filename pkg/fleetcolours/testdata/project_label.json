@@ -4,11 +4,11 @@
     "expected": "—"
   },
   {
-    "cwd": "/Users/alice/Documents/workspaces/x",
+    "cwd": "/Volumes/disk/Documents/workspaces/x",
     "expected": "workspaces/x"
   },
   {
-    "cwd": "/Users/alice/x",
+    "cwd": "/srv/alice/x",
     "expected": "alice/x"
   },
   {
@@ -16,11 +16,11 @@
     "expected": "c/d"
   },
   {
-    "cwd": "/Users",
+    "cwd": "/",
     "expected": "—"
   },
   {
-    "cwd": "/Users/alice",
+    "cwd": "alice",
     "expected": "alice"
   }
 ]
