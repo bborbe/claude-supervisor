@@ -73,7 +73,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    it to the topic manager that owns it, and render no row for it.
 
 5. **Render the table** — from the agent, or with
-   `python3 .../scripts/box-table.py` reading `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
+   `claude-wrapper box-table` reading `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
    for the frame. **Never hand-draw the box.** Say so in the tick when the fallback fires: a
    table rendered through it is one whose delegation failed.
    **Then run the pane-less report for this round's subject session** —

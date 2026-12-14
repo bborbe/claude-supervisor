@@ -124,7 +124,7 @@ Session shows `[<sid8>]`, `(<sid8>)` or `—` — the **sessionId prefix** (8 he
 
 ## Rendering
 
-**Render with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/box-table.py`** — stdin `{"header": [...], "rows": [[...]], "widths": [...]}`. **Never hand-draw the box.** Every misaligned table this spec's history carries was hand-drawn.
+**Render with `claude-wrapper box-table`** — stdin `{"header": [...], "rows": [[...]], "widths": [...]}`. **Never hand-draw the box.** Every misaligned table this spec's history carries was hand-drawn.
 
 **The renderer's full stdin contract** — this is what a fallback needs in order to render without the agent. It takes **JSON on stdin** and nothing else:
 
@@ -134,7 +134,7 @@ Session shows `[<sid8>]`, `(<sid8>)` or `—` — the **sessionId prefix** (8 he
 
 - **`widths` is optional and defaults to `20` per column** — omit it and every column is 20 wide, which is almost never what the frame wants, so pass the documented widths (Topic / Goal / Task 42 · Session 10 · Status 34 · Phase 9 · Met 17) rather than relying on the default.
 - ⚠️ **`widths` are CONTENT widths, not rendered column widths — the renderer adds one space of padding on each side, so every column draws two cells wider than its `widths` value.** This is the one number that gets "corrected" in the wrong direction: a reader who measures the worked example counts the RENDERED width, finds every column two wider than the *Columns and widths* line, concludes that line is stale, and edits it — the line is right and the measurement is of a different quantity. Settle it by running `box-table.py`, never by counting cells in prose.
-- **It has no `--help` and no argument parsing of any kind** — `python3 box-table.py --help` reads stdin, finds no JSON, and dies with `KeyError: 'header'`; it never prints usage. The schema is discoverable only by reading the script or this block. A well-formed payload renders the box; an empty `{}` raises `KeyError: 'header'`.
+- **It has no argument parsing of any kind** — `claude-wrapper box-table` reads stdin and renders it. ⚠️ **`--help` exits 0 with NO output** (the Python died with `KeyError: 'header'`); a silent success is worse than a loud failure, so never pass it. The schema is discoverable only by reading the script or this block. A well-formed payload renders the box; an empty `{}` raises `KeyError: 'header'`.
 - **Padding is computed on display width, not `len()`** — most bucket icons are double-width and count as one character in Python, so a hand-rolled renderer that pads by `len()` produces a ragged right border.
 - ⚠️ **But not all of them are two cells wide, and assuming they are is its own defect.** Measured with a DSR probe (`\x1b[6n` — write the glyph, ask the terminal for the cursor column): **`⏸️` (U+23F8 U+FE0F) and `⚠️` (U+26A0 U+FE0F) paint in ONE cell** — VS16 is zero-width and does not widen a Neutral base — while `🟢` `🔄` `⌛` `✅` `🚀` `🔧` paint in two. A renderer that widens any character followed by VS16 over-counts **every `⏸️` row by one cell** and steps its right border in. **OSC 8 escapes are likewise zero-width and are stripped before measuring** — which is what lets the Session cell carry a link without gaining phantom cells. **Use the script; do not reimplement it.**
 
