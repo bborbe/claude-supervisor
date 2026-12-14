@@ -89,3 +89,59 @@ var _ = Describe("card census", func() {
 			"an interpolated p90 would name a latency no request had")
 	})
 })
+
+var _ = Describe("the remaining pure readers", func() {
+	It("agrees with the Python on every items_of case", func() {
+		cases := load[struct {
+			Label   string `json:"label"`
+			Payload any    `json:"payload"`
+			N       int    `json:"n"`
+		}]("testdata/items_of.json")
+		Expect(len(cases)).To(BeNumerically(">=", 6))
+		for _, c := range cases {
+			Expect(cardcensus.ItemsOf(c.Payload)).To(HaveLen(c.N), c.Label)
+		}
+	})
+
+	It("agrees with the Python on every answerer_surface case", func() {
+		cases := load[struct {
+			In  *string `json:"in"`
+			Out string  `json:"out"`
+		}]("testdata/answerer_surface.json")
+		Expect(len(cases)).To(BeNumerically(">=", 8))
+		for _, c := range cases {
+			item := map[string]any{}
+			if c.In != nil {
+				item["answered_by"] = *c.In
+			}
+			Expect(cardcensus.AnswererSurface(item)).To(Equal(c.Out), c.Out)
+		}
+	})
+
+	It("agrees with the Python on every wait_seconds case", func() {
+		cases := load[struct {
+			Label string         `json:"label"`
+			Item  map[string]any `json:"item"`
+			Out   *float64       `json:"out"`
+		}]("testdata/wait_seconds.json")
+		Expect(len(cases)).To(BeNumerically(">=", 5))
+		for _, c := range cases {
+			got := cardcensus.WaitSeconds(c.Item)
+			if c.Out == nil {
+				Expect(got).To(BeNil(), c.Label)
+				continue
+			}
+			Expect(got).NotTo(BeNil(), c.Label)
+			Expect(*got).To(Equal(*c.Out), c.Label)
+		}
+	})
+
+	It("clamps a negative wait at zero rather than reporting it", func() {
+		got := cardcensus.WaitSeconds(map[string]any{
+			"asked_at": "2026-12-13T20:01:00Z", "answered_at": "2026-12-13T20:00:00Z",
+		})
+		Expect(got).NotTo(BeNil())
+		Expect(*got).To(Equal(0.0),
+			"a negative wait would drag an average down and hide a real slow card")
+	})
+})

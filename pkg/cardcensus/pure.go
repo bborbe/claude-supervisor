@@ -137,3 +137,82 @@ func pythonSeparators(encoded string) string {
 	}
 	return out.String()
 }
+
+// AnswererSurfaces are the bounded surface labels `answered_by` may name.
+var AnswererSurfaces = []string{
+	"attention-board", "attention-watch-auto", "fleet-manager", "goal-manager",
+	"topic-manager", "manager", "supervisor", "operator", "session",
+}
+
+// ItemsOf is the item list from a store read, tolerating a bare list or a wrapper.
+func ItemsOf(payload any) []map[string]any {
+	switch typed := payload.(type) {
+	case []any:
+		out := make([]map[string]any, 0, len(typed))
+		for _, raw := range typed {
+			if item, ok := raw.(map[string]any); ok {
+				out = append(out, item)
+			}
+		}
+		return out
+	case map[string]any:
+		if items, ok := typed["items"].([]any); ok {
+			return ItemsOf(items)
+		}
+	}
+	return nil
+}
+
+// TSOf is the card's ordering timestamp: asked_at, else created_at, else nil.
+func TSOf(item map[string]any) *time.Time {
+	if asked := ParseTS(textOf(item["asked_at"])); asked != nil {
+		return asked
+	}
+	return ParseTS(textOf(item["created_at"]))
+}
+
+// AnswererSurface is a bounded surface label for `answered_by` — never the raw string.
+//
+// ⚠️ **A raw string would carry whatever a caller wrote**, including a session id or a
+// free-text note, into a report. The prefix match (`goal-manager:abc`) is what lets a
+// caller qualify the surface without escaping the bounded set.
+func AnswererSurface(item map[string]any) string {
+	// ⚠️ `or ""`, not `str()`: Python's `item.get("answered_by") or ""` turns a nil into
+	// the empty string, and the empty string is `<unanswered>`. Using `textOf` here would
+	// yield the literal "None" and report an unanswered card as `other`.
+	raw := strings.ToLower(strings.TrimSpace(rawText(item["answered_by"])))
+	if raw == "" {
+		return "<unanswered>"
+	}
+	for _, surface := range AnswererSurfaces {
+		if raw == surface || strings.HasPrefix(raw, surface+":") ||
+			strings.HasPrefix(raw, surface+" ") {
+			return surface
+		}
+	}
+	return "other"
+}
+
+// WaitSeconds is the answered wait in seconds, or nil when unanswered / unparseable.
+//
+// ⚠️ **Clamped at 0, never negative.** A clock skew between the writer and the reader can
+// make `answered_at` precede `asked_at`; a negative wait would drag an average down and
+// hide a real slow card.
+func WaitSeconds(item map[string]any) *float64 {
+	asked := TSOf(item)
+	answered := ParseTS(textOf(item["answered_at"]))
+	if asked == nil || answered == nil {
+		return nil
+	}
+	seconds := answered.Sub(*asked).Seconds()
+	if seconds < 0 {
+		seconds = 0
+	}
+	return &seconds
+}
+
+// rawText is a value as a plain string, with nil and absent both "".
+func rawText(value any) string {
+	text, _ := value.(string)
+	return text
+}
