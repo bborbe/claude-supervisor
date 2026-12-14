@@ -277,6 +277,33 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(reasons).To(gomega.ContainElement("subject must not start with '-'"))
 	})
 
+	ginkgo.It("treats a refused clear of an already-absent field as success", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		script := filepath.Join(dir, "vault-cli-absent-field")
+		gomega.Expect(os.WriteFile(script, []byte(
+			"#!/bin/sh\n"+
+				"if [ \"$2\" = \"clear\" ]; then echo 'field not present' >&2; exit 1; fi\n"+
+				"if [ \"$2\" = \"get\" ]; then exit 1; fi\n"+
+				"exit 0\n"), 0o755)).To(gomega.Succeed())
+		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
+			ClearStanddownFields(ctx, "goal", "/some/vault/root", "My Goal")
+		gomega.Expect(reasons).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reports a refused clear when the field is still present afterwards", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		script := filepath.Join(dir, "vault-cli-field-present")
+		gomega.Expect(os.WriteFile(script, []byte(
+			"#!/bin/sh\n"+
+				"if [ \"$2\" = \"clear\" ]; then echo 'write refused' >&2; exit 1; fi\n"+
+				"if [ \"$2\" = \"get\" ]; then exit 0; fi\n"+
+				"exit 0\n"), 0o755)).To(gomega.Succeed())
+		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
+			ClearStanddownFields(ctx, "goal", "/some/vault/root", "My Goal")
+		gomega.Expect(reasons).ToNot(gomega.BeEmpty())
+		gomega.Expect(reasons[0]).To(gomega.ContainSubstring("write refused"))
+	})
+
 	ginkgo.It("fails closed when the page cannot be read, keeping the marker", func() {
 		page := writePage(vault, "My Goal", "---\nstopped: true\n---\n")
 		gomega.Expect(os.Chmod(page, 0o000)).To(gomega.Succeed())

@@ -104,14 +104,30 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 		if reason == "" {
 			reason = err.Error()
 		}
-		// A key already absent, and a page that does not exist, are both the state
-		// we want — only a page that exists and refuses the clear is a failure.
-		if pageAbsent(reason) {
+		// A page that resolved on disk but not in vault-cli is a failure: the clear
+		// did not run, and treating it as absent would drop the marker while the page
+		// still reads stopped.
+		if strings.Contains(strings.ToLower(reason), "not found in any vault") {
+			reasons = append(reasons, key+": "+reason)
+			continue
+		}
+		// A key already absent is the state we want. A refusal is only a failure when
+		// the field is still present afterwards — verified by re-reading, the Python's
+		// `field_present` check; without it a `running: false`-only page (no `stopped`
+		// or `stop_date`) could never be cleared.
+		if pageAbsent(reason) || !fieldPresent(ctx, binary, kind, subject, key) {
 			continue
 		}
 		reasons = append(reasons, key+": "+reason)
 	}
 	return reasons
+}
+
+// fieldPresent reports whether `key` still resolves on the subject — the clear's
+// own verification: `vault-cli <kind> get <subject> <key>` exits 0 when present.
+func fieldPresent(ctx context.Context, binary, kind, subject, key string) bool {
+	argv := []string{kind, "get", subject, key}
+	return exec.CommandContext(ctx, binary, argv...).Run() == nil //nolint:gosec // argv is fixed; the name is one argv element
 }
 
 // pageAbsent reports whether a `vault-cli` failure means "there is no such page".
