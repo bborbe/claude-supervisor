@@ -69,3 +69,38 @@ var _ = Describe("fleet colours", func() {
 		Expect(fleetcolours.LastColour(path)).To(BeNil(), "no record is not the same as default")
 	})
 })
+
+var _ = Describe("Render", func() {
+	row := func(colour, sid, project string, pane *string) fleetcolours.Row {
+		return fleetcolours.Row{Colour: colour, SessionID: sid, Project: project, Pane: pane}
+	}
+
+	It("withholds the pane half when the pane query failed", func() {
+		out := fleetcolours.Render([]fleetcolours.Row{row("green", "abcdef123456", "p/x", nil)}, false)
+		Expect(out).To(ContainSubstring("pane membership withheld"))
+		// ⚠️ The withheld message itself says "not headless either", so the absence test
+		// is on the COUNT shape, not the word: a caveated count still reads as a
+		// measurement, and that is the false claim the Python avoids.
+		Expect(out).NotTo(ContainSubstring("headless\n"),
+			"no headless COUNT is printed when the pane query failed")
+	})
+
+	It("prints the pane split when the query succeeded", func() {
+		pane := "1"
+		out := fleetcolours.Render([]fleetcolours.Row{row("green", "abcdef123456", "p/x", &pane)}, true)
+		Expect(out).To(ContainSubstring("1 in a wezterm pane"))
+		Expect(out).To(ContainSubstring("0 headless"))
+	})
+
+	It("counts backlog colours and the unknown state separately", func() {
+		out := fleetcolours.Render([]fleetcolours.Row{
+			row("green", "a", "p", nil),
+			row("blue", "b", "p", nil),
+			row("default", "c", "p", nil),
+			row("unknown", "d", "p", nil),
+		}, true)
+		Expect(out).To(ContainSubstring("backlog (green/blue/cyan):  2"))
+		Expect(out).To(ContainSubstring("default (colour never set): 1"))
+		Expect(out).To(ContainSubstring("unknown (no transcript):    1"))
+	})
+})
