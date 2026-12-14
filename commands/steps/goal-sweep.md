@@ -30,7 +30,10 @@ Rationale: runbook § Command rationale — maintained.
 
 - **the approved-not-started line — print it with the table, every tick.** `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/approved-not-started.py --tasks-dir "<vault>/<tasks-dir>"` prints `approved, not started: N · oldest <age> (<name>)`, a second line splitting N into `never started: <n> → open · orphaned: <m> → reopen`, plus the rows over one tick (30 min) with their class and owning manager. ⚠️ **`unknown` is a third answer, not `0`** — an unreadable registry prints `unknown` and exits non-zero; print it as it comes back, never round it down. ⚠️ **The rows are vault-wide, not the tracked set** — the gap it closes is a row **no topic manager owns**. Same script as `/supervisor:fleet-loop`; the rule and the 30-min tick have one home, `commands/steps/readings.md` § The approved-not-started reading — read it there, never restate it here.
 
-       python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --save
+       python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --save < /dev/null
+       echo "SAVE_EXIT=$?"
+
+       ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its full output and exit code in the round's transcript.** `SAVED digest differs` is the line a successful changed save prints and it is **not** the last line (the provenance lines follow it), so `| tail -1` drops it; the pipe also replaces the script's exit code with `tail`'s 0, so a failed save reads as a silent success. Run the command as written and keep `SAVE_EXIT=$?`: `SAVED digest differs` at exit **10** is a successful save, `SAVED no-change …` at exit **0** is a no-change tick, and any other exit (2/3) is a failed save to report.
 
        The record then carries them under **`bucket_sets`** — the key the drive leg's provenance names.
 
