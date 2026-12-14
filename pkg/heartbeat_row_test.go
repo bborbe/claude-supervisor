@@ -14,6 +14,13 @@ import (
 	"github.com/onsi/gomega"
 )
 
+// asRowReader asserts the store also exposes the per-id route.
+func asRowReader(client HeartbeatStore) HeartbeatRowReader {
+	reader, ok := client.(HeartbeatRowReader)
+	gomega.Expect(ok).To(gomega.BeTrue(), "NewHeartbeatClient must implement HeartbeatRowReader")
+	return reader
+}
+
 var _ = ginkgo.Describe("heartbeatClient.Row", func() {
 	ctx := context.Background()
 
@@ -26,7 +33,7 @@ var _ = ginkgo.Describe("heartbeatClient.Row", func() {
 		}))
 		defer server.Close()
 
-		row, found, err := NewHeartbeatClient(server.URL, nil).(HeartbeatRowReader).Row(ctx, "abc/../x")
+		row, found, err := asRowReader(NewHeartbeatClient(server.URL, nil)).Row(ctx, "abc/../x")
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(row.SessionID).To(gomega.Equal("abc"))
@@ -41,7 +48,7 @@ var _ = ginkgo.Describe("heartbeatClient.Row", func() {
 		}))
 		defer server.Close()
 
-		_, found, err := NewHeartbeatClient(server.URL, nil).(HeartbeatRowReader).Row(ctx, "abc")
+		_, found, err := asRowReader(NewHeartbeatClient(server.URL, nil)).Row(ctx, "abc")
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeFalse())
 	})
@@ -52,7 +59,7 @@ var _ = ginkgo.Describe("heartbeatClient.Row", func() {
 		}))
 		defer server.Close()
 
-		_, found, err := NewHeartbeatClient(server.URL, nil).(HeartbeatRowReader).Row(ctx, "abc")
+		_, found, err := asRowReader(NewHeartbeatClient(server.URL, nil)).Row(ctx, "abc")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeFalse())
 	})

@@ -115,19 +115,7 @@ func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe
 		var rowFound, rowMissing bool
 		var row OracleRow
 		if rowsReadable && IsSessionID(sessionID) && !oracleListMatches(rows, sessionID) {
-			if perID, ok := s.Heartbeats.(HeartbeatRowReader); ok {
-				read, found, rowErr := perID.Row(ctx, sessionID)
-				if rowErr == nil {
-					if found {
-						rowFound = true
-						if converted := OracleRows([]HeartbeatRow{read}); len(converted) == 1 {
-							row = converted[0]
-						}
-					} else {
-						rowMissing = true
-					}
-				}
-			}
+			row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, s.Heartbeats, sessionID)
 		}
 		registry := OracleRegistry{
 			Readable: true,
@@ -180,6 +168,34 @@ func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe
 		}
 		return word, nil
 	}
+}
+
+// confirmHeartbeatRowByID confirms a heartbeat-list miss against the per-id
+// route: found=true with the row when the store answers 200, missing=true when
+// it answers 404, and both false when the route could not be read (or the
+// reader exposes no per-id route) — which keeps the verdict UNKNOWN, never a
+// guess.
+func confirmHeartbeatRowByID(
+	ctx context.Context,
+	heartbeats HeartbeatReader,
+	sessionID string,
+) (OracleRow, bool, bool) {
+	perID, ok := heartbeats.(HeartbeatRowReader)
+	if !ok {
+		return OracleRow{}, false, false
+	}
+	read, found, err := perID.Row(ctx, sessionID)
+	if err != nil {
+		return OracleRow{}, false, false
+	}
+	if !found {
+		return OracleRow{}, false, true
+	}
+	converted := OracleRows([]HeartbeatRow{read})
+	if len(converted) != 1 {
+		return OracleRow{}, false, false
+	}
+	return converted[0], true, false
 }
 
 // oracleListMatches reports whether the list route already holds a row the
