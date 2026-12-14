@@ -801,6 +801,32 @@ def read_task(path: str) -> dict | None:
     }
 
 
+# Bound on the admission prefilter's read. Task files average ~14 KB (16 000 files,
+# 233 MB) but their frontmatter is ~500 B at the median and 2.8 KB at p99, so a 4 KiB head
+# covers all but ~99 files; one whose frontmatter runs past the bound is read in full.
+FRONTMATTER_READ_LIMIT = 4096
+
+
+def read_task_goals(path: str) -> list[str] | None:
+    """The task's declared goal names, from its frontmatter alone — the admission prefilter.
+
+    `resolve_tracked_by_member` admits a task on its filename and its `goals:` declaration
+    alone, so a non-admitted task file never needs `read_task`'s full parse (body hash,
+    checkbox count, session ids). Returns `None` for the same exclusions `read_task`
+    returns `None` for: unreadable file, or no parseable frontmatter.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(FRONTMATTER_READ_LIMIT)
+            fm = split_frontmatter(head)
+            if fm is None and len(head) == FRONTMATTER_READ_LIMIT:
+                # The frontmatter may run past the bounded read — read the rest.
+                fm = split_frontmatter(head + fh.read())
+    except OSError:
+        return None
+    return None if fm is None else _goals_declaration().goal_names(fm)
+
+
 def declared_members(topic_path: str) -> list[str]:
     """Read a topic page's `## Goals` list — declared membership, never inferred.
 
@@ -857,15 +883,22 @@ def resolve_tracked_by_member(vault: str, members: list[str]) -> tuple[list[dict
     for entry in sorted(os.listdir(tasks_dir)):
         if not entry.endswith(".md"):
             continue
-        task = read_task(os.path.join(tasks_dir, entry))
-        if task is None:
+        name = entry[:-3]
+        path = os.path.join(tasks_dir, entry)
+        # Admission reads the frontmatter `goals:` declaration alone — a non-admitted task
+        # file is never fully parsed. `read_task` runs once per admitted file.
+        goals = read_task_goals(path)
+        if goals is None:
             continue
         # Every member that admitted this task, not just the first: one task may name two
         # tracked goals, and both are resolved.
-        admitted = member_set.intersection(task["goals"])
-        if task["name"] in member_set:  # declared directly as a task entry
-            admitted.add(task["name"])
+        admitted = member_set.intersection(goals)
+        if name in member_set:  # declared directly as a task entry
+            admitted.add(name)
         if not admitted:
+            continue
+        task = read_task(path)
+        if task is None:
             continue
         tracked.append(task)
         matched |= admitted
