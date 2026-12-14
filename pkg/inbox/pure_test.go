@@ -269,3 +269,47 @@ var _ = Describe("Main", func() {
 		Expect(out.String()).To(Equal("A\n"))
 	})
 })
+
+var _ = Describe("the clause-7 view", func() {
+	rows := []inbox.ScannedRow{
+		{Group: "G", Title: "Scored", Vault: "V", Why: "w1"},
+		{Group: "G", Title: "Unscored", Vault: "V", Why: "w2"},
+		{Group: "G", Title: "GoalRow", Vault: "V", Why: "w3", Goals: []string{"A Goal"}},
+		{Group: "G", Title: "Blocker", Vault: "V", Why: "w4"},
+		{Group: "G", Title: "Blocked", Vault: "V", Why: "w5", BlockedBy: []string{"Blocker"}},
+	}
+	scores := map[string]float64{"Scored": 7, "GoalRow": 2}
+
+	It("orders goal-serving, then unblockers, then score", func() {
+		ranked := inbox.Rank(rows, scores)
+		order := []string{}
+		for _, row := range ranked {
+			order = append(order, row.Title)
+		}
+		Expect(order).To(Equal([]string{"GoalRow", "Blocker", "Scored", "Blocked", "Unscored"}),
+			"a goal-serving row outranks an unblocker, which outranks the rest")
+	})
+
+	It("is byte-identical to the Python's ranked render", func() {
+		raw, err := os.ReadFile("testdata/ranked.json")
+		Expect(err).To(BeNil())
+		var fixture struct {
+			Order  []string `json:"order"`
+			Render string   `json:"render"`
+		}
+		Expect(json.Unmarshal(raw, &fixture)).To(BeNil())
+		got := inbox.RenderRanked(inbox.Rank(rows, scores), 3, "subject: X",
+			[]string{"skip"}, scores)
+		Expect(got).To(Equal(fixture.Render))
+	})
+
+	It("renders a score with its decimal, matching the Python", func() {
+		got := inbox.RenderRanked(rows[2:3], 3, "x", nil, scores)
+		Expect(got).To(ContainSubstring("2.0/10"), "not a bare 2/10")
+	})
+
+	It("RAISES when clause (7) carries no cap", func() {
+		_, err := inbox.Clause7Cap(func() (string, error) { return "no cap here", nil })
+		Expect(err).NotTo(BeNil(), "a silent default cap would diverge from the runbook")
+	})
+})
