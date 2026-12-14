@@ -126,3 +126,23 @@ func TopicOf(fm map[string]string, body string, vaultHasTopics bool) string {
 	}
 	return ""
 }
+
+// nonSlug matches every run of characters that is not lowercase-alphanumeric.
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Slug is the same slug as manager-liveness / sweep-gate.
+//
+// ⚠️ **Identical across three tools on purpose** — a subject's slug is a JOIN KEY, and a
+// second spelling silently fails to match the rows the other tools wrote.
+func Slug(subject string) string {
+	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(subject), "-"), "-")
+}
+
+// SubjectsOf is the slugs a row's group and goals name.
+func SubjectsOf(group string, goals []string) map[string]bool {
+	out := map[string]bool{Slug(group): true}
+	for _, goal := range goals {
+		out[Slug(goal)] = true
+	}
+	return out
+}
