@@ -8,6 +8,9 @@ package cardcensus
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"sort"
@@ -620,4 +623,94 @@ func oldestTS(page []map[string]any) *time.Time {
 		}
 	}
 	return oldest
+}
+
+// MainDeps are the entry point's seams.
+type MainDeps struct {
+	Stdout     io.Writer
+	Stderr     io.Writer
+	Exists     func(path string) bool
+	ReadRecord func(sid string) (map[string]any, bool)
+	// Fetch pages the store; a nil slice means the page was empty.
+	Fetch func(limit, offset int) ([]map[string]any, error)
+	// WriteCSV and WriteMarkdown persist the report.
+	WriteCSV      func(name string, rows [][]string) error
+	WriteMarkdown func(name, body string) error
+}
+
+// Main classifies every attention card in a window and reports by class.
+//
+// ⚠️ **Exit codes are three distinct states:** 2 = REFUSED (a bad flag or a truncated
+// read), 1 = FAILED (the store is unreachable or unparseable), 0 = a real census. A caller
+// that checked only "non-zero" could not tell "your flag is wrong" from "the store is down",
+// and a truncated read must never render as a smaller-but-plausible report.
+func Main(argv []string, deps MainDeps) int {
+	fs := flag.NewFlagSet("attention-card-census", flag.ContinueOnError)
+	fs.SetOutput(deps.Stderr)
+	start := fs.String("start", "", "window start, ISO date or datetime")
+	days := fs.Int("days", 7, "window length in days")
+	pageSize := fs.Int("page-size", 100, "page size")
+	maxPages := fs.Int("max-pages", 50, "max pages")
+	asJSON := fs.Bool("json", false, "print the aggregate as JSON")
+	if err := fs.Parse(argv); err != nil {
+		return 2
+	}
+
+	since := ParseTS(*start)
+	if since == nil {
+		fmt.Fprintf(deps.Stderr, "REFUSED: unparseable --start %q\n", *start)
+		return 2
+	}
+	if *days <= 0 {
+		fmt.Fprintf(deps.Stderr, "REFUSED: --days must be positive, got %d\n", *days)
+		return 2
+	}
+	until := since.Add(time.Duration(*days) * 24 * time.Hour)
+
+	items, meta := FetchUntil(since, *pageSize, *maxPages,
+		func(limit, offset int) []map[string]any {
+			page, err := deps.Fetch(limit, offset)
+			if err != nil {
+				return nil
+			}
+			return page
+		})
+	if meta.Refused != "" {
+		fmt.Fprintf(deps.Stderr, "REFUSED: %s\n", meta.Refused)
+		return 2
+	}
+
+	var window []map[string]any
+	for _, item := range items {
+		ts := TSOf(item)
+		if ts != nil && !ts.Before(*since) && ts.Before(until) {
+			window = append(window, item)
+		}
+	}
+
+	rows := Aggregate(window, AggregateDeps{Exists: deps.Exists, ReadRecord: deps.ReadRecord})
+	reportMeta := Meta{
+		Since: since.Format(time.RFC3339), Until: until.Format(time.RFC3339),
+		Total: len(window), Pages: meta.Pages,
+	}
+	stem := "census-" + since.Format("2006-01-02") + "-" + itoa(*days) + "d"
+	if deps.WriteCSV != nil {
+		_ = deps.WriteCSV(stem+".csv", append([][]string{CSVHeader}, CSVRows(window, AggregateDeps{
+			Exists: deps.Exists, ReadRecord: deps.ReadRecord,
+		})...))
+	}
+	markdown := RenderMarkdown(rows, reportMeta)
+	if deps.WriteMarkdown != nil {
+		_ = deps.WriteMarkdown(stem+".md", markdown)
+	}
+
+	if *asJSON {
+		encoded, _ := json.MarshalIndent(map[string]any{
+			"meta": reportMeta, "rows": rows,
+		}, "", "  ")
+		fmt.Fprintln(deps.Stdout, string(encoded))
+		return 0
+	}
+	fmt.Fprint(deps.Stdout, markdown)
+	return 0
 }
