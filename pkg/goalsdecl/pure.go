@@ -20,23 +20,62 @@ var (
 	blockItem = regexp.MustCompile(`^\s*-`)
 )
 
-// GoalNames is the page names a frontmatter declares under `goals:`.
+// goalsKey matches the key by LINE, not anywhere in the text.
+//
+// ⚠️ A bare `strings.Index("goals:")` also matches `note: see goals: [[X]]` and an indented
+// `  goals:` — neither of which is the declaration. The Python anchors with `^goals:` under
+// re.M, and the anchor is the whole point.
+var goalsKey = regexp.MustCompile(`(?m)^goals:(.*)$`)
+
+// empty is every spelling YAML allows for "no value".
+var empty = map[string]bool{"": true, "[]": true, "null": true, "~": true}
+
+// GoalNames is every goal name `goals:` declares, in file order, DEDUPLICATED.
+//
+// ⚠️ **An absent key and every empty spelling return an empty slice** — `goals: []`,
+// `goals: null`, `goals: ~` and `goals:` all declare nothing, and returning `[""]` for them
+// is a phantom name matching no page.
+//
+// ⚠️ **YAML's `”` escape is undone on the returned names**, so `- '[[Bob”s goal]]'`
+// resolves to `Bob's goal` and matches the page it names. Without it the name resolves to
+// nothing, and "no page" is the UNMET direction.
 func GoalNames(frontmatter string) []string {
-	index := strings.Index(frontmatter, "goals:")
-	if index < 0 {
-		// ⚠️ An EMPTY slice, never nil: the two marshal to `[]` and `null`, and a JSON
-		// consumer reading `null` for "declares no goals" is a different fact from `[]`.
+	if frontmatter == "" {
 		return []string{}
 	}
-	rest := frontmatter[index+len("goals:"):]
-	if at := strings.IndexByte(rest, '\n'); at >= 0 {
-		inline := strings.TrimSpace(rest[:at])
-		if inline != "" {
-			return inlineNames(inline)
-		}
-		return blockNames(frontmatter, index+len("goals:"))
+	match := goalsKey.FindStringSubmatch(frontmatter)
+	if match == nil {
+		return []string{}
 	}
-	return inlineNames(strings.TrimSpace(rest))
+	rest := strings.TrimSpace(stripComment(match[1]))
+	var names []string
+	if rest != "" && !empty[strings.ToLower(rest)] {
+		names = inlineNames(rest)
+	} else {
+		offset := strings.Index(frontmatter, match[0]) + len(match[0])
+		names = blockNames(frontmatter, offset)
+	}
+	out := []string{}
+	for _, name := range names {
+		name = strings.ReplaceAll(name, "''", "'")
+		// ⚠️ An ITEM can itself spell emptiness — `goals:` then `    - '[]'` is a live
+		// marker in the vault, and returning `[]` as a NAME produces a phantom that
+		// matches no page. The empty test applies per item, not only to the whole value.
+		if name == "" || empty[strings.ToLower(name)] {
+			continue
+		}
+		duplicate := false
+		for _, seen := range out {
+			if seen == name {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // strip reduces one declaration item to the bare page name, repeating until stable.
