@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -46,6 +47,37 @@ func statesByID(records []FeedRecord) map[string]string {
 		out[rec.ItemID] = rec.State
 	}
 	return out
+}
+
+// cancelAfterDone closes its Done channel on the nth call to Done, so a rebuild
+// can be cancelled at a deterministic point mid-flight instead of racing a
+// wall-clock delay.
+type cancelAfterDone struct {
+	context.Context
+	remaining int
+	ch        chan struct{}
+	once      sync.Once
+}
+
+func newCancelAfterDone(remaining int) *cancelAfterDone {
+	return &cancelAfterDone{Context: context.Background(), remaining: remaining, ch: make(chan struct{})}
+}
+
+func (c *cancelAfterDone) Done() <-chan struct{} {
+	c.remaining--
+	if c.remaining <= 0 {
+		c.once.Do(func() { close(c.ch) })
+	}
+	return c.ch
+}
+
+func (c *cancelAfterDone) Err() error {
+	select {
+	case <-c.ch:
+		return context.Canceled
+	default:
+		return nil
+	}
 }
 
 var _ = ginkgo.Describe("eventLogCache", func() {
@@ -201,7 +233,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		recs := cache.items(ctx, dir)
 		gomega.Expect(recs).To(gomega.HaveLen(1))
 		gomega.Expect(recs[0].Detail).To(gomega.BeEmpty())
-		gomega.Expect(IsOpenGate(recs[0])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(recs[0], GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("keeps Detail on an open gate whose Detail carries the later exemption", func() {
@@ -209,7 +241,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		recs := cache.items(ctx, dir)
 		gomega.Expect(recs).To(gomega.HaveLen(1))
 		gomega.Expect(recs[0].Detail).To(gomega.Equal("later (on CI)"))
-		gomega.Expect(IsOpenGate(recs[0])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(recs[0], GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("keeps Detail on an idle record", func() {
@@ -217,6 +249,99 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		recs := cache.items(ctx, dir)
 		gomega.Expect(recs).To(gomega.HaveLen(1))
 		gomega.Expect(recs[0].Detail).To(gomega.Equal("idle marker"))
+	})
+
+	ginkgo.It("keeps interleaved item ids across a rebuild where one file changed", func() {
+		// File A emits a and c; file B emits b. Globally sorted, A's records are
+		// not contiguous, so an offset-and-count scheme would corrupt B's records.
+		pathA := filepath.Join(dir, "a.events.jsonl")
+		pathB := filepath.Join(dir, "b.events.jsonl")
+		openA := `{"type":"open","item_id":"a","session_id":"s1","kind":"permission","detail":"A?","ts":1700000000}`
+		closeA := `{"type":"close","item_id":"a","session_id":"s1","ts":1700000100}`
+		openB := `{"type":"open","item_id":"b","session_id":"s1","kind":"question","detail":"B?","ts":1700000200}`
+		openC := `{"type":"open","item_id":"c","session_id":"s1","kind":"permission","detail":"C?","ts":1700000300}`
+		appendTo(pathA, openA+"\n"+openC+"\n", &tick)
+		appendTo(pathB, openB+"\n", &tick)
+
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.HaveLen(3))
+
+		// Only A changes; B is served from its indices in the previous slice.
+		appendTo(pathA, closeA+"\n", &tick)
+		got := cache.items(ctx, dir)
+		gomega.Expect(got).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(statesByID(got)).To(gomega.Equal(map[string]string{
+			"a": "answered", "b": "open", "c": "open",
+		}))
+	})
+
+	ginkgo.It("drops a zero-record file's previous entries while another stays", func() {
+		pathA := filepath.Join(dir, "a.events.jsonl")
+		pathB := filepath.Join(dir, "b.events.jsonl")
+		openA := `{"type":"open","item_id":"a","session_id":"s1","kind":"permission","detail":"A?","ts":1700000000}`
+		openB := `{"type":"open","item_id":"b","session_id":"s1","kind":"question","detail":"B?","ts":1700000200}`
+		appendTo(pathA, openA+"\n", &tick)
+		appendTo(pathB, openB+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.HaveLen(2))
+
+		// A folds to zero records (an empty file, not an unreadable one). Its
+		// stale indices must not survive; B must be untouched.
+		rewrite(pathA, "", &tick)
+		got := cache.items(ctx, dir)
+		gomega.Expect(statesByID(got)).To(gomega.Equal(map[string]string{"b": "open"}))
+		gomega.Expect(got).To(gomega.Equal(logItems(dir)))
+	})
+
+	ginkgo.It("drops a removed file's entries and leaves the other file's intact", func() {
+		pathA := filepath.Join(dir, "a.events.jsonl")
+		pathB := filepath.Join(dir, "b.events.jsonl")
+		openA := `{"type":"open","item_id":"a","session_id":"s1","kind":"permission","detail":"A?","ts":1700000000}`
+		openB := `{"type":"open","item_id":"b","session_id":"s1","kind":"question","detail":"B?","ts":1700000200}`
+		appendTo(pathA, openA+"\n", &tick)
+		appendTo(pathB, openB+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.HaveLen(2))
+
+		gomega.Expect(os.Remove(pathA)).To(gomega.Succeed())
+		got := cache.items(ctx, dir)
+		gomega.Expect(statesByID(got)).To(gomega.Equal(map[string]string{"b": "open"}))
+		gomega.Expect(got).To(gomega.Equal(logItems(dir)))
+	})
+
+	ginkgo.It("leaves merged, every file's indices and dirty untouched when cancelled mid-rebuild", func() {
+		pathA := filepath.Join(dir, "a.events.jsonl")
+		pathB := filepath.Join(dir, "b.events.jsonl")
+		openA := `{"type":"open","item_id":"a","session_id":"s1","kind":"permission","detail":"A?","ts":1700000000}`
+		openB := `{"type":"open","item_id":"b","session_id":"s1","kind":"question","detail":"B?","ts":1700000200}`
+		appendTo(pathA, openA+"\n", &tick)
+		appendTo(pathB, openB+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.HaveLen(2))
+
+		// Fold A again so the cache is dirty and A carries fresh records, then
+		// cancel the rebuild part-way through.
+		appendTo(pathA, `{"type":"close","item_id":"a","session_id":"s1","ts":1700000100}`+"\n", &tick)
+		info, err := os.Stat(pathA)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		cache.refresh(pathA, info)
+		gomega.Expect(cache.dirty).To(gomega.BeTrue())
+
+		prevMerged := cache.merged
+		prevIdxA := append([]int32(nil), cache.files[pathA].indices...)
+		prevIdxB := append([]int32(nil), cache.files[pathB].indices...)
+
+		// Two files: Done is called twice counting and once assembling, so the
+		// third call cancels the rebuild before anything is published.
+		cache.rebuild(newCancelAfterDone(3))
+
+		gomega.Expect(&cache.merged[0]).To(gomega.BeIdenticalTo(&prevMerged[0]))
+		gomega.Expect(cache.files[pathA].indices).To(gomega.Equal(prevIdxA))
+		gomega.Expect(cache.files[pathB].indices).To(gomega.Equal(prevIdxB))
+		gomega.Expect(cache.dirty).To(gomega.BeTrue())
+
+		// The next read rebuilds from that consistent state.
+		got := cache.items(context.Background(), dir)
+		gomega.Expect(got).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(statesByID(got)).To(gomega.Equal(map[string]string{"a": "answered", "b": "open"}))
+		gomega.Expect(cache.dirty).To(gomega.BeFalse())
 	})
 })
 
@@ -294,10 +419,10 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		appendTo(path, openI1+"\n", &tick)
 		feed := read()
 		gomega.Expect(feed).To(gomega.HaveKey("s1"))
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeTrue())
 
 		appendTo(path, closeI1+"\n", &tick)
 		feed = read()
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeFalse())
 	})
 })

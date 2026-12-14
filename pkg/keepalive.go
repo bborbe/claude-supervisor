@@ -44,6 +44,12 @@ const (
 	KeepaliveResultResumed KeepaliveResult = "resumed"
 	// KeepaliveResultRestarted means a lapsed session was restarted in place.
 	KeepaliveResultRestarted KeepaliveResult = "restarted"
+	// KeepaliveResultDeferred means the act could not complete because the target
+	// pane's composer was busy — the keystrokes never landed. It is a WAIT, not a
+	// failure: the act enqueues a store-side pending record and a later tick
+	// re-attempts it, so the deferral is logged with its session id and must NOT
+	// read as `error`.
+	KeepaliveResultDeferred KeepaliveResult = "deferred"
 	// KeepaliveResultClosed is the REAPER's word, not the tick's. It is kept as a
 	// constant because the reaper job's own line format uses it, but it is NOT in
 	// KeepaliveEffects: a keepalive procedure that returned it would claim a close
@@ -77,6 +83,7 @@ const (
 var KeepaliveEffects = []KeepaliveResult{
 	KeepaliveResultResumed,
 	KeepaliveResultRestarted,
+	KeepaliveResultDeferred,
 	KeepaliveResultNudged,
 	KeepaliveResultKept,
 	KeepaliveResultReleased,
@@ -104,7 +111,7 @@ func (r KeepaliveResult) Known() bool {
 // a `capped` or `skipped` may name a subject rather than a session.
 func requiresSessionID(result KeepaliveResult) bool {
 	switch result {
-	case KeepaliveResultResumed, KeepaliveResultRestarted, KeepaliveResultNudged, KeepaliveResultReleased:
+	case KeepaliveResultResumed, KeepaliveResultRestarted, KeepaliveResultDeferred, KeepaliveResultNudged, KeepaliveResultReleased:
 		return true
 	default:
 		return false

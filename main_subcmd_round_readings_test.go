@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -91,11 +92,11 @@ var _ = ginkgo.Describe("round-readings goalNames wiring", func() {
 		gomega.Expect(document.Rows).To(gomega.HaveKey("Member Task"))
 	})
 
-	// The negative control: the same fixture under the nil reader the wiring replaced.
-	// Without it the spec above could pass on a reader that admits everything.
-	ginkgo.It("resolves nothing when the goalNames reader is nil", func() {
-		root, _ := resolveFixture()
-		tracked, matched := roundreadings.ResolveTrackedByMember(root, []string{"Goal A"}, nil)
+	// The negative control: a reader that returns no rows resolves nothing. Without
+	// it the spec above could pass on a reader that admits everything.
+	ginkgo.It("resolves nothing when the reader returns no rows", func() {
+		tracked, matched := roundreadings.ResolveTrackedByMember(
+			context.Background(), emptyRoundReader{}, []string{"Goal A"})
 		gomega.Expect(tracked).To(gomega.BeEmpty())
 		gomega.Expect(matched).To(gomega.BeEmpty())
 	})

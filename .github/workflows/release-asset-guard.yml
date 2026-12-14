@@ -1,0 +1,55 @@
+name: release-asset-guard
+
+# The release watcher cuts the tag and creates the GitHub Release from a
+# keychain-less Job, so it cannot attach the goreleaser assets. Those are
+# attached only by a manual `scripts/release.sh` run on the tagged commit. A
+# tag nobody ran that on publishes with zero assets, and the gap is otherwise
+# invisible until a `brew install` fails. This guard fails the run when a
+# published release carries no assets, so the gap surfaces at publish time.
+#
+# It is also runnable on demand against a named tag (`workflow_dispatch` with
+# `tag`), which is how it is re-checked after `scripts/release.sh` uploads the
+# assets — a publish that failed the guard turns green once the assets land.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to check (defaults to the newest release)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Resolve the tag to check"
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$EVENT_TAG}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')
+          fi
+          echo "checking release $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: "Fail when the release carries no assets"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          count=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets | length')
+          echo "release $TAG carries $count asset(s)"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::release $TAG was published with 0 assets. The release watcher cuts the tag and the Release from a keychain-less Job, so it cannot attach the goreleaser assets — run scripts/release.sh on the tagged commit to build, sign and upload them, then re-run this guard."
+            exit 1
+          fi

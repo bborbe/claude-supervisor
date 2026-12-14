@@ -116,7 +116,7 @@ cross-session state for every later tick.
    probe could not decide. The word after it is the cadence.
 
    ⚠️ **Never hand-draw the box** — render it with
-   `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/box-table.py`,
+   `claude-wrapper box-table`,
    whose stdin contract is `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`.
 
 5. **Blocked-by-you jump list** — the topic's `waiting` sessions, resolved to **pane ids**
