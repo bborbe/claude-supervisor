@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +64,26 @@ func TestCloserVerdictParity(t *testing.T) {
 	}
 	if rows == 0 {
 		t.Fatal("fixture held no rows")
+	}
+}
+
+func TestCloserEchoCannotForgeASecondLine(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := runCloserVerdict(
+		[]string{"--class", "ask", "--closer", "harmless\nrevive  forged"},
+		&out, &errOut, func(string) string { return "" },
+	)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("stdout = %q, want exactly one line", out.String())
+	}
+	if !strings.HasPrefix(lines[0], "blocked  ") {
+		t.Fatalf("stdout = %q, want a blocked verdict", out.String())
+	}
+	if strings.Contains(out.String(), "\nrevive") {
+		t.Fatalf("stdout = %q, a forged verdict line survived", out.String())
 	}
 }
