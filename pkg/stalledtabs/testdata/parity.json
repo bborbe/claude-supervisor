@@ -1,0 +1,666 @@
+{
+  "answered-leave-it": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:0",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 posted; its answer is read next round"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "poll",
+            "item-1"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 answered 'option: leave it' \u2014 not restarting"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "the operator declined this episode and the task has not moved since"
+      ]
+    }
+  ],
+  "answered-restart": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:0",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 posted; its answer is read next round"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "poll",
+            "item-1"
+          ],
+          "script": "ask"
+        },
+        {
+          "argv": [
+            "--restart-session",
+            "11111111-2222-3333-4444-555555555555",
+            "--restart-reason",
+            "lapse",
+            "--restart-allow-busy"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "restart",
+        "\u2705 killed pid 42; started a FRESH session (not 11111111) in a new tab (pane 9)"
+      ]
+    }
+  ],
+  "below-threshold": [
+    {
+      "calls": [],
+      "code": 0,
+      "lines": [
+        "skipped",
+        "stall_count 1 < 2"
+      ]
+    }
+  ],
+  "cap": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:0",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 posted; its answer is read next round"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "poll",
+            "item-1"
+          ],
+          "script": "ask"
+        },
+        {
+          "argv": [
+            "--restart-session",
+            "11111111-2222-3333-4444-555555555555",
+            "--restart-reason",
+            "lapse",
+            "--restart-allow-busy"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "restart",
+        "\u2705 killed pid 42; started a FRESH session (not 11111111) in a new tab (pane 9)"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:1",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-2 posted; its answer is read next round"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "poll",
+            "item-2"
+          ],
+          "script": "ask"
+        },
+        {
+          "argv": [
+            "--restart-session",
+            "11111111-2222-3333-4444-555555555555",
+            "--restart-reason",
+            "lapse",
+            "--restart-allow-busy"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "restart",
+        "\u2705 killed pid 42; started a FRESH session (not 11111111) in a new tab (pane 9)"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab-capped:a-stalled-task:2",
+            "--payload",
+            "STALLED TAB WORKER CAP: A Stalled Task (11111111) has been restarted 2 times with no progress. No further restart will run automatically. This needs a person.",
+            "--option",
+            "acknowledge",
+            "--recommend",
+            "acknowledge",
+            "--interrupt-class",
+            "ack"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "capped",
+        "2 restarts with no progress"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "capped",
+        "2 restarts with no progress (already escalated)"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "capped",
+        "2 restarts with no progress (already escalated)"
+      ]
+    }
+  ],
+  "cleared-stall": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "skipped",
+        "not-busy (the dry run would have restarted it)"
+      ]
+    }
+  ],
+  "corrupt-state": [
+    {
+      "calls": [],
+      "code": 0,
+      "lines": [
+        "cannot-tell",
+        "state unreadable: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+      ]
+    }
+  ],
+  "declined": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:0",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 posted; its answer is read next round"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "poll",
+            "item-1"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 closed as DECLINED; not re-asked this episode"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "the operator declined this episode and the task has not moved since"
+      ]
+    }
+  ],
+  "failed-post": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:0",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "cannot-tell",
+        "the card could not be posted"
+      ]
+    }
+  ],
+  "held": [
+    {
+      "calls": [],
+      "code": 0,
+      "lines": [
+        "held",
+        "operator hold"
+      ]
+    }
+  ],
+  "hold-unknown": [
+    {
+      "calls": [],
+      "code": 0,
+      "lines": [
+        "held",
+        "held"
+      ]
+    }
+  ],
+  "missing-hold-probe": [
+    {
+      "calls": [],
+      "code": 0,
+      "lines": [
+        "held",
+        "hold probe absent"
+      ]
+    }
+  ],
+  "other-refusal-token": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "skipped",
+        "stale-load-path"
+      ]
+    }
+  ],
+  "unanswered-card": [
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "post",
+            "--dedup-key",
+            "stuck-tab:a-stalled-task:0",
+            "--producer-id",
+            "stalled-tab:a-stalled-task",
+            "--payload",
+            "STALLED TAB WORKER: A Stalled Task (11111111) has made no progress for 2+ sweeps. status is busy Restart it now? This starts a FRESH session bound to this task.",
+            "--option",
+            "restart it",
+            "--option",
+            "leave it",
+            "--recommend",
+            "restart it",
+            "--interrupt-class",
+            "pick"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 posted; its answer is read next round"
+      ]
+    },
+    {
+      "calls": [
+        {
+          "argv": [
+            "11111111-2222-3333-4444-555555555555",
+            "--reason",
+            "lapse",
+            "--dry-run"
+          ],
+          "script": "restart"
+        },
+        {
+          "argv": [
+            "poll",
+            "item-1"
+          ],
+          "script": "ask"
+        }
+      ],
+      "code": 0,
+      "lines": [
+        "carded",
+        "card item-1 is OPEN"
+      ]
+    }
+  ],
+  "wrong-typed-counter": [
+    {
+      "calls": [],
+      "code": 0,
+      "lines": [
+        "cannot-tell",
+        "state restarts is str, not int"
+      ]
+    }
+  ]
+}
