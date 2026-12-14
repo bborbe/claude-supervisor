@@ -269,3 +269,35 @@ var _ = ginkgo.Describe("openable route: serves the tick's published set", func(
 			"the resumed verdict must arrive from the published set, not a re-read")
 	})
 })
+
+// The rows were only half the cost: Openable() also ran the ledger read and the
+// liveness probes per request, which kept the endpoint at 0.5–10 s (measured
+// 2026-12-14 on v0.485.5). The verdict set itself is cached, so a board poll
+// between ticks costs no I/O.
+var _ = ginkgo.Describe("openable route: caches the computed verdict", func() {
+	ginkgo.It("serves a second request from the cache without recomputing", func() {
+		now := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+		row := FlaggedRow{
+			Kind: "task", Vault: "private-personal", Name: "probe-row",
+			Branch: "create", Liveness: "none", Phase: "planning", FlagSetBy: "operator",
+			RunningSet: true, Running: false, Deferred: true,
+		}
+		source := &publishingSource{rows: []FlaggedRow{row}}
+		ledger := &countingLedger{}
+		tick := newTick(source, nil, nil)
+		tick.SnapshotLedger = ledger
+		tick.Now = fixedNow(now)
+		tick.publishOpenableRows(source.rows, now)
+
+		first, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first).To(gomega.HaveLen(1))
+
+		afterFirst := ledger.reads
+		second, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(second).To(gomega.HaveLen(1))
+		gomega.Expect(ledger.reads).To(gomega.Equal(afterFirst),
+			"a second request inside the tick must serve the cached verdict, not re-read the ledger")
+	})
+})
