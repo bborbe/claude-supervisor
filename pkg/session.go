@@ -201,7 +201,10 @@ type Session struct {
 	Mode string `json:"mode"`
 	// Role is the resolved role the spawn ran under, recorded so the fleet caps
 	// can tell a manager from a worker without re-reading the request.
-	Role      string    `json:"role,omitempty"`
+	Role string `json:"role,omitempty"`
+	// Launcher is the launcher script the child was exec'd through, or empty for
+	// a bare `claude` child.
+	Launcher  string    `json:"launcher,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	ExitCode  *int      `json:"exit_code"`
 	// LastEventAgeSeconds is how long the child's stream has been silent.
