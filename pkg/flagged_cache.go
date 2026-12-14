@@ -30,10 +30,15 @@ const flaggedCacheFileName = "flagged-rows-cache.json"
 // Version 2 is the lossless row form (flaggedCacheRow). A file written before it
 // carries only the JSON-tagged FlaggedRow fields, so its state fields (Deferred,
 // Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
-// classify every held row as open. loadFlaggedCache refuses a mismatched version,
-// so the first tick after an upgrade opens nothing (the pre-cache dead tick)
-// instead of opening deferred or stood-down rows.
-const flaggedCacheVersion = 3
+// classify every held row as open. Version 3 added `RunningSet`, which a v2 file
+// lacks. Version 4 is the same bit sourced for goals and topics from vault-api's
+// `running_set`: a v3 file carries `RunningSet=false` for every goal and topic —
+// the only value those kinds could have before the field existed — so serving it
+// would hold nothing and the first tick after this upgrade would reopen every
+// stopped goal. loadFlaggedCache refuses a mismatched version, so the first tick
+// after an upgrade opens nothing (the pre-cache dead tick) instead of opening
+// deferred, stood-down or unmarked rows.
+const flaggedCacheVersion = 4
 
 // FlaggedRowCacheVersion exposes flaggedCacheVersion to callers outside this
 // package. It is NOT FlaggedCacheVersion, which is the page cache's

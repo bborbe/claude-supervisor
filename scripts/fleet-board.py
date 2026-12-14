@@ -56,7 +56,7 @@ manager wrote under `~/.claude/state/sweep-gate/<branch>--<base>.*`, then its
 registry name matching a topic or goal title (case-insensitively; a `<X> Manager`
 suffix allowed). ⚠️ Never from the session's `claude_session_id` stamp — measured
 2026-09-24, `Sample Agent`'s stamp points at an unrelated task. ⚠️ The two
-sources are not independent: `manager-liveness.py`'s slug is
+sources are not independent: `manager-liveness`'s slug is
 `f"{branch}--" + re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")`, a lossy
 transform that carries no session id, so source 1 narrows the SUBJECT and the
 session still comes
@@ -72,6 +72,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 import unicodedata
@@ -87,10 +88,31 @@ def _load(name, filename):
     return mod
 
 
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run board has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def declared_wait_ids(state_dir):
+    """The live `⏰ Ends:` ids, one call for the whole board."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--json"],
+        capture_output=True, text=True, env=env, timeout=120,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return set(json.loads(out.stdout or "[]"))
+
+
 wnm = _load("who_needs_me", "who-needs-me.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
 fc = _load("fleet_colours", "fleet-colours.py")
-dw = _load("declared_wait", "declared-wait.py")
 dd = _load("defer_date", "defer-date.py")
 erc = _load("exit_record_coverage", "exit-record-coverage.py")
 
@@ -110,7 +132,7 @@ TASK_SUBDIRS = ("25 Tasks", "24 Tasks", "tasks")
 # bytes is not frontmatter.
 TASK_HEAD = 2048
 
-# `manager-liveness.py`'s own namespace and slug, read not re-derived: the state
+# `manager-liveness`'s own namespace and slug, read not re-derived: the state
 # dir is overridable there, so honouring the same override keeps the two readers
 # of one directory from disagreeing.
 SWEEP_GATE_DIR = os.path.expanduser(
@@ -163,12 +185,12 @@ def manager_name_candidates(name):
 
 
 def slug(text):
-    """The BASE slug — `manager-liveness.py`'s own transform, one definition, two readers."""
+    """The BASE slug — `manager-liveness`'s own transform, one definition, two readers."""
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
 
 
 def subject_slug(text, branch):
-    """`manager-liveness.py`'s state slug, verbatim: `goal--<base>` / `topic--<base>`.
+    """`manager-liveness`'s state slug, verbatim: `goal--<base>` / `topic--<base>`.
 
     ⚠️ The branch prefix is what keeps a topic and a goal that share a name from
     colliding in one flat state directory. Reading the unprefixed form here would
@@ -977,7 +999,7 @@ def collect_signals(stuck_min):
     # value**, which reads transcript age — see `unblocks_for`.
     # ⚠️ **Untested by design:** no test asserts this subtraction, because the writer is
     # dead and the bucket is inert. Read the absence of a test as that, not as coverage.
-    wait_ids = dw.declared_wait_ids(state_dir=wnm.STATE)
+    wait_ids = declared_wait_ids(wnm.STATE)
     stuck_ids = {sid for sid in stuck_ids if sid not in wait_ids}
     # The Rendered-panels set, read from who-needs-me's own composition so the
     # board's `operator-keystroke` rows and the operator's `Needs you` section

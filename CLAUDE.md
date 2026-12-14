@@ -26,7 +26,7 @@ manager session ──MCP──► supervisor server ──query()×N──► w
 
 ## Where a worker runs
 
-⚠️ **`server/supervisor.mjs` is NOT the supervisor tool a session binds — do not fix spawn behaviour there.** The live tool is the Go **`claude-wrapper`** daemon at `http://127.0.0.1:18090/supervisor/mcp`: every `cc-*` launcher loads `~/.claude/mcp-private-personal.json` with `--strict-mcp-config`, and this plugin ships no `.mcp.json`. Nothing on the operator's machine starts the JS server: it is reachable only from the drill scripts. Its stdio launcher `scripts/mcp-start.py` was deleted on 2026-11-26, so a deployment that wires an `.mcp.json` at a checkout has no entry point left to name. A spawn, model or permission fix belongs in `bborbe/claude-wrapper` — `pkg/roster_mcp.go` (spawn handler, `headlessModel`) and `pkg/spawn_cwd.go` (launcher + model resolution). Measured 2026-11-09: a headless-spawn model fix was written and tested in `server/supervisor.mjs`, then discarded — the live path was the Go daemon. A `PreToolUse` hook on the operator's machine now refuses edits to that file, so the redirect lands before the write.
+⚠️ **`server/supervisor.mjs` is NOT the supervisor tool a session binds — do not fix spawn behaviour there.** The live tool is the Go **`claude-wrapper`** daemon at `http://127.0.0.1:18090/supervisor/mcp`: every `cc-*` launcher loads `~/.claude/mcp-private-personal.json` with `--strict-mcp-config`, and this plugin ships no `.mcp.json`. Nothing on the operator's machine starts the JS server: it is reachable only from the drill scripts. Its stdio launcher `scripts/mcp-start.py` was deleted on 2026-11-26, so a deployment that wires an `.mcp.json` at a checkout has no entry point left to name. A spawn, model or permission fix belongs in **`pkg/` in THIS repo** — `pkg/roster_mcp.go` (spawn handler, `headlessModel`) and `pkg/spawn_cwd.go` (launcher + model resolution). ⚠️ **`bborbe/claude-wrapper` is archived and read-only**: its `pkg/` tree was moved here, and a push to it fails with `This repository was archived so it is read-only`. Measured 2026-12-11 — a session read this paragraph, wrote and tested the fix in `bborbe/claude-wrapper`, and only discovered the archive at `git push`; the tree had been moved here and `pkg/answer_question.go` was byte-identical, which is how the port was then confirmed. Measured 2026-11-09: a headless-spawn model fix was written and tested in `server/supervisor.mjs`, then discarded — the live path was the Go daemon. A `PreToolUse` hook on the operator's machine now refuses edits to that file, so the redirect lands before the write.
 
 `spawn_agent` requires `vault` or `cwd` and **refuses when neither is given**. `server/spawn-cwd.mjs` owns that resolution, and it is a pure function — no filesystem, no environment, no clock — so it is unit-testable without a server.
 
@@ -149,7 +149,7 @@ skills/open-items/SKILL.md               the operator-asks ledger — rules + /s
 skills/mcp-reconnect/SKILL.md            the reconnect decision — reconnect / restart / neither, per-outcome obligations, worker-may-not, and the verification step
 commands/{goal-spawn,fleet-workers,goal-answer,goal-drain}.md
 commands/{jump,who-needs-me}.md                  find and reach a session
-commands/attention-next.md + scripts/attention-answer.py  answer an attention item, route it to the asker
+commands/attention-next.md (+ `claude-wrapper attention-answer`)  answer an attention item, route it to the asker
 commands/{fleet-loop,fleet-status}.md            fleet surface — many sessions; the loop's arm and its read-only snapshot
 commands/fleet-drive.md                          fleet surface — the loop's round, dispatched on every wakeup and runnable by hand
 commands/fleet-triage.md + commands/steps/fleet-triage-*.md  one pass over every live session — classify, close, drive, card, fold managers (Step 4m); the deliverable is the green set `fleet-triage-verify.md` § Green requires states
@@ -184,14 +184,14 @@ docs/fleet-drive-rationale.md                    the evidence behind the drive l
 docs/session-tiers.md                            session tiers + command → tier table (canonical)
 docs/subject-resolution.md                      the four-source subject chain the eight manager commands share
 claude-wrapper phase-precondition             its phase precondition as one verdict — `arm` / `run-gate` (operator-flagged subject at `todo`/`planning`: the manager runs the level's gate) / `refuse`
-scripts/topic-spawn.py                           the topic manager ceiling check (`--topic-open`) — the goal start gate and its refusals retired with the per-goal-manager slot
+pkg/open_tab.go                                  the topic manager ceiling check, in-process since 2026-12-10 (`scripts/topic-spawn.py` deleted) — the goal start gate and its refusals retired with the per-goal-manager slot
 scripts/topic-keepalive.py                       the topic tier's keep-alive — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
 scripts/topicless-goal-keepalive.py              the keeper for a goal manager whose goal no topic declares — answers `jump` / `resume` / `leave` / `absent` / `cannot-tell`, refuses a declared goal with `not-topicless`, never opens
-scripts/goal-finish-report.py                    a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`manager-liveness.py --stop --branch goal`) before closing
+scripts/goal-finish-report.py                    a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`claude-wrapper manager-liveness --stop --branch goal`) before closing
 scripts/owner.py                                 THE ownership definition (`docs/session-tiers.md` § Keep-alive) as code — owner / not-owner / cannot-tell from session liveness + loop state; every keeper and filter resolves through it
 docs/voice-asks.md                               a voiced question is also a board card — rule + detector (canonical)
 docs/orphan-recovery.md                          stop + recreate a remote worker whose container or pod is gone (canonical)
-scripts/voice-ask-pairing.py                     flags question `say`s with no `attention-ask.py post` within 60 s
+claude-wrapper voice-ask-pairing                 flags question `say`s with no `attention-ask.py post` within 60 s
 scripts/manager-predispatch.py                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/)
 scripts/plugin-version-census.py                 the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
 scripts/approved-not-started.py                  the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)

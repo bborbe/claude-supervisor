@@ -5,7 +5,7 @@ One rule, not a second matcher: this delegates to `fleet-board.py:manager_for_go
 which reads `build_grouping` + `manager_subject`. The approval gate and the
 board's `manager:` column therefore cannot disagree.
 
-Liveness is `session-liveness.py --list --json`, the one instrument. ⚠️ The
+Liveness is `liveness-oracle.py --list --json`, the one instrument. ⚠️ The
 registry alone is not enough: `fleet-board.registry_records()` returns every
 entry, including a crashed session's lingering record, and a dead manager must
 never satisfy an approval. The Fleet Manager is deliberately NOT a fallback —
@@ -34,7 +34,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
+SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
 
 def _load(name, filename):
@@ -49,7 +49,7 @@ def _live_registry(registry_dir=None):
 
     `None` is the two-state answer: the liveness read failed and the caller must
     refuse, never read it as "no manager". A partial list is not produced here —
-    `session-liveness.py` owns that decision.
+    `liveness-oracle.py` owns that decision.
     """
     cmd = [sys.executable, SESSION_LIVENESS, "--list", "--json"]
     if registry_dir:

@@ -32,7 +32,9 @@ EXPECTED = {
 
 # Events that must NOT be wired to the state script: PermissionRequest belongs to the answer
 # relay, and adding a state argument there would be a second writer for one record.
-STATE_SCRIPT = "heartbeat-state.py"
+# The state hook now runs the Go subcommand, so the marker matches the SUBCOMMAND
+# NAME inside the args rather than a script path.
+STATE_SCRIPT = "heartbeat-state"
 
 
 class HooksManifestTest(unittest.TestCase):
@@ -97,28 +99,28 @@ class HooksManifestTest(unittest.TestCase):
                 f"{event} must not write a state record",
             )
 
-    def test_the_referenced_script_exists(self):
-        # A typo in the path disables every hook silently — no error, no record, and it reads
-        # exactly like a timer that never fired.
-        #
-        # ⚠️ The prefix is asserted, not merely stripped. A hardcoded absolute path to a file
-        # that happens to exist on the author's machine passes an existence check while
-        # relocating where the hook runs; `${CLAUDE_PLUGIN_ROOT}/` is what makes it resolve
-        # against the INSTALLED plugin.
+    def test_the_state_hook_runs_the_go_subcommand(self):
+        # A typo here disables every state hook silently — no error, no record, and it reads
+        # exactly like a timer that never fired. The hook used to name a script path resolved
+        # against the plugin root; it now runs the Go subcommand, so the same guard is stated
+        # in the shape the manifest actually has: the command is the wrapper binary, and the
+        # first argument is the subcommand name.
         for event in EXPECTED:
             for group in self.hooks[event]:
                 for hook in group["hooks"]:
-                    for arg in hook.get("args", []):
-                        if STATE_SCRIPT in str(arg):
-                            self.assertTrue(
-                                str(arg).startswith("${CLAUDE_PLUGIN_ROOT}/"),
-                                f"{event} must resolve the script against the plugin root, got: {arg}",
-                            )
-                            rel = str(arg).replace("${CLAUDE_PLUGIN_ROOT}/", "")
-                            self.assertTrue(
-                                (REPO / rel).is_file(),
-                                f"{event} points at a script that does not exist: {rel}",
-                            )
+                    args = hook.get("args", [])
+                    if not any(STATE_SCRIPT in str(a) for a in args):
+                        continue
+                    self.assertEqual(
+                        hook.get("command"),
+                        "claude-wrapper",
+                        f"{event} must run the wrapper, got: {hook.get('command')}",
+                    )
+                    self.assertEqual(
+                        args[0],
+                        STATE_SCRIPT,
+                        f"{event} must name the {STATE_SCRIPT} subcommand first, got: {args}",
+                    )
 
     def test_every_state_hook_carries_a_timeout(self):
         # ⚠️ These run inside the operator's turn. An unbounded hook is a hang with no

@@ -55,6 +55,114 @@ func (f fakeVaultAPI) ListAll(_ context.Context, kind string) ([]VaultAPIRow, er
 	return []VaultAPIRow{}, nil
 }
 
+// ListFields serves the projection the way the server does — by blanking every
+// field the request did not name.
+//
+// The blanking is the point. A fake that returned whole rows would let a field
+// missing from the tick's own projection list pass the whole suite and then
+// arrive empty in production, where it resolves a wrong owner, blocker or defer
+// date with no error at all. VaultAPIRow carries no omitempty, so "not served" is
+// exactly the zero value.
+func (f fakeVaultAPI) ListFields(
+	_ context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, projectedRow(row, wanted))
+	}
+	return out, nil
+}
+
+// projectedRow blanks every field the projection did not name.
+func projectedRow(row VaultAPIRow, wanted map[string]struct{}) VaultAPIRow {
+	keep := func(name string) bool {
+		_, ok := wanted[name]
+		return ok
+	}
+	if !keep("id") {
+		row.ID = ""
+	}
+	if !keep("title") {
+		row.Title = ""
+	}
+	if !keep("path") {
+		row.Path = ""
+	}
+	if !keep("status") {
+		row.Status = ""
+	}
+	if !keep("flag") {
+		row.Flag = false
+	}
+	if !keep("vault") {
+		row.Vault = ""
+	}
+	if !keep("claude_session_id") {
+		row.SessionID = ""
+	}
+	if !keep("goals") {
+		row.Goals = nil
+	}
+	if !keep("flag_set_by") {
+		row.FlagSetBy = ""
+	}
+	if !keep("role") {
+		row.Role = ""
+	}
+	if !keep("mode") {
+		row.Mode = ""
+	}
+	if !keep("defer_date") {
+		row.DeferDate = ""
+	}
+	if !keep("blocked_by") {
+		row.BlockedBy = nil
+	}
+	if !keep("stopped") {
+		row.Stopped = false
+	}
+	if !keep("stop_date") {
+		row.StopDate = nil
+	}
+	if !keep("phase") {
+		row.Phase = ""
+	}
+	if !keep("priority") {
+		row.Priority = 0
+	}
+	if !keep("running") {
+		row.Running = false
+	}
+	if !keep("running_set") {
+		row.RunningSet = false
+	}
+	return row
+}
+
+// ListRunning serves the running set, applying the same predicate the server
+// applies so a fixture's running-but-unflagged row still reaches the union.
+func (f fakeVaultAPI) ListRunning(_ context.Context, kind string) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (f fakeVaultAPI) Page(_ context.Context, _, id string) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err
@@ -713,11 +821,15 @@ var _ = ginkgo.Describe("running presence", func() {
 		ginkgo.Entry("absent is not present", map[string]any{}, false),
 	)
 
-	ginkgo.It("a goal reports presence only when the projection says running true", func() {
+	// SC2: a goal's presence comes from the projection's `running_set`, so an
+	// explicit `running: false` — a deliberate stand-down — is distinguishable from
+	// a page with no `running` key. Before vault-api served the field, both
+	// reported `RunningSet == false` and a stopped goal had to be held by a marker.
+	ginkgo.It("a goal's presence comes from the projection's running_set", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{"goal": {
-				{ID: "g1", Title: "Running Goal", Status: "in_progress", Flag: true,
-					Vault: "v", FlagSetBy: "operator", Running: true},
+				{ID: "g1", Title: "Stopped Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: false, RunningSet: true},
 				{ID: "g2", Title: "Unmarked Goal", Status: "in_progress", Flag: true,
 					Vault: "v", FlagSetBy: "operator"},
 			}},
@@ -728,7 +840,28 @@ var _ = ginkgo.Describe("running presence", func() {
 		for _, row := range rows {
 			byName[row.Name] = row
 		}
-		gomega.Expect(byName["Running Goal"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Goal"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Goal"].Running).To(gomega.BeFalse())
 		gomega.Expect(byName["Unmarked Goal"].RunningSet).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("a topic's presence comes from the projection's running_set", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"topic": {
+				{ID: "t1", Title: "Stopped Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: false, RunningSet: true},
+				{ID: "t2", Title: "Unmarked Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator"},
+			}},
+		}
+		rows, err := src(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Stopped Topic"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Topic"].Running).To(gomega.BeFalse())
+		gomega.Expect(byName["Unmarked Topic"].RunningSet).To(gomega.BeFalse())
 	})
 })

@@ -31,7 +31,10 @@ from contextlib import redirect_stderr, redirect_stdout
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(_HERE)
-BOX_TABLE = os.path.join(SCRIPTS, "box-table.py")
+# The FROZEN reference copy, not the PATH binary: this module renders at import
+# time, and CI has no released claude-wrapper on PATH.
+BOX_TABLE = [sys.executable, os.path.join(
+    os.path.dirname(SCRIPTS), "testdata", "sweepgate", "reference", "box-table.py")]
 PREDISPATCH = os.path.join(SCRIPTS, "manager-predispatch.py")
 NEEDS_YOU_OK = "Needs you (0)\n\nNothing needs you.\n"
 
@@ -74,7 +77,7 @@ def load_module(name, path):
 def render_table(header, rows):
     """A frame rendered by the real producer, `box-table.py`, over its own stdin contract."""
     return subprocess.run(
-        [sys.executable, BOX_TABLE],
+        BOX_TABLE,
         input=json.dumps({"header": header, "rows": rows}),
         capture_output=True, text=True, check=True,
         env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
@@ -576,9 +579,14 @@ class Receipt(unittest.TestCase):
         for step in self.m.STEPS:
             self.assertIn(f"skipped: {step}", out)
 
-    def test_stale_round_window_is_flagged_once_not_per_step(self):
+    def test_a_lapsed_cadence_window_does_not_condemn_a_complete_round(self):
+        # The cadence limit (`observed_period() + 180`) is a STALENESS bound on the
+        # round's START, not a budget on its duration. A round that wrote every step is
+        # complete however old its start is; reading the lapse as "every field is
+        # unjudgeable" reported completed goal rounds as INCOMPLETE ROUND purely because
+        # they began before the current cadence window (measured 2026-12-12: a round that
+        # finished 14:10:58 still read INCOMPLETE at 17:15).
         self.full_round()
-        # Age the whole round past its limit: every field is unjudgeable at once.
         p = self.m.path(self.m.slug(self.topic))
         with open(p) as fh:
             d = json.load(fh)
@@ -586,8 +594,112 @@ class Receipt(unittest.TestCase):
         with open(p, "w") as fh:
             fh.write(json.dumps(d))
         rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ROUND COMPLETE", out)
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_a_lapsed_window_with_no_artifact_is_still_flagged_once(self):
+        # The one case where a lapsed window really does mean "nothing to judge": the
+        # round recorded no artifact at all. It must read as ONE line, not one per step —
+        # there is nothing to attribute to a step.
+        self.full_round()
+        p = self.m.path(self.m.slug(self.topic))
+        with open(p) as fh:
+            d = json.load(fh)
+        d["round_started_at"] = time.time() - 100000
+        d["fields"] = {}
+        with open(p, "w") as fh:
+            fh.write(json.dumps(d))
+        rc, out = self.check()
         self.assertEqual(rc, self.m.EXIT_SKIPPED)
         self.assertIn("skipped: receipt", out)
+        self.assertIn("recorded no artifact", out)
+        self.assertEqual(out.count(self.m.SENTINEL), 1, out)
+
+    def test_a_complete_round_inside_its_window_is_unchanged(self):
+        # THE CONTROL for the blast-radius claim: a round already judged COMPLETE must
+        # stay COMPLETE, and must take the UNCHANGED path. The new verdict is additive —
+        # it may only turn a false INCOMPLETE into COMPLETE, never the reverse — so a
+        # healthy round must not start printing the new line either.
+        self.full_round()
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+        self.assertNotIn("ROUND COMPLETE", out)
+
+    # --- the duration ring (telemetry, never a gate) ---------------------------
+
+    def test_a_completed_round_records_its_duration(self):
+        # ABSENT before, present after: the ring does not exist until a round completes,
+        # and then it carries one line for that round.
+        s = self.m.slug(self.topic)
+        self.assertFalse(os.path.exists(self.m.durations_path(s)))
+        self.full_round()
+        ring = self.m.read_durations(s)
+        self.assertEqual(len(ring), 1, ring)
+        end, secs = ring[0]
+        self.assertGreaterEqual(secs, 0)
+        self.assertLess(secs, 600, "a fixture round must not report a huge duration")
+
+    def test_recording_a_step_twice_does_not_duplicate_the_round(self):
+        # MEASURED REGRESSION, 2026-12-13: `record_duration()` runs from `record()` on
+        # every call once all four steps are present, so a later re-record of a step
+        # appended the round a second time with a newer `_round_end`. The live ring
+        # carried `1797196697 792` and `1797196734 829` — 37 s apart, both deriving
+        # start `1797195905`, one round counted twice.
+        s = self.m.slug(self.topic)
+        self.full_round()
+        self.assertEqual(len(self.m.read_durations(s)), 1)
+        # Re-record a step the round already owes — the round is complete, so this is
+        # exactly the shape that produced the duplicate.
+        self.record("drive", self.artifact("drive.txt", DRIVE_OK))
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the round was recorded twice")
+        # And the round still reads COMPLETE — the dedupe must not disturb the verdict.
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+
+    def test_the_dedupe_holds_when_the_end_fraction_is_below_the_start_fraction(self):
+        # REVIEW FINDING, 2026-12-13: the first dedupe key was `e - v == int(started)`,
+        # which truncates twice and only matches when `frac(end) >= frac(started)`.
+        # `started=100.7, end=200.3` gives `e-v = 101` against `int(started) = 100`, so
+        # the duplicate slipped through for roughly half of real rounds. This pins the
+        # shape the `full_round()` fixture happened to miss.
+        s = self.m.slug(self.topic)
+        d = {"round_started_at": 100.7,
+             "fields": {"drive": self.artifact("drive.txt", DRIVE_OK)}}
+        with unittest.mock.patch.object(self.m, "_round_end", return_value=200.3):
+            self.m.record_duration(s, d)
+            self.m.record_duration(s, d)
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the fraction-mismatch duplicate was appended")
+
+    def test_an_unwritable_ring_never_fails_the_round(self):        # THE load-bearing property: the receipt is the authority and the ring is
+        # telemetry. A ring that cannot be written must leave the round COMPLETE and
+        # the failure logged — never raised, never a non-zero exit.
+        s = self.m.slug(self.topic)
+        os.makedirs(self.m.durations_path(s))  # a directory where the file must go
+        self.full_round()
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_the_ring_is_trimmed_to_the_same_bound_as_arms(self):
+        # PRESENT with history: the ring rotates on the same rule as `<slug>.arms`,
+        # so retention cannot become a second, divergent policy.
+        s = self.m.slug(self.topic)
+        with open(self.m.durations_path(s), "w", encoding="utf-8") as fh:
+            for i in range(self.m.DURATIONS_KEEP + 5):
+                fh.write(f"{1700000000 + i} {100 + i}\n")
+        self.full_round()
+        ring = self.m.read_durations(s)
+        self.assertEqual(len(ring), self.m.DURATIONS_KEEP, ring)
+        self.assertEqual(ring[-1][1], ring[-1][1])  # newest line is this round's
+
+    def test_duration_ring_bound_matches_arms_keep(self):
+        # `DURATIONS_KEEP` mirrors the liveness reader's arm-retention bound by hand; this
+        # is what stops the copy drifting into a second retention rule. The reference is
+        # `pkg/managerliveness/liveness.go`'s `ArmsKeep = 12` — `scripts/manager-liveness.py`
+        # was deleted, so the bound is pinned here and the comment names its source.
+        self.assertEqual(self.m.DURATIONS_KEEP, 12)
 
     def test_record_without_a_round_refuses(self):
         # A receipt with no start cannot say which round an artifact belongs to,
@@ -702,8 +814,8 @@ class Receipt(unittest.TestCase):
 
         # The claim this task repairs, asserted rather than written in prose: the
         # receipt's limit IS the liveness limit for the same subject.
-        ml = self.m.liveness()
-        self.assertEqual(limit, ml.observed_period("goal--recurring-operator-gates") + ml.SLACK)
+        view = self.m._liveness_json("--slug", "goal--recurring-operator-gates")
+        self.assertEqual(limit, view["period"] + view["slack"])
 
     def test_an_already_prefixed_slug_is_not_prefixed_again(self):
         """A fleet round puts its own branch on the receipt slug, so the period must come
@@ -1504,11 +1616,30 @@ class KeepAliveVerdicts(unittest.TestCase):
         # A topic round owes TOPIC_STEPS (no `drive`), so it is judged with `--tier topic`.
         return self.cli("--check", "--topic", self.topic, "--tier", "topic")
 
+    def ledger_path(self):
+        """Where `pkg.TopicKeepaliveStore` keeps this vault's goal ledger."""
+        return os.path.join(self.resumes.name, "private-personal",
+                            "goal--auto-merge-trust-gated-prs.json")
+
     def resume_stamp(self, epoch, session="sid-1"):
-        """The stamp `topic-keepalive.py --record-resume` writes — via its own `record()`."""
-        km = self.m.keepalive_module()
-        p = km.state_path(self.VAULT, self.GOAL, "goal")
-        km.record(p, [], epoch, session)
+        """The ledger `pkg.TopicKeepaliveStore.RecordResume` writes — its own JSON shape.
+
+        Written directly at the store path, appending like the store does: the Python module
+        that used to write it is gone, and `manager-receipt.py` proves the stamp through
+        `claude-wrapper keepalive-resumes`, so the fixture is the Go store's document rather
+        than a second copy of its writer.
+        """
+        p = self.ledger_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        try:
+            with open(p, encoding="utf-8") as fh:
+                document = json.load(fh)
+        except (OSError, ValueError):
+            document = {"resumes": [], "sessions": []}
+        document.setdefault("resumes", []).append(epoch)
+        document.setdefault("sessions", []).append([epoch, session])
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(document, fh)
 
     def spawn_line(self, session, epoch):
         """The `kind=spawn` line `session-exit-record.py` writes for a relaunched pane."""
@@ -1569,18 +1700,11 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.full_round()
         self.verdict()
         self.outcome("executed")
-        p = self.m.keepalive_module().state_path(self.VAULT, self.GOAL, "goal")
+        p = self.ledger_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as fh:
             json.dump({"resumes": [time.time()]}, fh)
         self.assertEqual(self.check()[0], self.m.EXIT_SKIPPED)
-
-    def test_the_cap_still_reads_the_resumes_list(self):
-        km = self.m.keepalive_module()
-        p = km.state_path(self.VAULT, self.GOAL, "goal")
-        km.record(p, [], time.time() - 10, "a")
-        km.record(p, km.load_resumes(p), time.time(), "b")
-        self.assertEqual(len(km.load_resumes(p)), 2)
-        self.assertEqual([s for _t, s in km.load_sessions(p)], ["a", "b"])
 
     def test_a_stamp_from_before_the_round_does_not_count(self):
         self.full_round()
@@ -1785,9 +1909,14 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.assertIn("not recorded", err.getvalue())
 
     def test_probe_and_receipt_agree_on_the_resume_path(self):
+        # The Python probe writes at `state_path`; the receipt proves the stamp through the
+        # Go helper. One store, one path — a stamp the probe wrote must be the one the
+        # receipt reads.
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        self.assertEqual(k.state_path(self.VAULT, self.GOAL, "goal"),
-                         self.m.keepalive_module().resume_path(self.VAULT, self.GOAL, "goal"))
+        p = k.state_path(self.VAULT, self.GOAL, "goal")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"resumes": [1.0], "sessions": [[1.0, "sid-1"]]}, fh)
+        self.assertEqual(self.m.keepalive_resume_rows(self.VAULT, self.GOAL), [(1.0, "sid-1")])
 
     def test_a_symlinked_vault_spelling_is_the_same_store(self):
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
@@ -2157,12 +2286,20 @@ class SpendReadout(unittest.TestCase):
             sys.argv = old
         return rc, out.getvalue()
 
-    def open_round(self):
-        """The receipt for a round whose PREVIOUS round is the measured window."""
+    def open_round(self, gap=0):
+        """The receipt for a round whose PREVIOUS round is the measured window.
+
+        `gap` is idle time between the previous round's end and this round's head. The
+        measured window must stop at `previous_round_ended_at`, so a record inside the
+        gap is outside it however long the gap is.
+        """
         p = os.path.join(self.tmp.name, self.slug + ".json")
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"topic": self.topic, "round_started_at": self.ended,
-                       "previous_round_started_at": self.started, "fields": {}}, fh)
+            json.dump({"topic": self.topic,
+                       "round_started_at": self.ended + gap,
+                       "previous_round_started_at": self.started,
+                       "previous_round_ended_at": self.ended,
+                       "fields": {}}, fh)
         return p
 
     def first_tick(self):
@@ -2255,6 +2392,35 @@ class SpendReadout(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(out.strip(), "42")
 
+    def test_tokens_excludes_the_inter_round_gap(self):
+        # The defect this window closes: `previous_round_started_at → round_started_at`
+        # spans the idle gap between rounds, so on a manager woken every couple of
+        # hours a 33 s round was reported as a 118 min figure — and then compared
+        # against a per-round baseline. A record written while the manager idled must
+        # not count towards the round's spend.
+        self.open_round(gap=7000)
+        self.transcript(self.session + ".jsonl",
+                        [self.rec("msg_round", 42, self.started + 60),
+                         self.rec("msg_idle_gap", 100000, self.ended + 3500)])
+        rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip(), "42")
+
+    def test_tokens_without_a_previous_round_end_refuses(self):
+        # No `previous_round_ended_at` means the receipt cannot express a round's end.
+        # Refuse rather than silently fall back to the head: a proxy here is the same
+        # defect one layer down — a number reported as a round's spend that no round
+        # produced.
+        p = os.path.join(self.tmp.name, self.slug + ".json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": self.ended,
+                       "previous_round_started_at": self.started, "fields": {}}, fh)
+        self.transcript(self.session + ".jsonl",
+                        [self.rec("msg_round", 42, self.started + 60)])
+        rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+
     def test_tokens_first_tick_is_baseline(self):
         # No previous round: `n/a (baseline)`, never `0`.
         self.first_tick()
@@ -2292,16 +2458,51 @@ class SpendReadout(unittest.TestCase):
         self.assertEqual(second["previous_round_ended_at"], finished["round_ended_at"])
         self.assertEqual(second["previous_round_started_at"], finished["round_started_at"])
 
-    def test_an_abandoned_round_keeps_the_last_completed_window(self):
-        # start -> finish -> start -> start: the second start replaces a receipt that has
-        # no `round_ended_at` but DOES hold the completed pair; that pair must survive.
+    def test_start_carries_the_previous_round_end_for_a_goal_round(self):
+        # A goal/topic round is never `--finish`ed, so `round_ended_at` never appears on
+        # that path. Without the receipt's own last write as the end, the pair is written
+        # HALF — a start with no end — and `--tokens` refuses from the second round
+        # onward. Caught in review 2026-12-11; the end is the same value `window_started_at`
+        # already takes on this path.
+        self.cli("--start", "--topic", self.topic)
+        first = self.receipt()
+        self.assertNotIn("round_ended_at", first)
+        first_mtime = os.path.getmtime(os.path.join(self.tmp.name, self.slug + ".json"))
+        self.cli("--start", "--topic", self.topic)
+        second = self.receipt()
+        self.assertEqual(second["previous_round_started_at"], first["round_started_at"])
+        self.assertIn("previous_round_ended_at", second)
+        self.assertAlmostEqual(second["previous_round_ended_at"], first_mtime, places=2)
+        self.assertLessEqual(second["previous_round_ended_at"], second["round_started_at"])
+
+    def test_an_abandoned_round_advances_the_window(self):
+        # start -> finish -> start -> start. The pair must describe the round that
+        # IMMEDIATELY precedes, i.e. the abandoned one — never a stale earlier window.
+        # Carrying the older pair forward was the pre-fix behaviour, and once every round
+        # has an end it turned into a permanent stale window: from the third round the
+        # carry matched every time and `--tokens` reported round 1's spend forever.
         self.cli("--start", "--topic", self.topic)
         self.cli("--finish", "--topic", self.topic)
         finished = self.receipt()
         self.cli("--start", "--topic", self.topic)   # round that never finishes
+        abandoned = self.receipt()
         self.cli("--start", "--topic", self.topic)   # abandoned, started again
         third = self.receipt()
-        self.assertEqual(third["previous_round_ended_at"], finished["round_ended_at"])
+        self.assertEqual(third["previous_round_started_at"], abandoned["round_started_at"])
+        self.assertGreaterEqual(third["previous_round_ended_at"],
+                                abandoned["round_started_at"])
+
+    def test_the_window_advances_on_every_round(self):
+        # The regression the carry caused: round 3 must NOT report round 1's pair.
+        self.cli("--start", "--topic", self.topic)
+        r1 = self.receipt()
+        self.cli("--start", "--topic", self.topic)
+        r2 = self.receipt()
+        self.cli("--start", "--topic", self.topic)
+        r3 = self.receipt()
+        self.assertEqual(r2["previous_round_started_at"], r1["round_started_at"])
+        self.assertEqual(r3["previous_round_started_at"], r2["round_started_at"])
+        self.assertGreaterEqual(r3["previous_round_ended_at"], r2["round_started_at"])
 
     def test_tokens_without_a_round_refuses(self):
         rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)

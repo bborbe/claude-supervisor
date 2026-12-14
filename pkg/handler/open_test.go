@@ -251,6 +251,9 @@ type openTestFixture struct {
 	runner    *openFakeRunner
 	scripts   *openFakeScripts
 	surface   *pkg.OpenSurface
+	// answerPathCalls counts the in-process answer-path checks, so a spec can
+	// assert the probe ran — or was skipped — without a script.
+	answerPathCalls int
 }
 
 func newOpenTestFixture(dir string) *openTestFixture {
@@ -280,17 +283,20 @@ func newOpenTestFixture(dir string) *openTestFixture {
 	}
 	f.surface = &pkg.OpenSurface{
 		Executor: pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
-			Vaults:           f.vaults,
-			Registry:         f.registry,
-			Panes:            f.panes,
-			RoleMap:          f.roleMap,
-			Tabs:             f.tabs,
-			TabOpener:        f.tabOpener,
-			Headless:         f.headless,
-			Runner:           f.runner,
-			Scripts:          f.scripts,
-			AnswerPathScript: "/scripts/answer-path-check.py",
-			Logf:             func(string, ...any) {},
+			Vaults:    f.vaults,
+			Registry:  f.registry,
+			Panes:     f.panes,
+			RoleMap:   f.roleMap,
+			Tabs:      f.tabs,
+			TabOpener: f.tabOpener,
+			Headless:  f.headless,
+			Runner:    f.runner,
+			Scripts:   f.scripts,
+			AnswerPathCheck: func(string) (bool, string) {
+				f.answerPathCalls++
+				return true, ""
+			},
+			Logf: func(string, ...any) {},
 		}),
 		Vaults: f.vaults,
 	}
@@ -441,7 +447,7 @@ var _ = Describe("Open handler", func() {
 // openVerdictKeys is the literal field set docs/open-endpoint.md § Verdict
 // freezes. A field added or dropped must change this list.
 var openVerdictKeys = []string{
-	"kind", "vault", "name", "role", "role_source", "mode", "mode_note",
+	"kind", "vault", "name", "role", "role_source", "mode", "mode_note", "mode_source",
 	"branch", "path", "window_key", "window_id", "session_id", "pane_id",
 	"start_failed", "bind", "reason", "remedy", "message",
 }
@@ -451,6 +457,7 @@ var openTokenSets = map[string][]string{
 	"role_source": {"on-disk", "defaulted", "kind"},
 	"mode":        {"headless", "interactive"},
 	"mode_note":   {"normalised interactive->headless"},
+	"mode_source": {"row", "override"},
 	"branch":      {"jump", "live", "resume", "create", "yours", "refused"},
 	"path":        {"headless", "tab", "none"},
 	"reason": {
@@ -462,7 +469,7 @@ var openTokenSets = map[string][]string{
 }
 
 var _ = Describe("Open verdict shape", func() {
-	It("AC5: every verdict carries all 18 fields and only documented tokens", func() {
+	It("AC5: every verdict carries all 19 fields and only documented tokens", func() {
 		f := newOpenTestFixtureWithDir()
 		writeOpenTestCallerPages(f.dir)
 

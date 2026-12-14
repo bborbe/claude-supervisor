@@ -101,12 +101,12 @@ func NewOpenTabOpener(
 	tabs TabClient,
 	registry SessionRegistry,
 	vaults VaultLister,
+	vaultAPI VaultTaskRows,
 	caps SpawnCaps,
 	ledger LedgerReader,
 	scripts ScriptRunner,
 	now libtime.CurrentDateTimeGetter,
 	managerLauncherScript string,
-	topicSpawnScript string,
 	exitRecord string,
 	binders ...OpenPageBinder,
 ) OpenTabOpener {
@@ -119,9 +119,14 @@ func NewOpenTabOpener(
 		scripts:               scripts,
 		now:                   now,
 		managerLauncherScript: managerLauncherScript,
-		topicSpawnScript:      topicSpawnScript,
 		exitRecord:            exitRecord,
 		sleep:                 time.Sleep,
+		// Required, not optional: the topic ceiling and the human launcher both
+		// read a row, and a nil index refuses every topic open and silently
+		// downgrades every human row to the vault's default launcher. That is why
+		// it is a positional parameter rather than a variadic option — a caller
+		// cannot forget it and still compile.
+		vaultAPI: vaultAPI,
 	}
 	// Variadic rather than an eleventh positional parameter: every existing call
 	// site keeps compiling, and an opener built without a binder writes no bind.
@@ -140,7 +145,6 @@ type openTabOpener struct {
 	scripts               ScriptRunner
 	now                   libtime.CurrentDateTimeGetter
 	managerLauncherScript string
-	topicSpawnScript      string
 	exitRecord            string
 	// binder stamps a goal manager's page at open time. Nil writes no bind, which
 	// is the historical behaviour for every row but a goal tab.
@@ -148,6 +152,10 @@ type openTabOpener struct {
 	// sleep is the registration poll's wait, injected so a test clock and the
 	// loop's notion of elapsed time are the same source.
 	sleep func(time.Duration)
+	// vaultAPI lists a vault's task rows, so a row's own `launcher:` is read from
+	// the index instead of from its page. Nil is legal and fails closed: the
+	// launcher chain falls through to the vault default rather than inventing one.
+	vaultAPI VaultTaskRows
 }
 
 // Open opens one tab, following docs/open-endpoint.md § Human rows and
@@ -173,7 +181,8 @@ func (o *openTabOpener) Open(
 	if err := o.runTopicCeiling(ctx, request); err != nil {
 		return nil, err
 	}
-	if err := o.enforceCaps(ctx, request); err != nil {
+	reservation, err := o.enforceCaps(ctx, request)
+	if err != nil {
 		return nil, err
 	}
 	tabName := openTabName(request)
@@ -185,11 +194,17 @@ func (o *openTabOpener) Open(
 	}
 	paneID, err := o.spawnTab(ctx, request, launcher, tabName)
 	if err != nil {
+		// The spawn never produced a session, so nothing will ever release the
+		// admission reservation.
+		releaseReservation(o.caps, reservation)
 		return nil, err
 	}
 	tailCtx := context.WithoutCancel(ctx)
 	result := &OpenTabResult{PaneID: paneID, TabName: tabName, Launcher: launcher}
 	result.SessionID = o.resolveSessionID(tailCtx, request, tabName, preexisting)
+	// Bound before the ledger post so the census releases the reservation on the
+	// first pass that sees the session live, rather than counting it twice.
+	bindReservation(o.caps, reservation, result.SessionID)
 	o.postLedger(tailCtx, request, result)
 	// ⚠️ BEFORE sendStartCommands: by the time the start commands return, the
 	// child's own work-on-goal turn may already have stamped the page, and a bind
@@ -264,7 +279,7 @@ func (o *openTabOpener) resolveLauncher(
 	if strings.TrimSpace(request.Role) == RoleManager {
 		return o.managerLauncher(ctx, request)
 	}
-	launcher, _, err := humanLauncher(ctx, &request.Vault, request.Subject)
+	launcher, _, err := humanLauncher(ctx, o.vaultAPI, &request.Vault, request.Subject)
 	return launcher, err
 }
 
@@ -278,10 +293,12 @@ func (o *openTabOpener) resolveLauncher(
 // which put routine operator rows on Opus 5.5 for no reason.
 func humanLauncher(
 	ctx context.Context,
+	rows VaultTaskRows,
 	vault *Vault,
 	subject string,
 ) (launcher, source string, err error) {
-	if value := strings.TrimSpace(TaskLauncher(vault.Path, subject)); value != "" {
+	if value, readErr := TaskLauncher(ctx, rows, vault.Name, subject); readErr == nil &&
+		strings.TrimSpace(value) != "" {
 		if err := validateLauncher(ctx, value, "launcher", vault.Name); err != nil {
 			return "", "", err
 		}
@@ -349,58 +366,75 @@ func firstLauncherField(stdout string) string {
 	return strings.TrimSpace(fields[0])
 }
 
-// runTopicCeiling runs topic-spawn.py for a topic create and passes its refusal
-// through unchanged.
+// runTopicCeiling refuses a topic create whose page is missing.
+//
+// Ported in-process from scripts/topic-spawn.py on the goal manager's 2026-12-10
+// ruling (Go-native, not a faithful exec). Two of the script's three checks are
+// deliberately NOT reproduced, for the same reason: this package already runs
+// them.
+//
+//   - The manager ceiling is enforced by enforceCaps, which runs immediately
+//     after this call against the same `maxManagersSoft` config. It counts from
+//     the spawn ledger rather than `fleet-board.py --manager-count`, so the two
+//     counts CAN disagree — the divergence is recorded on
+//     TestTopicCeilingCountsCanDisagree. Only the Go count decides now.
+//   - The flag gate was already dead on this path: the wrapper always passed
+//     `--hand-run`, which skipped it.
+//
+// ⚠️ The page test is now the INDEX's, not a `page_type: topic` frontmatter read:
+// a page vault-api lists as a topic IS a topic page, because the list is built
+// from the vault's configured topics directory. That is one definition instead of
+// two, but it is a deliberate relaxation — a stray page sitting in that directory
+// without the marker used to be refused and now passes. Named here so the change
+// is reversible; the alternative was keeping a frontmatter parser on this path.
 func (o *openTabOpener) runTopicCeiling(ctx context.Context, request OpenTabRequest) error {
 	if request.Kind != OpenKindTopic || request.Resume != "" {
 		return nil
 	}
-	result, err := o.scripts.RunScript(
-		ctx,
-		openPython,
-		o.topicSpawnScript,
-		"--vault", request.Vault.Path,
-		"--topic", request.Subject,
-		"--topic-open", "--hand-run",
-	)
+	found, err := topicPageExists(ctx, o.vaultAPI, request.Vault.Name, request.Subject)
 	if err != nil {
-		return errors.Wrap(ctx, err, "topic-spawn.py could not run")
+		return errors.Wrap(ctx, err, "resolve the topic page")
 	}
-	lines := nonEmptyLines(result.Stdout)
-	if result.ExitCode == 0 && len(lines) > 0 && lines[0] == "open-ok: "+request.Subject {
-		return nil
+	if !found {
+		return errors.Errorf(
+			ctx, "no topic page %q in vault %q", request.Subject, request.Vault.Name)
 	}
-	return errors.Errorf(ctx, "%s", topicCeilingRefusal(result, lines))
+	return nil
 }
 
-// topicCeilingRefusal is the message a refusing topic-spawn.py passes through:
-// its second stdout line, else its first, else stderr, else its exit code.
-func topicCeilingRefusal(result ScriptResult, lines []string) string {
-	if len(lines) > 1 {
-		return lines[1]
+// topicPageExists reports whether the vault's index lists a topic page for the
+// subject, compared case-insensitively — docs/subject-resolution.md § The page
+// test. An unreadable index is an error, never "no page": the two answers lead to
+// opposite outcomes, and only one of them is a refusal the caller can act on.
+func topicPageExists(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, subject string,
+) (bool, error) {
+	want := strings.ToLower(strings.TrimSpace(subject))
+	if want == "" {
+		return false, nil
 	}
-	if len(lines) > 0 {
-		return lines[0]
+	if rows == nil {
+		return false, ErrVaultAPIUnavailable
 	}
-	if text := strings.TrimSpace(result.Stderr); text != "" {
-		return text
+	list, err := rows.ListVault(ctx, "topic", vaultName)
+	if err != nil {
+		return false, err
 	}
-	return fmt.Sprintf("topic-spawn.py exited %d", result.ExitCode)
-}
-
-// nonEmptyLines returns the trimmed, non-empty lines of text.
-func nonEmptyLines(text string) []string {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			lines = append(lines, trimmed)
+	for _, row := range list {
+		if strings.ToLower(strings.TrimSpace(row.Title)) == want {
+			return true, nil
 		}
 	}
-	return lines
+	return false, nil
 }
 
 // enforceCaps runs the shared caps guard for the row's role.
-func (o *openTabOpener) enforceCaps(ctx context.Context, request OpenTabRequest) error {
+//
+// It returns the admission reservation id; the caller binds it to the session the
+// tab registers under, so the census releases it once that session is live.
+func (o *openTabOpener) enforceCaps(ctx context.Context, request OpenTabRequest) (string, error) {
 	if strings.TrimSpace(request.Role) != RoleManager {
 		return enforceSpawnCaps(ctx, o.caps, SpawnModeInteractive, nil, request.OperatorNamed)
 	}

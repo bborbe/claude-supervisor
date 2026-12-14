@@ -5,14 +5,13 @@
 package pkg
 
 import (
-	"bufio"
 	"encoding/json"
-	"io"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
 
 // parkedCloserTailBytes bounds one closer read.
@@ -35,6 +34,13 @@ const (
 	ParkedOnHost ParkedClass = "parked-on-host"
 	// ParkedUntil is a wait on a date, or on anything this build cannot probe.
 	ParkedUntil ParkedClass = "parked-until"
+	// ParkedNoDeclaration is a hold on a closer that declares no `⏰ Ends:` at
+	// all. It is NOT a park — nothing is declared to wait on, so no probe runs —
+	// and ClassifyParked never returns it. The park gate produces it for a row
+	// that would otherwise reopen on every tick with nothing changed. The token
+	// sits deliberately outside the `parked-on-*` family so a log reader can tell
+	// "nothing was declared" from "a declared wait is unsatisfied".
+	ParkedNoDeclaration ParkedClass = "held-no-park"
 )
 
 // PullRequestRef is the pull request a closer names, split into separate argv
@@ -104,6 +110,27 @@ func LastCloser(path string) string {
 	return closer
 }
 
+// CloserFromTranscript is `closer_from_transcript()`: the closer LINE a
+// session's transcript tail carries, or "".
+//
+// It is LastCloser plus the dialect extraction, and it exists so the close path
+// has ONE definition of "a closer" rather than a third parser. LastCloser answers
+// "what is the last text"; closerLines answers "which line of it is the closer".
+//
+// ⚠️ Scope, stated rather than implied: this returns the `👤 You:` line when the
+// block carries one, else the `⏰ Next:` line, else "". Those are the two shapes
+// the gate check keys on. The Python's `_closer_line` also falls back to a resume
+// block and a `📌` / `⏰ Ends:` panel; neither is produced here, and a consumer
+// that needs them must ask for them explicitly rather than read this as the full
+// dialect set.
+func CloserFromTranscript(path string) string {
+	you, next := closerLines(LastCloser(path))
+	if you != "" {
+		return you
+	}
+	return next
+}
+
 // lastCloserText returns the session's last closer text and whether the file
 // could be read at all.
 //
@@ -157,51 +184,24 @@ func lastCloserText(path string) (string, bool) {
 // tail, trimmed, with blank lines dropped, and false when the file cannot be
 // read at all.
 //
-// The first fragment of a tail window is discarded because it starts mid-line.
-// Only newline-terminated lines count; a fragment ending at io.EOF is a partial
-// write and is dropped rather than parsed.
+// It is the legacy closer read (LastCloser), which needs complete records only: a
+// fragment ending at io.EOF is a partial write and is dropped rather than parsed.
+// The scan itself lives in pkg/reapcloser, so the daemon and the sweep gate share
+// one reader instead of each keeping its own.
 func readCloserTail(path string) ([]string, bool) {
-	file, err := os.Open(path)
+	tail, err := reapcloser.TailLines(path, reapcloser.WindowBytes)
 	if err != nil {
 		return nil, false
 	}
-	defer func() { _ = file.Close() }()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, false
+	lines := tail.Lines
+	if !tail.NewestComplete && len(lines) > 0 {
+		lines = lines[1:]
 	}
-	offset := int64(0)
-	if info.Size() > parkedCloserTailBytes {
-		offset = info.Size() - parkedCloserTailBytes
+	out := make([]string, 0, len(lines))
+	for i := len(lines) - 1; i >= 0; i-- {
+		out = append(out, lines[i])
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, false
-	}
-
-	reader := bufio.NewReader(file)
-	if offset > 0 {
-		// The window starts mid-line, so the first fragment is a truncated
-		// record. Discard everything through its newline; it is never parsed.
-		if _, err := reader.ReadString('\n'); err != nil && err != io.EOF {
-			return nil, false
-		}
-	}
-
-	lines := make([]string, 0, 64)
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			if err != io.EOF {
-				return nil, false
-			}
-			break
-		}
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			lines = append(lines, trimmed)
-		}
-	}
-	return lines, true
+	return out, true
 }
 
 // assistantText joins the text blocks of one encoded assistant record.

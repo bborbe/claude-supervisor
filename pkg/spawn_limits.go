@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -136,13 +137,14 @@ func NewSpawnCaps(
 		getenv = os.Getenv
 	}
 	return &spawnCaps{
-		ledger:     ledger,
-		heartbeats: heartbeats,
-		registry:   registry,
-		now:        now,
-		home:       home,
-		getenv:     getenv,
-		sleep:      sleepContext,
+		ledger:       ledger,
+		heartbeats:   heartbeats,
+		registry:     registry,
+		now:          now,
+		home:         home,
+		getenv:       getenv,
+		sleep:        sleepContext,
+		reservations: newAdmissionReservations(),
 	}
 }
 
@@ -154,6 +156,188 @@ type spawnCaps struct {
 	home       string
 	getenv     func(string) string
 	sleep      func(context.Context, time.Duration) error
+
+	// admissionMu serializes the count read with the reservation that follows it,
+	// so two concurrent admissions cannot both observe a count below the cap.
+	admissionMu sync.Mutex
+	// reservations holds spawns that have been admitted but are not yet live.
+	// `countWorkersByMode` charges them through `addReservations`, which is what
+	// makes an in-flight spawn countable before the lock is released.
+	reservations *admissionReservations
+}
+
+// admissionReservationWindow bounds how long an admitted spawn counts as
+// in-flight. Long enough to cover a spawn that registers normally, short enough
+// that a spawn which neither registers nor errors cannot hold a cap slot for
+// long — the bound SC3 requires.
+//
+// ⚠️ It MUST exceed MaxStartDelay. The reservation is taken before the
+// start-rate pacer runs, and the pacer may sleep for up to MaxStartDelay — so a
+// window shorter than that expires while the spawn is still waiting in the
+// pacer, the count drops back, and the next check admits over the cap. That is
+// the exact race this reservation exists to close, reopened by the window being
+// too short. The extra minute covers the spawn itself, after the wait.
+const admissionReservationWindow = MaxStartDelay + 60*time.Second
+
+// admissionReservations holds the spawns that are admitted but not yet live.
+//
+// A reservation exists because a spawn only becomes countable once it is LIVE,
+// and liveness is a separate channel from the ledger row: on the headless path
+// the row is filed straight after the process starts, while registration and the
+// first heartbeat come later. A lock that ends at the ledger write therefore
+// releases while the session is still invisible, and the next check admits over
+// the cap. Counting the reservation closes that gap.
+//
+// ⚠️ The count has to happen in `countWorkersByMode`, not by folding synthetic
+// ids into the census's live set: the census counts ledger ROWS and only tests
+// live-set membership, so a reserved id with no row is never iterated and never
+// counted. A reservation nothing counts is inert.
+type admissionReservations struct {
+	mu    sync.Mutex
+	next  int
+	until map[string]reservation
+}
+
+type reservation struct {
+	mode string
+	// expiry is the stale sweep, not the release: a reservation whose spawn never
+	// registers is reclaimed here rather than holding a cap slot forever.
+	expiry time.Time
+	// sessionID is empty until the spawn reports the id it created. Once bound, the
+	// reservation is dropped the moment that session is LIVE AND its ledger row is
+	// in the count — from then on the row counts it, and keeping the reservation
+	// would count it twice. Liveness alone is not enough: the tab path binds before
+	// it posts the row, so releasing on liveness would drop the reservation while
+	// the row loop still has nothing to count.
+	sessionID string
+}
+
+func newAdmissionReservations() *admissionReservations {
+	return &admissionReservations{until: map[string]reservation{}}
+}
+
+// take records one in-flight admission under the mode it was admitted for and
+// returns its id, which the spawn site binds to the session it created.
+func (r *admissionReservations) take(now time.Time, mode string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.next++
+	id := fmt.Sprintf("reserved-%d", r.next)
+	r.until[id] = reservation{
+		mode:   mode,
+		expiry: now.Add(admissionReservationWindow),
+	}
+	return id
+}
+
+// bind ties a reservation to the session its spawn created, so the census can
+// release it as soon as that session is live.
+func (r *admissionReservations) bind(id, sessionID string) {
+	if id == "" || sessionID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res, ok := r.until[id]
+	if !ok {
+		return
+	}
+	res.sessionID = sessionID
+	r.until[id] = res
+}
+
+// release drops a reservation outright — the spawn failed, or a guard downstream
+// of the admission refused it, so no session will ever arrive to release it.
+func (r *admissionReservations) release(id string) {
+	if id == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.until, id)
+}
+
+// counts returns the per-mode count of reservations still in flight.
+//
+// A reservation leaves here by one of three routes, and the order matters:
+//   - its session was CHARGED by this census pass — a ledger row exists and it is
+//     live — so keeping the reservation would count the spawn twice for the rest
+//     of the window;
+//   - its window expired, the stale sweep for a spawn that never registered;
+//   - `release` was called because the spawn or a guard refused it.
+//
+// ⚠️ `counted` is the set the census actually charged, NOT the raw live set. The
+// tab path binds the reservation before it posts the ledger row, so there is a
+// window in which the session is already live but no row exists yet. Releasing on
+// liveness alone drops the reservation while the row loop has nothing to count,
+// and the spawn is counted ZERO times — reopening the over-admission race this
+// reservation exists to close. A reservation is only safe to drop once its row is
+// in the count.
+func (r *admissionReservations) counts(now time.Time, counted map[string]struct{}) map[string]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]int{}
+	for id, res := range r.until {
+		if res.sessionID != "" {
+			if _, ok := counted[res.sessionID]; ok {
+				delete(r.until, id)
+				continue
+			}
+		}
+		if now.After(res.expiry) {
+			delete(r.until, id)
+			continue
+		}
+		out[res.mode]++
+	}
+	return out
+}
+
+// admit runs the worker axes and, when they pass, records an in-flight
+// reservation in the SAME critical section. It returns the reservation id, which
+// the caller binds to the spawned session and releases if the spawn fails.
+//
+// This is the atomic admission: the count read and the reservation that makes
+// the spawn countable happen under one lock, so a second check either sees the
+// reservation or waits for it. Serializing admissions is the intended cost —
+// spawns are rare, and the alternative is admitting over the cap.
+// reserveMode is the bucket the reservation is charged to. It is separate from
+// checkMode because the two legitimately differ on the A2A path: a cluster
+// worker answers to the worker total and the session backstop only (so
+// checkMode is "" and no mode sub-cap applies), but the population it belongs to
+// is `a2a`, not `interactive`. Charging its reservation to the interactive
+// sub-cap would let a burst of A2A spawns refuse legitimate interactive ones.
+func (c *spawnCaps) admit(
+	ctx context.Context,
+	checkMode string,
+	reserveMode string,
+	operatorNamed bool,
+) (string, error) {
+	c.admissionMu.Lock()
+	defer c.admissionMu.Unlock()
+	if err := c.CheckWorker(ctx, checkMode, operatorNamed); err != nil {
+		return "", err
+	}
+	if c.reservations == nil {
+		return "", nil
+	}
+	return c.reservations.take(c.currentTime(), reserveMode), nil
+}
+
+// bindReservation ties an admission reservation to the session it spawned.
+func (c *spawnCaps) bindReservation(id, sessionID string) {
+	if c.reservations == nil {
+		return
+	}
+	c.reservations.bind(id, sessionID)
+}
+
+// releaseReservation drops an admission reservation the spawn never used.
+func (c *spawnCaps) releaseReservation(id string) {
+	if c.reservations == nil {
+		return
+	}
+	c.reservations.release(id)
 }
 
 // CheckWorker enforces the worker axes — the mode sub-cap, the worker total and
@@ -481,6 +665,12 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 	}
 	var counts workerModeCounts
 	if cen.ledgerOK {
+		// counted is the set this pass actually charged — a row exists AND the
+		// session is live. `addReservations` releases a bound reservation only on
+		// membership here, never on liveness alone: the tab path binds before it
+		// posts the row, so a live-but-rowless session must keep counting through
+		// its reservation.
+		counted := make(map[string]struct{}, len(cen.rows))
 		for _, row := range cen.rows {
 			if row.SessionID == "" {
 				continue
@@ -488,12 +678,14 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 			if _, ok := cen.live[row.SessionID]; !ok {
 				continue
 			}
+			counted[row.SessionID] = struct{}{}
 			if row.Role == RoleManager {
 				counts.Managers++
 				continue
 			}
 			counts.addMode(row.Mode)
 		}
+		c.addReservations(&counts, counted)
 		return counts, nil
 	}
 	// Degraded: the controller is down, so identity and mode come from the
@@ -511,7 +703,32 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 		}
 		counts.addChildMode(cen.childModes[sessionID])
 	}
+	// Degraded identity IS the live set, so every live session was charged above
+	// and a live reservation may release on it — there is no separate row to wait
+	// for on this path.
+	c.addReservations(&counts, cen.live)
 	return counts, nil
+}
+
+// addReservations charges the spawns that are admitted but not yet counted.
+//
+// This is the half that makes a reservation count. The rows loop above iterates
+// ledger rows and only tests live-set membership, so a reserved id folded into
+// the live set is never iterated — a reservation nothing counts is inert.
+//
+// counted is the set the caller actually charged this pass, and a bound
+// reservation is released only when its session is in it. Passing the raw live
+// set instead would drop a reservation in the tab path's bind-before-post window,
+// where the session is live but has no ledger row yet.
+func (c *spawnCaps) addReservations(counts *workerModeCounts, counted map[string]struct{}) {
+	if c.reservations == nil {
+		return
+	}
+	for mode, n := range c.reservations.counts(c.currentTime(), counted) {
+		for i := 0; i < n; i++ {
+			counts.addMode(mode)
+		}
+	}
 }
 
 // addMode charges one live session to its mode bucket.
@@ -632,7 +849,11 @@ func (c *spawnCaps) countManagersByKind(
 type liveCensus struct {
 	// rows is the ledger's identity rows, collapsed one per session. Empty when
 	// the ledger could not be read.
-	rows      []LedgerRow
+	//
+	// LedgerIdentity, not LedgerRow: the census counts by session, role, mode, cwd
+	// and label, and decoding the other ten fields allocated strings nothing here
+	// reads. The narrower type is the same list.
+	rows      []LedgerIdentity
 	ledgerOK  bool
 	ledgerErr error
 	// live is the union of every liveness channel that answered.
@@ -705,6 +926,10 @@ func (c liveCensus) degraded() string {
 // An error is returned only when NO liveness channel could be read — the one case
 // where the count is genuinely unknown and the cap must refuse.
 func (c *spawnCaps) census(ctx context.Context) (liveCensus, error) {
+	// Counted before any reader runs, not on a success path: a run whose liveness
+	// read failed still paid the decode it is being measured for, so a counter
+	// placed after the error return would under-count exactly the runs that matter.
+	recordCensusRun()
 	cen := liveCensus{live: map[string]struct{}{}}
 	c.readRegistry(ctx, &cen)
 	c.readLedger(ctx, &cen)
@@ -741,15 +966,31 @@ func (c *spawnCaps) readRegistry(ctx context.Context, cen *liveCensus) {
 }
 
 // readLedger adds the ledger's identity rows to the census.
+//
+// It prefers LedgerIdentityReader and falls back to the full Rows read: the
+// census needs five fields, and decoding the whole row is the allocation this
+// path paid on every spawn-cap check. The fallback keeps a reader that cannot
+// serve the narrow shape usable rather than refusing the census outright.
 func (c *spawnCaps) readLedger(ctx context.Context, cen *liveCensus) {
 	if c.ledger == nil {
 		cen.ledgerErr = errors.Errorf(ctx, "the session-ledger reader is not wired")
 		return
 	}
-	rows, err := c.ledger.Rows(ctx)
-	if err != nil {
-		cen.ledgerErr = err
-		return
+	var rows []LedgerIdentity
+	if reader, ok := c.ledger.(LedgerIdentityReader); ok {
+		identities, err := reader.IdentityRows(ctx)
+		if err != nil {
+			cen.ledgerErr = err
+			return
+		}
+		rows = identities
+	} else {
+		full, err := c.ledger.Rows(ctx)
+		if err != nil {
+			cen.ledgerErr = err
+			return
+		}
+		rows = identitiesFromRows(full)
 	}
 	cen.ledgerOK = true
 	// One row per session, the last one winning — the node's `ledgerBySessionId`
@@ -821,9 +1062,9 @@ func (c *spawnCaps) LiveCountSource(ctx context.Context) string {
 
 // collapseLedgerRows keeps one row per session id, the last occurrence winning,
 // in first-seen order.
-func collapseLedgerRows(rows []LedgerRow) []LedgerRow {
+func collapseLedgerRows(rows []LedgerIdentity) []LedgerIdentity {
 	index := make(map[string]int, len(rows))
-	collapsed := make([]LedgerRow, 0, len(rows))
+	collapsed := make([]LedgerIdentity, 0, len(rows))
 	for _, row := range rows {
 		if row.SessionID == "" {
 			collapsed = append(collapsed, row)

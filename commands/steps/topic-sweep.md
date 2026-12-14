@@ -8,6 +8,8 @@ user-invocable: false
 
 When: every tick
 
+⚠️ **Read a task or goal page's state in-process — never an inline `awk`/`grep`/`sed` pipeline over the page.** A page's frontmatter fields, section headings, checkbox counts and a named section body are on `vault-cli task show <name>` / `vault-cli task get <name> <key>` / `vault-cli goal show <name>`; a raw page read is the `Read` tool. The ad-hoc shell pipeline is the topic round's largest inline cost (`inline/awk`+`inline/grep`+`inline/sed` = 37.5% of Bash, measured over 8 rounds of a topic-drive manager, `2026-12-08`). The drive commands keep `Bash(awk:*)` for the resolve step's own frontmatter read; a page's state is still read with `vault-cli task show` / `Read`. File mtimes are the one exception — one batched `stat`/`vault-cli task list --json` call, never a per-file loop.
+
 Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure for this half.
 
 1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **Goal
@@ -30,7 +32,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 2. **Take the cadence verdicts the same way, and before the dispatch for the same reason.**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py \
+   claude-wrapper manager-liveness \
      --state --subject "<topic>" --branch topic --vault "<vault-root>"
    ```
 
@@ -71,7 +73,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    it to the topic manager that owns it, and render no row for it.
 
 5. **Render the table** — from the agent, or with
-   `python3 .../scripts/box-table.py` reading `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
+   `claude-wrapper box-table` reading `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
    for the frame. **Never hand-draw the box.** Say so in the tick when the fallback fires: a
    table rendered through it is one whose delegation failed.
    **Then run the pane-less report for this round's subject session** —
@@ -90,3 +92,13 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    ```
 
    ⚠️ **Without this call the topic tuple cannot honestly carry `sweep`.** The topic round sweeps every tick (router row 3), so dropping the step from the tuple would let a round that skipped its sweep report complete — the very defect the receipt exists to catch. The record call is what makes keeping it honest. ⚠️ **A delegation that failed leaves no payload** — record nothing and let the tail print `skipped: sweep`; a table rendered through the `box-table.py` fallback is still the leg's output and is recorded normally.
+
+7. **Persist the record — it is what makes the next tick free.** The topic tier renders into `~/.claude/state/manager-receipts/<slug>.sweep`, which is **not** the gate's own `<slug>.table`, so `--save` must be told where the payload is:
+
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py \
+     --vault "<vault root>" --subject "<subject>" --save \
+     --payload ~/.claude/state/manager-receipts/<slug>.sweep < /dev/null
+   ```
+
+   ⚠️ **Without this call the topic tier has no record at all**, and the frozen-tree gate cannot ever fire: `load_state` returns `{}`, the predicate's deferred diff runs against an absent list, and every tick answers NOT-FROZEN naming every future-dated row as movement. Measured 2026-12-12 on the topic "Trading Strategy Factory" — 11 rows, rounds 29–31 each ~210–350 k subagent tokens with zero acts. ⚠️ **`--save` exits 10 on a changed save and 0 on `SAVED no-change` — both are success**, so do not retry on either. ⚠️ **A failed delegation leaves no payload: skip this step**, the same rule step 6 applies to the receipt — `--save` would read nothing and exit on the empty-table refusal, which reads as a failure when the real cause is the missing render. ⚠️ **Never hand it a table on stdin and never leave its stdin open** — a non-empty stdin is refused (exit 2) and an open one is abandoned after 5 s (exit 3); run it with `< /dev/null`. ⚠️ **Order: after step 5's render, before the next tick's `--snapshot` copies the payload to `.prev`** — `recorded_at` is the payload's own mtime, so saving a payload a later snapshot has replaced records a stale render. ⚠️ **A gated tick saves nothing, and that is correct** — `recorded_at` marks the last tree *change*, not the last gate run.

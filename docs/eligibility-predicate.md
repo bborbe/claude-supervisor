@@ -80,38 +80,43 @@ reads; everything else is ignored.
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
 | `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**A task is held by `running: false`; a goal or topic keeps the legacy marker as a
-transitional fallback.** The dual read is gone for tasks — this branch removed it
-there — but goals and topics have no `running` presence bit yet, so their
-`.stopped` marker remains their only hold:
+**Every kind — task, goal and topic — is held by `running: false` alone.** The
+`.stopped` marker read is gone from the tick and from the by-name open:
 
-- `pkg/flagged_tick.go` no longer runs `standDownHolds` / `stopOutranksFlag` /
-  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and wires `SleepMarkers`
-  (the `.sleeping` read) plus `StopMarkers` (the goal/topic fallback) in
-  `main_jobs.go`.
-- `pkg/open_park.go`'s `Park` reads the page's `running: false`, then — for a
-  **goal or topic only** — the `<kind>--<slug>.stopped` marker, then the
-  `.sleeping` marker, then `defer_date`. A **task** never reads the marker.
+- `pkg/flagged_tick.go` runs no `standDownHolds` / `stopOutranksFlag` /
+  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and wires only
+  `SleepMarkers` (the `.sleeping` read) in `main_jobs.go`. The goal/topic
+  `StopMarkers` field and its read are deleted.
+- `pkg/open_park.go`'s `Park` reads the page's `running: false`, then the
+  `.sleeping` marker, then `defer_date`. It reads no marker file.
 
-So on a **task** page a leftover `stopped: true` / `stop_date`, or a leftover
-`.stopped` file, **holds nothing** — the mark is inert. On a **goal or topic** the
-marker still holds the row, exactly as on master, so nothing held today becomes
-unheld. ⚠️ The goal/topic read is **transitional**: it exists only because
-vault-api's `GoalItem`/`TopicItem` serve `running` as a plain `bool` with no
-presence bit (`HTTPVaultAPIClient.Page` refuses every non-task kind with
-`no frontmatter endpoint for kind %q`). It is deleted when a `running_set` field
-lands on those projections. Deleting the marker files and page fields is
-[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]]'s
-job. (The keep-alive's own wake guard in `pkg/subject_state.go` also stats a
-`.stopped` marker; that reader is the Cutover row's, not this one's.)
+Presence comes from vault-api on both paths: a task's from its record endpoint's
+raw frontmatter, a goal's or topic's from the list projection's `running_set`
+(vault-api, the release carrying `running_set`). `RunningSet` is what makes the hold safe — an absent
+`running` key is not a stand-down, so a newly flagged row still opens.
+
+So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
+nothing for the tick on any kind** — the mark is inert *here*. It is NOT inert
+everywhere: the task tier's Python readers still honour the page pair (see
+`docs/fleet-surface.md` § *`stop` is not a close*), and the subject guards in
+`open-queue.py`, `adopt-orphans.py` and `close-worker.py` still read the `.stopped`
+marker through `claude-wrapper manager-liveness --json`. Deleting the marker files and page fields is [[Cutover Sets running on
+Every Open Session and Deletes the .stopped Files]]'s job. (The keep-alive's own
+wake guard in `pkg/subject_state.go` reads the page's `running` first and falls
+back to a `.stopped` marker; removing that fallback is the Cutover row's, not
+this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
-opened is not reopened after a Stop until the flag sets `running` again. The
-stop-marker, stand-down and clear-flag steps are gone, and so are the legacy
-`stopped`/`stop_date`/`.stopped` readers (this branch); only the files and page
-fields remain for [[Cutover Sets running on Every Open Session and Deletes the
-.stopped Files]] to delete.
+opened is re-marked running and reopened on the next tick while its flag still
+stands. The stop-marker, stand-down and clear-flag steps are gone from the Go
+path, and so are its legacy `stopped`/`stop_date`/`.stopped` readers (this
+branch). ⚠️ That
+is the **Go** stop path only: the Python readers named above — the task tier's
+`standdown-order.py` readers and `open-queue.py`'s `claude-wrapper
+manager-liveness --json` subject guard — still read the mark. Only the files and
+page fields remain for [[Cutover Sets running on Every Open Session and Deletes
+the .stopped Files]] to delete.
 The two mechanisms to keep a row down are a future `defer_date` and
 `status: hold`.
 
@@ -132,20 +137,27 @@ because the row is already admitted.
 wins:
 
 ```
-refused → blocked → stopped → sleeping → held → liveness
+refused → blocked → sleeping → held → liveness
 ```
 
 - **refused** — a non-empty `refused` list (provenance, or `manager-row`).
 - **blocked** — a non-empty `blocked_by` list.
-- **stopped** — two arms, kind-scoped: an explicit `running: false` on a **task**
-  (`RunningSet && !Running`), or — **goals and topics only** — a legacy
-  `<kind>--<slug>.stopped` marker. The second is the transitional fallback above.
 - **sleeping** — a future `.sleeping` instant.
 - **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
   then `deferred` for a future `defer_date`.
 - **liveness** — `ABSENT` is resumed; `none` with an empty `session_id` on a
   `task` is opened fresh; anything the predicate could not prove absent is left
   alone.
+
+⚠️ **There is no `running: false` rung.** A Stop writes `running: false` and leaves
+the flag alone, so the flag still says the row should be alive: the tick re-marks
+`running: true` before the open and the row reopens on the next tick. The rung
+that used to sit here could only ever have caught an operator-flagged row — an
+unflagged or agent-set-flagged row carrying `running: false` is refused at the
+first rung, because the source applies `refusalsFor` whenever the row is not
+running — so it held exactly the rows it was meant to reopen. A row whose stop
+must stick carries no operator flag (it is refused), or a `status: hold`, or a
+future `defer_date`.
 
 **The reopen condition:** a row is opened when it survives every rung above and
 either carries `running: true` with no live session, or is an operator-flagged

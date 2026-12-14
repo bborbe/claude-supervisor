@@ -151,7 +151,7 @@ def incident_budget():
     many stall incidents, and `cmd_escalate` posts at most this many escalation cards
     -- whatever their kind, because a `permission` or `question` incident floods the
     board exactly as a stall does. The drive leg caps its own actions for the same
-    reason (`drive-unverifiable.py`, `MAX_ACTIONS`): a population that goes
+    reason (`pkg/driveunverifiable`, `MAX_ACTIONS`): a population that goes
     unverifiable together must not become a flood of cards. Measured 2026-10-22: one
     round opened 117 stall incidents and every one of them became a board card,
     because the action leg had a cap and this leg did not.
@@ -221,7 +221,7 @@ def _live_rows():
         result = subprocess.run(
             [
                 sys.executable,
-                os.path.join(HERE, "session-liveness.py"),
+                os.path.join(HERE, "liveness-oracle.py"),
                 "--list",
                 "--json",
             ],
@@ -345,7 +345,7 @@ def _id_keys(session_id):
 def live_sessions():
     """Every session the heartbeat store lists, or None when the probe failed.
 
-    ⚠️ A session ABSENT from this set is GONE, not silent. `session-liveness.py`
+    ⚠️ A session ABSENT from this set is GONE, not silent. `liveness-oracle.py`
     separates absent from unknown precisely so a reader can tell them apart, and the
     distinction is the whole point: a stall is a running session that is not moving,
     while a session that no longer exists has nothing to investigate and no card the
@@ -374,7 +374,7 @@ def live_states():
     * `state` is the heartbeat store's event-driven activity, written by the
       `Notification` / `UserPromptSubmit` / `Stop` hooks: `busy` / `idle` /
       `waiting-on-operator`. ⚠️ `unstamped` and `live` are NOT hook values — the
-      producer substitutes them when it finds no row (`session-liveness.py:858`,
+      producer substitutes them when it finds no row (`liveness-oracle.py:858`,
       `:876`), so a fixture must expect them.
 
     ⚠️ Returns `None`, never `{}`, on a failed probe: an empty mapping would make
@@ -899,7 +899,7 @@ def cmd_escalate(args):
 def read_drive_ledger(path):
     """{session_id: (verdict, unverifiable_streak)} from the fleet-drive ledger.
 
-    ⚠️ **The streak is READ, never recounted.** `scripts/drive-unverifiable.py`
+    ⚠️ **The streak is READ, never recounted.** `pkg/driveunverifiable`
     already owns that measurement — it advances `unverifiable_streak` per entry,
     consecutive only when `unverifiable_round` equals the ledger's own `round`, and
     resets it on any other verdict. A second counter here would be a second answer
@@ -956,7 +956,7 @@ def cmd_stall(args):
     recovers is reset by the drive leg before it ever reaches here — which is the
     whole reason the threshold exists.
 
-    ⚠️ This does not count rounds. `drive-unverifiable.py` does, and reading its
+    ⚠️ This does not count rounds. `pkg/driveunverifiable` does, and reading its
     streak is what keeps one measurement in one place.
 
     ⚠️ **A session that is GONE is skipped, not filed.** The drive ledger keeps

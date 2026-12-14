@@ -13,7 +13,7 @@ import (
 
 // init registers the `claude-wrapper fleet-keepalive` subcommand — the fleet
 // tier's keep-alive detector, ported from `scripts/fleet-keepalive.py`. Its
-// caller is `scripts/fleet-keeper.py`, which probes it as a subprocess.
+// caller is `fleet-keeper`, which probes it as a subprocess.
 func init() {
 	registerSubcommand("fleet-keepalive", func(argv []string) int {
 		runner := &fleetkeepalive.Runner{Out: os.Stdout}

@@ -11,7 +11,7 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// StoodDownCandidate is one `<slug>` row `manager-liveness.py --stood-down-past`
+// StoodDownCandidate is one `<slug>` row `manager-liveness --stood-down-past`
 // reported.
 type StoodDownCandidate struct {
 	// Slug is the marker's name, `<branch>--<base>`.
@@ -22,7 +22,7 @@ type StoodDownCandidate struct {
 	Base string
 }
 
-// ParseStoodDownCandidates reads `manager-liveness.py --stood-down-past`'s rows.
+// ParseStoodDownCandidates reads `manager-liveness --stood-down-past`'s rows.
 //
 // ⚠️ **Each row is `<age-seconds>\t<slug>`, not a bare slug.** The script's own
 // emitting line is `print(f"{int(age)}\t{s}")`, so a parser that skips lines
@@ -55,7 +55,7 @@ func ParseStoodDownCandidates(ctx context.Context, output string) ([]StoodDownCa
 		}
 		branch, base, split := strings.Cut(slug, "--")
 		if !split {
-			// ⚠️ A BARE slug is a LEGACY marker (manager-liveness.py calls it
+			// ⚠️ A BARE slug is a LEGACY marker (manager-liveness calls it
 			// "marker present (legacy record)"): the branch prefix arrived later.
 			// Measured 2026-11-20 — the first live tick returned a hard error for
 			// `data-division-documentation`, which failed the whole leg and left

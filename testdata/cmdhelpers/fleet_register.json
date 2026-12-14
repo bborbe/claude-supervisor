@@ -1,0 +1,152 @@
+[
+  {
+    "name": "writes the registration",
+    "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "--vault",
+      "private-personal"
+    ],
+    "stdout": "registered Fleet Manager (fleet) -> <DIR>/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "branch": "fleet",
+        "resolved_at": "<TS>",
+        "subject": "Fleet Manager",
+        "vault": "private-personal"
+      }
+    }
+  },
+  {
+    "name": "vault defaults to the cwd basename",
+    "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ],
+    "stdout": "registered Fleet Manager (fleet) -> <DIR>/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "branch": "fleet",
+        "resolved_at": "<TS>",
+        "subject": "Fleet Manager",
+        "vault": "some-vault"
+      }
+    }
+  },
+  {
+    "name": "re-running is idempotent",
+    "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "--vault",
+      "v"
+    ],
+    "stdout": "registered Fleet Manager (fleet) -> <DIR>/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "branch": "fleet",
+        "resolved_at": "<TS>",
+        "subject": "Fleet Manager",
+        "vault": "v"
+      }
+    }
+  },
+  {
+    "name": "refuses a traversal id",
+    "args": [
+      "--session-id",
+      "../evil",
+      "--vault",
+      "v"
+    ],
+    "stdout": "REFUSED\tno usable session id ('../evil') — cannot name the registration file\n",
+    "stderr": "",
+    "exit": 1,
+    "files": {}
+  },
+  {
+    "name": "refuses a dot id",
+    "args": [
+      "--session-id",
+      ".",
+      "--vault",
+      "v"
+    ],
+    "stdout": "REFUSED\tno usable session id ('.') — cannot name the registration file\n",
+    "stderr": "",
+    "exit": 1,
+    "files": {}
+  },
+  {
+    "name": "refuses a backslash id",
+    "args": [
+      "--session-id",
+      "a\\b",
+      "--vault",
+      "v"
+    ],
+    "stdout": "REFUSED\tno usable session id ('a\\\\b') — cannot name the registration file\n",
+    "stderr": "",
+    "exit": 1,
+    "files": {}
+  },
+  {
+    "name": "refuses an empty id",
+    "args": [
+      "--session-id",
+      "",
+      "--vault",
+      "v"
+    ],
+    "stdout": "REFUSED\tno usable session id ('') — cannot name the registration file\n",
+    "stderr": "",
+    "exit": 1,
+    "files": {}
+  },
+  {
+    "name": "honours SUPERVISOR_WORKER_MANAGER_DIR",
+    "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "--vault",
+      "v"
+    ],
+    "stdout": "registered Fleet Manager (fleet) -> <DIR>/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "branch": "fleet",
+        "resolved_at": "<TS>",
+        "subject": "Fleet Manager",
+        "vault": "v"
+      }
+    }
+  },
+  {
+    "name": "falls back to WORKER_MANAGER_STATE_DIR",
+    "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "--vault",
+      "v"
+    ],
+    "stdout": "registered Fleet Manager (fleet) -> <DIR>/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "branch": "fleet",
+        "resolved_at": "<TS>",
+        "subject": "Fleet Manager",
+        "vault": "v"
+      }
+    }
+  }
+]

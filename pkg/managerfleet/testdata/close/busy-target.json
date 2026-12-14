@@ -1,0 +1,23 @@
+{
+  "args": [
+    "--dry-run",
+    "cccccccc-0000-0000-0000-000000000003"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "cccccccc-0000-0000-0000-000000000003",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "cli",
+        "status": "working",
+        "name": "w1"
+      }
+    }
+  },
+  "stdout_first_line": "busy-target",
+  "stdout_tokens": [
+    "busy-target"
+  ],
+  "exit_code": 1
+}

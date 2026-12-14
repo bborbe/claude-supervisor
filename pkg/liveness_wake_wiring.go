@@ -25,7 +25,9 @@ type WakeWiring struct {
 	Vault string
 	// WeztermBin is the terminal the pane reads and writes go through.
 	WeztermBin string
-	// GuardScript is `pane-wake-guard.py`, still exec'd — it is its own port.
+	// GuardScript is no longer executed: `runWakeGuard` calls the ported verdict
+	// in-process. The field is retained only so `main_jobs.go` keeps compiling until
+	// it is removed; setting it has no effect.
 	GuardScript string
 	// GuardTimeout bounds one guard call.
 	GuardTimeout time.Duration
@@ -48,6 +50,7 @@ func NewWakeFunc(w WakeWiring) func(
 	pidTTY := NewPIDTTY()
 	sendText := NewPaneSender(w.WeztermBin)
 	paneText := NewPaneTextReader(w.WeztermBin)
+	paneEscapes := NewPaneEscapesReader(w.WeztermBin)
 
 	return func(ctx context.Context, subject, vault string) string {
 		_ = vault
@@ -70,13 +73,14 @@ func NewWakeFunc(w WakeWiring) func(
 					return isHeadlessSession(ctx, registryRecords, pidTTY, sessionID)
 				},
 				Guard: func(ctx context.Context, pane, subjectState string) string {
-					return runWakeGuard(ctx, w.GuardScript, guardTimeout, pane, subjectState)
+					return runWakeGuard(ctx, guardTimeout, pane, subjectState, paneEscapes)
 				},
 				ReadState: func(ctx context.Context, subject, branch string) string {
 					// One source of truth: the in-process manager-liveness runner, not a
 					// second copy of its rules. `--state` prints `STATE\tslug\tdetail`.
 					var out, errOut bytes.Buffer
-					managerliveness.NewRunner(&out, &errOut).Run(ctx,
+					managerliveness.NewRunner(&out, &errOut,
+						managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx,
 						[]string{"--state", subject, "--branch", branch, "--vault", w.Vault})
 					line := strings.TrimSpace(out.String())
 					if line == "" {
@@ -118,33 +122,32 @@ func isHeadlessSession(
 	return true
 }
 
-// runWakeGuard is `pane-wake-guard.py`'s verdict line for the pane.
+// Ported from `scripts/pane-wake-guard.py`: the pane's verdict line.
 //
 // Any failure is a SKIP, never a wake: a guard that could not answer must not licence
 // typing into a live pane.
+//
+// ⚠️ **The verdict is now in-process — this is the exec-path switch.** The Python used
+// to run here as the Python guard, `--pane-id … --allow-machine-wait`,
+// which is why `pane-wake-guard` was the one script this task could make fully
+// interpreter-free: its only other consumer is a `_load` from Python, and the caller here
+// is Go. `script` is retained in the signature for the config surface (`GuardScript`)
+// until that field is removed; it is deliberately unused.
+//
+// `allowMachineWait` is true because the Python call always passed
+// `--allow-machine-wait`, and `blockedReason` is empty because it never passed
+// `--blocked-reason` — preserving both keeps the verdict identical.
+//
+// `readPane` is injected so a test can drive the read → verdict → string path without a
+// terminal; production passes `NewPaneEscapesReader(w.WeztermBin)`.
 func runWakeGuard(
 	ctx context.Context,
-	script string,
 	timeout time.Duration,
 	pane, subjectState string,
+	readPane func(context.Context, string) *string,
 ) string {
 	guardCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	args := []string{"--pane-id", pane, "--allow-machine-wait"}
-	if subjectState != "" {
-		args = append(args, "--subject-state", subjectState)
-	}
-	out, _, code, err := runScript(guardCtx, PythonBin,
-		append([]string{expandedDir(script)}, args...)...)
-	if err != nil {
-		return "error:" + err.Error()
-	}
-	if code != 0 && strings.TrimSpace(out) == "" {
-		return "error:no-verdict"
-	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
-		return "error:no-verdict"
-	}
-	return strings.TrimSpace(lines[0])
+	text := readPane(guardCtx, pane)
+	return PaneGuardVerdictWithReason(text, true, subjectState, "")
 }

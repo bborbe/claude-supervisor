@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 // SessionHeader is the header a calling session identifies itself with.
@@ -39,6 +40,7 @@ const (
 	ToolSpawnAgent             ToolName = "spawn_agent"
 	ToolSendAgentMessage       ToolName = "send_agent_message"
 	ToolRunSlashCommand        ToolName = "run_slash_command"
+	ToolSetGoal                ToolName = "set_goal"
 	ToolListAgents             ToolName = "list_agents"
 	ToolAgentStatus            ToolName = "agent_status"
 	ToolStopAgent              ToolName = "stop_agent"
@@ -50,6 +52,7 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolFleetSetGoal           ToolName = "fleet_set_goal"
 	ToolManagerCensus          ToolName = "manager_census"
 	ToolManagerDrive           ToolName = "manager_drive"
 	ToolManagerPark            ToolName = "manager_park"
@@ -70,6 +73,7 @@ func RosterToolNames() []ToolName {
 		ToolSpawnAgent,
 		ToolSendAgentMessage,
 		ToolRunSlashCommand,
+		ToolSetGoal,
 		ToolSetAgentPermissionMode,
 		ToolAnswerPermission,
 		ToolAwaitPermission,
@@ -78,6 +82,7 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolFleetSetGoal,
 		ToolManagerCensus,
 		ToolManagerDrive,
 		ToolManagerPark,
@@ -126,6 +131,12 @@ type RosterToolServer struct {
 	// lands and only the card close is skipped, which is the correct degradation
 	// for a daemon started without an attention store.
 	Board BoardStore
+	// OpenCards reads the attention store's open set so a park this daemon does
+	// not hold in-process still lists. A branch-session manager's park lives in
+	// another daemon's memory, so the local Supervisor.List cannot see it; the
+	// store is the one record that can. Nil is legal — a daemon started without
+	// a store serves only its own parks, exactly as before.
+	OpenCards OpenCardReader
 	// A2A owns the docker / k8s workers: the create and stop calls, the turn
 	// plane and the push channel. Nil means the A2A tools refuse, which is the
 	// correct answer for a daemon started without a controller configured.
@@ -141,6 +152,18 @@ type RosterToolServer struct {
 	// Vaults resolves a headless spawn's `vault` to its directory. Nil means a
 	// headless spawn must pass `cwd`.
 	Vaults VaultLister
+	// VaultAPI lists a vault's task rows, so the resume guard, the restart prompt
+	// and the headless model chain read a task's `status:`, `launcher:` and
+	// session set from the index instead of opening every task page in every
+	// vault. Nil is legal and fails CLOSED: every reader reports the index
+	// unavailable rather than "no task claims this session", which is the
+	// direction that would authorise a resume it could not verify.
+	VaultAPI VaultTaskRows
+	// TaskIndex answers "which task does this session hold" from the rows the
+	// flagged tick has already read, so a resume does not open every task file in
+	// every vault. Nil is legal and falls back to the scan, which is what a daemon
+	// whose tick has not run yet does.
+	TaskIndex *TaskIndexHolder
 	// OwnVault is the vault family this daemon serves. A spawn into another family
 	// is refused before any side effect, so a worker cannot be held by a daemon
 	// whose manager never queries its parks. The zero value disables the guard.
@@ -190,22 +213,21 @@ type RosterToolServer struct {
 	// POST /api/1.0/managers/park serves. Nil means manager_park refuses with
 	// "manager_park is not wired".
 	Park ManagerParker
-	// Scripts runs claude-supervisor's answer-path probe before a headless
-	// spawn_agent creates a child. A headless worker's permission gates park with
-	// the session that spawned it and no other session can release them, so a
-	// spawner whose probe reads non-OK opens a worker that dies on the 15-minute
-	// deny. Nil refuses the spawn rather than opening it unguarded.
+	// Scripts runs claude-supervisor's answer-tier probe. A headless worker's
+	// permission gates park with the session that spawned it and no other session
+	// can release them, so a spawner whose probe reads non-OK opens a worker that
+	// dies on the 15-minute deny.
 	Scripts ScriptRunner
-	// AnswerPathScript is the probe's path (DefaultAnswerPathCheckScript). Empty
-	// refuses a headless spawn for the same reason Scripts nil does: the guard
-	// never fails open.
-	AnswerPathScript string
-	// PermissionTierScript is claude-supervisor's permission-tier.py
-	// (DefaultPermissionTierScript). answer_permission refuses an operator-tier
-	// park rather than settling it, so a manager cannot breach the SC3 placement
-	// control. Empty refuses the same way AnswerPathScript does: the guard never
-	// fails open.
-	PermissionTierScript string
+	// AnswerPathCheck answers whether a session has an answer path, returning the
+	// refusal text when it does not. Nil means answerpath.Check — the in-process
+	// port of scripts/answer-path-check.py — so the live spawn path spawns no
+	// Python. A test sets it to a stub.
+	AnswerPathCheck AnswerPathChecker
+	// PermissionTierEntries is the manager allowlist the classifier matches. answer_permission
+	// refuses an operator-tier park rather than settling it, so a manager cannot breach the
+	// SC3 placement control. Empty is the fail-closed reading — nothing is `allowlist` — and
+	// the classifier's own `operator` verdicts still refuse.
+	PermissionTierEntries []permissiontier.AllowlistEntry
 	// TierRefusalRecorder persists an operator-tier refusal against the park it
 	// refused, so the timeout denial can name its cause instead of returning the
 	// same sentence for a refused park and one that reached nobody. Nil records
@@ -388,6 +410,8 @@ func (s *RosterToolServer) invoke(
 		return s.sendAgentMessage(ctx, args)
 	case ToolRunSlashCommand:
 		return s.runSlashCommand(ctx, args)
+	case ToolSetGoal:
+		return s.setGoal(ctx, args)
 	case ToolListAgents:
 		return s.listAgents(ctx)
 	case ToolAgentStatus:
@@ -410,6 +434,8 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolFleetSetGoal:
+		return s.fleetSetGoal(ctx, args)
 	case ToolManagerCensus:
 		return s.managerCensus(ctx)
 	case ToolManagerDrive:
@@ -588,7 +614,7 @@ func (s *RosterToolServer) headlessModel(
 	if err != nil || vault == nil {
 		return ""
 	}
-	if model := TaskLauncherModel(vault.Path, body.Task); model != "" {
+	if model := TaskLauncherModel(ctx, s.VaultAPI, vault.Name, body.Task); model != "" {
 		return model
 	}
 	launcher, _, err := launcherForVault(ctx, vault)
@@ -620,7 +646,7 @@ func (s *RosterToolServer) headlessMCPConfigs(
 	if err != nil || vault == nil {
 		return nil
 	}
-	if launcher := TaskLauncher(vault.Path, body.Task); launcher != "" {
+	if launcher, _ := TaskLauncher(ctx, s.VaultAPI, vault.Name, body.Task); launcher != "" {
 		if config := LauncherMCPConfig(launcher); config != "" {
 			return []string{config}
 		}
@@ -741,6 +767,7 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 		return "", errors.Wrapf(ctx, err, "list sessions failed")
 	}
 	rows := make([]map[string]any, 0, len(sessions))
+	seen := make(map[string]struct{}, len(sessions))
 	for index := range sessions {
 		if sessions[index].Question == nil {
 			continue
@@ -765,8 +792,77 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 			row["file_path"] = path
 		}
 		rows = append(rows, row)
+		seen[sessions[index].ID] = struct{}{}
+	}
+	// The store is the second source for "is a park open". A park held by a
+	// daemon this process does not own — a branch-session manager — never
+	// appears in Supervisor.List, so without this read the manager that owns the
+	// work reads an empty gate list while its worker waits. One predicate, one
+	// source per park class: the local rows above stay authoritative for this
+	// daemon's own parks, and the store supplies the rest. Nothing is copied.
+	//
+	// ⚠️ A store read that fails is an ERROR, never an empty list: "unreadable"
+	// and "no parks" must not render alike, or a manager is told a gate does not
+	// exist when the truth is that it could not be checked.
+	if s.OpenCards != nil {
+		readCtx, cancel := context.WithTimeout(ctx, pendingStoreTimeout)
+		defer cancel()
+		openIDs, err := s.OpenCards.OpenSessionIDs(readCtx)
+		if err != nil {
+			return "", errors.Wrapf(
+				ctx, err, "attention store unreadable — pending_permissions is unknown, not empty",
+			)
+		}
+		for id := range openIDs {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			// Only a session-shaped producer can be a pending permission. The
+			// store's open set also carries ack/condition reports the daemon
+			// itself posts — `fleet-pusher-watch`, `claude-wrapper-vault-probe`,
+			// `claude-wrapper-stalled-row` — whose producer id is a static
+			// string, not a session. Emitting those would put pseudo-agent rows
+			// in every manager's gate list for a routine input.
+			if !isSessionID(id) {
+				continue
+			}
+			rows = append(rows, map[string]any{
+				"agent_id": id,
+				"source":   "attention-store",
+				"kind":     "store-open",
+			})
+		}
 	}
 	return marshalJSON(ctx, rows)
+}
+
+// pendingStoreTimeout bounds the attention-store read inside pending_permissions
+// so a slow or down store cannot hang a manager's gate-list poll.
+const pendingStoreTimeout = 750 * time.Millisecond
+
+// isSessionID reports whether id has the shape of a session UUID (8-4-4-4-12
+// hex). A card's producer id is a session when the card is a park, but a static
+// string when it is an ack/condition report (`fleet-pusher-watch`,
+// `claude-wrapper-stalled-row`, ...). Only a session-shaped producer can be a
+// pending permission, so this is what keeps a routine report out of a manager's
+// gate list.
+func isSessionID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, r := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // readPushConfig reads a worker's push config back from the worker itself.
@@ -1210,7 +1306,8 @@ func (s *RosterToolServer) spawnAgent(
 	// The node's `spawnA2AWorker` checks the worker cap and the start rate too: a
 	// cluster worker is a different SHAPE of worker, not a different population.
 	// The manager cap stays local-only, as it is there.
-	if err := s.enforceWorkerCaps(ctx, body, ""); err != nil {
+	reservation, err := s.enforceWorkerCaps(ctx, body, "")
+	if err != nil {
 		return "", err
 	}
 	agent, err := s.A2A.Spawn(ctx, a2a.SpawnArgs{
@@ -1227,9 +1324,17 @@ func (s *RosterToolServer) spawnAgent(
 		Shipping:    body.Shipping,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
-	return marshalJSON(ctx, agent.View(s.A2A.Registry))
+	view := agent.View(s.A2A.Registry)
+	// ⚠️ Deliberately NOT bound. `agent_id`/`worker_id` are the A2A controller's
+	// own handles; the census's live set is keyed on the session id from the
+	// registry and heartbeat store, so binding to either would never match and the
+	// reservation would sit until expiry while looking released. The A2A path also
+	// writes no local ledger row, so this reservation is its ONLY accounting —
+	// leaving it unbound is what counts the worker, and the window is its bound.
+	return marshalJSON(ctx, view)
 }
 
 // sendAgentMessage sends one further turn to an existing A2A worker.
@@ -1369,7 +1474,8 @@ func (s *RosterToolServer) spawnTabAgent(
 	if err != nil {
 		return "", err
 	}
-	if err := s.enforceCaps(ctx, body, SpawnModeInteractive); err != nil {
+	reservation, err := s.enforceCaps(ctx, body, SpawnModeInteractive)
+	if err != nil {
 		return "", err
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
@@ -1384,8 +1490,11 @@ func (s *RosterToolServer) spawnTabAgent(
 		ModeSource:       resolution.Source,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
+	// Bound so the census releases the reservation once the tab's session is live.
+	bindReservation(s.Caps, reservation, result.SessionID)
 	return marshalJSON(ctx, result)
 }
 
@@ -1408,7 +1517,7 @@ func (s *RosterToolServer) enforceCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	var manager func(ctx context.Context) (kind string, roots []string)
 	if strings.TrimSpace(body.Role) == RoleManager {
 		manager = func(ctx context.Context) (string, []string) {
@@ -1420,7 +1529,6 @@ func (s *RosterToolServer) enforceCaps(
 	}
 	return enforceSpawnCaps(ctx, s.Caps, mode, manager, body.OperatorNamed)
 }
-
 // enforceWorkerCaps runs the worker cap and reserves a start slot.
 //
 // Shared with the A2A path, which the node holds to these two and not to the
@@ -1431,14 +1539,27 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	if s.Caps == nil {
-		return nil
+		return "", nil
 	}
-	if err := s.Caps.CheckWorker(ctx, mode, body.OperatorNamed); err != nil {
-		return err
+	// checkMode is the caller's resolved mode; reserveMode names the population the
+	// reservation belongs to. For the A2A path checkMode is "" (no mode sub-cap
+	// applies) but the reservation must still be charged to `a2a`, not to the
+	// interactive sub-cap it would otherwise fall into.
+	reserveMode := mode
+	if reserveMode == "" {
+		reserveMode = "a2a"
 	}
-	return s.Caps.ReserveStart(ctx)
+	reservation, err := admitWorker(ctx, s.Caps, mode, reserveMode, body.OperatorNamed)
+	if err != nil {
+		return "", err
+	}
+	if err := s.Caps.ReserveStart(ctx); err != nil {
+		releaseReservation(s.Caps, reservation)
+		return "", err
+	}
+	return reservation, nil
 }
 
 // vaultRoots returns the configured vault directories, or nil when the list
@@ -1705,8 +1826,10 @@ func (s *RosterToolServer) recordStop(ctx context.Context, row *AgentRow, caller
 func rosterToolDefinitions() []any {
 	definitions := append(spawnToolDefinitions(), parkToolDefinitions()...)
 	definitions = append(definitions, runSlashCommandToolDefinition())
+	definitions = append(definitions, setGoalToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, fleetSetGoalToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, managerDriveToolDefinition())
 	definitions = append(definitions, managerParkToolDefinition())
@@ -1861,6 +1984,15 @@ func parkToolDefinitions() []any {
 						"selection, and the child's schema rejects `answers: null`.",
 					"additionalProperties": map[string]any{"type": "string"},
 				},
+				"message": stringProp(
+					"Text the deny delivers to the worker. On a question-kind park this is " +
+						"the only field that reaches it — a deny takes the message arm, so " +
+						"`answers` is dropped and an empty message arrives as the bare " +
+						"`denied by claude-wrapper`. Prefix it with the voice that answered: " +
+						"`Manager answer, via supervisor: <option>` for your own decision. " +
+						"When `answers` is given and this is omitted, the chosen label is " +
+						"folded into a `Manager answer, via supervisor: <label>` message.",
+				),
 			},
 			"agent_id", "request_id", "behavior"),
 		toolDef(ToolAwaitPermission,

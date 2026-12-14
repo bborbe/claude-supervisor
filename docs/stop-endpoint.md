@@ -29,9 +29,8 @@ queues the request, as the park does; a request whose connection ends while it
 is queued is a `500` and nothing was written.
 
 Once the slot is held the whole stop runs under a 4-minute bound (`StopTimeout`)
-detached from the request: a client that disconnects does not stop close-worker.py
-halfway. Every vault-cli and script call runs under that bound (close-worker.py
-also under its own runner timeout, `CloseWorkerTimeout`, 3 min).
+detached from the request: a client that disconnects does not stop the close
+halfway. Every vault-cli call runs under that bound.
 
 ## Steps, in order
 
@@ -78,9 +77,30 @@ also under its own runner timeout, `CloseWorkerTimeout`, 3 min).
    stop failure is `refused:close-worker-unrunnable`.
 
    A session the table does not hold (a tab session, another daemon's child)
-   goes to close-worker.py through the park's closer, unchanged. Exit 0 →
-   `closed`. A refusal → `refused:<token>` with the script's sentence as
+   goes to the closer — the in-process port of `close-worker.py` — through the
+   park's closer, with **one** of its guards dropped: the task gate. Exit 0 →
+   `closed`. A refusal → `refused:<token>` with the closer's sentence as
    `detail`; a closer that could not run → `refused:close-worker-unrunnable`.
+
+## The task gate does not apply to a Stop
+
+Every other close refuses `task-not-terminal` while the session still holds a
+non-terminal page: an exited headless worker is parked awaiting a continuation,
+so closing it would discard work. **A Stop is the opposite act.** It exists to
+end a live session on a page that stays live — a flagged row has `running` set
+again by the next tick and is reopened, an unflagged one stays closed — and
+every row a user would Stop is `in_progress`. Applying the gate here refused
+`closed` for exactly the rows Stop exists for, while the daemon's own-child
+branch below never applied it at all: the same row closed or refused depending
+only on whether the child table happened to hold the session.
+
+So the Stop path runs `managerfleet.NewInProcessStopCloser`, which is the plain
+closer minus the three task-gate answers (`task-not-terminal`, `gate-uncarded`,
+`task-unresolved`). The gate stays on every other close — the park,
+`/supervisor:close`, and the flagged tick's `CloseGuarded` — where a close is a
+claim that the work is finished. Nothing else relaxes: `held-session`,
+`busy-target`, `gate-held`, `dirty-worktree` and the live-workers guards all
+still refuse a Stop.
 
 ## Response
 

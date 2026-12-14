@@ -23,8 +23,8 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 
 <constraints>
 - **Run the script, never a substitute.** Every verdict comes from `claude-wrapper round-readings`, which
-  reuses `session-ids.py`, `session-liveness.py`, `who-needs-me.py` and
-  `gate-owner-filter.py` rather than re-deriving them. A reading you assembled another way is
+  reuses the id-set, liveness, registry and gate-owner readers rather than
+  re-deriving them. A reading you assembled another way is
   not this leg's answer.
 - **Never act.** No spawning, no resuming, no messaging, no nudging, no TTS, no compaction.
   You report; the caller acts.
@@ -61,7 +61,8 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 
    ```bash
    claude-wrapper round-readings \
-     --tracked "<tracked>" --subject "<subject>" --vault "<vault>" --interval <interval>
+     --tracked "<tracked>" --subject "<subject>" --vault "<vault>" --interval <interval> \
+     --require-receipt
    ```
 
    It prints the path of the document it wrote under
@@ -69,6 +70,16 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
    line when it cannot compute (an unreadable tracked set, an unresolvable vault). ⚠️ **Quote
    the `REFUSED:` line verbatim and stop** — a refusal is not a degradation, and a partial
    document renders a table that reads as a completed sweep.
+
+   ⚠️ **`--require-receipt` is load-bearing, and you must not drop it.** It makes this leg
+   refuse when the round's receipt window is not open, which is the only guard that reaches a
+   manager who never opened `commands/steps/round-readings.md`: measured 2026-12-11 (topic
+   manager `29eee251`, `0.445.1`), a round read router rows 0a and 1, reconstructed row 2 as
+   "dispatch the readings reader", and skipped step 1 — so `--start` never ran, this leg wrote
+   `round_started_at: 0` without complaint, and the round's tail reported `skipped: receipt`
+   only after every leg had run. ⚠️ **The refusal is not yours to repair:** never run
+   `manager-receipt.py --start` to clear it (see the constraint below); hand the `REFUSED:`
+   line back and let the caller run the head and re-dispatch.
 
 3. **Verify the document before you report it — and before it reaches the receipt.** Read the
    file and check four things; they are the shape the sweep reader consumes, and a document that

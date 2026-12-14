@@ -288,12 +288,12 @@ A wrapper-backed worker (a `cc-*` launcher child, `mode: headless`) is parked in
 **store card**, and that is the path `agents/gate-answerer.md` uses:
 
 ```
-python3 scripts/attention-answer.py answer <store item id> --by <arm> --decision allow
+claude-wrapper attention-answer answer <store item id> --by <arm> --decision allow
 ```
 
 The `claude-wrapper` daemon polls the store and settles the child's park with the card's
 `decision` (`pkg/board.go`, `BoardDelivery`, carrier `claude-wrapper:board`), then writes the
-delivery report `attention-answer.py` waits on — `ANSWERED` + `DELIVERY: delivered` only when it
+delivery report `claude-wrapper attention-answer` waits on — `ANSWERED` + `DELIVERY: delivered` only when it
 landed, `RECORDED` + `NOT_DELIVERED`/`UNCONFIRMED` (exit 3) when it did not. It settles only a
 `permission` card carrying `allow`/`deny`, whose `producer_id` is the parked child, whose session
 is `headless`, and which does not predate the park it would settle. Measured 2026-11-18: of the last 60
@@ -413,6 +413,8 @@ The `via` field in `permissions.jsonl` names the arm that answered, so a gate-an
 
 A `question`-kind park answered through the gate-answerer therefore records `(via: gate-answerer, decided_by: store)`, distinguishable from a board click (`wrapper`, `store`) and a by-hand answer (`wrapper`, `manager`).
 
+The **`question` kind takes this same rubric — there is no second one.** A headless worker's parked `AskUserQuestion` is judged by the two clauses below (the recommended option is work the brief already names, and is not scope-changing) and by the same always-left list — **except its hook-menu entry**, which names a *tab* modal answered by keystroke; a headless worker's park is not a modal, and answering it by text is exactly what this kind exists to do. `agents/gate-answerer.md` step 5c is the procedure. The answer is the one difference: a question is posted as **`deny` + `Manager answer, via supervisor: <label>`**, never `allow` — `allow` would let the tool run in a tty-less session and wait ~11 minutes before the worker exits unanswered. `decide_question` has already enforced exactly one question, not `multiSelect`, exactly one recommended option, no operator-only class, a readable brief and exactly one stamping page, so the answerer re-derives none of it.
+
 | Card | Answered with | Answered when |
 |---|---|---|
 | `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold (`session-holds.json` — the operator's durable do-not-work mark, still live and still checked for pick cards), the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
@@ -421,14 +423,14 @@ A `question`-kind park answered through the gate-answerer therefore records `(vi
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
 merge or release (a tag, a publish), a delete, a force push, secrets or credentials, a live trade,
 a TDR, any `approve:`. Also left: an `approve`-class card that is not a routine `command-approval:` card (see the next section), a pick with no recommended option or
-with several, a hook menu (an `AskUserQuestion` modal — answered by keystroke, never by text), a
+with several, a hook menu (a **tab** `AskUserQuestion` modal in a manager's own pane — answered by keystroke, never by text; a headless worker's *park* is a different artifact and **is** answered by text, under the `question` kind), a
 pick whose producer is not a worker session, and any pick whose scope the answerer cannot tie to
 a line of the task file. *Not scope-changing* means what rubric clause (c) above means, plus: it
 does not abort, complete, hold or defer the task.
 
 The answer goes through the same store-card path — `gate-answer-check.py --answer`, which
-re-checks and then runs `attention-answer.py answer <id> --answer-text "Manager answer, via
-supervisor: <label>" --answerer manager`. `attention-answer.py` refuses `--answer-text` while
+re-checks and then runs `claude-wrapper attention-answer answer <id> --answer-text "Manager answer, via
+supervisor: <label>" --answerer manager`. `claude-wrapper attention-answer` refuses `--answer-text` while
 `PICK_ANSWERING_ENABLED` is false, refuses any answerer other than `operator` / `manager`
 (`--answerer` has no default), and refuses the `supervisor:gate-answerer` arm unless it answers as
 `manager`. The attention-controller carries it (carrier `watcher:attention-watcher`: typed into a
@@ -507,8 +509,8 @@ Three facts follow, and each is quoted from source rather than assumed:
 
 1. **A tab worker's prompt is a live prompt, and the hook runs on it.** The hook is `PermissionRequest`-matched, so it fires for a tab worker exactly as for a headless one — the tab is where the prompt is rendered, not a different gate type.
 2. **The answer is carried from the store, not from the pane.** `attention-controller-permission-answer-hook` streams the store and hands the stored answer to the waiting prompt, so the party that writes the store record is the party that answers — no keystroke in the worker's pane is required.
-3. **A manager may write that record only within its tier.** `scripts/attention-answer.py`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
+3. **A manager may write that record only within its tier.** `claude-wrapper attention-answer`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
 
-**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `attention-answer.py answer <item_id> --decision allow|deny`, not through a board button.
+**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `claude-wrapper attention-answer answer <item_id> --decision allow|deny`, not through a board button.
 
 Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.

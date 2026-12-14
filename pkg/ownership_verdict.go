@@ -49,7 +49,7 @@ var UndecidableSessionVerdicts = []string{
 	SessionVerdictMalformed,
 }
 
-// Loop probe words — `manager-liveness.py --state`'s vocabulary, plus this
+// Loop probe words — `manager-liveness --state`'s vocabulary, plus this
 // package's own word for "the probe could not answer at all".
 const (
 	LoopStateNone        = "NONE"
@@ -71,7 +71,7 @@ const (
 	LoopStateUnreadable = "UNREADABLE"
 )
 
-// LoopStates is the closed vocabulary `manager-liveness.py --state` may answer.
+// LoopStates is the closed vocabulary `manager-liveness --state` may answer.
 // An unrecognised word is the instrument's answer, not the subject's, and is
 // read as `UNREADABLE` — never `INVALID`, which the action ladder restarts a
 // LIVE manager on.

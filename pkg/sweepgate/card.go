@@ -38,6 +38,31 @@ func CardBuilder(cfg Config) CardFunc {
 // The sources, order and fallback rules are identical to ReadFeed; the only
 // difference is that nothing is collapsed.
 func OpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
+	if cfg.cards == nil {
+		return readOpenCards(ctx, cfg)
+	}
+	if !cfg.cards.read {
+		cfg.cards.cards, cfg.cards.err = readOpenCards(ctx, cfg)
+		cfg.cards.read = true
+	}
+	return cfg.cards.cards, cfg.cards.err
+}
+
+// cardsMemo is one pass's read of the open cards.
+//
+// Every subject of a pass builds its card from the same list, and rebuilding it
+// per subject was the daemon's largest single allocation term: measured
+// 2026-12-11 on pid 74020, `OpenCards` was 595 MB cum of a 122 MB/s
+// `alloc_space` rate — 24 % of it — while the sweep-gate's own share of CPU was
+// 1.78 %. One read per pass is the same list at a ninth of the cost.
+type cardsMemo struct {
+	read  bool
+	cards []FeedRecord
+	err   error
+}
+
+// readOpenCards is OpenCards without the pass memo.
+func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	events := map[string]FeedRecord{}
 	for _, rec := range cfg.eventLogItems() {
 		if rec.ItemID == "" {
@@ -73,7 +98,9 @@ func OpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	}
 
 	out = append(out, legacyNeedCards(cfg.FeedDir, covered)...)
-	return openGateRecords(out), nil
+	gc := GateContext{TaskStatus: taskStatusFromCloser(ctx, cfg)}
+	gc.Panes = openPanes(out, gc)
+	return openGateRecords(out, gc), nil
 }
 
 // sortedEvents returns the event-log records in a stable item-id order.
@@ -124,10 +151,10 @@ func legacyNeedCards(feedDir string, covered map[string]bool) []FeedRecord {
 }
 
 // openGateRecords keeps only records IsOpenGate accepts.
-func openGateRecords(records []FeedRecord) []FeedRecord {
+func openGateRecords(records []FeedRecord, gc GateContext) []FeedRecord {
 	out := make([]FeedRecord, 0, len(records))
 	for _, rec := range records {
-		if IsOpenGate(rec) {
+		if IsOpenGate(rec, gc) {
 			out = append(out, rec)
 		}
 	}

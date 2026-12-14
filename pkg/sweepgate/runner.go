@@ -37,6 +37,18 @@ type TickRunner struct {
 	Interval time.Duration
 	Logf     func(format string, args ...any)
 
+	// Tasks is the vault-index read every pass lists and resolves through. It is
+	// required: a pass with no source cannot answer which tasks exist, and the
+	// fail-closed answer is a skipped tick, never an empty frame.
+	Tasks TaskSource
+
+	// NewPass builds one pass's snapshot of the subject-independent reads. It is
+	// called once per pass and the result is handed to every subject in that pass,
+	// which is what makes a pass read each vault's task rows once rather than
+	// twice per subject. nil means NewSharedReads(Tasks); it is a field rather
+	// than a direct call so a test can count the scans without a vault.
+	NewPass func() *SharedReads
+
 	// armedLast is the armed set the previous pass derived, keyed by slug. It is
 	// what makes "newly armed" a fact about the arm rather than about a file.
 	armedLast map[string]bool
@@ -85,13 +97,54 @@ func (r *TickRunner) Run(ctx context.Context) error {
 }
 
 // tickOnce runs one pass over every configured subject, then every armed one.
+//
+// One SharedReads is built for the pass and handed to every subject in it, so a
+// pass scans each vault's `25 Tasks/` once instead of twice per subject. It is
+// NOT kept across passes: a page edited between two passes must be observed by
+// the second, so the snapshot's lifetime is exactly this function's body.
 func (r *TickRunner) tickOnce(ctx context.Context) {
+	shared := r.newPass()
+	// One read of the open cards for the whole pass: every subject's card build
+	// wants the same list, and rebuilding it per subject was the daemon's largest
+	// allocation term (OpenCards 595 MB cum of a 122 MB/s rate, 2026-12-11).
+	cards := &cardsMemo{}
 	for _, cfg := range r.passConfigs(ctx) {
 		if ctx.Err() != nil {
 			return
 		}
-		r.tickSubject(ctx, cfg)
+		cfg.cards = cards
+		r.tickSubject(ctx, cfg, shared)
 	}
+}
+
+// newPass builds the snapshot one pass reads through.
+func (r *TickRunner) newPass() *SharedReads {
+	if r.NewPass != nil {
+		return r.NewPass()
+	}
+	return NewSharedReads(r.taskSource())
+}
+
+// taskSource is the index read this runner's passes go through.
+//
+// It prefers the runner's own field, then the base config's, then the first
+// configured subject's: a pass must read the tasks through the SAME source the
+// config was wired with, and a runner assembled by hand in a test carries the
+// source on whichever of the three it set. A pass that found none fails closed
+// at the scan (ErrNoTaskSource) rather than rendering over zero tasks.
+func (r *TickRunner) taskSource() TaskSource {
+	if r.Tasks != nil {
+		return r.Tasks
+	}
+	if r.Base.Tasks != nil {
+		return r.Base.Tasks
+	}
+	for _, cfg := range r.Configs {
+		if cfg.Tasks != nil {
+			return cfg.Tasks
+		}
+	}
+	return nil
 }
 
 // passConfigs is this pass's subject set: the configured subjects, then the
@@ -136,10 +189,13 @@ func (r *TickRunner) passConfigs(ctx context.Context) []Config {
 
 // tickSubject ticks one subject and never stops the pass.
 //
+// shared is the pass's snapshot, built by tickOnce; every subject of the pass
+// reads through the same one.
+//
 // stdout is discarded: the daemon has no Monitor, so the change signal is the
 // log line plus the tick file's mtime. A subject that fails is named through the
 // stderr line's prefix and the next subject still runs.
-func (r *TickRunner) tickSubject(ctx context.Context, cfg Config) {
+func (r *TickRunner) tickSubject(ctx context.Context, cfg Config, shared *SharedReads) {
 	cfg.events = r.eventSnapshotFor(ctx, cfg.FeedDir)
 	logf := r.logfFor(cfg)
 	stderr := newLogWriter(logf, "sweep-gate "+cfg.Subject+": ")
@@ -151,7 +207,7 @@ func (r *TickRunner) tickSubject(ctx context.Context, cfg Config) {
 		}
 		baseline = r.baselineTick(cfg, statePath)
 	}
-	if exit := Tick(ctx, cfg, io.Discard, stderr, CardBuilder(cfg)); exit == ExitChange {
+	if exit := Tick(ctx, cfg, shared, io.Discard, stderr, CardBuilder(cfg)); exit == ExitChange {
 		logf("sweep-gate %s: VERDICT change (%s)", cfg.Subject, reason)
 		if baseline {
 			// A newly armed subject's first tick reads as a change against no
@@ -246,7 +302,13 @@ func NewTickRunner(cfg Config) (Runner, error) {
 	for _, subject := range cfg.Subjects {
 		configs = append(configs, childConfig(cfg, subject))
 	}
-	return &TickRunner{Configs: configs, Base: cfg, Interval: cfg.Interval, Logf: cfg.Logf}, nil
+	return &TickRunner{
+		Configs:  configs,
+		Base:     cfg,
+		Tasks:    cfg.Tasks,
+		Interval: cfg.Interval,
+		Logf:     cfg.Logf,
+	}, nil
 }
 
 // childConfig is the one-subject Config a pass ticks, derived from the daemon's.

@@ -3,8 +3,8 @@
 
 `commands/goal-drive.md` is a router map — it names the steps and the condition
 under which each is read, and carries no mechanical check that any of them ran. A
-round can therefore arm its wakeup, run `manager-liveness.py --arm`, count the
-task-file boxes and render exactly like a full one: `manager-liveness.py --check`
+round can therefore arm its wakeup, run `manager-liveness --arm`, count the
+task-file boxes and render exactly like a full one: `manager-liveness --check`
 proves only that the WAKEUP was armed, never that the round did its work.
 
 Measured 2026-10-17 (goal manager session 956f6f82): from 18:01 to 21:50 local the
@@ -21,7 +21,7 @@ to an artifact produced THIS round.
 Three verbs, one receipt per subject. `--subject` is an alias for `--topic` (the fleet
 tier's name for it), and `--branch` selects the tier: `""` (the default) is the goal or
 topic round, `fleet` is the fleet round, whose slug carries the branch exactly as
-`manager-liveness.py` writes it (`fleet--fleet-manager`).
+`manager-liveness` writes it (`fleet--fleet-manager`).
 
   --start  --topic T            begin a round: writes `round_started_at` and clears
                                 every field, so a receipt can only ever describe the
@@ -39,7 +39,7 @@ topic round, `fleet` is the fleet round, whose slug carries the branch exactly a
                                 `scripts/round-readings.py` writes).
                                 The **fleet tier** (`--branch fleet`) owes a different
                                 pair instead: `re-arm` (the `fleet--<subject>.arms` ring
-                                `manager-liveness.py --arm` appends to) and `digest` (the
+                                `manager-liveness --arm` appends to) and `digest` (the
                                 sweep reader's rendered payload under
                                 `~/.claude/state/fleet-handback/`).
   --check  --topic T            validate against the round window. Prints
@@ -58,10 +58,12 @@ The spend-per-change readout — the round's own `tokens spent ÷ cells moved` l
   --tokens  --topic T           print the COMPLETED PREVIOUS round's output-token
                                 spend: the parent transcript PLUS
                                 `<session-id>/subagents/*.jsonl`, windowed
-                                `previous_round_started_at` → `round_started_at`
+                                `previous_round_started_at` → `previous_round_ended_at`
                                 (one-tick lag — a same-instant window cannot see the
                                 current turn's own spend) and deduped by
-                                `message.id`. `n/a (baseline)` on the first tick.
+                                `message.id`. `n/a (baseline)` on the first tick;
+                                refuses when the receipt carries no previous round end,
+                                because the window would then be the idle gap, not a round.
   --snapshot --topic T          copy the tier's sweep payload (`manager-predispatch/
                                 <slug>.table` on the goal tier, `manager-receipts/
                                 <slug>.sweep` on the topic tier) to `<payload>.prev` —
@@ -110,7 +112,7 @@ a fabricated receipt from a real one — only raise what fabrication costs. What
 check does guarantee is that a round cannot skip a step *silently*: omitting it is
 now a visible act rather than an invisible one.
 
-Staleness is `manager-liveness.py`'s rule, applied to this round: the SAME
+Staleness is `manager-liveness`'s rule, applied to this round: the SAME
 `observed_period()` and the SAME `SLACK`, IMPORTED from that file rather than
 restated here. The limit is `period + SLACK` — 1x the observed period plus 180 s —
 falling back to `interval + 180` when there is too little history.
@@ -127,7 +129,7 @@ the defect: a manager liveness had already called stale could still have its rou
 fields judged current. The receipt now imports the rule, so agreement holds by
 construction rather than by assertion.
 """
-import argparse, datetime, glob, importlib.util, json, math, os, re, sys, time
+import argparse, datetime, glob, importlib.util, json, math, os, re, subprocess, sys, time
 
 STATE_DIR = os.path.expanduser(
     os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
@@ -216,13 +218,13 @@ ALL_STEPS = STEPS + FLEET_STEPS
 TIERS = ("goal", "topic")
 
 # The branches this receipt knows: `""` (the goal/topic tier, which carries no prefix) and
-# `fleet`. `manager-liveness.py:110-112` validates its own set before building the same
+# `fleet`. `manager-liveness:110-112` validates its own set before building the same
 # slug, and this module mirrors the validation so an unknown branch cannot interpolate into
 # the state path.
 #
 # ⚠️ The two sets are deliberately NOT identical, and the asymmetry has a consequence worth
 # stating rather than discovering: a goal or topic round passes no branch here, so its
-# receipt is keyed on the bare `<base>`, while `manager-liveness.py` writes
+# receipt is keyed on the bare `<base>`, while `manager-liveness` writes
 # `goal--<base>` / `topic--<base>`. `liveness_slug()` bridges that by resolving the record
 # from an existing prefixed twin, so the observed period DOES engage for those tiers and the
 # reported interval is the fallback only. (Until 2026-10-21 it did not, and every goal and
@@ -320,19 +322,35 @@ def _same_session(recorded: str, seen: str) -> bool:
     return len(short) >= 8 and long_.startswith(short)
 
 
-_KEEPALIVE_MOD = None
+def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
+    """`[(stamp, session id), …]` from `claude-wrapper keepalive-resumes`.
 
-
-def keepalive_module():
-    """`topic-keepalive.py`, imported — the ONE definition of where a resume is recorded."""
-    global _KEEPALIVE_MOD
-    if _KEEPALIVE_MOD is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "topic-keepalive.py")
-        spec = importlib.util.spec_from_file_location("topic_keepalive", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _KEEPALIVE_MOD = mod
-    return _KEEPALIVE_MOD
+    The ledger's path and its shape are `pkg.TopicKeepaliveStore`'s, and that helper is the
+    one reader of them — the Python module that used to own the path is gone. An absent
+    ledger, an unreadable binary or a malformed document all read as no rows, the same
+    tolerance the decision path applies to a hand-edited file.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "keepalive-resumes", "--vault", vault,
+             "--subject", goal, "--branch", branch],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+    try:
+        document = json.loads(proc.stdout)
+    except ValueError:
+        return []
+    rows = []
+    for row in document.get("sessions") or []:
+        if not isinstance(row, list) or len(row) != 2:
+            continue
+        stamp, session = row
+        if isinstance(stamp, (int, float)) and isinstance(session, str):
+            rows.append((float(stamp), session))
+    return rows
 
 
 def session_exit_dir() -> str:
@@ -345,16 +363,16 @@ def session_exit_dir() -> str:
 def resume_recorded(vault: str, goal: str, session: str, started: float, now: float) -> bool:
     """A `--record-resume` stamp for this goal AND the verdict's session, in the round window.
 
-    `topic-keepalive.py --record-resume` writes it only once `session-liveness.py` reads the
-    resumed id `LIVE`, so the stamp is the resume's own proof — not the round's say-so.
+    The topic tier's Go tick records it only once the liveness instrument reads the
+    resumed id `LIVE` (`pkg.NewTopicKeepaliveRecordResume`), so the stamp is the resume's
+    own proof — not the round's say-so.
     ⚠️ **Matched on the session too.** A stamp alone proves only that SOME live id was
     handed over — the round's own session would do — so the stamp must name the id the
     verdict said was `ABSENT`.
     """
     if not vault:
         return False
-    km = keepalive_module()
-    rows = km.load_sessions(km.resume_path(vault, goal, "goal"))
+    rows = keepalive_resume_rows(vault, goal, "goal")
     return any(int(started) <= t <= now + 1 and _same_session(session, s) for t, s in rows)
 
 
@@ -435,37 +453,61 @@ def keepalive_skips(d: dict, started: float, now: float) -> list:
 # zero-width — so they must never decide a shape question either way.
 OSC8_RE = re.compile(r"\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)")
 
-_LIVENESS = None
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand is the ONE
+#: definition of the staleness rule. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper")
+_LIVENESS_STATE_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+_LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
 
 
-def liveness():
-    """`manager-liveness.py`, imported — the ONE definition of the staleness rule.
+def _liveness_json(*args, state_dir=None):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure.
 
-    ⚠️ **Imported, never restated.** This file used to carry its own copy of the
-    period arithmetic and claimed the two agreed; they did not (see the module
-    docstring). Delegating makes the receipt's limit literally the liveness limit —
-    `observed_period()`, `SLACK`, the branch-prefixed record names and the
-    pre-split fallback all come from the module that also writes them, so there is
-    nothing left to drift.
-
-    Hyphenated filename, so this goes through importlib — the same shape
-    `check-spawn-ledger.py` and `attention-ask.py` use for their sibling scripts.
+    `state_dir` overrides `MANAGER_LIVENESS_STATE_DIR` for this call — the re-arm
+    check parses a ring at an artifact path that may sit outside the default store.
     """
-    global _LIVENESS
-    if _LIVENESS is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
-        spec = importlib.util.spec_from_file_location("manager_liveness", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _LIVENESS = mod
-    return _LIVENESS
+    env = None
+    if state_dir is not None:
+        env = dict(os.environ)
+        env["MANAGER_LIVENESS_STATE_DIR"] = state_dir
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _liveness_path(name: str, ext: str) -> str:
+    return os.path.join(_LIVENESS_STATE_DIR, f"{name}.{ext}")
+
+
+def _liveness_resolve(name: str, ext: str) -> str:
+    """The prefixed record, else its pre-split twin, else the prefixed path."""
+    prefixed = _liveness_path(name, ext)
+    if os.path.exists(prefixed):
+        return prefixed
+    base = name.split("--", 1)[1] if "--" in name else None
+    if base:
+        legacy = _liveness_path(base, ext)
+        if os.path.exists(legacy):
+            return legacy
+    return prefixed
 
 
 def liveness_slug(s: str) -> str:
     """The liveness record's name for this receipt's slug.
 
     ⚠️ **A goal or topic receipt slug is the bare base; the record is not.** Since the
-    goal/topic split `manager-liveness.py` writes `goal--<base>` / `topic--<base>`, while
+    goal/topic split `manager-liveness` writes `goal--<base>` / `topic--<base>`, while
     a goal or topic round passes no `--branch` here and so keys its receipt on the bare
     base. Reading the bare base therefore found no history at all for every subject whose
     record had been prefixed — measured 2026-10-21: **4 of the 9** live receipts, each
@@ -486,28 +528,28 @@ def liveness_slug(s: str) -> str:
     probe walks `ml.BRANCHES` in order and takes the first record that exists, so a
     subject present under both prefixes gets `goal--<base>` on the topic tier as well.
     The arm side uses the same order (`detect_branch`), so the two agree with each
-    other — which is the property this file needs — but `manager-liveness.py --check`
+    other — which is the property this file needs — but `manager-liveness --check`
     classifies both records, so "the receipt's limit is the liveness limit" holds per
     record, not per subject. Named rather than left to be discovered; it is the same
     slug ambiguity the branch prefix exists to narrow, and it is not introduced here.
     """
-    ml = liveness()
-    if any(s.startswith(f"{b}--") for b in ml.BRANCHES if b):
+    if any(s.startswith(f"{b}--") for b in _LIVENESS_BRANCHES if b):
         return s
-    for branch in ml.BRANCHES:
+    for branch in _LIVENESS_BRANCHES:
         name = f"{branch}--{s}"
-        if os.path.exists(ml.path(name, "cadence")) or os.path.exists(ml.path(name, "arms")):
+        if os.path.exists(_liveness_path(name, "cadence")) or os.path.exists(
+                _liveness_path(name, "arms")):
             return name
     return s
 
 
 def base_slug(subject: str) -> str:
-    # Same base transform as sweep-gate.py, stop-probe.py and manager-liveness.py.
+    # Same base transform as sweep-gate.py, stop-probe.py and manager-liveness.
     return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
 
 
 def slug(subject: str, branch: str = "") -> str:
-    """The state slug, carrying the BRANCH exactly as `manager-liveness.py:101` does.
+    """The state slug, carrying the BRANCH exactly as `manager-liveness:101` does.
 
     A fleet round writes its liveness under `fleet--fleet-manager`, so a receipt keyed
     on the bare `fleet-manager` reads a file the arm step never wrote and reports
@@ -694,7 +736,7 @@ def budget(topic: str, branch: str = "") -> int:
     is already running — nothing can — but it is what stops the SECOND wait, and the second
     wait is what made the round long.
 
-    The limit is `window()`'s, imported from `manager-liveness.py`: the same
+    The limit is `window()`'s, imported from `manager-liveness`: the same
     `observed_period + SLACK` the manager's `--check` uses, so a delegate and its manager
     cannot disagree about how long the round is allowed to take.
     """
@@ -723,10 +765,9 @@ def rearm_seconds(s: str) -> int:
     in progress, while the re-arm is the cadence itself. The fallback is the declared
     15-minute default, the same one `window()` falls back to.
     """
-    ml = liveness()
     live = liveness_slug(s)
     try:
-        with open(ml.resolve(live, "cadence")[0], encoding="utf-8") as fh:
+        with open(_liveness_resolve(live, "cadence"), encoding="utf-8") as fh:
             return int(fh.read().strip())
     except (OSError, ValueError):
         return 900
@@ -886,26 +927,6 @@ def read_gated(s: str) -> list:
         return []
 
 
-_BOX_TABLE = None
-
-
-def box_table():
-    """`box-table.py`, imported — the ONE renderer, for the fallback box.
-
-    `docs/sweep-output.md` § Rendering names this script as the only renderer
-    (*"Never hand-draw the box"*), and it is also that file's documented fallback for
-    a sweep that cannot classify. Imported rather than re-implemented for the reason
-    its own docstring gives: display width, VS16 and OSC 8 are handled there, and a
-    second implementation drifts on every one of them.
-    """
-    global _BOX_TABLE
-    if _BOX_TABLE is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box-table.py")
-        spec = importlib.util.spec_from_file_location("box_table", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _BOX_TABLE = mod
-    return _BOX_TABLE
 
 
 #: The goal tier's frame — `Topic / Goal / Task | Session | Status | Phase | Met`
@@ -950,9 +971,45 @@ def _fallback_box(subject: str, tier: str, names: list[str]) -> str:
         header, widths = GOAL_FRAME_HEADER, GOAL_FRAME_WIDTHS
         rows = [[subject, "—", "—", "—", "—"]]
         rows += [["   " + n, "—", "—", "—", "—"] for n in names]
-    return box_table().render(
-        {"header": list(header), "rows": rows, "widths": list(widths)}, link=False
+    # The renderer is the Go subcommand now. `link=False` means no PaneFor/JumpURL is
+    # needed, so the call is a plain pipe: JSON in, box out.
+    payload = json.dumps(
+        {"header": list(header), "rows": rows, "widths": list(widths)}
     )
+    try:
+        proc = subprocess.run(
+            ["claude-wrapper", "box-table"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+            timeout=30,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.rstrip("\n")
+        reason = f"claude-wrapper box-table failed ({proc.returncode}): {proc.stderr.strip()}"
+    except (OSError, subprocess.SubprocessError) as error:
+        reason = f"claude-wrapper box-table unavailable: {error}"
+    # ⚠️ The Go binary is not on PATH on a machine that has not installed the release
+    # (CI, a fresh clone). The frozen reference copy renders identically and ships in
+    # the repo, so it is the fallback — never a hand-drawn box.
+    reference = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "testdata", "sweepgate", "reference", "box-table.py",
+    )
+    if not os.path.exists(reference):
+        raise RuntimeError(reason)
+    proc = subprocess.run(
+        [sys.executable, reference],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"{reason}; reference fallback failed ({proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout.rstrip("\n")
 
 
 def _payload_body(lines: list[str]) -> list[str]:
@@ -1205,7 +1262,7 @@ def _transcript_files(session: str) -> list:
 def spend_tokens(topic: str, branch: str = "", session: str = "") -> int:
     """Print the COMPLETED PREVIOUS round's output-token spend.
 
-    Windowed `previous_round_started_at → round_started_at` and deduped by
+    Windowed `previous_round_started_at → previous_round_ended_at` and deduped by
     `message.id`. The parent alone omits both legs (they are subagent dispatches), and
     one assistant message spans several records that repeat `usage` verbatim, so both
     halves are mandatory.
@@ -1217,17 +1274,32 @@ def spend_tokens(topic: str, branch: str = "", session: str = "") -> int:
     previous round at this round's head is the only window that can. On the first
     tick there is no previous round: print `n/a (baseline)`, never `0`. Do not
     "simplify" this back to a same-instant window.
+
+    ⚠️ **The window END is the previous round's end, never this round's head.** The
+    head sits across the idle gap between rounds, so `previous_round_started_at →
+    round_started_at` measures the round PLUS however long the manager idled — on a
+    goal manager woken every couple of hours the gap dwarfs the round (measured
+    2026-12-10: a 33 s round read as a 118 min window, and the figure was then
+    compared against a per-round baseline). `--start` carries `previous_round_ended_at`
+    for exactly this read. When it is absent the window is not a round, so refuse: a
+    proxy here is the same defect one layer down from the mtime-keyed digest — a
+    number reported as a round's spend that no round produced.
     """
     s = slug(topic, branch)
     d = read_receipt(s)
-    ended = d.get("round_started_at")
+    in_progress = d.get("round_started_at")
     started = d.get("previous_round_started_at")
-    if not ended:
+    ended = d.get("previous_round_ended_at")
+    if not in_progress:
         print(f"no round in progress for {s} — run --start first", file=sys.stderr)
         return 2
     if not started:
         print("n/a (baseline)")
         return 0
+    if not ended:
+        print(f"no previous_round_ended_at for {s} — cannot measure a round; the "
+              f"receipt carries no round end to window to", file=sys.stderr)
+        return 2
     session = session or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not session:
         print("--tokens needs a session: pass --session or set $CLAUDE_CODE_SESSION_ID",
@@ -1392,15 +1464,20 @@ def start(topic: str, branch: str = "") -> int:
         # the round's last write, which is the end a reader wants.
         d["previous_round_started_at"] = started
         d["previous_round_ended_at"] = os.path.getmtime(handback_path(started))
-    elif previous.get("previous_round_ended_at"):
-        # ⚠️ **An abandoned round must not destroy the last completed window.** A round
-        # that is `--start`ed and never `--finish`ed replaces a receipt that still holds
-        # the previous completed pair; carrying only `round_started_at` would drop it, so
-        # `start → finish → start → start` would lose the window this carry exists to keep.
-        d["previous_round_started_at"] = previous["previous_round_started_at"]
-        d["previous_round_ended_at"] = previous["previous_round_ended_at"]
     elif started is not None:
+        # ⚠️ **The pair describes the round that IMMEDIATELY precedes this one, always.**
+        # A goal/topic round is never `--finish`ed, so its end is the receipt's own last
+        # write — `previous_end`, read above before this write replaced the file, the same
+        # value `window_started_at` takes.
+        #
+        # ⚠️ **Never carry an OLDER pair forward instead.** An earlier version did, to keep
+        # an abandoned round's predecessor measurable. Once every round has an end that
+        # carry stops being a rescue and becomes a stale window: from the third round on it
+        # matched every time and `--tokens` reported round 1's spend as the previous
+        # round's, forever. Caught in review 2026-12-11.
         d["previous_round_started_at"] = started
+        if previous_end is not None:
+            d["previous_round_ended_at"] = previous_end
     write_atomic(path(s), json.dumps(d) + "\n")
     # ⚠️ **The round id is printed, never reconstructed by the caller.** Artifacts are
     # named by `handback_stem` (six decimals); a caller re-reading the receipt float gets
@@ -1475,6 +1552,89 @@ def finish(topic: str, branch: str = "", force: bool = False, reason: str = "") 
     return 0
 
 
+# The duration ring's bound. Mirrors `ARMS_KEEP` in `manager-liveness` — the same
+# rotation, one line per completed round — and `test_duration_ring_bound_matches_arms_keep`
+# asserts the two agree, so this cannot quietly become a second retention rule.
+DURATIONS_KEEP = 12
+
+
+def durations_path(s: str) -> str:
+    """`<slug>.durations` — the ring's home, beside the receipt it describes."""
+    return os.path.join(STATE_DIR, f"{s}.durations")
+
+
+def read_durations(s: str) -> list:
+    """`[(round_end_epoch, seconds), …]` from the ring, oldest first.
+
+    Unreadable or malformed lines are dropped rather than raised: this is telemetry,
+    and a damaged ring must not be able to fail a round that has already completed.
+    """
+    out = []
+    try:
+        with open(durations_path(s), encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) != 2:
+                    continue
+                try:
+                    out.append((int(float(parts[0])), int(float(parts[1]))))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
+    return out
+
+
+def record_duration(s: str, d: dict) -> None:
+    """Append this round's duration to `<slug>.durations`, trimmed to `DURATIONS_KEEP`.
+
+    ⚠️ **Nothing reads this ring yet.** The budget that will is a later change, so this
+    is additive by construction: a subject that never accrues a ring behaves exactly as
+    it does today, and no verdict consults one.
+
+    ⚠️ **The receipt is the authority; the ring is telemetry.** A round's duration is
+    only knowable once every step it owes is recorded, and goal/topic rounds are never
+    `--finish`ed — so `_round_end` (the latest artifact mtime) is the round's end, and
+    this runs from `record()` at the moment the last step lands. The caller swallows a
+    failed write: the receipt has already been written, and telemetry must never fail
+    the thing it measures.
+
+    ⚠️ **One sample is not a series.** A ring with a single line must not be calibrated
+    from; the budget's own change states the threshold it requires.
+
+    ⚠️ **Idempotent per round, and that is a measured fix, not a precaution.** This runs
+    from `record()` on EVERY call once all four steps are present, so any later
+    re-record of a step appended the round a second time with a newer `_round_end`.
+    Measured 2026-12-13 on the live ring: `1797196697 792` and `1797196734 829` —
+    37 s apart, both deriving the start `1797195905`, i.e. ONE round counted twice.
+    A p90 over that ring would weight the round twice. The dedupe key is the derived
+    start (`end - seconds`), which needs no format change and cannot collide across
+    rounds: two rounds cannot share a `round_started_at`, because `--start` overwrites it.
+    """
+    started = d.get("round_started_at")
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        return
+    end = _round_end(d, started)
+    if end is None:
+        return
+    seconds = int(max(end - started, 0))
+    ring = read_durations(s)
+    # `end - seconds` reconstructs this round's start; a ring that already carries it
+    # has recorded this round and must not record it again.
+    #
+    # ⚠️ **A tolerance, not an equality, and the equality was wrong.** `e` and `v` are
+    # both truncated ints, so `e - v` reproduces `started` only when
+    # `frac(end) >= frac(started)`: `started=100.7, end=200.3` gives `e-v = 101` against
+    # `int(started) = 100` and the duplicate slipped through — roughly half of real
+    # rounds, since timestamps carry fractions. One second is safe as a tolerance
+    # because two distinct rounds cannot start within a second of each other: a round
+    # lasts hundreds of seconds, so a 1 s window cannot span two `round_started_at`s.
+    if any(abs((e - v) - started) <= 1 for e, v in ring):
+        return
+    ring = (ring + [(int(end), seconds)])[-DURATIONS_KEEP:]
+    write_atomic(durations_path(s), "".join(f"{e} {v}\n" for e, v in ring))
+
+
 def record(topic: str, branch: str, step: str, artifact: str) -> int:
     s = slug(topic, branch)
     d = read_receipt(s)
@@ -1486,6 +1646,16 @@ def record(topic: str, branch: str, step: str, artifact: str) -> int:
     fields = d.setdefault("fields", {})
     fields[step] = artifact
     write_atomic(path(s), json.dumps(d) + "\n")
+    # ⚠️ The round is complete once every step it OWES is recorded — the only moment
+    # its duration is knowable, since goal and topic rounds are never `--finish`ed.
+    # NON-FATAL: the receipt is the authority and has just been written, so a ring
+    # that cannot be written must not fail the round. Nothing reads the ring yet, so
+    # a subject that never accrues one behaves exactly as it does today.
+    if all(fields.get(x) for x in steps_for(branch)):
+        try:
+            record_duration(s, d)
+        except OSError as err:
+            print(f"duration not recorded for {s}: {err}", file=sys.stderr)
     print(f"recorded {s} {step}")
     return 0
 
@@ -1566,7 +1736,7 @@ def record_outcome(topic: str, goal: str, outcome: str, verdict: str = "") -> in
 def window(s: str, now: float) -> tuple:
     """(started_at, limit, basis) for the round in progress.
 
-    The limit is `manager-liveness.py`'s own, computed by its own function: the
+    The limit is `manager-liveness`'s own, computed by its own function: the
     observed period plus its SLACK, or the declared interval plus the same SLACK
     when there is too little history. Nothing here re-derives a statistic or a
     multiple — the basis string NAMES the rule that ran (`1x+180`) so the printed
@@ -1579,17 +1749,18 @@ def window(s: str, now: float) -> tuple:
     started = d.get("round_started_at")
     if not started:
         return None, None, "no receipt"
-    ml = liveness()
     live = liveness_slug(s)
-    period = ml.observed_period(live)
+    view = _liveness_json("--slug", live) or {}
+    slack = view.get("slack", 180)
+    period = view.get("period", 0) if view.get("period_ok") else 0
     if period:
-        return started, period + ml.SLACK, f"period={int(period)}s(observed,1x+{ml.SLACK})"
+        return started, period + slack, f"period={int(period)}s(observed,1x+{slack})"
     try:
-        with open(ml.resolve(live, "cadence")[0], encoding="utf-8") as fh:
+        with open(_liveness_resolve(live, "cadence"), encoding="utf-8") as fh:
             interval = int(fh.read().strip())
     except (OSError, ValueError):
         interval = 900
-    return started, interval + ml.SLACK, f"period={interval}s(reported,1x+{ml.SLACK})"
+    return started, interval + slack, f"period={interval}s(reported,1x+{slack})"
 
 
 def in_window(mtime: float, started: float, now: float, limit: float,
@@ -1777,7 +1948,7 @@ def drive_shape(text: str) -> bool:
 def _tail_epochs_beside(artifact: str) -> set:
     """The `<slug>.tail` store beside a `<slug>.arms` ring, as epoch keys.
 
-    `manager-liveness.py`'s `arm()` writes the ring as TWO columns and keeps the tail
+    `manager-liveness`'s `arm()` writes the ring as TWO columns and keeps the tail
     marker in this sibling store — a session still running a pre-upgrade copy rebuilds
     the ring from two-tuples and would erase a third-column marker on every arm it
     takes. `parse_arm_lines` still recognises the retired column, so a reader that
@@ -1796,9 +1967,9 @@ def _tail_epochs_beside(artifact: str) -> set:
 def rearm_shape(artifact: str, started: float, now: float) -> bool:
     """An arm epoch INSIDE the round window — the step, not the file's existence.
 
-    `manager-liveness.py --arm` appends an epoch to `<slug>.arms`, so the ring is the
+    `manager-liveness --arm` appends an epoch to `<slug>.arms`, so the ring is the
     arm step's own record. But a ring inherited from an earlier round, or one emptied by
-    `manager-liveness.py:345` at the first arm after a stand-down, would pass an
+    `manager-liveness:345` at the first arm after a stand-down, would pass an
     existence test and prove nothing about THIS round. The newest epoch must fall inside
     it — the same rule `watcher_shape` applies to its own log.
 
@@ -1817,11 +1988,13 @@ def rearm_shape(artifact: str, started: float, now: float) -> bool:
     step later. That is the precise false green this predicate exists to prevent, and it
     is why the tail marker has to be honoured here rather than only in `observed_period`.
     """
-    try:
-        with open(artifact, encoding="utf-8") as fh:
-            pairs = liveness().parse_arm_lines(fh.read())
-    except OSError:
+    slug_name = os.path.basename(artifact)[: -len(".arms")] if artifact.endswith(".arms") else ""
+    view = _liveness_json(
+        "--slug", slug_name, state_dir=os.path.dirname(artifact) or "."
+    ) if slug_name else None
+    if not view:
         return False
+    pairs = [(a[0], a[1], a[2]) for a in view.get("arms", [])]
     # Both marker shapes have to be honoured. The store is the one this build writes;
     # the third column survives only as read-only legacy on rings from before the move.
     # Checking the column alone is a no-op against every current ring.
@@ -1981,6 +2154,30 @@ def _write_debt_for(s: str, branch: str, skipped: list) -> bool:
         return False
 
 
+def _round_end(d: dict, started: float):
+    """The round's own end: the latest mtime among the artifacts it recorded.
+
+    `None` when the round recorded no artifact at all — the one case where a lapsed
+    window genuinely means "nothing to judge". Goal and topic rounds are never
+    `--finish`ed, so `round_ended_at` is permanently absent for them and the receipt
+    holds no end; the last artifact's mtime is the only end they have.
+
+    ⚠️ Never below `started`: an artifact dated before the round opened (a stale file
+    re-recorded) must not make the round look negative-length.
+    """
+    end = None
+    for artifact in (d.get("fields") or {}).values():
+        try:
+            mtime = os.path.getmtime(artifact)
+        except OSError:
+            continue
+        if end is None or mtime > end:
+            end = mtime
+    if end is None:
+        return None
+    return max(end, started)
+
+
 def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -> int:
     now = time.time() if now is None else now
     s = slug(topic, branch)
@@ -1991,15 +2188,40 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         print(f"{SENTINEL} — skipped: receipt — no receipt for {s}; the round did not write one")
         return EXIT_SKIPPED
     if (now - started) > limit:
-        # The round's own window lapsed: every field is unjudgeable, so name the
-        # window rather than each step — a stale receipt fails all of them at once.
-        # ⚠️ `math.ceil`, not `int`. `observed_period()` interpolates a p90, so the limit
-        # can be fractional; truncating it lets a round that lapsed by under a second
-        # print `started 1180s ago, limit 1180s` — a line that reads as NOT lapsed while
-        # the round was refused. Rounding up can overstate by <1 s, which is the safe
-        # direction: the printed limit is never below the enforced one.
-        print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, limit {math.ceil(limit)}s {basis}")
-        return EXIT_SKIPPED
+        # ⚠️ **The cadence limit has lapsed — that is a fact about the round's START,
+        # never evidence that its work is missing.** `limit` is `observed_period() + 180`
+        # (the p90 of the arm-to-arm gaps, imported from `manager-liveness`), so it
+        # answers "how often do rounds fire", not "how long may a round run". Bailing
+        # here reported a round that wrote every step as `INCOMPLETE ROUND` — measured
+        # 2026-12-12: the 13:46:59 goal round wrote needs-you, readings, sweep and drive
+        # and finished 14:10:58, yet `--check` still called it INCOMPLETE at 17:15
+        # purely because its start was 11 439 s old.
+        #
+        # So judge the round by its OWN step evidence: the span from its start to the
+        # last artifact it recorded. `_skips` then asks whether each step was produced
+        # inside the round it belongs to — the question the receipt can answer — rather
+        # than whether the round began inside the current cadence window.
+        round_end = _round_end(d, started)
+        if round_end is None:
+            print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, "
+                  f"limit {math.ceil(limit)}s {basis}; the round recorded no artifact, so it "
+                  f"cannot be judged complete")
+            return EXIT_SKIPPED
+        span = max(round_end - started, 0.0)
+        skipped, refused = _skips(s, branch, d, started, span, round_end, tier)
+        _write_debt_for(s, branch, skipped)
+        for step, why in skipped:
+            print(f"{SENTINEL} — skipped: {step} — {why}")
+        for step, why in refused:
+            print(f"{REFUSED_SENTINEL} — refused: {step} — {why}")
+        if skipped:
+            return EXIT_SKIPPED
+        if refused:
+            return EXIT_REFUSED
+        print(f"ROUND COMPLETE — started {int(now - started)}s ago, ran {int(span)}s "
+              f"(the cadence limit of {math.ceil(limit)}s had lapsed; judged on the round's "
+              f"own step evidence, {basis})")
+        return 0
 
     skipped, refused = _skips(s, branch, d, started, limit, now, tier)
     _write_debt_for(s, branch, skipped)
@@ -2071,7 +2293,7 @@ def abandon(topic: str, branch: str, step: str) -> int:
     """Pay ONE skipped step: drop it from the debt, record when it was paid.
 
     This is the task's single recovery verb. It is deliberately not a way to silence
-    the arm: blocking the arm is what makes `fleet-keeper.py` (launchd, 60 s) see a
+    the arm: blocking the arm is what makes `fleet-keeper` (launchd, 60 s) see a
     false lapse and resurrect the round, so the recovery has to be an explicit,
     recorded statement that this step will not be done — never a refusal to re-arm.
     """
@@ -2163,8 +2385,9 @@ def main() -> int:
     mode.add_argument("--tokens", action="store_true",
                       help="print the COMPLETED PREVIOUS round's output-token spend: parent "
                            "transcript plus subagents/*.jsonl, windowed "
-                           "previous_round_started_at → round_started_at (one-tick lag), "
-                           "deduped by message.id; n/a (baseline) on the first tick")
+                           "previous_round_started_at → previous_round_ended_at (one-tick "
+                           "lag), deduped by message.id; n/a (baseline) on the first tick; "
+                           "refuses when the receipt carries no previous round end")
     mode.add_argument("--snapshot", action="store_true",
                       help="copy the tier's sweep payload to <payload>.prev — run at the "
                            "sweep leg's HEAD, before the leg rewrites the payload")

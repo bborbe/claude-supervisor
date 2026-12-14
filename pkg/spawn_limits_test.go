@@ -95,7 +95,8 @@ func testCaps(
 			"SUPERVISOR_CONFIG": configPath,
 			"XDG_STATE_HOME":    stateDir,
 		}),
-		sleep: func(context.Context, time.Duration) error { return nil },
+		sleep:        func(context.Context, time.Duration) error { return nil },
+		reservations: newAdmissionReservations(),
 	}
 }
 
@@ -806,6 +807,33 @@ var _ = ginkgo.Describe("spawn caps: degraded count sources", func() {
 		gomega.Expect(counts.Headless).To(gomega.Equal(1))
 		gomega.Expect(counts.Managers).To(gomega.Equal(1))
 		gomega.Expect(counts.total()).To(gomega.Equal(1))
+	})
+
+	// ⚠️ **SC2(b)'s fixture: a row that is OLD in the ledger but LIVE in the
+	// registry must still be counted.** This is exactly the shape a
+	// `?since=`-style delta route would drop, and dropping it silently stops
+	// counting every live session whose row predates the window — the over-spawn
+	// the projection exists to prevent. The census joins on liveness, never on
+	// recency, so the row's spawn instant is the zero value: maximally old.
+	ginkgo.It("counts a row that is old in the ledger but live in the registry", func() {
+		caps := testCaps(
+			ledgerWith{rows: []LedgerRow{
+				{SessionID: "old-worker", Role: RoleAgent, Mode: SpawnModeHeadless},
+				{SessionID: "old-manager", Role: RoleManager},
+			}},
+			&stubHeartbeats{},
+			"",
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.registry = &capsRegistry{live: []RegistryEntry{
+			{SessionID: "old-worker"}, {SessionID: "old-manager"},
+		}}
+
+		counts, err := caps.countWorkersByMode(ctx)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(counts.Headless).To(gomega.Equal(1))
+		gomega.Expect(counts.Managers).To(gomega.Equal(1))
 	})
 
 	// ⚠️ Two nearby directories look plausible and only one holds records. The

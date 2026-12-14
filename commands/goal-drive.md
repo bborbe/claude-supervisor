@@ -93,7 +93,7 @@ that stale bucket.
   - `/goal-drive "Sample Task"` → explicit subject
   - `/goal-drive` (bare) → resolve the subject from § Subject resolution in the arm, which points at `${CLAUDE_PLUGIN_ROOT}/docs/subject-resolution.md` — the same rule `/goal-loop` and `/goal-status` use, so a manager session's bare drive acts on the subject it is already watching.
   - ⚠️ **A topic subject's round is `commands/topic-drive.md`** — this command no longer grants the wakeup tools.
-- **`--interval <N>m`** is carried on the wake prompt, not set by this command. The goal loop arms no wakeup: the detached sweep gate types the round prompt with this interval on a change, and `/supervisor:goal-loop` § step 3 no longer arms a `ScheduleWakeup`. ⚠️ **This command arms nothing** — step 12 re-arms only the `Monitor` channels that expire mid-tick. ⚠️ **Row 0a reads it too** — it passes the clamped seconds to `manager-liveness.py --arm` (`--interval > 0`).
+- **`--interval <N>m`** is carried on the wake prompt, not set by this command. The goal loop arms no wakeup: the detached sweep gate types the round prompt with this interval on a change, and `/supervisor:goal-loop` § step 3 no longer arms a `ScheduleWakeup`. ⚠️ **This command arms nothing** — step 12 re-arms only the `Monitor` channels that expire mid-tick. ⚠️ **Row 0a reads it too** — it passes the clamped seconds to `manager-liveness --arm` (`--interval > 0`).
 
 ## Pre-dispatch gate — by-hand rounds only
 

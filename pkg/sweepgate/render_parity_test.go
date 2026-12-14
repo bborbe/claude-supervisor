@@ -36,7 +36,7 @@ func generateBase() string {
 // The StateDir path is part of the stderr contract: the `park:` line names the
 // cadence file it looked for, so it must be the same path the golden captured.
 func parityRenderConfig(subject, vault string) Config {
-	return Config{
+	return withDiskSources(Config{
 		Vault:            vault,
 		Subject:          subject,
 		StateDir:         filepath.Join(generateBase(), "render-state"),
@@ -53,7 +53,7 @@ func parityRenderConfig(subject, vault string) Config {
 		Now:              fixedClock(),
 		Interval:         DefaultInterval,
 		ReadTimeout:      DefaultReadTimeout,
-	}
+	})
 }
 
 // normalizeFrameClock replaces the marker's HH:MM with HH:MM.
@@ -219,7 +219,7 @@ var _ = ginkgo.Describe("writes the tick on a no-change tick", func() {
 			// Remove the file first so each tick proves its own write.
 			_ = os.Remove(tickPath)
 			var stdout, stderr bytes.Buffer
-			code := Tick(ctx, cfg, &stdout, &stderr, nil)
+			code := Tick(ctx, cfg, nil, &stdout, &stderr, nil)
 			gomega.Expect(code).To(gomega.Equal(ExitNoChange))
 
 			stdoutBytes += stdout.Len()

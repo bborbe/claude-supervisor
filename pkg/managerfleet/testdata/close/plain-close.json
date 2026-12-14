@@ -1,0 +1,30 @@
+{
+  "args": [
+    "--dry-run",
+    "33333333-0000-0000-0000-000000000008"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "33333333-0000-0000-0000-000000000008",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/C Done Task.md": "---\nclaude_session_id: 33333333-0000-0000-0000-000000000008\nstatus: completed\nphase: done\n---\n"
+    }
+  },
+  "stdout_first_line": "🧹 close-worker · session 33333333-0000-0000-0000-000000000008 · pid <pid> · 'w1'",
+  "stdout_tokens": [],
+  "exit_code": 0
+}

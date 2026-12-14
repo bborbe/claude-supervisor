@@ -52,9 +52,17 @@ REFUSED = 2
 DEFAULT_THRESHOLD_SECONDS = 24 * 60 * 60
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DECLARED_WAIT = os.path.join(HERE, "declared-wait.py")
+
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run round has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN, where a bare
+#: `claude-wrapper` does not resolve and every read would fail closed.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
-LIVENESS_SCRIPT = os.path.join(HERE, "session-liveness.py")
+LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: `~/.claude/state/fleet-drive/waits.json`, beside the drive ledger but never written
 #: by it. The env override is what lets the tests exercise a tmp store.
@@ -65,7 +73,7 @@ STORE = os.environ.get("SUPERVISOR_WAIT_ESCALATE_STORE") or os.path.expanduser(
 #: The producer identity every card carries. `attention-ask.py` defaults the producer to
 #: `$CLAUDE_CODE_SESSION_ID` and REFUSES when it is unset — and this script runs inside a
 #: fleet round whose session id is the caller's, not this process's. Naming it explicitly
-#: is what keeps a card postable from a context with no session (the `fleet-keeper.py`
+#: is what keeps a card postable from a context with no session (the `fleet-keeper`
 #: rule, same reason).
 PRODUCER_ID = "drive-escalate"
 PRODUCER_KIND = "cron"
@@ -103,19 +111,18 @@ def read_waits(script=None):
     make a fleet of stalled waits look clean, which is the fail-open direction this
     whole leg exists to close.
     """
-    out = subprocess.run(
-        [sys.executable, str(script or DECLARED_WAIT), "--detail-json"],
-        capture_output=True,
-        text=True,
+    command = (
+        [sys.executable, str(script)] if script else [CLAUDE_WRAPPER, "declared-wait"]
     )
+    out = subprocess.run(command + ["--detail-json"], capture_output=True, text=True)
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "declared-wait.py refused"
+        return None, (out.stderr or "").strip() or "declared-wait refused"
     try:
         records = json.loads(out.stdout or "[]")
     except ValueError as exc:
-        return None, "declared-wait.py emitted unparseable JSON: %s" % exc
+        return None, "declared-wait emitted unparseable JSON: %s" % exc
     if not isinstance(records, list):
-        return None, "declared-wait.py emitted %s, not a list" % type(records).__name__
+        return None, "declared-wait emitted %s, not a list" % type(records).__name__
     return [r for r in records if isinstance(r, dict)], None
 
 
@@ -203,9 +210,9 @@ def live_sessions(script=None):
             timeout=PROBE_TIMEOUT * 4,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return None, "session-liveness.py --list failed: %s" % exc
+        return None, "liveness-oracle.py --list failed: %s" % exc
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "session-liveness.py --list refused"
+        return None, (out.stderr or "").strip() or "liveness-oracle.py --list refused"
     ids = set()
     for line in (out.stdout or "").splitlines():
         token = line.split()[0] if line.split() else ""

@@ -139,12 +139,9 @@ class Base(unittest.TestCase):
         # ⚠️ Never the operator's real store: see the module docstring.
         self._saved_env = os.environ.get("MANAGER_LIVENESS_STATE_DIR")
         os.environ["MANAGER_LIVENESS_STATE_DIR"] = self.state
-        self._saved_state = oq.manager_liveness.STATE_DIR
-        oq.manager_liveness.STATE_DIR = self.state
         self.addCleanup(self._restore)
 
     def _restore(self):
-        oq.manager_liveness.STATE_DIR = self._saved_state
         if self._saved_env is None:
             os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
         else:
@@ -387,18 +384,24 @@ class ManagedByGoalTest(Base):
 class OneResolverTest(unittest.TestCase):
     """SC6 — the marker read is one function, and both consumers call it."""
 
-    def test_exactly_one_definition_and_both_consumers_reference_it(self):
+    def test_no_python_definition_and_both_consumers_reference_the_go_field(self):
+        # The predicate has ONE implementation: the Go `manager-liveness --json`
+        # `stopped` field. The Python `def is_subject_stopped` that used to mirror it
+        # was deleted with `scripts/manager-liveness.py`, so no Python file may define
+        # it any more — the consumers delegate to the Go binary rather than calling one.
         hits = []
         for path in glob.glob(os.path.join(SCRIPTS, "*.py")):
             with open(path, encoding="utf-8") as handle:
                 if "def is_subject_stopped" in handle.read():
                     hits.append(os.path.basename(path))
 
-        self.assertEqual(hits, ["manager-liveness.py"])
+        self.assertEqual(hits, [], "the Python predicate is gone; the Go field is its only home")
 
         for consumer in ("open-queue.py", "adopt-orphans.py"):
             with open(os.path.join(SCRIPTS, consumer), encoding="utf-8") as handle:
-                self.assertIn("is_subject_stopped", handle.read(), consumer)
+                body = handle.read()
+                self.assertIn("manager-liveness", body, consumer)
+                self.assertIn('"stopped"', body, consumer)
 
 
 class KeepaliveStillLeavesTest(Base):

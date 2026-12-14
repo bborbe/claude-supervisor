@@ -16,7 +16,7 @@ four scripts each answered "who owns this" from their own combination of a page'
 | Site | What it called an owner (read 2026-11-08) |
 |---|---|
 | `worker-keepalive.py` `goal_manager_live()` | a goal page whose `claude_session_id` reads `LIVE` — session only, loop never read |
-| `topic-keepalive.py` | session liveness **and** `manager-liveness.py --state` cadence, combined inline |
+| `topic-keepalive.py` | session liveness **and** `manager-liveness --state` cadence, combined inline |
 | `gate-owner-filter.py` § GOAL SCOPE | the goal page's `claude_session_id` plus task-page stamps, from the vault |
 | `session-scope.py` | a page's `claude_session_id` stamp taken as ownership, loop liveness never read |
 
@@ -37,7 +37,7 @@ no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowe
 hand the subject to another keeper — the fleet leg resuming a worker, a manager being resumed or
 started. Answering `not-owner` on a failed read therefore licenses a **second writer** on a
 subject whose first is merely unmeasurable, which is the failure every probe in this repo is
-written to avoid (`topic-keepalive.py`'s `UNKNOWN` is never death; `fleet-keeper.py` reports a
+written to avoid (`topic-keepalive.py`'s `UNKNOWN` is never death; `fleet-keeper` reports a
 failed probe and never treats it as fine).
 
 ## The table, in priority order
@@ -75,9 +75,10 @@ read, which is `loop-unread`: `cannot-tell`, never `not-owner`.
 
 ## Cost
 
-One `session-liveness.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness.py
---state` (files only) per resolution. That is why `gate-owner-filter.py` asks once per arm about
-its own `--self` and never per poll — a caller on a hot path must cache, not re-resolve.
+One `liveness-oracle.py --check` (an HTTP probe, 30 s timeout) and one `claude-wrapper
+manager-liveness --state` (files only) per resolution. That is why `gate-owner-filter.py` asks once
+per arm about its own `--self` and never per poll — a caller on a hot path must cache, not
+re-resolve.
 
 ## Usage
 
@@ -104,6 +105,12 @@ import sys
 from dataclasses import dataclass
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the seam a test or a host with a
+#: non-standard install overrides.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 OWNER = "owner"
 NOT_OWNER = "not-owner"
@@ -126,7 +133,7 @@ UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
 #: mention do not count.
 _ABSENT_WORD = re.compile(r"ABSENT\b")
 
-#: `manager-liveness.py --state`'s vocabulary, plus this module's own word for "the probe could
+#: `manager-liveness --state`'s vocabulary, plus this module's own word for "the probe could
 #: not answer at all". ⚠️ `UNREADABLE` is NOT one of the five: it is a fact about the instrument,
 #: not about the subject, and folding it into `INVALID` (a record that exists and cannot be
 #: read) would report a crashed probe as a broken record.
@@ -145,7 +152,7 @@ LOOP_STATES = ("OK", "WORKING", "LAPSED", "IDLE", "STALE", "STOPPED", "SLEEPING"
                "INVALID", "WRONG-BRANCH", "EXITED")
 PROBE_FAILED = "UNREADABLE"
 
-#: `manager-liveness.py`'s tiers. A loop record carries its branch in the slug
+#: `manager-liveness`'s tiers. A loop record carries its branch in the slug
 #: (`goal--<base>`), because a topic and a goal may share a name.
 BRANCHES = ("goal", "topic", "fleet", "task")
 
@@ -281,7 +288,7 @@ def verdict_of(session: str, loop: str) -> tuple:
 def session_verdict(sid: str) -> str:
     """`LIVE` / `ABSENT` / `UNKNOWN` / `AMBIGUOUS` / `MALFORMED`, from the instrument.
 
-    ⚠️ **Read the exit code, never the text.** `session-liveness.py` prints `LIVE` to stdout and
+    ⚠️ **Read the exit code, never the text.** `liveness-oracle.py` prints `LIVE` to stdout and
     every other verdict to stderr, so a stdout scan collapses them all to `UNKNOWN` — which is
     what made `ABSENT` unreachable in `topic-keepalive.py` until 2026-10-30, and `ABSENT` is the
     only verdict that licenses a resume.
@@ -291,7 +298,7 @@ def session_verdict(sid: str) -> str:
     """
     try:
         probe = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS, "session-liveness.py"), "--check", sid],
+            [sys.executable, os.path.join(SCRIPTS, "liveness-oracle.py"), "--check", sid],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):
@@ -321,7 +328,7 @@ def live_session_names() -> "set[str] | None":
     """
     try:
         probe = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS, "session-liveness.py"),
+            [sys.executable, os.path.join(SCRIPTS, "liveness-oracle.py"),
              "--list", "--json"],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
@@ -353,7 +360,7 @@ def loop_state(subject: str, branch: str = "goal", vault: str = "") -> tuple:
     """`(state, detail)` for one subject's loop, or `(PROBE_FAILED, "")` when it could not answer.
 
     ⚠️ **Bounded and guarded, because a keep-alive tick runs this for every subject it holds.**
-    Without the timeout a stuck `manager-liveness.py` blocks the tick forever — worse than the
+    Without the timeout a stuck `manager-liveness` blocks the tick forever — worse than the
     abort the guard prevents, because no verdict is ever printed at all.
 
     ⚠️ **The detail is returned, not dropped.** `--state` prints `<STATE>\\t<slug>\\t<detail>` and
@@ -362,7 +369,7 @@ def loop_state(subject: str, branch: str = "goal", vault: str = "") -> tuple:
     """
     if not subject or branch not in BRANCHES:
         return NONE, ""
-    argv = [sys.executable, os.path.join(SCRIPTS, "manager-liveness.py"),
+    argv = [CLAUDE_WRAPPER, "manager-liveness",
             "--state", "--subject", subject, "--branch", branch]
     # ⚠️ `--vault` is passed when the caller has one: `--state` answers `UNARMED` only once the
     # subject's page resolves under it, so without the vault a never-armed goal whose page lives
@@ -457,7 +464,7 @@ def page_session_id(fm: str) -> str:
 
     ⚠️ **Every spelling of "no id" is `""` here, and this is the only place that decides it.**
     `scalar()` returns the literal text after the colon, so `claude_session_id: null` arrives
-    as four non-empty characters — and `session-liveness.py`'s `is_session_id` admits any
+    as four non-empty characters — and `liveness-oracle.py`'s `is_session_id` admits any
     lowercase prefix *by design* (it must accept the 12-char recovery prefix its own
     `AMBIGUOUS` verdict hands back). The probe therefore answers `ABSENT`, and `ABSENT` is the
     one verdict that licenses a resume, so a page carrying `null` was resumed as if it named a
@@ -613,17 +620,22 @@ def goals_section(text: str) -> list[str]:
     return lines
 
 
-def declares(text: str, goal: str) -> bool:
-    """Does this topic page list `[[<goal>]]` in its goals list?"""
-    # ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
-    # goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
-    # `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
-    # 2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
-    # only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
-    #
-    # Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
-    # declare it; a case-sensitive test would card a covered manager.
-    wanted = goal.casefold()
+def declared_goals(text: str) -> list[str]:
+    """Every goal this topic page's `## Goals` list declares, first link per bullet.
+
+    The LIST twin of `declares()`. That predicate answers "does this page declare THIS goal";
+    this one answers "which goals does it declare", which is what a topic manager's scope is
+    built from (`session-scope.py`). ⚠️ **One parser, two questions** — `declares()` is
+    implemented on top of this, so the two cannot disagree about which bullets count, and the
+    narrowness below applies to both.
+
+    ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
+    goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
+    `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
+    2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
+    only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
+    """
+    out = []
     for line in goals_section(text):
         if not line.lstrip().startswith(("- ", "* ")):
             continue
@@ -633,10 +645,21 @@ def declares(text: str, goal: str) -> bool:
         ends = [i for i in (line.find("]]", start), line.find("|", start), line.find("#", start)) if i != -1]
         if not ends:
             continue
-        target = line[start + 2 : min(ends)].strip().casefold()
-        if target == wanted:
-            return True
-    return False
+        target = line[start + 2 : min(ends)].strip()
+        if target:
+            out.append(target)
+    return out
+
+
+def declares(text: str, goal: str) -> bool:
+    """Does this topic page list `[[<goal>]]` in its goals list?
+
+    Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
+    declare it; a case-sensitive test would card a covered manager. The bullet-and-first-link
+    rules live in `declared_goals()` — this is that list, case-folded.
+    """
+    wanted = goal.casefold()
+    return any(declared.casefold() == wanted for declared in declared_goals(text))
 
 
 class Unreadable(Exception):

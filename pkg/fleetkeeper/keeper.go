@@ -57,6 +57,12 @@ type Keeper struct {
 	Keepalive Keepalive
 	// StandDown answers `manager-liveness --state`; nil runs it in-process.
 	StandDown Liveness
+	// Workers is the live-worker lister the in-process runner uses. Nil leaves the
+	// runner's own default, which is the Python exec.
+	//
+	// It is injected rather than built here because `pkg` imports this package, so
+	// this one cannot import `pkg` to reach the Go lister without a cycle.
+	Workers managerliveness.LiveWorkerLister
 	// Exec runs attention-ask.py and session-liveness.py.
 	Exec Exec
 	// Restart runs the answer-gated restart: the claude-wrapper argv after the
@@ -94,7 +100,8 @@ func (k *Keeper) standDownRun(ctx context.Context, args ...string) (string, stri
 		return k.StandDown(ctx, args...)
 	}
 	var out, errOut bytes.Buffer
-	code := managerliveness.NewRunner(&out, &errOut).Run(ctx, args)
+	code := managerliveness.NewRunner(&out, &errOut,
+		managerliveness.WithWorkers(k.Workers)).Run(ctx, args)
 	return out.String(), errOut.String(), code, nil
 }
 
@@ -149,8 +156,13 @@ type run struct {
 func (k *Keeper) Run(ctx context.Context, args []string) (string, int) {
 	ledger := ""
 	var nowArg *float64
+	fleetSessionOnly := false
 	for index := 0; index < len(args); index++ {
 		name, value, hasValue := strings.Cut(args[index], "=")
+		if name == "--fleet-session" {
+			fleetSessionOnly = true
+			continue
+		}
 		if name != "--ledger" && name != "--now" {
 			return k.usageFail(fmt.Sprintf("unrecognized arguments: %s", args[index]))
 		}
@@ -182,13 +194,23 @@ func (k *Keeper) Run(ctx context.Context, args []string) (string, int) {
 		now = float64(clock.Now().Time().UnixNano()) / 1e9
 	}
 	state := &run{k: k, ctx: ctx, cfg: k.Config, now: now}
+	if fleetSessionOnly {
+		// `--fleet-session`: the newest registered fleet manager's session id, or a
+		// non-zero exit when none is registered. The read keeper-census.py used to
+		// import from the Python module.
+		sid := state.fleetSession()
+		if sid == "" {
+			return "", 1
+		}
+		return sid + "\n", 0
+	}
 	code := state.main(ledger, now)
 	return state.out.String(), code
 }
 
 func (k *Keeper) usageFail(message string) (string, int) {
 	if k.Err != nil {
-		fmt.Fprintln(k.Err, "usage: fleet-keeper [-h] [--ledger LEDGER] [--now NOW]")
+		fmt.Fprintln(k.Err, "usage: fleet-keeper [-h] [--ledger LEDGER] [--now NOW] [--fleet-session]")
 		fmt.Fprintf(k.Err, "fleet-keeper: error: %s\n", message)
 	}
 	return "", 2

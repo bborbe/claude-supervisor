@@ -81,6 +81,17 @@ func (s *TopicKeepaliveStore) ResumePath() string {
 		s.Branch+"--"+baseSlug(s.Subject)+".json")
 }
 
+// ResumeDocument returns the subject's recorded ledger.
+//
+// It is the read `manager-receipt.py` proves an `executed` resume outcome with,
+// exposed so that proof can be made through `claude-wrapper keepalive-resumes`
+// instead of importing the Python module. An absent or malformed ledger reads as
+// empty — the same tolerance the decision path applies, so a hand-edited or
+// briefly unreadable file does not fail every resume.
+func (s *TopicKeepaliveStore) ResumeDocument() TopicResumeDoc {
+	return s.readDoc(s.ResumePath())
+}
+
 // ClaimPath is where one session's resume claim lives — beside the ledger, so one
 // seam redirects both.
 func (s *TopicKeepaliveStore) ClaimPath(sessionID string) string {
@@ -301,12 +312,12 @@ func vaultStoreName(vaultPath string) string {
 	return name
 }
 
-// topicResumeDoc is the ledger's shape: `{"resumes": [...], "sessions": [[t, sid]]}`.
+// TopicResumeDoc is the ledger's shape: `{"resumes": [...], "sessions": [[t, sid]]}`.
 //
 // `Sessions` is `[][]any` on purpose: the Python writes a two-element list, and a
 // struct would be a second format for the same file that `manager-receipt.py`
 // also reads.
-type topicResumeDoc struct {
+type TopicResumeDoc struct {
 	Resumes  []float64 `json:"resumes"`
 	Sessions [][]any   `json:"sessions"`
 }
@@ -351,13 +362,13 @@ func (s *TopicKeepaliveStore) loadSessions(path string) []topicResumeStamp {
 // readDoc reads the ledger, treating an absent, unreadable or malformed file as
 // empty — the source's own rule, so a hand-edited or briefly unreadable file does
 // not stop every resume.
-func (s *TopicKeepaliveStore) readDoc(path string) topicResumeDoc {
-	empty := topicResumeDoc{Resumes: []float64{}, Sessions: [][]any{}}
+func (s *TopicKeepaliveStore) readDoc(path string) TopicResumeDoc {
+	empty := TopicResumeDoc{Resumes: []float64{}, Sessions: [][]any{}}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return empty
 	}
-	var doc topicResumeDoc
+	var doc TopicResumeDoc
 	if unmarshalErr := json.Unmarshal(raw, &doc); unmarshalErr != nil {
 		return empty
 	}

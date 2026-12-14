@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import stat
 import subprocess
 import tempfile
@@ -34,6 +35,20 @@ from datetime import datetime, timedelta, timezone
 # Side effect only: points the start-time cache at an isolated per-run store, in one shared
 # home so five suites cannot each assign the same key and leave only the last standing.
 import start_cache_isolation  # noqa: E402,F401
+
+
+#: The declared-wait reader is the Go subcommand now, so every suite that drives a
+#: caller end-to-end needs a real binary. Build one once and point the callers at it;
+#: without this they resolve the installed cask, which has no such subcommand yet.
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="declared-wait-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "manager-predispatch.py")
@@ -372,6 +387,81 @@ class TestVerdict(Base):
         rc, out = self.check("No Such Subject")
         self.assertEqual(rc, self.m.EXIT_CHANGE)
         self.assertIn("fail-open", out)
+
+
+class TestActionableSetGate(Base):
+    """The gate dispatches on the ACTIONABLE SET, not the full digest.
+
+    A digest that moves in a non-actionable field (a box tick) no longer forces a sweep;
+    a change that moves what the act leg could act on — a row entering or leaving the
+    live-work set, or a status change within it — does. This is SC1's mechanism.
+    """
+
+    def test_a_met_box_tick_on_an_unchanged_actionable_set_skips(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_NOCHANGE, out)
+
+    def test_a_new_actionable_row_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.task("ANewTask", sid="", goals="AGoal")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_row_leaving_the_actionable_set_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_status_change_within_the_set_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: next"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_record_without_an_actionable_signature_forces_a_sweep(self):
+        """Fail-open: a record predating the signature cannot prove the set is unchanged."""
+        self.prime("AGoal")
+        path = self.m.state_path("AGoal")
+        with open(path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        state.pop("actionable", None)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_stale_digest_is_healed_by_save_even_when_the_set_is_unchanged(self):
+        """`--save` writes a moved digest even when the actionable set did not move.
+
+        Without this a skipped round would never heal a stale stored digest, and the
+        predicate would read NOT-FROZEN forever.
+        """
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
+        rc, out = self.save("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("digest differs", out)
+        self.assertEqual(self.check("AGoal")[0], self.m.EXIT_NOCHANGE)
 
 
 class TestProgressHashContract(Base):
@@ -775,42 +865,47 @@ class TestFrozenSettle(Base):
     def predicate(self, *extra):
         return self.run_gate("--subject", "ATopic", "--predicate", *extra)
 
-    def test_a_stale_digest_is_not_frozen_and_heals_on_save(self):
-        """A stale stored digest dispatches one sweep and self-heals on `--save`.
+    def test_a_stale_digest_alone_is_frozen_and_heals_on_save(self):
+        """A stale stored digest does NOT move the ACTIONABLE SET, so it is FROZEN.
 
-        With `--print` and `--predicate` both keyed on the action-relevant digest they can
-        no longer disagree, so a stale digest is NOT-FROZEN rather than settled: one bounded
-        sweep runs, its `--save` rewrites the digest, and the next predicate is FROZEN.
+        The gate dispatches on the actionable set, not the full digest: a digest that
+        moved only in a cosmetic term (`met`, `phase`, `session`) must not force a sweep.
+        The digest is a record, healed by the next `--save`, never a reason to dispatch.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
-        rc, out = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
-        rc, out = self.predicate()
-        self.assertEqual(rc, 1, out)
-        self.assertIn("NOT-FROZEN", out)
-        # The sweep's own --save heals it; the next predicate is frozen.
-        self.save("ATopic")
         rc, out = self.predicate()
         self.assertEqual(rc, 0, out)
         self.assertIn("FROZEN", out)
+        # `--save` still heals the record's digest even when the set is unchanged.
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("digest differs", out)
 
-    def test_a_stale_digest_is_not_frozen_without_persist(self):
+    def test_an_actionable_change_is_not_frozen_even_with_a_matching_digest(self):
+        """The trigger is the actionable set, not the digest.
+
+        A new live-work row moves the actionable set and must dispatch, whatever the
+        stored digest says. This is the complement of the frozen case above: it proves the
+        gate is not merely "frozen whenever the digest matches".
+        """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
-        self.stale_digest()
+        self.save("ATopic")
+        self.task("ANewTask", sid="", goals="AGoal")
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_persist_does_nothing_when_the_verdict_is_not_frozen(self):
-        # A fresh tree is not frozen, so the flag must not touch the record: the legs run
-        # and the sweep's own `--save` writes it.
+        # An actionable change is not frozen, so the flag must not touch the record: the
+        # legs run and the sweep's own `--save` writes it.
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
-        self.stale_digest()
+        self.age_the_tree()
+        self.save("ATopic")
+        self.task("ANewTask", sid="", goals="AGoal")
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -853,14 +948,14 @@ class TestFrozenSettle(Base):
         )
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_a_parked_flip_on_a_quiet_tree_is_not_frozen(self):
         """A live<->parked flip moves no mtime and no digest liveness term, but it does
@@ -908,7 +1003,7 @@ class TestFrozenSettle(Base):
         os.unlink(os.path.join(self.m.REGISTRY_DIR, "1.json"))
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -916,7 +1011,7 @@ class TestFrozenSettle(Base):
         # And nothing was settled: the change is still owed.
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_a_hold_set_on_a_quiet_tree_is_not_frozen(self):
         """Same shape, the other non-mtime input: a hold landing after the stored sweep."""
@@ -938,21 +1033,20 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
-    def test_a_stale_digest_dispatches_instead_of_settling(self):
-        """A stored digest that differs from the current one is NOT-FROZEN.
+    def test_a_stale_digest_is_frozen_and_heals_on_save(self):
+        """A stored digest that differs from the current one does NOT force a sweep.
 
-        `--print` and `--predicate` are now keyed on the SAME action-relevant digest, so
-        they can no longer disagree — the old settle workaround (write the digest on a
-        FROZEN verdict) is unnecessary. A stale digest dispatches one sweep whose `--save`
-        heals it; the next tick is FROZEN. No suppression, one bounded extra sweep.
+        `--print` and `--predicate` are keyed on the SAME actionable signature, so they
+        cannot disagree — and a digest that moved only in a cosmetic term (`met`, `phase`,
+        `session`) is FROZEN, because it does not change what the act leg could do. The
+        digest is healed by `--save`, never a reason to dispatch.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
         rc, out = self.predicate()
-        self.assertEqual(rc, 1, out)
-        self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("FROZEN", out)
         self.save("ATopic")
         self.assertEqual(self.predicate()[0], 0)
 
@@ -998,6 +1092,44 @@ class TestLiveness(Base):
         self.write("25 Tasks/ATask.md", TASK_WITH_METRICS.format(ids=sid))
         _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
         return self.m.digest_of(payload["tracked"])
+
+    def test_a_flag_landing_moves_the_digest(self):
+        """A newly flagged, approved or reassigned row is work to START — never a skip.
+
+        ⚠️ Fails on the digest before this input was hashed: `flag`, `flag_set_by`,
+        `approved_at` and `assignee` were outside `digest_of`, so a row an operator had
+        just flagged left the digest identical and the act leg skipped its goal for as
+        long as nothing else moved.
+
+        ⚠️ An age bound was tried instead and removed — a `FROZEN` goal never runs
+        `--save`, so its record ages and the bound fires on exactly the steady-state quiet
+        goals the gate exists for, re-sweeping them every interval. The complete digest is
+        what makes a permanent `FROZEN` safe.
+        """
+        self.task("ATask")
+        _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
+        before = self.m.digest_of(payload["tracked"])
+        with open(os.path.join(self.vault, "25 Tasks", "ATask.md"), encoding="utf-8") as fh:
+            original = fh.read()
+        # Every one of the four, not just `flag`: they were hashed together and a later
+        # edit that drops one from `digest_of` would otherwise pass on the others.
+        for field, value in (
+            ("flag", "true"),
+            ("flag_set_by", "operator"),
+            ("approved_at", '"2026-12-12T00:00:00+01:00"'),
+            ("assignee", "bborbe"),
+        ):
+            self.write(
+                "25 Tasks/ATask.md",
+                original.replace(
+                    "phase: execution\n", "phase: execution\n%s: %s\n" % (field, value), 1
+                ),
+            )
+            _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
+            after = self.m.digest_of(payload["tracked"])
+            self.assertNotEqual(
+                before, after, "a `%s` landing did not move the digest" % field
+            )
 
     def test_dead_worker_moves_the_digest(self):
         """A worker dying is a change — it must never be swallowed."""
@@ -1237,23 +1369,22 @@ class TestLiveness(Base):
     def test_a_pre_collapse_stored_digest_reports_one_change_then_heals(self):
         """The consequence EVERY subject hits at once on deploy, and it is fail-open.
 
-        The liveness term's SHAPE changed (the raw word -> a bare `0`/`1`) and the stored
-        record carries no version, so `load_stored` returns the old string and
-        `digest_moved` fires once with nothing about the tree moved. Pinned because a
-        one-shot spurious CHANGE is indistinguishable from a real one in a log, and
-        because the healing half -- `--save` rewriting the digest in the new format -- is
-        what bounds it to exactly once per subject.
+        A record written before the ACTIONABLE SIGNATURE existed carries no `actionable`
+        key, so `evaluate` cannot say the set is unchanged and fires one CHANGE with
+        nothing about the tree moved. Pinned because a one-shot spurious CHANGE is
+        indistinguishable from a real one in a log, and because the healing half —
+        `--save` writing the signature — bounds it to exactly once per subject.
         """
         self.prime("ATopic")
         state = json.loads(self.read_state("ATopic"))
-        self.assertIn("digest", state)
-        state["digest"] = "0" * 64  # no build computes this — stands in for the old shape
+        self.assertIn("actionable", state)
+        del state["actionable"]  # a record predating the signature
         with open(self.m.state_path("ATopic"), "w", encoding="utf-8") as fh:
             json.dump(state, fh)
 
         rc, out = self.check("ATopic")
         self.assertEqual(
-            rc, self.m.EXIT_CHANGE, "a pre-collapse digest did not report a change"
+            rc, self.m.EXIT_CHANGE, "a pre-signature record did not report a change"
         )
 
         self.save("ATopic")
@@ -4176,6 +4307,130 @@ class TestFrozenTree(Base):
         self.assertFalse(v["frozen"], v)
         self.assertFalse(v["live_stable"], v)
 
+    def test_a_saved_future_defer_answers_frozen_on_the_second_call(self):
+        """SC4(a) — a stable future defer is NOT movement, once a record exists.
+
+        The predicate was always correct here; what made it unreachable live was the topic
+        tier never saving, so `stored_deferred` was `None` on every tick. This pins the
+        direction the fix must not break.
+        """
+        future = (datetime.now().astimezone() + timedelta(days=30)).isoformat()
+        self.task("AGoalTask", defer=future)
+        self.settled()
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.startswith("FROZEN"), out)
+
+    def test_a_defer_that_crosses_now_answers_not_frozen(self):
+        """SC4(b) — the counterweight: a real expiry is still named, never suppressed.
+
+        ⚠️ Direction is load-bearing. `deferred_names()` lists only rows whose defer is
+        STILL IN THE FUTURE, so a stored list that OMITS a past-dated row diffs equal and
+        answers FROZEN. The crossing only registers when the row was stored while future
+        and the instant has since passed — which is exactly what a round carries when the
+        defer expires between the save and the next predicate.
+        """
+        self.task("AGoalTask", defer="2020-01-01")
+        self.age(4 * 3600)
+        self.save("ATopic")
+        path = self.m.state_path("ATopic")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["deferred"] = ["AGoalTask"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("defer moved for 'AGoalTask'", out)
+
+    def test_an_absent_record_names_the_missing_record_not_per_name_movement(self):
+        """SC5 — no stored record is a MISSING BASELINE, not movement by every row.
+
+        Pre-fix this emitted one `defer moved for` line per live deferred row, derived from
+        a diff against a list that does not exist. That is how a never-saving tier read as
+        11 real changes every tick (measured 2026-12-12 on `trading-strategy-factory`).
+        """
+        future = (datetime.now().astimezone() + timedelta(days=30)).isoformat()
+        self.task("AGoalTask", defer=future)
+        self.age(4 * 3600)
+        self.assertFalse(os.path.exists(self.m.state_path("ATopic")))
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("defer moved for", out)
+        self.assertIn("no stored record", out)
+
+    def test_a_record_without_a_deferred_set_is_named_not_diffed(self):
+        """A record written before the field existed cannot say which defers moved.
+
+        It is neither an absent record nor a movement of every live row — the third state,
+        and the one a naive `stored_deferred or []` would report as movement.
+        """
+        future = (datetime.now().astimezone() + timedelta(days=30)).isoformat()
+        self.task("AGoalTask", defer=future)
+        self.age(4 * 3600)
+        self.save("ATopic")
+        path = self.m.state_path("ATopic")
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        del rec["deferred"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("defer moved for", out)
+        self.assertIn("carries no deferred set", out)
+
+    def test_a_corrupt_record_is_named_unreadable_not_absent(self):
+        """`load_state` answers `{}` for a corrupt file as well as a missing one.
+
+        Reporting the corrupt case as "no stored record" is the same misdiagnosis this
+        change removes one layer down: the operator would look for a missing file that is
+        present on disk.
+        """
+        path = self.m.state_path("ATopic")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unreadable", out)
+        self.assertNotIn("no stored record", out)
+
+
+class TestSaveReadsANamedPayload(Base):
+    """SC1 — `--save` must be able to read the payload the TOPIC tier renders.
+
+    The goal tier writes `payload_path()` (`<slug>.table`); the topic tier renders into
+    `manager-receipts/<slug>.sweep` and had no way to say so, so it never saved at all —
+    no `<slug>.json`, `load_state` returned `{}`, and its predicate diffed against nothing
+    on every tick.
+    """
+
+    def test_save_reads_the_payload_at_the_named_path(self):
+        other = os.path.join(self.tmp, "topic.sweep")
+        with open(other, "w", encoding="utf-8") as fh:
+            fh.write("┌───────┐\n│ ATask │\n└───────┘\n")
+        rc, out = self.run_gate(
+            "--subject", "ATopic", "--save", "--payload", other
+        )
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        rec = json.loads(self.read_state("ATopic"))
+        self.assertIn("ATask", rec["table"])
+        self.assertEqual(rec["deferred"], [])
+        # The property that justifies reading a file rather than accepting a table on
+        # stdin: `recorded_at` is the NAMED payload's mtime, not save time.
+        expected = (
+            datetime.fromtimestamp(os.path.getmtime(other))
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        self.assertEqual(rec["recorded_at"], expected)
+
+    def test_the_default_payload_path_still_applies_without_the_flag(self):
+        """The negative control: naming a path must not become mandatory."""
+        self.save("ATopic")
+        self.assertTrue(os.path.exists(self.m.state_path("ATopic")))
+
 
 class TestPayloadSubjectGuard(Base):
     """A payload must belong to the subject whose path it is written to.
@@ -4334,6 +4589,154 @@ class TestActionRelevantDigest(Base):
             TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
         )
         self.assertNotEqual(self._digest(), before)
+
+
+class StagedDivergence(Base):
+    """`--staged-divergence` — has the store folded in what this tick classified?
+
+    The defect it exists for: a sweep stages `<slug>.buckets.json` and never runs
+    `--save`, so the store keeps the previous tick's `bucket_sets` while the file beside
+    it is fresh. The round then prints the store's counts as this tick's — measured
+    2026-12-11, `ready-to-start 0` while five approved rows sat staged as ready — and the
+    drive leg holds the whole batch at clause (0)(b) on the `recorded_at` mismatch.
+
+    ⚠️ The tests that carry the design are the two quiet-tick ones. A no-change tick
+    freezes `recorded_at` (it is an identity, "when the digest last changed") while the
+    reader re-stages every tick, so the staged file is ALWAYS newer than the store on a
+    steady subject. An `artifact_mtime > recorded_at` implementation passes
+    `..._different_content_reads_divergent` and fails `..._equal_content_reads_consistent`,
+    which is exactly the false positive the content comparison exists to avoid.
+    """
+
+    SUBJECT = "AGoal"
+
+    def store(self, bucket_sets, recorded_at="2026-12-11T22:01:12+01:00"):
+        path = self.m.state_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "digest": "d0",
+                    "recorded_at": recorded_at,
+                    "bucket_sets": bucket_sets,
+                },
+                fh,
+            )
+
+    def staged(self, bucket_sets, age_seconds=0):
+        path = self.m.buckets_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(bucket_sets, fh)
+        if age_seconds:
+            stamp = time.time() - age_seconds
+            os.utime(path, (stamp, stamp))
+
+    def run_mode(self):
+        return self.run_gate("--subject", self.SUBJECT, "--staged-divergence")
+
+    def test_staged_differing_from_the_store_is_divergent(self):
+        """The defect itself: a staged classification the store never folded in."""
+        self.store({"ready-to-start": [], "done": ["AGoalTask"]})
+        self.staged({"ready-to-start": ["AGoalTask"], "done": []})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+        self.assertIn("DIVERGENT", out)
+        # Named per bucket, with both counts: a row moving between buckets nets to zero in
+        # an aggregate total and would read as agreement.
+        self.assertIn("ready-to-start 0→1", out)
+        self.assertIn("done 1→0", out)
+
+    def test_staged_equal_to_the_store_is_consistent(self):
+        """The counter-fixture — without it a check that always diverges would pass."""
+        sets = {"ready-to-start": ["AGoalTask"], "done": []}
+        self.store(sets)
+        self.staged(sets)
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("CONSISTENT", out)
+        self.assertNotIn("DIVERGENT", out)
+
+    def test_quiet_tick_with_newer_artifacts_and_equal_content_reads_consistent(self):
+        """The discriminating half: newer artifacts, same classification, must read clean.
+
+        `recorded_at` is a day older than the staged file — the normal quiet-tick state.
+        An mtime-keyed implementation fires here and re-sweeps forever.
+        """
+        sets = {"ready-to-start": ["AGoalTask"], "done": []}
+        self.store(sets, recorded_at="2026-12-11T22:01:12+01:00")
+        self.staged(sets)  # written now, therefore strictly newer than recorded_at
+        self.assertGreater(
+            os.path.getmtime(self.m.buckets_path(self.SUBJECT)),
+            datetime.fromisoformat("2026-12-11T22:01:12+01:00").timestamp(),
+        )
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("CONSISTENT", out)
+
+    def test_quiet_tick_with_newer_artifacts_and_different_content_reads_divergent(self):
+        """Same shape, differing content — so the pair isolates content from timestamp."""
+        self.store({"ready-to-start": [], "done": ["AGoalTask"]})
+        self.staged({"ready-to-start": ["AGoalTask"], "done": []})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+
+    def test_no_store_fails_open(self):
+        """No store yet: the next sweep writes one. Nothing to compare, not a divergence."""
+        self.staged({"ready-to-start": ["AGoalTask"]})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("no store yet", out)
+
+    def test_no_staged_classification_fails_open(self):
+        """The reader did not run, so this tick staged nothing — again, nothing to compare."""
+        self.store({"ready-to-start": ["AGoalTask"]})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("no staged classification", out)
+
+    def test_a_store_without_a_bucket_half_is_divergent(self):
+        """A pre-bucket record beside a staged classification is unambiguously unfolded."""
+        path = self.m.state_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"digest": "d0", "recorded_at": "2026-12-11T22:01:12+01:00"}, fh)
+        self.staged({"ready-to-start": ["AGoalTask"]})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+        self.assertIn("no bucket half", out)
+
+    def test_an_unparseable_staging_file_is_reported_not_read_as_agreement(self):
+        """A staging file that cannot be parsed is not evidence that the store agrees."""
+        self.store({"ready-to-start": []})
+        path = self.m.buckets_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+        self.assertIn("unreadable", out)
+
+    def test_the_mode_reads_the_store_without_evaluating_the_gate(self):
+        """It answers a question about the STORE, so an unresolvable subject must not mask it.
+
+        The branch sits ahead of `evaluate()`: a subject with no page on disk still reads
+        its store, which is what lets a round that the gate would answer FROZEN learn that
+        the classification it is about to print was never folded in.
+        """
+        ghost = "NoSuchSubjectPage"
+        store_path = self.m.state_path(ghost)
+        staged_path = self.m.buckets_path(ghost)
+        os.makedirs(os.path.dirname(store_path), exist_ok=True)
+        sets = {"ready-to-start": ["AGoalTask"]}
+        with open(store_path, "w", encoding="utf-8") as fh:
+            json.dump({"digest": "d0", "recorded_at": "2026-12-11T22:01:12+01:00",
+                       "bucket_sets": sets}, fh)
+        with open(staged_path, "w", encoding="utf-8") as fh:
+            json.dump(sets, fh)
+        rc, out = self.run_gate("--subject", ghost, "--staged-divergence")
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("CONSISTENT", out)
 
 
 if __name__ == "__main__":

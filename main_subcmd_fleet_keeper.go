@@ -16,7 +16,7 @@ import (
 )
 
 // init registers the `claude-wrapper fleet-keeper` subcommand — one tick of the
-// fleet keeper, ported from `scripts/fleet-keeper.py` with the same arguments,
+// fleet keeper, ported from `fleet-keeper` with the same arguments,
 // state directory, stdout and exit codes. The launchd plist can call it instead
 // of the Python script. The answer-gated restart execs `claude-wrapper
 // --restart-session` (CLAUDE_WRAPPER_BIN), exactly as the Python did.

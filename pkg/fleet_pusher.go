@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,17 +28,27 @@ const (
 	// refused by name: waking it starts a model round nobody scheduled.
 	FleetManagerName = "Fleet Manager"
 
-	// PusherNamePrefix is the tab-title prefix of a pusher session. Another pusher
-	// is idle between its own rounds by design, and two pushers waking each other
-	// is a loop.
-	PusherNamePrefix = "Fleet Pusher"
-
 	// FleetPusherMessage is the text typed into an idle session. It is deliberately
 	// narrow: a wake is not an authorisation, and the line says so.
 	FleetPusherMessage = "Fleet wake: you are idle at the prompt with open work. Take the next " +
 		"unchecked subtask on your anchored task. Nothing was authorised on your behalf and " +
 		"this is not a green light past any gate."
 )
+
+// PusherNamePrefixes are the tab-title prefixes of a session that runs a fleet
+// command: the pusher itself, and the triage pass beside it. Such a session is
+// idle between its own rounds by design, and two of them waking each other is a
+// loop.
+var PusherNamePrefixes = []string{"Fleet Pusher", "Fleet Triage"}
+
+// isPusherName reports whether a session's registered name is one of the fleet
+// command tiers — the sessions a wake must never be typed into.
+func isPusherName(name string) bool {
+	name = strings.TrimSpace(name)
+	return slices.ContainsFunc(PusherNamePrefixes, func(prefix string) bool {
+		return strings.HasPrefix(name, prefix)
+	})
+}
 
 // The skip classes and outcomes this tick emits, named so a spec asserts on the
 // same string the operator reads. The six skip classes are `pane-wake.py`'s.
@@ -290,7 +301,7 @@ func (p *FleetPusher) rowFor(
 		row.Outcome = OutcomeSkipFleetManager
 		return row
 	}
-	if listed && strings.HasPrefix(strings.TrimSpace(entry.Name), PusherNamePrefix) {
+	if listed && isPusherName(entry.Name) {
 		row.Outcome = OutcomeSkipPusher
 		return row
 	}

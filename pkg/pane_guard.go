@@ -51,10 +51,10 @@ const (
 	VerdictErrorUnreadable = "error:unreadable"
 )
 
-// SubjectStateSleeping is `manager-liveness.py --state`'s asleep value.
+// SubjectStateSleeping is `manager-liveness --state`'s asleep value.
 const SubjectStateSleeping = "SLEEPING"
 
-// SubjectStateStopped is `manager-liveness.py --state`'s stood-down value: the
+// SubjectStateStopped is `manager-liveness --state`'s stood-down value: the
 // subject has a stand-down marker, so it was retired deliberately rather than
 // having lapsed.
 const SubjectStateStopped = "STOPPED"
@@ -103,7 +103,7 @@ const (
 // fixture replays through this function unmodified.
 //
 // `text` is nil when the pane could not be read; that is the error branch and
-// never a guess. `subjectState` is `manager-liveness.py --state`'s first field,
+// never a guess. `subjectState` is `manager-liveness --state`'s first field,
 // passed in so this function stays pure: `SLEEPING` refuses the wake before the
 // screen is considered, `UNREADABLE` refuses it as the one fail-closed case, and
 // an empty string means no subject resolved so the screen decides.

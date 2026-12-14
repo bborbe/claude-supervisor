@@ -24,7 +24,7 @@ import (
 //
 // The ACTION LADDER is what lives here; the two probes stay where they are. A
 // session's liveness is `session-liveness.py --check`'s answer and a loop's state
-// is `manager-liveness.py --state`'s, both still Python and both reached through
+// is the Go `manager-liveness --state`'s (in-process), both reached through
 // the seams below. Re-deriving either would put two implementations of one
 // judgement in the fleet, and they would disagree — the same reason the keep-alive
 // tick execs its predicates today. What moved is the part this task owns: the
@@ -49,7 +49,7 @@ var topicKeepaliveDirs = map[string]string{
 // not answer, which the decider reads as UNKNOWN — never death.
 type SessionLivenessProbe func(ctx context.Context, sessionID string) (string, error)
 
-// LoopStateProbe answers `manager-liveness.py --state --subject <s> --branch <b>`
+// LoopStateProbe answers `claude-wrapper manager-liveness --state --subject <s> --branch <b>`
 // with `(state, detail)`. An error means the probe could not answer, which the
 // decider reads as UNREADABLE — never INVALID.
 type LoopStateProbe func(
@@ -204,7 +204,7 @@ func (d *TopicKeepaliveDecider) standDownDecision(
 		return TopicKeepaliveDecision{}, false
 	case sessionID != "" && store.FlaggedMarkerExists():
 		return topicDecision("stand-down", fmt.Sprintf(
-			`python3 scripts/manager-liveness.py --stop --subject "%s" --branch %s  `+
+			`claude-wrapper manager-liveness --stop --subject "%s" --branch %s  `+
 				"(the flag was cleared — the manager is retired and never resumed; the page keeps its status)",
 			d.Subject, d.Branch,
 		), sessionID), true
@@ -325,7 +325,17 @@ func (d *TopicKeepaliveDecider) pageBlock() ([]byte, string) {
 	if dir == "" {
 		dir = topicKeepaliveDirs[d.Branch]
 	}
-	directory := filepath.Join(d.VaultPath, dir)
+	// ⚠️ `Dir` may be ABSOLUTE. The keep-alive tick resolves a vault's folder
+	// through `resolve-folders.py`, which prints `filepath.Join(vaultRoot, folder)`,
+	// and hands that value straight through. Joining it again would nest it
+	// (`/vault/vault/23 Topics`), `os.ReadDir` would fail, and the verdict would be
+	// `cannot-tell` for a page that exists — the silent wrong answer this field
+	// exists to remove. A relative value keeps the original meaning, so both forms
+	// are accepted.
+	directory := dir
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(d.VaultPath, dir)
+	}
 	requested := filepath.Join(directory, d.Subject+".md")
 	entries, err := os.ReadDir(directory)
 	if err != nil {

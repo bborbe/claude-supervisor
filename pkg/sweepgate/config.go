@@ -69,6 +69,18 @@ type Config struct {
 	OutputDir string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
+	// GateVerdict is the last stdout line of the gate's own run, handed to the
+	// classify mode so a gate-level fail-open is reported once per distinct
+	// reason instead of reading as "nothing to tell". Empty means a clean gate.
+	GateVerdict string
+	// Version is the daemon's build version, recorded as the classify snapshot's
+	// `writer` marker.
+	//
+	// It exists because both the ported Go mode and the retired Python script
+	// appended to the same `.history.jsonl`: an appended line alone proves only
+	// that *a* classifier ran, while the marker names which implementation and
+	// which build wrote it. Empty reads as "dev".
+	Version string
 	// Subjects are the subjects the daemon tick always covers. With Armed unset,
 	// an empty list disables the daemon tick.
 	Subjects []string
@@ -87,10 +99,29 @@ type Config struct {
 	// its incremental cache so ReadFeed and OpenCards share it. Nil means "fold
 	// the directory now", which is what every one-shot caller gets.
 	events *eventSnapshot
+	// cards is one pass's read of the open cards, set by TickRunner so every
+	// subject's card build shares it. Nil means "read now", which is what every
+	// one-shot caller gets.
+	cards *cardsMemo
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.
-	Source           Snapshotter
+	Source Snapshotter
+	// Tasks is the vault-index read every pass lists and resolves task rows
+	// through. Nil means "no source wired", which fails the tick closed rather
+	// than rendering a frame over zero tasks — see ErrNoTaskSource.
+	//
+	// It rides on Config rather than on TickRunner alone because the one-shot
+	// modes (check, render, tick) build their own snapshotter and their own
+	// blocker map from a Config with no runner around it, and two wiring points
+	// would let one mode keep reading the filesystem while the other read the
+	// index.
+	Tasks TaskSource
+	// SubjectPages lists a vault's goal and topic pages. Nil disables the two
+	// armed slug lookups that need it, which then report "no page" rather than
+	// reading the folder — the safe direction, because those lookups only ever
+	// REFUSE.
+	SubjectPages     SubjectSource
 	StateDir         string
 	SettledDir       string
 	FeedDir          string

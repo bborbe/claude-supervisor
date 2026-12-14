@@ -5,9 +5,9 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
-
-	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -17,33 +17,18 @@ import (
 // POST only, with the restart_session arguments as the body. It shares the fleet
 // routes' gate — loopback-only, JSON, a bounded body, no write deadline — and
 // writes the restarter's reply verbatim, so the MCP tool and this route cannot
-// disagree about a restart.
+// disagree about a restart. A refusal is the caller's to fix and carries its
+// token, so it answers 400; only an internal fault is a 500.
 func Restart(restarter pkg.Restarter) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		ctx := req.Context()
-		body, ok := prepareFleetRequest(ctx, resp, req)
-		if !ok {
-			return
-		}
-		if restarter == nil {
-			writeError(resp, http.StatusInternalServerError,
-				errors.Errorf(ctx, "restart is not wired"))
-			return
-		}
-		out, err := restarter.RestartSession(ctx, body)
-		if err != nil {
-			// A refusal is the caller's to fix and carries its token; only an
-			// internal fault is a 500.
-			if errors.Is(err, pkg.ErrRestartRefused) {
-				writeError(resp, http.StatusBadRequest, err)
-				return
+		var serve func(ctx context.Context, body []byte) ([]byte, error)
+		if restarter != nil {
+			// RestartSession takes the arguments as json.RawMessage; the body
+			// already is one, so the closure only names the type.
+			serve = func(ctx context.Context, body []byte) ([]byte, error) {
+				return restarter.RestartSession(ctx, json.RawMessage(body))
 			}
-			writeError(resp, http.StatusInternalServerError, err)
-			return
 		}
-		resp.Header().Set("Content-Type", "application/json")
-		resp.WriteHeader(http.StatusOK)
-		//nolint:gosec // G705: out is JSON from the restarter and this route declares application/json
-		_, _ = resp.Write(out)
+		serveFleetResult(req.Context(), resp, req, "restart", serve, pkg.ErrRestartRefused)
 	})
 }

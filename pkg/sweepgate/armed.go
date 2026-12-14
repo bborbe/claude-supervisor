@@ -37,7 +37,7 @@ var retiredVaults = map[string]string{
 // healthy. Measured 2026-11-28: six configured subjects, while a goal manager
 // armed outside them (its `.session` marker naming a live session) got no tick.
 //
-// The walk starts from the arm markers `manager-liveness.py --arm` writes
+// The walk starts from the arm markers `manager-liveness --arm` writes
 // (claude-supervisor) and a subject is armed when ALL of these hold:
 //
 //   - `<StateDir>/<branch>--<slug>.session` exists for branch `goal` or `topic`
@@ -123,7 +123,7 @@ func armedSubject(
 	if stopped {
 		return "", ""
 	}
-	resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
+	resolved, _, err := ResolveSubject(ctx, cfg.SubjectPages, cfg.Vault, subject)
 	if err != nil || resolved != branch {
 		return "", "no " + branch + " page in this vault"
 	}
@@ -235,20 +235,12 @@ func unregisteredSubject(
 		!insideVault(ctx, cfg.SessionProjectDir, sessionCwd) {
 		return "", "arming session has no registration and does not run in this vault"
 	}
-	folder := "24 Goals"
-	if branch == "topic" {
-		folder = "23 Topics"
-	}
-	entries, err := os.ReadDir(filepath.Join(cfg.Vault, folder))
+	names, err := listSubjectNames(ctx, cfg, cfg.Vault, branch)
 	if err != nil {
-		return "", "arming session has no registration and " + folder + " is unreadable"
+		return "", "arming session has no registration and " + subjectFolder(branch) + " is unreadable"
 	}
 	matches := 0
-	for _, entry := range entries {
-		name, isPage := strings.CutSuffix(entry.Name(), ".md")
-		if entry.IsDir() || !isPage {
-			continue
-		}
+	for _, name := range names {
 		if pageSlug, err := Slug(ctx, name); err == nil && pageSlug == slug {
 			subject = name
 			matches++
@@ -256,7 +248,7 @@ func unregisteredSubject(
 	}
 	switch matches {
 	case 1:
-		if sibling, ambiguous := ambiguousAcrossSiblings(ctx, cfg, folder, slug); ambiguous {
+		if sibling, ambiguous := ambiguousAcrossSiblings(ctx, cfg, branch, slug); ambiguous {
 			return "", "arming session has no registration and vault " + sibling +
 				" shares its session_project_dir and holds a page with this slug"
 		}
@@ -282,27 +274,58 @@ func unregisteredSubject(
 func ambiguousAcrossSiblings(
 	ctx context.Context,
 	cfg Config,
-	folder, slug string,
+	branch, slug string,
 ) (sibling string, ambiguous bool) {
 	for _, siblingVault := range cfg.SiblingVaults {
 		if strings.TrimSpace(siblingVault) == "" {
 			continue
 		}
-		entries, err := os.ReadDir(filepath.Join(siblingVault, folder))
+		names, err := listSubjectNames(ctx, cfg, siblingVault, branch)
 		if err != nil {
 			continue
 		}
-		for _, entry := range entries {
-			name, isPage := strings.CutSuffix(entry.Name(), ".md")
-			if entry.IsDir() || !isPage {
-				continue
-			}
+		for _, name := range names {
 			if pageSlug, slugErr := Slug(ctx, name); slugErr == nil && pageSlug == slug {
 				return filepath.Base(siblingVault), true
 			}
 		}
 	}
 	return "", false
+}
+
+// listSubjectNames lists one vault's goal or topic page names, without `.md`.
+//
+// It reads through the configured SubjectSource. With none wired it returns an
+// error rather than falling back to the folder: both callers only ever REFUSE on
+// this answer, and a folder fallback would quietly reinstate the filesystem read
+// this conversion removes — while a nil source is a wiring defect the operator
+// should see, not one a fallback hides.
+func listSubjectNames(
+	ctx context.Context,
+	cfg Config,
+	vault, branch string,
+) ([]string, error) {
+	if cfg.SubjectPages == nil {
+		return nil, errors.Wrapf(ctx, ErrNoSubjectSource, "list %s pages of %s", branch, vault)
+	}
+	kind := SubjectKindGoal
+	if branch == "topic" {
+		kind = SubjectKindTopic
+	}
+	names, err := cfg.SubjectPages.ListSubjects(ctx, vault, kind)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list %s pages of %s", branch, vault)
+	}
+	return names, nil
+}
+
+// subjectFolder is the vault folder a branch's pages live in, for a refusal that
+// names it.
+func subjectFolder(branch string) string {
+	if branch == "topic" {
+		return "23 Topics"
+	}
+	return "24 Goals"
 }
 
 // insideVault reports whether dir is the vault directory or lies inside it.
@@ -339,7 +362,7 @@ func canonicalDir(ctx context.Context, dir string) (string, error) {
 
 // stoodDown reports whether a stand-down marker stands for the subject.
 //
-// Two spellings count, as they do for `manager-liveness.py`: the branch-keyed
+// Two spellings count, as they do for `manager-liveness`: the branch-keyed
 // `<branch>--<slug>.stopped`, and the legacy `<slug>.stopped` written before
 // records carried their branch. A legacy marker left unmigrated is still a
 // decision to stop; reading only the new name would tick, and wake, a manager

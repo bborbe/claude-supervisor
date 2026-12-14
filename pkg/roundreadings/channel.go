@@ -16,9 +16,9 @@ import (
 
 // The permission channel's window, threshold and staleness bound.
 //
-// ⚠️ These are restated from `permission-channel.py`, which owns the rule. A second
-// copy is a second place for the window to drift, and the drift would be silent —
-// too short a window reads as "no aborts" rather than as an error.
+// ⚠️ This package is the single owner of the rule. A second copy elsewhere is a
+// second place for the window to drift, and the drift would be silent — too short a
+// window reads as "no aborts" rather than as an error.
 const (
 	// PermChannelWindowS is how far back the abort count looks, in seconds.
 	PermChannelWindowS = 15 * 60

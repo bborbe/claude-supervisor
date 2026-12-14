@@ -7,7 +7,7 @@ Two independent signals are read every time, because neither answers the other's
      `session-liveness.py --check`. `LIVE` (0) / `ABSENT` (1) / `UNKNOWN` (2) /
      `AMBIGUOUS` (3) / `MALFORMED` (4). Only `ABSENT` licenses a resume: `UNKNOWN` and
      `AMBIGUOUS` are **cannot tell**, never dead.
-  2. **Is its loop armed?** `manager-liveness.py --state --subject <topic> --branch topic`
+  2. **Is its loop armed?** `manager-liveness --state --subject <topic> --branch topic`
      → `OK` / `WORKING` / `LAPSED` / `IDLE` / `STALE` / `STOPPED` / `SLEEPING` / `UNARMED` / `INVALID`. This is the
      signal a liveness probe structurally cannot give — a manager process can be alive with
      its loop unarmed after a missed re-arm. `STOPPED` is a deliberate stand-down and
@@ -116,7 +116,7 @@ def session_verdict(sid: str) -> str:
 
 
 def cadence_state_detail(subject: str, branch: str = "goal", vault: str = "") -> tuple:
-    """`(state, detail)` from ONE `manager-liveness.py --state` probe — `owner.py`'s probe.
+    """`(state, detail)` from ONE `manager-liveness --state` probe — `owner.py`'s probe.
 
     ⚠️ **`vault` is passed through, and it is what makes `UNARMED` mean what this file says.**
     `--state` answers `UNARMED` only once the subject's page resolves under `--vault`; without
@@ -593,7 +593,7 @@ def main(argv: list[str]) -> int:
         # alone here, and NOT a lapse: restarting it would spend a full-context round to
         # rediscover that nothing is due yet. ⚠️ The fallback wake needs no branch of its
         # own — once the instant PASSES the marker stops suppressing anything,
-        # `manager-liveness.py` reports STALE, and the normal restart path below resumes
+        # `manager-liveness` reports STALE, and the normal restart path below resumes
         # the session, which arms and clears the marker.
         #
         # ⚠️ **The reason names the INSTANT, not just the state.** `--state`'s detail is
@@ -624,7 +624,7 @@ def main(argv: list[str]) -> int:
         _remember_flagged(marker)
     elif sid and os.path.exists(marker):
         print("stand-down")
-        print(f'python3 scripts/manager-liveness.py --stop --subject "{a.subject}" '
+        print(f'claude-wrapper manager-liveness --stop --subject "{a.subject}" '
               f'--branch {a.branch}  (the flag was cleared — the manager is retired and '
               f'never resumed; the page keeps its status)')
         # ⚠️ Deliberately NOT recorded on `--receipt`. `manager-receipt.py`'s owed-verdict

@@ -39,8 +39,10 @@ comes from `~/.claude/state/worker-manager/<sid>.json`, written by the recording
 subject's work is not to be picked up. Adoption would hand its stranded workers to a new
 owner and re-open exactly that work by another door, so the row is skipped before the claim
 is attempted and printed as `skipped: manager <sid8> — subject "<subject>" stood down
-(<marker>)`. The marker read is `manager-liveness.is_subject_stopped()` -- the one reader,
-shared with `open-queue.py`, never a second copy of the path.
+(<marker>)`. The marker read is `claude-wrapper manager-liveness --json`'s `stopped`
+field -- the one reader, shared with `open-queue.py`, never a second copy of the path.
+That field is computed from the marker file alone (`pkg/managerliveness/json.go`); the
+Python `is_subject_stopped()` helper prefers the page's `running` but has no live caller.
 
 ⚠️ **Liveness is registry ∪ heartbeat, and the worker must be LIVE.** The registry is
 pid-keyed and cannot see a headless in-process worker; the heartbeat store covers exactly
@@ -81,6 +83,32 @@ SUBJECTS = os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR") or os.path.expanduser
 
 OWNERSHIP_SCRIPT = os.path.join(_HERE, "ownership-claim.py")
 
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+#: stand-down marker read. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+#: The manager tier's branches, in probe order — the set `manager-liveness --json`
+#: answers. A literal, not the predicate: the Go binary owns `is_subject_stopped`.
+LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
 # Exit code `ownership-claim.py claim` returns when a LIVE manager already holds the
 # session. Not an error: it is the single-owner guarantee doing its job.
 HELD = 3
@@ -101,12 +129,11 @@ def _load(module_name, filename):
 # does not use.
 so = _load("session_ownership", "session-ownership.py")
 
-# The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the script that
-# writes it (`/supervisor:stop` -> `manager-liveness.py --stop`). Imported for the same
-# reason as `is_manager`: a copy would drift from the writer, and the drift would be
-# silent -- this script would hand a deliberately stood-down subject's workers to a new
-# owner, which is the defect it exists to avoid.
-ml = _load("manager_liveness", "manager-liveness.py")
+# The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the Go
+# `manager-liveness` subcommand that writes it (`/supervisor:stop` -> `--stop`).
+# Delegated for the same reason as `is_manager`: a copy would drift from the writer,
+# and the drift would be silent -- this script would hand a deliberately stood-down
+# subject's workers to a new owner, which is the defect it exists to avoid.
 
 
 def normalise(text):
@@ -289,12 +316,13 @@ def standdown_marker(subject):
     """
     if not subject:
         return None
-    for branch in ml.BRANCHES:
-        # `is_subject_stopped()` is the decision (the same predicate `open-queue.py` reads),
-        # and `stopped_marker()` is the same read returning the path it resolved. Two calls
-        # into ONE implementation, never a second derivation of the name.
-        if ml.is_subject_stopped(subject, branch):
-            return os.path.basename(ml.stopped_marker(subject, branch))
+    for branch in LIVENESS_BRANCHES:
+        # `--json`'s `stopped` is the decision (the same predicate `open-queue.py`
+        # reads), and `marker` is the path it resolved. One call into ONE
+        # implementation, never a second derivation of the name.
+        view = _liveness_json("--subject", subject, "--branch", branch)
+        if view and view.get("stopped"):
+            return os.path.basename(view.get("marker") or "")
     return None
 
 

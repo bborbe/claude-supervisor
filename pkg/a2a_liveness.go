@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionids"
 )
 
 // This is a port of claude-supervisor's `scripts/a2a-liveness.py`: is a remote
@@ -43,10 +45,10 @@ import (
 // ⚠️ **NOT-REMOTE is not a failure.** A row whose target is not docker/k8s is not this
 // rule's business, and the local classification stands unchanged.
 //
-// ⚠️ **The liveness half and the id reader are REUSED, never re-derived.** The port
-// shells out to the same `session-ids.py` and `session-liveness.py` the Python did, so
-// there is one definition of "is this id live" in the fleet. Both move in-process when
-// those two have Go homes.
+// ⚠️ **The liveness half and the id reader are REUSED, never re-derived.** The id set
+// reads in-process through `pkg/sessionids`; liveness still shells out to
+// `session-liveness.py`, which has not ported. Either way there is one definition of
+// each judgement in the fleet, and liveness moves in-process when it has a Go home.
 
 const (
 	// A2ALivenessEndpointDefault is the store's base URL when neither `--endpoint` nor
@@ -129,8 +131,8 @@ type A2ALivenessConfig struct {
 	// rather than looked up so the decision layer has no process-environment
 	// dependency a test cannot set per case.
 	EndpointEnv string
-	// ScriptsDir holds `session-ids.py` and `session-liveness.py`; empty uses the
-	// deployed marketplace clone.
+	// ScriptsDir holds `session-liveness.py`; empty uses the deployed marketplace
+	// clone. The id set no longer reads from here — it is in-process.
 	ScriptsDir string
 	// Probes override the live instruments; empty builds the default wiring.
 	Probes A2ALivenessProbes
@@ -383,18 +385,13 @@ func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
 		dir = expandedDir(SupervisorScriptsDir)
 	}
 	return A2ALivenessProbes{
-		SessionIDs: func(ctx context.Context, taskFile string) ([]string, bool) {
-			out, ok := a2aLivenessRunPython(ctx, dir, "session-ids.py", "--task", taskFile)
-			if !ok {
-				return nil, false
-			}
-			ids := make([]string, 0)
-			for _, line := range strings.Split(out, "\n") {
-				if trimmed := strings.TrimSpace(line); trimmed != "" {
-					ids = append(ids, trimmed)
-				}
-			}
-			if len(ids) == 0 {
+		SessionIDs: func(_ context.Context, taskFile string) ([]string, bool) {
+			// In-process since `session-ids.py` ported. A refusal and an empty set
+			// both read as "not ok", which is what the script's `nil, false` did —
+			// the caller's branch is the same for both, so collapsing them here keeps
+			// the behaviour rather than hiding a new distinction from it.
+			ids, refusal, err := sessionids.ReadIDs(taskFile)
+			if err != nil || refusal != "" || len(ids) == 0 {
 				return nil, false
 			}
 			return ids, true
@@ -406,24 +403,6 @@ func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
 			return a2aLivenessReadLedger(ctx, endpoint)
 		},
 	}
-}
-
-// a2aLivenessRunPython runs one script and returns its stdout, ok=false when the run
-// could not start or exited non-zero.
-func a2aLivenessRunPython(
-	ctx context.Context,
-	dir string,
-	script string,
-	args ...string,
-) (string, bool) {
-	runCtx, cancel := context.WithTimeout(ctx, A2ALivenessTimeout)
-	defer cancel()
-	command := exec.CommandContext(runCtx, PythonBin, append([]string{dir + "/" + script}, args...)...)
-	out, err := command.Output()
-	if err != nil {
-		return "", false
-	}
-	return string(out), true
 }
 
 // a2aLivenessRunPythonCode runs one script and returns its exit code, ok=false when the

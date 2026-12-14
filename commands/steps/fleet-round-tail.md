@@ -12,7 +12,7 @@ When: every tick
 
 `commands/fleet-drive.md` is a router map: it names the steps and the condition under which each is read, and nothing verifies that any of them ran. A round can therefore arm its wakeup, take the readings and render exactly like a full one, while the digest was never written and nothing on the round's own tail said so.
 
-Measured 2026-10-30: the fleet round ran `manager-liveness.py --arm` twelve times across a window in which **no digest was written for 6h38m**, and no line of that round's output distinguished it from a complete one.
+Measured 2026-10-30: the fleet round ran `manager-liveness --arm` twelve times across a window in which **no digest was written for 6h38m**, and no line of that round's output distinguished it from a complete one.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --check --subject "Fleet Manager" --branch fleet
@@ -47,11 +47,11 @@ It prints `debt: <step>` per open step and exits **12** while any step is owed, 
 
 `--abandon --step <step>` is the single recovery verb: it removes one step from the debt, records it timestamped in `<slug>.abandoned`, and prints `abandoned <slug> <step>`. `check()` honours a payment only inside the round's own window, bounded at both ends, so neither an old abandonment nor a clock-jumped one can excuse the step. Use it when the round genuinely will not do that step.
 
-⚠️ **Never block the arm instead.** `fleet-keeper.py` (launchd, `StartInterval` 60 s) reads the digest ledger and resumes a round it sees as lapsed, so a refused arm becomes a crash loop rather than a recovery. The guard sits where the round *reads*, not where it arms.
+⚠️ **Never block the arm instead.** `fleet-keeper` (launchd, `StartInterval` 60 s) reads the digest ledger and resumes a round it sees as lapsed, so a refused arm becomes a crash loop rather than a recovery. The guard sits where the round *reads*, not where it arms.
 
-⚠️ **`--branch fleet` is load-bearing, not decoration.** The fleet round writes its liveness under `fleet--fleet-manager` (the slug `manager-liveness.py` builds from `--branch fleet`); a receipt keyed on the bare `fleet-manager` reads a file the arm step never wrote, so every round would report `skipped: re-arm` whether or not it armed. The same flag is what makes `--start` / `--record` write the receipt this check reads — a round that records under one slug and checks under another reports `skipped: receipt`.
+⚠️ **`--branch fleet` is load-bearing, not decoration.** The fleet round writes its liveness under `fleet--fleet-manager` (the slug `manager-liveness` builds from `--branch fleet`); a receipt keyed on the bare `fleet-manager` reads a file the arm step never wrote, so every round would report `skipped: re-arm` whether or not it armed. The same flag is what makes `--start` / `--record` write the receipt this check reads — a round that records under one slug and checks under another reports `skipped: receipt`.
 
-⚠️ **The fleet tier owes two steps, not the goal tier's four:** `re-arm` (an arm epoch **inside** the round window, read from the `.arms` ring — the file's existence proves nothing, since a ring survives from earlier rounds and `manager-liveness.py:345` empties it at the first arm after a stand-down) and `digest` (the sweep reader's rendered payload, identified by its own `DIGEST … sessions … snapshot written:` opening line). A missing digest is reported as `skipped: digest`, never folded into `skipped: sweep`.
+⚠️ **The fleet tier owes two steps, not the goal tier's four:** `re-arm` (an arm epoch **inside** the round window, read from the `.arms` ring — the file's existence proves nothing, since a ring survives from earlier rounds and `manager-liveness:345` empties it at the first arm after a stand-down) and `digest` (the sweep reader's rendered payload, identified by its own `DIGEST … sessions … snapshot written:` opening line). A missing digest is reported as `skipped: digest`, never folded into `skipped: sweep`.
 
 ⚠️ **Surface every `skipped:` line in this tick's render, and re-arm regardless of the verdict.** An exit code nobody reads is the failure this check exists to end: a round that printed `skipped: digest` into a Bash result and then rendered a complete-looking table has replaced one silence with another. The tail runs **before** the output-shape row for exactly that reason — a skip discovered after the render cannot reach the block the operator reads.
 
@@ -102,17 +102,17 @@ The head arm in `commands/steps/re-arm.md` is the round's only liveness write, s
 
 ⚠️ **This beat does not pay the `re-arm` step.** `manager-receipt.py`'s `rearm_shape` counts **head beats only**, so a round that skipped its head arm still reports `skipped: re-arm` after this tail runs — the closing beat cannot clear that debt. That is deliberate: the debt exists to catch a round that never armed, and a closing beat is not an opening one.
 
-⚠️ **This is the fleet round's only CONDITIONAL arm, and it is why there is no allow-list to copy.** The head arm arms unconditionally and reads no state at all, so the tail reads `--state` itself. Only `OK`, `STALE`, `UNARMED` and `INVALID` arm. `STOPPED`, `SLEEPING`, `WRONG-BRANCH` and an empty reading do not — `arm()` removes `<slug>.sleeping` unconditionally (`scripts/manager-liveness.py` § `arm`, `:1076`), so an unguarded tail arm would wake a date-gated subject mid-round. A `.stopped` subject needs no guard here: `arm()` never touches that marker (`:1002`) and only `--resume` clears it (`:1067`).
+⚠️ **This is the fleet round's only CONDITIONAL arm, and it is why there is no allow-list to copy.** The head arm arms unconditionally and reads no state at all, so the tail reads `--state` itself. Only `OK`, `STALE`, `UNARMED` and `INVALID` arm. `STOPPED`, `SLEEPING`, `WRONG-BRANCH` and an empty reading do not — `arm()` removes `<slug>.sleeping` unconditionally (`scripts/manager-liveness` § `arm`, `:1076`), so an unguarded tail arm would wake a date-gated subject mid-round. A `.stopped` subject needs no guard here: `arm()` never touches that marker (`:1002`) and only `--resume` clears it (`:1067`).
 
 ⚠️ **Never `--resume`.** That verb is the explicit "this subject is being restarted" signal; a liveness record is not a restart, and passing it would clear a stand-down marker a deliberate stop wrote.
 
-⚠️ **`--interval` is required, and it is the head's clamped value.** `--arm` errors with `--arm needs --interval > 0` (`scripts/manager-liveness.py:1463`), so the tail passes the same clamped seconds `re-arm.md` passed at the head. Omit it and the step fails on every round.
+⚠️ **`--interval` is required, and it is the head's clamped value.** `--arm` errors with `--arm needs --interval > 0` (`scripts/manager-liveness:1463`), so the tail passes the same clamped seconds `re-arm.md` passed at the head. Omit it and the step fails on every round.
 
 ```bash
-STATE="$(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-liveness.py" --state --subject "Fleet Manager" --branch fleet 2>/dev/null | cut -f1)"
+STATE="$(claude-wrapper manager-liveness --state --subject "Fleet Manager" --branch fleet 2>/dev/null | cut -f1)"
 case "$STATE" in
 OK|STALE|UNARMED|INVALID)
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-liveness.py" --arm --subject "Fleet Manager" --branch fleet --interval "<clamped-seconds>" --beat tail
+claude-wrapper manager-liveness --arm --subject "Fleet Manager" --branch fleet --interval "<clamped-seconds>" --beat tail
 ;;
 *)
 echo "tail beat skipped: state=${STATE:-none}"

@@ -14,12 +14,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 
+	"github.com/bborbe/claude-supervisor/pkg/answerreach"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
@@ -30,10 +31,13 @@ import (
 
 // ReachEmitter emits this session's `wrapper` answer-reach beside an arm.
 //
-// ⚠️ Best-effort, never fatal: an arm is the liveness reading and must succeed
-// even when the wrapper is down, so an implementation reports on w and returns.
+// ⚠️ The ARM is never failed by the reach: the cadence is the liveness reading
+// and must land even when the wrapper is down, so an implementation reports on
+// w and returns. The bool is whether a reach was WRITTEN, which is a separate
+// fact — the caller turns `false` into a non-zero exit, so a caller checking
+// status cannot read success while the reach file is stale.
 type ReachEmitter interface {
-	Emit(ctx context.Context, sessionID string, w io.Writer)
+	Emit(ctx context.Context, sessionID string, w io.Writer) bool
 }
 
 // FleetRegistrar writes the fleet tier's `worker-manager` registration — the
@@ -64,6 +68,9 @@ type httpReachEmitter struct {
 	scriptsDir string
 	getenv     func(string) string
 	client     *http.Client
+	// now stamps the reach record. Injected so a test asserts the exact `ts` the
+	// deleted script wrote, rather than a wall clock it cannot reproduce.
+	now libtime.CurrentDateTimeGetter
 }
 
 // NewHTTPReachEmitter POSTs the sentinel answer to the wrapper and records the
@@ -76,10 +83,17 @@ func NewHTTPReachEmitter(scriptsDir string, getenv func(string) string) ReachEmi
 		scriptsDir: scriptsDir,
 		getenv:     getenv,
 		client:     &http.Client{Timeout: 10 * time.Second},
+		now:        libtime.NewCurrentDateTime(),
 	}
 }
 
-func (e *httpReachEmitter) Emit(ctx context.Context, sessionID string, w io.Writer) {
+// Emit POSTs the sentinel answer and reports whether a reach was written.
+//
+// `false` means the file is unchanged, and every branch that returns it has
+// already printed why on w. The caller must turn it into a non-zero exit: a
+// reach that did not land is exactly the state a caller checking status would
+// otherwise read as success.
+func (e *httpReachEmitter) Emit(ctx context.Context, sessionID string, w io.Writer) bool {
 	raw := e.getenv("SUPERVISOR_WRAPPER_URL")
 	if raw == "" {
 		raw = "http://localhost:18090"
@@ -88,7 +102,7 @@ func (e *httpReachEmitter) Emit(ctx context.Context, sessionID string, w io.Writ
 	if base == "" {
 		fmt.Fprintf(w, "reach: SUPERVISOR_WRAPPER_URL %s is not an origin — no wrapper reach written\n",
 			pyRepr(raw))
-		return
+		return false
 	}
 	endpoint := base + "/api/1.0/sessions/" +
 		strings.ReplaceAll(url.QueryEscape(sessionID), "+", "%20") + "/answer"
@@ -96,28 +110,24 @@ func (e *httpReachEmitter) Emit(ctx context.Context, sessionID string, w io.Writ
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		fmt.Fprintf(w, "reach: wrapper call failed (%v) — no wrapper reach written\n", err)
-		return
+		return false
 	}
 	request.Header.Set("content-type", "application/json")
 	response, err := e.client.Do(request)
 	if err != nil {
 		fmt.Fprintf(w, "reach: wrapper call failed (%v) — no wrapper reach written\n", err)
-		return
+		return false
 	}
 	status := response.StatusCode
 	_ = response.Body.Close()
-	recorder := filepath.Join(e.scriptsDir, "answer-reach.py")
-	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	command := exec.CommandContext(
-		runCtx, pythonBinary(), recorder, "--session-id", sessionID, "--status", strconv.Itoa(status),
-	)
-	if err := command.Run(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			fmt.Fprintf(w, "reach: recorder could not run (%v) — no wrapper reach written\n", err)
-		}
+	// In-process since 2026-12-13 — `scripts/answer-reach.py` is deleted. The contract
+	// is unchanged: only 404/409 write a reach, and every other status writes nothing
+	// without being an error. A refused or failed command must not look like a delivery.
+	recorded, reason := answerreach.RecordWrapper(ctx, sessionID, status, e.now.Now(), e.getenv)
+	if !recorded {
+		fmt.Fprintf(w, "reach: %s — no wrapper reach written\n", reason)
 	}
+	return recorded
 }
 
 // originOf returns `scheme://netloc` or "" when raw is not an origin.
@@ -193,54 +203,21 @@ func isoWithMicros(t time.Time) string {
 
 // ---- live spawned workers ----
 
-type pythonLiveWorkers struct{ scriptsDir string }
-
-// loadLiveWorkers imports `close-worker.py` by path and prints its
-// `read_live_spawned_workers` answer as JSON (`null` = could not be counted).
-const loadLiveWorkers = `import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("close_worker", sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-print(json.dumps(module.read_live_spawned_workers(sys.argv[2])))
-`
-
-// NewPythonLiveWorkers counts a manager's live workers through
-// `close-worker.py`'s `read_live_spawned_workers`.
+// notWiredLister is the default when no caller injects a lister.
 //
-// ⚠️ **Python exec:** that join (spawn ledger + registry ∪ heartbeat) belongs to
-// the close-worker port. Re-deriving it here would put two definitions of "live
-// worker" in the fleet, so this execs the one that exists until it is ported.
-func NewPythonLiveWorkers(scriptsDir string) LiveWorkerLister {
-	return &pythonLiveWorkers{scriptsDir: scriptsDir}
+// It reports UNKNOWN, never "none live": the guard that reads it must refuse a
+// stand-down it could not check, and an empty answer would let one through. Every
+// production caller passes the Go lister with WithWorkers.
+type notWiredLister struct{}
+
+func (notWiredLister) LiveWorkers(context.Context, string) ([]string, bool) {
+	return nil, false
 }
 
-func (l *pythonLiveWorkers) LiveWorkers(
-	ctx context.Context,
-	managerSessionID string,
-) ([]string, bool) {
-	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	command := exec.CommandContext(
-		runCtx, pythonBinary(), "-c", loadLiveWorkers,
-		filepath.Join(l.scriptsDir, "close-worker.py"), managerSessionID,
-	)
-	output, err := command.Output()
-	if err != nil {
-		return nil, false
-	}
-	text := strings.TrimSpace(string(output))
-	if idx := strings.LastIndex(text, "\n"); idx >= 0 {
-		text = strings.TrimSpace(text[idx+1:])
-	}
-	if text == "null" {
-		return nil, false
-	}
-	var workers []string
-	if err := decodeJSON([]byte(text), &workers); err != nil {
-		return nil, false
-	}
-	return workers, true
-}
+// NewNotWiredLiveWorkers is the fail-closed default. A caller that can supply the
+// Go lister should pass it with WithWorkers; one that cannot gets a refusal rather
+// than a silent "no workers".
+func NewNotWiredLiveWorkers() LiveWorkerLister { return notWiredLister{} }
 
 // defaultPython is the interpreter the daemon's other script ticks use.
 const defaultPython = "/opt/homebrew/bin/python3"

@@ -7,8 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
+	"github.com/bborbe/claude-supervisor/pkg/sessionterminate"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -56,13 +56,41 @@ func runOneShotMode(
 		os.Exit(runVaultCoverageCheck(ctx, *servedVaultFamiliesFlag))
 	}
 	if *sweepGate.mode != "" {
-		os.Exit(runSweepGateMode(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode))
+		os.Exit(runSweepGateModeProfiled(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode, *sweepGate.cpuprofile))
 	}
 	if !*fleetPusher.once {
 		return false
 	}
 	runFleetPusherOnce(ctx, attentionURL, *fleetPusher.sessions, *fleetPusher.send)
 	return true
+}
+
+// runSweepGateModeProfiled wraps the one-shot sweep-gate mode in a CPU profile
+// when profilePath is non-empty, so a perf investigation can attribute the
+// mode's cost by function. os.Exit skips deferred calls, so the profile is
+// stopped explicitly before the mode's exit code is returned. A profile that
+// cannot be started is logged and the mode still runs, so the diagnostic never
+// changes the mode's own result.
+func runSweepGateModeProfiled(ctx context.Context, cfg sweepgate.Config, mode, profilePath string) int {
+	if profilePath == "" {
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	f, err := os.Create(profilePath)
+	if err != nil {
+		log.Printf("cpuprofile: create %q: %v", profilePath, err)
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		log.Printf("cpuprofile: start: %v", err)
+		_ = f.Close()
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	code := runSweepGateMode(ctx, cfg, mode)
+	pprof.StopCPUProfile()
+	if err := f.Close(); err != nil {
+		log.Printf("cpuprofile: close %q: %v", profilePath, err)
+	}
+	return code
 }
 
 func runFleetPusherOnce(
@@ -97,12 +125,17 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 			"vault-coverage-check: --served-vault-families is required, e.g. 'private,seibert'")
 		return 2
 	}
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	vaults, err := newVaultAPILister().List(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: read vault config failed: %v\n", err)
 		return 2
 	}
-	issues, err := pkg.CheckVaultCoverage(ctx, vaults, served)
+	issues, err := pkg.CheckVaultCoverage(
+		ctx,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		vaults,
+		served,
+	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: %v\n", err)
 		return 2
@@ -341,13 +374,23 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	cfg := sweepgate.Config{
-		Vault:    *flags.vault,
-		Subject:  *flags.topic,
-		Subjects: splitSessions(*flags.topics),
-		Armed:    *flags.armed,
-		Interval: interval,
-		Wake:     newWakeFunc(flags),
+		Vault:       *flags.vault,
+		Subject:     *flags.topic,
+		GateVerdict: *flags.gateVerdict,
+		Version:     version,
+		Subjects:    splitSessions(*flags.topics),
+		Armed:       *flags.armed,
+		Interval:    interval,
+		Wake:        newWakeFunc(flags),
+		// The task rows and the goal/topic listings come from the index, not the
+		// filesystem. Wired here rather than in startSweepGate because the
+		// one-shot modes (check, render, tick) are built from this same
+		// constructor, and two wiring points would let a manual render keep
+		// reading the vault while the daemon read the index.
+		Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+		SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -395,15 +438,18 @@ func snapshotQuarantinedCard(
 	}
 }
 
-// readConfiguredVaults returns vault-cli's configured vaults, or nil when the
-// list cannot be read.
+// readConfiguredVaults returns the configured vaults from vault-api, or nil
+// when the list cannot be read.
 //
 // A nil list widens nothing: every gate then keeps the vault-path-only cwd check,
-// which is the pre-existing behaviour rather than a guess at a directory.
+// which is the pre-existing behaviour rather than a guess at a directory. This
+// site deliberately keeps that nil (operator decision, 2026-12-13): the render
+// decision is not here — the sweep tick itself skips on an outage — so returning
+// the error from this helper would change gate behaviour this row does not own.
 func readConfiguredVaults(ctx context.Context) []pkg.Vault {
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	vaults, err := newVaultAPILister().List(ctx)
 	if err != nil {
-		log.Printf("sweep gate: vault-cli config unreadable, no session_project_dir: %v", err)
+		log.Printf("sweep gate: vault list unreadable, no session_project_dir: %v", err)
 		return nil
 	}
 	return vaults
@@ -416,8 +462,14 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 // holds nothing between calls, so each face takes its own value and the two still
 // answer identically. Contract: docs/manager-census.md.
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, pkg.NewVaultCLILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+		registry, newVaultAPILister(),
+		sweepgate.Config{
+			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
+		},
+		libtime.NewCurrentDateTime(),
 	)
 }
 
@@ -452,13 +504,14 @@ func mountManagerDrive(
 	// The park shares the drive's census, registry, pane, family rule and SLOT: it
 	// parks only what the drive has already asked, and never while a drive runs. POST /api/1.0/managers/park and the
 	// manager_park tool share one parker. Contract: docs/manager-census.md § The park.
+	// The close runs IN-PROCESS: the same guard sequence and the same readers
+	// `cmd/close-worker` wires, so the daemon and the binary cannot disagree.
+	closeDeps := managerfleet.NewEnvCloseDeps(
+		*flaggedTickVaultAPIURL, pkg.NewWeztermPaneJoiner(""), tabs, now)
 	parker := &managerfleet.Parker{
 		Driver: driver,
 		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
-		Closer: managerfleet.NewScriptCloser(
-			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
-			pkg.ScriptPython, expandHome(*closeWorkerScriptFlag),
-		),
+		Closer: managerfleet.NewInProcessCloser(closeDeps),
 		Cards: managerfleet.NewScriptCardPoster(
 			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
 		),
@@ -467,27 +520,36 @@ func mountManagerDrive(
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
 
 	// The operator's Stop click from vault-ui: the page's `running` field cleared
-	// and its recorded session closed through the same close-worker.py the park
-	// runs. The flag is untouched. The stop takes the drive's SLOT, as the park
-	// does: one drive, park or stop runs at a time. A session this daemon spawned
-	// is closed through its own child table (close-worker.py does not know it).
+	// and its recorded session closed through the same closer the park runs. The
+	// flag is untouched. The stop takes the drive's SLOT, as the park does: one
+	// drive, park or stop runs at a time. A session this daemon spawned is closed
+	// through its own child table (the closer does not know it).
+	//
+	// OperatorStopCloser is the permissive closer: a stop ends a live session on a
+	// page that stays live, so it skips the task gate the plain closer applies.
 	// Contract: docs/stop-endpoint.md.
-	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
 	stopper := &managerfleet.Stopper{
-		Driver:   driver,
-		VaultCLI: pkg.ExecCommandRunner{},
-		Closer: managerfleet.NewScriptCloser(
-			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
-			pkg.ScriptPython, closeWorkerScript,
-		),
-		Children:    children,
-		Registry:    registry,
-		LiveWorkers: liveWorkers,
+		Driver:             driver,
+		VaultCLI:           pkg.ExecCommandRunner{},
+		Closer:             managerfleet.NewInProcessCloser(closeDeps),
+		OperatorStopCloser: managerfleet.NewInProcessStopCloser(closeDeps),
+		Children:           children,
+		Registry:           registry,
+		LiveWorkers:        liveWorkers,
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
+	// The board's targeted session termination: a take-over stops the session it
+	// replaces here instead of scanning `ps` and signalling a pid itself. It is
+	// deliberately NOT the stop route above — a stop clears a page's `running` and
+	// its close refuses a mid-turn or gate-held child, while a take-over exists to
+	// reach exactly those. Contract: docs/terminate-endpoint.md.
+	mux.Handle("/api/1.0/terminate", handler.Terminate(
+		sessionterminate.New(sessionterminate.ProcessSignaler{}),
+	))
+
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
-	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
+	// so `fleet-keeper` can reach the guards and the ledger write without
 	// a session header.
 	mux.Handle("/api/1.0/restart", handler.Restart(rosterServer))
 	// Once at start: a park the previous daemon died in the middle of left a subject
@@ -505,16 +567,20 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 	case "render":
 		return sweepgate.Render(ctx, cfg, os.Stdout, os.Stderr)
 	case "tick":
-		exit := sweepgate.Tick(ctx, cfg, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
+		// One-shot: there is no pass around this tick, so it has no shared reads
+		// to reuse and pays the per-subject scan exactly as it always has.
+		exit := sweepgate.Tick(ctx, cfg, nil, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
 		if exit == sweepgate.ExitChange {
 			sweepgate.Wake(ctx, cfg, log.Printf)
 		}
 		return exit
 	case "invariant":
 		return sweepgate.Invariant(ctx, cfg, os.Stdout, os.Stderr)
+	case "classify":
+		return sweepgate.RunClassify(ctx, cfg, os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr,
-			"unknown --sweep-gate-mode %q: want check, render, tick or invariant\n", mode)
+			"unknown --sweep-gate-mode %q: want check, render, tick, invariant or classify\n", mode)
 		return sweepgate.ExitUsage
 	}
 }
@@ -554,14 +620,23 @@ func startBoardDelivery(
 	supervisor pkg.Supervisor,
 	decider *pkg.PermissionDecider,
 	attentionURL string,
+	sessions pkg.SessionStore,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
 	)
+	// A nil session store leaves SessionDir nil, which disables the exited-worker
+	// close rather than guessing at ownership.
+	var sessionDir func(string) string
+	if sessions != nil {
+		sessionDir = sessions.Dir
+	}
 	delivery := &pkg.BoardDelivery{
 		Supervisor: supervisor,
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
+		SessionDir: sessionDir,
+		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
 		AnswerTier: pkg.ExecAnswerTierResolver{
@@ -616,6 +691,7 @@ func newFlaggedTick(
 	caps pkg.SpawnCaps,
 	registry pkg.SessionRegistry,
 	ledger pkg.LedgerReader,
+	snapshot pkg.LedgerReader,
 	now libtime.CurrentDateTimeGetter,
 	parked pkg.ParkedHold,
 	ownVault pkg.DaemonVault,
@@ -624,6 +700,7 @@ func newFlaggedTick(
 	attentionURL string,
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
+	taskIndex *pkg.TaskIndexHolder,
 ) *pkg.FlaggedTick {
 	tick := &pkg.FlaggedTick{
 		// The index owns the predicate now: the tick asks vault-api which rows are
@@ -632,17 +709,24 @@ func newFlaggedTick(
 		// owner and branch enrichment stays here — vault-api answers "which rows are
 		// eligible", not "may this row open now".
 		Source: pkg.VaultAPIFlaggedRowsSource{
-			Client:     pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
+			// The same holder the roster server reads, so the tick's one task read
+			// is what answers the resume guard's lookup.
+			TaskIndex:  taskIndex,
 			Heartbeats: heartbeats,
 			Registry:   registry,
 			Now:        now,
 		},
 		RowsSource: "vault-api",
-		Open:       open,
-		Reopener:   reopener,
-		Caps:       caps,
-		Chain:      pkg.NewRegistryChainProbe(registry),
+		// Stamped once, here: a resume whose stop predates this instant is
+		// restart-spanning, so it is reported in its own class rather than as
+		// could-continue latency that includes the restart.
+		ProcessStart: now.Now().Time(),
+		Open:         open,
+		Reopener:     reopener,
+		Caps:         caps,
+		Chain:        pkg.NewRegistryChainProbe(registry),
 		// The same registry, read once per tick, answers whether a no-session
 		// task row's spawn is still live — so the recently-spawned guard ends
 		// when the spawn it protects is gone instead of holding the row for the
@@ -650,14 +734,15 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
+		// The read-only Openable endpoint serves from the snapshot: it is read per
+		// board request and never nudges, so a five-second-old row costs it a stale
+		// verdict it already documents. The guard above keeps the raw reader.
+		SnapshotLedger: snapshot,
 		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
 		// hold and the open endpoint's park rule are one decision rather than two
 		// that can disagree.
 		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
-		// ⚠️ TRANSITIONAL FALLBACK — goals and topics only, until vault-api serves a
-		// `running` presence bit for them. Tasks are held by `running: false`.
-		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
-		Running:     pkg.VaultCLIRunningSetter{},
+		Running:      pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.
@@ -720,7 +805,7 @@ const adoptSelf = "claude-wrapper"
 // gates have one owner. Ported from `adopt-orphans.py` (fleet-round row 4).
 //
 // ⚠️ The stores are the SCRIPT's own: `ownership-claim.py`'s file and lock, and
-// `manager-liveness.py`'s stand-down markers. A second format or a second marker
+// `manager-liveness`'s stand-down markers. A second format or a second marker
 // derivation would drift from those writers silently, which is the defect the
 // whole port exists to avoid.
 func startAdoptTick(
@@ -793,13 +878,65 @@ func startHeartbeatPoster(
 	heartbeats pkg.HeartbeatClient,
 	ledger pkg.LedgerReader,
 	heartbeatInterval time.Duration,
+	supervisor pkg.Supervisor,
+	tabRecords pkg.TabRecordOwner,
 ) {
-	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval)
+	// The lookup is what stops the poster stamping a constant `idle` over a
+	// headless child whose real state the session record carries. It is a type
+	// assertion rather than a method on the Supervisor interface, so a supervisor
+	// that cannot answer leaves the poster's behaviour exactly as it was.
+	opts := []pkg.HeartbeatPosterOption{}
+	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
+		opts = append(opts, pkg.WithHeadlessLookup(lookup))
+	}
+	// A tab's activity is written to the session record by the tab arm below, so
+	// the poster must not also stamp it with a constant `idle`. The writer is
+	// passed as the ownership predicate, so the poster skips only a tab whose
+	// token bind actually succeeded — a failed bind leaves the tab stamped.
+	if tabRecords != nil {
+		opts = append(opts, pkg.WithTabRecords(tabRecords))
+	}
+	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval, opts...)
 	go func() {
 		if err := poster.Run(ctx); err != nil {
 			log.Printf("heartbeat poster stopped: %v", err)
 		}
 	}()
+}
+
+// startTabRecordWriter starts the tab arm of the session-record writer.
+//
+// It returns the writer as the poster's ownership predicate, or nil when there is
+// no attention-controller endpoint to post to — which is also the signal the
+// heartbeat poster reads: with no tab writer the poster must keep stamping tabs,
+// because the heartbeat row is then their only published state.
+func startTabRecordWriter(
+	ctx context.Context,
+	registry pkg.SessionRegistry,
+	supervisor pkg.Supervisor,
+	attentionURL string,
+) pkg.TabRecordOwner {
+	writer := sessionRecordWriter(attentionURL)
+	if writer == nil {
+		return nil
+	}
+	var headless pkg.HeadlessSessionLookup
+	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
+		headless = lookup
+	}
+	tabWriter := pkg.NewTabRecordWriter(
+		registry, headless, writer,
+		func(ctx context.Context, sessionID string) (string, error) {
+			return pkg.BindTabRecordToken(ctx, attentionURL, sessionID)
+		},
+		pkg.TabHeartbeatStateDir(), pkg.TabAttentionStateDir(),
+	)
+	go func() {
+		if err := tabWriter.Run(ctx); err != nil {
+			log.Printf("tab record writer stopped: %v", err)
+		}
+	}()
+	return tabWriter
 }
 
 // startDaemonJobs launches the background goroutines that have no HTTP surface.
@@ -812,6 +949,7 @@ func startDaemonJobs(
 	supervisor pkg.Supervisor,
 	sweepGate sweepGateFlags,
 	census sessionCensusFlags,
+	censusDaily sessionCensusDailyFlags,
 	families []pkg.FamilyConfig,
 ) {
 	// One gate per family: the tick is a subject's only wake source, and a gate
@@ -831,6 +969,8 @@ func startDaemonJobs(
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
 	// The per-minute session census. One goroutine, every read bounded.
 	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime())
+	// The day-end idle census. One goroutine, sequential, every read bounded.
+	go startSessionCensusDaily(ctx, censusDaily, libtime.NewCurrentDateTime())
 }
 
 // startSessionCensus runs the per-minute session census.
@@ -851,6 +991,88 @@ func startSessionCensus(
 	}
 }
 
+// startSessionCensusDaily runs the day-end census at its wall-clock time.
+func startSessionCensusDaily(
+	ctx context.Context, flags sessionCensusDailyFlags, now libtime.CurrentDateTimeGetter,
+) {
+	tick := newSessionCensusDailyTick(flags, now)
+	// Run returns only on a parse failure or a sleep error, and a cancelled
+	// context is the normal shutdown path, not a failure to report.
+	if err := tick.Run(ctx); ctx.Err() == nil {
+		log.Printf("session census daily stopped: %v", err)
+	}
+}
+
+// sessionCensusDailyDeps carries the optional overrides the wiring test
+// injects. Every field defaults to the production value.
+type sessionCensusDailyDeps struct {
+	Source   sessioncensus.DailySnapshotSource
+	Activity sessioncensus.DailyActivitySource
+	Closer   sessioncensus.DailyCloserSource
+	Writer   sessioncensus.DailyEntryWriter
+}
+
+// newSessionCensusDailyTick builds the production tick.
+func newSessionCensusDailyTick(
+	flags sessionCensusDailyFlags, now libtime.CurrentDateTimeGetter,
+) *sessioncensus.DailyTick {
+	return newSessionCensusDailyTickWith(flags, now, sessionCensusDailyDeps{})
+}
+
+// newSessionCensusDailyTickWith builds the production tick with optional
+// overrides.
+//
+// Every interface field is set to its production implementation: a zero-value
+// field is a defect, not a default — a nil source or writer would panic on the
+// first tick, which is exactly the run the entry cannot lose.
+func newSessionCensusDailyTickWith(
+	flags sessionCensusDailyFlags,
+	now libtime.CurrentDateTimeGetter,
+	deps sessionCensusDailyDeps,
+) *sessioncensus.DailyTick {
+	tick := &sessioncensus.DailyTick{
+		Source: sessioncensus.Source{
+			Registry: pkg.NewSessionRegistry(""),
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			Now:      now,
+		},
+		Activity: sessioncensus.ActivityReader{
+			Script: expandHome("~/.local/bin/session-activity.py"),
+			Runner: sessioncensus.ExecCommandRunner{},
+		},
+		Closer: sessioncensus.CloserReader{},
+		Writer: sessioncensus.DailyWriter{
+			Path:    expandHome(*flags.goal),
+			TempDir: expandHome("~/.claude/state/idle-census"),
+			Now:     now,
+		},
+		At:      *flags.at,
+		Carrier: sessioncensus.DailyCarrier,
+		PID:     os.Getpid(),
+		Now:     now,
+	}
+	applySessionCensusDailyDeps(tick, deps)
+	return tick
+}
+
+// applySessionCensusDailyDeps replaces the production fields a test overrides.
+// Each override is assigned only when non-nil, so a zero-value override cannot
+// blank a production collaborator.
+func applySessionCensusDailyDeps(tick *sessioncensus.DailyTick, deps sessionCensusDailyDeps) {
+	if deps.Source != nil {
+		tick.Source = deps.Source
+	}
+	if deps.Activity != nil {
+		tick.Activity = deps.Activity
+	}
+	if deps.Closer != nil {
+		tick.Closer = deps.Closer
+	}
+	if deps.Writer != nil {
+		tick.Writer = deps.Writer
+	}
+}
+
 // sessionCensusDeps carries the optional overrides the wiring test injects.
 // Every field defaults to the production value.
 type sessionCensusDeps struct {
@@ -859,6 +1081,11 @@ type sessionCensusDeps struct {
 	Fleet  sessioncensus.FleetSource
 	Kills  func() *int
 	Pusher sessioncensus.Pusher
+	// Buffer must be overridden by any test that drives a tick. The production
+	// value is the operator's own state directory, and a tick that reaches a
+	// working Pushgateway replays and DELETES every entry in it — so leaving the
+	// default in place lets `make go-test` drain real buffered payloads.
+	Buffer *sessioncensus.Buffer
 }
 
 // newSessionCensusTick builds the production tick from the flags, or nil when
@@ -886,11 +1113,11 @@ func newSessionCensusTickWith(
 	tick := &sessioncensus.Tick{
 		Source: sessioncensus.Source{
 			Registry: pkg.NewSessionRegistry(""),
-			Index:    pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Tokens: sessioncensus.TokenCounter{Now: now},
-		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		Tokens: &sessioncensus.TokenCounter{Now: now},
+		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
 		Kills: func() *int {
 			return sessioncensus.StartupKills(
 				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
@@ -903,7 +1130,14 @@ func newSessionCensusTickWith(
 			},
 			Client: &http.Client{},
 		},
-		LogPath:          expandHome("~/Library/Logs/claude-session-census.log"),
+		LogPath: expandHome("~/Library/Logs/claude-session-census.log"),
+		// The buffer holds every payload a failed push could not land, so an
+		// outage of the Pushgateway or of TeamVault costs no interval: the next
+		// tick that lands replays them and the FLUSH line names how many.
+		Buffer: &sessioncensus.Buffer{
+			Dir:   expandHome("~/.claude/state/claude-wrapper/session-census-buffer"),
+			Limit: sessioncensus.DefaultBufferLimit,
+		},
 		Now:              now,
 		Interval:         *flags.interval,
 		VaultReadTimeout: sessioncensus.DefaultVaultReadTimeout,
@@ -929,6 +1163,9 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	}
 	if deps.Pusher != nil {
 		tick.Pusher = deps.Pusher
+	}
+	if deps.Buffer != nil {
+		tick.Buffer = deps.Buffer
 	}
 }
 
@@ -1012,29 +1249,13 @@ func gateConfigsFromVaults(
 }
 
 // gateOutputDirName turns a vault name into a directory name for that gate's own
-// files. Anything outside the safe alphabet becomes a dash, and a name that had to
-// be changed gets a short suffix of its original, so two vault names can never
-// sanitize onto one directory and share a digest.
+// files.
+//
+// The rule itself lives in sweepgate.GateOutputDirName: the reader needs the same
+// mapping when `?vault=<family>` resolves a directory, and two copies would let
+// the selector name a directory the gates never write to.
 func gateOutputDirName(vaultName string) string {
-	trimmed := strings.TrimSpace(vaultName)
-	safe := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return r
-		case r == '-', r == '_', r == '.':
-			return r
-		default:
-			return '-'
-		}
-	}, trimmed)
-	if safe == "" || safe == "." || safe == ".." {
-		return "unknown-vault"
-	}
-	if safe == trimmed {
-		return safe
-	}
-	digest := sha256.Sum256([]byte(trimmed))
-	return safe + "-" + hex.EncodeToString(digest[:3])
+	return sweepgate.GateOutputDirName(vaultName)
 }
 
 // vaultPathForName resolves a family's vault path from vault-cli config, falling

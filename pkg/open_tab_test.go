@@ -53,12 +53,27 @@ func (f *fakeScriptRunner) RunScriptWithStdin(
 	return f.RunScript(context.Background(), name, args...)
 }
 
-// openScripts answers manager-launcher and topic-spawn successfully.
+// openScripts answers manager-launcher successfully. The topic ceiling is Go
+// now, so no script answers it.
 func openScripts() *fakeScriptRunner {
 	return &fakeScriptRunner{results: map[string]ScriptResult{
 		"/scripts/manager-launcher.py": {Stdout: "/scripts/cc-mgr\tmanager-default\n"},
-		"/scripts/topic-spawn.py":      {Stdout: "open-ok: T\n"},
 	}}
+}
+
+// topicRows is a vault-api fake whose vault lists exactly one topic row, titled
+// subject.
+//
+// The topic ceiling asks the INDEX whether the subject is a topic page, so a spec
+// states the answer as a row rather than as a file on disk. A vault absent from
+// the map is a vault holding no topic pages.
+func topicRows(vaultName, subject string) *fakeVaultTaskRows {
+	return &fakeVaultTaskRows{
+		kind: "topic",
+		rows: map[string][]VaultAPIRow{
+			vaultName: {{Title: subject, Vault: vaultName}},
+		},
+	}
 }
 
 func newOpenTabTestOpener(
@@ -78,7 +93,6 @@ func newOpenTabTestOpener(
 		scripts:               scripts,
 		now:                   now,
 		managerLauncherScript: "/scripts/manager-launcher.py",
-		topicSpawnScript:      "/scripts/topic-spawn.py",
 		exitRecord:            "/scripts/session-exit-record.py",
 		sleep:                 func(time.Duration) {},
 	}
@@ -172,12 +186,13 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		gomega.Expect(ledger.posts[0].ResumedFrom).To(gomega.Equal(id))
 	})
 
-	ginkgo.It("AC7 runs the topic ceiling on create and sends only the goal loop", func() {
+	ginkgo.It("AC7 passes the topic page gate in Go and sends only the goal loop", func() {
 		tabs := &fakeTabClient{}
 		registry := &fakeRegistry{names: map[string][]string{}}
 		tabs.onSpawn = func() { registry.names["T Manager"] = []string{"sess-t"} }
 		scripts := openScripts()
 		opener := newOpenTabTestOpener(steppingClock(), tabs, registry, nil, &fakeLedger{}, scripts)
+		opener.vaultAPI = topicRows("private-personal", "T")
 
 		_, err := opener.Open(ctx, OpenTabRequest{
 			Kind:     OpenKindTopic,
@@ -192,10 +207,9 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		})
 
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(scripts.calls).To(gomega.ContainElement([]string{
-			"python3", "/scripts/topic-spawn.py",
-			"--vault", "/vault", "--topic", "T", "--topic-open", "--hand-run",
-		}))
+		// Only manager-launcher runs: the ceiling is in-process now, so no second
+		// script call exists to assert on.
+		gomega.Expect(scripts.calls).To(gomega.HaveLen(1))
 		gomega.Expect(tabs.texts).To(gomega.Equal([]string{`/supervisor:goal-loop "T"`}))
 	})
 
@@ -393,16 +407,37 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("AC19 passes a refusing topic-spawn.py second line through and spawns nothing", func() {
+	ginkgo.It("AC19 fails closed when the vault index is unavailable", func() {
 		tabs := &fakeTabClient{}
-		scripts := &fakeScriptRunner{results: map[string]ScriptResult{
-			"/scripts/manager-launcher.py": {Stdout: "/scripts/cc-mgr\tmanager-default\n"},
-			"/scripts/topic-spawn.py":      {ExitCode: 1, Stdout: "topic-unflagged\nT is not flagged.\n"},
-		}}
 		opener := newOpenTabTestOpener(
 			steppingClock(), tabs, &fakeRegistry{names: map[string][]string{}}, nil,
-			&fakeLedger{}, scripts,
+			&fakeLedger{}, openScripts(),
 		)
+		opener.vaultAPI = &fakeVaultTaskRows{err: ErrVaultAPIUnavailable}
+
+		_, err := opener.Open(ctx, OpenTabRequest{
+			Kind:    OpenKindTopic,
+			Role:    RoleManager,
+			Subject: "T",
+			Vault: Vault{
+				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+			},
+		})
+
+		// An unreadable index is not "no topic page": the two answers lead to
+		// opposite outcomes, and only the refusal is safe.
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("AC19 refuses a topic the index does not list and spawns nothing", func() {
+		tabs := &fakeTabClient{}
+		opener := newOpenTabTestOpener(
+			steppingClock(), tabs, &fakeRegistry{names: map[string][]string{}}, nil,
+			&fakeLedger{}, openScripts(),
+		)
+		opener.vaultAPI = topicRows("private-personal", "Other")
 
 		_, err := opener.Open(ctx, OpenTabRequest{
 			Kind:    OpenKindTopic,
@@ -414,7 +449,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		})
 
 		gomega.Expect(err).NotTo(gomega.BeNil())
-		gomega.Expect(err.Error()).To(gomega.Equal("T is not flagged."))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no topic page"))
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 
@@ -472,13 +507,14 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 	})
 
 	ginkgo.It("prefers the task's own launcher", func() {
-		vaultPath := openTabTempDir()
-		writeTaskFile(vaultPath, "T", "launcher: /scripts/task-launcher")
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v": {{Title: "T", Vault: "v", Launcher: "/scripts/task-launcher"}},
+		}}
 		vault := Vault{
-			Name: "v", Path: vaultPath,
+			Name: "v", Path: "/nonexistent/open-tab-vault",
 			ClaudeScript: "/scripts/cc", ManagerLauncher: "/scripts/mgr",
 		}
-		launcher, _, err := humanLauncher(ctx, &vault, "T")
+		launcher, _, err := humanLauncher(ctx, rows, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(launcher).To(gomega.Equal("/scripts/task-launcher"))
 	})
@@ -488,7 +524,7 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 			Name: "v", Path: "/nonexistent/open-tab-vault",
 			ClaudeScript: "/nonexistent/open-tab/cc-private", ManagerLauncher: "/scripts/mgr",
 		}
-		launcher, _, err := humanLauncher(ctx, &vault, "T")
+		launcher, _, err := humanLauncher(ctx, nil, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(launcher).To(gomega.Equal("/nonexistent/open-tab/cc-private"))
 	})
@@ -499,7 +535,7 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 			ClaudeScript:   "/nonexistent/open-tab/cc-private",
 			WorkerLauncher: "/scripts/cc-private-deepseek",
 		}
-		launcher, source, err := humanLauncher(ctx, &vault, "T")
+		launcher, source, err := humanLauncher(ctx, nil, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(launcher).To(gomega.Equal("/scripts/cc-private-deepseek"))
 		gomega.Expect(source).To(gomega.Equal("worker-default"))
@@ -510,7 +546,7 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 			Name: "v", Path: "/nonexistent/open-tab-vault",
 			ClaudeScript: "/nonexistent/open-tab/cc-private",
 		}
-		launcher, _, err := humanLauncher(ctx, &vault, "T")
+		launcher, _, err := humanLauncher(ctx, nil, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(launcher).To(gomega.Equal("/nonexistent/open-tab/cc-private"))
 	})
@@ -520,16 +556,17 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 		claudeScript := filepath.Join(dir, "cc-private-claude")
 		gomega.Expect(os.WriteFile(claudeScript, []byte("#!/bin/sh\n"), 0o755)).To(gomega.Succeed())
 		vault := Vault{Name: "v", Path: "/nonexistent/open-tab-vault", ClaudeScript: claudeScript}
-		launcher, _, err := humanLauncher(ctx, &vault, "T")
+		launcher, _, err := humanLauncher(ctx, nil, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(launcher).To(gomega.Equal(claudeScript))
 	})
 
 	ginkgo.It("refuses an unsafe launcher with ErrNoLauncher", func() {
-		vaultPath := openTabTempDir()
-		writeTaskFile(vaultPath, "T", "launcher: cc x;rm")
-		vault := Vault{Name: "v", Path: vaultPath, ClaudeScript: "/scripts/cc"}
-		_, _, err := humanLauncher(ctx, &vault, "T")
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v": {{Title: "T", Vault: "v", Launcher: "cc x;rm"}},
+		}}
+		vault := Vault{Name: "v", Path: "/nonexistent/open-tab-vault", ClaudeScript: "/scripts/cc"}
+		_, _, err := humanLauncher(ctx, rows, &vault, "T")
 		gomega.Expect(stderrors.Is(err, ErrNoLauncher)).To(gomega.BeTrue())
 	})
 })

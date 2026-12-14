@@ -144,14 +144,14 @@ type FlaggedRow struct {
 	// explicit `running: false` (the operator's stand-down) is distinguishable from
 	// an absent field (never marked). Without it both read `Running == false`, and a
 	// hold keyed on `!Running` would stop every newly flagged row forever. Populated
-	// for tasks from the record endpoint's raw frontmatter; for goals and topics it
-	// is true only when the list projection says `running: true` (a false there is
-	// indistinguishable from absent, so those kinds report the field as unknown).
+	// for tasks from the record endpoint's raw frontmatter and for goals and topics
+	// from the list projection's `running_set`, so every kind answers it the same
+	// way.
 	RunningSet bool `json:"-"`
-	// Stopped is a goal's or topic's legacy `stopped:` page field. It is NOT a
-	// hold — the goal/topic `.stopped` marker is (StopMarkerReader) — it exists only
-	// so the bounded absent-manager admission path keeps a stopped goal out of the
-	// cap, exactly as before this change.
+	// Stopped is a goal's or topic's legacy `stopped:` page field. It is NOT a hold
+	// — an explicit `running: false` is — it exists only so the bounded
+	// absent-manager admission path keeps a stopped goal out of the cap, exactly as
+	// before this change.
 	Stopped bool `json:"-"`
 }
 

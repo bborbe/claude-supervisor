@@ -27,7 +27,7 @@
 // whose entries are transient by construction, and `sweep` exists so a dead server's stamps
 // do not accumulate.
 //
-// The shape follows `scripts/manager-liveness.py`, which solves the sibling problem — a
+// The shape follows `manager-liveness`, which solves the sibling problem — a
 // lapsed manager vs a deliberately stopped one — the same way: a file whose mtime marks the
 // last event that actually happened, read against a period rather than a boolean flag. A
 // flag decays silently in the dangerous direction; an age over-reports loudly.
@@ -167,7 +167,7 @@ export function a2aStamp({ dir = heartbeatDir } = {}) {
 //
 // ⚠️ The id is shape-checked before it becomes a path component, and the check is stated
 // STANDALONE rather than as a mirror of anything: the write side of this contract
-// (`safe_session_id` in `scripts/heartbeat-state.py`) ships with the event half of this work,
+// (`SafeSessionID` in `pkg/heartbeatstate`) ships with the event half of this work,
 // in its own PR, so a pointer to it would land on nothing in this tree. The reader must
 // refuse an unchecked id either way — a reader that joined one would be the other half of the
 // same traversal.

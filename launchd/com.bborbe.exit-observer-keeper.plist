@@ -8,7 +8,7 @@
   same failure one level up. `StartInterval` gives a FRESH PROCESS per tick, so there is no
   loop to die — the shape `com.bborbe.fleet-keeper` already uses.
 
-  WHY NOT A STEP IN `fleet-keeper.py`: that script is pinned by `NoKillPathTest` to hold no
+  WHY NOT A STEP IN `fleet-keeper`: that script is pinned by `NoKillPathTest` to hold no
   kill, resume, re-arm or spawn path (operator decision 2026-11-06, card `7653b7b6`). This job
   re-arms, so it is its own process.
 

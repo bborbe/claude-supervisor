@@ -46,7 +46,7 @@ NEEDS_STEP_4 = "needs-step-4"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEDGER_SCRIPT = os.path.join(HERE, "drive-ledger.py")
-LIVENESS_SCRIPT = os.path.join(HERE, "session-liveness.py")
+LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: The command a `RETAINED` line names as the probe that produced its result.
 #: A constant, not the invoking argv: the rendered line must stay stable when the
@@ -94,7 +94,7 @@ def read_task(path):
 def session_alive(sid, script=None):
     """True / False, or None when liveness could not be established.
 
-    Delegates to `scripts/session-liveness.py` -- the plugin's one liveness instrument.
+    Delegates to `scripts/liveness-oracle.py` -- the plugin's one liveness instrument.
     It answers from the attention store's heartbeat, accepts the 8-char prefix the
     ledger carries, and distinguishes ABSENT from UNKNOWN.
 

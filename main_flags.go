@@ -31,6 +31,7 @@ type mainFlags struct {
 	fleetPusher             fleetPusherFlags
 	sweepGate               sweepGateFlags
 	sessionCensus           sessionCensusFlags
+	sessionCensusDaily      sessionCensusDailyFlags
 	stateDir                *string
 	keepalive               *bool
 	drainBound              *time.Duration
@@ -60,11 +61,12 @@ func registerMainFlags() mainFlags {
 			"base URL of attention-controller, which serves the spawn ledger and the session-heartbeat store"),
 		heartbeatInterval: flag.Duration("heartbeat-interval", pkg.DefaultHeartbeatInterval,
 			"how often to stamp a heartbeat for every live session"),
-		flagged:       registerFlaggedTickFlags(),
-		open:          registerOpenFlags(),
-		fleetPusher:   registerFleetPusherFlags(),
-		sweepGate:     registerSweepGateFlags(),
-		sessionCensus: registerSessionCensusFlags(),
+		flagged:            registerFlaggedTickFlags(),
+		open:               registerOpenFlags(),
+		fleetPusher:        registerFleetPusherFlags(),
+		sweepGate:          registerSweepGateFlags(),
+		sessionCensus:      registerSessionCensusFlags(),
+		sessionCensusDaily: registerSessionCensusDailyFlags(),
 		stateDir: flag.String("state-dir", "",
 			"directory holding session state; defaults to ~/.claude/state/claude-wrapper/sessions"),
 		keepalive: flag.Bool("keepalive", false, "run the keepalive tick; only :18090 sets this"),

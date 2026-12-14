@@ -27,6 +27,16 @@ check-changelog:
 check-changelog-size:
 	@python3 scripts/changelog-archive.py --check
 
+# The cask's post-install guard. A quarantined, non-notarised binary is refused by
+# Gatekeeper BEFORE `main`, so the daemon holds a pid, never binds :18090, and the
+# fleet loses its supervisor while launchd still says `running` (measured 2026-12-14:
+# EXIT=124, 7 fds, no sockets). The strip used to be `must_succeed: false`, which is
+# how that install stayed silent. This fails if either step becomes optional again,
+# and on macOS it runs both steps against fixtures — clean, quarantined, unremovable
+# quarantine, working binary, hanging binary.
+check-cask-install-guard:
+	@bash scripts/check-cask-install-guard.sh
+
 # The changelog fold, caught BEFORE the push. The same script runs in CI as a
 # warning (`changelog-unreleased-fold-guard.yml`), but a blocking CI check must
 # fail the run, and a failed run mails the operator — and this repo cuts a release
@@ -142,6 +152,9 @@ check-drive-audit-budget: $(CHECK_BIN)
 check-topic-sweep-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-sweep-budget
 
+check-topic-act-predicate-gate: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-act-predicate-gate
+
 check-drive-unverifiable-paste: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-unverifiable-paste
 
@@ -234,10 +247,21 @@ check-server-deps:
 	@test -d server/node_modules || { echo "server/node_modules is missing — the suites cannot load. Run: cd server && npm install --no-audit --no-fund"; exit 1; }
 	@echo "  server deps present"
 
-test: check check-server-deps
+# The Python suite shells out to `claude-wrapper` for the ported helpers
+# (`manager-liveness --state/--json`, `fleet-keeper --fleet-session`, …). CI has no
+# installed wrapper, so the suite runs against a binary built from this tree, and
+# `CLAUDE_WRAPPER_BIN` points every script at it. Without this a subprocess-based
+# reader resolves no binary and the tests read a broken install.
+TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
+
+$(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
+	go build -o "$(TEST_WRAPPER_BIN)" .
+
+test: check check-server-deps $(TEST_WRAPPER_BIN)
 	@rc=0; \
-	node --test server/*.test.mjs || rc=1; \
-	python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
@@ -257,9 +281,9 @@ test: check check-server-deps
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing
+.PHONY: default hooks check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #
@@ -269,7 +293,15 @@ precommit: check-versions check-changelog check-changelog-size check-spawn-mode 
 # folded into `precommit` so a Go toolchain problem cannot block the plugin checks.
 
 SERVICE = bborbe/claude-supervisor
-INSTALL_BIN ?= $(HOME)/.local/bin/claude-wrapper
+# ⚠️ NOT on PATH, deliberately. `~/.local/bin` sits ahead of /opt/homebrew/bin in
+# several environments, so a hand-built copy there silently shadows the Homebrew
+# cask — and on 2026-12-13 one did: a stale `~/.local/bin/claude-wrapper` exec'd
+# scripts/answer-reach.py after commit 491d0b2ce had deleted it, failed silently,
+# and every headless spawn was refused with `reason: answer-path` until the binary
+# was removed. `claude-wrapper` is a command the plugin's Stop hooks call BY NAME,
+# so the cask must be the one that answers; this target is for a deliberate local
+# build, never a shadow.
+INSTALL_BIN ?= $(HOME)/.local/libexec/claude-wrapper
 CODESIGN_IDENTITY ?= bborbe local codesign
 
 GOIMPORTS_REVISER_VERSION ?= v3.12.6
@@ -315,6 +347,46 @@ install:
 # It fails closed (`hook || exit 2`), so the smoke gate runs before the swap and the
 # previous binary is kept at ~/.claude/hooks/hook.prev for a one-line rollback.
 # DRY_RUN=1 stops after the smoke gate.
+# install-close-worker builds cmd/close-worker — the Go replacement for
+# scripts/close-worker.py — into ~/.local/bin/close-worker, signed like the daemon.
+# The plugin ships scripts, not binaries, so a plugin update never installs this;
+# `/supervisor:close` calls the binary and would run the OLD one until this ran.
+# ⚠️ KEEP ON PATH. `close-worker` is invoked by bare name, and no cask provides it,
+# so moving it off PATH would break `/supervisor:close`. Unlike `claude-wrapper`
+# above it shadows nothing — there is no cask to shadow — which is why only
+# INSTALL_BIN moved.
+CLOSE_WORKER_BIN ?= $(HOME)/.local/bin/close-worker
+
+.PHONY: install-close-worker
+install-close-worker:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(CLOSE_WORKER_BIN))"
+	go build -o "$(CLOSE_WORKER_BIN).new" ./cmd/close-worker
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.close-worker "$(CLOSE_WORKER_BIN).new"
+	codesign --verify --strict "$(CLOSE_WORKER_BIN).new"
+	mv -f "$(CLOSE_WORKER_BIN).new" "$(CLOSE_WORKER_BIN)"
+
+# install-park-event builds cmd/park-event — the Go replacement for
+# scripts/park-event.py — into ~/.local/bin/park-event, signed like the daemon.
+# The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call
+# this binary, and a plugin update ships scripts, not binaries — so without this
+# they keep calling the Python until it runs.
+# ⚠️ KEEP ON PATH. Both of those command files invoke `park-event` BY BARE NAME,
+# and no cask provides it, so moving it off PATH breaks `/vault-cli:defer` and
+# `/supervisor:worker-drive`. It shadows nothing — there is no cask to shadow.
+PARK_EVENT_BIN ?= $(HOME)/.local/bin/park-event
+
+.PHONY: install-park-event
+install-park-event:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(PARK_EVENT_BIN))"
+	go build -o "$(PARK_EVENT_BIN).new" ./cmd/park-event
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.park-event "$(PARK_EVENT_BIN).new"
+	codesign --verify --strict "$(PARK_EVENT_BIN).new"
+	mv -f "$(PARK_EVENT_BIN).new" "$(PARK_EVENT_BIN)"
+
 .PHONY: install-hook
 install-hook:
 	./scripts/install-hook.sh
@@ -322,3 +394,26 @@ install-hook:
 .PHONY: run
 run:
 	go run -mod=mod . -listen "localhost:$(CLAUDE_WRAPPER_PORT)" -claude-bin claude
+
+# ── Release ─────────────────────────────────────────────────────────────
+#
+# Releases build in CI, not on this Mac. `.github/workflows/release.yml` runs
+# goreleaser on `release: published`, attaches the assets to the Release the
+# watcher cut, and pushes the Homebrew cask.
+#
+# No signing key is stored in the repo's secrets — it is public, and the operator's
+# rule (2026-12-13, card d17454b3) is that the identity never leaves the login
+# keychain. So CI ships ad-hoc-signed Darwin binaries and the cask signs the
+# INSTALLED binary on this Mac (`homebrew_casks[0].hooks.post.install_steps`), which
+# is what keeps the Full Disk Access grant pinned across an upgrade.
+#
+#   make release         FALLBACK: attach assets to an already-published Release by hand
+#   make release-check   build every target with --snapshot, publish nothing
+
+.PHONY: release-check
+release-check:
+	./scripts/release.sh --snapshot
+
+.PHONY: release
+release:
+	./scripts/release.sh

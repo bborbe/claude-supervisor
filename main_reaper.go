@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"log"
-	"path/filepath"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -15,6 +14,19 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// frontmatterCache is the ONE frontmatter cache the process shares. Both readers
+// that walk the task pages — the anchored-task resolver here and the keepalive
+// page source in main_keepalive.go — take this instance, so a page is parsed once
+// per change for the whole process instead of once per consumer. Measured
+// 2026-12-11: with the resolver alone cached, `readFrontmatter` was still 8.06 %
+// of the daemon's CPU and 100 % of it came from the page source.
+//
+// A package var rather than a threaded parameter: the three assembly functions
+// that need it (taskResolverFromFlag, newReaperJob, newKeepaliveJob) are built
+// from unrelated call sites in main(), and the cache carries no configuration —
+// there is nothing for a caller to choose.
+var frontmatterCache = pkg.NewFrontmatterCache(nil)
 
 // newReaperJob builds the one ReaperJob that replaces IdleReaperJob: the four
 // reapers as five adapters (idle-close, terminal-task, stood-down-close,
@@ -44,17 +56,42 @@ func newReaperJob(
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list vaults failed")
 	}
-	taskDirs := make([]string, 0, len(configured))
+	// The terminal-task reaper reads through vault-api like the daemon's own
+	// close-on-terminal path: a reaper that scanned task directories would be
+	// the second definition of a vault page this conversion removes. The names
+	// are deduped, because two families may serve the same vault and a repeated
+	// name would list the same vault twice per tick.
+	vaultNames := make([]string, 0, len(configured))
+	seenVault := map[string]bool{}
 	for _, vault := range configured {
-		taskDirs = append(taskDirs, filepath.Join(vault.Path, "25 Tasks"))
+		name := vaultNameOf(vault.Name, vault.Path)
+		if name == "" || seenVault[name] {
+			continue
+		}
+		seenVault[name] = true
+		vaultNames = append(vaultNames, name)
+	}
+	var terminalResolver pkg.AnchoredTaskResolver
+	// The client is built once so the reaper can read its transport-level
+	// ListVault count: the per-pass line is what proves the resolver reads each
+	// vault once instead of once per session.
+	terminalClient := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	if len(vaultNames) > 0 {
+		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(terminalClient, vaultNames)
+	} else {
+		log.Printf("terminal-task reaper: disabled — no vault name is configured, " +
+			"so there is nothing to scope a vault-api read to")
 	}
 
 	idle := &pkg.IdleReaperJob{Supervisor: supervisor, Now: func() time.Time { return now.Now().Time() }}
 	reapers := []pkg.Reaper{
 		&pkg.IdleCloseReaper{Job: idle},
 		&pkg.TerminalTaskReaper{
-			Supervisor: supervisor,
-			Resolver:   pkg.NewDirAnchoredTaskResolver(taskDirs),
+			Supervisor:     supervisor,
+			Resolver:       terminalResolver,
+			Vaults:         vaultNames,
+			ListVaultCalls: terminalClient.ListVaultCalls,
+			Logf:           func(line string) { log.Printf("%s", line) },
 		},
 		newStoodDownReaper(supervisor, configured, verdicts),
 		pkg.NewManagerReapReaper(verdicts, roleFor, supervisor),

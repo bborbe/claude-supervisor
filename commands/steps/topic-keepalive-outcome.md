@@ -15,7 +15,15 @@ Measured 2026-11-08 (topic manager `eab58671`, ticks 15:55 and 16:15): `topic-ke
 
 ## The verdict is owed — the probe records it
 
-`topic-keepalive.py ... --receipt "<topic>"` — `<topic>` is the subject the readings step passed to `manager-receipt.py --start` — writes every `resume` / `restart` verdict onto the round's receipt as **owed** the moment it prints it. Nothing for the round to do here; a verdict the round forgets is still on the receipt.
+The wrapper's keep-alive tick writes **no** receipt: `--receipt` is deliberately absent from the Go port (`pkg/topic_keepalive.go`), because the round owns its own receipt. So the round records each `resume` / `restart` verdict itself — the moment it reads one — with
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+  --record-verdict --topic "<topic>" --goal "<goal>" --vault "<vault>" \
+  --verdict resume|restart --session "<id>"
+```
+
+A verdict the round forgets stays absent from the receipt, and `--check` flags the gap.
 
 ## The outcome — the round records it
 

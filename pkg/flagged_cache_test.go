@@ -122,6 +122,21 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})
 
+		ginkgo.It("refuses the version written before goals and topics read running_set", func() {
+			// Version 4 sources `RunningSet` for goals and topics from vault-api's
+			// projection. A v3 file carries `RunningSet=false` for every such row —
+			// the only value those kinds could have before the field existed — so
+			// serving it would hold nothing and the first tick after deploy would
+			// reopen every stopped goal. The gate must refuse it.
+			dir := ginkgo.GinkgoT().TempDir()
+			old := `{"version":3,"read_at":"2026-12-10T13:12:14Z","rows":[]}`
+			gomega.Expect(os.WriteFile(flaggedCachePath(dir), []byte(old), 0o600)).
+				To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
 		ginkgo.It("accepts a cache at the current version", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
@@ -244,9 +259,9 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 
 			tick.seedCacheFromDisk(cache, dir, DefaultFlaggedTickInterval)
 
-			got, _, ok, _ := cache.snapshot()
+			snap, _, ok, _ := cache.snapshot()
 			gomega.Expect(ok).To(gomega.BeTrue())
-			gomega.Expect(got).To(gomega.Equal(rows))
+			gomega.Expect(snap.Rows).To(gomega.Equal(rows))
 			at, fromDisk := cache.persistedAge()
 			gomega.Expect(fromDisk).To(gomega.BeTrue())
 			gomega.Expect(at.Equal(readAt)).To(gomega.BeTrue())
@@ -282,8 +297,8 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 
 			tick.seedCacheFromDisk(cache, dir, DefaultFlaggedTickInterval)
 
-			got, _, _, _ := cache.snapshot()
-			gomega.Expect(got).To(gomega.Equal(fresh))
+			snap, _, _, _ := cache.snapshot()
+			gomega.Expect(snap.Rows).To(gomega.Equal(fresh))
 			_, fromDisk := cache.persistedAge()
 			gomega.Expect(fromDisk).To(gomega.BeFalse())
 		})
@@ -478,11 +493,11 @@ var _ = ginkgo.Describe("retrying the first live read after a start", func() {
 
 		live := []FlaggedRow{rowWith("agent", "headless", "Task B")}
 		cache.store(live, nil, time.Second, start.Add(90*time.Second))
-		rows, _, ok, stale := cache.snapshot()
+		snap, _, ok, stale := cache.snapshot()
 		_, fromDisk = cache.persistedAge()
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(stale).NotTo(gomega.HaveOccurred())
 		gomega.Expect(fromDisk).To(gomega.BeFalse())
-		gomega.Expect(rows).To(gomega.Equal(live))
+		gomega.Expect(snap.Rows).To(gomega.Equal(live))
 	})
 })

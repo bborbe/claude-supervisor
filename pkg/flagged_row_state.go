@@ -37,9 +37,9 @@ const (
 	// still change: a non-terminal blocker, a future date, an open PR, a host, an
 	// open in flight.
 	RowStateWaiting RowState = "waiting"
-	// RowStateGone is a row whose session directory no longer exists in the
-	// wrapper's session store. There is no events file, so there is no closer to
-	// read and nothing left to judge: the session is ABSENT, not stuck.
+	// RowStateAbsent is a row whose session directory no longer exists in the
+	// wrapper's session store AND which the tick can open again: the session is
+	// absent, not stuck.
 	//
 	// It is its own state rather than `broken` for two reasons. Nothing on the row
 	// is wrong — the store it pointed at was pruned or deleted — and the broken
@@ -47,6 +47,17 @@ const (
 	// the clock reads a `# Progress` hash that a session which no longer exists
 	// will never write. A false failure the operator cannot resolve by waiting is
 	// the one reading this measure exists to prevent.
+	//
+	// It is distinct from `gone` because the two answer different questions. A
+	// missing store says only that the session is absent; whether the row can be
+	// opened again is a separate fact, and the tick acts on it. Calling both `gone`
+	// told the operator there was nothing to do while the tick could still open the
+	// row, so the operator's own flag never executed.
+	RowStateAbsent RowState = "absent"
+	// RowStateGone is a row whose session directory no longer exists AND which
+	// cannot be opened for a reason of its own — an unattributable flag, a blocker,
+	// a deliberate stand-down, a caps refusal. The absent session is real, but it
+	// is not what holds the row, so reopening it would not move it.
 	RowStateGone RowState = "gone"
 	// RowStateBroken is everything else: no live session and nothing that can move
 	// the row without an operator or a fix.
@@ -62,6 +73,7 @@ var AvailableRowStates = []RowState{
 	RowStateRunning,
 	RowStateWaitingOnOperator,
 	RowStateWaiting,
+	RowStateAbsent,
 	RowStateGone,
 	RowStateBroken,
 }
@@ -146,6 +158,10 @@ type RowStateInput struct {
 	// from a session store that is itself readable. It is computed before the
 	// closer read, so a missing store is never conflated with an empty closer: both
 	// answer "", and only one of them means the session is absent.
+	//
+	// It is a fact about the store, not a verdict: the classifier decides `absent`
+	// (openable) or `gone` (held for a reason of its own) from the hold it arrives
+	// with. See sessionStoreGoneOpenable.
 	SessionStoreGone bool
 }
 
@@ -156,7 +172,7 @@ const reasonStatedWait = "stated-wait"
 
 // reasonSessionStoreGone is the reason a row carries when its session directory
 // no longer exists. It is a reason, not a state, so the card can say WHY the row
-// reads gone rather than only that it does.
+// reads `absent` or `gone` rather than only that it does.
 const reasonSessionStoreGone = "session-store-gone"
 
 // ClassifyRowState maps one row to exactly one state, and names the reason.
@@ -244,6 +260,13 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 		return RowStateWaitingOnOperator, string(ParkedOnCard)
 	case string(ParkedOnPR), string(ParkedOnHost), string(ParkedUntil):
 		return RowStateWaiting, in.Reason
+	case string(ParkedNoDeclaration):
+		// Not a park, but the same question for the card: the row's own transcript and
+		// page are the observable, and both can move without an operator — a resumed
+		// turn appends to the event stream — while the hold also releases itself after
+		// noDeclarationHold. Nothing on the row needs a fix, so it is waiting, not
+		// broken.
+		return RowStateWaiting, in.Reason
 	case reasonAwaitingApproval:
 		// A non-operator flag on a `todo` row: the approval inbox is the operator's
 		// move, but only while a card actually names the row.
@@ -272,7 +295,17 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 	// wait — so a real wait still wins over a missing store, and it is checked
 	// BEFORE the default so a `progress-stalled` hold cannot be reported as broken
 	// for a row whose stall clock can never clear.
+	//
+	// Which of the two states it reads depends on whether the missing session is
+	// the thing holding the row. A hold that only a vanished session produces — no
+	// hold at all, a stall clock, a resume cap — is not a reason to keep the row
+	// shut: the tick can open it, so it reads `absent`. Any other hold names a
+	// reason of the row's own (an unattributable flag, a blocker, a stand-down, a
+	// caps refusal), which reopening would not move, so it reads `gone`.
 	if in.SessionStoreGone {
+		if sessionStoreGoneOpenable(in.Reason) {
+			return RowStateAbsent, reasonSessionStoreGone
+		}
 		return RowStateGone, reasonSessionStoreGone
 	}
 	// Everything else has no observable that can move it without an operator or a
@@ -281,6 +314,27 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 	// the unreadable stores, the page/config defects, and a `parked-*` whose probe
 	// errored.
 	return RowStateBroken, brokenReason(in.Reason)
+}
+
+// sessionStoreGoneOpenable reports whether a missing session store is the ONLY
+// reason a row is not running — i.e. the tick can open it again.
+//
+// The test is the hold's origin, not its severity. A vanished session produces
+// exactly two holds of its own: the stall clock and the resume cap both read the
+// row's own page for progress, and a session that no longer exists can never
+// write one — so neither can clear, and neither is evidence about the row. An
+// empty reason is the same case from the other side: nothing held the row at all.
+//
+// Every other reason names something reopening would not move. An unattributable
+// flag still cannot be opened, a blocker is still blocked, a stand-down is still
+// deliberate, and a caps refusal is still a refusal — the absent session is not
+// what holds those, so they stay `gone`.
+func sessionStoreGoneOpenable(reason string) bool {
+	switch reason {
+	case "", reasonProgressStalled, reasonResumeChurn:
+		return true
+	}
+	return false
 }
 
 // classifyOpenRefusal handles the open endpoint's refusals, which reach the tick
@@ -410,13 +464,14 @@ type RowStateCounts struct {
 	Running           int `json:"running"`
 	WaitingOnOperator int `json:"waiting_on_operator"`
 	Waiting           int `json:"waiting"`
+	Absent            int `json:"absent"`
 	Gone              int `json:"gone"`
 	Broken            int `json:"broken"`
 }
 
 // Total is the number of counted rows, excluded ones not included.
 func (c RowStateCounts) Total() int {
-	return c.Running + c.WaitingOnOperator + c.Waiting + c.Gone + c.Broken
+	return c.Running + c.WaitingOnOperator + c.Waiting + c.Absent + c.Gone + c.Broken
 }
 
 // Count adds one entry's state.
@@ -428,6 +483,8 @@ func (c *RowStateCounts) Count(state RowState) {
 		c.WaitingOnOperator++
 	case RowStateWaiting:
 		c.Waiting++
+	case RowStateAbsent:
+		c.Absent++
 	case RowStateGone:
 		c.Gone++
 	case RowStateBroken:
@@ -453,6 +510,7 @@ func formatRowStateCounts(c RowStateCounts) string {
 		fmt.Sprintf("%s=%d", RowStateRunning, c.Running),
 		fmt.Sprintf("%s=%d", RowStateWaitingOnOperator, c.WaitingOnOperator),
 		fmt.Sprintf("%s=%d", RowStateWaiting, c.Waiting),
+		fmt.Sprintf("%s=%d", RowStateAbsent, c.Absent),
 		fmt.Sprintf("%s=%d", RowStateGone, c.Gone),
 		fmt.Sprintf("%s=%d", RowStateBroken, c.Broken),
 	}, ",")
@@ -611,7 +669,7 @@ func progressReading(row FlaggedRow) string {
 func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
-	t.attachRowStatesWith(ctx, rows, result, now, true)
+	t.attachRowStatesWith(ctx, rows, FlaggedRowSnapshot{}, result, now, true)
 }
 
 // attachRowStatesWith is attachRowStates with the publish decision made explicit.
@@ -619,14 +677,18 @@ func (t *FlaggedTick) attachRowStates(
 // the card is a decision about the rows, not a measurement of this process — but
 // does not store the classification the read endpoint serves, because that tick
 // was handed a row set no read in this process produced.
+//
+// snap carries the tick's own download when it has one, so the deferred count is
+// served from the same read as the eligible rows instead of listing every kind
+// again.
 func (t *FlaggedTick) attachRowStatesWith(
-	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
-	publishStates bool,
+	ctx context.Context, rows []FlaggedRow, snap FlaggedRowSnapshot,
+	result *FlaggedTickResult, now time.Time, publishStates bool,
 ) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
 	// The deferred pass dedupes against EVERY considered key, excluded ones
 	// included, so it runs before the excluded rows are dropped.
-	entries = t.appendDeferredStates(ctx, entries)
+	entries = t.appendDeferredStatesWith(ctx, entries, snap)
 	// Excluded rows (another family's, or unflagged) are not part of the measure.
 	// Keeping them in RowStates made the endpoint's `rows` disagree with its
 	// `total` — on a family with no flagged rows, ~119 rows beside `total=0`.
@@ -649,6 +711,25 @@ type DeferredRowSource interface {
 	DeferredRows(ctx context.Context) ([]FlaggedRow, error)
 }
 
+// deferredRows answers the deferred count from the tick's snapshot when that
+// snapshot produced one, and from the source otherwise.
+//
+// The fallback is what a set restored from disk gets — a persisted file carries
+// the eligible rows only — and what a fixture source that implements
+// DeferredRowSource but no snapshotter gets.
+func (t *FlaggedTick) deferredRows(
+	ctx context.Context, snap FlaggedRowSnapshot,
+) ([]FlaggedRow, error) {
+	if snap.DeferredRead {
+		return snap.DeferredRows, snap.DeferredErr
+	}
+	source, ok := t.Source.(DeferredRowSource)
+	if !ok {
+		return nil, nil
+	}
+	return source.DeferredRows(ctx)
+}
+
 // appendDeferredStates adds one entry per deferred row not already counted.
 //
 // These rows classify as `waiting` on their own date. The live check is NOT
@@ -660,11 +741,14 @@ type DeferredRowSource interface {
 func (t *FlaggedTick) appendDeferredStates(
 	ctx context.Context, entries []RowStateEntry,
 ) []RowStateEntry {
-	source, ok := t.Source.(DeferredRowSource)
-	if !ok {
-		return entries
-	}
-	rows, err := source.DeferredRows(ctx)
+	return t.appendDeferredStatesWith(ctx, entries, FlaggedRowSnapshot{})
+}
+
+// appendDeferredStatesWith is appendDeferredStates against the tick's snapshot.
+func (t *FlaggedTick) appendDeferredStatesWith(
+	ctx context.Context, entries []RowStateEntry, snap FlaggedRowSnapshot,
+) []RowStateEntry {
+	rows, err := t.deferredRows(ctx, snap)
 	if err != nil {
 		// A failed count-only read must not fail the tick: the rows it would have
 		// named are the ones that are NOT being opened, so dropping the tick over
@@ -825,7 +909,13 @@ func (t *FlaggedTick) classifyRowStates(
 		// A row whose session directory is gone has no artifact left to judge: its
 		// closer read can only answer "" and its stall clock can never clear. Read
 		// before the closer so absence is not conflated with an empty closer.
-		if !in.Live && in.Reason != "" && row.RowError == "" {
+		//
+		// Computed for a row with no hold reason too: that is the row the tick could
+		// not open this pass (a budget or read-only call), and it is the case whose
+		// reading matters most — a flagged row whose session vanished is openable, not
+		// `gone`, and the classifier must be able to say so without a hold to hang the
+		// answer on.
+		if !in.Live && row.RowError == "" {
 			in.SessionStoreGone = t.sessionStoreGone(ctx, row)
 		}
 		// A row with no live session and a hold reason is the only case the closer

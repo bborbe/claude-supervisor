@@ -29,7 +29,11 @@ import unittest
 _HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(_HERE))
 STEP = os.path.join(REPO, "commands", "steps", "round-liveness.md")
-LIVENESS = os.path.join(REPO, "scripts", "manager-liveness.py")
+
+
+def _wrapper():
+    """The built binary `make test` exports; the Python script it replaces is deleted."""
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper"
 
 FULL = "Several Clusters and the Mac Write One Vault"
 ARMED = "ARM-CALLED"
@@ -53,8 +57,6 @@ class RoundLivenessStep(unittest.TestCase):
         open(os.path.join(self.vault, "24 Goals", FULL + ".md"), "w").close()
         self.plugin = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.plugin, True)
-        os.makedirs(os.path.join(self.plugin, "scripts"))
-        os.symlink(LIVENESS, os.path.join(self.plugin, "scripts", "manager-liveness.py"))
         # Isolate the gate heartbeat AND the transcript read, so a live gate loop or the
         # runner's own session on the host cannot change what a case here reads.
         self.gate_dir = tempfile.mkdtemp()
@@ -71,8 +73,8 @@ class RoundLivenessStep(unittest.TestCase):
         }
 
     def liveness(self, *argv):
-        subprocess.run([sys.executable, LIVENESS, *argv], env=self.env(), check=True,
-                       capture_output=True)
+        subprocess.run([_wrapper(), "manager-liveness", *argv], env=self.env(),
+                       check=True, capture_output=True)
 
     def arm_old(self, age=5000):
         """Arm, then move the cadence back so it is past any limit."""
@@ -100,11 +102,18 @@ class RoundLivenessStep(unittest.TestCase):
             .replace("<vault-root>", self.vault)
             .replace("<clamped-seconds>", "900")
         )
-        # Intercept the arm only: `--state` runs the real script, so the STATE the block
-        # reads is the one a real round would read.
+        # Intercept the arm only: `--state` runs the real Go binary, so the STATE the
+        # block reads is the one a real round would read. The block calls the bare
+        # `claude-wrapper` (as every shipped command does), so the shim is a bash
+        # function of that name backed by the built binary.
+        wrapper = os.environ.get("CLAUDE_WRAPPER_BIN")
+        self.assertTrue(
+            wrapper,
+            "CLAUDE_WRAPPER_BIN must point at the built binary (make test exports it)",
+        )
         prelude = (
-            f'python3() {{ case " $* " in *" --arm "*) echo {ARMED} ;; '
-            f'*) command "{sys.executable}" "$@" ;; esac; }}\n'
+            f'claude-wrapper() {{ case " $* " in *" --arm "*) echo {ARMED} ;; '
+            f'*) "{wrapper}" "$@" ;; esac; }}\n'
         )
         env = {**self.env(), "CLAUDE_PLUGIN_ROOT": self.plugin}
         done = subprocess.run(["bash", "-c", prelude + block], env=env,
@@ -148,7 +157,7 @@ class RoundLivenessStep(unittest.TestCase):
 
     def state(self, subject: str, branch: str) -> str:
         done = subprocess.run(
-            [sys.executable, LIVENESS, "--state", "--subject", subject,
+            [_wrapper(), "manager-liveness", "--state", "--subject", subject,
              "--branch", branch, "--vault", self.vault],
             env=self.env(), capture_output=True, text=True, check=True,
         )

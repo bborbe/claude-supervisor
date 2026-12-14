@@ -52,7 +52,7 @@ the round's act:
     above, which describe the row's own state rather than a derivation.
   * **a stood-down SUBJECT** — the row's goal, or the topic that lists that goal or the
     row itself, carries `<branch>--<slug>.stopped` in the sweep-gate state dir
-    (`/supervisor:stop` → `manager-liveness.py --stop`). The same operator act one tier
+    (`/supervisor:stop` → `manager-liveness --stop`). The same operator act one tier
     up, so it carries the same ordering: ahead of every derived guard. Measured
     2026-11-12 — a stopped goal's flagged tasks were still selected and opened, because
     this script read only the task tier.
@@ -157,9 +157,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: a launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
 #: `claude-wrapper` does not resolve and the count would fail closed every tick.
 #: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
-#: overrides — the same convention `fleet-keeper.py` and `stalled-tab-restart.py` use.
+#: overrides — the same convention `fleet-keeper` and `stalled-tab-restart.py` use.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 
@@ -182,14 +182,46 @@ flag_provenance = _load("flag_provenance", "flag_provenance.py")
 #: The row's session-id set (`claude_session_id` + every `metrics_sessions` id) and the
 #: `⏰ Ends:` pattern both have one home each; reuse them rather than re-deriving.
 _predispatch = _load("manager_predispatch", "manager-predispatch.py")
-#: `⏰ Ends:` liveness (expiry, session-bound vs external) has one owner.
-_declared_wait = _load("declared_wait", "declared-wait.py")
+#: `⏰ Ends:` liveness (expiry, session-bound vs external) has one owner: the Go
+#: subcommand that replaced `declared-wait.py` on 2026-12-12.
+def declared_wait_record(sid, state_dir, now):
+    """One session's declared-wait record, or None — the reader's own `None`."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--check", sid, "--now", str(now)],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return json.loads(out.stdout or "null")
 
-#: The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the script that
-#: writes it (`/supervisor:stop` → `manager-liveness.py --stop`). Imported rather than
-#: re-derived: a copy would drift from the writer and silently keep reopening a subject
-#: the operator had deliberately ended.
-manager_liveness = _load("manager_liveness", "manager-liveness.py")
+#: The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the Go
+#: `manager-liveness` subcommand that writes it (`/supervisor:stop` → `--stop`).
+#: Delegated rather than re-derived: a copy would drift from the writer and silently
+#: keep reopening a subject the operator had deliberately ended.
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _stopped(subject, branch):
+    """Is this subject stood down? `--json`'s `stopped`, the one marker read."""
+    view = _liveness_json("--subject", subject, "--branch", branch)
+    return bool(view and view.get("stopped"))
 
 #: The vault's link graph — a task's `goals:` / `managed_by:` and a topic's body
 #: `## Goals` section. The SAME reader `fleet-board.py` and `flagged-rows.py` use, so the
@@ -198,7 +230,9 @@ manager_liveness = _load("manager_liveness", "manager-liveness.py")
 fleet_board = _load("fleet_board", "fleet-board.py")
 
 #: Where the Stop hook appends each session's `<sid>.events.jsonl`.
-ATTENTION_DIR = _declared_wait.STATE
+ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
+    "~/.claude/state/attention"
+)
 
 APPROVED = os.path.join(HERE, "approved-not-started.py")
 WORKER_SESSIONS = [CLAUDE_WRAPPER, "worker-sessions"]
@@ -454,16 +488,16 @@ def stopped_subject_of(task_title, index):
     managed = index.managed_by_of(task_title)
     if managed:
         for branch in ("goal", "topic"):
-            if manager_liveness.is_subject_stopped(managed, branch):
+            if _stopped(managed, branch):
                 return (branch, managed)
     for goal in index.goals_of(task_title):
-        if manager_liveness.is_subject_stopped(goal, "goal"):
+        if _stopped(goal, "goal"):
             return ("goal", goal)
         for topic in index.topics_of(goal):
-            if manager_liveness.is_subject_stopped(topic, "topic"):
+            if _stopped(topic, "topic"):
                 return ("topic", topic)
     for topic in index.topics_of_task(task_title):
-        if manager_liveness.is_subject_stopped(topic, "topic"):
+        if _stopped(topic, "topic"):
             return ("topic", topic)
     return None
 
@@ -528,7 +562,7 @@ def prior_wait(block, attention_dir, now_s=None):
             newest_sid, newest = sid, rec
     if newest is None:
         return None
-    wait = _declared_wait.wait_record(newest_sid, state_dir=attention_dir, now=now_s)
+    wait = declared_wait_record(newest_sid, attention_dir, now_s)
     if wait and wait["verdict"] == "declared" and wait["mechanism"] == "external":
         return "waiting-external"
     if newest.get("kind") == "question" and newest.get("item_id") not in closed:

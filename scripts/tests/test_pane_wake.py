@@ -54,6 +54,10 @@ class PlanTest(unittest.TestCase):
         [row] = self._plan(["p"], [rec("p", 100, name="Fleet Pusher 2")])
         self.assertEqual(row["verdict"], "skip:pusher")
 
+    def test_a_fleet_triage_session_is_never_a_target(self):
+        [row] = self._plan(["t"], [rec("t", 100, name="Fleet Triage")])
+        self.assertEqual(row["verdict"], "skip:pusher")
+
     def test_self_session_and_self_pane_are_never_targets(self):
         rows = self._plan(["me", "b"], [rec("me", 100), rec("b", 101)], self_session="me", self_pane="11")
         self.assertEqual([r["verdict"] for r in rows], ["skip:self", "skip:self"])

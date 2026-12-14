@@ -68,12 +68,18 @@ Goal/topic anchor. When no task resolves the session, a goal page (`24 Goals` /
 `23 Goals`) or topic page (`23 Topics`) is resolved by the same join: `claude_session_id`,
 else the session's `metrics_sessions` entry. Goal/topic terminal-state rule: the session
 may be closed when (1) it has handed the page over — its id is in `metrics_sessions` while
-`claude_session_id` names another session; or (2) the page's `status` is `completed` or
-`aborted`; or (3) the page carries a future `defer_date`. It may NOT be closed while it is
-still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
-`backlog`, `hold`, …) with no future `defer_date`. The task rule does not transfer: a goal
-or topic stays `in_progress` across many sessions, so gating on "goal complete" would make
-every goal manager unclosable.
+`claude_session_id` names another session; or (2) the page's `status` is `completed`,
+`aborted` or `hold`; or (3) the page carries a future `defer_date`. It may NOT be closed
+while it is still the page's `claude_session_id` on a live page (`in_progress`, `next`,
+`backlog`, …) with no future `defer_date`. The task rule does not transfer: a goal or topic
+stays `in_progress` across many sessions, so gating on "goal complete" would make every
+goal manager unclosable.
+
+`hold` is in that set because it is the operator's park, not a page still being worked. A
+held goal or topic keeps its `flag` and its `running` field, and the flagged tick reopens
+the row when the hold is lifted — so leaving its session alive buys nothing and costs a
+fleet slot. Refusing it was the dead branch: the tick offers the row as `reason=hold` and
+this verb answered `task-not-terminal`, so a held goal or topic was never auto-closed.
 
 Exit codes: 0 closed, 1 refusal or operational error, 2 usage error.
 
@@ -123,9 +129,12 @@ SESSIONS_DIR = os.path.expanduser(
 GOAL_DIRS = ("24 Goals", "23 Goals")
 TOPIC_DIRS = ("23 Topics",)
 
-# A goal or topic page's own end states. Narrower than TERMINAL on purpose: `hold` on a
-# goal is a parked page whose holder is still its manager, not a finished one.
-PAGE_TERMINAL = {"completed", "aborted"}
+# The page states that let a goal or topic's session close. Narrower than TERMINAL on
+# purpose, and wider than "finished": `hold` is the operator's park — the page is not being
+# worked, so the session holding it must not keep a fleet slot. It is not a finished page,
+# which is why this is named closable rather than terminal: the flag survives, and the
+# tick reopens the row when the hold is lifted.
+PAGE_CLOSABLE = {"completed", "aborted", "hold"}
 
 # The two arms of "this task is parked on an operator gate".
 #
@@ -243,6 +252,12 @@ ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
     "~/.claude/state/attention"
 )
 
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+#: stand-down marker read/write. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
 #: How recent an open tool marker must be to mean "mid-call right now". The same window
 #: `round-readings.py` applies: past it, an open marker is the stuck path's shape — a session
 #: that is not working — and treating it as in-flight would refuse every close forever.
@@ -292,11 +307,10 @@ def load_sibling(filename):
 #: `defer_date` is an instant, not a date — see `defer-date.py`.
 defer_date = load_sibling("defer-date.py")
 
-# `owner.py` and `manager-liveness.py` are loaded LAZILY, inside the marker write below.
-# `manager-liveness.py` loads THIS file at module level (it reuses `read_live_spawned_workers`
+# `owner.py` and `manager-liveness` are loaded LAZILY, inside the marker write below.
+# `manager-liveness` loads THIS file at module level (it reuses `read_live_spawned_workers`
 # for its own stand-down guard), so importing it here at module level would close the cycle.
 _OWNER = None
-_MANAGER_LIVENESS = None
 
 
 def _owner():
@@ -306,11 +320,41 @@ def _owner():
     return _OWNER
 
 
-def _manager_liveness():
-    global _MANAGER_LIVENESS
-    if _MANAGER_LIVENESS is None:
-        _MANAGER_LIVENESS = load_sibling("manager-liveness.py")
-    return _MANAGER_LIVENESS
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _stopped(subject, branch):
+    """Is this subject stood down? `--json`'s `stopped`, the one marker read."""
+    view = _liveness_json("--subject", subject, "--branch", branch)
+    return bool(view and view.get("stopped"))
+
+
+def _stop(subject, branch):
+    """Write the stand-down marker via the Go `--stop`; return the slug, or None."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--stop",
+             "--subject", subject, "--branch", branch],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    view = _liveness_json("--subject", subject, "--branch", branch)
+    return view.get("slug") if view else None
 
 
 _STANDDOWN_ORDER = None
@@ -349,7 +393,7 @@ def subject_stopped(kind, path, fm):
     if page_stopped(fm):
         return True
     name = os.path.splitext(os.path.basename(path))[0]
-    return _manager_liveness().is_subject_stopped(name, kind)
+    return _stopped(name, kind)
 
 
 def write_deliberate_end_marker(sid):
@@ -381,7 +425,7 @@ def write_deliberate_end_marker(sid):
     if not subject or not branch:
         return None
     try:
-        return _manager_liveness().write_standdown_marker(subject, branch)
+        return _stop(subject, branch)
     except Exception as error:  # noqa: BLE001 — the close already happened; never undo it
         print(f"   ⚠️ deliberate-end marker write failed for {subject!r} ({branch}): {error}",
               file=sys.stderr)
@@ -701,23 +745,24 @@ def page_verdict(page, today):
 
     Goal/topic terminal-state rule. The session may be closed when (1) it has handed the
     page over — its id is in `metrics_sessions` while `claude_session_id` names another
-    session; or (2) the page's `status` is `completed` or `aborted`; or (3) the page carries
-    a future `defer_date`; or (4) the operator stopped it — the page's own `stopped: true`
-    or the manager tier's `.stopped` marker for this subject. It may NOT be closed while it
-    is still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
-    `backlog`, `hold`, …) with no future `defer_date` and no stop.
+    session; or (2) the page's `status` is `completed`, `aborted` or `hold`; or (3) the page
+    carries a future `defer_date`; or (4) the operator stopped it — the page's own
+    `stopped: true` or the manager tier's `.stopped` marker for this subject. It may NOT be
+    closed while it is still the page's `claude_session_id` on a live page (`in_progress`,
+    `next`, `backlog`, …) with no future `defer_date` and no stop.
 
     The task rule does not transfer. A task's terminal status proves one session's work is
     finished; a goal or topic stays `in_progress` across many sessions, and its boxes and
     phase describe the page's whole lifetime. Gating on "goal complete" would make every
     goal manager unclosable — so the provable fact is that the session no longer holds the
-    page, or that the page itself has ended or is parked.
+    page, or that the page itself has ended or is parked. `hold` is the park: the row keeps
+    its flag and its `running` field, and the tick reopens it when the hold is lifted.
     """
     kind, path, fm, handed_off = page
     if handed_off:
         return None
     status = (fm.get("status") or "").strip()
-    if status in PAGE_TERMINAL:
+    if status in PAGE_CLOSABLE:
         return None
     defer = fm.get("defer_date")
     if is_future(defer, today):
@@ -729,7 +774,7 @@ def page_verdict(page, today):
         f"{kind} {path} is status {status or '(none)'!r} with defer_date "
         f"{defer or '(unset)'!r} and this session still holds it as claude_session_id; "
         f"a {kind} outlives its sessions, so a close needs a handover, a page that is "
-        f"{'/'.join(sorted(PAGE_TERMINAL))}, or a future defer_date",
+        f"{'/'.join(sorted(PAGE_CLOSABLE))}, or a future defer_date",
     )
 
 
@@ -1322,6 +1367,20 @@ def main():
                 "decision, not a restart." % (sid, int(age))
             )
             return 1
+        # A stale transcript with no registry entry is proof the session already
+        # ended: there is no pane to kill and no work to lose, so the answer is a
+        # settled `gone` the caller can act on (clear the stale session marker),
+        # never a refusal nobody can resolve. `unknown-session-id` stays for the
+        # case this verb genuinely cannot answer — no transcript at all, which is
+        # a pod session or one this host never ran.
+        if age is not None and age != float("inf"):
+            print("gone")
+            print(
+                "✅ gone: no registry entry carries session id %s and its transcript "
+                "was last written %ds ago — the session already ended; nothing was "
+                "closed because nothing is running." % (sid, int(age))
+            )
+            return 0
         return refuse("unknown-session-id", f"no registry entry carries session id {sid}")
 
     # A hold outranks every other consideration: `busy` says the moment is wrong, a hold

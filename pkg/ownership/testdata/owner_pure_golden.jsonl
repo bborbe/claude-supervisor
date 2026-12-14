@@ -1,0 +1,15 @@
+{"fn": "frontmatter", "name": "with frontmatter", "in": "---\ntitle: X\n---\nbody", "want": "\ntitle: X"}
+{"fn": "frontmatter", "name": "no frontmatter", "in": "title: X", "want": ""}
+{"fn": "frontmatter", "name": "only opening fence", "in": "---\ntitle: X", "want": ""}
+{"fn": "scalar", "name": "plain", "in": "claude_session_id: abc", "key": "claude_session_id", "want": "abc"}
+{"fn": "page_session_id", "name": "plain", "in": "claude_session_id: abc", "want": "abc"}
+{"fn": "scalar", "name": "empty value", "in": "claude_session_id:\nstatus: in_progress", "key": "claude_session_id", "want": ""}
+{"fn": "page_session_id", "name": "empty value", "in": "claude_session_id:\nstatus: in_progress", "want": ""}
+{"fn": "scalar", "name": "double quoted", "in": "claude_session_id: \"abc\"", "key": "claude_session_id", "want": "abc"}
+{"fn": "page_session_id", "name": "double quoted", "in": "claude_session_id: \"abc\"", "want": "abc"}
+{"fn": "scalar", "name": "single quoted", "in": "claude_session_id: 'abc'", "key": "claude_session_id", "want": "abc"}
+{"fn": "page_session_id", "name": "single quoted", "in": "claude_session_id: 'abc'", "want": "abc"}
+{"fn": "scalar", "name": "missing key", "in": "status: in_progress", "key": "claude_session_id", "want": ""}
+{"fn": "page_session_id", "name": "missing key", "in": "status: in_progress", "want": ""}
+{"fn": "scalar", "name": "tab after colon", "in": "claude_session_id:\tabc", "key": "claude_session_id", "want": "abc"}
+{"fn": "page_session_id", "name": "tab after colon", "in": "claude_session_id:\tabc", "want": "abc"}

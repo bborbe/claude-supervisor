@@ -59,6 +59,9 @@ var (
 	// deliver `/effort` or `/model` without naming the sessions. Nothing is
 	// delivered.
 	ErrSlashCommandNeedsSessions = stderrors.New("slash command needs named sessions")
+	// ErrFleetGoalShape is returned when the fleet goal verb is given both input
+	// shapes or neither. Nothing is delivered.
+	ErrFleetGoalShape = stderrors.New("fleet goal needs exactly one of condition or sessions")
 	// ErrInvalidInboxRequest is returned when an inbox item is refused before
 	// anything is recorded — an empty text, a negative expiry.
 	ErrInvalidInboxRequest = stderrors.New("invalid inbox request")
@@ -146,6 +149,10 @@ var (
 	// JSON, an unknown kind, an empty or unsafe vault or name. Nothing has been
 	// written when it is returned.
 	ErrInvalidStopRequest = stderrors.New("invalid stop request")
+	// ErrInvalidTerminateRequest is returned when a terminate request is
+	// malformed: not JSON, or naming neither a session id nor a name. Nothing has
+	// been signalled when it is returned.
+	ErrInvalidTerminateRequest = stderrors.New("invalid terminate request")
 	// ErrRestartRefused is the sentinel a restart_session refusal wraps, so the HTTP
 	// route answers 400 with the refusal token in the body instead of a 500 that
 	// hides the cause behind "daemon returned 500".
@@ -191,4 +198,10 @@ var (
 	// goroutine sat 67 minutes in `(*child).send` while the daemon stayed up. A
 	// sentinel so a caller can tell a deaf child from a transport failure.
 	ErrSendTimeout = stderrors.New("send-timeout")
+	// ErrPaneNotFound is returned when a pane id does not resolve to a live
+	// WezTerm pane. A pane id is a lease, not an identifier — WezTerm renumbers and
+	// reuses it — so a stale id is refused rather than handed to the terminal. A
+	// sentinel so a caller can tell "the pane is gone" (404) from "the mux could
+	// not be read" (500), which are different facts.
+	ErrPaneNotFound = stderrors.New("pane not found")
 )

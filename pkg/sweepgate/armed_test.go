@@ -30,13 +30,13 @@ type armedFixture struct {
 // process's own pid, which is the one pid a test can rely on being alive.
 func newArmedFixture() *armedFixture {
 	dir := ginkgo.GinkgoT().TempDir()
-	fixture := &armedFixture{cfg: Config{
+	fixture := &armedFixture{cfg: withDiskSources(Config{
 		Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
 		StateDir:         filepath.Join(dir, "state"),
 		WorkerManagerDir: filepath.Join(dir, "worker-manager"),
 		RegistryDir:      filepath.Join(dir, "sessions"),
 		Armed:            true,
-	}}
+	})}
 	for _, sub := range []string{fixture.cfg.StateDir, fixture.cfg.WorkerManagerDir, fixture.cfg.RegistryDir} {
 		gomega.Expect(os.MkdirAll(sub, 0o700)).To(gomega.Succeed())
 	}
@@ -618,7 +618,7 @@ var _ = ginkgo.Describe("the runner ticks an armed goal no list configures", fun
 		cfg.Logf = collector.logf
 		runner := &TickRunner{Logf: collector.logf}
 
-		runner.tickSubject(context.Background(), cfg)
+		runner.tickSubject(context.Background(), cfg, nil)
 
 		gomega.Expect(collector.count("WAKE ok")).To(gomega.Equal(1))
 		gomega.Expect(collector.count("WAKE skipped")).To(gomega.Equal(0))

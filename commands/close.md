@@ -3,7 +3,7 @@ description: Close ONE finished session — a worker whose task is terminal or d
 argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
-  - Bash(~/.claude/plugins/cache/claude-supervisor/supervisor/*/scripts/close-worker.py:*)
+  - Bash(close-worker:*)
   - Bash(wezterm cli list:*)
   - Bash(python3:*)
 ---
@@ -15,11 +15,13 @@ arm of the same family, and it is deliberately the smallest: it tears down a sur
 resumes nothing.
 
 **This command is the orchestrator. It is not a second kill mechanism.** The registry
-read, the hold store and the refusal contract belong to `scripts/restart-worker.py`; the
-worktree probe, the occupancy count and the cause-of-death classifier belong to
-`scripts/restart-precheck.py`; the pane→session join belongs to `scripts/jump.py`.
-`scripts/close-worker.py` imports all three and adds only what none of them answers —
-*is the target's task finished, and where is its pane.*
+read, the hold store and the refusal contract belong to the registry and hold readers;
+the worktree probe, the occupancy count and the cause-of-death classifier belong to
+their own packages; the pane→session join belongs to the pane resolver.
+`cmd/close-worker` (Go, installed at `~/.local/bin/close-worker`) calls all of them and
+adds only what none of them answers — *is the target's task finished, and where is its
+pane.* The daemon's park and stop run the SAME closer in-process, so the two surfaces
+cannot drift.
 
 ⚠️ **Tier: fleet manager and manager. Never from a worker.** Closing a session is
 dispatch's mirror image, and the tier table (`docs/session-tiers.md`) states it in the
@@ -32,27 +34,16 @@ registry is authoritative because Claude Code deletes the entry on exit. **Never
 a target from a process listing**: `pgrep -fl` and `ps` print command lines that carry
 MCP `Authorization:` headers, and `ps -o comm=` prints the full argv on macOS.
 
-## Step 0 — Resolve the load path
+## Step 1 — Check, then close, via the binary
 
 ```bash
-LOAD_PATH=$(ls -d ~/.claude/plugins/cache/claude-supervisor/supervisor/[0-9]*/ | sort -V | tail -1)
+close-worker <session-id>
 ```
 
-The **cache** path, never the marketplace clone: the clone updates independently of what
-a running session loaded, and the `settings.json` allow rule is scoped to the cache.
-`[0-9]*` is load-bearing — the sibling `builtin/` directory holds no `scripts/`, and
-`sort -V` orders it after every version.
-
-## Step 1 — Check, then close, via the script
-
-```bash
-"$LOAD_PATH"scripts/close-worker.py <session-id>
-```
-
-**Invoke it directly — the script path is the first token.** It carries a
-`#!/usr/bin/env python3` shebang and is executable, and the `settings.json` allow rule is
-shaped `Bash(<script path>:*)`, which matches a command whose first token is that path.
-`python3 <path>` does not match it and would fall back to a broad interpreter grant.
+It is a Go binary, named bare and resolved from `PATH` (`~/.local/bin/close-worker`): no
+interpreter, no load path to resolve. It is installed by `make install-close-worker` in
+`bborbe/claude-supervisor` — a plugin update does NOT install it, so a missing binary is
+an install step, never a reason to fall back to `scripts/close-worker.py`.
 
 `--dry-run` runs every guard and closes nothing — use it when the operator wants the
 verdict without the act.
@@ -81,7 +72,7 @@ below it. Eight tokens, each terminal for this run:
 | `dirty-worktree` | **Stop.** The target is the only live session in that worktree and it carries tracked changes. Hand the operator the choice: commit, stash, or another target. |
 | `gate-held` | **Stop.** Its transcript tail carries an unanswered `👤 You:` gate. Closing discards a question the operator never answered — hand them the jump link instead. A pane-less (`sdk-cli`) session refuses here only while a channel can still answer it: an open card it produced, or a full-id card the closer names that is open or answered-and-delivered. Otherwise it classifies `gate-unanswerable` and the close proceeds — nobody can ever release that gate. |
 | `task-unresolved` | **Stop.** No task, goal or topic file carries this session id as `claude_session_id` or in its `metrics_sessions`, or a goal/topic lookup failed. Fail closed: absent evidence is not evidence of a finished task. |
-| `task-not-terminal` | **Stop.** The task is neither terminal, nor deferred to a future `defer_date`, nor stopped by the operator (`stopped: true` on the page, or for a goal/topic its `.stopped` marker) — or, for a goal/topic anchor (a goal or topic manager with no held task), the session still holds a page that is neither `completed`/`aborted` nor parked on a future `defer_date`. `hold` refuses there: a held goal is parked, not finished. A handed-over page (the id only in `metrics_sessions`) does not refuse. |
+| `task-not-terminal` | **Stop.** The task is neither terminal, nor deferred to a future `defer_date`, nor stopped by the operator (`stopped: true` on the page, or for a goal/topic its `.stopped` marker) — or, for a goal/topic anchor (a goal or topic manager with no held task), the session still holds a page that is neither `completed`/`aborted`/`hold` nor parked on a future `defer_date`. `hold` does **not** refuse there: a held goal or topic is the operator's park, not live work — the row keeps its flag and its `running` field, and the tick reopens it when the hold is lifted, so its session must not keep a fleet slot. A handed-over page (the id only in `metrics_sessions`) does not refuse. |
 
 ⚠️ **A refusal is terminal — never fall back to another teardown route.** `wezterm cli
 kill-pane` by hand, or closing the tab, is the same act with none of the guards. Falling
@@ -121,6 +112,6 @@ python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervis
 - **A close is not a `session-close`.** `/vault-cli:sync-progress` and
   `/vault-cli:session-close` read the worker's own conversation and remain the worker's
   act; this verb only removes a pane whose task is already terminal or deferred (or whose
-  goal/topic anchor passes the page rule in `scripts/close-worker.py` § Goal/topic anchor).
+  goal/topic anchor passes the page rule in `pkg/managerfleet.VaultAnchor` § `Open`).
 - **Never close a pane holding a gate.** That is what `gate-held` is for; the operator's
   answer is the only way past it.

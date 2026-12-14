@@ -159,13 +159,16 @@ SITE_LIST = {
     # exactly the state the defect misreads as delivery. Enumerated so the mechanism and
     # this list agree.
     ("send-delivery-drill.py", "wezterm"),
-    # added 2026-10-22 — `drive-unverifiable.py`'s pane viewport read: the
+    # added 2026-10-22 — the pane viewport read: the
     # `wezterm cli get-text` behind the 2-consecutive-unverifiable rule. It returns `None`
     # for a failed read, never `''` -- an unreadable pane and a pane rendering no closer
     # are different states, and folding them together would let a broken read render as a
     # session with nothing to say, which is the exact silence the rule exists to end.
     # Enumerated so the mechanism and this list agree.
-    ("drive-unverifiable.py", "pane_text"),
+    # ⚠️ RETIRED — the pane read moved to Go (`pkg/driveunverifiable.PaneText`) and the script
+    # is deleted, so there is no Python symbol left to enumerate. The three-state rule it
+    # documented (nil for a failed read, never "") is pinned by the Go package's own specs.
+
     # removed 2026-12-10 — `spawn-goal.py` was deleted as dead code: no live caller, and
     # its only reader was this list, which enumerated it as a script rather than calling it.
     # A script nothing invokes has no observable behaviour to enumerate, so the entries are
@@ -174,21 +177,15 @@ SITE_LIST = {
     # failed `get-text`: the guard maps it to `error:unreadable` and the wake skips the pane,
     # so a failed read can never read as an empty, wakeable composer.
     ("pane-wake-guard.py", "read_pane"), ("pane-wake.py", "read_pane"),
-    # added 2026-11-11 — `manager-wake.py`'s `wake`, the `wezterm cli send-text` the
-    # pane-wake half of "Wire the Sweep Gate Verdict Into the Manager Wake" types with.
-    # ⚠️ It is an ACTION, not a read: it reports its own failure and types nothing when
-    # the guard refuses, so it is enumerated for mechanism/list agreement and
-    # deliberately not driven into the three states. The pane list its join reads is
-    # `jump.py`'s `wezterm_panes`, already enumerated and driven; the join itself runs from
-    # the target session (registry -> pid -> tty) and names its miss rather than folding a
-    # failed read into "no pane".
-    ("manager-wake.py", "wake"),
-    # added 2026-11-15 — `manager-wake.py`'s `_pid_tty`, the `ps -o tty=` read behind the
-    # target-session pane join and the `HEADLESS` verdict. It keeps the three states apart:
-    # `None` when `ps` failed, `""` when the pid holds no terminal, the tty name otherwise.
-    # The split is load-bearing: `""` is what licenses `HEADLESS` and `None` is retried as
-    # `tty-unreadable`, so a failed read can never excuse a missed wake as headless.
-    ("manager-wake.py", "_pid_tty"),
+    # removed 2026-12-12 — two entries named `scripts/manager-wake.py`: its `wake`
+    # (the `wezterm cli send-text` the pane-wake half types with) and its `_pid_tty`
+    # (the `ps -o tty=` read behind the target-session join and the `HEADLESS` verdict).
+    # The script is deleted: the wake decision and its pane lookup are the Go port
+    # (`pkg/liveness_wake*.go`), so there is no Python read left to enumerate and no
+    # replacement to point at — the deletion is the fix, exactly as with
+    # `pane_for_session_name` below. ⚠️ A dead entry is not harmless in this list — it
+    # claims a mechanism exists that nothing can fail, which is the "enumerated but never
+    # driven" gap the list exists to catch.
     # removed 2026-11-22 — this entry used to name a pane-title read
     # (`pane_for_session_name`) that gave a re-registered park card its jump target. Its
     # script is deleted and the function no longer exists anywhere live (`git grep
@@ -198,7 +195,7 @@ SITE_LIST = {
     # this list already enumerates and drives. ⚠️ A dead entry is not harmless in this
     # list — it claims a mechanism exists that nothing can fail, which is the "enumerated
     # but never driven" gap the list exists to catch.
-    # added 2026-10-31 — `fleet-keeper.py`'s `wezterm` helper, behind the re-arm the fleet
+    # added 2026-10-31 — `fleet-keeper`'s `wezterm` helper, behind the re-arm the fleet
     # keeper sends into the pane its own resume just spawned (`get-text` for the bounded
     # readiness wait, `send-text` for the command and its separate submit). It keeps the
     # three states apart by returning `(rc, stdout)`: a failed or hung query is `rc != 0`,
@@ -207,7 +204,7 @@ SITE_LIST = {
     # of a prompt is not evidence of readiness. Enumerated
     # so the mechanism and this list agree; like `manager-wake.py`'s `wake` it is also an
     # ACTION, so it is deliberately not driven into the three states below.
-    ("fleet-keeper.py", "wezterm"),
+    ("fleet-keeper", "wezterm"),
     # added 2026-11-10 — `fleet-reset.py`'s three `ps` reads behind the stop leg. They are
     # PREDICATES, not read-and-render sites, and each fails CLOSED rather than empty:
     # `own_pids` protects this process and its parent even when the walk fails (so a broken

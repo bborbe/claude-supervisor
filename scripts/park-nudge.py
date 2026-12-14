@@ -17,7 +17,7 @@ round's keep-alive leg runs beside the park-watch resume.
 
 WHAT IT SELECTS. A row is a candidate when its `watching_min` — the span from
 the first `🟡 WAITING` closer of its CURRENT watching episode, published by
-`session-activity.py` — exceeds `park-event.py`'s threshold. The comparison is
+`session-activity.py` — exceeds `park-event`'s threshold. The comparison is
 strict: 15 min is inside the allowance, 16 is not.
 
 ⚠️ THE DURATION IS THE GATE, NOT THE BUCKET. `session-activity.py` awards the
@@ -41,7 +41,7 @@ not reset on a re-arm. The emitted line keeps its `quiet <N>m` field name for
 compatibility with the round's parser, but N is the watching-state duration.
 
 ⚠️ THE MANAGER TIER IS NEVER A CANDIDATE, HOWEVER LONG IT HAS WAITED. The park this
-script asks for is a WORKER mechanism: `park-event.py register` binds an event key
+script asks for is a WORKER mechanism: `park-event register` binds an event key
 to an ANCHORED TASK and writes a `defer_date`, and a manager has no anchored task —
 so the request is inapplicable to it rather than merely unwise. The harm is
 specific and it is the pane: a goal manager's whole wake path is the detached
@@ -74,7 +74,7 @@ instead of a `"<your anchored task>"` placeholder. No anchor counts
 `<n> unanchored-skipped`; a FAILED search counts `<n> anchor-unknown` and nudges
 nothing, because a search that errored proves no absence.
 
-⚠️ A ROW WITH A REGISTERED FUTURE PARK EVENT IS NEVER A CANDIDATE. `park-event.py
+⚠️ A ROW WITH A REGISTERED FUTURE PARK EVENT IS NEVER A CANDIDATE. `park-event
 register` already bound the wait to an anchored task and wrote a `defer_date`, so the
 park this nudge exists to enforce is DONE — re-asking every round burns a turn for the
 whole wait. The row is excluded by its park event, and the skip is recorded as a
@@ -86,10 +86,11 @@ the nudge. ⚠️ An EXPIRED park event is NOT a park: the recheck has passed, t
 due, and it stays a candidate — a blanket `if the sid has any park_event: exclude`
 skips the due row too and is the defect this gate must not introduce.
 
-⚠️ HANDED-OVER PATHS ARE THE MARKETPLACE CLONES. `park-event.py` and
-`session-self-exit.py` are named by their unversioned marketplace paths, never by
-this process's cache dir (the SENDER's loaded version) or the newest installed
-cache version — both go stale for a recipient on another version.
+⚠️ A HANDED-OVER COMMAND NAMES NO VERSION. `park-event` is a bare binary on the
+recipient's `PATH` (`~/.local/bin/park-event`, installed by `make install-park-event`);
+`session-self-exit.py` is named by its unversioned marketplace path. Never this
+process's cache dir (the SENDER's loaded version) or the newest installed cache
+version — both go stale for a recipient on another version.
 
 SUPPRESSION: ONE NUDGE PER WATCHING EPISODE. Keyed on the session id AND the
 episode's first-closer timestamp (`watching_since`), never on the duration —
@@ -124,7 +125,7 @@ its `quiet_min` key carries the same watching-state duration the text line label
 `quiet`. An unreadable reading prints `park-nudge: unknown — <why>` and exits 2: a
 reading that could not be taken is never reported as zero.
 
-⚠️ A `manager-liveness.py` that cannot be imported prints
+⚠️ A `manager-liveness` that cannot be imported prints
 `park-nudge: unknown — manager-tier gate unreadable (…)` and exits 2. It is the
 same rule as the threshold's: the two scripts ship in one directory, so a broken
 import is a broken install, and running WITHOUT the gate is the one outcome that
@@ -143,42 +144,85 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PARK_EVENT = HERE / "park-event.py"
-MANAGER_LIVENESS = HERE / "manager-liveness.py"
+PARK_EVENT_API = HERE / "park_event_api.py"
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+#: manager-tier read. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+_BRANCHES = ("goal", "topic", "fleet", "task")
+_LIVENESS_STATE_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+
+
+def _base_slug(subject: str) -> str:
+    """The state slug's base transform — the same one the Go reader applies."""
+    return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
+
+
+def _slug(subject: str, branch: str) -> str:
+    return f"{branch}--{_base_slug(subject)}"
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _manager_sessions() -> dict:
+    """{session id -> slug} for every armed manager — `--json --sessions`."""
+    view = _liveness_json("--sessions")
+    return (view or {}).get("sessions", {})
 DEFAULT_STATE = Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"
 
 EXIT_OK = 0
 EXIT_UNKNOWN = 2
 
 
-def threshold_seconds() -> int:
-    """The park threshold, read from its one home and never restated here."""
-    spec = importlib.util.spec_from_file_location("park_event", PARK_EVENT)
+def _park_event_api():
+    """The Go binary's three facts, loaded once per call from the shim beside us."""
+    spec = importlib.util.spec_from_file_location("park_event_api", PARK_EVENT_API)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return int(mod.PARK_THRESHOLD_SECONDS)
+    return mod
+
+
+def threshold_seconds() -> int:
+    """The park threshold, read from its one home and never restated here."""
+    return int(_park_event_api().threshold_seconds())
 
 
 def future_park_parks() -> dict:
     """`sid -> future recheck instant` for every row a LIVE park watch covers.
 
-    Reads `park-event.py`'s store through its own API — `all_watches` and
-    `is_future` — never a second copy of the path or the instant parse. A watch
+    Reads the park-event store through the Go binary's own `list --json` and
+    `is_future` — never a second copy of the path or the record shape. A watch
     whose `recheck_at` is in the PAST is not a park (the row is due), so it is
     omitted and the row stays a candidate. `all_watches` returns corrupt record
     names rather than raising, so a corrupt record is skipped, not allowed to
     unpark every session it named.
     """
-    spec = importlib.util.spec_from_file_location("park_event", PARK_EVENT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _park_event_api()
     parks = {}
     records, _corrupt = mod.all_watches()
     for record in records:
@@ -191,22 +235,7 @@ def future_park_parks() -> dict:
     return parks
 
 
-def liveness_module():
-    """Import `manager-liveness.py` — the ONE manager-tier reader, never a copy.
-
-    Two of its facts are read here and neither may be reimplemented: which session
-    ids are managers (`manager_sessions`) and what a manager subject's `--state`
-    reads (`classify`). A second copy of either would drift from the writer, and the
-    drift is silent in the worst direction — a manager drafted for a park whose only
-    wake path is its pane.
-    """
-    spec = importlib.util.spec_from_file_location("manager_liveness", MANAGER_LIVENESS)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def candidate_slugs(liveness, name: str) -> list:
+def candidate_slugs(name: str) -> list:
     """Every manager slug this session NAME could belong to.
 
     A goal manager's session name is `<subject> Goal Manager` (and `<subject> Manager`
@@ -235,20 +264,20 @@ def candidate_slugs(liveness, name: str) -> list:
     for base in bases:
         # A name that slugifies to nothing (`!!!`) names no subject; without this
         # guard it would produce `goal--`, a slug no record can carry.
-        if not base or not liveness.base_slug(base):
+        if not base or not _base_slug(base):
             continue
-        for branch in liveness.BRANCHES:
-            s = liveness.slug(base, branch)
+        for branch in _BRANCHES:
+            s = _slug(base, branch)
             if s not in out:
                 out.append(s)
     return out
 
 
-def manager_tier(liveness, row: dict, sessions: dict, slugs: set, now: float):
+def manager_tier(row: dict, sessions: dict, slugs: set, now: float):
     """(is_manager, why) for one reading row. The tier test, then the `--state` guard.
 
     ⚠️ **The order is the fix, not a detail.** A manager-tier session has no anchored
-    task, so `park-event.py register` and `defer_date` have nothing to bind to — the
+    task, so `park-event register` and `defer_date` have nothing to bind to — the
     worker park mechanism is inapplicable to it at all, and no `--state` value can
     make it applicable. `OK` is the NORMAL state of a healthy armed manager, so a
     guard that skipped only `SLEEPING` / `STOPPED` would still have nudged the common
@@ -277,15 +306,16 @@ def manager_tier(liveness, row: dict, sessions: dict, slugs: set, now: float):
     slug = sessions.get(sid)
     if slug:
         return True, f"armed as {slug}"
-    candidates = candidate_slugs(liveness, row.get("name"))
+    candidates = candidate_slugs(row.get("name"))
     for cand in candidates:
         if cand in slugs:
             return True, f"manager subject {cand}"
     for cand in candidates:
-        try:
-            verdict, detail = liveness.classify(cand, now)
-        except Exception:  # an unreadable record is not an OK reading
+        view = _liveness_json("--slug", cand)
+        if not view:  # an unreadable record is not an OK reading
             continue
+        verdict = view.get("state")
+        detail = view.get("detail", "")
         # `WORKING` and `IDLE` are managers too: the exit a park nudge demands would close
         # the pane that is their only wake path.
         if verdict in ("OK", "WORKING", "IDLE"):
@@ -298,15 +328,15 @@ def _home() -> Path:
 
 
 def park_event_handover_path() -> str:
-    """The `park-event.py` path handed to the RECIPIENT — the marketplace clone.
+    """The command handed to the RECIPIENT.
 
-    ⚠️ **Never `PARK_EVENT`.** That is this process's own `HERE`, a cache dir pinned
-    to the version the SENDER loaded, so it is stale for every recipient on another
-    version — measured 2026-11-14, an order handed `…/0.308.1/…` while `0.309.2` was
-    installed. The marketplace clone carries no version segment and survives every
-    release, whatever version the recipient loads."""
-    return str(_home() / ".claude" / "plugins" / "marketplaces" / "claude-supervisor"
-               / "scripts" / "park-event.py")
+    ⚠️ **A bare binary name, resolved from the recipient's `PATH`.** It used to be
+    the marketplace clone's script path, pinned to the version the SENDER
+    loaded and stale for every recipient on another version — measured 2026-11-14,
+    an order handed `…/0.308.1/…` while `0.309.2` was installed. The Go binary is
+    installed once at `~/.local/bin/park-event` by `make install-park-event` and
+    carries no version segment to go stale."""
+    return "park-event"
 
 
 def self_exit_path() -> str:
@@ -358,7 +388,7 @@ def nudge_text(row: dict, minutes: int, limit_min: int, exit_script: str, task_n
     return (
         f"PARK NOW: you have sat `watching` {minutes} min (limit {limit_min} min) on: {waits}. "
         f"A machine wait over {limit_min} min parks and exits; it never holds a slot. "
-        f"(a) Register the wait: `python3 {park_event_handover_path()} register --task {task} "
+        f"(a) Register the wait: `{park_event_handover_path()} register --task {task} "
         f"--event \"<the event you wait on>\" --recheck \"<re-check TIME, ISO-8601 with offset, "
         f"e.g. 2026-11-04T23:45:00+01:00>\"`. "
         f"(b) Set `defer_date` to that re-check TIME with its offset: register writes it; confirm with "
@@ -431,7 +461,7 @@ def evaluate(sessions: list, ledger: dict, limit_s: int, exit_script: str,
     nudged again. A row the status or anchor gate withheld IS still in that
     population, so its entry is carried rather than dropped — see the gates below.
 
-    `tier` is `(liveness, sessions_by_sid, known_slugs, now)` — the manager-tier
+    `tier` is `(sessions_by_sid, known_slugs, now)` — the manager-tier
     test. `None` disables it, which is only correct for a caller that has already
     proved it is not looking at a manager; the CLI always passes one.
 
@@ -490,7 +520,7 @@ def evaluate(sessions: list, ledger: dict, limit_s: int, exit_script: str,
                 nxt[sid] = prev
             continue
         # ⚠️ THE PARK-EVENT GATE, before the unmeasured-`watching_min` skip. A row
-        # `park-event.py register` already parked has the wait bound to an anchored
+        # `park-event register` already parked has the wait bound to an anchored
         # task and a `defer_date` written; re-asking it to park is the defect. The
         # gate precedes the unmeasured skip so a row the instrument cannot measure
         # this round is still excluded by its park event rather than falling through.
@@ -525,7 +555,7 @@ def evaluate(sessions: list, ledger: dict, limit_s: int, exit_script: str,
         # closes the pane, which is a goal manager's entire wake path. A manager
         # that is already asleep cannot decline the nudge, so this has to be here.
         if tier is not None:
-            is_manager, why = manager_tier(tier[0], row, tier[1], tier[2], tier[3])
+            is_manager, why = manager_tier(row, tier[0], tier[1], tier[2])
             if is_manager:
                 stats["manager"] += 1
                 # Carried so the round can say WHY a manager was skipped, not only
@@ -594,7 +624,7 @@ def main(argv=None) -> int:
 
     state = Path(a.state).expanduser()
     try:
-        # The threshold's one home. A missing or unreadable park-event.py is a
+        # The threshold's one home. A missing or unreadable `park-event` binary is a
         # broken install, and a traceback would read as a crash rather than the
         # "could not decide" this line reports.
         limit_s = threshold_seconds()
@@ -616,14 +646,14 @@ def main(argv=None) -> int:
     # cannot be told from a worker's. Skipping the leg is visible; nudging a
     # manager is not. Same rule as the threshold above.
     try:
-        liveness = liveness_module()
+        manager_sessions = _manager_sessions()
         try:
             known_slugs = {n[: -len(".cadence")]
-                           for n in os.listdir(liveness.STATE_DIR)
+                           for n in os.listdir(_LIVENESS_STATE_DIR)
                            if n.endswith(".cadence")}
         except OSError:
             known_slugs = set()
-        tier = (liveness, liveness.manager_sessions(), known_slugs, time.time())
+        tier = (manager_sessions, known_slugs, time.time())
     except Exception as e:
         print(f"park-nudge: unknown — manager-tier gate unreadable ({type(e).__name__}: {e})")
         return EXIT_UNKNOWN

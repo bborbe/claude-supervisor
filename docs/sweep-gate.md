@@ -62,7 +62,7 @@ a loop that never runs while its liveness record keeps reading healthy. Before t
 armed set existed that was every manager armed outside the configured list.
 
 The walk starts from the arm markers, and a subject is armed when all five hold.
-Each is read from a store the arm itself writes (`manager-liveness.py --arm` in
+Each is read from a store the arm itself writes (`claude-wrapper manager-liveness --arm` in
 `bborbe/claude-supervisor`):
 
 | Condition | Read from | Why |
@@ -120,13 +120,34 @@ drops out at the next pass; reopening it stays with the flagged tick.
 
 ## State files
 
+A consolidated daemon (`-family` more than once) gives each family its own output
+root: `<StateDir>/vaults/<family>/`, and every per-subject file below lives there
+instead of directly under `<StateDir>`. The directory name is
+`sweepgate.GateOutputDirName` (non-safe characters become `-`, plus a short digest
+suffix), and it is the same rule the reader uses for `?vault=<family>`.
+
 | Purpose | Path | Notes |
 |---|---|---|
-| digest state | `<StateDir>/<slug>.json` | `topic`, `digest`, `members`, `busy_since`, `recorded_at` |
-| tick file | `<StateDir>/<slug>.tick.txt` | the operator-facing table; link-free; mode 0600 |
-| card payload | `<StateDir>/<slug>.card.json` | written by `--tick` too, not only `--invariant` |
+| digest state | `<OutputDir>/<slug>.json` | `topic`, `digest`, `members`, `busy_since`, `recorded_at` |
+| rows (data) | `<OutputDir>/<slug>.rows.json` | the same classification as the tick file, as JSON |
+| tick file | `<OutputDir>/<slug>.tick.txt` | the operator-facing table; link-free; mode 0600 |
+| card payload | `<OutputDir>/<slug>.card.json` | written by `--tick` too, not only `--invariant` |
 | cadence arm | `<StateDir>/<branch>--<slug>.cadence` | the branch prefix keeps a topic and a goal with one name from colliding |
 | settled ask | `<SettledDir>/<slug>.json` | a separate directory, `<SettledDir>` |
+
+`<OutputDir>` is `<StateDir>` on a single-family daemon and
+`<StateDir>/vaults/<family>` otherwise. The arm markers and the cadence files stay
+in the shared `<StateDir>`: they are machine-global, and each gate must read every
+marker so it can withhold the arms belonging to another vault.
+
+**Readers resolve the newest candidate**, not the flat path first:
+`RowsPathForRead` and `StatePathForRead` compare the flat primary against every
+`vaults/*/` match and serve whichever was written last. The old primary-first
+order was a real outage (2026-12-11): the flat files stopped being written when the
+per-family split landed, yet they shadowed every fresh per-family file, so
+`/api/1.0/sweep` answered 503 with a four-day-old age while a fresh copy sat one
+directory away. A reader that names `?vault=<family>` reads only that family's
+file, so a slug two vaults both track cannot cross-serve.
 
 The slug transform is part of the contract, not an implementation detail:
 
@@ -165,6 +186,40 @@ every read at a temporary tree.
 - **The live-vault capture under `testdata/sweepgate/live/` is preserved only as
   the post-deploy diff reference**, not as a parity golden: it cannot be reproduced
   from the fixture vault.
+- **The digest is classification-keyed, and the reference's is text-keyed.** The
+  port's `Digest` hashes `name|status|phase|session|defer_date|blocked_by|met|
+  operator_flagged|liveness_dead|stuck|declared_wait`; the reference hashes
+  `name|status|phase|session|progress_hash|liveness|stuck`. Two inputs are dropped
+  and five are added, so the two digests differ by construction and
+  `digest_test.go` asserts that they do rather than that they match.
+  - **Dropped — `progress_hash`.** The `# Progress` body moves on every worker page
+    write and every manager bookkeeping write while moving no classification, so it
+    turned bookkeeping into a wake offer. Measured 2026-12-14 on
+    `Manager Token Overhead Falls and the Worker Share Rises`: 26 of 42 ticks
+    reported `CHANGE` (20/hour) while only 5.4 wakes/hour started a round, each
+    ~7.1M main-thread tokens.
+  - **Dropped — the raw `liveness` word.** `live` and `parked` are both alive;
+    hashing the word made a worker merely starting or ending a turn move the
+    digest. The death term (`none` ⇒ 1) keeps the `LIVE → ABSENT` transition, which
+    is the one the gate is graded on.
+  - **Added — `defer_date`, `blocked_by`, `met`, `operator_flagged`,
+    `declared_wait`.** All five are classification inputs the reference never
+    hashed, so on the reference a checkbox tick, a defer coming due, a blocker being
+    declared or an operator flag landing woke nobody. This is the half that keeps
+    the dropped inputs from buying a missed change.
+  - **The two gates now agree.** `scripts/manager-predispatch.py`'s `digest_of` made
+    the same move on 2026-12-09; the sweep gate was the outlier. The first tick after
+    the upgrade reports one spurious `CHANGE` per subject (the stored record carries
+    no version), which is fail-open and self-heals on that pass's `--save`.
+  - ⚠️ **The trade-off, stated rather than hidden.** Collapsing liveness means a row
+    going `live → parked` — a worker opening a gate — no longer moves the digest by
+    itself. That is deliberate and it is covered elsewhere: the wake job and the
+    feed-Monitor arm fire `NEW GATE` off the registry and the attention feed, never
+    off this digest, so a newly opened gate still reaches its manager. What the
+    collapse removes is the churn that informed nothing — the same split
+    `digest_of`'s `liveness_change_term` docstring records. A `stuck` flip, a
+    `defer_date` crossing, a checkbox tick and a status change all still move the
+    digest.
 
 Both reference copies are kept permanently. `generate.sh` stays re-runnable against
 them, and the line numbers cited in this page stay checkable after the vault's own

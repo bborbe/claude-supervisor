@@ -32,7 +32,8 @@ func ParseTopicKeepaliveVerdict(ctx context.Context, output string) (string, err
 
 // ParseParkNudges reads `park-nudge.py`'s `NUDGE` lines.
 //
-// Shape, from `agents/fleet-keepalive-actor.md` § 3:
+// Shape, from `park-nudge.py`'s `NUDGE` output — the claude-wrapper keepalive
+// tick's park-nudge leg:
 //
 //	NUDGE <session-id> quiet <N>m (<name>) :: <message>
 //
@@ -78,43 +79,4 @@ func nudgeName(header string) string {
 		return ""
 	}
 	return strings.TrimSpace(header[open+1 : closeIdx])
-}
-
-// ParseDecisionParkRows reads `decision-park-resume.py`'s per-row lines.
-//
-// Two shapes, from the script's own print statements:
-//
-//	resume kind=<a|d> <task> <sid> — <detail>
-//	⚠️ WORKER CRASH-LOOP: <task> — <detail>
-//
-// ⚠️ **A crash-loop row carries NO session id.** The script prints only the task
-// and the detail for it, because the cap is about the TASK's retry budget rather
-// than about one session. The decision is therefore returned with an empty
-// SessionID, which is why `capped` is one of the effect words that does not
-// require one.
-func ParseDecisionParkRows(ctx context.Context, output string) ([]LapsedManagerDecision, error) {
-	decisions := []LapsedManagerDecision{}
-	for _, line := range strings.Split(output, "\n") {
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(trimmed, "resume kind="):
-			fields := strings.Fields(trimmed)
-			if len(fields) < 4 {
-				return nil, errors.Errorf(ctx, "decision-park resume row has %d fields, want 4: %q", len(fields), trimmed)
-			}
-			// Row shape: `resume kind=<kind> <task> <sid> — <detail>`. fields[2] is
-			// the task name — the resume act opens the worker BY TASK, so a parser
-			// that drops it cannot resume. Vault is stamped by the per-vault caller,
-			// which is the only place that knows which vault it ran the script for.
-			decisions = append(decisions, LapsedManagerDecision{
-				Verdict:   "resume",
-				Name:      fields[2],
-				SessionID: fields[3],
-			})
-		case strings.Contains(trimmed, "WORKER CRASH-LOOP:"):
-			// The sid is absent by the script's own design — the cap is per TASK.
-			decisions = append(decisions, LapsedManagerDecision{Verdict: "crash-loop"})
-		}
-	}
-	return decisions, nil
 }

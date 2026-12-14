@@ -20,3 +20,4 @@ gha-creds-*.json
 /.crush
 /dist
 /.bin/
+/.test-bin/

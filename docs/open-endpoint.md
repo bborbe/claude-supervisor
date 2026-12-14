@@ -14,7 +14,7 @@ wrapper executes those rules. It does not re-decide them.
 ## Request
 
 ```json
-{"rows": [{"kind": "task", "vault": "private-personal", "name": "<title>", "first_step": "<optional text>"}]}
+{"rows": [{"kind": "task", "vault": "private-personal", "name": "<title>", "first_step": "<optional text>", "interactive": true}]}
 ```
 
 - `kind` is `task`, `goal` or `topic`.
@@ -22,6 +22,11 @@ wrapper executes those rules. It does not re-decide them.
 - `name` is the page title. It must contain no path separator and no control character.
 - `first_step` is typed in front of the work command, separated by a blank line. It mirrors
   `/supervisor:open --first-step`.
+- `interactive` / `headless` are the caller's explicit mode override. Exactly one may be true;
+  both is `override-conflict`, neither means no override. The override sets an **effective
+  role** for routing and both role guards (`interactive` → `human`, `headless` → `agent`) and
+  writes nothing to the page. **Task rows only** — a goal or topic row is refused
+  `override-unsupported-kind`. It mirrors `/supervisor:open --interactive` / `--headless`.
 - One row is a single open. Many rows are a flagged batch, processed in request order.
 - The caller's own session id travels in `X-Claude-Code-Session-Id`. It is what the answer-path
   probe checks.
@@ -33,8 +38,9 @@ wrapper executes those rules. It does not re-decide them.
 | `kind`, `vault`, `name` | echoed from the request |
 | `role` | `agent` · `human` · `manager` |
 | `role_source` | `on-disk` · `defaulted` · `kind` (goal/topic) |
-| `mode` | `headless` · `interactive` |
-| `mode_note` | empty, or `normalised interactive->headless` |
+| `mode` | `headless` · `interactive` — the mode actually used |
+| `mode_note` | empty, `normalised interactive->headless`, or `override -> <mode>` |
+| `mode_source` | `row` · `override` — what decided `mode`. This is the **open verdict's own field**; it is not the spawn ledger's `mode_source` (`argument`/`env`/`config`/`default`) and not the restart verdict's (`carried`/`override`). |
 | `branch` | `jump` · `live` · `resume` · `create` · `yours` · `refused` |
 | `path` | `headless` · `tab` · `none` |
 | `window_key`, `window_id` | role-map key and id; set only when `path` is `tab` |
@@ -81,7 +87,8 @@ A resume-open therefore appends a second `metrics_sessions` row for a session id
 and is not new — `spawn_agent`'s resume path already produced it.
 
 `reason` tokens: `daemon-unreadable`, `missing-row`, `row-unreadable`, `undecidable-role`,
-`manager-mode-headless`, `truncated-id`, `liveness-unreadable`, `answer-path`,
+`manager-mode-headless`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
+`liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
 `spawn-refused`, `vault-mismatch`, `start-failed`.
 
@@ -149,20 +156,16 @@ The first match wins. Every refusal is decided before the first side effect.
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
 
-**The park gate reads `running`, then (goals/topics only) the legacy marker, then sleep, then
-defer.** `Park` evaluates in this order, first match wins:
+**The park gate reads `running`, then sleep, then defer.** `Park` evaluates in this order, first
+match wins:
 
-1. **the stand-down** — an explicit `running: false`. On a **task** that is the only stand-down:
-   a planted `.stopped` marker and a legacy `stopped`/`stop_date` page field are read by no path
-   here; they are inert, and [[Cutover Sets running on Every Open Session and Deletes the
-   .stopped Files]] deletes them.
-2. **the legacy marker — goals and topics only** — a `<kind>--<slug>.stopped` file still parks a
-   goal or topic, so nothing held today becomes unheld. ⚠️ Transitional: vault-api's
-   `GoalItem`/`TopicItem` serve `running` as a plain `bool` with no presence bit, so a `running:
-   false` on those kinds cannot be told from an absent field. Deleted when a `running_set` field
-   lands on those projections.
-3. **the sleep** — a `.sleeping` marker naming a future instant.
-4. **the defer** — a `defer_date` that has not passed.
+1. **the stand-down** — an explicit `running: false`, on every kind. A planted `.stopped` marker
+   and a legacy `stopped`/`stop_date` page field are read by no path here; they are inert, and
+   [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] deletes them.
+   Presence is what tells a stand-down from an absent field: a task's comes from its record
+   frontmatter, a goal's or topic's from the list projection's `running_set`.
+2. **the sleep** — a `.sleeping` marker naming a future instant.
+3. **the defer** — a `defer_date` that has not passed.
 
 `force: true` overrides any park, and an unreadable marker still fails closed.
 
@@ -215,15 +218,18 @@ guard that is off is visible rather than assumed on. Both production daemons nam
 ## Answer-path probe
 
 ```
-<python3> <answer-path-check.py> --session-id <X-Claude-Code-Session-Id>
+claude-wrapper answer-path-check --session-id <X-Claude-Code-Session-Id>
 ```
 
-- Exit 0 passes. Exit 1 refuses, with the reason on stdout.
-- An exec error, a timeout, or an absent header also refuses.
-- The remedy is always: *arm this session's manager loop and re-run*. It is never "open
-  interactive", because that is the tab Rule 2 forbids for an agent.
-- The script path is a daemon flag that defaults to the marketplace clone, matching
-  `--flagged-rows-script`.
+- An `OK` verdict passes; `REFUSED` refuses, with the reason on stdout.
+- An unreadable registration, an unreadable liveness read, or an absent header also refuses.
+- The remedy is always: *arm this session's manager loop and re-run* — `claude-wrapper
+  manager-liveness --arm` writes the reach record from its own sentinel probe of the answer
+  route. It is never "open interactive", because that is the tab Rule 2 forbids for an agent.
+- The probe is in-process (`pkg/answerpath`), not a script path or a daemon flag.
+
+The reach record it reads, and the single writer that produces it, are documented in
+[role-mode-matrix.md § Answer-path remedy](role-mode-matrix.md#answer-path-remedy).
 
 The flagged reopen tick runs no probe. It is the daemon itself, not a session with a manager
 registration, so the probe has no session to check. This matches the tick's behaviour before
@@ -284,12 +290,16 @@ Ported from `commands/open.md` Steps 2B item 4 and 2C item 4. Window `Managers.w
 
 **Topic ceiling (topic `create` only).**
 
-```
-<python3> topic-spawn.py --vault "<vault root>" --topic "<topic>" --topic-open --hand-run
-```
+In-process since 2026-12-10 (`pkg/open_tab.go` `runTopicCeiling`); `scripts/topic-spawn.py`
+is deleted.
 
-- Exit 0 with `open-ok: <topic>` → spawn.
-- Anything else (`manager-cap`, `topic-unflagged`, …) → `spawn-refused` with its second line.
+- The topic page must exist under `<vault>/23 Topics/` (exact basename, case-insensitive)
+  and declare `page_type: topic` → else `spawn-refused` naming the page or the missing
+  declaration.
+- The manager ceiling is not re-checked here: `enforceCaps` runs immediately after and
+  applies `spawn.maxManagersSoft` from the spawn ledger. The deleted script read the same
+  ceiling from `fleet-board --manager-count`, so the two count sources can disagree — see
+  `TestTopicCeilingCountsCanDisagree`.
 
 **Spawn.** The tab starts `<launcher> -n "<subject> Manager" "/color orange"`, with the existing
 pane hygiene the tab client applies: exit recorder, `CLAUDE_CODE_ENTRYPOINT=cli`, and the
@@ -319,7 +329,6 @@ Each defaults to the deployed marketplace clone the running fleet uses, matching
 |---|---|---|
 | `--answer-path-check-script` | `~/.claude/plugins/marketplaces/claude-supervisor/scripts/answer-path-check.py` | the answer-path probe |
 | `--manager-launcher-script` | `~/.claude/plugins/marketplaces/claude-supervisor/scripts/manager-launcher.py` | resolves a goal or topic manager's launcher |
-| `--topic-spawn-script` | `~/.claude/plugins/marketplaces/claude-supervisor/scripts/topic-spawn.py` | the topic manager ceiling checked before a topic create |
 
 ## Known limitations
 
