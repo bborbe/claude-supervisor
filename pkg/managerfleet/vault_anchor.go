@@ -43,6 +43,26 @@ const productionTouchingMarker = "⚠️ production-touching"
 // cardIDPattern is the 32-hex attention card id.
 var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
 
+// anchorRow is the part of one page row the close path's anchor questions read.
+//
+// The cache used to hold the whole VaultAPIRow (every projected field, its
+// slices and decoded strings) and a second kinds map for the lifetime of the
+// process — 21.08 MiB of the daemon's live heap on v0.493.0 (profile 18:17:22,
+// pid 39899). Three questions read only these fields, so the cache keeps only
+// them: a page's identity and kind, its status, its stop and its defer date.
+type anchorRow struct {
+	id        string
+	kind      string
+	status    string
+	stopped   bool
+	deferDate string
+}
+
+// anchorFields is the projection load() asks vault-api for. Every field the
+// anchor reads must be named here — a projected row carries only the fields
+// requested, and a missing field arrives empty with no error.
+var anchorFields = []string{"id", "status", "claude_session_id", "defer_date", "stopped"}
+
 // VaultAnchor answers the close path's anchor questions from the vault API.
 //
 // It reads the row index ONCE and caches it, because the three questions are
@@ -54,8 +74,7 @@ type VaultAnchor struct {
 	Now func() time.Time
 
 	once     sync.Once
-	rows     map[string]pkg.VaultAPIRow
-	kinds    map[string]string
+	rows     map[string]anchorRow
 	complete bool
 }
 
@@ -87,20 +106,20 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 		return false
 	}
 	terminal := taskTerminal
-	if a.kinds[sessionID] != "task" {
+	if row.kind != "task" {
 		terminal = pageClosable
 	}
-	if terminal[strings.ToLower(strings.TrimSpace(row.Status))] {
+	if terminal[strings.ToLower(strings.TrimSpace(row.status))] {
 		return false
 	}
-	if row.Stopped {
+	if row.stopped {
 		// The operator's own stand-down. `stop_date` is not compared against a
 		// re-flag here because the row index carries no flag timestamp — the
 		// narrower "a newer operator flag reopens the row" arm of
 		// `standdown-order.py` is not reachable from this read.
 		return false
 	}
-	if state, _, err := pkg.DeferState(ctx, row.DeferDate, a.now()); err == nil &&
+	if state, _, err := pkg.DeferState(ctx, row.deferDate, a.now()); err == nil &&
 		state == pkg.DeferDeferred {
 		return false
 	}
@@ -123,14 +142,10 @@ func (a *VaultAnchor) now() time.Time {
 func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	a.load()
 	row, ok := a.rows[sessionID]
-	if !ok {
+	if !ok || row.kind == "" {
 		return false
 	}
-	kind, ok := a.kinds[sessionID]
-	if !ok {
-		return false
-	}
-	page, err := a.Client.Page(ctx, kind, row.ID)
+	page, err := a.Client.Page(ctx, row.kind, row.id)
 	if err != nil {
 		return false
 	}
@@ -143,8 +158,7 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 // load reads the row index once.
 func (a *VaultAnchor) load() {
 	a.once.Do(func() {
-		a.rows = map[string]pkg.VaultAPIRow{}
-		a.kinds = map[string]string{}
+		a.rows = map[string]anchorRow{}
 		if a.Client == nil {
 			return
 		}
@@ -153,7 +167,7 @@ func (a *VaultAnchor) load() {
 			// A background context is deliberate: load() is called from the three
 			// interface methods, which do not all carry one, and the reads are
 			// bounded by the client's own timeout.
-			rows, err := a.Client.ListAll(context.Background(), kind)
+			rows, err := a.Client.ListFields(context.Background(), kind, anchorFields)
 			if err != nil {
 				complete = false
 				continue
@@ -162,8 +176,13 @@ func (a *VaultAnchor) load() {
 				if row.SessionID == "" {
 					continue
 				}
-				a.rows[row.SessionID] = row
-				a.kinds[row.SessionID] = kind
+				a.rows[row.SessionID] = anchorRow{
+					id:        row.ID,
+					kind:      kind,
+					status:    row.Status,
+					stopped:   row.Stopped,
+					deferDate: row.DeferDate,
+				}
 			}
 		}
 		a.complete = complete

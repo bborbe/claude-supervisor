@@ -281,10 +281,15 @@ var shellEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // reservedEnvNames are the variables the server owns and a caller may not set.
 //
-// `PERMISSION_MODE` is the shipping carrier: the launchers read
-// `${PERMISSION_MODE:-auto}` and pass it to `--permission-mode`, so a caller
-// setting `bypassPermissions` starts a tab worker with every approval gate
-// disabled — and the export outlives the pane for anything launched from it.
+// `CC_PERMISSION_MODE`, `CC_MODEL` and `CC_EFFORT` are the launcher's override
+// carriers: since bborbe/scripts v0.23.0 the cc-* launchers read
+// `${CC_PERMISSION_MODE:-auto}`, `${CC_MODEL:-…}` and `${CC_EFFORT:-high}` and
+// pass them to `--permission-mode`, `--model` and `--effort`, so a caller
+// setting `CC_PERMISSION_MODE=bypassPermissions` starts a tab worker with every
+// approval gate disabled — and the export outlives the pane for anything
+// launched from it. The headless path sets them itself (launcherEnv).
+// `PERMISSION_MODE` stays reserved: the launchers no longer read it but still
+// scrub it, and an older launcher reads it in the same role.
 // The two mode variables decide whether the worker's own attention relay runs,
 // so a caller setting them can silence a worker's relay by telling it it is
 // headless.
@@ -293,6 +298,16 @@ var reservedEnvNames = map[string]string{
 		"it could widen the worker past the launcher's own default — " +
 		"`bypassPermissions` starts it with every approval gate disabled, and the " +
 		"export outlives the pane",
+	"CC_PERMISSION_MODE": "the server owns a worker's permission mode, and the cc-* " +
+		"launchers read it as their --permission-mode. A caller setting it could " +
+		"widen the worker past the launcher's own default — `bypassPermissions` " +
+		"starts it with every approval gate disabled",
+	"CC_MODEL": "the server owns a worker's model choice, and the cc-* launchers " +
+		"read it as their --model. A caller setting it would silently move the " +
+		"worker off the launcher's model",
+	"CC_EFFORT": "the server owns a worker's launch flags, and the cc-* launchers " +
+		"read it as their --effort. A caller setting it would silently change " +
+		"the worker's effort",
 	"SUPERVISOR_WORKER_MODE": "the server owns a worker's spawn mode and hands it to " +
 		"the worker itself. A caller setting it would tell a tab worker it is " +
 		"headless, which silences its attention-store relay",
@@ -306,6 +321,26 @@ var reservedEnvNames = map[string]string{
 // Refused, never dropped: a value silently missing from the worker looks exactly
 // like a value that was never asked for.
 func ValidateTabEnv(ctx context.Context, env map[string]string) error {
+	return validateEnvNames(ctx, env, nil)
+}
+
+// ValidateHeadlessEnv refuses an env map a headless child cannot safely carry.
+//
+// The same shell-name and reserved-name rules as ValidateTabEnv, with ONE
+// exception: CC_EFFORT. spawn_agent has no `effort` argument and the wrapper
+// sets no CC_EFFORT of its own, so the launcher's `--effort "${CC_EFFORT:-high}"`
+// is the only way a caller can set a headless worker's effort. CC_MODEL stays
+// refused: the `model` argument already sets it and the spawn reply reports
+// that model, so an env CC_MODEL would move the worker off the reported model.
+// CC_PERMISSION_MODE stays refused: launcherEnv sets it from the resolved mode
+// and overrides any caller value.
+func ValidateHeadlessEnv(ctx context.Context, env map[string]string) error {
+	return validateEnvNames(ctx, env, map[string]bool{"CC_EFFORT": true})
+}
+
+// validateEnvNames applies the shared env-name rules; names in allowed bypass
+// the reserved-name refusal.
+func validateEnvNames(ctx context.Context, env map[string]string, allowed map[string]bool) error {
 	for name := range env {
 		if !shellEnvName.MatchString(name) {
 			return errors.Errorf(
@@ -314,6 +349,9 @@ func ValidateTabEnv(ctx context.Context, env map[string]string) error {
 					"letter or underscore and contain only letters, digits and underscores",
 				name,
 			)
+		}
+		if allowed[name] {
+			continue
 		}
 		if why, reserved := reservedEnvNames[name]; reserved {
 			return errors.Errorf(ctx, "env cannot set %s: %s. Omit it", name, why)

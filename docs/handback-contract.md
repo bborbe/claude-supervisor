@@ -22,7 +22,7 @@ The shape a sweep's **read half** and **act half** return to their caller. Nine 
     truncating only under the size-cap exception below, with the remainder in the payload.
   - the **keep-alive leg** returns the **two digest readings and the act counts** — `legs`
     (`written` = every reading this leg owes landed, each as a count **or** as its own `not-run`
-    reason; `UNKNOWN` = a `fleet-legs.py` call exited 2 and at least one reading did not land)
+    reason; `UNKNOWN` = a `claude-wrapper fleet-legs` call exited 2 and at least one reading did not land)
     with `legs-reason` (the reason when it did not, `—` otherwise), `lapsed-managers` and
     `dead-workers` (each a count or `not-run`), `dead-scan` (the `--floor` / `--exact` label the
     write used, `—` when `dead-workers` is `not-run` because no count was written and no label
@@ -55,7 +55,7 @@ A hand-back is a message: it dies with the session that read it. So every readin
 
 | Reading (fleet keep-alive leg) | Persisted in | Written by |
 |---|---|---|
-| `lapsed-managers`, `topicless-goal-managers`, `dead-workers` | the round's `.digest`, `LEGS` section | `fleet-legs.py --leg <key> --count` |
+| `lapsed-managers`, `topicless-goal-managers`, `dead-workers` | the round's `.digest`, `LEGS` section | `claude-wrapper fleet-legs --leg <key> --count` |
 | `decision-candidates`, `decision-resumed-a`, `decision-resumed-d`, `decision-unread` | the round's `.decision` | `pkg.PersistDecisionPark` (the Go decision-park leg) |
 | the full `crash-loop:` / `cannot-tell:` lists, when truncated | the round's `.keepalive` | the leg's own atomic write |
 
