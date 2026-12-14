@@ -121,14 +121,6 @@ func containsName(names []string, name string) bool {
 	return false
 }
 
-// pageTypeOfText returns a page's `page_type:` from text already read.
-func pageTypeOfText(text string) string {
-	fm, ok := SplitFrontmatter(text)
-	if !ok {
-		return ""
-	}
-	return FMScalar(fm, "page_type")
-}
 
 // ResolveTracked resolves the members to the tracked task set.
 //
