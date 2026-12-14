@@ -86,8 +86,14 @@
   ],
   "strip_key": [
     {
-      "label": "simple",
+      "label": "remove-middle",
       "fm": "\nstatus: next\ntags: x\n",
+      "key": "status",
+      "expected": "\ntags: x\n"
+    },
+    {
+      "label": "remove-last",
+      "fm": "\ntags: x\nstatus: next\n",
       "key": "status",
       "expected": "\ntags: x\n"
     },
@@ -98,16 +104,28 @@
       "expected": "\nstatus: next\n"
     },
     {
+      "label": "tab-block",
+      "fm": "\ngoals:\n\t- x\nstatus: next\n",
+      "key": "goals",
+      "expected": "\nstatus: next\n"
+    },
+    {
       "label": "absent",
       "fm": "\nstatus: next\n",
       "key": "goals",
       "expected": "\nstatus: next\n"
     },
     {
-      "label": "tabs",
-      "fm": "\ngoals:\n\t- x\nstatus: next\n",
-      "key": "goals",
-      "expected": "\nstatus: next\n"
+      "label": "only-key",
+      "fm": "\nstatus: next\n",
+      "key": "status",
+      "expected": "\n"
+    },
+    {
+      "label": "similar-key-kept",
+      "fm": "\nstatus_x: keep\nstatus: next\n",
+      "key": "status",
+      "expected": "\nstatus_x: keep\n"
     }
   ]
 }
