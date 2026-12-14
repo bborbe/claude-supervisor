@@ -326,12 +326,12 @@
       "<ROOT>/ledger.jsonl",
       "--json"
     ],
-    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no own log at <ROOT>/sessions/aaaaaaaa/events.jsonl \\u2014 the session directory is absent (reaped or never written)\",\n  \"sid\": \"aaaaaaaa\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa\",\n  \"verdict\": \"asserted\"\n}\n",
     "stderr": "",
     "exit": 0,
     "files": {
       "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
-      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"message\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\"}\n"
+      "sessions/aaaaaaaa/events.jsonl": "{\"message\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\"}\n"
     }
   },
   {
