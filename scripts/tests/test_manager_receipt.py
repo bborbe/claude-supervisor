@@ -3025,6 +3025,44 @@ class RoundDurationBudget(unittest.TestCase):
         self.assertIsNotNone(b)
         self.assertEqual(b - a, 300)
 
+    def test_a_skipped_round_reads_incomplete_not_over_budget(self):
+        # Ordering guard. A round that owes a step is INCOMPLETE, and that is the more
+        # actionable finding — relabelling it STALLED would hide which step is missing
+        # behind a duration number. The duration term is taken only for a round whose
+        # steps all resolved.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=600, ran=600)
+        p = self.m.path(self.slug)
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        rec["fields"].pop("drive")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertIn("skipped: drive", out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_an_artifact_from_a_later_round_does_not_inflate_the_span(self):
+        # `record()` refuses without a `round_started_at` but does not require a fresh
+        # `--start`, so a leg that runs after the next round opened writes into the
+        # previous round's receipt. Measured on two live subjects: spans of 27 138 s and
+        # 54 217 s purely from that, both flipping while `--check` called the same round
+        # ROUND COMPLETE. The span stops at the cadence limit, so this round stays green.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=6000, ran=120)
+        p = self.m.path(self.slug)
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        started = rec["round_started_at"]
+        # The absorbed artifact: recorded 5000 s after the round opened, i.e. well past
+        # the 1080 s cadence limit this fixture resolves to.
+        absorbed = started + 5000
+        os.utime(rec["fields"]["drive"], (absorbed, absorbed))
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
     # --- inert below the threshold ---------------------------------------------
 
     def test_a_short_ring_leaves_the_verdict_untouched(self):

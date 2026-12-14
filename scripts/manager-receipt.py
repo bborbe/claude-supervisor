@@ -1662,10 +1662,15 @@ def duration_budget(s: str) -> float:
     live rings that rule flipped 5 subjects — 2 of them still inside their own recorded
     range (one has a 664 s round on file against a 514 s current one). A flag-only check
     that fires on ordinary work is one readers learn to ignore, which is the same
-    invisibility it exists to end. Measured before and after over every ring, the
-    longest-round rule flips 3: 27 138 s against a 1981 s budget, 12 888 s against 4398,
-    and 980 s against 871 — every one a new record for its subject, and the two that
-    were green before were already red for another reason.
+    invisibility it exists to end.
+
+    ⚠️ **The rule alone was not enough — two other guards carry the blast radius**, and
+    both were added after the live measurement showed they were needed: the span stops
+    at the cadence limit (`_round_end_within`), and the verdict is only taken for a
+    round whose steps all resolved (`_over_budget`). With all three in place the
+    measured before/after over every existing ring is **0 verdict changes** at
+    2026-12-14T15:58 — the term is additive on the live fleet and still fires on a
+    round that runs past its own record, which the unit tests pin.
 
     ⚠️ **One polluted sample raises a subject's budget for good**, because `max` is not
     robust to an outlier the way a percentile is. The ring's samples come from
@@ -2292,6 +2297,76 @@ def _round_end(d: dict, started: float):
     return max(end, started)
 
 
+def _round_end_within(d: dict, started: float, ceiling: float):
+    """The latest artifact mtime at or before `ceiling`, or None if none is.
+
+    ⚠️ **Why the duration term needs its own end.** `_round_end()` takes the latest
+    mtime over every recorded field, and a receipt can absorb an artifact from a LATER
+    round: `record()` refuses without a `round_started_at`, but it does not require a
+    fresh `--start`, so a leg that runs after the next round opened writes into the
+    previous round's receipt. Measured 2026-12-14 over the live state: two subjects
+    whose rounds completed normally showed spans of 27 138 s and 54 217 s purely from
+    that, and both flipped to `ROUND OVER BUDGET` while `--check` called the same round
+    `ROUND COMPLETE`. The cadence limit is the principled ceiling — an artifact written
+    after `started + limit` cannot belong to a round that was due to be superseded by
+    then — so the duration term measures only what the round itself produced.
+
+    `_round_end()` keeps its unbounded reading: the lapsed branch uses it to decide
+    whether the round recorded ANY artifact, which absorption does not change.
+    """
+    end = None
+    for artifact in (d.get("fields") or {}).values():
+        try:
+            mtime = os.path.getmtime(artifact)
+        except OSError:
+            continue
+        if mtime > ceiling:
+            continue
+        if end is None or mtime > end:
+            end = mtime
+    if end is None:
+        return None
+    return max(end, started)
+
+
+def _over_budget(s: str, d: dict, started: float, limit: float) -> bool:
+    """True (and prints the verdict) when the round ran past its own duration budget.
+
+    ⚠️ **Evaluated only for a round whose steps all resolved.** A round that skipped a
+    step is `INCOMPLETE ROUND`, and that is the more actionable finding: reporting it as
+    STALLED would hide which step is missing behind a duration number. So the duration
+    term runs where the round is otherwise complete, and it ADDS a verdict rather than
+    reordering the existing ones.
+
+    ⚠️ **The DURATION bound, beside the cadence bound and never replacing it.** The
+    cadence limit answers "how recently did this round start"; it says nothing about how
+    long the round ran, so a round that runs far past its own norm stays green as long
+    as it starts on time — an over-loaded manager invisible to the instrument built to
+    show it.
+
+    The span is the round's OWN: start to the last artifact it produced. It is never
+    `now - started`, and it stops at the cadence limit, which keeps this out of two
+    false-positive classes at once — the false-`INCOMPLETE` class the lapsed branch was
+    repaired for (a round that did its work in a normal span passes however long ago it
+    started), and an artifact a LATER round recorded into this receipt (see
+    `_round_end_within`).
+    """
+    budget_seconds = duration_budget(s)
+    if budget_seconds is None:
+        return False
+    duration_end = _round_end_within(d, started, started + limit)
+    if duration_end is None:
+        return False
+    ran = max(duration_end - started, 0.0)
+    if ran <= budget_seconds:
+        return False
+    print(f"{OVER_BUDGET_SENTINEL} — ran {int(ran)}s, duration budget "
+          f"{math.ceil(budget_seconds)}s (longest of {len(deduped_durations(s))} "
+          f"recorded rounds + {int(_slack(s))}s); the round ran longer than this "
+          f"subject ever runs")
+    return True
+
+
 def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -> int:
     now = time.time() if now is None else now
     s = slug(topic, branch)
@@ -2301,30 +2376,6 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
     if started is None:
         print(f"{SENTINEL} — skipped: receipt — no receipt for {s}; the round did not write one")
         return EXIT_SKIPPED
-    # ⚠️ **The DURATION bound, beside the cadence bound and never replacing it.** The
-    # cadence limit answers "how recently did this round start"; it says nothing about
-    # how long the round ran, so a round that runs far past its own norm stays green as
-    # long as it starts on time — an over-loaded manager invisible to the instrument
-    # built to show it.
-    #
-    # The span is the round's OWN: start to the last artifact it recorded. It is never
-    # `now - started` once an artifact exists, and that is what keeps this term out of
-    # the false-`INCOMPLETE` class the lapsed branch below was repaired for — a round
-    # that did its work in a normal span passes however long ago it started.
-    #
-    # Guarded on `round_end` being present: a round that recorded no artifact keeps the
-    # existing `skipped: receipt` verdict below rather than being re-reported as a
-    # stall, so this term can only ever ADD a verdict for a round with evidence.
-    round_end = _round_end(d, started)
-    budget_seconds = duration_budget(s)
-    if budget_seconds is not None and round_end is not None:
-        ran = max(round_end - started, 0.0)
-        if ran > budget_seconds:
-            print(f"{OVER_BUDGET_SENTINEL} — ran {int(ran)}s, duration budget "
-                  f"{math.ceil(budget_seconds)}s (longest of {len(deduped_durations(s))} "
-                  f"recorded rounds + {int(_slack(s))}s); the round ran longer than this "
-                  f"subject ever runs")
-            return EXIT_OVER_BUDGET
     if (now - started) > limit:
         # ⚠️ **The cadence limit has lapsed — that is a fact about the round's START,
         # never evidence that its work is missing.** `limit` is `observed_period() + 180`
@@ -2339,6 +2390,7 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         # last artifact it recorded. `_skips` then asks whether each step was produced
         # inside the round it belongs to — the question the receipt can answer — rather
         # than whether the round began inside the current cadence window.
+        round_end = _round_end(d, started)
         if round_end is None:
             print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, "
                   f"limit {math.ceil(limit)}s {basis}; the round recorded no artifact, so it "
@@ -2355,6 +2407,8 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
             return EXIT_SKIPPED
         if refused:
             return EXIT_REFUSED
+        if _over_budget(s, d, started, limit):
+            return EXIT_OVER_BUDGET
         print(f"ROUND COMPLETE — started {int(now - started)}s ago, ran {int(span)}s "
               f"(the cadence limit of {math.ceil(limit)}s had lapsed; judged on the round's "
               f"own step evidence, {basis})")
@@ -2374,6 +2428,8 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         return EXIT_SKIPPED
     if refused:
         return EXIT_REFUSED
+    if _over_budget(s, d, started, limit):
+        return EXIT_OVER_BUDGET
     return 0
 
 
