@@ -1,0 +1,404 @@
+[
+  {
+    "name": "an OK reading",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "  phys_footprint: 100 MB",
+      "ps -o pcpu= -p 4242": "2.0\n"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc OK · pid 4242 · footprint 100 MB · cpu 2.0% (median of 5 samples @ 2s)\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242"
+    ]
+  },
+  {
+    "name": "a footprint breach",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "  phys_footprint: 200 MB",
+      "ps -o pcpu= -p 4242": "2.0\n"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc BREACH · pid 4242 · footprint 200 MB · cpu 2.0% (median of 5 samples @ 2s) — footprint 200 MB > 150 MB\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242"
+    ]
+  },
+  {
+    "name": "a cpu breach",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "  phys_footprint: 100 MB",
+      "ps -o pcpu= -p 4242": "40.0\n"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc BREACH · pid 4242 · footprint 100 MB · cpu 40.0% (median of 5 samples @ 2s) — cpu 40.0% > 5%\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242"
+    ]
+  },
+  {
+    "name": "a service that is not running is UNKNOWN, never OK",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {
+      "launchctl list": "{\n}"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc UNKNOWN — not running (no PID)\n",
+    "stderr": "",
+    "exit": 1,
+    "calls": [
+      "launchctl list com.example.svc"
+    ]
+  },
+  {
+    "name": "an unreadable footprint is UNKNOWN",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "nothing here"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc UNKNOWN — no phys_footprint line\n",
+    "stderr": "",
+    "exit": 1,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242"
+    ]
+  },
+  {
+    "name": "a disabled entry reads OFF",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal",
+        "enabled": false
+      }
+    ],
+    "argv": [],
+    "responses": {},
+    "failing": {},
+    "stdout": "service-guard: com.example.svc OFF — disabled in config\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": []
+  },
+  {
+    "name": "a pattern entry aggregates its instances",
+    "services": [
+      {
+        "name": "worker.py",
+        "match": {
+          "pgrep": "worker.py"
+        },
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {
+      "pgrep -f worker.py": "11\n22\n",
+      "footprint -p 11": "  phys_footprint: 40 MB",
+      "footprint -p 22": "  phys_footprint: 90 MB",
+      "ps -o pcpu= -p 11": "1.0\n",
+      "ps -o pcpu= -p 22": "2.0\n"
+    },
+    "failing": {},
+    "stdout": "service-guard: worker.py OK · 2 instances · max footprint 90 MB (pid 22) · cpu 3.0% (median of 5 samples @ 2s)\nservice-guard: worker.py · pid 11 · footprint 40 MB · cpu 1.0%\nservice-guard: worker.py · pid 22 · footprint 90 MB · cpu 2.0%\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "pgrep -f worker.py",
+      "footprint -p 11",
+      "footprint -p 22",
+      "ps -o pcpu= -p 11",
+      "ps -o pcpu= -p 22",
+      "ps -o pcpu= -p 11",
+      "ps -o pcpu= -p 22",
+      "ps -o pcpu= -p 11",
+      "ps -o pcpu= -p 22",
+      "ps -o pcpu= -p 11",
+      "ps -o pcpu= -p 22",
+      "ps -o pcpu= -p 11",
+      "ps -o pcpu= -p 22"
+    ]
+  },
+  {
+    "name": "a pattern that matches nothing is UNKNOWN",
+    "services": [
+      {
+        "name": "worker.py",
+        "match": {
+          "pgrep": "worker.py"
+        },
+        "max_footprint_mb": 150,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {},
+    "failing": {
+      "pgrep -f worker.py": 1
+    },
+    "stdout": "service-guard: worker.py UNKNOWN — no process matched 'worker.py'\n",
+    "stderr": "",
+    "exit": 1,
+    "calls": [
+      "pgrep -f worker.py"
+    ]
+  },
+  {
+    "name": "a malformed config is REFUSED",
+    "services": [
+      {
+        "max_footprint_mb": 150,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {},
+    "failing": {},
+    "stdout": "service-guard: REFUSED — entry 0 needs a label or a match (<CONFIG>)\n",
+    "stderr": "",
+    "exit": 1,
+    "calls": []
+  },
+  {
+    "name": "a config that is not a list is REFUSED",
+    "services": {
+      "label": "x"
+    },
+    "argv": [],
+    "responses": {},
+    "failing": {},
+    "stdout": "service-guard: REFUSED — config must be a JSON list of service entries (<CONFIG>)\n",
+    "stderr": "",
+    "exit": 1,
+    "calls": []
+  },
+  {
+    "name": "a zero bar is REFUSED",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 0,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [],
+    "responses": {},
+    "failing": {},
+    "stdout": "service-guard: REFUSED — entry 0 max_footprint_mb must be greater than 0 (<CONFIG>)\n",
+    "stderr": "",
+    "exit": 1,
+    "calls": []
+  },
+  {
+    "name": "no config file prints no config and exits 0",
+    "services": [],
+    "argv": [
+      "--config",
+      "/nonexistent/service-guard.json"
+    ],
+    "responses": {},
+    "failing": {},
+    "stdout": "service-guard: no config\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": []
+  },
+  {
+    "name": "apply reopens a completed row, status last",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [
+      "--apply"
+    ],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "  phys_footprint: 200 MB",
+      "ps -o pcpu= -p 4242": "2.0\n",
+      "vault-cli --vault private-personal task get Some Task status --output json": "{\"value\": \"completed\"}",
+      "vault-cli --vault private-personal task set Some Task phase execution": "",
+      "vault-cli --vault private-personal task clear Some Task completed_date": "",
+      "vault-cli --vault private-personal task set Some Task status in_progress": ""
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc BREACH · pid 4242 · footprint 200 MB · cpu 2.0% (median of 5 samples @ 2s) — footprint 200 MB > 150 MB\nservice-guard: com.example.svc REOPENED \"Some Task\" (was completed)\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "vault-cli --vault private-personal task get Some Task status --output json",
+      "vault-cli --vault private-personal task set Some Task phase execution",
+      "vault-cli --vault private-personal task clear Some Task completed_date",
+      "vault-cli --vault private-personal task set Some Task status in_progress"
+    ]
+  },
+  {
+    "name": "apply leaves an aborted row alone",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [
+      "--apply"
+    ],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "  phys_footprint: 200 MB",
+      "ps -o pcpu= -p 4242": "2.0\n",
+      "vault-cli --vault private-personal task get Some Task status --output json": "{\"value\": \"aborted\"}"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc BREACH · pid 4242 · footprint 200 MB · cpu 2.0% (median of 5 samples @ 2s) — footprint 200 MB > 150 MB\nservice-guard: com.example.svc owning row is aborted — not reopened (an operator rejection stands)\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "vault-cli --vault private-personal task get Some Task status --output json"
+    ]
+  },
+  {
+    "name": "apply leaves an already-open row alone",
+    "services": [
+      {
+        "label": "com.example.svc",
+        "max_footprint_mb": 150,
+        "max_cpu_pct": 5,
+        "task": "Some Task",
+        "vault": "private-personal"
+      }
+    ],
+    "argv": [
+      "--apply"
+    ],
+    "responses": {
+      "launchctl list": "{\n\t\"PID\" = 4242;\n}",
+      "footprint -p 4242": "  phys_footprint: 200 MB",
+      "ps -o pcpu= -p 4242": "2.0\n",
+      "vault-cli --vault private-personal task get Some Task status --output json": "{\"value\": \"in_progress\"}"
+    },
+    "failing": {},
+    "stdout": "service-guard: com.example.svc BREACH · pid 4242 · footprint 200 MB · cpu 2.0% (median of 5 samples @ 2s) — footprint 200 MB > 150 MB\nservice-guard: com.example.svc owning row already open (status: in_progress)\n",
+    "stderr": "",
+    "exit": 0,
+    "calls": [
+      "launchctl list com.example.svc",
+      "footprint -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "ps -o pcpu= -p 4242",
+      "vault-cli --vault private-personal task get Some Task status --output json"
+    ]
+  }
+]
