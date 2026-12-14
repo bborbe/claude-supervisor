@@ -286,3 +286,47 @@ var _ = ginkgo.Describe("ResolveSubject", func() {
 		gomega.Expect(res.Lines[2]).To(gomega.ContainSubstring("unused"))
 	})
 })
+
+var _ = ginkgo.Describe("GoalsOf and TrackedSet", func() {
+	ginkgo.It("reads only the frontmatter, never a goals: quoted in the body", func() {
+		page := "---\ngoals:\n  - [[Real Goal]]\n---\n\n# Progress\n\n- quoted: goals: [[Fake Goal]]\n"
+		got := reset.GoalsOf(page)
+		gomega.Expect(got).To(gomega.HaveKey("Real Goal"))
+		gomega.Expect(got).NotTo(gomega.HaveKey("Fake Goal"),
+			"a goals: line inside a Progress entry is not a declaration")
+	})
+
+	ginkgo.It("joins a task by its goals: frontmatter, not only by name", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "Member.md"), []byte("---\n---\n"), 0o644)).To(gomega.BeNil())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "ViaGoal.md"),
+			[]byte("---\ngoals:\n  - [[Member]]\n---\n"), 0o644)).To(gomega.BeNil())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "Other.md"), []byte("---\n---\n"), 0o644)).To(gomega.BeNil())
+
+		lines, err := reset.TrackedSet("Member", "goal", "", reset.VaultConfig{Path: dir},
+			reset.TrackedDeps{
+				MembersOf: func(string) ([]string, error) { return nil, nil },
+				TaskFiles: func(d string) []string {
+					return []string{
+						filepath.Join(d, "Member.md"),
+						filepath.Join(d, "ViaGoal.md"),
+						filepath.Join(d, "Other.md"),
+					}
+				},
+				ReadFile: func(p string) (string, error) {
+					raw, err := os.ReadFile(p)
+					return string(raw), err
+				},
+			})
+		gomega.Expect(err).To(gomega.BeNil())
+		joined := ""
+		for _, line := range lines {
+			joined += line + "\n"
+		}
+		gomega.Expect(joined).To(gomega.ContainSubstring("Member"),
+			"a task NAMED after the subject is tracked directly")
+		gomega.Expect(joined).To(gomega.ContainSubstring("ViaGoal"),
+			"a task declaring the member in goals: is tracked too")
+		gomega.Expect(joined).NotTo(gomega.ContainSubstring("Other"))
+	})
+})
