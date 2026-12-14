@@ -64,6 +64,28 @@ type VaultAPIRow struct {
 	Mode      string   `json:"mode"`
 	DeferDate string   `json:"defer_date"`
 	BlockedBy []string `json:"blocked_by"`
+	// DeclaredWait is the page's `declared_wait:` — a wait the row has DECLARED,
+	// as opposed to one a session was observed to be in. The sweep's gate reads
+	// it to tell a deliberate park from a stall, so a consumer that lost it would
+	// report a declared wait as an unexplained one.
+	//
+	// A POINTER because "the index does not serve this field" and "the page
+	// carries no declared wait" are different answers, and only the first one may
+	// cost a body fetch. Absent is nil; an empty string is a page that declares
+	// nothing.
+	DeclaredWait *string `json:"declared_wait,omitempty"`
+	// ProgressHash and Met are the two body-derived fields the sweep's stuck rule
+	// and its checkbox label read. They are served on the list projection only
+	// since the list-fields change; before that a consumer had to fetch each
+	// page's body, which cost one request per admitted row.
+	//
+	// Pointers for the same reason as DeclaredWait: nil means this index predates
+	// the fields, so the consumer must still fetch the body. An empty string is a
+	// real answer (a page with no `# Progress` hashes to a real value, and a page
+	// with no checkboxes reports "—" rather than empty), so emptiness cannot
+	// stand in for absence.
+	ProgressHash *string `json:"progress_hash,omitempty"`
+	Met          *string `json:"met,omitempty"`
 	// Stopped and StopDate are a goal's deliberate stand-down, served by vault-api
 	// on the goal projection. A task's stop lives on its record endpoint and is
 	// read through taskFields; a goal's is served here. Without them the tick had
@@ -97,6 +119,19 @@ type VaultAPIRow struct {
 	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
 	// fallback after the task path dropped one.
 	RunningSet bool `json:"running_set"`
+	// UpdatedAt is the page's last-modified time, which vault-api serves from the
+	// file's mtime (vault-cli's `FileMetadata.ModifiedDate`). It is a pointer
+	// because a page the storage layer reported no mtime for must be
+	// distinguishable from one modified at the zero instant.
+	//
+	// A consumer reading it as "when was this page last touched" is reading what
+	// the index recorded at its last build, so a stale index reports an older
+	// instant. That direction makes a page look stuck for longer, never shorter.
+	// ⚠️ Measured 2026-12-14 against the live API: every row of one vault carried a
+	// stamp from the same few seconds while the pages' own mtimes spanned days, so
+	// it is NOT usable as the page mtime — the round-readings idle clock stats the
+	// file instead.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
 	// headless spawn honours, since its child is a bare `claude --print` and the
 	// launcher script is never executed. vault-api serves it as a typed TaskItem
@@ -109,6 +144,19 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
+	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
+	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
+	// since v0.73.0. CreatedDate/JobStartedAt are pointers because the page may
+	// carry neither, and their first ten characters are the window date the
+	// unclaimable scan reads.
+	TargetVault  string  `json:"target_vault"`
+	CreatedBy    string  `json:"created_by"`
+	Recurring    string  `json:"recurring"`
+	CreatedDate  *string `json:"created_date,omitempty"`
+	JobStartedAt *string `json:"job_started_at,omitempty"`
+	// TaskType is the page's `task_type:` — the marker that says a record was
+	// agent-minted, which the unclaimable scan requires before it counts a row.
+	TaskType string `json:"task_type"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -592,4 +640,100 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 // String renders the client's target for a log line.
 func (c HTTPVaultAPIClient) String() string {
 	return fmt.Sprintf("vault-api %s", strings.TrimRight(c.BaseURL, "/"))
+}
+
+// PageText returns one page's raw markdown through the link index.
+//
+// It is `GET /api/v1/pages/{path}`, which serves the WHOLE file — frontmatter
+// fence included — not a body-only field. That is what makes it usable for the
+// reads the sweep makes of a goal or topic page: a checkbox tally and a
+// `## Goals` section are body content, and the caller already knows how to split
+// the fence.
+//
+// ⚠️ It removes the DISK read, not the frontmatter PARSE: the caller still splits
+// `---` itself. The goal's "zero direct frontmatter parsing" criterion is
+// therefore NOT satisfied by this call, which is why the typed `/content` route
+// stays justified.
+//
+// found is false for a 404, which here is a legitimate answer — "this vault has
+// no such page" — and not an outage. Every other non-200 stays an error, because
+// a 5xx that read as "no page" would silently drop a subject.
+func (c HTTPVaultAPIClient) PageText(
+	ctx context.Context,
+	relPath string,
+) (content string, found bool, err error) {
+	var payload struct {
+		Content string `json:"content"`
+	}
+	ok, err := c.getOptional(ctx, "pages/"+escapePathKeepingSlashes(relPath), &payload)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok {
+		return "", false, nil
+	}
+	return payload.Content, true, nil
+}
+
+// escapePathKeepingSlashes percent-encodes each segment of a vault-relative path
+// but leaves the separators alone.
+//
+// `url.PathEscape` on the whole string would escape the slashes too, and the
+// `/pages/{path:.+}` route needs them to match. A path segment carrying a space
+// or an apostrophe — which vault filenames routinely do — must still be encoded,
+// or the request reaches a different page.
+func escapePathKeepingSlashes(relPath string) string {
+	segments := strings.Split(relPath, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
+}
+
+// getOptional is `get` with 404 reported as "not found" rather than as an outage.
+//
+// It exists for the one route where a missing page is a normal answer. Everything
+// else — transport failure, 5xx, an undecodable body — is still
+// ErrVaultAPIUnavailable, so a caller cannot mistake a broken index for an empty
+// vault.
+func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out any) (bool, error) {
+	base := strings.TrimRight(c.BaseURL, "/")
+	if base == "" {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
+	}
+	client := c.HTTPClient
+	if client == nil {
+		timeout := c.Timeout
+		if timeout == 0 {
+			timeout = DefaultVaultAPITimeout
+		}
+		client = &http.Client{Timeout: timeout}
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
+	if err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "build vault-api request")
+	}
+	if c.GatewaySecret != "" {
+		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	if response.StatusCode != http.StatusOK {
+		return false, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
+			"vault-api answered %d for %s", response.StatusCode, path)
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "read vault-api body")
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api body")
+	}
+	return true, nil
 }
