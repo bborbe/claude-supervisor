@@ -6,6 +6,7 @@ package inbox_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 
@@ -128,5 +129,37 @@ var _ = Describe("Render", func() {
 	It("says an empty inbox is empty and still reports nothing was written", func() {
 		got := inbox.Render(nil, nil)
 		Expect(got).To(ContainSubstring("Inbox empty"))
+	})
+})
+
+var _ = Describe("LoadVaults", func() {
+	It("parses the config and sorts by name", func() {
+		out := `[{"name":"Zed","path":"/v/z","tasks_dir":"25 Tasks"},
+		         {"name":"Alpha","path":"/v/a","tasks_dir":"24 Tasks","topics_dir":"23 Topics"}]`
+		vaults, err := inbox.LoadVaults(func() (string, error) { return out, nil })
+		Expect(err).To(BeNil())
+		Expect(vaults).To(HaveLen(2))
+		Expect(vaults[0].Name).To(Equal("Alpha"))
+		Expect(vaults[0].HasTopics).To(BeTrue())
+		Expect(vaults[1].HasTopics).To(BeFalse())
+	})
+
+	It("RAISES on a failed read, never returning an empty list", func() {
+		// ⚠️ An empty slice and a failed config read render identically, and only one
+		// of them is good news.
+		_, err := inbox.LoadVaults(func() (string, error) {
+			return "", errors.New("vault-cli config list failed")
+		})
+		Expect(err).NotTo(BeNil())
+
+		_, err = inbox.LoadVaults(func() (string, error) { return "not json", nil })
+		Expect(err).NotTo(BeNil())
+	})
+
+	It("skips a vault missing either half", func() {
+		out := `[{"name":"A","path":"/v","tasks_dir":""},{"name":"B","path":"","tasks_dir":"25"}]`
+		vaults, err := inbox.LoadVaults(func() (string, error) { return out, nil })
+		Expect(err).To(BeNil())
+		Expect(vaults).To(BeEmpty())
 	})
 })

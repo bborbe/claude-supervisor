@@ -6,7 +6,10 @@
 package inbox
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -203,4 +206,65 @@ func Render(rows []Row, skipped []string) string {
 			len(skipped), strings.Join(skipped, "; ")))
 	}
 	return out.String()
+}
+
+// Vault is one configured vault's inbox inputs.
+type Vault struct {
+	Name      string
+	Path      string
+	TasksDir  string
+	HasTopics bool
+}
+
+// LoadVaults is every configured vault, from vault-cli's own config.
+//
+// ⚠️ **It RAISES rather than returning an empty list.** *"The caller can say 'nothing
+// readable' instead of rendering an empty inbox that reads like a clean one."* An empty
+// slice and a failed config read render identically, and only one of them is good news —
+// the same collapse this session has met in `TargetState`, `Verdict` and `paned`.
+//
+// ⚠️ **vault-cli is the single source of truth for where a vault keeps its tasks**, so a
+// folder rename (`24 Tasks` → `25 Tasks`) needs no edit here.
+func LoadVaults(run func() (string, error)) ([]Vault, error) {
+	out, err := run()
+	if err != nil {
+		return nil, err
+	}
+	var raw []map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		return nil, err
+	}
+	vaults := make([]Vault, 0, len(raw))
+	for _, entry := range raw {
+		path := expandHome(rawText(entry["path"]))
+		tasksDir := rawText(entry["tasks_dir"])
+		if path == "" || tasksDir == "" {
+			continue
+		}
+		name := rawText(entry["name"])
+		if name == "" {
+			name = filepath.Base(path)
+		}
+		vaults = append(vaults, Vault{
+			Name: name, Path: path, TasksDir: tasksDir,
+			HasTopics: rawText(entry["topics_dir"]) != "",
+		})
+	}
+	sort.SliceStable(vaults, func(a, b int) bool { return vaults[a].Name < vaults[b].Name })
+	return vaults, nil
+}
+
+// rawText is a value as a plain string, with nil and absent both "".
+func rawText(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+// expandHome resolves a leading `~`.
+func expandHome(path string) string {
+	if !strings.HasPrefix(path, "~") {
+		return path
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
 }
