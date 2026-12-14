@@ -10,7 +10,7 @@ package main
 
 import (
 	"context"
-	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,22 +19,10 @@ import (
 )
 
 func main() {
-	var (
-		stuckMin     = flag.Int("stuck-min", 20, "minutes past which a running session counts as stuck")
-		jsonOut      = flag.Bool("json", false, "emit the document, not just the box JSON")
-		mismatches   = flag.Bool("mismatches", false, "report sessions whose registry name no longer names their task")
-		managerCount = flag.Bool("manager-count", false, "print only the live manager count and exit")
-	)
-	flag.Parse()
-
-	opts := fleetboard.Options{Mode: fleetboard.ModeBoard, StuckMin: *stuckMin}
-	switch {
-	case *managerCount:
-		opts.Mode = fleetboard.ModeManagerCount
-	case *mismatches:
-		opts.Mode = fleetboard.ModeMismatches
-	case *jsonOut:
-		opts.Mode = fleetboard.ModeJSON
+	opts, err := fleetboard.ParseArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fleet-board: %v\n%s\n", err, fleetboard.Usage())
+		os.Exit(2)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -42,7 +30,7 @@ func main() {
 
 	// Run prints its own diagnostics: every refusal names itself on stderr before
 	// returning, so the caller must not add a second line.
-	if err := fleetboard.Run(ctx, opts, fleetboard.DefaultSources(ctx, *stuckMin), os.Stdout, os.Stderr); err != nil {
+	if err := fleetboard.Run(ctx, opts, fleetboard.DefaultSources(ctx, opts.StuckMin), os.Stdout, os.Stderr); err != nil {
 		os.Exit(1)
 	}
 }

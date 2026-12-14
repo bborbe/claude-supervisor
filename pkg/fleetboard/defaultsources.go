@@ -16,6 +16,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/liveworkers"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 	"github.com/bborbe/claude-supervisor/pkg/transcriptage"
 )
 
@@ -101,8 +102,51 @@ func defaultColours(ctx context.Context) map[string]string {
 	return out
 }
 
-func defaultSignals(
-	ctx context.Context,
+// defaultNeedsSource reads the attention feed the way the Python's `needs_source()`
+// does: the STORE first (it wins when it answers), the event log as the fallback.
+//
+// The board used to pass a nil source to Load("needs", …), which made the event log
+// the only reader — so a store-only item never reached the board, and no record was
+// ever marked StoreVouched, which QuietSessionIDs needs to keep a store-vouched
+// session from being re-judged dead (chunked review, 2026-12-14, chunk 3).
+//
+// `sweepgate.ReadFeedRecords` is the repo's one store-first reader; the records it
+// returns from the fallback carry Replayed, so a non-replayed record came from the
+// store and is the one that has already had its producer's liveness decided there.
+//
+// Known gap against the Python: `needs_source()` also drops a card whose target is
+// not the operator; sweepgate's reader does not carry that filter, so a goal-targeted
+// card would render here. Recorded rather than re-derived — the filter belongs in the
+// one reader, not a second copy here.
+func defaultNeedsSource(ctx context.Context, stateDir string) func() []FeedRecord {
+	return func() []FeedRecord {
+		cfg, err := sweepgate.Config{FeedDir: stateDir}.WithDefaults(ctx)
+		if err != nil {
+			return nil
+		}
+		_, all, err := sweepgate.ReadFeedRecords(ctx, cfg, time.Now())
+		if err != nil {
+			return nil
+		}
+		out := make([]FeedRecord, 0, len(all))
+		for _, r := range all {
+			out = append(out, FeedRecord{
+				SessionID:    r.SessionID,
+				Pane:         r.Pane,
+				Kind:         r.Kind,
+				Detail:       r.Detail,
+				State:        r.State,
+				Event:        r.Event,
+				TS:           r.TS,
+				StoreVouched: !r.Replayed,
+				Replayed:     r.Replayed,
+			})
+		}
+		return out
+	}
+}
+
+func defaultSignals(ctx context.Context,
 	reg *sessionidentity.Registry,
 	ages *transcriptage.Reader,
 	stateDir, own string,
@@ -124,7 +168,7 @@ func defaultSignals(
 	}
 	return CollectSignals(CollectSignalsInput{
 		LiveIDs:        liveIDs,
-		Records:        Load("needs", stateDir, own, nil),
+		Records:        Load("needs", stateDir, own, defaultNeedsSource(ctx, stateDir)),
 		Panes:          panes,
 		Tool:           Load("tool", stateDir, own, nil),
 		WaitIDs:        waits,

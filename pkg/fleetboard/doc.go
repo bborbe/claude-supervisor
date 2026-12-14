@@ -100,7 +100,10 @@ func BuildDoc(in BuildDocInput) Doc {
 		unblocksCounts[Unblocks(r.Unblocks)]++
 	}
 
-	errors := CoverageErrors(rowIDs, registryIDs, in.Fresh, in.Heartbeat)
+	// A clean board emits `[]`, never `null`: the Python's `errors` is a list and the
+	// frozen expected-json.json carries `[]`, so a nil slice here is a visible parity
+	// break to any JSON consumer (chunked review, 2026-12-14, chunk 4).
+	errors := append([]string{}, CoverageErrors(rowIDs, registryIDs, in.Fresh, in.Heartbeat)...)
 	errors = append(errors, TreeErrors(in.Order, rowIDs)...)
 
 	return Doc{

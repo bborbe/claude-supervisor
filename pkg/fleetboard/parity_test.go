@@ -131,6 +131,9 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 			// subject/task_title/parent and the port emitted "" — invisible to a
 			// six-key comparison (chunked review, 2026-12-13).
 			"sessions",
+			// coverage_errors is `[]` on a clean board, never `null` (chunked review,
+			// 2026-12-14, chunk 4).
+			"coverage_errors",
 		} {
 			gomega.Expect(got[key]).To(gomega.Equal(want[key]), "field %s", key)
 		}
