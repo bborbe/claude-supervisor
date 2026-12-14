@@ -8,11 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.495.1
+## Unreleased
 
 - fix: `HTTPVaultAPIClient.ListRunning` falls back to the full list **only** when vault-api answers `400 unknown_filter`. A timeout, a 5xx or a transport error is surfaced instead — previously any error triggered a 54.7 MB full-list read, and the filtered leg's 5 s timeout plus the fallback's 5 s timeout read as one 10 s ceiling.
 - fix: every vault-api failure now names its path and its own elapsed time (`call vault-api /api/v1/tasks?running=true after 5.001s`), so two failures are distinguishable from one.
 - docs: `docs/eligibility-predicate.md` corrected — vault-api serves the `running=true` list filter (measured 200 in 10.9 ms, 150 items), so the `unknown_filter` claim that produced the fallback is stale.
+
+## v0.495.1
+
 
 
 - fix: **`manager-predispatch.py --save` now writes the loop snapshot its provenance line names, so the sweep delta is computable and a no-change tick dispatches zero coverage owners.** `loop_snapshot_path()` had exactly two call sites — a `print` and a read-only `open` — so `--save` named a file it never produced on any run: `--compare-tracked` answered `COMPARE unavailable`, the sweep reader rendered `delta uncomputable`, and `manager-coverage-gate` failed open on the unrecognised token and dispatched one owner per tracked row. Measured 2026-11-02 and 2026-11-08: six and seven `task-manager-agent` coverage runs (~42–45k subagent tokens each) for a tracked set that had not moved. The snapshot carries `tasks` in `sweepgate.classifyTask`'s seven-field shape (the struct `claude-wrapper --sweep-gate-mode=classify` decodes into), dated from the render so it agrees with the store's `recorded_at`. ⚠️ **Written when the digest moved or the file is missing — never on a settled no-change save**, because `recorded_at` is the snapshot's identity, not its freshness: stamping it every tick would report every quiet subject as freshly swept. The missing-file arm is what lets a subject whose snapshot was never written or was removed heal on the next save instead of staying blind forever. ⚠️ **The 2026-11-08 reading that "a second `--save` writes the file" was the classify step, not `--save`** — `--save` wrote no snapshot at all. Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `CHANGELOG.md`. Task: 0e5f4c6a-6f7e-4a2c-9c1d-7c1f1a2b3d4e
