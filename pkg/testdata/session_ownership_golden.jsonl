@@ -22,3 +22,5 @@
 {"name": "load_claims:missing-file", "fn": "load_claims", "input": {"missing_file": true}, "got": {}}
 {"name": "load_claims:malformed", "fn": "load_claims", "input": {"payload": "{not json"}, "got": {}}
 {"name": "load_claims:not-dict", "fn": "load_claims", "input": {"payload": "[1,2,3]"}, "got": {}}
+{"name": "headless_key:out-of-range", "fn": "headless_key", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123"], "index": 100}, "got": null}
+{"name": "owner_of:out-of-range", "fn": "owner_of", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123"], "index": 100}, "got": null}

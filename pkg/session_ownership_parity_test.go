@@ -186,3 +186,11 @@ func runSessionOwnershipRow(t *testing.T, row sessionOwnershipRow) any {
 		return nil
 	}
 }
+
+func TestLoadLedgerCheckedReturnsNilOnUnreadableEndpoint(t *testing.T) {
+	// An unreachable endpoint must return nil, not panic: ReadSpawnLedger's
+	// failure path writes its cause to the writer, so a nil writer would crash.
+	if ledger := LoadLedgerChecked("http://127.0.0.1:1"); ledger != nil {
+		t.Fatalf("unreadable endpoint: ledger = %v, want nil", ledger)
+	}
+}

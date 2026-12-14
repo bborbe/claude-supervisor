@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,7 +48,13 @@ var (
 // an unreachable controller, a non-200, or a body that is not a row array — and
 // adopt-orphans must refuse on nil rather than adopt on no evidence.
 func LoadLedgerChecked(endpoint string) SpawnLedger {
-	return ReadSpawnLedger(endpoint, 10*time.Second, nil, nil)
+	if strings.TrimSpace(endpoint) == "" {
+		endpoint = strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL"))
+	}
+	// io.Discard, never nil: ReadSpawnLedger's failure path writes its cause to
+	// this writer, so a nil one panics instead of returning nil on an unreadable
+	// ledger.
+	return ReadSpawnLedger(endpoint, 15*time.Second, io.Discard, nil)
 }
 
 // SessionOwnershipClaimsPath resolves the claims store path: the env override,
@@ -155,6 +162,9 @@ func IsHeadlessKey(pane string) bool {
 // Reads the row's continuation lines only — up to the next `[...]` row marker —
 // so an `answer:` line can never be borrowed from a neighbouring row.
 func HeadlessKey(lines []string, index int) string {
+	if index < 0 || index+1 >= len(lines) {
+		return ""
+	}
 	for _, line := range lines[index+1:] {
 		if ownershipRowMarker.MatchString(line) {
 			return ""
@@ -172,6 +182,9 @@ func HeadlessKey(lines []string, index int) string {
 // The scan stops at the next `[...]` row marker, so an `owner:` line can never
 // be borrowed from a neighbouring row.
 func OwnerOf(lines []string, index int) string {
+	if index < 0 || index+1 >= len(lines) {
+		return ""
+	}
 	for _, line := range lines[index+1:] {
 		if ownershipRowMarker.MatchString(line) {
 			return ""
