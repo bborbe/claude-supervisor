@@ -211,6 +211,27 @@ func (r *Runner) arm(
 	beat, vault string,
 ) (int, error) {
 	s := slug(subject, branch)
+	// ⚠️ A refused resume must not write arm state or consume `.reset`: the subject
+	// would then read armed (fresh cadence, reset gone) while the exit says UNARMED.
+	// Do the page clear FIRST, before any write, and return on refusal. The clear runs
+	// only when the page actually reads as stood down (value check): an active page
+	// carrying `running: true` must never have `running` cleared off it.
+	if resume {
+		stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch)
+		if readErr != nil {
+			// An unreadable page is NOT a missing one: fail closed and keep the marker.
+			fmt.Fprintf(r.Err, "refused: page not cleared (page unreadable: %s) — the subject would still read stopped\n",
+				readErr.Error())
+			return 1, nil
+		}
+		if ok && stopped {
+			if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
+					strings.Join(reasons, "; "))
+				return 1, nil
+			}
+		}
+	}
 	if err := r.writeAtomic(ctx, r.path(s, "cadence"), fmt.Sprintf("%d\n", interval)); err != nil {
 		return 0, err
 	}
@@ -280,38 +301,12 @@ func (r *Runner) arm(
 	if hasReset {
 		_ = os.Remove(resetPath)
 	}
-	var resumeReasons []string
 	if resume {
-		// ⚠️ The PAGE goes first. The marker is the legacy half and every current
-		// reader prefers `running`, so removing the marker before a failed page clear
-		// would leave the subject stopped with its marker already gone — an arm that
-		// reports failure and cannot be retried from the same state. The clear runs
-		// only when the page actually reads as stood down (value check): an active
-		// page carrying `running: true` must never have `running` cleared off it.
-		if stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch); readErr != nil {
-			// An unreadable page is NOT a missing one: fail closed and keep the marker.
-			resumeReasons = []string{"page unreadable: " + readErr.Error()}
-			fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
-				strings.Join(resumeReasons, "; "))
-		} else if ok && stopped {
-			resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
-			if len(resumeReasons) > 0 {
-				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
-					strings.Join(resumeReasons, "; "))
-			}
+		// The page was cleared above (page first); the marker goes after the arm state.
+		stopPath, _ := r.resolve(s, "stopped")
+		if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
+			return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
 		}
-		if len(resumeReasons) == 0 {
-			stopPath, _ := r.resolve(s, "stopped")
-			if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
-				return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
-			}
-		}
-	}
-	// A refused page clear leaves the subject stopped whatever the marker says, so it
-	// is reported as UNARMED (exit 1) BEFORE any armed output — the line must not read
-	// armed while the exit says otherwise.
-	if len(resumeReasons) > 0 {
-		return 1, nil
 	}
 	// An arm ENDS a sleep: the marker that suppressed the STALE report must not
 	// outlive the state it described.

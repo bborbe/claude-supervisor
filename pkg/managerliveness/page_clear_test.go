@@ -97,7 +97,9 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		pages.reasons = []string{"running: write refused"}
 		writePage(vault, "My Goal", "---\nrunning: false\nstopped: true\n---\n")
 		marker := filepath.Join(state, "goal--my-goal.stopped")
+		reset := filepath.Join(state, "goal--my-goal.reset")
 		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(reset, []byte("1760000000\n"), 0o644)).To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
 			"--arm", "--resume", "--subject", "My Goal", "--branch", "goal",
 			"--interval", "900", "--vault", vault,
@@ -108,6 +110,9 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 			"refused: page not cleared (running: write refused) — the subject would still read stopped"))
 		// The page goes first, so a refused clear must leave the marker for a retry.
 		gomega.Expect(marker).To(gomega.BeAnExistingFile())
+		// A refused resume must not write arm state or consume the reset epoch.
+		gomega.Expect(filepath.Join(state, "goal--my-goal.cadence")).ToNot(gomega.BeAnExistingFile())
+		gomega.Expect(reset).To(gomega.BeAnExistingFile())
 	})
 
 	ginkgo.It("leaves an active page (running: true) untouched on --clear-standdown", func() {
