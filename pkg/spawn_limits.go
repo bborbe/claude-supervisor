@@ -204,8 +204,11 @@ type reservation struct {
 	// registers is reclaimed here rather than holding a cap slot forever.
 	expiry time.Time
 	// sessionID is empty until the spawn reports the id it created. Once bound, the
-	// reservation is dropped the moment that session is live — the ledger row counts
-	// it from then on, and keeping the reservation would count it twice.
+	// reservation is dropped the moment that session is LIVE AND its ledger row is
+	// in the count — from then on the row counts it, and keeping the reservation
+	// would count it twice. Liveness alone is not enough: the tab path binds before
+	// it posts the row, so releasing on liveness would drop the reservation while
+	// the row loop still has nothing to count.
 	sessionID string
 }
 
@@ -257,17 +260,26 @@ func (r *admissionReservations) release(id string) {
 // counts returns the per-mode count of reservations still in flight.
 //
 // A reservation leaves here by one of three routes, and the order matters:
-//   - its session is live, so the ledger row counts it now and keeping it would
-//     count the spawn twice for the rest of the window;
+//   - its session was CHARGED by this census pass — a ledger row exists and it is
+//     live — so keeping the reservation would count the spawn twice for the rest
+//     of the window;
 //   - its window expired, the stale sweep for a spawn that never registered;
 //   - `release` was called because the spawn or a guard refused it.
-func (r *admissionReservations) counts(now time.Time, live map[string]struct{}) map[string]int {
+//
+// ⚠️ `counted` is the set the census actually charged, NOT the raw live set. The
+// tab path binds the reservation before it posts the ledger row, so there is a
+// window in which the session is already live but no row exists yet. Releasing on
+// liveness alone drops the reservation while the row loop has nothing to count,
+// and the spawn is counted ZERO times — reopening the over-admission race this
+// reservation exists to close. A reservation is only safe to drop once its row is
+// in the count.
+func (r *admissionReservations) counts(now time.Time, counted map[string]struct{}) map[string]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := map[string]int{}
 	for id, res := range r.until {
 		if res.sessionID != "" {
-			if _, ok := live[res.sessionID]; ok {
+			if _, ok := counted[res.sessionID]; ok {
 				delete(r.until, id)
 				continue
 			}
@@ -653,6 +665,12 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 	}
 	var counts workerModeCounts
 	if cen.ledgerOK {
+		// counted is the set this pass actually charged — a row exists AND the
+		// session is live. `addReservations` releases a bound reservation only on
+		// membership here, never on liveness alone: the tab path binds before it
+		// posts the row, so a live-but-rowless session must keep counting through
+		// its reservation.
+		counted := make(map[string]struct{}, len(cen.rows))
 		for _, row := range cen.rows {
 			if row.SessionID == "" {
 				continue
@@ -660,13 +678,14 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 			if _, ok := cen.live[row.SessionID]; !ok {
 				continue
 			}
+			counted[row.SessionID] = struct{}{}
 			if row.Role == RoleManager {
 				counts.Managers++
 				continue
 			}
 			counts.addMode(row.Mode)
 		}
-		c.addReservations(&counts, cen.live)
+		c.addReservations(&counts, counted)
 		return counts, nil
 	}
 	// Degraded: the controller is down, so identity and mode come from the
@@ -684,20 +703,28 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 		}
 		counts.addChildMode(cen.childModes[sessionID])
 	}
+	// Degraded identity IS the live set, so every live session was charged above
+	// and a live reservation may release on it — there is no separate row to wait
+	// for on this path.
 	c.addReservations(&counts, cen.live)
 	return counts, nil
 }
 
-// addReservations charges the spawns that are admitted but not yet live.
+// addReservations charges the spawns that are admitted but not yet counted.
 //
 // This is the half that makes a reservation count. The rows loop above iterates
 // ledger rows and only tests live-set membership, so a reserved id folded into
 // the live set is never iterated — a reservation nothing counts is inert.
-func (c *spawnCaps) addReservations(counts *workerModeCounts, live map[string]struct{}) {
+//
+// counted is the set the caller actually charged this pass, and a bound
+// reservation is released only when its session is in it. Passing the raw live
+// set instead would drop a reservation in the tab path's bind-before-post window,
+// where the session is live but has no ledger row yet.
+func (c *spawnCaps) addReservations(counts *workerModeCounts, counted map[string]struct{}) {
 	if c.reservations == nil {
 		return
 	}
-	for mode, n := range c.reservations.counts(c.currentTime(), live) {
+	for mode, n := range c.reservations.counts(c.currentTime(), counted) {
 		for i := 0; i < n; i++ {
 			counts.addMode(mode)
 		}

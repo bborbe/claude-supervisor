@@ -237,6 +237,49 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		gomega.Expect(count).To(gomega.Equal(1),
 			"a live spawn is counted once, by its row — not twice by row and reservation")
 	})
+	// The tab path's window. `open_tab.go` binds the reservation BEFORE it posts
+	// the ledger row, so a census pass can land while the session is already live
+	// but has no row yet. The row loop iterates ROWS, so it counts nothing there;
+	// if the reservation released on liveness alone the spawn would be counted ZERO
+	// times and the next admission would sail over the cap — the exact race this
+	// PR closes. This is the reproduction: it fails on a liveness-only release.
+	ginkgo.It("keeps counting a bound reservation until its ledger row lands", func() {
+		ledger := &raceLedger{}
+		beats := &mutableHeartbeats{}
+		caps := testCaps(
+			ledger,
+			beats,
+			writeSpawnConfig(raceConfig(2, 3)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+
+		reservation, err := enforceSpawnCaps(ctx, caps, SpawnModeInteractive, nil, false)
+		gomega.Expect(err).To(gomega.BeNil())
+
+		// The tab path's ordering: bind first, post the row after.
+		bindReservation(caps, reservation, "opened")
+		// The pane's session is live now, but postLedger has not run.
+		beats.set(liveBeat("opened"))
+
+		count, err := caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(1),
+			"a live session with no ledger row yet must still count, through its reservation — "+
+				"releasing on liveness alone counts it zero times and reopens the admission race")
+
+		// postLedger lands: the row now counts the spawn, so the reservation must go
+		// and the total must stay at one rather than double-count.
+		gomega.Expect(ledger.Post(ctx, "", LedgerRow{
+			SessionID: "opened",
+			Mode:      SpawnModeInteractive,
+		})).To(gomega.Succeed())
+
+		count, err = caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(1),
+			"once the row is counted the reservation is released, so the spawn counts once")
+	})
+
 	// The A2A path checks with mode "" (a cluster worker answers to the worker
 	// total and the session backstop, not to a mode sub-cap) but the population it
 	// belongs to is `a2a`. Charging its reservation to the interactive sub-cap
