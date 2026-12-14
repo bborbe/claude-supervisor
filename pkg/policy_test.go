@@ -134,9 +134,34 @@ var _ = ginkgo.Describe("policy", func() {
 			// a quoted regex carrying `<` is still a metacharacter: quoting is not
 			// respected by the segment splitter, so both keep parking.
 			ginkgo.Entry("an assignment carrying a substitution", "F=$(date)"),
+			// An assignment still poisons the segments after it: `PATH=/tmp/evil;
+			// ls` would resolve `ls` through the attacker's PATH.
+			ginkgo.Entry("a PATH assignment ahead of an allowed command", "PATH=/tmp/evil; ls"),
+			ginkgo.Entry("an LD_PRELOAD assignment ahead of an allowed command", "LD_PRELOAD=/tmp/x.so; ls"),
+			ginkgo.Entry("a GIT_CONFIG assignment ahead of an allowed command", "GIT_CONFIG_COUNT=1; ls"),
 			ginkgo.Entry("a quoted regex carrying a metacharacter",
 				"git -C %s show HEAD:f.py | grep -n \"int(started) <= v\""),
 		)
+
+		// A rule the owner wrote naming a read-only git shape still decides: the
+		// shape fallback may only revisit the generic catch-all escalation.
+		ginkgo.It("lets an explicit deny or escalate rule stand over the shape fallback", func() {
+			command := "echo x && git -C " + root + " grep -n y HEAD"
+			deny := append(
+				[]Rule{{Tool: "Bash", Match: "git -C", MatchType: "command", Action: ActionDeny}},
+				rules...,
+			)
+			gomega.Expect(
+				DecideUnder(deny, "Bash", map[string]any{"command": command}, root, roots).Action,
+			).NotTo(gomega.Equal(ActionAllow))
+			escalate := append(
+				[]Rule{{Tool: "Bash", Match: "git -C", MatchType: "command", Action: ActionEscalate}},
+				rules...,
+			)
+			gomega.Expect(
+				DecideUnder(escalate, "Bash", map[string]any{"command": command}, root, roots).Action,
+			).NotTo(gomega.Equal(ActionAllow))
+		})
 	})
 
 	ginkgo.Describe("IsPermissionQuestion", func() {

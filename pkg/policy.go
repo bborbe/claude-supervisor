@@ -146,6 +146,11 @@ func isLetterOrUnderscore(r rune) bool {
 //
 // A segment carrying a shell metacharacter is refused even when it parses as an
 // assignment, because `F=$(date)` runs `date` while looking like a variable set.
+//
+// ⚠️ An assignment still poisons the shell for the segments AFTER it in the same
+// command: `PATH=/tmp/evil; ls` runs /tmp/evil/ls through an allowed `ls`. So a
+// variable that steers program resolution or shell behaviour is refused here,
+// however inert the assignment looks on its own.
 func isAssignmentSegment(segment string) bool {
 	if hasShellMetacharacter(segment) {
 		return false
@@ -160,8 +165,27 @@ func isAssignmentSegment(segment string) bool {
 		if !isEnvAssignment(token) {
 			return false
 		}
+		name := token[:strings.IndexByte(token, '=')]
+		if dangerousAssignmentVars[name] || strings.HasPrefix(name, "GIT_CONFIG_") {
+			return false
+		}
 	}
 	return true
+}
+
+// dangerousAssignmentVars are the variables a later segment's program
+// resolution or shell behaviour reads. Setting one can turn an allowed command
+// into a different program, so the assignment is not inert.
+var dangerousAssignmentVars = map[string]bool{
+	"PATH": true, "IFS": true, "BASH_ENV": true, "ENV": true,
+	"SHELLOPTS": true, "BASHOPTS": true, "PS4": true, "PROMPT_COMMAND": true,
+	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true,
+	"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true,
+	"GIT_EXEC_PATH": true, "GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
+	"GIT_CONFIG_SYSTEM": true, "GIT_CONFIG_COUNT": true,
+	"GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_ASKPASS": true,
+	"GIT_EXTERNAL_DIFF": true, "GIT_PAGER": true, "PAGER": true,
+	"EDITOR": true, "VISUAL": true, "HOME": true,
 }
 
 // gitShapeAllows reports whether a segment is a read-only git call under roots.
@@ -353,6 +377,13 @@ func allSegmentsAnchoredAllow(rules []Rule, toolName string, key string, cwd str
 		verdict := decideWhole(rules, toolName, segment, cwd)
 		if verdict.Action == ActionAllow && verdict.Rule != nil && verdict.Rule.MatchType == "command" {
 			continue
+		}
+		// Only the generic catch-all escalation may be revisited by the shape
+		// path. An explicit deny, or an escalate the owner wrote on purpose,
+		// stands — otherwise a rule naming a read-only git subcommand would be
+		// silently overridden by the shape fallback.
+		if !isCatchAll(verdict.Rule) {
+			return false
 		}
 		// A read-only git shape no prefix rule can express: `git -C <dir> grep`
 		// has its subcommand three tokens in, past the anchored matcher's reach.
