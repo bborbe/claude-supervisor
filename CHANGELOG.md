@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.494.0
 
 - feat: `pkg/wnmsurface` adds the gate predicates (`IsOpenGate`, `RenderedPanels`, `ReclassifyIdle`) and `Load`/`LoadEvents`, completing the surface's remaining functions. The gate order is the rule — answered or a non-gate kind first, then a parked verb, then a reapable close gate, then a restated peer gate, then a rendered panel when `includePanels` is false. `LoadEvents` folds the append-only log into open items in log order; `Load` drops the caller's own session and merges legacy snapshots only for sessions the primary did not cover. `isCloseGateCloser` accepts both sanctioned close forms, and `ReclassifyIdle` reads the transcript only — a stale `detail` must not invent a question. ⚠️ **The event log is decoded in two passes on purpose:** `Record` implements `UnmarshalJSON`, and embedding it beside `type` promotes that method to the anonymous struct, which hands the whole line to `Record` and leaves `type` empty — every line then reads as a close and no open item survives. Proved against 17 Python-captured goldens. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 
