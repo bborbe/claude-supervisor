@@ -672,13 +672,19 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 		}
 	}
 	if response.StatusCode != http.StatusOK {
+		// Carry the body: vault-api's 503s put a stable discriminator there
+		// ({"status":"starting"}, {"error":"index_not_fresh"},
+		// {"error":"vault_list_unavailable"}), and without it every failure
+		// reads as an opaque "answered 503" that cannot be traced to a source.
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s after %s",
+			"vault-api answered %d for %s after %s: %s",
 			response.StatusCode,
 			path,
 			time.Since(started).Round(time.Millisecond),
+			strings.TrimSpace(string(detail)),
 		)
 	}
 	body, err := io.ReadAll(response.Body)
@@ -779,8 +785,10 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 		return false, nil
 	}
 	if response.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return false, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s", response.StatusCode, path)
+			"vault-api answered %d for %s: %s",
+			response.StatusCode, path, strings.TrimSpace(string(detail)))
 	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
