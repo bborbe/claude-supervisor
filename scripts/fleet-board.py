@@ -113,7 +113,6 @@ def declared_wait_ids(state_dir):
 wnm = _load("who_needs_me", "who-needs-me.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
 fc = _load("fleet_colours", "fleet-colours.py")
-dw = _load("declared_wait", "declared-wait.py")
 dd = _load("leaf_port", "leaf-port.py")
 erc = _load("exit_record_coverage", "exit-record-coverage.py")
 
