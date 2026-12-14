@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.495.2
 
 - fix: **both manager rounds keep the pre-dispatch save's `SAVED` line and exit code, so a failed save stops reading as a silent success.** The save call sites documented `manager-predispatch.py … --save` with no pipe, but the topic and goal rounds ran it as `… 2>&1 | tail -1` (measured 2026-12-13, sessions `d8c941d1` and `1057c1cf`), discarding the `SAVED …` line — which is not the last line — and replacing the script's exit code with `tail`'s 0. All four call sites (`commands/steps/topic-sweep.md`, `commands/steps/goal-sweep.md`, `commands/goal-status.md`, `agents/topic-drive-act.md`) now run the save unpiped with `< /dev/null`, echo `SAVE_EXIT=$?`, and carry the warning naming the `SAVED digest differs` evidence and forbidding `tail -1`; `check-save-output` guards the four sites and holds the two goal-tier clauses byte-identical. Change set: `commands/steps/topic-sweep.md`, `commands/steps/goal-sweep.md`, `commands/goal-status.md`, `agents/topic-drive-act.md`, `pkg/check/save_output.go`, `pkg/check/save_output_test.go`, `pkg/check/check.go`, `scripts/budget-baseline.json`, `Makefile`, `CHANGELOG.md`. Task: 9d6e0061-6d47-4c44-983b-72419576cc68
 
