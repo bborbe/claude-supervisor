@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	"os"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -66,6 +68,71 @@ var _ = ginkgo.Describe("policy", func() {
 		// The bundled deny survives the overlay.
 		gomega.Expect(Decide(merged, "Bash", map[string]any{"command": "rm -rf /"}, "/work").Action).
 			To(gomega.Equal(ActionDeny))
+	})
+
+	ginkgo.Describe("read-only git shapes", func() {
+		var root string
+		var roots []string
+
+		ginkgo.BeforeEach(func() {
+			var err error
+			root, err = os.MkdirTemp("", "policy-git-root")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			roots = []string{root}
+		})
+
+		ginkgo.AfterEach(func() {
+			gomega.Expect(os.RemoveAll(root)).To(gomega.Succeed())
+		})
+
+		// %s is the temp root. ReplaceAll rather than Sprintf: an entry with no
+		// verb would otherwise collect a `%!(EXTRA …)` tail and change the command.
+		decide := func(template string) Action {
+			command := strings.ReplaceAll(template, "%s", root)
+			return DecideUnder(rules, "Bash", map[string]any{"command": command}, root, roots).Action
+		}
+
+		// The shapes below are the ones `blocked-permissions.jsonl` parked on
+		// 2026-12-14 and that no anchored prefix can express: the subcommand sits
+		// past `git -C <dir>`, or the segment is a bare variable assignment.
+		ginkgo.DescribeTable("allows a shape the anchored matcher cannot express",
+			func(template string) {
+				gomega.Expect(decide(template)).To(gomega.Equal(ActionAllow))
+			},
+			ginkgo.Entry("git -C grep",
+				"git -C %s grep -n actionable_signature origin/master -- scripts/manager-predispatch.py"),
+			ginkgo.Entry("git -C show piped to grep",
+				"git -C %s show 242b415be:scripts/manager-receipt.py | grep -n started"),
+			ginkgo.Entry("git -C ls-tree piped to grep and echo",
+				"git -C %s ls-tree -d --name-only origin/master:pkg | grep -i liveness; echo observed"),
+			ginkgo.Entry("a segment of bare variable assignments",
+				"f=/tmp/x; head -1 \"$f\""),
+			ginkgo.Entry("assignments ahead of an allowed command",
+				"a=1 b=2; ls -la"),
+		)
+
+		ginkgo.DescribeTable("still refuses a shape that is not read-only",
+			func(template string) {
+				gomega.Expect(decide(template)).To(gomega.Equal(ActionEscalate))
+			},
+			ginkgo.Entry("git push", "git push"),
+			ginkgo.Entry("git commit", "git commit -m x"),
+			// `git status` runs core.fsmonitor from the repository's own config.
+			ginkgo.Entry("git status", "git status"),
+			ginkgo.Entry("git -C add", "git -C %s add foo"),
+			ginkgo.Entry("git -C show with --output", "git -C %s show --output=/tmp/x HEAD"),
+			ginkgo.Entry("git -C outside the roots", "git -C /tmp grep -n x HEAD"),
+			ginkgo.Entry("sysctl -w", "sysctl -w kern.maxproc=1"),
+			ginkgo.Entry("launchctl", "launchctl kickstart -k gui/501/x"),
+			ginkgo.Entry("keychain security", "security find-generic-password -s x"),
+			ginkgo.Entry("a gh mutation", "gh pr merge 1 --merge"),
+			// An assignment that carries a command substitution runs a program, and
+			// a quoted regex carrying `<` is still a metacharacter: quoting is not
+			// respected by the segment splitter, so both keep parking.
+			ginkgo.Entry("an assignment carrying a substitution", "F=$(date)"),
+			ginkgo.Entry("a quoted regex carrying a metacharacter",
+				"git -C %s show HEAD:f.py | grep -n \"int(started) <= v\""),
+		)
 	})
 
 	ginkgo.Describe("IsPermissionQuestion", func() {

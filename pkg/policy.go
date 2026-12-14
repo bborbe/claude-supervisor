@@ -7,6 +7,9 @@ package pkg
 import (
 	"strings"
 	"unicode"
+
+	"github.com/bborbe/claude-supervisor/pkg/hook"
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 // Action is a policy rule's verdict.
@@ -132,6 +135,50 @@ func isEnvAssignment(token string) bool {
 
 func isLetterOrUnderscore(r rune) bool {
 	return r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+// isAssignmentSegment reports whether a segment is nothing but variable
+// assignments, which run no program on their own.
+//
+// It is deliberately NOT "the segment starts with an assignment". `PATH=/tmp/evil ls`
+// sets the environment of the program it runs, so it stays refused — only a
+// segment whose every token is an assignment is inert.
+//
+// A segment carrying a shell metacharacter is refused even when it parses as an
+// assignment, because `F=$(date)` runs `date` while looking like a variable set.
+func isAssignmentSegment(segment string) bool {
+	if hasShellMetacharacter(segment) {
+		return false
+	}
+	tokens := strings.FieldsFunc(segment, func(r rune) bool {
+		return r == ' ' || r == '\t'
+	})
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, token := range tokens {
+		if !isEnvAssignment(token) {
+			return false
+		}
+	}
+	return true
+}
+
+// gitShapeAllows reports whether a segment is a read-only git call under roots.
+//
+// `status` is refused here even though hook.gitReadOnlySubcommands lists it:
+// `git status` runs `core.fsmonitor` from the repository's own config, which a
+// worker able to write .git/config controls. The hook keeps its own behaviour;
+// this exclusion belongs to the policy engine alone.
+func gitShapeAllows(segment string, cwd string, roots []string) bool {
+	tokens := CommandTokens(segment)
+	if len(tokens) < 2 || tokens[0] != "git" {
+		return false
+	}
+	if sub, _, ok := permissiontier.GitSub(tokens); ok && sub == "status" {
+		return false
+	}
+	return hook.GitShapeAllows(tokens[1:], cwd, roots)
 }
 
 // isIdentifierRune is the character class an environment variable name may use
@@ -293,19 +340,26 @@ func isCatchAll(rule *Rule) bool {
 //
 // Substring allows never count here: they are the rules composition smuggles
 // past, which is why the anchored mode exists.
-func allSegmentsAnchoredAllow(rules []Rule, toolName string, key string, cwd string) bool {
+func allSegmentsAnchoredAllow(rules []Rule, toolName string, key string, cwd string, roots []string) bool {
 	segments := CommandSegments(key)
 	if segments == nil {
 		return false
 	}
 	for _, segment := range segments {
+		// A segment that is nothing but variable assignments runs no program.
+		if isAssignmentSegment(segment) {
+			continue
+		}
 		verdict := decideWhole(rules, toolName, segment, cwd)
-		if verdict.Action != ActionAllow {
-			return false
+		if verdict.Action == ActionAllow && verdict.Rule != nil && verdict.Rule.MatchType == "command" {
+			continue
 		}
-		if verdict.Rule == nil || verdict.Rule.MatchType != "command" {
-			return false
+		// A read-only git shape no prefix rule can express: `git -C <dir> grep`
+		// has its subcommand three tokens in, past the anchored matcher's reach.
+		if gitShapeAllows(segment, cwd, roots) {
+			continue
 		}
+		return false
 	}
 	return true
 }
@@ -324,13 +378,36 @@ func decideWhole(rules []Rule, toolName string, key string, cwd string) Verdict 
 //
 // First match wins; the caller orders per-spawn rules before the user overlay
 // before the bundled defaults, so the overlay semantics live at the call site. A
-// Bash command that only the catch-all escalated gets a second look segment by
-// segment.
+// Bash command that only the catch-all escalated gets a second look: as a
+// read-only git shape, and then segment by segment.
 func Decide(rules []Rule, toolName string, input map[string]any, cwd string) Verdict {
+	return DecideUnder(rules, toolName, input, cwd, hook.DefaultGitRoots())
+}
+
+// DecideUnder is Decide with an explicit read-only git root set.
+//
+// Roots bound where a `git -C <dir>` may point: a shape is read-only only when
+// the directory it reads resolves under one of them.
+func DecideUnder(
+	rules []Rule,
+	toolName string,
+	input map[string]any,
+	cwd string,
+	roots []string,
+) Verdict {
 	key := InputKey(input)
 	whole := decideWhole(rules, toolName, key, cwd)
-	if toolName == "Bash" && whole.Action == ActionEscalate && isCatchAll(whole.Rule) &&
-		allSegmentsAnchoredAllow(rules, toolName, key, cwd) {
+	if toolName != "Bash" || whole.Action != ActionEscalate || !isCatchAll(whole.Rule) {
+		return whole
+	}
+	if gitShapeAllows(key, cwd, roots) {
+		return Verdict{
+			Action: ActionAllow,
+			Key:    key,
+			Rule:   &Rule{Tool: "Bash", Match: "git-shape", MatchType: "git-shape", Action: ActionAllow},
+		}
+	}
+	if allSegmentsAnchoredAllow(rules, toolName, key, cwd, roots) {
 		return Verdict{
 			Action: ActionAllow,
 			Key:    key,
