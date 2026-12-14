@@ -190,9 +190,8 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 	})
 
 	ginkgo.It("leaves --state unchanged when the marker and the page agree", func() {
-		page := filepath.Join(vault, "24 Goals", "Probe Goal.md")
-		gomega.Expect(os.MkdirAll(filepath.Dir(page), 0o755)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(page, []byte("---\nstopped: true\n---\n"), 0o644)).To(gomega.Succeed())
+		body := "---\nstopped: true\n---\n"
+		page := writePage(vault, "Probe Goal", body)
 		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.stopped"), []byte("x"), 0o644)).
 			To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
@@ -200,6 +199,11 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		})
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
+		// A --state read writes nothing: the page is byte-identical and no clear runs.
+		after, err := os.ReadFile(page)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(string(after)).To(gomega.Equal(body))
+		gomega.Expect(pages.calls).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("passes no --vault to vault-cli, whose flag takes a name not the root path", func() {
