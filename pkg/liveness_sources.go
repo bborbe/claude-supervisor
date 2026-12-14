@@ -455,12 +455,12 @@ type transcriptSnapshot struct {
 // sessions) use the NEWEST mtime: any recent write is a live writer, so the
 // ambiguity can only keep the answer non-licensing.
 //
-// ⚠️ A resolved duration is reused for transcriptIdleCacheTTL. The oracle is
-// polled by several tick scripts per second and every request stat'ed every
-// matching transcript (18 % of a 60 s wrapper profile, 2026-12-13); the cache
-// collapses that to one stat per id per window. The window is far shorter than
-// TranscriptRecentThreshold, so a cached answer can never turn a recent write
-// into a stale one.
+// ⚠️ Only a RECENT answer is cached (idle <= TranscriptRecentThreshold), for at
+// most transcriptIdleCacheTTL. A stale "recent" can only fail to disprove a
+// death (the conservative direction); an "old" answer is never cached, because
+// a stale "old" would mask a transcript write that happened inside the TTL and
+// could license ABSENT for a live session. The cache collapses the per-request
+// stat storm on the common recent case without weakening the transcript guard.
 func (s *transcriptSnapshot) Idle(sid string) *time.Duration {
 	if sid == "" || strings.ContainsAny(sid, `*?[]/\`) {
 		return nil
@@ -469,7 +469,9 @@ func (s *transcriptSnapshot) Idle(sid string) *time.Duration {
 		return value
 	}
 	value := s.idleUncached(sid)
-	s.src.storeIdle(sid, value)
+	if value != nil && *value <= TranscriptRecentThreshold {
+		s.src.storeIdle(sid, value)
+	}
 	return value
 }
 
@@ -523,6 +525,14 @@ func (s *transcriptSource) storeIdle(sid string, value *time.Duration) {
 		for key, entry := range s.idleCache {
 			if now.Sub(entry.at) >= transcriptIdleCacheTTL {
 				delete(s.idleCache, key)
+			}
+		}
+		// Still full of fresh entries: evict arbitrary rows so the map is
+		// bounded by size, not only by expiry.
+		for len(s.idleCache) >= transcriptIdleCacheMaxEntries {
+			for key := range s.idleCache {
+				delete(s.idleCache, key)
+				break
 			}
 		}
 	}

@@ -193,5 +193,23 @@ var _ = ginkgo.Describe("the liveness oracle's gathering sources", func() {
 			clock.SetNow(libtime.DateTime(base.Add(transcriptIdleCacheTTL + time.Second)))
 			gomega.Expect(source.Snapshot(ctx).Idle("aaaa1111")).To(gomega.BeNil())
 		})
+
+		ginkgo.It("never reuses an old idle, so a write inside the TTL is seen", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			writeTranscript(dir, "p1", "aaaa1111-2222.jsonl", 10*time.Minute)
+			base := time.Now()
+			clock := libtime.NewCurrentDateTime()
+			clock.SetNow(libtime.DateTime(base))
+			source := NewTranscriptSource(dir, clock)
+			first := source.Snapshot(ctx).Idle("aaaa1111")
+			gomega.Expect(first).ToNot(gomega.BeNil())
+			gomega.Expect(*first).To(gomega.BeNumerically(">", TranscriptRecentThreshold))
+
+			// A write inside the TTL must be seen: the old answer was never cached.
+			gomega.Expect(os.Chtimes(filepath.Join(dir, "p1", "aaaa1111-2222.jsonl"), base, base)).To(gomega.Succeed())
+			second := source.Snapshot(ctx).Idle("aaaa1111")
+			gomega.Expect(second).ToNot(gomega.BeNil())
+			gomega.Expect(*second).To(gomega.BeNumerically("<=", TranscriptRecentThreshold))
+		})
 	})
 })
