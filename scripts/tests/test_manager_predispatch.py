@@ -463,6 +463,42 @@ class TestActionableSetGate(Base):
         self.assertIn("digest differs", out)
         self.assertEqual(self.check("AGoal")[0], self.m.EXIT_NOCHANGE)
 
+    def test_a_defer_crossing_adds_the_row_to_the_actionable_set(self):
+        """A `defer_date` crossing `now` moves the row INTO the actionable set -> CHANGE.
+
+        DoD8's false-skip negative, defer class: a future defer keeps the row out of the
+        set, so the crossing must dispatch rather than replay a table that still calls it
+        parked.
+        """
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2099-01-01")
+        self.prime("AGoal")
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2020-01-01")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_blocker_completing_moves_the_signature(self):
+        """DoD8's false-skip negative, blocker class: a blocker completing dispatches.
+
+        The blocked row's own status is unchanged; the dispatch comes from the blocker
+        row's status leaving the live-work set, which is in the signature.
+        """
+        self.write("25 Tasks/Blocker.md", TASK.format(sid="", progress=""))
+        blocked = TASK.format(sid="", progress="").replace(
+            "goals:\n    - '[[AGoal]]'",
+            "goals:\n    - '[[AGoal]]'\nblocked_by:\n    - '[[Blocker]]'",
+        )
+        self.write("25 Tasks/Blocked.md", blocked)
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/Blocker.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
 
 class TestProgressHashContract(Base):
     """Pins `progress_hash`'s derivation, which its docstring now publishes.
