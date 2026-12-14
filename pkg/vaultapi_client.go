@@ -10,11 +10,13 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -42,6 +44,70 @@ var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
 // read as one 10 s ceiling and cost 54.6 MB. The caller retries on the next
 // tick instead.
 var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
+
+// ErrVaultAPITimeout reports that a vault-api request did not answer within the
+// client's timeout. It is deliberately NOT ErrVaultAPIUnavailable: a timeout
+// says the service is up and slow, while "unavailable" says it could not be
+// reached — and collapsing the two sent a goal manager hunting the wrong
+// endpoint while vault-api was answering in milliseconds.
+var ErrVaultAPITimeout = stderrors.New("vault-api timed out")
+
+// ErrVaultAPIConnectionRefused reports that the vault-api socket actively
+// refused the connection — the process is not listening.
+var ErrVaultAPIConnectionRefused = stderrors.New("vault-api connection refused")
+
+// ErrVaultAPIUnreachable reports that the vault-api host could not be resolved
+// or reached at all (a DNS failure or another transport error).
+var ErrVaultAPIUnreachable = stderrors.New("vault-api unreachable")
+
+// isVaultAPIOutage reports whether err means "the index could not be trusted",
+// across every class this client emits for that condition. Callers that used to
+// test ErrVaultAPIUnavailable alone keep their behaviour through this helper.
+func isVaultAPIOutage(err error) bool {
+	return stderrors.Is(err, ErrVaultAPIUnavailable) ||
+		stderrors.Is(err, ErrVaultAPITimeout) ||
+		stderrors.Is(err, ErrVaultAPIConnectionRefused) ||
+		stderrors.Is(err, ErrVaultAPIUnreachable)
+}
+
+// vaultAPITransportError classifies a failed HTTP round trip into one of the
+// three transport classes so a reader can tell a slow service from a dead one.
+//
+// The timeout message names the configured bound and the request path, so the
+// text a manager reads carries both without needing to open the source.
+func vaultAPITransportError(
+	ctx context.Context,
+	path string,
+	timeout time.Duration,
+	err error,
+) error {
+	var netErr net.Error
+	if stderrors.Is(err, context.DeadlineExceeded) ||
+		(stderrors.As(err, &netErr) && netErr.Timeout()) {
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPITimeout,
+			"vault-api timed out after %s for %s",
+			timeout,
+			path,
+		)
+	}
+	if stderrors.Is(err, syscall.ECONNREFUSED) {
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPIConnectionRefused,
+			"vault-api connection refused for %s",
+			path,
+		)
+	}
+	return errors.Wrapf(
+		ctx,
+		ErrVaultAPIUnreachable,
+		"vault-api unreachable for %s: %v",
+		path,
+		err,
+	)
+}
 
 // VaultAPIRow is one row as the list endpoints report it.
 //
@@ -624,12 +690,12 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if base == "" {
 		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
 	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = DefaultVaultAPITimeout
+	}
 	client := c.HTTPClient
 	if client == nil {
-		timeout := c.Timeout
-		if timeout == 0 {
-			timeout = DefaultVaultAPITimeout
-		}
 		client = &http.Client{Timeout: timeout}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
@@ -644,15 +710,9 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
-		// Name the leg and its own elapsed time: a caller reading two failures
-		// must be able to see "5 s twice", never infer one 10 s ceiling.
-		return errors.Wrapf(
-			ctx,
-			ErrVaultAPIUnavailable,
-			"call vault-api %s after %s",
-			path,
-			time.Since(started).Round(time.Millisecond),
-		)
+		// The transport classifier names the bound and the path, so a reader
+		// sees each leg's own failure rather than one inferred 10 s ceiling.
+		return vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
@@ -761,12 +821,12 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 	if base == "" {
 		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
 	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = DefaultVaultAPITimeout
+	}
 	client := c.HTTPClient
 	if client == nil {
-		timeout := c.Timeout
-		if timeout == 0 {
-			timeout = DefaultVaultAPITimeout
-		}
 		client = &http.Client{Timeout: timeout}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
@@ -778,7 +838,7 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+		return false, vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
