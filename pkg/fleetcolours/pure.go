@@ -201,6 +201,7 @@ func shortID(sid string) string {
 func Main(argv []string, deps MainDeps) int {
 	var session string
 	asJSON := false
+	pidTTYs := false
 	for index := 0; index < len(argv); index++ {
 		switch argv[index] {
 		case "--all":
@@ -214,10 +215,25 @@ func Main(argv []string, deps MainDeps) int {
 			}
 		case "--json":
 			asJSON = true
+		case "--pid-ttys":
+			// ⚠️ Exposes what `who-needs-me.py` needs: the pid → tty map, which is
+			// internal to `Read` and otherwise unreachable from a subprocess.
+			pidTTYs = true
 		default:
 			fmt.Fprintf(deps.Stderr, "unknown argument: %s\n", argv[index])
 			return 2
 		}
+	}
+	if pidTTYs {
+		ttys, ok := deps.TTys()
+		if !ok {
+			// ⚠️ Exit 1, not an empty object: a failed `ps` is not an empty machine.
+			fmt.Fprintln(deps.Stderr, "ps unreadable — pid→tty withheld")
+			return 1
+		}
+		encoded, _ := json.MarshalIndent(ttys, "", "  ")
+		fmt.Fprintln(deps.Stdout, string(encoded))
+		return 0
 	}
 	if !deps.SessionsExist() {
 		fmt.Fprintln(deps.Stderr, "no ~/.claude/sessions")
@@ -263,6 +279,8 @@ type MainDeps struct {
 	Stderr        io.Writer
 	SessionsExist func() bool
 	Read          func(prefix string) Census
+	// TTys is pid → tty, and false when the query failed.
+	TTys func() (map[int]string, bool)
 }
 
 // rowsAsMaps adapts rows for CountsOf.

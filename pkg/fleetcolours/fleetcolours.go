@@ -505,3 +505,16 @@ func lastIndexByte(haystack []byte, c byte) int {
 func indexByte(haystack []byte, c byte) int {
 	return bytes.IndexByte(haystack, c)
 }
+
+// PIDTTYsOf is pid → tty for every live `claude` process, and whether the query could be
+// run at all.
+//
+// ⚠️ **Exported so a subprocess consumer can reach it.** `who-needs-me.py` needs exactly
+// this map and cannot import Go; without a surface it would keep its own `ps` parser, which
+// is the second-implementation drift this package exists to remove.
+//
+// ⚠️ **false, never an empty map, for a failed query** — a failed `ps` cannot prove a
+// session has no tty any more than it can prove one has.
+func PIDTTYsOf(ctx context.Context, cfg Config) (map[int]string, bool) {
+	return probePIDTTYs(ctx, cfg)
+}

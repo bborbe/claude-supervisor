@@ -143,3 +143,23 @@ var _ = Describe("Main", func() {
 		Expect(fleetcolours.Main([]string{"--session", "zzz"}, deps(&out, true, nil))).To(Equal(1))
 	})
 })
+
+var _ = Describe("--pid-ttys", func() {
+	It("emits the pid→tty map, and exits 1 when the query failed", func() {
+		var out bytes.Buffer
+		d := fleetcolours.MainDeps{
+			Stdout: &out, Stderr: &bytes.Buffer{},
+			SessionsExist: func() bool { return true },
+			Read:          func(string) fleetcolours.Census { return fleetcolours.Census{} },
+			TTys:          func() (map[int]string, bool) { return map[int]string{42: "/dev/ttys001"}, true },
+		}
+		Expect(fleetcolours.Main([]string{"--pid-ttys"}, d)).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring(`"42": "/dev/ttys001"`))
+
+		var out2 bytes.Buffer
+		d.Stdout = &out2
+		d.TTys = func() (map[int]string, bool) { return nil, false }
+		Expect(fleetcolours.Main([]string{"--pid-ttys"}, d)).To(Equal(1),
+			"a failed ps is not an empty machine")
+	})
+})
