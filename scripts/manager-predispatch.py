@@ -1791,6 +1791,10 @@ ROLE_MAP = os.environ.get("SUPERVISOR_ROLE_MAP") or os.path.expanduser(
 )
 
 
+_PANES_UNREAD = object()
+_PANES = _PANES_UNREAD
+
+
 def panes():
     """Every WezTerm pane, or `None` when the query FAILED.
 
@@ -1803,7 +1807,28 @@ def panes():
     where WezTerm is not installed there is nothing for it to apply to. Only
     `FileNotFoundError` reads that way; any other `OSError` (a mux socket that is
     gone) is a genuine failure and stays `None`. See `docs/pane-reads.md`.
+
+    ⚠️ **One `wezterm cli list` per process, cached for the run — and that is what
+    bounds the run.** `is_held` asks this per tracked row, so an uncached read spawned
+    one subprocess per row, each with its own 10 s ceiling: measured 2026-12-14 on the
+    live `private-personal` subject, `--print` spawned 112 and `--save` 224 of them.
+    Against an 11 s baseline the same `--print` took 101 s once each call cost 0.5 s,
+    and at the ceiling the count is 1 120 s — so the multi-minute "hang" in
+    [[The Pre-Dispatch Gate Hangs on Print and Save So the Round Snapshot Is Never
+    Written]] is this multiplication, not one blocking call. Caching `None` too is
+    deliberate: a mux that is down must cost its ceiling once, not once per row.
+
+    A run's digest is decided from one listing, so a second read could only mix two
+    listings into one verdict — the cache makes the answer consistent as well as cheap.
     """
+    global _PANES
+    if _PANES is _PANES_UNREAD:
+        _PANES = _read_panes()
+    return _PANES
+
+
+def _read_panes():
+    """The raw `wezterm cli list` read behind `panes()` — never called per row."""
     try:
         result = subprocess.run(
             ["wezterm", "cli", "list", "--format", "json"],
