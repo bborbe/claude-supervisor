@@ -131,6 +131,33 @@ func StoreErrorCode(body []byte) string {
 	return payload.Error.Code
 }
 
+// StoreExplanation is the store's own `error.message` from a refused response, or "".
+//
+// ⚠️ A bare `FAILED: store returned 400` names a status, not a cause. The body carries the
+// reason — `resolved_by "…" and invocation_id "…" name different invocations` — and without
+// it a reader has to re-derive the failure from the store's own logs. Measured 2026-12-13:
+// seven cards failed this way and the reason stayed invisible for the whole incident because
+// only the status was printed.
+func StoreExplanation(body []byte) string {
+	var payload struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	message := strings.TrimSpace(payload.Error.Message)
+	if message == "" {
+		return ""
+	}
+	if code := payload.Error.Code; code != "" {
+		return code + ": " + message
+	}
+	return message
+}
+
 // AnswerConflictLine is the line for a 409 on an answer, named by the store's own code.
 //
 // `verb` is the act this branch must not take next — "send" for a message item, "deliver"
@@ -193,6 +220,10 @@ type AnswerOptions struct {
 // absent one, so a blank would read as a manager resolution. `decision` and `answer` follow
 // the same rule — an omitted decision would otherwise store a *present* field holding no
 // verdict.
+//
+// `resolved_by` is also omitted when an `invocation_id` is supplied: the two name the same
+// binding through different channels, and the store refuses a body carrying both unless they
+// are byte-identical. See the comment on the body below.
 func PostAnswer(
 	ctx context.Context,
 	cfg Config,
@@ -200,8 +231,23 @@ func PostAnswer(
 	answer map[string]any,
 	options ...AnswerOptions,
 ) (Answer, error) {
+	invocationID := ""
+	if len(options) > 0 {
+		invocationID = options[0].InvocationID
+	}
 	body := map[string]any{"answered_by": answeredBy}
-	if resolvedBy != "" {
+	// ⚠️ `resolved_by` and `invocation_id` are mutually exclusive, and the store enforces it:
+	// a body carrying both whose values disagree is refused `400 VALIDATION_ERROR: resolved_by
+	// "<session>" and invocation_id "<hex>" name different invocations`
+	// (`attention-controller` `pkg/handler/attention-answer.go` `answerResolver`). When a live
+	// claim exists the store DERIVES `resolved_by = "invocation:" + id`, so sending the
+	// session beside it is not a harmless extra — it is the one shape the route rejects, and
+	// it made every held permission card unanswerable: measured 2026-12-13 on seven cards
+	// (`e4db99c6`, `f401bc18`, `93d31d53`, `b9d7db4e`, `339dd323`, `67d29359`, `7e72c9c7`),
+	// every one a 400 from this arm, including the retry that exists to fix a claim mismatch.
+	if invocationID != "" {
+		body["invocation_id"] = invocationID
+	} else if resolvedBy != "" {
 		body["resolved_by"] = resolvedBy
 	}
 	if decision != "" {
@@ -209,9 +255,6 @@ func PostAnswer(
 	}
 	if answer != nil {
 		body["answer"] = answer
-	}
-	if len(options) > 0 && options[0].InvocationID != "" {
-		body["invocation_id"] = options[0].InvocationID
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {

@@ -74,11 +74,34 @@ func deferTeardownDeps() deferteardown.MainDeps {
 				},
 			)
 		},
-		Find: func(kind, name string) string {
-			return deferteardown.FindPage("/", kind, name, func(path string) bool {
+		// ⚠️ **The root is the caller's, never a constant.** This closure used to pass "/", which
+		// built "//25 Tasks/<name>.md" for every lookup: nothing resolved, the tree was always
+		// empty, and every teardown closed nothing while reporting `all closed`. Measured
+		// 2026-12-14 — a dry-run over a topic with seven session-carrying rows returned none.
+		Find: func(root, kind, name string) string {
+			return deferteardown.FindPage(root, kind, name, func(path string) bool {
 				info, err := os.Stat(path)
 				return err == nil && !info.IsDir()
 			})
+		},
+		ListPages: func(root, kind string) []string {
+			for _, dir := range deferteardown.SubjectDirs[kind] {
+				entries, err := os.ReadDir(filepath.Join(root, dir))
+				if err != nil {
+					continue
+				}
+				names := make([]string, 0, len(entries))
+				for _, entry := range entries {
+					if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+						continue
+					}
+					names = append(names, strings.TrimSuffix(entry.Name(), ".md"))
+				}
+				if len(names) > 0 {
+					return names
+				}
+			}
+			return nil
 		},
 		ReadPage: func(path string) (map[string]string, string) {
 			raw, err := os.ReadFile(path)
