@@ -47,11 +47,23 @@ const maxBackfillBytes = 8 << 20
 // opened. It is what lets a successor distinguish history it is re-reading from a
 // turn that just closed, which is the difference between filing a verdict and
 // re-filing one the row already carries.
+//
+// ⚠️ **`fresh` decides where that boundary is, and it is NOT "when this goroutine
+// happened to run".** A file `startChild` created is empty at creation, so nothing
+// in it is history: the child may have answered before the tailer was scheduled
+// (the spawn does a store write between cmd.Start and here, and CI's package
+// parallelism delays the goroutine further), and taking the boundary from the
+// file's size at open then classified the turn's `result` as a replay —
+// applyResult returns early on a replayed result, so the terminal verdict was
+// never filed and the spec sat on `ledger.signal` for its five-minute guard.
+// Adoption is the opposite case: that file genuinely has a previous daemon's
+// history, and the boundary is its size at open.
 func tailFile(
 	ctx context.Context,
 	path string,
 	onLine func(seq int, line []byte, replayed bool),
 	gone func() bool,
+	fresh bool,
 ) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -68,9 +80,17 @@ func tailFile(
 	// skipped head is excluded from the replay range rather than counted as live.
 	var replayEnd int64
 	sizeKnown := false
-	if info, statErr := file.Stat(); statErr == nil {
-		replayEnd = info.Size()
+	switch {
+	case fresh:
+		// The file was created empty by this process, so every line in it is live
+		// no matter how late the tailer was scheduled. Zero, not the current size.
+		replayEnd = 0
 		sizeKnown = true
+	default:
+		if info, statErr := file.Stat(); statErr == nil {
+			replayEnd = info.Size()
+			sizeKnown = true
+		}
 	}
 	// The fallback is the sequence number, which is only right for an unskipped
 	// file; the seek is what actually knows where the read will start.
