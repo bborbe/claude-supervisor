@@ -202,10 +202,10 @@ type ReportInput struct {
 func RenderReport(in ReportInput) (report, refusalToken string) {
 	lines := []string{
 		fmt.Sprintf(
-			"🔄 restart-precheck · session %s · pid %d · %q",
+			"🔄 restart-precheck · session %s · pid %d · %s",
 			shortSessionID(in.SessionID),
 			in.PID,
-			in.Name,
+			pythonRepr(in.Name),
 		),
 		fmt.Sprintf("   status: %s · kind: %s", in.Status, in.Kind),
 		"   cwd: " + orNone(in.CWD),
@@ -260,6 +260,23 @@ func DirtyWorktreeDetail(sessionID, cwd string, tracked int) string {
 		cwd,
 		tracked,
 	)
+}
+
+// pythonRepr renders a string the way the Python report does (`{name!r}`).
+//
+// ⚠️ `%q` is NOT the equivalent — Go always quotes with `"`. Python prefers `'`,
+// and switches to `"` only when the string holds a `'` and no `"`. A session
+// named `The Fleet's …` renders `"The Fleet's …"` there and `'The Fleet\'s …'`
+// under a single-quote-only rule, so a byte comparison of the first line fails on
+// a cosmetic difference.
+func pythonRepr(v string) string {
+	quote := "'"
+	if strings.Contains(v, "'") && !strings.Contains(v, `"`) {
+		quote = `"`
+	}
+	escaped := strings.ReplaceAll(v, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, quote, `\`+quote)
+	return quote + escaped + quote
 }
 
 // shortSessionID is the 8-character prefix every report line uses.
