@@ -174,7 +174,11 @@ const (
 //
 // Text beginning with `/` is a slash command and must be on the allowlist: the
 // child runs it as a command, so what can be queued has to be the same reviewable
-// set run_slash_command admits. Anything else is a message.
+// set run_slash_command admits. The one addition is a `/goal <condition>` line,
+// which set_goal and the fleet goal verb write into a busy child's inbox so the
+// goal runs at its next turn boundary; it is validated by the goal path's own
+// rules rather than by the slash allowlist, because `/goal` carries free text.
+// Anything else is a message.
 func newInboxItem(
 	ctx context.Context,
 	request InboxRequest,
@@ -189,10 +193,10 @@ func newInboxItem(
 	}
 	kind := MessageInboxItemKind
 	if strings.HasPrefix(request.Text, "/") {
-		if !isAllowedSlashCommand(request.Text) {
+		if !isAllowedSlashCommand(request.Text) && !isAllowedGoalCommand(request.Text) {
 			return InboxItem{}, errors.Wrapf(
 				ctx, ErrSlashCommandNotAllowed,
-				"command %q is not allowlisted (allowed: %s)",
+				"command %q is not allowlisted (allowed: %s, /goal <condition>)",
 				request.Text, allowedSlashCommandSummary(),
 			)
 		}
