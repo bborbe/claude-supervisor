@@ -19,6 +19,10 @@ bin=${1:?usage: check-version-answers.sh <path-to-binary>}
 bound=${VERSION_PROBE_SECONDS:-10}
 
 [ -x "$bin" ] || { echo "  ✗ $bin is not an executable" >&2; exit 1; }
+# `timeout` is coreutils: always present in CI, not on a bare macOS. Name the
+# gap rather than reporting a missing command as a binary that failed to answer.
+command -v timeout >/dev/null 2>&1 \
+  || { echo "  ✗ timeout is not installed (coreutils) — cannot bound the probe" >&2; exit 1; }
 
 out=$(timeout "$bound" "$bin" --version) || {
   echo "  ✗ $bin --version did not answer within ${bound}s" >&2
