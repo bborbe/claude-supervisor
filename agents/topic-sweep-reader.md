@@ -124,7 +124,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
    live. A goal's own manager is resolved per goal by `takeover-leg.py` at the act leg.
    ⚠️ **The old N = 3 per-goal slot cap is retired** — do not print it.
 
-5. **Render the table** with `python3 .../scripts/box-table.py`, whose stdin contract is
+5. **Render the table** with `claude-wrapper box-table`, whose stdin contract is
    `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md` — **that file is the single source for the
    frame, columns, widths and icons.** Never hand-draw the box.
 
