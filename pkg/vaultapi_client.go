@@ -125,6 +125,9 @@ type VaultAPIRow struct {
 	Recurring    string  `json:"recurring"`
 	CreatedDate  *string `json:"created_date,omitempty"`
 	JobStartedAt *string `json:"job_started_at,omitempty"`
+	// TaskType is the page's `task_type:` — the marker that says a record was
+	// agent-minted, which the unclaimable scan requires before it counts a row.
+	TaskType string `json:"task_type"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
