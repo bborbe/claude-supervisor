@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package driveledger_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/driveledger"
+)
+
+func TestDriveLedger(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "drive-ledger suite")
+}
+
+// These cover the CLI argument surface, which the parity fixture CANNOT see: every
+// captured case passes a well-formed subcommand.
+var _ = ginkgo.Describe("drive-ledger argument handling", func() {
+	var ledger string
+
+	ginkgo.BeforeEach(func() {
+		ledger = filepath.Join(ginkgo.GinkgoT().TempDir(), "ledger.json")
+		gomega.Expect(os.Setenv("SUPERVISOR_DRIVE_LEDGER", ledger)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Unsetenv("SUPERVISOR_DRIVE_LEDGER") })
+	})
+
+	run := func(argv []string, stdin string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		exit := driveledger.Run(argv, strings.NewReader(stdin), &stdout, &stderr)
+		return exit, stdout.String(), stderr.String()
+	}
+
+	ginkgo.It("refuses a missing subcommand", func() {
+		exit, stdout, stderr := run(nil, "")
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("required: command"))
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses an unknown subcommand", func() {
+		exit, _, stderr := run([]string{"nope"}, "")
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("invalid choice: 'nope'"))
+	})
+
+	ginkgo.It("refuses an unknown flag", func() {
+		exit, _, stderr := run([]string{"read", "--wat"}, "")
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("unrecognized arguments: --wat"))
+	})
+
+	ginkgo.It("honours SUPERVISOR_DRIVE_LEDGER", func() {
+		exit, stdout, _ := run([]string{"read"}, "")
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(stdout).To(gomega.ContainSubstring(`"entries": []`))
+	})
+
+	ginkgo.It("writes the ledger through the env path on merge", func() {
+		exit, stdout, _ := run([]string{"merge"},
+			`{"round":"r1","entries":[{"session_id":"aaaaaaaa","verdict":"revive"}]}`)
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(stdout).To(gomega.ContainSubstring("ledger written: 1 entries · r1 · bak: no"))
+		body, err := os.ReadFile(ledger)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(body)).To(gomega.ContainSubstring(`"session_id": "aaaaaaaa"`))
+	})
+
+	ginkgo.It("prints nothing on stdout when it refuses", func() {
+		exit, stdout, _ := run([]string{"merge"}, `{"round":"r","entries":[{"session_id":"a","verdict":"nope"}]}`)
+		gomega.Expect(exit).To(gomega.Equal(driveledger.Refused))
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+		_, err := os.Stat(ledger)
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
+	})
+})

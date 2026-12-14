@@ -45,7 +45,15 @@ RETAINED = ("blocked", "unverifiable")
 NEEDS_STEP_4 = "needs-step-4"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEDGER_SCRIPT = os.path.join(HERE, "drive-ledger.py")
+#: The compiled wrapper that carries the ported helpers — `drive-ledger` replaced
+#: `scripts/drive-ledger.py` on 2026-12-14. An ABSOLUTE default, never a bare name: a
+#: launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
+#: `claude-wrapper` does not resolve. `CLAUDE_WRAPPER_BIN` is the seam a test (or a host
+#: with a non-standard install) overrides — the same convention `flagged-blockers.py`
+#: and `fleet-keeper` use.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: The command a `RETAINED` line names as the probe that produced its result.
@@ -57,17 +65,22 @@ PROBE_COMMAND = "python3 scripts/drive-retained.py reprobe"
 
 def read_ledger(script=None):
     """(ledger, None) or (None, reason). Never treats a refusal as an empty ledger."""
+    command = (
+        [sys.executable, str(script), "read"]
+        if script
+        else [CLAUDE_WRAPPER, "drive-ledger", "read"]
+    )
     out = subprocess.run(
-        [sys.executable, str(script or LEDGER_SCRIPT), "read"],
+        command,
         capture_output=True,
         text=True,
     )
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "drive-ledger.py read refused"
+        return None, (out.stderr or "").strip() or "drive-ledger read refused"
     try:
         return json.loads(out.stdout), None
     except ValueError as exc:
-        return None, "drive-ledger.py read emitted unparseable JSON: %s" % exc
+        return None, "drive-ledger read emitted unparseable JSON: %s" % exc
 
 
 def read_task(path):
@@ -365,7 +378,7 @@ def main(argv=None):
     reprobe.add_argument(
         "--ledger-script",
         default=None,
-        help="path to drive-ledger.py (default: the sibling copy)",
+        help="path to a Python drive-ledger (test override); default runs claude-wrapper drive-ledger read",
     )
     render = sub.add_parser(
         "render", help="print the payload's RETAINED and PARKED blocks, one line per row"
@@ -373,7 +386,7 @@ def main(argv=None):
     render.add_argument(
         "--ledger-script",
         default=None,
-        help="path to drive-ledger.py (default: the sibling copy)",
+        help="path to a Python drive-ledger (test override); default runs claude-wrapper drive-ledger read",
     )
     render.add_argument(
         "--json-out",
