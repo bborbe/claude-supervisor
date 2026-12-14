@@ -61,7 +61,6 @@ var _ = ginkgo.Describe("PositiveFloatEnv", func() {
 			gomega.Expect(value).To(gomega.Equal(0.0))
 			var refused attentionaskpost.ConfigRefusedError
 			gomega.Expect(stderrors.As(err, &refused)).To(gomega.BeTrue())
-			// The refusal names the offending value, not just the variable.
 			gomega.Expect(refused.Message).To(gomega.ContainSubstring("ATTENTION_ASK_TTL_HOURS='"))
 			gomega.Expect(refused.Message).To(gomega.ContainSubstring("is not a number in (0, 8760]"))
 		},
@@ -249,7 +248,6 @@ var _ = ginkgo.Describe("SubjectOf", func() {
 		gomega.Expect(err.Error()).To(gomega.Equal(msgSubjectPage))
 	})
 
-	// The two refusal classes must stay distinguishable — they differ in stream and code.
 	ginkgo.It("is a SubjectPageError, not a ConfigRefusedError", func() {
 		_, err := attentionaskpost.SubjectOf("badformat")
 		var subjectPage attentionaskpost.SubjectPageError

@@ -119,7 +119,6 @@ var _ = ginkgo.Describe("attention-ask subcommand", func() {
 			gomega.Expect(code).To(gomega.Equal(test.Exit),
 				"case %q: exit code", test.Name)
 			if attentionAskExitCodeOnlyCases[test.Name] {
-				// Argument-parser class: exit code only, by construction.
 				continue
 			}
 			gomega.Expect(stdout).To(gomega.Equal(test.Stdout),
