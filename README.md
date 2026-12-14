@@ -302,11 +302,17 @@ The supervisor's daemon and its PreToolUse hook are Go, and live in this repo
 | `pkg/` | the daemon's packages (`handler`, `a2a`, `hook`, `sweepgate`, `fleetsnapshot`, …) |
 
 ```bash
-make build          # build the daemon
-make install        # codesign + install to ~/.local/bin/claude-wrapper
+make build          # build the daemon to /tmp/claude-wrapper
+make install        # go install into $GOPATH/bin (local dev only — the cask wins on PATH)
 make install-hook   # build cmd/hook, smoke-test it, swap into ~/.claude/hooks/hook
 make go-test        # the Go suite
 ```
+
+The cask binary `/opt/homebrew/bin/claude-wrapper` is signed with the stable
+identity `de.bborbe.claude-wrapper` by the launchd shim
+`~/.local/bin/claude-wrapper.sh` before `exec` — Homebrew's cask post-install
+hook runs sandboxed and cannot reach the login keychain. `make install` is not
+part of the signing path.
 
 The installed names stay `claude-wrapper` on purpose: the launchd label
 (`de.bborbe.claude-wrapper`), the `~/.local/bin/claude-wrapper.sh` shim and the
