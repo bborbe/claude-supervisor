@@ -67,11 +67,27 @@ homebrew_casks:
     commit_author:
       name: goreleaser-bot
       email: goreleaser@benjamin-borbe.de
-    # The binary is signed locally with a self-signed identity, not notarised, so
-    # strip the download quarantine or the first launch hits Gatekeeper.
+    # The binary is signed with a local self-signed identity, not notarised, so a
+    # download quarantine makes Gatekeeper refuse the exec BEFORE `main`: the process
+    # exists with a pid and a handful of descriptors, never binds its listener, and
+    # `--version` never returns. Measured 2026-12-14 on v0.484.2: EXIT=124, 7 file
+    # descriptors, no sockets, empty stdout and stderr — while the same file with the
+    # xattr removed prints and exits 0. launchd reports the job `running` throughout,
+    # so the fleet loses its supervisor while nothing looks wrong.
+    #
+    # Both steps are mandatory, so an install can no longer end with a dead daemon:
+    #   1. strip, then ASSERT the xattr is gone. The strip's own exit code cannot be
+    #      the gate — `xattr -d` fails when there was nothing to remove, which would
+    #      fail every clean install — so the assertion on `xattr -p` decides.
+    #   2. probe `--version` under a 10 s bound, so a binary that blocks before
+    #      `main` fails the install instead of hanging it forever.
     hooks:
       post:
         install_steps: |
           on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/claude-wrapper"], must_succeed: false
+            run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
+            # stderr is suppressed: when the bound fires, sh prints its own
+            # `Killed: 9` job line, which reads like a second failure on top of the
+            # install's own. The exit code is the verdict.
+            run "/bin/sh", args: ["-c", "\"$1\" --version >/dev/null 2>&1 & p=$!; ( sleep 10; kill -9 \"$p\" 2>/dev/null ) & w=$!; wait \"$p\"; rc=$?; kill \"$w\" 2>/dev/null; wait \"$w\" 2>/dev/null; exit $rc", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true, print_stderr: false
           end
