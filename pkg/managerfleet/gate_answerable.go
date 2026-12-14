@@ -17,6 +17,24 @@ import (
 // it, so it must never be returned for "the store said no".
 var errStoreUnreadable = stderrors.New("attention store unreadable")
 
+// noDeliveryReportError is the answered-without-delivery refusal. It carries the
+// item id because the Python names it — `StoreUnreadable(f"no readable delivery
+// report for {item_id}")` — and the 22-case replay compares that message.
+//
+// A typed error rather than fmt.Errorf: this path carries no ctx for
+// errors.Wrapf, and Unwrap keeps the sentinel recognisable by errors.Is.
+type noDeliveryReportError struct {
+	ItemID string
+}
+
+// Error implements the error interface.
+func (e noDeliveryReportError) Error() string {
+	return errStoreUnreadable.Error() + ": no readable delivery report for " + e.ItemID
+}
+
+// Unwrap exposes the sentinel so errors.Is(err, errStoreUnreadable) still holds.
+func (e noDeliveryReportError) Unwrap() error { return errStoreUnreadable }
+
 // headlessEntrypoint is the only pane-less entrypoint measured in the fleet.
 // Any other value — and an absent one — falls through to the pane join, which is
 // fail-safe.
@@ -168,14 +186,10 @@ func cardIsLiveChannel(itemID string, get StoreGetter) (bool, error) {
 	}
 	report, ok := reportRaw.(map[string]any)
 	if !ok {
-		// %w, not errors.Wrapf: this path carries no ctx, and the wrap has to keep
-		// the sentinel recognisable. The message matches the Python's
-		// `StoreUnreadable(f"no readable delivery report for {item_id}")` — the
-		// 22-case replay compares it.
-		return false, fmt.Errorf("%w: no readable delivery report for %s", errStoreUnreadable, itemID)
+		return false, noDeliveryReportError{ItemID: itemID}
 	}
 	if _, has := report["status"]; !has {
-		return false, fmt.Errorf("%w: no readable delivery report for %s", errStoreUnreadable, itemID)
+		return false, noDeliveryReportError{ItemID: itemID}
 	}
 	status, _ := report["status"].(string)
 	return status == "delivered", nil
