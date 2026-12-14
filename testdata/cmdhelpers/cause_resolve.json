@@ -1,0 +1,422 @@
+[
+  {
+    "name": "own log asserts (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"asserted\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"=== python log tail ===\\n2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\\n2026-11-14T14:58:48Z idle-reaper-tick candidates=1 closed 1 past the 15-min trigger\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "own log asserts (text)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl"
+    ],
+    "stdout": "asserted: reaper\nline: 2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\nsession: aaaaaaaa-1111-2222-3333-444444444444\nledger: closed/absent-from-sources at 2026-11-14T14:44:00.060080+00:00\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"=== python log tail ===\\n2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\\n2026-11-14T14:58:48Z idle-reaper-tick candidates=1 closed 1 past the 15-min trigger\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "sibling log is never borrowed (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no line in the session's own log names it and states an action\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Reading the task file, then the repo.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"The file 25 Tasks/Some Task.md has been read successfully.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n",
+      "sessions/bbbbbbbb-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"=== python log tail ===\\n2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\"}]},\"session_id\":\"bbbbbbbb-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "sibling log is never borrowed (text)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl"
+    ],
+    "stdout": "unverified: no line in the session's own log names it and states an action\nsession: aaaaaaaa-1111-2222-3333-444444444444\nledger: closed/absent-from-sources at 2026-11-14T14:44:00.060080+00:00\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Reading the task file, then the repo.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"The file 25 Tasks/Some Task.md has been read successfully.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n",
+      "sessions/bbbbbbbb-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"=== python log tail ===\\n2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\"}]},\"session_id\":\"bbbbbbbb-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "names but does not assert (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"names-but-does-not-assert: '2026-11-14T14:36:04Z drain: session aaaaaaaa-1111-2222-3333-444444444444 at turn boundary (state idle)' names the session but describes a turn boundary, not an end\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"2026-11-14T14:36:04Z drain: session aaaaaaaa-1111-2222-3333-444444444444 at turn boundary (state idle)\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "names but does not assert (text)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl"
+    ],
+    "stdout": "unverified: names-but-does-not-assert: '2026-11-14T14:36:04Z drain: session aaaaaaaa-1111-2222-3333-444444444444 at turn boundary (state idle)' names the session but describes a turn boundary, not an end\nsession: aaaaaaaa-1111-2222-3333-444444444444\nledger: closed/absent-from-sources at 2026-11-14T14:44:00.060080+00:00\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"2026-11-14T14:36:04Z drain: session aaaaaaaa-1111-2222-3333-444444444444 at turn boundary (state idle)\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "refusal outcome is not a cause (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no line in the session's own log names it and states an action\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=not-idle-long-enough trigger=idle-15min\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "refusal outcome is not a cause (text)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl"
+    ],
+    "stdout": "unverified: no line in the session's own log names it and states an action\nsession: aaaaaaaa-1111-2222-3333-444444444444\nledger: closed/absent-from-sources at 2026-11-14T14:44:00.060080+00:00\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=not-idle-long-enough trigger=idle-15min\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "nested content block (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"asserted\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_01\",\"content\":[{\"type\":\"text\",\"text\":\"=== python log tail ===\\n2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\"}]}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "nested content block (text)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl"
+    ],
+    "stdout": "asserted: reaper\nline: 2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\nsession: aaaaaaaa-1111-2222-3333-444444444444\nledger: closed/absent-from-sources at 2026-11-14T14:44:00.060080+00:00\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_01\",\"content\":[{\"type\":\"text\",\"text\":\"=== python log tail ===\\n2026-11-14T14:58:48Z idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed trigger=idle-15min\"}]}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "absent session directory (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no own log at <ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl \\u2014 the session directory is absent (reaped or never written)\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n"
+    }
+  },
+  {
+    "name": "absent session directory (text)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl"
+    ],
+    "stdout": "unverified: no own log at <ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl \u2014 the session directory is absent (reaped or never written)\nsession: aaaaaaaa-1111-2222-3333-444444444444\nledger: closed/absent-from-sources at 2026-11-14T14:44:00.060080+00:00\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n"
+    }
+  },
+  {
+    "name": "session directory without an events file (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no own log at <ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl \\u2014 the session directory is absent (reaped or never written)\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n"
+    }
+  },
+  {
+    "name": "empty events file (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no line in the session's own log names it and states an action\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "\n"
+    }
+  },
+  {
+    "name": "a non-JSON line does not stop the scan (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"asserted\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "not json at all\n{\"message\": \"idle-reaper-tick session=aaaaaaaa-1111-2222-3333-444444444444 verb=reap outcome=closed\"}\n"
+    }
+  },
+  {
+    "name": "a plain string message is scanned (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"asserted\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"message\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\"}\n"
+    }
+  },
+  {
+    "name": "a short id in the log matches the full id (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"job=idle-reaper action=closed sid=aaaaaaaa idle=15m\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"asserted\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"message\": \"job=idle-reaper action=closed sid=aaaaaaaa idle=15m\"}\n"
+    }
+  },
+  {
+    "name": "a short id from the caller matches the full id in the log (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": null,\n  \"reason\": \"no own log at <ROOT>/sessions/aaaaaaaa/events.jsonl \\u2014 the session directory is absent (reaped or never written)\",\n  \"sid\": \"aaaaaaaa\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"message\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\"}\n"
+    }
+  },
+  {
+    "name": "a ledger without a matching record (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": null,\n  \"line\": null,\n  \"reason\": \"no line in the session's own log names it and states an action\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\": \"transition\", \"sid\": \"bbbbbbbb-1111-2222-3333-444444444444\", \"state\": \"closed\", \"reason\": \"absent-from-sources\", \"recorded_at\": \"2026-12-10T00:00:00Z\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Reading the task file, then the repo.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"The file 25 Tasks/Some Task.md has been read successfully.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "an absent ledger file (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/nope.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": null,\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": null,\n  \"line\": null,\n  \"reason\": \"no line in the session's own log names it and states an action\",\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"unverified\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Reading the task file, then the repo.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"The file 25 Tasks/Some Task.md has been read successfully.\"}]},\"session_id\":\"aaaaaaaa-1111-2222-3333-444444444444\"}\n"
+    }
+  },
+  {
+    "name": "an assertion outranks a drain line (json)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-root",
+      "<ROOT>/sessions",
+      "--ledger",
+      "<ROOT>/ledger.jsonl",
+      "--json"
+    ],
+    "stdout": "{\n  \"cause\": \"reaper\",\n  \"events_path\": \"<ROOT>/sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl\",\n  \"ledger\": {\n    \"kind\": \"transition\",\n    \"reason\": \"absent-from-sources\",\n    \"recorded_at\": \"2026-11-14T14:44:00.060080+00:00\",\n    \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"state\": \"closed\"\n  },\n  \"line\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\",\n  \"reason\": null,\n  \"sid\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n  \"verdict\": \"asserted\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n",
+      "sessions/aaaaaaaa-1111-2222-3333-444444444444/events.jsonl": "{\"message\": \"drain: session aaaaaaaa-1111-2222-3333-444444444444 at turn boundary (state idle)\"}\n{\"message\": \"job=idle-reaper action=closed sid=aaaaaaaa-1111-2222-3333-444444444444 idle=15m\"}\n"
+    }
+  },
+  {
+    "name": "missing --session (usage)",
+    "argv": [
+      "--sessions-root",
+      "<ROOT>/sessions"
+    ],
+    "stdout": "",
+    "stderr": "usage: cause-resolve.py [-h] --session SESSION [--sessions-root SESSIONS_ROOT]\n                        [--ledger LEDGER] [--json]\ncause-resolve.py: error: the following arguments are required: --session\n",
+    "exit": 2,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n"
+    }
+  },
+  {
+    "name": "an unknown flag (usage)",
+    "argv": [
+      "--session",
+      "aaaaaaaa-1111-2222-3333-444444444444",
+      "--sessions-rooot",
+      "<ROOT>/sessions"
+    ],
+    "stdout": "",
+    "stderr": "usage: cause-resolve.py [-h] --session SESSION [--sessions-root SESSIONS_ROOT]\n                        [--ledger LEDGER] [--json]\ncause-resolve.py: error: unrecognized arguments: --sessions-rooot <ROOT>/sessions\n",
+    "exit": 2,
+    "files": {
+      "ledger.jsonl": "{\"kind\":\"heartbeat\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:30:00.000000+00:00\"}\n{\"kind\":\"transition\",\"reason\":\"absent-from-sources\",\"recorded_at\":\"2026-11-14T14:44:00.060080+00:00\",\"sid\":\"aaaaaaaa-1111-2222-3333-444444444444\",\"state\":\"closed\"}\n{\"kind\":\"heartbeat\",\"sid\":\"bbbbbbbb-1111-2222-3333-444444444444\",\"state\":\"generating\",\"recorded_at\":\"2026-11-14T14:50:00.000000+00:00\"}\n"
+    }
+  }
+]
