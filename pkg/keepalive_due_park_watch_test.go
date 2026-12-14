@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
@@ -526,5 +527,41 @@ var _ = ginkgo.Describe("DueParkWatchProcedure drain budget", func() {
 		gomega.Expect(effect.Count).To(gomega.Equal(3))
 		gomega.Expect(*released).To(gomega.Equal([]string{"t0", "t1"}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"t2", "t3", "t4"}))
+	})
+})
+
+// ⚠️ SC3a's flip for `due-park-watch`. This procedure is not a `cmd/` — the
+// installed binary answers `unknown subcommand "due-park-watch"` — so the flip is
+// pinned on the tick's own line rather than by breaking a probe, `make install`
+// and restarting the live daemon. `Resume` is required by Run, so a no-op is
+// wired; the assertion is about the LINE, not the act.
+var _ = ginkgo.Describe("due-park-watch predicate flip", func() {
+	ctx := context.Background()
+
+	tickLine := func(due func(context.Context) ([]string, error)) string {
+		lines := []string{}
+		job := &KeepaliveJob{
+			Procedures: []KeepaliveProcedure{&DueParkWatchProcedure{
+				DueTasks: due,
+				Resume:   func(context.Context, string) error { return nil },
+			}},
+			Logf: func(line string) { lines = append(lines, line) },
+		}
+		job.TickAndLog(ctx)
+		gomega.Expect(lines).To(gomega.HaveLen(1))
+		return lines[0]
+	}
+
+	ginkgo.It("writes result=none when no watch is due", func() {
+		line := tickLine(func(context.Context) ([]string, error) { return nil, nil })
+
+		gomega.Expect(line).To(gomega.Equal("job=keepalive action=due-park-watch result=none"))
+	})
+
+	ginkgo.It("flips to result=error when the predicate is broken", func() {
+		line := tickLine(func(context.Context) ([]string, error) { return nil, os.ErrInvalid })
+
+		gomega.Expect(line).To(gomega.HavePrefix("job=keepalive action=due-park-watch result=error"))
+		gomega.Expect(line).NotTo(gomega.ContainSubstring("result=skipped"))
 	})
 })
