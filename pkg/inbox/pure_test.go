@@ -5,6 +5,7 @@
 package inbox_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -218,5 +219,53 @@ var _ = Describe("Scan", func() {
 		}
 		Expect(groups["topic"]).To(Equal("My Topic"))
 		Expect(groups["todo"]).To(Equal("V"), "no topic falls back to the vault name")
+	})
+})
+
+var _ = Describe("Main", func() {
+	deps := func(out, errOut *bytes.Buffer, rows []inbox.ScannedRow, skipped []string) inbox.MainDeps {
+		return inbox.MainDeps{
+			Stdout: out, Stderr: errOut,
+			LoadVaults: func() ([]inbox.Vault, error) {
+				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
+			},
+			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+				return rows, skipped
+			},
+		}
+	}
+
+	It("returns 2 when the config cannot be read", func() {
+		var out, errOut bytes.Buffer
+		d := deps(&out, &errOut, nil, nil)
+		d.LoadVaults = func() ([]inbox.Vault, error) { return nil, errors.New("no config") }
+		Expect(inbox.Main(nil, d)).To(Equal(2))
+	})
+
+	It("returns 3 for a name not found, and CAVEATS when vaults were skipped", func() {
+		var out, errOut bytes.Buffer
+		code := inbox.Main([]string{"--locate", "Ghost"},
+			deps(&out, &errOut, nil, []string{"W (no 25/)"}))
+		Expect(code).To(Equal(3))
+		Expect(errOut.String()).To(ContainSubstring("could not be read"),
+			"a short list must never read as a complete one")
+	})
+
+	It("returns 4 for a name in more than one vault", func() {
+		var out, errOut bytes.Buffer
+		rows := []inbox.ScannedRow{
+			{Title: "Dup", Vault: "A"}, {Title: "Dup", Vault: "B"},
+		}
+		Expect(inbox.Main([]string{"--locate", "Dup"}, deps(&out, &errOut, rows, nil))).
+			To(Equal(4), "ambiguous is not the same answer as not-found")
+		Expect(errOut.String()).To(ContainSubstring("pass --vault"))
+	})
+
+	It("prints the one owning vault", func() {
+		var out, errOut bytes.Buffer
+		rows := []inbox.ScannedRow{{Title: "One", Vault: "A"}}
+		Expect(inbox.Main([]string{"--locate", "One"}, deps(&out, &errOut, rows, nil))).
+			To(Equal(0))
+		Expect(out.String()).To(Equal("A\n"))
 	})
 })
