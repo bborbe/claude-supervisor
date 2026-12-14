@@ -175,6 +175,12 @@ func runFixtureCase(test managerQuietCase) (string, string, int) {
 // machine held, and `self-close` is only reachable when that read SUCCEEDS and
 // returns zero. An unreadable read is the different verdict `stood-down`.
 func pinLiveWorkers() {
+	// ⚠️ The capture inherited the ambient environment, which carried a session
+	// id — and `_live_workers_of_this_session()` returns None when there is none,
+	// so the `self-close` case is only reachable WITH one. CI has no
+	// `CLAUDE_CODE_SESSION_ID`, so without this the case reads `stood-down` there
+	// and passes locally only because the developer's shell had the var.
+	ginkgo.GinkgoT().Setenv("CLAUDE_CODE_SESSION_ID", "fixture-session")
 	liveWorkerListerFor = func() managerliveness.LiveWorkerLister {
 		return pinnedLiveWorkerLister{}
 	}
