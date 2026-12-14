@@ -119,6 +119,70 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		}))
 	})
 
+	ginkgo.It("reads topics without a vault filter and scopes them client-side", func() {
+		// `/topics` serves no `vault` filter — it answers 400 unknown_filter, which
+		// the tick logged as `spawn-refused: resolve the topic page`. The read is
+		// therefore unfiltered and the scoping happens here, inside the client: the
+		// keepalive topic lister takes this same call and stamps the vault it is
+		// iterating onto every row it receives, so the filter cannot move to a
+		// caller without labelling one vault's topics as another's.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Topic","vault":"private-personal"},
+			{"id":"b","title":"Shared Topic","vault":"seibert-personal"},
+			{"id":"c","title":"Only Here","vault":"private-personal"}]}`)
+
+		rows, err := client.ListVault(ctx, "topic", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(2))
+		for _, row := range rows {
+			gomega.Expect(row.Vault).To(gomega.Equal("private-personal"))
+		}
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics?"}))
+	})
+
+	ginkgo.It("reads goals without a vault filter and scopes them client-side", func() {
+		// `/goals` shares `goalTopicQuery` with `/topics`, and that parser refuses
+		// every filter except `flag` and `status` with 400 unknown_filter. The goal
+		// branch used to fall through to the `?vault=` read, so the 400 became a nil
+		// row in `phasePreconditionRow` and every goal manager loop arm stood down on
+		// `refuse phase=none`. The read is unfiltered and the scoping happens here,
+		// inside the client, for the same reason the topic branch does it: a caller
+		// that stamps the iterated vault onto the rows it receives cannot be handed
+		// an unscoped list.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Goal","vault":"private-personal","phase":"execution"},
+			{"id":"b","title":"Shared Goal","vault":"seibert-personal","phase":"execution"},
+			{"id":"c","title":"Only Here","vault":"private-personal","phase":"execution"}]}`)
+
+		rows, err := client.ListVault(ctx, "goal", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			gomega.Expect(row.Vault).To(gomega.Equal("private-personal"))
+			ids = append(ids, row.ID)
+		}
+		gomega.Expect(ids).To(gomega.ConsistOf("a", "c"))
+		gomega.Expect(ids).NotTo(gomega.ContainElement("b"))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals?"}))
+	})
+
+	ginkgo.It("resolves a same-titled topic to its own vault, not the first match", func() {
+		// One unfiltered read carries both vaults' topics. A title-only match would
+		// resolve whichever came first, which is the collision this goal keeps
+		// hitting; the vault comparison is what makes the answer exact.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Topic","vault":"private-personal"},
+			{"id":"b","title":"Shared Topic","vault":"seibert-personal"}]}`)
+
+		ok, err := topicPageExists(ctx, client, "seibert-personal", "Shared Topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		ok, err = topicPageExists(ctx, client, "third-vault", "Shared Topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("counts every ListVault call at the transport, one per download", func() {
 		// The close-on-terminal reaper reads this counter before and after a pass,
 		// so the difference must be the number of whole-vault downloads that pass
@@ -244,10 +308,31 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/tasks/abc?"}))
 	})
 
-	ginkgo.It("refuses a page read for a kind with no frontmatter endpoint", func() {
+	ginkgo.It("serves a goal page from its content route", func() {
+		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Tags: [[Goal]]\n"}`)
+
+		page, err := client.Page(ctx, "goal", "some-goal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Frontmatter["status"]).To(gomega.Equal("in_progress"))
+		gomega.Expect(page.Body).To(gomega.Equal("Tags: [[Goal]]\n"))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals/some-goal/content?"}))
+	})
+
+	ginkgo.It("serves a topic page's declared members", func() {
+		serve(http.StatusOK, `{"frontmatter":{"page_type":"topic"},
+			"body":"## Goals\n\n- [[A Goal]]\n","members":["A Goal","B Task"]}`)
+
+		page, err := client.Page(ctx, "topic", "some-topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Frontmatter["page_type"]).To(gomega.Equal("topic"))
+		gomega.Expect(page.Members).To(gomega.Equal([]string{"A Goal", "B Task"}))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics/some-topic/content?"}))
+	})
+
+	ginkgo.It("refuses a page read for an unknown kind", func() {
 		serve(http.StatusOK, `{}`)
 
-		_, err := client.Page(ctx, "goal", "some-goal")
+		_, err := client.Page(ctx, "widget", "some-widget")
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.BeEmpty())
 	})

@@ -50,7 +50,7 @@ For a worker whose prompts you intend to answer yourself rather than letting its
 | skill `supervising-workers` | when to spawn a worker instead of doing the work yourself |
 | `/supervisor:goal-spawn` `/supervisor:fleet-workers` `/supervisor:goal-answer` `/supervisor:goal-drain` | the operator surface |
 | agent `goal-wrangler` | runs the routine approval loop on a cheap model, escalating only real forks |
-| agent `gate-answerer` | answers a headless worker's permission card, a worker's closer `pick —` card with its one recommended option, or a headless worker's parked `AskUserQuestion` (the `question` kind) with its one recommended option, within seconds — dispatched in the background on every `hst:` gate-feed line, checked by `scripts/gate-answer-check.py`, never an `operator`-tier gate or an operator-only pick |
+| agent `gate-answerer` | answers a headless worker's permission card, a worker's closer `pick —` card with its one recommended option, or a headless worker's parked `AskUserQuestion` (the `question` kind) with its one recommended option, within seconds — dispatched in the background on every **admitted** `hst:` gate-feed line (`scripts/gate-admit.py` drops a line whose token names nothing open before the dispatch), checked by `scripts/gate-answer-check.py`, never an `operator`-tier gate or an operator-only pick |
 | `/supervisor:jump` `/supervisor:who-needs-me` | find the sessions blocked on you, and jump to their pane |
 | `/supervisor:who-needs-my-help` | the full sweep in one pass — what every live session is parked on and why, the operator-bound gates handed over with jump links and recommended answers, and the blockers that keep recurring root-caused. Report-only: it answers no gate and drives no modal |
 | `/supervisor:attention-next` | what's next on the attention stack — answer an item in chat, delivered to the session that asked |
@@ -60,7 +60,7 @@ For a worker whose prompts you intend to answer yourself rather than letting its
 | `scripts/manager-launcher.py` | print the launcher a **manager** session opens on and which rule chose it (`subject` / `claude-sibling` / `vault`) — rule in `docs/fleet-surface.md` § Which launcher a manager opens on |
 | `scripts/drive-ledger.py` | the fleet-drive ledger's **one writer** — `read` normalises the file's two shapes (flat `sid` rows and an `entries` list) to one canonical shape, and `merge` takes **only this round's entries**, so a round cannot shrink the ledger by omission. A corrupt ledger is refused rather than read as empty, and `.bak` is the pre-merge copy |
 | `scripts/manager-predispatch.py` | the **pre-dispatch gate** `/supervisor:goal-drive` and `/supervisor:goal-status` run first — when the tracked tree has not moved it replays the stored table and dispatches **no agent**; a worker dying counts as movement, because session liveness is in the digest |
-| `scripts/rebase-agent.py` | rebase every open PR whose branch is behind master onto `origin/master` in a **detached scratch worktree**, gate the result, and hand the operator one push line per PR. It never merges and never pushes — a failing gate produces a failure report instead of a line. Rule: `docs/rebase-agent.md` |
+| `claude-wrapper rebase-agent` | rebase every open PR whose branch is behind master onto `origin/master` in a **detached scratch worktree**, gate the result, and hand the operator one push line per PR. It never merges and never pushes — a failing gate produces a failure report instead of a line. Rule: `docs/rebase-agent.md` |
 | `claude-wrapper resolve-folders` | resolve the three folders a subject command reads — `topics_dir`, `goals_dir`, `tasks_dir` — from `vault-cli config list`, matching the session's cwd **or its nearest ancestor**. Prints `TOPICS_DIR\|GOALS_DIR\|TASKS_DIR\|VAULT_NAME` — absolute paths plus the **registered** vault name, never the directory basename — or `UNKNOWN <reason>`; a missing key is reported, never defaulted |
 | `/supervisor:fleet-loop` `/supervisor:fleet-status` | watch every session on the machine; one stateful loop (the **arm**, invoked once), one read-only snapshot |
 | `/supervisor:fleet-drive` | the loop's **round** — one full fleet round, dispatched by `/supervisor:fleet-loop` on every wakeup and runnable by hand: nudge idle sessions with open work and no verified blocker; escalate the rest grouped by cause |
@@ -369,6 +369,24 @@ Non-HTTP channels are listed below. They are not part of the route contract; the
 | `~/.claude/state/command-approval` | attention-controller | Single writer (`cmd/approve-run`); no reader in either repo |
 | subprocess exec | none | No exec of one binary by the other, either direction |
 <!-- interaction-channels:end -->
+
+## The vault-api read surface
+
+The sweep gate reads goal and topic pages through vault-api rather than opening
+them from disk. Two routes carry what it needs:
+
+| Route | Response |
+|---|---|
+| `GET /api/v1/goals/{id}/content` | `{frontmatter, body}` — the parsed frontmatter keys and the body after the closing `---` fence |
+| `GET /api/v1/topics/{id}/content` | `{frontmatter, body, members}` — as above, plus the topic's declared `## Goals` members parsed server-side |
+
+`members` is what makes the topic route worth its own shape: the list
+projection's `goals` field is a different thing and is populated for a handful of
+topics, while every topic declares its membership in the body. Parsing that body
+here would be the client-side frontmatter parse the typed surface exists to
+remove.
+
+The routes are additive — the list projections are unchanged.
 
 ## License
 

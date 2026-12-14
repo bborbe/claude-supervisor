@@ -1,0 +1,114 @@
+{
+  "pane_window": [
+    {
+      "label": "pane-present",
+      "listing": [
+        {
+          "pane_id": 7,
+          "window_id": 3
+        }
+      ],
+      "pane": 7,
+      "out": 3
+    },
+    {
+      "label": "pane-absent",
+      "listing": [
+        {
+          "pane_id": 7,
+          "window_id": 3
+        }
+      ],
+      "pane": 9,
+      "out": null
+    },
+    {
+      "label": "window-bool",
+      "listing": [
+        {
+          "pane_id": 7,
+          "window_id": true
+        }
+      ],
+      "pane": 7,
+      "out": null
+    },
+    {
+      "label": "window-string",
+      "listing": [
+        {
+          "pane_id": 7,
+          "window_id": "3"
+        }
+      ],
+      "pane": 7,
+      "out": null
+    },
+    {
+      "label": "empty",
+      "listing": [],
+      "pane": 7,
+      "out": null
+    },
+    {
+      "label": "pane-str-id",
+      "listing": [
+        {
+          "pane_id": "7",
+          "window_id": 4
+        }
+      ],
+      "pane": 7,
+      "out": 4
+    }
+  ],
+  "hold_window_id": [
+    {
+      "label": "hold-present",
+      "body": {
+        "Hold": {
+          "window_id": 3
+        }
+      },
+      "out": 3
+    },
+    {
+      "label": "hold-bool",
+      "body": {
+        "Hold": {
+          "window_id": true
+        }
+      },
+      "out": null
+    },
+    {
+      "label": "no-hold-key",
+      "body": {
+        "Manager": {
+          "window_id": 1
+        }
+      },
+      "out": null
+    },
+    {
+      "label": "hold-not-dict",
+      "body": {
+        "Hold": 7
+      },
+      "out": null
+    },
+    {
+      "label": "not-a-dict",
+      "body": [
+        1,
+        2
+      ],
+      "out": null
+    },
+    {
+      "label": "absent-file",
+      "body": null,
+      "out": null
+    }
+  ]
+}

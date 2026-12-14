@@ -81,14 +81,31 @@ _LEAF_SPEC.loader.exec_module(leaf_port)
 # are gone with it: nothing in `scripts/` read them off this module, and the Go rule
 # (`leaf_port.flag_truthy()` / `.opening_actors()`) is the one place they now live.
 
-#: The `⏰ Ends:` reader, loaded by path for the same reason `flag_provenance` is.
-#: `parked` reuses it rather than re-parsing a closer: one home for the marker, so a
-#: row the tick would re-drive and a row the census would count `absent` cannot
-#: disagree about what "waiting" means.
-_WAIT_SPEC = importlib.util.spec_from_file_location(
-    "declared_wait", os.path.join(HERE, "declared-wait.py"))
-declared_wait = importlib.util.module_from_spec(_WAIT_SPEC)
-_WAIT_SPEC.loader.exec_module(declared_wait)
+#: The `⏰ Ends:` reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run tick has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def declared_wait_set():
+    """The live `⏰ Ends:` ids, read ONCE per run through the shipped reader.
+
+    One call for the whole run, never one per row: `--json` is the reader's set form,
+    and `manager-predispatch.py` memoises the same call. A failed read is an EMPTY set
+    — the reader's own failed-read rule: an unanswerable probe must not suppress work.
+    """
+    try:
+        out = subprocess.run(
+            [CLAUDE_WRAPPER, "declared-wait", "--json"],
+            capture_output=True, text=True, check=True, timeout=60,
+        ).stdout
+        ids = json.loads(out or "[]")
+        return {value for value in ids if isinstance(value, str)}
+    except Exception:
+        return set()
 
 #: The tokens `refused` may carry. Two producers: `refusals()` adds
 #: `agent-set-flag` from the per-kind provenance rule, `resolve_branch()` adds
@@ -1102,17 +1119,19 @@ def cached_skip(ctx, vault, kind, path):
 def parked_for(ctx, sid):
     """Is `sid`'s newest `Stop` record declaring a live `⏰ Ends:`? Cached per run.
 
-    Reads ONE session's log, never the whole store — see `ctx["parked_ids"]` for the
-    measurement that rules out `declared_wait_ids()` here. A missing sid, an unreadable
-    log and `--no-wait`/`--no-liveness` all answer `False`, which is `declared-wait.py`'s
-    own failed-read rule: an unanswerable probe must not suppress work.
+    The set is read ONCE per run and cached in `ctx["parked_ids"]` — the whole-store
+    cost the old per-row note measured is paid once, the shape `manager-predispatch.py`
+    already uses for the same call. A missing sid, an unreadable store and
+    `--no-wait`/`--no-liveness` all answer `False`, which is the reader's own failed-read
+    rule: an unanswerable probe must not suppress work.
     """
     if ctx.get("no_wait") or not sid:
         return False
-    cache = ctx.setdefault("parked_ids", {})
-    if sid not in cache:
-        cache[sid] = declared_wait.declared_wait(sid)
-    return cache[sid]
+    cache = ctx.get("parked_ids")
+    if cache is None:
+        cache = declared_wait_set()
+        ctx["parked_ids"] = cache
+    return sid in cache
 
 
 def row_for(vault, cfg, kind, path, ctx):

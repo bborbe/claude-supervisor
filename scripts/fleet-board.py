@@ -72,6 +72,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 import unicodedata
@@ -85,6 +86,28 @@ def _load(name, filename):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run board has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def declared_wait_ids(state_dir):
+    """The live `⏰ Ends:` ids, one call for the whole board."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--json"],
+        capture_output=True, text=True, env=env, timeout=120,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return set(json.loads(out.stdout or "[]"))
 
 
 wnm = _load("who_needs_me", "who-needs-me.py")
@@ -977,7 +1000,7 @@ def collect_signals(stuck_min):
     # value**, which reads transcript age — see `unblocks_for`.
     # ⚠️ **Untested by design:** no test asserts this subtraction, because the writer is
     # dead and the bucket is inert. Read the absence of a test as that, not as coverage.
-    wait_ids = dw.declared_wait_ids(state_dir=wnm.STATE)
+    wait_ids = declared_wait_ids(wnm.STATE)
     stuck_ids = {sid for sid in stuck_ids if sid not in wait_ids}
     # The Rendered-panels set, read from who-needs-me's own composition so the
     # board's `operator-keystroke` rows and the operator's `Needs you` section
