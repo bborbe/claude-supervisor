@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.489.1
 
 - fix: **the goal-round gate now dispatches on the ACTIONABLE SET, not the full digest, so a busy goal's round can skip the sweep when nothing actionable moved.** `evaluate` — and `frozen_tree`, so `--check` and `--predicate` cannot disagree — now compares an `actionable_signature` (the live-work rows' `status`, operator flag/approval/assignee, liveness death, stuck and hold) instead of `digest_of`. The digest still hashes `met`, `phase` and `session`, which churn every round on a busy goal without changing what the act leg could do; measured on the goal subject, two consecutive renders moved 9 `status`, 4 `met`, 3 `session` and 2 `phase`, and that cosmetic churn alone kept the round paying a ~150k-token sweep. The signature keeps every safety term the digest carried — a worker death, an operator hold, a stuck row, a new flag or approval still force a sweep — and drops only the cosmetic ones. ⚠️ **`--save` now writes when the digest moved even if the actionable set did not**, so a skipped round still heals a stale stored digest rather than reading NOT-FROZEN forever. Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
 
