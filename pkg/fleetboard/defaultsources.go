@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/exitrecord"
 	"github.com/bborbe/claude-supervisor/pkg/fleetcolours"
@@ -34,14 +35,37 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 	reg := sessionidentity.NewRegistry("")
 	ages := transcriptage.New(transcriptage.Config{})
 
+	// The transcript readers the row builder and the gate predicate need. The Python
+	// calls `wnm.reclassify_idle` / `wnm.task_status_from_closer` / `closer_from_transcript`
+	// directly; the port injected them as callbacks and then never wired them, so the
+	// production binary rendered `closer not readable` on every row and never promoted
+	// an idle record to a question (chunked review, 2026-12-13, chunks 1/2/3).
+	fromTranscript := func(rec FeedRecord) string {
+		path, ok := ages.TranscriptPath(rec.SessionID)
+		if !ok {
+			return ""
+		}
+		return pkg.CloserFromTranscript(path)
+	}
+	taskStatus := func(rec FeedRecord) string {
+		path, ok := ages.TranscriptPath(rec.SessionID)
+		if !ok {
+			return ""
+		}
+		return TaskStatusFromCloser(rec, func(FeedRecord) string { return pkg.LastCloser(path) }, vaultRoots())
+	}
+
 	return Sources{
 		Registry:   func() (Registry, bool) { return RegistryRecords(reg) },
 		TaskIndex:  func() fleetsessions.Index { return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}) },
 		VaultIndex: func() *VaultIndex { return VaultIndexFromDisk(nil) },
 		Colours:    func() map[string]string { return defaultColours(ctx) },
 		LoopSlugs:  func() map[string]bool { return LoopSlugs(SweepGateDir()) },
-		Signals:    func() Signals { return defaultSignals(ctx, reg, ages, stateDir, own, stuckMin) },
-		Ages:       func(registry Registry) map[string]*float64 { return defaultAges(registry, ages) },
+		Signals: func() Signals {
+			return defaultSignals(ctx, reg, ages, stateDir, own, stuckMin, fromTranscript, taskStatus)
+		},
+		FromTranscript: fromTranscript,
+		Ages:           func(registry Registry) map[string]*float64 { return defaultAges(registry, ages) },
 		ExitRecord: func(managers map[string]string, panes map[string]string, panesRead bool) any {
 			return exitrecord.LiveCoverage(exitrecord.Config{}, managers, panes, panesRead, time.Now())
 		},
@@ -72,6 +96,8 @@ func defaultSignals(
 	ages *transcriptage.Reader,
 	stateDir, own string,
 	stuckMin int,
+	fromTranscript func(FeedRecord) string,
+	taskStatus func(FeedRecord) string,
 ) Signals {
 	var liveIDs map[string]bool
 	if registry, ok := RegistryRecords(reg); ok {
@@ -86,14 +112,16 @@ func defaultSignals(
 		waits[sid] = true
 	}
 	return CollectSignals(CollectSignalsInput{
-		LiveIDs:       liveIDs,
-		Records:       Load("needs", stateDir, own, nil),
-		Panes:         panes,
-		Tool:          Load("tool", stateDir, own, nil),
-		WaitIDs:       waits,
-		StuckMin:      stuckMin,
-		Now:           time.Now(),
-		TranscriptAge: ages.Age,
+		LiveIDs:        liveIDs,
+		Records:        Load("needs", stateDir, own, nil),
+		Panes:          panes,
+		Tool:           Load("tool", stateDir, own, nil),
+		WaitIDs:        waits,
+		StuckMin:       stuckMin,
+		Now:            time.Now(),
+		TranscriptAge:  ages.Age,
+		FromTranscript: fromTranscript,
+		TaskStatus:     taskStatus,
 	})
 }
 

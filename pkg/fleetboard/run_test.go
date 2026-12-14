@@ -7,6 +7,7 @@ package fleetboard_test
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
@@ -100,5 +101,26 @@ var _ = ginkgo.Describe("Run reads its sources once", func() {
 
 		gomega.Expect(errBuf.String()).To(gomega.ContainSubstring("⚠️ UNRECORDED: A Goal Manager"))
 		gomega.Expect(errBuf.String()).NotTo(gomega.ContainSubstring("wezterm"))
+	})
+
+	// The Python calls `wnm.reclassify_idle` / `wnm.task_status_from_closer` /
+	// `closer_from_transcript` directly. The port injected them as callbacks and then
+	// never wired them, so the production binary rendered `closer not readable` on
+	// every row and never promoted an idle record to a question (chunked review,
+	// 2026-12-13, chunks 1/2/3 — blocking).
+	ginkgo.It("reads a closer from the session's own transcript", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("PROJECTS_DIR", dir)
+
+		sid := "11111111-2222-4333-8444-555555555555"
+		proj := filepath.Join(dir, "-Users-b-proj")
+		gomega.Expect(os.MkdirAll(proj, 0o750)).To(gomega.Succeed())
+		line := `{"type":"assistant","message":{"content":[{"type":"text","text":"done\n\n👤 You: nothing"}]}}`
+		gomega.Expect(os.WriteFile(filepath.Join(proj, sid+".jsonl"), []byte(line+"\n"), 0o600)).To(gomega.Succeed())
+
+		src := fleetboard.DefaultSources(context.Background(), 20)
+
+		gomega.Expect(src.FromTranscript).NotTo(gomega.BeNil(), "DefaultSources must wire the transcript reader")
+		gomega.Expect(src.FromTranscript(fleetboard.FeedRecord{SessionID: sid})).To(gomega.Equal("nothing"))
 	})
 })

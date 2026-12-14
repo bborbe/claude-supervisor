@@ -115,6 +115,36 @@ func (r *Reader) Age(sessionID string) (float64, bool) {
 	return age, failed
 }
 
+// TranscriptPath returns the newest transcript file for a session id.
+//
+// The board's closer readers need the FILE, not its age: `📌 Task:` and `👤 You:`
+// are read from the current turn's tail. The join must be the same one Age uses, or
+// the two readers can disagree about which file is the session's.
+func (r *Reader) TranscriptPath(sid string) (string, bool) {
+	var paths []string
+	if index := r.transcriptIndex(); index != nil {
+		paths = index[sid]
+	} else {
+		globbed, err := filepath.Glob(filepath.Join(r.dir, "*", sid+".jsonl"))
+		if err != nil {
+			return "", false
+		}
+		paths = globbed
+	}
+	best := ""
+	var newest time.Time
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if best == "" || info.ModTime().After(newest) {
+			best, newest = path, info.ModTime()
+		}
+	}
+	return best, best != ""
+}
+
 // FreshIDs returns the session ids whose transcript was written within window.
 //
 // This is the independently-derived half of the board's coverage assertion, ported
