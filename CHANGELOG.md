@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.486.2
 
 - fix: **`poll` renders a permission card's `decision` as its answer, so an answered gate no longer prints the contentless line a failed delivery produces.** A permission item carries `decision` and never `answer` — the store keeps the two apart on purpose — so the poll terminal rendered it as `(no answer content recorded)`, byte-identical to the line a failed delivery produces. That made a settled gate read exactly like an unanswered one, which is the symptom this repo's gate-answer work exists to remove. `describe_answer` still reads only `answer`/`answers`, so its answer-only contract holds; the decision is rendered at the poll site, where the terminal is composed, and only when neither an answer nor an `answers` list is present. Change set: `scripts/attention-ask.py`, `scripts/tests/test_attention_ask.py`, `CHANGELOG.md`. Task: 1c05c461-e2d4-4c81-a9e4-6182bd73efbf
 
