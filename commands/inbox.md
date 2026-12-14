@@ -33,7 +33,7 @@ never given. The same reason bars vault-ui's `PATCH /api/tasks/{id}/phase`.
 Run exactly:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/inbox.py
+claude-wrapper inbox
 ```
 
 Print the output verbatim, then stop. It is read-only — no task file, cache or state
@@ -55,7 +55,7 @@ titles are not namespaced across vaults and the same title can be live twice.
 so the configured default is one of them and the wrong one writes the wrong vault. Run:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/inbox.py --resolve "<task>"
+claude-wrapper inbox --resolve "<task>"
 ```
 
 - Prints the vault name → use it as `<vault>` below.
