@@ -1,0 +1,48 @@
+[
+  {
+    "label": "strict-start",
+    "lines": [
+      "Enter to select"
+    ],
+    "expected": true
+  },
+  {
+    "label": "indented",
+    "lines": [
+      "  Enter to select"
+    ],
+    "expected": false
+  },
+  {
+    "label": "in-prose",
+    "lines": [
+      "please press Enter to select"
+    ],
+    "expected": false
+  },
+  {
+    "label": "never-token",
+    "lines": [
+      "AskUserQuestion"
+    ],
+    "expected": false
+  },
+  {
+    "label": "empty",
+    "lines": [],
+    "expected": false
+  },
+  {
+    "label": "none",
+    "lines": null,
+    "expected": false
+  },
+  {
+    "label": "multi",
+    "lines": [
+      "foo",
+      "Esc to cancel"
+    ],
+    "expected": true
+  }
+]

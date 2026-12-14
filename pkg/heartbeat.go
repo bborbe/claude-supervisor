@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -65,6 +66,18 @@ type HeartbeatReader interface {
 	// two turns a store outage into a confident "nothing is live" — the direction
 	// that silently hides live workers.
 	Rows(ctx context.Context) ([]HeartbeatRow, error)
+}
+
+// HeartbeatRowReader reads ONE heartbeat row by session id — the per-id route
+// `session-liveness.py --check` confirms a list miss against before licensing
+// ABSENT.
+//
+// A 404 is `found=false` with a nil error: the store answered and holds no row
+// for this id. Any other non-200 or transport failure is an error, so a read
+// that did not run is never folded into "no row" — that direction is the one
+// that licenses a resume onto a live session.
+type HeartbeatRowReader interface {
+	Row(ctx context.Context, sessionID string) (HeartbeatRow, bool, error)
 }
 
 // HeartbeatStore is the read-and-write surface. Consumers take whichever half
@@ -126,6 +139,37 @@ func (c *heartbeatClient) Rows(ctx context.Context) ([]HeartbeatRow, error) {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// Row reads one heartbeat row by session id. found is false when the store
+// answers 404 (it holds no row for this id); any other non-200 is an error, so
+// a failed read never reads as "no row".
+func (c *heartbeatClient) Row(ctx context.Context, sessionID string) (HeartbeatRow, bool, error) {
+	if c.baseURL == "" {
+		return HeartbeatRow{}, false, errors.Errorf(ctx, "no attention-controller endpoint configured")
+	}
+	path := HeartbeatPath + "/" + url.PathEscape(sessionID)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return HeartbeatRow{}, false, errors.Wrapf(ctx, err, "build %s request failed", path)
+	}
+	request.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient.Do(request)
+	if err != nil {
+		return HeartbeatRow{}, false, errors.Wrapf(ctx, err, "read %s failed", path)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return HeartbeatRow{}, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return HeartbeatRow{}, false, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
+	}
+	var row HeartbeatRow
+	if err := json.NewDecoder(resp.Body).Decode(&row); err != nil {
+		return HeartbeatRow{}, false, errors.Wrapf(ctx, err, "decode %s failed", path)
+	}
+	return row, true, nil
 }
 
 // HeartbeatPoster stamps every live session on a timer.
