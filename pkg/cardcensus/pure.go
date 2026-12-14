@@ -357,3 +357,26 @@ func Classify(item map[string]any, exists func(path string) bool) string {
 	}
 	return "unclear"
 }
+
+// ResolveTier is `worker` / `goal-manager` / `topic-manager` / `fleet-manager` /
+// `unknown`.
+//
+// ⚠️ **`producer_kind` is {cron, manager, session} — none names a tier.** The spawn ledger
+// carries `role` (agent / manager / human) on newer records only; an agent is a worker, and
+// a manager's tier is NOT recorded there, so it stays `unknown` **rather than being guessed
+// from a label**. A guessed tier would put a fleet manager in a worker bucket and make the
+// per-tier numbers fiction.
+func ResolveTier(item map[string]any, readRecord func(sid string) (map[string]any, bool)) string {
+	sid := rawText(item["producer_id"])
+	if !uuidPattern.MatchString(sid) {
+		return "unknown"
+	}
+	record, ok := readRecord(sid)
+	if !ok {
+		return "unknown"
+	}
+	if rawText(record["role"]) == "agent" {
+		return "worker"
+	}
+	return "unknown"
+}

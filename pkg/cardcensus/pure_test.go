@@ -222,3 +222,34 @@ var _ = Describe("Classify", func() {
 		Expect(got).To(Equal("cron-produced"))
 	})
 })
+
+var _ = Describe("ResolveTier", func() {
+	sid := "12345678-1234-1234-1234-123456789abc"
+
+	It("reads an agent as a worker and leaves a manager unknown", func() {
+		agent := func(string) (map[string]any, bool) {
+			return map[string]any{"role": "agent"}, true
+		}
+		Expect(cardcensus.ResolveTier(map[string]any{"producer_id": sid}, agent)).
+			To(Equal("worker"))
+
+		// ⚠️ A manager's TIER is not recorded in the spawn ledger, so it stays unknown
+		// rather than being guessed from a label.
+		manager := func(string) (map[string]any, bool) {
+			return map[string]any{"role": "manager"}, true
+		}
+		Expect(cardcensus.ResolveTier(map[string]any{"producer_id": sid}, manager)).
+			To(Equal("unknown"))
+	})
+
+	It("returns unknown for a malformed id or a missing record", func() {
+		called := false
+		cardcensus.ResolveTier(map[string]any{"producer_id": "not-a-uuid"},
+			func(string) (map[string]any, bool) { called = true; return nil, false })
+		Expect(called).To(BeFalse(), "the uuid gate runs before any read")
+
+		Expect(cardcensus.ResolveTier(map[string]any{"producer_id": sid},
+			func(string) (map[string]any, bool) { return nil, false })).
+			To(Equal("unknown"))
+	})
+})
