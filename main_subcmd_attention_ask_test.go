@@ -59,8 +59,8 @@ func captureAttentionAsk(fn func() int) (string, string, int) {
 	originalOut, originalErr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = outWrite, errWrite
 
-	// One reader per pipe: a single goroutine reading them in sequence deadlocks as
-	// soon as the stream it is not reading fills its buffer.
+	// One reader per pipe: a single goroutine reading them in sequence deadlocks once
+	// the stream it is not reading fills its buffer.
 	var stdout, stderr strings.Builder
 	outDone := make(chan struct{})
 	errDone := make(chan struct{})

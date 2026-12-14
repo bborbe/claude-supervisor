@@ -101,10 +101,8 @@ func AskTTLHours() (float64, error) {
 }
 
 // ExpiresAtOrDefault is the `expires_at` to send: the caller's, or now + the TTL.
-//
-// ⚠️ A DEFAULT rather than an absent field, and that is load-bearing: the schema reads
-// an absent `expires_at` as "no bound", so every card would go out unbounded. `""` is
-// not the answer either — that is a present field holding nothing.
+// ⚠️ A DEFAULT, not an absent field — the schema reads absent as "no bound", so every
+// card would go out unbounded.
 func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 	if raw != "" {
 		return ValidatedExpiresAt(raw, now)
@@ -123,8 +121,7 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 	return deadline.Format("2006-01-02T15:04:05.000000-07:00"), nil
 }
 
-// isHexFloat reports whether raw carries Go's hex-float prefix, which Python's
-// float() refuses.
+// isHexFloat reports whether raw carries Go's hex-float prefix, which Python refuses.
 func isHexFloat(raw string) bool {
 	trimmed := strings.TrimLeft(raw, "+-")
 	return strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X")
@@ -136,9 +133,8 @@ func isHexFloat(raw string) bool {
 // the other is the asymmetry. A deadline in the past is removed by the store on the
 // first read, so the card vanishes after a `201`.
 func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
-	// ⚠️ Python's `fromisoformat` is broader than RFC3339: it accepts a space
-	// separator, a comma decimal mark, an offset without minutes (`+00`), an offset
-	// without a colon (`+0000`, what `date -u +%Y-%m-%dT%H:%M:%S%z` emits), the basic
+	// ⚠️ Python's `fromisoformat` is broader than RFC3339: space separator, comma
+	// decimal mark, offset without minutes (`+00`) or colon (`+0000`), the basic
 	// `20261215T120000` form and ISO week dates. A bare RFC3339 parse would refuse
 	// those as "not an RFC3339 timestamp" where Python accepted and posted them.
 	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "Z", "+00:00"), " ", "T")
@@ -186,8 +182,8 @@ func parseISOWithOffset(normalized string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// isNaiveISO reports whether the value is a timestamp `fromisoformat` parses but
-// which carries no offset — the "carries no timezone offset" refusal class.
+// isNaiveISO reports whether the value is a timestamp `fromisoformat` parses but which
+// carries no offset — the "carries no timezone offset" refusal class.
 func isNaiveISO(normalized string) bool {
 	for _, layout := range []string{
 		"2006-01-02T15:04:05.999999999",

@@ -236,8 +236,7 @@ var _ = ginkgo.Describe("SubjectOf", func() {
 	})
 
 	// ⚠️ A page title routinely contains colons, so the split must keep them.
-	ginkgo.It("keeps colons inside the page name", func() {
-		subject, err := attentionaskpost.SubjectOf("task:v:Re: the 2026-12-09 probe")
+	ginkgo.It("keeps colons inside the page name", func() {		subject, err := attentionaskpost.SubjectOf("task:v:Re: the 2026-12-09 probe")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(subject).To(gomega.Equal(&attentionaskpost.Subject{
 			Kind: "task", Vault: "v", Name: "Re: the 2026-12-09 probe",
