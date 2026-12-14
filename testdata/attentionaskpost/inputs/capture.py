@@ -3,21 +3,8 @@
 
 Run before the Python is ported.
 
-## This is slice 1 of six
-
-`cmd_post` reaches **58 of the script's 68 functions**. Sliced by posting flow rather
-than by the guard chain, the six sets are an exact partition of that closure:
-
-| # | slice | functions |
-|---|---|---|
-| 1 | inputs + validation + payload | 11 |
-| 2 | guard chain | 23 |
-| 3 | transport | 13 |
-| 4 | ledger | 3 |
-| 5 | orchestration | 3 |
-| 6 | sibling bridge | 5 |
-
-This file pins **slice 1 only**. Slices 2-6 get their own directories beside this one.
+This file pins **slice 1 only** (inputs + validation + payload). Slices 2-6 get their
+own directories beside this one; the slice table is in README.md.
 
 ## Every case here is refused before transport
 
