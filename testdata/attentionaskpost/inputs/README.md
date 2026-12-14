@@ -19,6 +19,12 @@ than by the guard chain, the six sets are an exact partition of that closure:
 The other five slices get their own directories beside this one. A slice is not
 shipped as part of the 58-function unit; one PR per slice.
 
+**Slice 1's prompt ports 8 of these 11.** `manager_first_inputs`, `producer_kind_for`
+and the producer refusal inside `_producer_or_refuse` call into functions owned by
+slices 2, 3 and 6, so porting them here would pull most of the remaining port into
+this slice. Flow order is not build order: the slice table partitions the closure, it
+does not order the work.
+
 ## Cases (9)
 
 Every case is refused **before** transport, so `items` is always `{}` and the capture
@@ -36,6 +42,14 @@ second guard.
 | `ttl-env-unparseable` | 2 | stdout | `REFUSED: ATTENTION_ASK_TTL_HOURS='abc' is not a number in (0, 8760]. …` |
 | `recommend-not-an-option` | 2 | stdout | `REFUSED: --recommend 'z' is not one of the --option labels` |
 | `no-producer-no-session` | 2 | stdout | `REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset …` |
+
+`no-producer-no-session` is emitted by `_producer_or_refuse`, which belongs to the
+guard chain (slice 2). It is captured here for completeness but **not replayed by
+slice 1's test** — slice 2 owns it.
+
+The three argument-parser cases (`no-args`, `missing-payload`, `mechanism-permission`)
+are **exit-code-only** for parity: Go's `flag` package cannot reproduce Python
+argparse's usage text, so a port matches their exit code and not their stderr.
 
 ## The two facts this slice exists to pin
 
