@@ -72,9 +72,6 @@ port must preserve the ordering even though this slice's fixtures do not show it
 
 ## Regenerate
 
-```bash
-python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json
-```
+`python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json`
 
-The store-unreachable case (`FAILED: attention store unreachable …`) belongs to slice 3
-(transport) and is deliberately not in this set.
+The store-unreachable case belongs to slice 3 and is not in this set.
