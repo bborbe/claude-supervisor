@@ -382,6 +382,14 @@ type MainDeps struct {
 	LoadVaults func() ([]Vault, error)
 	// Scan runs the scan.
 	Scan func(vaults []Vault, only string, inboxOnly bool) ([]ScannedRow, []string)
+	// Clause7Cap reads clause (7)'s recommendation cap.
+	Clause7Cap func() (int, error)
+	// SessionSubject is this session's manager subject, or "".
+	SessionSubject func() string
+	// LiveSlugs is the slugs whose manager loop is live.
+	LiveSlugs func(useResidual bool) map[string]bool
+	// CachedScores is title -> score from the verdicts caches.
+	CachedScores func() map[string]float64
 }
 
 // Main is the inbox view, with locate and resolve.
@@ -443,7 +451,29 @@ func Main(argv []string, deps MainDeps) int {
 		fmt.Fprint(deps.Stdout, Render(renderRows, skipped))
 		return 0
 	}
-	fmt.Fprint(deps.Stdout, Render(toRows(rows), skipped))
+	// The default view is clause (7)'s scoped, ranked order.
+	cap, err := deps.Clause7Cap()
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "❌ %v\n", err)
+		return 2
+	}
+	subject := deps.SessionSubject()
+	scoped := Scope(rows, subject, deps.LiveSlugs(subject != ""))
+	scores := deps.CachedScores()
+	ranked := Rank(scoped, scores)
+	label := "residual (no live manager)"
+	if subject != "" {
+		label = "subject: " + subject
+	}
+	if *asJSON {
+		encoded, _ := json.MarshalIndent(map[string]any{
+			"scope": label, "count": len(ranked), "cap": cap,
+			"skipped": skipped, "rows": ranked,
+		}, "", "  ")
+		fmt.Fprintln(deps.Stdout, string(encoded))
+		return 0
+	}
+	fmt.Fprint(deps.Stdout, RenderRanked(ranked, cap, label, skipped, scores))
 	return 0
 }
 

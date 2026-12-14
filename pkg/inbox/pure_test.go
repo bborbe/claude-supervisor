@@ -341,3 +341,42 @@ var _ = Describe("SessionSubject and LiveSlugs", func() {
 		Expect(live).NotTo(HaveKey("d"), "a stalled loop is not a live owner")
 	})
 })
+
+var _ = Describe("Main's clause-7 branch", func() {
+	It("renders the scoped, ranked view by default", func() {
+		var out, errOut bytes.Buffer
+		d := inbox.MainDeps{
+			Stdout: &out, Stderr: &errOut,
+			LoadVaults: func() ([]inbox.Vault, error) {
+				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
+			},
+			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+				return []inbox.ScannedRow{{Group: "G", Title: "T", Vault: "V", Why: "w"}}, nil
+			},
+			Clause7Cap:     func() (int, error) { return 5, nil },
+			SessionSubject: func() string { return "Fleet Manager" },
+			LiveSlugs:      func(bool) map[string]bool { return map[string]bool{} },
+			CachedScores:   func() map[string]float64 { return map[string]float64{} },
+		}
+		Expect(inbox.Main(nil, d)).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("subject: Fleet Manager"),
+			"the default view is the clause-7 scoped one, not the plain Render")
+		Expect(out.String()).To(ContainSubstring("clause (7) order"))
+	})
+
+	It("returns 2 when clause (7) carries no cap", func() {
+		var out, errOut bytes.Buffer
+		d := inbox.MainDeps{
+			Stdout: &out, Stderr: &errOut,
+			LoadVaults: func() ([]inbox.Vault, error) {
+				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
+			},
+			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) { return nil, nil },
+			Clause7Cap: func() (int, error) {
+				return 0, errors.New("no cap found in clause (7)")
+			},
+		}
+		Expect(inbox.Main(nil, d)).To(Equal(2),
+			"a missing cap is a config failure, not a silent default")
+	})
+})
