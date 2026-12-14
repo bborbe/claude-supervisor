@@ -514,3 +514,39 @@ func sortedPairs(counts map[string]int) string {
 func itoa(value int) string {
 	return strconv.Itoa(value)
 }
+
+// CSVHeader is the CSV's column order.
+var CSVHeader = []string{
+	"item_id", "class", "asked_at", "answered_at", "wait_seconds",
+	"answerer", "producer_tier", "interrupt_class", "provenance_class",
+}
+
+// CSVRows is the CSV body — ids, classes, timestamps, answerers, tiers.
+//
+// ⚠️ **Never a payload.** The CSV is a durable artefact that gets shared; a payload can
+// carry an operator's own words or a card's option text, and the census's job is to count
+// cards, not to republish what they said.
+func CSVRows(items []map[string]any, deps AggregateDeps) [][]string {
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		wait := ""
+		if seconds := WaitSeconds(item); seconds != nil {
+			// ⚠️ At least one decimal: Python's `round(30.0, 1)` renders `30.0` in the
+			// CSV, and a bare `30` would not match a column the Python wrote.
+			rounded := math.Round(*seconds*10) / 10
+			wait = strconv.FormatFloat(rounded, 'f', 1, 64)
+		}
+		rows = append(rows, []string{
+			rawText(item["item_id"]),
+			Classify(item, deps.Exists),
+			rawText(item["asked_at"]),
+			rawText(item["answered_at"]),
+			wait,
+			AnswererSurface(item),
+			ResolveTier(item, deps.ReadRecord),
+			rawText(item["interrupt_class"]),
+			rawText(item["provenance_class"]),
+		})
+	}
+	return rows
+}

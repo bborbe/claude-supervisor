@@ -7,6 +7,7 @@ package cardcensus_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -333,5 +334,46 @@ var _ = Describe("RenderMarkdown", func() {
 		got := cardcensus.RenderMarkdown(rows, cardcensus.Meta{Total: 1})
 		Expect(got).To(ContainSubstring("| - |"),
 			"0s would read as 'answered instantly', which is the collapse of no-data into a measurement")
+	})
+})
+
+var _ = Describe("CSVRows", func() {
+	It("agrees with the Python's CSV, cell for cell", func() {
+		raw, err := os.ReadFile("testdata/write_csv.json")
+		Expect(err).To(BeNil())
+		var fixture struct {
+			Items []map[string]any `json:"items"`
+			CSV   string           `json:"csv"`
+		}
+		Expect(json.Unmarshal(raw, &fixture)).To(BeNil())
+
+		deps := cardcensus.AggregateDeps{
+			Exists:     func(string) bool { return false },
+			ReadRecord: func(string) (map[string]any, bool) { return nil, false },
+		}
+		rows := cardcensus.CSVRows(fixture.Items, deps)
+
+		var out strings.Builder
+		writeLine := func(cells []string) {
+			out.WriteString(strings.Join(cells, ","))
+			out.WriteString("\n")
+		}
+		writeLine(cardcensus.CSVHeader)
+		for _, row := range rows {
+			writeLine(row)
+		}
+		Expect(out.String()).To(Equal(fixture.CSV))
+	})
+
+	It("never writes a payload", func() {
+		// ⚠️ The CSV is shared; a payload can carry an operator's own words.
+		rows := cardcensus.CSVRows([]map[string]any{
+			{"item_id": "i", "payload": "SECRET OPERATOR TEXT", "options": []any{}},
+		}, cardcensus.AggregateDeps{
+			Exists:     func(string) bool { return false },
+			ReadRecord: func(string) (map[string]any, bool) { return nil, false },
+		})
+		joined := strings.Join(rows[0], ",")
+		Expect(joined).NotTo(ContainSubstring("SECRET"))
 	})
 })
