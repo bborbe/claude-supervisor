@@ -1,0 +1,146 @@
+[
+  {
+    "argv": [
+      "post"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "no-args",
+    "stderr": "usage: attention-ask.py post [-h] --dedup-key DEDUP_KEY --payload PAYLOAD\n                             [--context CONTEXT] [--vault VAULT]\n                             [--mechanism {message,ack}] [--option OPTION]\n                             [--recommend RECOMMEND] [--force]\n                             [--producer-id PRODUCER_ID]\n                             [--producer-kind {session,manager,agent,cron,dark-factory}]\n                             [--liveness-ref LIVENESS_REF]\n                             [--subject-page SUBJECT_PAGE]\n                             [--interrupt-class INTERRUPT_CLASS]\n                             [--risk {,routine,decision,risk}]\n                             [--expires-at EXPIRES_AT] [--closer CLOSER]\n                             [--subject SUBJECT]\n                             [--manager-declined MANAGER_DECLINED]\nattention-ask.py post: error: the following arguments are required: --dedup-key, --payload\n",
+    "stdout": ""
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "missing-payload",
+    "stderr": "usage: attention-ask.py post [-h] --dedup-key DEDUP_KEY --payload PAYLOAD\n                             [--context CONTEXT] [--vault VAULT]\n                             [--mechanism {message,ack}] [--option OPTION]\n                             [--recommend RECOMMEND] [--force]\n                             [--producer-id PRODUCER_ID]\n                             [--producer-kind {session,manager,agent,cron,dark-factory}]\n                             [--liveness-ref LIVENESS_REF]\n                             [--subject-page SUBJECT_PAGE]\n                             [--interrupt-class INTERRUPT_CLASS]\n                             [--risk {,routine,decision,risk}]\n                             [--expires-at EXPIRES_AT] [--closer CLOSER]\n                             [--subject SUBJECT]\n                             [--manager-declined MANAGER_DECLINED]\nattention-ask.py post: error: the following arguments are required: --payload\n",
+    "stdout": ""
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer",
+      "--expires-at",
+      "not-a-date"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "expires-at-unparseable",
+    "stderr": "",
+    "stdout": "REFUSED: --expires-at 'not-a-date' is not an RFC3339 timestamp.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer",
+      "--expires-at",
+      "2020-01-01T00:00:00Z"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "expires-at-in-past",
+    "stderr": "",
+    "stdout": "REFUSED: --expires-at '2020-01-01T00:00:00Z' is already in the past, so the store would remove the card on its first read.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer",
+      "--subject-page",
+      "badformat"
+    ],
+    "exit": 1,
+    "items": {},
+    "name": "subject-page-malformed",
+    "stderr": "REFUSED: --subject-page \"badformat\" is not kind:vault:name\n",
+    "stdout": ""
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--mechanism",
+      "permission"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "mechanism-permission",
+    "stderr": "usage: attention-ask.py post [-h] --dedup-key DEDUP_KEY --payload PAYLOAD\n                             [--context CONTEXT] [--vault VAULT]\n                             [--mechanism {message,ack}] [--option OPTION]\n                             [--recommend RECOMMEND] [--force]\n                             [--producer-id PRODUCER_ID]\n                             [--producer-kind {session,manager,agent,cron,dark-factory}]\n                             [--liveness-ref LIVENESS_REF]\n                             [--subject-page SUBJECT_PAGE]\n                             [--interrupt-class INTERRUPT_CLASS]\n                             [--risk {,routine,decision,risk}]\n                             [--expires-at EXPIRES_AT] [--closer CLOSER]\n                             [--subject SUBJECT]\n                             [--manager-declined MANAGER_DECLINED]\nattention-ask.py post: error: argument --mechanism: invalid choice: 'permission' (choose from 'message', 'ack')\n",
+    "stdout": ""
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "ttl-env-unparseable",
+    "stderr": "",
+    "stdout": "REFUSED: ATTENTION_ASK_TTL_HOURS='abc' is not a number in (0, 8760]. Unset it to use the default (24), or give a value in that range.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer",
+      "--option",
+      "a",
+      "--option",
+      "b",
+      "--recommend",
+      "z"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "recommend-not-an-option",
+    "stderr": "",
+    "stdout": "REFUSED: --recommend 'z' is not one of the --option labels\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "no-producer-no-session",
+    "stderr": "",
+    "stdout": "REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset, so this item would have no producer to poll it back. Pass --producer-id explicitly.\n"
+  }
+]
