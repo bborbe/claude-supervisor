@@ -1,0 +1,112 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/contextusage"
+)
+
+// `claude-wrapper context-usage` — the fleet's context-window report.
+
+func init() {
+	registerSubcommand("context-usage", func(argv []string) int {
+		return runContextUsage(context.Background(), argv)
+	})
+}
+
+// runContextUsage parses the flags, reads the stores and renders the report.
+func runContextUsage(ctx context.Context, argv []string) int {
+	opts := contextusage.Options{Threshold: 70}
+	selfPct := false
+	for i := 0; i < len(argv); i++ {
+		switch argv[i] {
+		case "--compactable":
+			opts.Compactable = true
+		case "--self-pct":
+			selfPct = true
+		case "--threshold", "--threshold-tokens", "--over":
+			if i+1 >= len(argv) {
+				return 2
+			}
+			value, err := strconv.ParseFloat(argv[i+1], 64)
+			if err != nil {
+				return 2
+			}
+			switch argv[i] {
+			case "--threshold":
+				opts.Threshold = value
+			case "--threshold-tokens":
+				opts.Tokens = &value
+			case "--over":
+				opts.Over = &value
+			}
+			i++
+		default:
+			return 2
+		}
+	}
+	state := expandHome("~/.claude/state")
+	store := loadContextStore(filepath.Join(state, "context"))
+	self := os.Getenv("CLAUDE_CODE_SESSION_ID")
+	if selfPct {
+		return contextusage.SelfPct(os.Stdout, store, self)
+	}
+	rows := contextusage.BuildRows(contextusage.RowDeps{
+		Context:  store,
+		Needs:    loadAttentionStore(filepath.Join(state, "attention"), "needs"),
+		Tools:    loadAttentionStore(filepath.Join(state, "attention"), "tool"),
+		Live:     contextusage.LivePanes(ctx),
+		Sessions: contextusage.LiveSessions(expandHome("~/.claude/sessions")),
+		Self:     self,
+	})
+	return contextusage.Render(os.Stdout, rows, opts,
+		contextusage.LivePanes(ctx),
+		contextusage.LiveSessions(expandHome("~/.claude/sessions")),
+		float64(time.Now().Unix()))
+}
+
+// loadContextStore reads `<sid>.json` records, keyed by session id.
+func loadContextStore(dir string) map[string]map[string]any {
+	return loadJSONDir(dir, "*.json")
+}
+
+// loadAttentionStore reads `<sid>.<kind>.json` records, keyed by session id.
+func loadAttentionStore(dir, suffix string) map[string]map[string]any {
+	return loadJSONDir(dir, "*."+suffix+".json")
+}
+
+// loadJSONDir reads every file matching pattern, keyed by its session id.
+func loadJSONDir(dir, pattern string) map[string]map[string]any {
+	paths, err := filepath.Glob(filepath.Join(dir, pattern))
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]map[string]any, len(paths))
+	for _, path := range paths {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		var record map[string]any
+		if json.Unmarshal(raw, &record) != nil {
+			continue
+		}
+		sid, _ := record["session_id"].(string)
+		if sid == "" {
+			base := filepath.Base(path)
+			sid = strings.SplitN(base, ".", 2)[0]
+		}
+		out[sid] = record
+	}
+	return out
+}
