@@ -163,3 +163,36 @@ func codeOnly(source string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// ⚠️ SC3a's flip for this port. The tick's own line must read `result=error`
+// when the row source fails and must NOT read the steady-state `kept`. Without
+// this assertion the criterion could only be satisfied by breaking the predicate,
+// running `make install` and restarting the live daemon — this is the same shape
+// that already closes `session-holds` (`pkg/keepalive_session_holds_test.go`).
+var _ = ginkgo.Describe("stalled-tabs predicate flip", func() {
+	ctx := context.Background()
+
+	tickLine := func(rows func(context.Context) ([]StalledTab, error)) string {
+		lines := []string{}
+		job := &KeepaliveJob{
+			Procedures: []KeepaliveProcedure{&StalledTabsProcedure{Rows: rows}},
+			Logf:       func(line string) { lines = append(lines, line) },
+		}
+		job.TickAndLog(ctx)
+		gomega.Expect(lines).To(gomega.HaveLen(1))
+		return lines[0]
+	}
+
+	ginkgo.It("writes result=none when the row source returns nothing", func() {
+		line := tickLine(func(context.Context) ([]StalledTab, error) { return nil, nil })
+
+		gomega.Expect(line).To(gomega.Equal("job=keepalive action=stalled-tabs result=none"))
+	})
+
+	ginkgo.It("flips to result=error when the predicate is broken", func() {
+		line := tickLine(func(context.Context) ([]StalledTab, error) { return nil, os.ErrInvalid })
+
+		gomega.Expect(line).To(gomega.HavePrefix("job=keepalive action=stalled-tabs result=error"))
+		gomega.Expect(line).NotTo(gomega.ContainSubstring("result=kept"))
+	})
+})
