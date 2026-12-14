@@ -84,4 +84,20 @@ var _ = ginkgo.Describe("TaskStatusFromCloser", func() {
 		gomega.Expect(fleetboard.TaskStatusFromCloser(
 			fleetboard.FeedRecord{}, text(missing), []string{vault})).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("refuses a link that escapes the vault", func() {
+		escape := "📌 Task: [X](obsidian://open?vault=V&file=../../etc/passwd)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(
+			fleetboard.FeedRecord{}, text(escape), []string{vault})).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("decodes a path like the Python: + stays a plus", func() {
+		gomega.Expect(os.WriteFile(
+			filepath.Join(vault, "25 Tasks", "A+B Task.md"),
+			[]byte("---\nstatus: in_progress\n---\nbody"), 0o644,
+		)).To(gomega.Succeed())
+		plus := "📌 Task: [X](obsidian://open?vault=V&file=25%20Tasks%2FA+B%20Task)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(
+			fleetboard.FeedRecord{}, text(plus), []string{vault})).To(gomega.Equal("in_progress"))
+	})
 })

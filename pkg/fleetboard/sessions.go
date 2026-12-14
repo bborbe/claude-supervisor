@@ -24,7 +24,7 @@ type Session struct {
 	// only six top-level keys so nothing caught it.
 	Subject         *string `json:"subject"`
 	TaskTitle       *string `json:"task_title"`
-	TaskTitleReason string  `json:"task_title_reason"`
+	TaskTitleReason *string `json:"task_title_reason"`
 	Parent          *string `json:"parent"`
 	Bucket          Bucket  `json:"bucket"`
 	Unblocks        string  `json:"unblocks"`
@@ -45,7 +45,7 @@ func BuildSessions(rows []Row) []Session {
 			Role:            r.Role,
 			Subject:         nilIfEmpty(r.Subject),
 			TaskTitle:       nilIfEmpty(r.TaskTitle),
-			TaskTitleReason: r.TaskTitleReason,
+			TaskTitleReason: nilIfEmpty(r.TaskTitleReason),
 			Parent:          nilIfEmpty(r.Parent),
 			Bucket:          r.Bucket,
 			Unblocks:        r.Unblocks,

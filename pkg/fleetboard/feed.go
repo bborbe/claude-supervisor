@@ -97,6 +97,10 @@ func loadOneEventLog(path string) []FeedRecord {
 		if closed[iid] {
 			rec.State = "answered"
 		}
+		// Replayed: these came from the event log, not the store — the flag a reader
+		// uses to tell a live gate from a replayed one (who-needs-me's load_events
+		// stamps it, and QuietSessionIDs keys StoreVouched on the inverse).
+		rec.Replayed = true
 		out = append(out, rec.record())
 	}
 	return out
@@ -161,11 +165,10 @@ func Load(suffix, stateDir, ownSession string, source func() []FeedRecord) []Fee
 	covered := map[string]bool{}
 	if suffix == "needs" {
 		// The store wins when it answers; the event log is the fallback that keeps a
-		// stopped store from emptying the feed.
-		primary := LoadEvents(stateDir)
-		if source != nil {
-			primary = source()
-		}
+		// stopped store from emptying the feed. A source that returns nothing is the
+		// same case as no source — the store did not answer — and must not silently
+		// drop the log's items (chunked review, 2026-12-14, chunk 6).
+		primary := primaryRecords(stateDir, source)
 		for _, rec := range primary {
 			if ownSession != "" && rec.SessionID == ownSession {
 				continue
@@ -177,6 +180,17 @@ func Load(suffix, stateDir, ownSession string, source func() []FeedRecord) []Fee
 	return append(out, loadSnapshots(stateDir, suffix, ownSession, covered)...)
 }
 
+// primaryRecords returns the store's records when it answered, else the event log.
+func primaryRecords(stateDir string, source func() []FeedRecord) []FeedRecord {
+	if source != nil {
+		if fromSource := source(); len(fromSource) > 0 {
+			return fromSource
+		}
+	}
+	return LoadEvents(stateDir)
+}
+
+// loadSnapshots merges the legacy `<sid>.<suffix>.json` snapshots.
 func loadSnapshots(stateDir, suffix, ownSession string, covered map[string]bool) []FeedRecord {
 	paths, _ := filepath.Glob(filepath.Join(stateDir, "*."+suffix+".json"))
 	sort.Strings(paths)

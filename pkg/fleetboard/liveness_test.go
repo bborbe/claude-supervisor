@@ -11,10 +11,12 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
 
+// ages mimics transcriptage.Reader.Age: the bool is `failed`, so an id the map does
+// not carry is an unreadable read, not a successful one.
 func ages(m map[string]float64) func(string) (float64, bool) {
 	return func(sid string) (float64, bool) {
 		v, ok := m[sid]
-		return v, ok
+		return v, !ok
 	}
 }
 

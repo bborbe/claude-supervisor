@@ -60,7 +60,12 @@ func TaskStatusFromCloser(rec FeedRecord, lastText func(FeedRecord) string, vaul
 	if m == nil {
 		return ""
 	}
-	rel, err := url.QueryUnescape(m[1])
+	// PathUnescape, not QueryUnescape: the value is a URL PATH inside the obsidian
+	// link, and QueryUnescape turns a literal `+` into a space where Python's
+	// urllib.parse.unquote leaves it alone — a task title with a `+` would resolve to
+	// a different file. The repo's other path decoders use PathUnescape for the same
+	// reason (chunked review, 2026-12-14, chunk 9).
+	rel, err := url.PathUnescape(m[1])
 	if err != nil {
 		rel = m[1]
 	}

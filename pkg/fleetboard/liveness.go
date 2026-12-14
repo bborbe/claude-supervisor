@@ -53,9 +53,16 @@ type FeedRecord struct {
 // 2026-09-28).
 //
 // `liveIDs == nil` means the registry could not be read; that cannot prove anything
-// dead, so nothing is quiet. `age` returns the session's transcript age in seconds;
-// a session with no transcript is the maximal stale reading, so an unreadable age
-// (`ok == false`) counts as past the window.
+// dead, so nothing is quiet. `age` returns the session's transcript age in seconds
+// and whether the read FAILED — the shape `transcriptage.Reader.Age` returns, so the
+// production provider plugs in unchanged. A failed read counts as past the window: an
+// unreadable age is not a fresh one, and treating it as fresh would keep a dead row
+// alive forever.
+//
+// ⚠️ The bool is `failed`, not `ok`. It was read as `ok` while the only production
+// caller passed `transcriptage.Reader.Age` (which returns `failed`) — so a fresh
+// transcript read as "not ok" and was marked quiet, and every live headless worker
+// vanished from the board (chunked review, 2026-12-14, chunk 10).
 func QuietSessionIDs(
 	records []FeedRecord,
 	liveIDs map[string]bool,
@@ -76,7 +83,7 @@ func QuietSessionIDs(
 		if sid == "" || liveIDs[sid] || vouched[sid] {
 			continue
 		}
-		if a, ok := age(sid); !ok || a > LiveWindow {
+		if a, failed := age(sid); failed || a > LiveWindow {
 			quiet[sid] = true
 		}
 	}

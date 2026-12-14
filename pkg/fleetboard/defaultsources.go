@@ -110,9 +110,13 @@ func defaultColours(ctx context.Context) map[string]string {
 // ever marked StoreVouched, which QuietSessionIDs needs to keep a store-vouched
 // session from being re-judged dead (chunked review, 2026-12-14, chunk 3).
 //
-// `sweepgate.ReadFeedRecords` is the repo's one store-first reader; the records it
-// returns from the fallback carry Replayed, so a non-replayed record came from the
-// store and is the one that has already had its producer's liveness decided there.
+// `sweepgate.ReadFeedRecords` is the repo's one store-first reader. Its records do
+// not carry provenance, so StoreVouched is derived: a store item is normalized with
+// a Mechanism (the answer mechanism it was raised with) and is never Replayed,
+// whereas an event-log record carries Replayed and no Mechanism, and a legacy
+// `.needs.json` snapshot carries neither. `!Replayed && Mechanism != ""` is therefore
+// exactly the store-sourced set — the records whose producer's liveness the store has
+// already decided (chunked review, 2026-12-14, chunk 4).
 //
 // Known gap against the Python: `needs_source()` also drops a card whose target is
 // not the operator; sweepgate's reader does not carry that filter, so a goal-targeted
@@ -138,7 +142,7 @@ func defaultNeedsSource(ctx context.Context, stateDir string) func() []FeedRecor
 				State:        r.State,
 				Event:        r.Event,
 				TS:           r.TS,
-				StoreVouched: !r.Replayed,
+				StoreVouched: !r.Replayed && r.Mechanism != "",
 				Replayed:     r.Replayed,
 			})
 		}

@@ -22,7 +22,7 @@ import (
 //
 // The mode precedence is the Python's, not the argument order: --manager-count
 // beats --mismatches beats --json beats the default board.
-func ParseArgs(args []string) (Options, error) {
+func ParseArgs(ctx context.Context, args []string) (Options, error) {
 	opts := Options{Mode: ModeBoard, StuckMin: 20}
 	var (
 		jsonOut      bool
@@ -42,7 +42,7 @@ func ParseArgs(args []string) (Options, error) {
 			value := ""
 			if arg == "--stuck-min" {
 				if i+1 >= len(args) {
-					return opts, errors.New(context.Background(), "--stuck-min needs a value")
+					return opts, errors.New(ctx, "--stuck-min needs a value")
 				}
 				i++
 				value = args[i]
@@ -51,11 +51,11 @@ func ParseArgs(args []string) (Options, error) {
 			}
 			n, err := strconv.Atoi(value)
 			if err != nil {
-				return opts, errors.Wrapf(context.Background(), err, "invalid --stuck-min %q", value)
+				return opts, errors.Wrapf(ctx, err, "invalid --stuck-min %q", value)
 			}
 			opts.StuckMin = n
 		default:
-			return opts, errors.New(context.Background(), fmt.Sprintf("unknown argument %q", arg))
+			return opts, errors.New(ctx, fmt.Sprintf("unknown argument %q", arg))
 		}
 	}
 	switch {

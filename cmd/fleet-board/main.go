@@ -19,14 +19,14 @@ import (
 )
 
 func main() {
-	opts, err := fleetboard.ParseArgs(os.Args[1:])
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	opts, err := fleetboard.ParseArgs(ctx, os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "fleet-board: %v\n%s\n", err, fleetboard.Usage())
 		os.Exit(2)
 	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
 
 	// Run prints its own diagnostics: every refusal names itself on stderr before
 	// returning, so the caller must not add a second line.
