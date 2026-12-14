@@ -10,6 +10,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **GET /api/1.0/openable serves the flagged tick's last read instead of re-reading the vault per request.** Every board poll re-downloaded the whole eligible set (measured 2026-12-13: 5.6 s, 7.0 s, 7.2 s, 14.3 s, one HTTP 500 after 19 s) because the route cached for 5 s while vault-ui polls every 20 s. `publishOpenableRows` now stores each tick's row set and the route serves it, falling back to a direct read only when the set is older than two tick intervals; the multi-family handler also no longer fails the whole payload when one family errors. Change set: `pkg/openable.go`, `pkg/flagged_tick.go`, `pkg/handler/openable.go`, `pkg/openable_test.go`, `pkg/flagged_snapshot_test.go`, `CHANGELOG.md`.
+
+
 - fix: **a labelled probe card is no longer presented as an open operator decision.** `OpenSessionIDs` drops a card whose `dedup_key` names the no-decision probe class (`topic-rung-probe-`), so `pending_permissions`, the parked probe, the terminal-task read and the fleet pusher stop reporting a decision that does not exist. ⚠️ **`park:` is deliberately NOT excluded:** a `park:<sid8>` card exists only for a session with no other open card, so dropping it would flip `CardProbe` to `answered` for a still-parked session and remove the branch-session `pending_permissions` row. ⚠️ **A reader-side stopgap:** the structural fix — the producer stops posting the class — is the sibling vault row. Every report class (`broken-rows`, `stalled-row`, `github-actions-usage-meter`, `vault-probe|`, `keeper-census-*`, `exit-observer-silent-*`) matches no prefix and is kept. Change set: `pkg/attention_post.go`, `pkg/attention_open_cards_test.go`, `CHANGELOG.md`. Task: a52bd211-cf66-4c7b-a88f-4c5eb2cad3af
 
 ## v0.485.3
