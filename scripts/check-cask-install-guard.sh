@@ -27,14 +27,19 @@ ok()  { echo "  ✓ $*"; }
 grep -q 'install_steps' "$yaml" || die "the cask install_steps hook is gone"
 grep -q 'com.apple.quarantine' "$yaml" || die "the quarantine strip is gone"
 grep -q -- '--version' "$yaml" || die "the --version probe is gone"
+# The CI build ships ad-hoc-signed bytes (the release identity never leaves the
+# login keychain), so the cask is the only place the installed binary gets signed.
+# Without this step an upgrade installs unsigned bytes and the Full Disk Access
+# grant, which is pinned to the certificate leaf, no longer matches.
+grep -q 'codesign --force --sign' "$yaml" || die "the post-install codesign step is gone"
 
 if grep -q 'must_succeed: false' "$yaml"; then
   die "a hook step is optional again (must_succeed: false) — a failed strip would install a dead daemon silently"
 fi
 
 mandatory=$(grep -c 'must_succeed: true' "$yaml" || true)
-[ "$mandatory" -ge 2 ] || die "expected 2 mandatory hook steps, found $mandatory"
-ok "hook is mandatory (2 steps) and probes --version"
+[ "$mandatory" -ge 3 ] || die "expected 3 mandatory hook steps, found $mandatory"
+ok "hook is mandatory (3 steps), signs on install, and probes --version"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "  · dynamic half skipped (xattr is macOS-only)"
@@ -49,8 +54,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Lift the two shell snippets straight out of the hook, so the test cannot pass
+# Lift the shell snippets straight out of the hook, so the test cannot pass
 # against a copy that has drifted from what the cask actually runs.
+#
+# Three steps: strip, sign, probe. Only the strip and the probe are lifted — the
+# sign step is covered by the static half above and is NOT executed here, because
+# running it on the operator's Mac would touch the login keychain and could raise a
+# codesign authorization prompt from a test.
 python3 - "$yaml" "$work" <<'PY'
 import pathlib, re, sys
 
@@ -58,10 +68,10 @@ text = pathlib.Path(sys.argv[1]).read_text()
 out = pathlib.Path(sys.argv[2])
 pattern = re.compile(r'args: \["-c", "(.*?)", "sh", "\{\{ \.StagedPath \}\}/claude-wrapper"\]')
 scripts = [match.replace('\\"', '"') for match in pattern.findall(text)]
-if len(scripts) != 2:
-    sys.exit(f"expected 2 hook steps in {sys.argv[1]}, found {len(scripts)}")
+if len(scripts) != 3:
+    sys.exit(f"expected 3 hook steps in {sys.argv[1]}, found {len(scripts)}")
 (out / "step-strip.sh").write_text(scripts[0] + "\n")
-(out / "step-probe.sh").write_text(scripts[1] + "\n")
+(out / "step-probe.sh").write_text(scripts[2] + "\n")
 PY
 
 # The hook invokes `sh -c <snippet> sh <path>`, so `$0` is "sh" and `$1` is the
