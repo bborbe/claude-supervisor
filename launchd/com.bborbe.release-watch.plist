@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Release watcher — one tick every five minutes with no Claude session as its parent.
+
+  WHY A LAUNCHD AGENT, and not a slash command or an in-session `Monitor`:
+
+    * The defect is a release that publishes with zero assets. The only machine that
+      can attach them is this one — the Darwin binaries are signed with the
+      login-keychain identity, and the repo is public, so the identity is never a
+      repository secret. A slash command is human-started by construction, and an
+      in-session `Monitor` dies with its session, so either one leaves exactly the
+      releases nobody was watching asset-less. That is the population this exists for.
+    * `StartInterval` gives a FRESH PROCESS per tick, so there is no loop to die.
+      Same shape as `com.bborbe.rebase-agent` and `com.bborbe.fleet-keeper`.
+
+  The cadence is 300 s: `scripts/release.sh` runs goreleaser, which takes minutes, so
+  a shorter interval only buys overlapping ticks (the script takes a lock and skips
+  them). Five minutes keeps the gap between publish and assets small enough that the
+  `release-asset-guard` alarm it clears is a transient, not a standing red.
+
+  Install:
+    make install-release-watch
+  which copies `scripts/release-watch.sh` to the path below, drops this plist in
+  `~/Library/LaunchAgents/` and bootstraps it.
+
+  Reload after an upgrade:
+    launchctl kickstart -k gui/$UID/com.bborbe.release-watch
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.bborbe.release-watch</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <!-- Absolute: launchd expands neither `~` nor any variable. -->
+        <string>/Users/bborbe/.local/libexec/claude-supervisor/release-watch.sh</string>
+    </array>
+
+    <!--
+      ⚠️ The PATH is not decoration: launchd gives a job no login shell, so it never
+      reads ~/.zshrc, and anything not on this list is simply not found. `goreleaser`,
+      `gh` and `brew` live in /opt/homebrew/bin, while `git`, `codesign` and
+      `security` live in /usr/bin — measured, not assumed. Without them the tick dies
+      before it can report anything. /opt/homebrew/bin is listed AFTER the system
+      directories so a dropped binary there cannot shadow `git`.
+    -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+    </dict>
+
+    <key>StartInterval</key>
+    <integer>300</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/bborbe/Library/Logs/release-watch.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/bborbe/Library/Logs/release-watch.log</string>
+</dict>
+</plist>
