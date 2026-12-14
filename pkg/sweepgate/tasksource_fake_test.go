@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // diskTaskSource is a TaskSource backed by the fixture vault's own files.
@@ -93,16 +95,11 @@ func (diskSubjectSource) ListSubjects(_ context.Context, vault, kind string) ([]
 	return names, nil
 }
 
-// Page reads one page's raw markdown from the fixture vault.
-func (diskSubjectSource) Page(_ context.Context, vault, relPath string) (string, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(vault, filepath.FromSlash(relPath)))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	return string(raw), true, nil
+// Page reads one page from the fixture vault into the served document shape.
+func (diskSubjectSource) Page(
+	_ context.Context, vault, relPath string,
+) (PageDocument, bool, error) {
+	return ReadDiskPage(vault, relPath)
 }
 
 // withDiskSources fills the two index seams with fixture-backed readers.
@@ -162,14 +159,19 @@ func (s *stubTaskSource) TaskByID(
 
 // declaredMembersFromFile reads a topic page and returns its declared members.
 //
-// The production path never does this: ResolveSubject gets the page text through
-// the index and calls declaredMembersFrom on it. The helper exists so a test can
-// seed an expectation from the same fixture without reopening a disk reader in
-// the package.
+// The production path never does this: ResolveSubject takes the members the index
+// parsed. The helper exists so a test can seed an expectation from the same
+// fixture without reopening a disk reader in the package.
 func declaredMembersFromFile(path string) ([]string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return declaredMembersFrom(string(raw))
+	text := string(raw)
+	// Mirror ResolveSubject's refusal: a page with no `## Goals` section cannot
+	// be classified, and the index answers an empty list rather than an error.
+	if !goalsHeaderRe.MatchString(text) {
+		return nil, errors.Errorf(context.Background(), "no `## Goals` section in the topic page")
+	}
+	return membersOfBody(text), nil
 }

@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/bborbe/errors"
 )
 
 const (
@@ -299,27 +297,6 @@ func CheckboxCount(text, section string) string {
 		}
 	}
 	return fmt.Sprintf("%d/%d", ticked, len(boxes))
-}
-
-// declaredMembersFrom returns a topic page's declared members from text already
-// read.
-//
-// It is split out so ResolveSubject can read the topic page ONCE: the same text
-// decides the page's `page_type` and yields its members, where the two used to be
-// two reads of the same bytes on every subject, every tick.
-func declaredMembersFrom(text string) ([]string, error) {
-	ctx := context.Background()
-	body, ok := cutSection(text, goalsHeaderRe, []string{"\n## ", "\n# "})
-	if !ok {
-		return nil, errors.Errorf(ctx, "no `## Goals` section in the topic page")
-	}
-	members := make([]string, 0)
-	for _, line := range strings.Split(body, "\n") {
-		if hit := goalsItemRe.FindStringSubmatch(line); hit != nil {
-			members = append(members, strings.TrimSpace(hit[1]))
-		}
-	}
-	return members, nil
 }
 
 // Task carries the frontmatter-derived fields `read_task` returns, plus the two
