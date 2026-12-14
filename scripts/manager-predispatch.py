@@ -2709,9 +2709,9 @@ def save_stored(
         # field existed carries no key, which `defer_replay_reason` reads as "cannot say" —
         # a CHANGE, self-healed by the next `--save`, on the same fail-open rule.
         "deferred": sorted(deferred_names(tracked)),
-        # The gate's dispatch signature — the sorted `[name, status]` pairs of live-work
-        # rows (see `actionable_signature`). Stored so the next `evaluate` can tell whether
-        # the actionable set moved without running a sweep. A record written before this
+        # The gate's dispatch signature — the sorted per-row tuples of live-work rows (see
+        # `actionable_signature`). Stored so the next `evaluate` can tell whether the
+        # actionable set moved without running a sweep. A record written before this
         # field existed carries no key, which `evaluate` reads as "cannot say" — one sweep,
         # self-healed by this same write, on the same fail-open rule as `parked`/`deferred`.
         "actionable": actionable_signature(tracked),
