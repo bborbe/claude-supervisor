@@ -248,7 +248,7 @@ type openableGate struct {
 func (t *FlaggedTick) publishOpenableGates(gates map[string]openableGate) {
 	t.openableMu.Lock()
 	defer t.openableMu.Unlock()
-	t.openableGates = gates
+	t.openableGates, t.openableGatesAt = gates, t.now()
 	t.openableEntries, t.openableEntriesAt = nil, time.Time{}
 }
 
@@ -259,8 +259,12 @@ func (t *FlaggedTick) entriesFromPublishedGates() ([]OpenableEntry, bool) {
 	t.openableMu.Lock()
 	rows := t.openableRows
 	gates := t.openableGates
+	at := t.openableGatesAt
 	t.openableMu.Unlock()
-	if len(gates) == 0 {
+	// Same bound the row set and the computed entries obey: a tick that stopped
+	// landing reads must not leave the route answering from its last verdict
+	// forever. Past the bound the caller falls back to the full pass.
+	if len(gates) == 0 || at.IsZero() || t.now().Sub(at) >= t.openableServeBound() {
 		return nil, false
 	}
 	ordered := orderFlaggedRows(rows)

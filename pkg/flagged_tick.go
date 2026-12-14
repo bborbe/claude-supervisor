@@ -662,7 +662,8 @@ type FlaggedTick struct {
 	// row.Key(). It is what lets the route answer WITHOUT calling gateRow: the
 	// read-only pass was the remaining cost after the rows were cached, and it is
 	// the same decision the tick already made one moment earlier.
-	openableGates map[string]openableGate
+	openableGates   map[string]openableGate
+	openableGatesAt time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
