@@ -170,8 +170,15 @@ tier down. The sweep is the product; everything else is delegated.
      classification (`--write-buckets`) to the gate's own paths. ⚠️ **The bucket vocabulary
      comes from the vault's `65 Runbooks/Manager Session.md`** — a vault without it cannot
      classify, and the reader refuses by name rather than falling back.
-   - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save < /dev/null`
-     (exit **10** is success; never feed it a table on stdin). ⚠️ **Never leave its stdin open.**
+   - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save < /dev/null`,
+     then `echo "SAVE_EXIT=$?"` — run both unpiped (exit **10** is success; never feed it a
+     table on stdin). ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its
+     full output and exit code in the round's transcript.** `SAVED digest differs` is the line a
+     successful changed save prints and it is **not** the last line (the provenance lines follow
+     it), so `| tail -1` drops it; the pipe also replaces the script's exit code with `tail`'s 0,
+     so a failed save reads as a silent success. Keep `SAVE_EXIT=$?`: `SAVED digest differs` at
+     exit **10** is a successful save, `SAVED no-change …` at exit **0** is a no-change tick, and
+     any other exit (2/3) is a failed save to report. ⚠️ **Never leave its stdin open.**
      `--save` needs no stdin at all — it reads the payload the render wrote — so a stdin that does
      not reach EOF is abandoned after 5 s and exits **3** (`EXIT_STDIN_TIMEOUT`) having written
      nothing: no record, no `recorded_at` advance. ⚠️ **A save that did not complete is not a
