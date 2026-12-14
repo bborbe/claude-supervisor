@@ -32,6 +32,17 @@ import (
 // skip the tick) rather than acting on an empty slice.
 var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
 
+// ErrVaultAPIFilterUnsupported reports that vault-api refused a list filter it
+// does not implement (`400 unknown_filter`).
+//
+// It is the ONLY condition that may trigger a full-list fallback. A timeout, a
+// 5xx or a transport error is a fault, not a missing feature: falling back on
+// those turns a transient blip into a second full download — measured
+// 2026-12-14, the filtered read's 5 s timeout plus the fallback's 5 s timeout
+// read as one 10 s ceiling and cost 54.6 MB. The caller retries on the next
+// tick instead.
+var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
+
 // VaultAPIRow is one row as the list endpoints report it.
 //
 // It is the eligibility answer only: the fields the list endpoints carry. The
@@ -410,8 +421,14 @@ func (c HTTPVaultAPIClient) ListRunning(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
-		// Same rollout guard as ListFields: an older vault-api refuses the
-		// parameter, so filter the full list here instead of losing the union.
+		// Fall back ONLY when vault-api says the filter is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api running filter unsupported for %s, falling back to a full scan: %v",
 			kind,
@@ -624,18 +641,44 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if c.GatewaySecret != "" {
 		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
 	}
+	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
-		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+		// Name the leg and its own elapsed time: a caller reading two failures
+		// must be able to see "5 s twice", never infer one 10 s ceiling.
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPIUnavailable,
+			"call vault-api %s after %s",
+			path,
+			time.Since(started).Round(time.Millisecond),
+		)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusBadRequest {
+		// The only status that means "this filter is not implemented". The body
+		// names it (`unknown_filter`); a 400 without that token is some other
+		// refusal and stays an outage.
+		snippet, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		if strings.Contains(string(snippet), "unknown_filter") {
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIFilterUnsupported,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				strings.TrimSpace(string(snippet)),
+			)
+		}
+	}
 	if response.StatusCode != http.StatusOK {
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s",
+			"vault-api answered %d for %s after %s",
 			response.StatusCode,
 			path,
+			time.Since(started).Round(time.Millisecond),
 		)
 	}
 	body, err := io.ReadAll(response.Body)
