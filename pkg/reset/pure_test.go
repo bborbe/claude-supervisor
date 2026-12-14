@@ -234,3 +234,55 @@ var _ = ginkgo.Describe("Revalidate", func() {
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("dry-run, not written"))
 	})
 })
+
+var _ = ginkgo.Describe("ResolveSubject", func() {
+	pages := map[string][2]string{
+		"Real Topic": {"topic", "/v/23 Topics/Real Topic.md"},
+	}
+	pageFor := func(subject string) (string, string) {
+		if p, ok := pages[subject]; ok {
+			return p[0], p[1]
+		}
+		return "", ""
+	}
+
+	ginkgo.It("picks the first candidate with a real page", func() {
+		res, ok := reset.ResolveSubject(reset.SubjectDeps{
+			Explicit: "Ghost", ExplicitFrom: "flag",
+			SessionSubject: "Real Topic",
+			PageFor:        pageFor,
+		})
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(res.Subject).To(gomega.Equal("Real Topic"))
+		gomega.Expect(res.Source).To(gomega.Equal("session"))
+	})
+
+	ginkgo.It("never treats the last-file subject as a candidate", func() {
+		// ⚠️ If `Held` became a candidate, reset would keep resetting whatever it reset
+		// last time instead of what the session is on.
+		res, ok := reset.ResolveSubject(reset.SubjectDeps{
+			Held: "Real Topic", HeldLabel: "last-personal.json",
+			PageFor: pageFor,
+		})
+		gomega.Expect(ok).To(gomega.BeFalse(), "Held must not be chosen")
+		gomega.Expect(res.Subject).To(gomega.BeEmpty())
+		joined := ""
+		for _, line := range res.Lines {
+			joined += line
+		}
+		gomega.Expect(joined).To(gomega.ContainSubstring("skipped"))
+		gomega.Expect(joined).To(gomega.ContainSubstring("reset never reads it"))
+	})
+
+	ginkgo.It("reports miss before a winner and unused after", func() {
+		res, _ := reset.ResolveSubject(reset.SubjectDeps{
+			Explicit: "Ghost", ExplicitFrom: "flag",
+			SessionSubject: "Real Topic",
+			PaneName:       "●  Some Other",
+			PageFor:        pageFor,
+		})
+		gomega.Expect(res.Lines[0]).To(gomega.ContainSubstring("miss"))
+		gomega.Expect(res.Lines[1]).To(gomega.ContainSubstring("used"))
+		gomega.Expect(res.Lines[2]).To(gomega.ContainSubstring("unused"))
+	})
+})
