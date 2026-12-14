@@ -20,7 +20,12 @@ var FooterTokens = []string{"Enter to select", "Esc to cancel", "Tab to toggle",
 const NeverAToken = "AskUserQuestion"
 
 // glyphs matches everything that is not a word character, whitespace or hyphen.
-var glyphs = regexp.MustCompile(`[^\w\s-]`)
+//
+// ⚠️ Python's `\w` and `\s` are Unicode-aware while Go's are ASCII-only, so the literal
+// `[^\w\s-]` diverged on non-ASCII letters ("café"), Unicode spaces (U+00A0) and symbols.
+// Spell out Python's sets: `\w` is L* + N* + underscore, and `\s` is ASCII whitespace
+// (including \v), \x1c-\x1f, \x85 and Unicode Z*.
+var glyphs = regexp.MustCompile(`[^\p{L}\p{N}_\t\n\v\f\r \x1c-\x1f\x85\p{Z}-]`)
 
 // StripGlyphs is the text without decoration, collapsed — the join `who-needs-me.py` uses.
 func StripGlyphs(text string) string {
