@@ -683,8 +683,17 @@ class Scope:
         # ⚠️ **Scoped to the target, never blanket.** A card whose target is a goal or topic
         # still runs every page check below, so a fleet manager cannot answer a lower tier's
         # fresh card — only the ones the ladder escalated to it.
-        if self.is_fleet_manager and str(target or "") == FLEET_BRANCH:
-            return True, "fleet tier: card is targeted %r" % FLEET_BRANCH
+        if self.is_fleet_manager:
+            if str(target or "") == FLEET_BRANCH:
+                return True, "fleet tier: card is targeted %r" % FLEET_BRANCH
+            # ⚠️ **Explicit, never inferred.** The fleet branch in `load()` sets `self_goals` to
+            # every goal the walk saw, so `own_titles` covers every task — the page checks
+            # below would admit ANY card whose producer sits under some goal. That is a wider
+            # admission than the routing decision, so it is refused here rather than left to
+            # a page lookup that would pass. The fleet manager answers exactly the class the
+            # ladder escalated to it, and nothing else.
+            return False, ("fleet manager answers only fleet-targeted cards (target %r)"
+                           % (target or "unset"))
         entries = self.sessions.get(session_id) or []
         titles = {entry.title for entry in entries}
         if not titles:

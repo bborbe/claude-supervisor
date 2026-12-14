@@ -411,18 +411,28 @@ class FleetTierTest(unittest.TestCase):
         admit, why = self._fleet_scope().admission(NO_PAGE, SELF, target="fleet")
         self.assertTrue(admit, why)
 
-    def test_refuses_another_subjects_goal_targeted_card(self):
-        """Scoped to the target, never blanket admission."""
-        admit, why = self._fleet_scope().admission(
-            OTHER_SUBJECT, SELF, target="goal:%s" % OTHER_GOAL)
-        self.assertFalse(admit)
-        self.assertEqual(why, "foreign-goal:%s" % OTHER_GOAL)
+    def test_refuses_a_goal_targeted_card_even_from_an_in_scope_producer(self):
+        """The refusal is explicit, not a page miss.
 
-    def test_refuses_another_subjects_topic_targeted_card(self):
+        `load()`'s fleet branch puts EVERY goal in `own_titles`, so the page checks would
+        admit any producer under some goal. The target gate must refuse it before they run,
+        or the fleet manager could answer a lower tier's fresh card.
+        """
         admit, why = self._fleet_scope().admission(
-            OTHER_SUBJECT, SELF, target="topic:Some Topic")
+            IN_SUBJECT, SELF, target="goal:%s" % GOAL)
         self.assertFalse(admit)
-        self.assertIn("foreign-goal", why)
+        self.assertIn("only fleet-targeted cards", why)
+
+    def test_refuses_a_topic_targeted_card(self):
+        admit, why = self._fleet_scope().admission(
+            IN_SUBJECT, SELF, target="topic:Some Topic")
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
+
+    def test_refuses_an_unset_target(self):
+        admit, why = self._fleet_scope().admission(IN_SUBJECT, SELF)
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
 
     def test_refuses_its_own_card_even_on_a_fleet_target(self):
         admit, why = self._fleet_scope().admission(SELF, SELF, target="fleet")
