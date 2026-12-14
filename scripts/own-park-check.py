@@ -48,7 +48,7 @@ def spawner_of(row):
     return row.get("spawner_session_id") or row.get("parent_session") or None
 
 
-def verdict(self_id, worker_sid, ledger, scope=None):
+def verdict(self_id, worker_sid, ledger, scope=None, target=""):
     """`(own, reason)` for one worker. `ledger` is the read map, or `None` when unreadable.
 
     Two independent inputs, and either admits. The **spawn edge** answers "who opened this"
@@ -71,7 +71,7 @@ def verdict(self_id, worker_sid, ledger, scope=None):
         return True, why
     if scope is None:
         return False, why
-    admit, reason = scope.admission(worker_sid, self_id)
+    admit, reason = scope.admission(worker_sid, self_id, target=target)
     if admit:
         return True, "in this manager's subject — %s" % reason
     return False, "%s; %s" % (why, reason)

@@ -28,7 +28,9 @@ Three card kinds, one verdict line each — `kind` says which:
   1. the key — `dedup_key` starts `command-approval:` (the class alone is self-report)
   2. the target — the stored `target` is `goal:<a goal this manager serves>` or
      `topic:<a topic this manager serves>` (`manager_subjects()`), derived from `--self`; a
-     card targeted at another subject, or `fleet`, is not this manager's
+     card targeted at another subject is not this manager's. `fleet` is a subject only for
+     the registered Fleet Manager (`Scope.is_fleet_manager`) — the escalation ladder put the
+     card there, so it is that manager's to answer and no other manager's.
   3. the command tier — the fenced command re-classifies `manager` or `allowlist` through
      the same `permission-tier.py` `tier_for("Bash", …)` the park path uses, and runs no
      script file; an operator verdict, a failed call or a timeout all fail closed to the
@@ -601,7 +603,8 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
     if producer in holds:
         return done(ESCALATE, "session carries an operator hold")
 
-    own, why = own_mod.verdict(self_id, producer, ledger, scope=scope)
+    own, why = own_mod.verdict(self_id, producer, ledger, scope=scope,
+                               target=item.get("target"))
     if not own:
         if (claims or {}).get(producer) == self_id and self_id:
             why = "adopted by this session (ownership claim)"
@@ -808,6 +811,11 @@ def manager_subjects(scope):
     """
     subjects = {"goal:%s" % g for g in getattr(scope, "self_goals", None) or []}
     subjects |= {"topic:%s" % t for t in getattr(scope, "self_topics", None) or []}
+    # The fleet tier's subject IS the routing decision: `keeps()` sends a card here only
+    # when the escalation ladder stored `target: fleet`, so `fleet` is this manager's own
+    # subject and nothing else becomes one. A goal- or topic-targeted card still refuses.
+    if getattr(scope, "is_fleet_manager", False):
+        subjects.add("fleet")
     return subjects
 
 

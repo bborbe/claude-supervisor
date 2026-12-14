@@ -143,6 +143,47 @@ def _owner():
     return _OWNER
 
 
+#: The `branch` value a Fleet Manager registration carries in the worker-manager store.
+FLEET_BRANCH = "fleet"
+
+
+def _worker_manager_dir():
+    """The registration store `fleet-register.py` writes — the fleet tier's only identity."""
+    return os.path.join(os.path.expanduser("~"), ".claude", "state", "worker-manager")
+
+
+def fleet_manager_sid():
+    """The registered Fleet Manager session id, or `""`.
+
+    ⚠️ **The latest `resolved_at` wins**, exactly as `attention-ask.py`'s
+    `_fleet_manager_sid()` reads the same store — so exactly one session is the
+    fleet manager at a time and a stale registration never inherits its scope.
+    A different rule here would give every session that has ever been registered
+    the top rung's answerability, which is the blanket widening `admission()`
+    exists to refuse.
+    """
+    directory = _worker_manager_dir()
+    best_sid, best_at = "", ""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return ""
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or rec.get("branch") != FLEET_BRANCH:
+            continue
+        at = str(rec.get("resolved_at") or "")
+        if at >= best_at:
+            best_sid, best_at = name[: -len(".json")], at
+    return best_sid
+
+
 #: Vault folder names that hold tasks, goals and topics. Both generations are listed so a
 #: vault left on the pre-2026-09-13 names (`24 Tasks` / `23 Goals`) still resolves, exactly as
 #: `fleet-sessions.py`'s `PROBE_DIRS` does. ⚠️ `PROBE_TOPICS` was the missing third leg: a
@@ -385,6 +426,10 @@ class Scope:
     self_goals: list
     reason: str
     manager_scope: bool = False
+    #: True only for the registered Fleet Manager. `admission()` admits a card whose stored
+    #: `target` is `fleet` for this manager — the routing decision the escalation ladder
+    #: already made — and refuses everything else exactly as it does for every other tier.
+    is_fleet_manager: bool = False
     #: The asking session's topic titles, when it is a TOPIC manager — `[]` otherwise. Read by
     #: `gate-answer-check.py`'s `manager_subjects()`, so a `topic:<title>` card is recognised as
     #: this manager's own subject instead of escalating at the target clause.
@@ -593,7 +638,7 @@ class Scope:
             return True, f"foreign-goal:{goal}"
         return True, "owner-unknown"
 
-    def admission(self, session_id, self_id):
+    def admission(self, session_id, self_id, target=""):
         """`(admit?, reason)` for one gated session — the fail-CLOSED twin of `exclusion()`.
 
         ⚠️ **The two answer different questions and therefore take opposite defaults.**
@@ -626,6 +671,20 @@ class Scope:
         # task's `metrics_sessions`) resolves to `own_titles` and would be admitted there.
         if session_id == self_id:
             return False, "this session's own card — self-approval"
+        # THE FLEET TIER — the one rung whose subject IS the routing decision.
+        #
+        # `pkg/manager-wake-job.go`'s `keeps()` sends a card here only when the escalation
+        # ladder stored `target: fleet` (`pkg/escalation-job.go:143`: the goal declared no
+        # topic, or the card already climbed). Admitting on that stored target is admitting
+        # the routing, never a shape inferred from the producer — and it is the only way the
+        # top rung can answer, since a fleet manager is stamped on no task or goal page and
+        # therefore has no `own_titles` edge to the producer's page.
+        #
+        # ⚠️ **Scoped to the target, never blanket.** A card whose target is a goal or topic
+        # still runs every page check below, so a fleet manager cannot answer a lower tier's
+        # fresh card — only the ones the ladder escalated to it.
+        if self.is_fleet_manager and str(target or "") == FLEET_BRANCH:
+            return True, "fleet tier: card is targeted %r" % FLEET_BRANCH
         entries = self.sessions.get(session_id) or []
         titles = {entry.title for entry in entries}
         if not titles:
@@ -797,6 +856,10 @@ def load(self_id, vault_paths=None, ownership=None):
                 topic_managers.setdefault(match.group(1), []).append(title)
 
     own_titles, self_goals, self_topics, why, manager = set(), [], [], "", False
+    #: True only for the registered Fleet Manager — the top rung, which `admission()` must
+    #: admit for a `fleet`-targeted card or the escalation ladder climbs to a tier that
+    #: cannot answer. See the branch below.
+    fleet_scope = False
     #: The asking session's ownership verdict, carried out on the Scope so a reader can tell
     #: "stood down" from "never scoped" — `resolved` cannot (see `Scope.self_ownership`).
     resolved_ownership = ownership
@@ -844,6 +907,27 @@ def load(self_id, vault_paths=None, ownership=None):
                                  for topic in stamped_topics
                                  for goal in topics.get(topic, ())})
             manager = True
+    elif self_id and self_id == fleet_manager_sid():
+        # THE FLEET TIER — the top rung of the escalation ladder, and the one that absorbs
+        # the classes no lower manager owns: `pkg/escalation-job.go:143` climbs `goal:` →
+        # `fleet` when the goal declares no topic, and `pkg/manager-wake-job.go`'s
+        # `keeps()` then routes that card to this manager ALONE.
+        #
+        # ⚠️ **Without this branch the ladder climbed to a tier `admission()` refuses by
+        # construction.** The fleet manager is stamped on no task or goal page, so it fell
+        # to the `else` below, `manager_scope` stayed False, and every card it was woken
+        # for escalated — the manager did its part and the answerer refused. Measured
+        # 2026-12-14: 68 of 70 gate-answer verdicts for the fleet manager escalated, 47 of
+        # them on exactly `not this session's worker; scope unresolved`.
+        #
+        # Its scope is every goal the vault walk saw: the fleet is the catch-all, so a
+        # narrower set would reproduce the same silence one rung down. This widens nothing
+        # blanket — `admission()` still admits a card only when its stored `target` is
+        # `fleet` (see `is_fleet_manager` there), which is the routing decision, not a
+        # shape the answerer infers.
+        self_goals = sorted(goals)
+        manager_scope = True
+        fleet_scope = True
     else:
         entries = sessions.get(self_id) or []
         titles = {entry.title for entry in entries}
@@ -880,6 +964,7 @@ def load(self_id, vault_paths=None, ownership=None):
         goal_homes=goal_homes,
         self_ownership=resolved_ownership,
         self_topics=self_topics,
+        is_fleet_manager=fleet_scope,
     )
 
 
