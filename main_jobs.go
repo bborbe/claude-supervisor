@@ -620,14 +620,23 @@ func startBoardDelivery(
 	supervisor pkg.Supervisor,
 	decider *pkg.PermissionDecider,
 	attentionURL string,
+	sessions pkg.SessionStore,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
 	)
+	// A nil session store leaves SessionDir nil, which disables the exited-worker
+	// close rather than guessing at ownership.
+	var sessionDir func(string) string
+	if sessions != nil {
+		sessionDir = sessions.Dir
+	}
 	delivery := &pkg.BoardDelivery{
 		Supervisor: supervisor,
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
+		SessionDir: sessionDir,
+		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
 		AnswerTier: pkg.ExecAnswerTierResolver{
