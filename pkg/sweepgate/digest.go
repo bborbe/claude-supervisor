@@ -65,6 +65,11 @@ import (
 // and fail-open — a CHANGE authorises a sweep, it never suppresses one — and
 // self-healing: the loop's own `--save` rewrites the digest in the new format on
 // its first tick.
+// ⚠️ **This is a pure function of an in-memory slice: no context, no I/O, no
+// blocking.** The two loops below take no `ctx.Done()` check on purpose — there is
+// nothing to cancel and no call that could hang, so a cancellation branch would be
+// dead code. `go-context/cancel-check-in-loop` flags them and is not applicable
+// here.
 func Digest(tasks []Task) string {
 	sorted := make([]Task, len(tasks))
 	copy(sorted, tasks)
