@@ -282,10 +282,31 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/tasks/abc?"}))
 	})
 
-	ginkgo.It("refuses a page read for a kind with no frontmatter endpoint", func() {
+	ginkgo.It("serves a goal page from its content route", func() {
+		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Tags: [[Goal]]\n"}`)
+
+		page, err := client.Page(ctx, "goal", "some-goal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Frontmatter["status"]).To(gomega.Equal("in_progress"))
+		gomega.Expect(page.Body).To(gomega.Equal("Tags: [[Goal]]\n"))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals/some-goal/content?"}))
+	})
+
+	ginkgo.It("serves a topic page's declared members", func() {
+		serve(http.StatusOK, `{"frontmatter":{"page_type":"topic"},
+			"body":"## Goals\n\n- [[A Goal]]\n","members":["A Goal","B Task"]}`)
+
+		page, err := client.Page(ctx, "topic", "some-topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Frontmatter["page_type"]).To(gomega.Equal("topic"))
+		gomega.Expect(page.Members).To(gomega.Equal([]string{"A Goal", "B Task"}))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics/some-topic/content?"}))
+	})
+
+	ginkgo.It("refuses a page read for an unknown kind", func() {
 		serve(http.StatusOK, `{}`)
 
-		_, err := client.Page(ctx, "goal", "some-goal")
+		_, err := client.Page(ctx, "widget", "some-widget")
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.BeEmpty())
 	})
