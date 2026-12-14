@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`testdata/cmdhelpers/capture_fleet_sessions.py` is back in the tree, so the `fleet_sessions.json` fixture's generator is no longer missing.** PR #1549 removed the 264-line script to fit under the reviewer's 1,200-added-line limit and merged without it; the fixture stayed, so the oracle still pinned the parity while the provenance contract in `testdata/cmdhelpers/README.md` (*"Keep it so a later reader can see exactly which inputs produced each expectation"*) no longer had a referent. Restored byte-identically from `cf1882377` (blob `62b5acd8`), never retyped, with the README's `Generator` row and a `## What each file pins` bullet naming its invocation (`python3 -I … <scripts-dir> <out-dir>`) and `SOURCE_REVISION 9f5e8ca74`. Change set: `testdata/cmdhelpers/capture_fleet_sessions.py`, `testdata/cmdhelpers/README.md`, `CHANGELOG.md`. Task: 62d5f2cc-afe4-4791-a2ee-4dd5db135b44
+
 ## v0.486.2
 
 - fix: **`poll` renders a permission card's `decision` as its answer, so an answered gate no longer prints the contentless line a failed delivery produces.** A permission item carries `decision` and never `answer` — the store keeps the two apart on purpose — so the poll terminal rendered it as `(no answer content recorded)`, byte-identical to the line a failed delivery produces. That made a settled gate read exactly like an unanswered one, which is the symptom this repo's gate-answer work exists to remove. `describe_answer` still reads only `answer`/`answers`, so its answer-only contract holds; the decision is rendered at the poll site, where the terminal is composed, and only when neither an answer nor an `answers` list is present. Change set: `scripts/attention-ask.py`, `scripts/tests/test_attention_ask.py`, `CHANGELOG.md`. Task: 1c05c461-e2d4-4c81-a9e4-6182bd73efbf
