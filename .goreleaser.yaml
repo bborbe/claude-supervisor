@@ -88,6 +88,13 @@ homebrew_casks:
     #      ⚠️ It SKIPS when the identity is absent, so an install on another machine
     #      still works; it fails only when the identity IS present and codesign fails,
     #      because a silent failure there is exactly the upgrade that loses FDA.
+    #      ⚠️ Do NOT pre-check with `security find-identity -p codesigning`: that policy
+    #      filter does not list a self-signed cert without the code-signing EKU, even
+    #      though `codesign --sign <sha1>` resolves it fine — so the check took the
+    #      "leave as shipped" branch on every install and shipped an ad-hoc binary on
+    #      the one Mac that holds the identity (measured 2026-12-14: v0.489.1 and
+    #      v0.490.0 both `Identifier=a.out`). Attempt the sign directly and branch on
+    #      its failure instead.
     #      ⚠️ The first run may raise a keychain prompt — answer it once with
     #      "Always Allow". The fingerprint, not the common name, is required: the
     #      login keychain holds two certificates whose CN is `bborbe local codesign`
@@ -99,7 +106,7 @@ homebrew_casks:
         install_steps: |
           on_macos do
             run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
-            run "/bin/sh", args: ["-c", "id=21185E9CA24A1E2B84DF37409BEF57F160CDDE60; if ! /usr/bin/security find-identity -v -p codesigning \"$HOME/Library/Keychains/login.keychain-db\" 2>/dev/null | /usr/bin/grep -qF \"$id\"; then echo 'release identity not present on this machine — leaving the binary as shipped'; exit 0; fi; /usr/bin/codesign --force --sign \"$id\" --identifier de.bborbe.claude-wrapper \"$1\" || exit 1; /usr/bin/codesign --verify --strict \"$1\" || exit 1", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
+            run "/bin/sh", args: ["-c", "id=21185E9CA24A1E2B84DF37409BEF57F160CDDE60; out=$(/usr/bin/codesign --force --sign \"$id\" --identifier de.bborbe.claude-wrapper \"$1\" 2>&1); rc=$?; if [ \"$rc\" -eq 0 ]; then /usr/bin/codesign --verify --strict \"$1\" || exit 1; else case \"$out\" in *\"no identity found\"*|*\"could not be found in the keychain\"*|*\"unable to find identity\"*) echo 'release identity not present on this machine — leaving the binary as shipped'; exit 0;; *) echo \"$out\" >&2; exit 1;; esac; fi", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
             # stderr is suppressed: when the bound fires, sh prints its own
             # `Killed: 9` job line, which reads like a second failure on top of the
             # install's own. The exit code is the verdict.
