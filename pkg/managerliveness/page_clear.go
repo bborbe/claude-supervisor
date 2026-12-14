@@ -42,9 +42,16 @@ type VaultCLIPageClearer struct {
 }
 
 // ClearStanddownFields clears the three stand-down fields on the page.
+//
+// ⚠️ `vault` is manager-liveness's `--vault` (a vault ROOT path); `vault-cli`'s
+// `--vault` takes a NAME. The Python this replaces passed neither — it let
+// `vault-cli` resolve the subject across the registered vaults — and passing the
+// path here would make every clear fail with "not found in any vault", silently
+// turning a resume into an UNARMED report. So the root is accepted for the
+// caller's clarity and deliberately not forwarded.
 func (c VaultCLIPageClearer) ClearStanddownFields(
 	ctx context.Context,
-	kind, vault, subject string,
+	kind, _, subject string,
 ) []string {
 	switch kind {
 	case "task", "goal", "topic":
@@ -74,11 +81,7 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 		default:
 		}
 		// argv, no shell: the page name is vault-controlled and never interpolated.
-		argv := make([]string, 0, 6)
-		if vault != "" {
-			argv = append(argv, "--vault", vault)
-		}
-		argv = append(argv, kind, "clear", subject, key)
+		argv := []string{kind, "clear", subject, key}
 		out, err := exec.CommandContext(ctx, binary, argv...).CombinedOutput() //nolint:gosec // argv is fixed; the name is one argv element
 		if err == nil {
 			continue

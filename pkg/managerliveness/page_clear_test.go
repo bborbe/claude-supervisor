@@ -139,4 +139,22 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
 	})
+
+	ginkgo.It("passes no --vault to vault-cli, whose flag takes a name not the root path", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		out := filepath.Join(dir, "argv.log")
+		script := filepath.Join(dir, "vault-cli-fake")
+		gomega.Expect(os.WriteFile(script, []byte(
+			"#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> "+out+"\n"), 0o755)).
+			To(gomega.Succeed())
+		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
+			ClearStanddownFields(ctx, "goal", "/some/vault/root", "My Goal")
+		gomega.Expect(reasons).To(gomega.BeEmpty())
+		raw, err := os.ReadFile(out)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(string(raw)).To(gomega.Equal(
+			"goal\nclear\nMy Goal\nrunning\n" +
+				"goal\nclear\nMy Goal\nstopped\n" +
+				"goal\nclear\nMy Goal\nstop_date\n"))
+	})
 })
