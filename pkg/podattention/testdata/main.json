@@ -1,0 +1,66 @@
+[
+  {
+    "label": "no-args",
+    "argv": [],
+    "code": 2,
+    "stderr_has": "capture_pa8.py: error: the following arguments are required: cmd"
+  },
+  {
+    "label": "unknown-cmd",
+    "argv": [
+      "nope"
+    ],
+    "code": 2,
+    "stderr_has": "capture_pa8.py: error: argument cmd: invalid choice: 'nope' (choose from 'ask', 'gate', 'poll')"
+  },
+  {
+    "label": "ask-missing-required",
+    "argv": [
+      "ask"
+    ],
+    "code": 2,
+    "stderr_has": "capture_pa8.py ask: error: the following arguments are required: --dedup-key, --payload"
+  },
+  {
+    "label": "ask-missing-payload",
+    "argv": [
+      "ask",
+      "--dedup-key",
+      "k"
+    ],
+    "code": 2,
+    "stderr_has": "capture_pa8.py ask: error: the following arguments are required: --payload"
+  },
+  {
+    "label": "gate-missing-required",
+    "argv": [
+      "gate",
+      "--payload",
+      "p"
+    ],
+    "code": 2,
+    "stderr_has": "capture_pa8.py gate: error: the following arguments are required: --dedup-key"
+  },
+  {
+    "label": "poll-no-id",
+    "argv": [
+      "poll"
+    ],
+    "code": 2,
+    "stderr_has": "capture_pa8.py poll: error: the following arguments are required: item_id"
+  },
+  {
+    "label": "gate-bad-float",
+    "argv": [
+      "gate",
+      "--dedup-key",
+      "k",
+      "--payload",
+      "p",
+      "--timeout",
+      "soon"
+    ],
+    "code": 2,
+    "stderr_has": "capture_pa8.py gate: error: argument --timeout: invalid float value: 'soon'"
+  }
+]
