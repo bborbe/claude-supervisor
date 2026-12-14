@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.495.6
 
 - fix: **`manager-predispatch.py` admits tracked tasks from a frontmatter-only `goals:` prefilter, so `--print` no longer fully parses every task file in `25 Tasks/`.** Measured 2026-12-14 on `c02b9d613`: `--print` spent 7.4 s of 13.2 s in `resolve_tracked` → `resolve_tracked_by_member` → `read_task`, called 15 980 times — once per `.md` in `25 Tasks/` — to admit ~115 goal-linked tasks; per-path memoisation would have been a no-op. `read_task_goals` reads the frontmatter declaration alone for admission, and `read_task` now runs once per admitted file and zero times for the rest. Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `CHANGELOG.md`. Task: 69bda234-9089-44a8-b0b4-83eaf0acd59d
 
