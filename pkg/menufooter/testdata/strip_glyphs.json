@@ -1,0 +1,30 @@
+[
+  {
+    "in": "Hello World",
+    "out": "hello world"
+  },
+  {
+    "in": "  Multiple   Spaces  ",
+    "out": "multiple spaces"
+  },
+  {
+    "in": "UPPER case",
+    "out": "upper case"
+  },
+  {
+    "in": "● Decoration ◆",
+    "out": "decoration"
+  },
+  {
+    "in": "with-dash_under",
+    "out": "with-dash_under"
+  },
+  {
+    "in": "",
+    "out": ""
+  },
+  {
+    "in": null,
+    "out": ""
+  }
+]
