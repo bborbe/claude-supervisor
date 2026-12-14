@@ -144,6 +144,33 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(string(after)).To(gomega.Equal(body))
 	})
 
+	ginkgo.It("lets running: true win over a stale stopped: true", func() {
+		body := "---\nrunning: true\nstopped: true\n---\n"
+		page := writePage(vault, "My Goal", body)
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(pages.calls).To(gomega.BeEmpty())
+		after, err := os.ReadFile(page)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(string(after)).To(gomega.Equal(body))
+	})
+
+	ginkgo.It("reads STOPPED, not STALE, when the cadence is stale and the page says stopped", func() {
+		writePage(vault, "Probe Goal", "---\nstopped: true\n---\n")
+		cadence := filepath.Join(state, "goal--probe-goal.cadence")
+		gomega.Expect(os.WriteFile(cadence, []byte("900"), 0o644)).To(gomega.Succeed())
+		old := time.Unix(baseNow-100000, 0)
+		gomega.Expect(os.Chtimes(cadence, old, old)).To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
+	})
+
 	ginkgo.It("writes no page field on a plain --arm", func() {
 		code := runner.Run(ctx, []string{
 			"--arm", "--subject", "My Goal", "--branch", "goal",
@@ -288,7 +315,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(os.WriteFile(script, []byte(
 			"#!/bin/sh\n"+
 				"if [ \"$2\" = \"clear\" ]; then echo 'field not present' >&2; exit 1; fi\n"+
-				"if [ \"$2\" = \"get\" ]; then exit 1; fi\n"+
+				"if [ \"$2\" = \"get\" ]; then exit 0; fi\n"+
 				"exit 0\n"), 0o755)).To(gomega.Succeed())
 		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
 			ClearStanddownFields(ctx, "goal", "/some/vault/root", "My Goal")
@@ -301,7 +328,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(os.WriteFile(script, []byte(
 			"#!/bin/sh\n"+
 				"if [ \"$2\" = \"clear\" ]; then echo 'write refused' >&2; exit 1; fi\n"+
-				"if [ \"$2\" = \"get\" ]; then exit 0; fi\n"+
+				"if [ \"$2\" = \"get\" ]; then echo 'false'; exit 0; fi\n"+
 				"exit 0\n"), 0o755)).To(gomega.Succeed())
 		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
 			ClearStanddownFields(ctx, "goal", "/some/vault/root", "My Goal")

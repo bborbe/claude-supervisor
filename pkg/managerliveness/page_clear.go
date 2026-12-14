@@ -104,18 +104,12 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 		if reason == "" {
 			reason = err.Error()
 		}
-		// A page that resolved on disk but not in vault-cli is a failure: the clear
-		// did not run, and treating it as absent would drop the marker while the page
-		// still reads stopped.
-		if strings.Contains(strings.ToLower(reason), "not found in any vault") {
-			reasons = append(reasons, key+": "+reason)
-			continue
-		}
 		// A key already absent is the state we want. A refusal is only a failure when
-		// the field is still present afterwards — verified by re-reading, the Python's
-		// `field_present` check; without it a `running: false`-only page (no `stopped`
-		// or `stop_date`) could never be cleared.
-		if pageAbsent(reason) || !fieldPresent(ctx, binary, kind, subject, key) {
+		// the field is still present afterwards — verified by re-reading. The read
+		// answers "absent" only on a clean exit with empty output; a read that cannot
+		// answer (non-zero exit, exec error) fails closed and keeps the reason.
+		present, readOK := fieldPresent(ctx, binary, kind, subject, key)
+		if readOK && !present {
 			continue
 		}
 		reasons = append(reasons, key+": "+reason)
@@ -124,21 +118,17 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 }
 
 // fieldPresent reports whether `key` still resolves on the subject — the clear's
-// own verification: `vault-cli <kind> get <subject> <key>` exits 0 when present.
-func fieldPresent(ctx context.Context, binary, kind, subject, key string) bool {
+// own verification. `vault-cli <kind> get <subject> <key>` exits 0 with EMPTY
+// output for an absent field, so presence is "exit 0 AND non-empty output". ok is
+// false when the read could not answer (non-zero exit or exec error): callers fail
+// closed on that.
+func fieldPresent(ctx context.Context, binary, kind, subject, key string) (present bool, ok bool) {
 	argv := []string{kind, "get", subject, key}
-	return exec.CommandContext(ctx, binary, argv...).Run() == nil //nolint:gosec // argv is fixed; the name is one argv element
-}
-
-// pageAbsent reports whether a `vault-cli` failure means "there is no such page".
-// Only vault-cli's own no-page-for-branch message counts: a "not found in any
-// vault" resolution error is a FAILURE here, because the caller already found the
-// page on disk and read it as stood down — vault-cli failing to resolve it means
-// the clear did not run, and treating it as absent would drop the marker while the
-// page still says stopped.
-func pageAbsent(reason string) bool {
-	lower := strings.ToLower(reason)
-	return strings.Contains(lower, "no page for branch")
+	out, err := exec.CommandContext(ctx, binary, argv...).Output() //nolint:gosec // argv is fixed; the name is one argv element
+	if err != nil {
+		return true, false
+	}
+	return strings.TrimSpace(string(out)) != "", true
 }
 
 // subjectPageStopped reports whether the subject's own-tier page reads as stood
@@ -161,8 +151,11 @@ func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate str
 	text := string(raw)
 	stoppedField, hasStopped := frontmatterValue(text, "stopped")
 	runningField, hasRunning := frontmatterValue(text, "running")
-	pageStopped := (hasStopped && strings.EqualFold(strings.TrimSpace(stoppedField), "true")) ||
-		(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "false"))
+	// `running: true` is the fleet's "a session should be alive here" — it wins over
+	// a stale `stopped: true`, so an active page is never cleared.
+	pageStopped := !(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "true")) &&
+		((hasStopped && strings.EqualFold(strings.TrimSpace(stoppedField), "true")) ||
+			(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "false")))
 	if !pageStopped {
 		return false, "", false, nil
 	}
