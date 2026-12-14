@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // MainDeps are the entry point's seams.
@@ -20,10 +21,10 @@ type MainDeps struct {
 	ReadState func(path string) map[string]any
 	// WriteState writes a JSON state file.
 	WriteState func(path string, data map[string]any) error
-	// VaultConfig resolves a vault by name.
-	VaultConfig func(name string) *VaultConfig
+	// VaultConfig resolves a vault by name; an error means the lookup failed.
+	VaultConfig func(name string) (*VaultConfig, error)
 	// Resolve is the subject resolver.
-	Resolve func(subject string, explicit bool, cfg VaultConfig) (Resolved, bool)
+	Resolve func(sid, subject string, explicit bool, cfg VaultConfig) (Resolved, bool)
 	// Digest is the sweep-gate digest.
 	Digest func(subject, vault string, dry bool) ([]string, error)
 	// Revalidate is the ledger re-validation.
@@ -59,6 +60,10 @@ func Main(argv []string, deps MainDeps) int {
 		// exit codes to match. 2 is argparse's usage-error code, a different arm.
 		return 1
 	}
+	if strings.ContainsAny(sid, `/\`) || strings.Contains(sid, "..") {
+		fmt.Fprintln(deps.Stderr, "error: invalid session id")
+		return 1
+	}
 
 	statePath := deps.StateDir() + "/worker-manager/" + sid + ".json"
 	vname := *vault
@@ -69,7 +74,12 @@ func Main(argv []string, deps MainDeps) int {
 	}
 	var cfg *VaultConfig
 	if vname != "" {
-		cfg = deps.VaultConfig(vname)
+		var cfgErr error
+		cfg, cfgErr = deps.VaultConfig(vname)
+		if cfgErr != nil {
+			fmt.Fprintf(deps.Stderr, "error: %v\n", cfgErr)
+			return 2
+		}
 	}
 	if cfg == nil {
 		label := vname
@@ -86,7 +96,7 @@ func Main(argv []string, deps MainDeps) int {
 	}
 	fmt.Fprintf(deps.Stdout, "🔄 RESET · session %s · vault %s%s\n", short(sid), cfg.Name, suffix)
 
-	resolved, ok := deps.Resolve(*subject, *source == "explicit", *cfg)
+	resolved, ok := deps.Resolve(sid, *subject, *source == "explicit", *cfg)
 	fmt.Fprintln(deps.Stdout, "1. subject")
 	fmt.Fprintln(deps.Stdout, join(resolved.Lines))
 	if !ok {
@@ -96,22 +106,34 @@ func Main(argv []string, deps MainDeps) int {
 	fmt.Fprintf(deps.Stdout, "  Subject: %s (from %s) · %s · %s\n",
 		resolved.Subject, resolved.Source, resolved.Branch, resolved.Page)
 	if !*dry {
-		_ = deps.WriteState(statePath, map[string]any{
+		if err := deps.WriteState(statePath, map[string]any{
 			"subject": resolved.Subject, "vault": cfg.Name,
 			"branch": resolved.Branch, "resolved_at": deps.Now(),
-		})
+		}); err != nil {
+			fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+			return 1
+		}
 	}
 
 	fmt.Fprintln(deps.Stdout, "2. sweep-gate digest")
-	if lines, err := deps.Digest(resolved.Subject, cfg.Name, *dry); err == nil {
+	if lines, err := deps.Digest(resolved.Subject, cfg.Name, *dry); err != nil {
+		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+		return 1
+	} else {
 		fmt.Fprintln(deps.Stdout, join(lines))
 	}
 	fmt.Fprintln(deps.Stdout, "3. ledger re-validation")
-	if lines, err := deps.Revalidate(sid, *dry); err == nil {
+	if lines, err := deps.Revalidate(sid, *dry); err != nil {
+		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+		return 1
+	} else {
 		fmt.Fprintln(deps.Stdout, join(lines))
 	}
 	fmt.Fprintln(deps.Stdout, "4. tracked set")
-	if lines, err := deps.Tracked(resolved.Subject, resolved.Branch, resolved.Page, *cfg); err == nil {
+	if lines, err := deps.Tracked(resolved.Subject, resolved.Branch, resolved.Page, *cfg); err != nil {
+		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+		return 1
+	} else {
 		fmt.Fprintln(deps.Stdout, join(lines))
 	}
 	return 0

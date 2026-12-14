@@ -31,7 +31,7 @@
       "task": "Real Task"
     },
     "dirs": [
-      "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/tmpawy3ux7r"
+      "/work/tasks"
     ],
     "state": "ok",
     "path": "Real Task.md"
@@ -42,7 +42,7 @@
       "task": "Ghost Task"
     },
     "dirs": [
-      "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/tmpawy3ux7r"
+      "/work/tasks"
     ],
     "state": "unresolvable",
     "path": null
@@ -51,7 +51,7 @@
     "label": "stored-path-ok",
     "item": {
       "task": "X",
-      "task_path": "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/tmpawy3ux7r/Real Task.md"
+      "task_path": "/work/tasks/Real Task.md"
     },
     "dirs": [],
     "state": "ok",

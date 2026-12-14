@@ -119,22 +119,22 @@ func TaskStatus(path string) string {
 
 // VaultConfigByName is the vault-cli config entry for `name` (case-insensitive), or nil.
 //
-// ⚠️ **Returns nil on ANY failure — a missing vault-cli, a non-zero exit, unparseable JSON.**
-// The caller must then treat the vault as unknown rather than as absent; collapsing the two
-// would report "no such vault" from a lookup that never ran.
-func VaultConfigByName(name string, run func() (string, error)) *VaultConfig {
+// ⚠️ **A failed lookup returns an ERROR, not nil** — a missing vault-cli, a non-zero
+// exit and unparseable JSON are distinct from "the vault is not in the config". The
+// caller must keep unknown and absent apart.
+func VaultConfigByName(name string, run func() (string, error)) (*VaultConfig, error) {
 	out, err := run()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var vaults []VaultConfig
 	if err := json.Unmarshal([]byte(out), &vaults); err != nil {
-		return nil
+		return nil, err
 	}
 	for index := range vaults {
 		if strings.EqualFold(vaults[index].Name, name) {
-			return &vaults[index]
+			return &vaults[index], nil
 		}
 	}
-	return nil
+	return nil, nil
 }

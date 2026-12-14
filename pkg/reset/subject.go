@@ -5,7 +5,6 @@
 package reset
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -37,12 +36,15 @@ type SubjectDeps struct {
 	// Held is the subject the `last-*` file holds — REPORTED, never a candidate.
 	Held      string
 	HeldLabel string
+	// VaultName names the vault, for the fallback `last-<vault>.json` label.
+	VaultName string
 	// PageFor resolves a subject to its page.
 	PageFor func(subject string) (branch, page string)
 }
 
 // leadingNoise strips the prefix a WezTerm title carries before the subject.
-var leadingNoise = regexp.MustCompile(`^[^\w\[]+`)
+// Python's `\w` is Unicode-aware, so the class is spelled out.
+var leadingNoise = regexp.MustCompile(`^[^\p{L}\p{N}_\[]+`)
 
 // ResolveSubject picks the first candidate that names a real page.
 //
@@ -95,7 +97,7 @@ func ResolveSubject(deps SubjectDeps) (Resolved, bool) {
 	}
 	label := deps.HeldLabel
 	if label == "" {
-		label = filepath.Base("last.json")
+		label = "last-" + deps.VaultName + ".json"
 	}
 	result.Lines = append(result.Lines,
 		"  skipped  "+label+" (holds: "+held+") — reset never reads it")

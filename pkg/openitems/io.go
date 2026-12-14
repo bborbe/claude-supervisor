@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Root is where session ledgers live.
@@ -35,18 +34,37 @@ func Save(data map[string]any, now func() string) error {
 	}
 	sid, _ := data["session_id"].(string)
 	path := PathFor(sid)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
 	encoded, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write(append(encoded, '\n')); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // Load reads a session's ledger, healing legacy entries.
@@ -65,7 +83,10 @@ func Load(sid string, now func() string) (map[string]any, error) {
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return empty(), nil
+		if os.IsNotExist(err) {
+			return empty(), nil
+		}
+		return nil, err
 	}
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
@@ -88,11 +109,6 @@ func Load(sid string, now func() string) (map[string]any, error) {
 		}
 	}
 	return data, nil
-}
-
-// NowStamp is the ledger's timestamp form.
-func NowStamp() string {
-	return time.Now().Format(time.RFC3339)
 }
 
 // homeDir is the operator's home, or "" when unavailable.

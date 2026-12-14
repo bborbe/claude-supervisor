@@ -18,8 +18,6 @@ import (
 )
 
 // `claude-wrapper reset` — re-discovers a manager's state from disk; never deletes.
-//
-// ⚠️ The `.py` stays until the SC2 diff and the three SC3 probes are quoted.
 
 func init() {
 	registerSubcommand("reset", func(argv []string) int {
@@ -59,25 +57,47 @@ func resetDeps() reset.MainDeps {
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(path, append(encoded, '\n'), 0o644)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				return err
+			}
+			tmp := path + ".tmp"
+			if err := os.WriteFile(tmp, append(encoded, '\n'), 0o600); err != nil {
+				return err
+			}
+			return os.Rename(tmp, path)
 		},
-		VaultConfig: func(name string) *reset.VaultConfig {
+		VaultConfig: func(name string) (*reset.VaultConfig, error) {
 			return reset.VaultConfigByName(name, run)
 		},
-		Resolve: func(subject string, explicit bool, cfg reset.VaultConfig) (reset.Resolved, bool) {
+		Resolve: func(sid, subject string, explicit bool, cfg reset.VaultConfig) (reset.Resolved, bool) {
 			source := "conversation"
 			if explicit {
 				source = "explicit"
 			}
 			state := map[string]any{}
 			if raw, err := os.ReadFile(filepath.Join(stateDir(), "worker-manager",
-				os.Getenv("CLAUDE_CODE_SESSION_ID")+".json")); err == nil {
+				sid+".json")); err == nil {
 				_ = json.Unmarshal(raw, &state)
 			}
 			sessionSubject, _ := state["subject"].(string)
-			if vault, _ := state["vault"].(string); vault != "" &&
+			if vault, _ := state["vault"].(string); vault == "" ||
 				!equalFold(vault, cfg.Name) {
 				sessionSubject = ""
+			}
+			held, heldLabel := "", ""
+			matches, _ := filepath.Glob(filepath.Join(stateDir(), "worker-manager", "last-*.json"))
+			for _, match := range matches {
+				name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(match), "last-"), ".json")
+				if equalFold(name, cfg.Name) {
+					heldLabel = filepath.Base(match)
+					if raw, err := os.ReadFile(match); err == nil {
+						lastState := map[string]any{}
+						if json.Unmarshal(raw, &lastState) == nil {
+							held, _ = lastState["subject"].(string)
+						}
+					}
+					break
+				}
 			}
 			paneName := ""
 			if pid := os.Getenv("CLAUDE_PID"); pid != "" {
@@ -93,6 +113,9 @@ func resetDeps() reset.MainDeps {
 				Explicit: subject, ExplicitFrom: source,
 				SessionSubject: sessionSubject,
 				PaneName:       paneName,
+				Held:           held,
+				HeldLabel:      heldLabel,
+				VaultName:      cfg.Name,
 				PageFor: func(name string) (string, string) {
 					return reset.PageFor(name, cfg)
 				},

@@ -5,9 +5,12 @@
 package reset
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
+
+	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg/openitems"
 )
@@ -42,7 +45,14 @@ func Revalidate(sid string, dry bool, deps RevalidateDeps) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	items, _ := data["items"].([]any)
+	rawItems, ok := data["items"]
+	if !ok {
+		return nil, errors.Errorf(context.Background(), "ledger items missing")
+	}
+	items, ok := rawItems.([]any)
+	if !ok {
+		return nil, errors.Errorf(context.Background(), "ledger items is not a list")
+	}
 	before := idsOf(items)
 	openBefore := countOpen(items)
 	dirs := deps.TaskDirs()
@@ -75,7 +85,8 @@ func Revalidate(sid string, dry bool, deps RevalidateDeps) ([]string, error) {
 			lines = append(lines, head+": FLAGGED — "+item["reset_flag"].(string))
 			continue
 		}
-		switch TaskStatus(path) {
+		status := TaskStatus(path)
+		switch status {
 		case "completed":
 			item["state"] = "closed"
 			item["closed_at"] = deps.Now()
@@ -88,12 +99,17 @@ func Revalidate(sid string, dry bool, deps RevalidateDeps) ([]string, error) {
 			changed = true
 			lines = append(lines, head+": FLAGGED — "+path+" reads status: aborted")
 		default:
-			lines = append(lines, head+": open — "+filepath.Base(path)+" reads status: ?")
+			shown := status
+			if shown == "" {
+				shown = "?"
+			}
+			lines = append(lines, head+": open — "+filepath.Base(path)+" reads status: "+shown)
 		}
 	}
 	after := idsOf(items)
 	if !equalSlices(before, after) {
-		return nil, fmt.Errorf("ledger id set changed during re-validation — nothing written")
+		return nil, errors.Errorf(context.Background(),
+			"ledger id set changed during re-validation — nothing written")
 	}
 	openAfter := countOpen(items)
 	if changed && !dry {

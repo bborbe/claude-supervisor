@@ -173,21 +173,28 @@ var _ = ginkgo.Describe("the digest reset", func() {
 var _ = ginkgo.Describe("VaultConfigByName", func() {
 	ginkgo.It("matches the name case-insensitively", func() {
 		out := `[{"name":"Personal","path":"/v/p"},{"name":"Work","path":"/v/w"}]`
-		cfg := reset.VaultConfigByName("personal", func() (string, error) { return out, nil })
+		cfg, err := reset.VaultConfigByName("personal", func() (string, error) { return out, nil })
+		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(cfg).NotTo(gomega.BeNil())
 		gomega.Expect(cfg.Path).To(gomega.Equal("/v/p"))
 	})
 
-	ginkgo.It("returns nil on failure, never an empty config", func() {
-		gomega.Expect(reset.VaultConfigByName("x", func() (string, error) {
+	ginkgo.It("returns an error on failure and nil for an absent vault", func() {
+		cfg, err := reset.VaultConfigByName("x", func() (string, error) {
 			return "", errors.New("vault-cli absent")
-		})).To(gomega.BeNil(), "a failed lookup must not read as 'no such vault'")
-		gomega.Expect(reset.VaultConfigByName("x", func() (string, error) {
+		})
+		gomega.Expect(err).NotTo(gomega.BeNil(), "a failed lookup must not read as 'no such vault'")
+		gomega.Expect(cfg).To(gomega.BeNil())
+		cfg, err = reset.VaultConfigByName("x", func() (string, error) {
 			return "not json", nil
-		})).To(gomega.BeNil())
-		gomega.Expect(reset.VaultConfigByName("missing", func() (string, error) {
+		})
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(cfg).To(gomega.BeNil())
+		cfg, err = reset.VaultConfigByName("missing", func() (string, error) {
 			return `[{"name":"Other"}]`, nil
-		})).To(gomega.BeNil())
+		})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(cfg).To(gomega.BeNil())
 	})
 })
 
@@ -339,10 +346,10 @@ var _ = ginkgo.Describe("Main", func() {
 			SessionID:  "abcdef123456",
 			ReadState:  func(string) map[string]any { return map[string]any{"vault": "V"} },
 			WriteState: func(string, map[string]any) error { return nil },
-			VaultConfig: func(string) *reset.VaultConfig {
-				return &reset.VaultConfig{Name: "V", Path: "/v"}
+			VaultConfig: func(string) (*reset.VaultConfig, error) {
+				return &reset.VaultConfig{Name: "V", Path: "/v"}, nil
 			},
-			Resolve: func(string, bool, reset.VaultConfig) (reset.Resolved, bool) {
+			Resolve: func(string, string, bool, reset.VaultConfig) (reset.Resolved, bool) {
 				if !resolved {
 					return reset.Resolved{Lines: []string{"  miss     explicit: Ghost"}}, false
 				}
