@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.487.0
 
 - feat: **the sweep gate reads goal and topic pages as typed documents through vault-api, so a topic's `## Goals` members are parsed server-side.** `SubjectSource.Page` returned raw markdown and `declaredMembersFrom` re-parsed the section in this package; it now returns `PageDocument{frontmatter, body, members}`, so `ResolveSubject` takes the members from the index and `declaredMembersFrom` is gone. `topicRow` and `goalRow` read through the same port, so there is one page seam rather than two. The three shapes the vault writes — a wikilink bullet, a plain scalar, and a nested item that declares a task directly — are normalised in one place instead of re-derived here. `ReadDiskPage` is the fixture-only disk reader both test fakes delegate to; the daemon never wires it. Change set: `pkg/sweepgate/{subject_source,snapshot,render,task,pages_disk}.go`, `pkg/subject_source_vaultapi.go`, `README.md`. Task: cc92ff86-7da6-4265-a2c2-ae350cac4fa3
 
