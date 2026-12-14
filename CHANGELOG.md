@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.489.1
 
 - feat: **`pkg/answeredattribution` — all five of `answered-attribution.py`'s functions, parity 17/17 across all six verdicts.** `AnsweredClient`, `WasActedOn`, `AnswerKind`, `Classify` and `OperatorAnswered`, asserted against a fixture captured by importing the Python directly. ⚠️ **An OPEN item is a live gate whatever answer fields it still carries** — the controller reopens a card whose answer failed to deliver and KEEPS `answered_by`/`answered_at`, so a state-blind rule reports it settled and open at once. ⚠️ **A close is a CLEAR, not an answer:** `answered_at` is the discriminator, and releasing on a close opens a gate nobody opened. ⚠️ **The answer's KIND is read before the client evidence** — the reverse order answers ATTRIBUTED for a card the operator explicitly dismissed, which is what let a bottom-Dismiss release a gate. ⚠️ **`resolved_by` is reported but does NOT decide the verdict:** requiring it refused the operator's own board answer, because the board's JS never sends it. `scripts/answered-attribution.py` stays until `pod-attention` is ported, since that is its only caller. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
