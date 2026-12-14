@@ -1,0 +1,68 @@
+{
+  "session_pane": [
+    {
+      "label": "plain-title",
+      "listing": [
+        {
+          "pane_id": 1,
+          "title": "session-a"
+        },
+        {
+          "pane_id": 2,
+          "title": "session-b"
+        }
+      ],
+      "session": "sid-b",
+      "out": 2
+    },
+    {
+      "label": "glyph-title",
+      "listing": [
+        {
+          "pane_id": 3,
+          "title": "\u2733 session-a"
+        }
+      ],
+      "session": "sid-a",
+      "out": 3
+    },
+    {
+      "label": "glyph-two",
+      "listing": [
+        {
+          "pane_id": 4,
+          "title": "\u25d1\u25d0 session-a"
+        }
+      ],
+      "session": "sid-a",
+      "out": 4
+    },
+    {
+      "label": "no-match",
+      "listing": [
+        {
+          "pane_id": 5,
+          "title": "other"
+        }
+      ],
+      "session": "sid-a",
+      "out": null
+    },
+    {
+      "label": "empty-listing",
+      "listing": [],
+      "session": "sid-a",
+      "out": null
+    },
+    {
+      "label": "null-title",
+      "listing": [
+        {
+          "pane_id": 6
+        }
+      ],
+      "session": "sid-a",
+      "out": null
+    }
+  ]
+}

@@ -177,6 +177,9 @@ func answerFailed(
 		_, _ = fmt.Fprintln(out, AnswerConflictLine(itemID, StoreErrorCode(status.Body), verb, answeredBy))
 	case asStatus(err, &status):
 		_, _ = fmt.Fprintf(out, "FAILED: store returned %d for %s\n", status.Code, itemID)
+		if explanation := StoreExplanation(status.Body); explanation != "" {
+			_, _ = fmt.Fprintf(out, "REASON: %s\n", explanation)
+		}
 	default:
 		return storeFailure(ctx, cfg, err, out)
 	}

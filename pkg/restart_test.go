@@ -347,11 +347,16 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 	})
 
 	ginkgo.It("kills the registry pid before resuming", func() {
+		// ⚠️ The pid is above `pid_max`, not an arbitrary small number. `restartSession` confirms
+		// the kill by probing the REAL process table, independently of the injected KillProcess,
+		// so a fixture pid that a runner happens to have in use makes this spec fail on that
+		// runner only — measured 2026-12-13: pid 4242 was live on the CI host and the spec
+		// reported "did not exit within the bound" while passing locally.
 		var killed []int
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 4242, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				{PID: 999999999, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
@@ -367,7 +372,7 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			"prompt":     "continue",
 		}), "caller")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(killed).To(gomega.Equal([]int{4242}))
+		gomega.Expect(killed).To(gomega.Equal([]int{999999999}))
 		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
 	})
 })
@@ -487,7 +492,7 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
 			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
 				"v": {{Title: "Fix the Thing", Status: "in_progress", SessionID: "s1", Vault: "v"}},
-			}},			Supervisor:  supervisor,
+			}}, Supervisor: supervisor,
 			KillProcess: func(int) error { return nil },
 		}
 		// No caller prompt: the wrapper resolves the task by session id itself.

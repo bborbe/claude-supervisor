@@ -927,26 +927,6 @@ def read_gated(s: str) -> list:
         return []
 
 
-_BOX_TABLE = None
-
-
-def box_table():
-    """`box-table.py`, imported — the ONE renderer, for the fallback box.
-
-    `docs/sweep-output.md` § Rendering names this script as the only renderer
-    (*"Never hand-draw the box"*), and it is also that file's documented fallback for
-    a sweep that cannot classify. Imported rather than re-implemented for the reason
-    its own docstring gives: display width, VS16 and OSC 8 are handled there, and a
-    second implementation drifts on every one of them.
-    """
-    global _BOX_TABLE
-    if _BOX_TABLE is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box-table.py")
-        spec = importlib.util.spec_from_file_location("box_table", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _BOX_TABLE = mod
-    return _BOX_TABLE
 
 
 #: The goal tier's frame — `Topic / Goal / Task | Session | Status | Phase | Met`
@@ -991,9 +971,45 @@ def _fallback_box(subject: str, tier: str, names: list[str]) -> str:
         header, widths = GOAL_FRAME_HEADER, GOAL_FRAME_WIDTHS
         rows = [[subject, "—", "—", "—", "—"]]
         rows += [["   " + n, "—", "—", "—", "—"] for n in names]
-    return box_table().render(
-        {"header": list(header), "rows": rows, "widths": list(widths)}, link=False
+    # The renderer is the Go subcommand now. `link=False` means no PaneFor/JumpURL is
+    # needed, so the call is a plain pipe: JSON in, box out.
+    payload = json.dumps(
+        {"header": list(header), "rows": rows, "widths": list(widths)}
     )
+    try:
+        proc = subprocess.run(
+            ["claude-wrapper", "box-table"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+            timeout=30,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.rstrip("\n")
+        reason = f"claude-wrapper box-table failed ({proc.returncode}): {proc.stderr.strip()}"
+    except (OSError, subprocess.SubprocessError) as error:
+        reason = f"claude-wrapper box-table unavailable: {error}"
+    # ⚠️ The Go binary is not on PATH on a machine that has not installed the release
+    # (CI, a fresh clone). The frozen reference copy renders identically and ships in
+    # the repo, so it is the fallback — never a hand-drawn box.
+    reference = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "testdata", "sweepgate", "reference", "box-table.py",
+    )
+    if not os.path.exists(reference):
+        raise RuntimeError(reason)
+    proc = subprocess.run(
+        [sys.executable, reference],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"{reason}; reference fallback failed ({proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout.rstrip("\n")
 
 
 def _payload_body(lines: list[str]) -> list[str]:

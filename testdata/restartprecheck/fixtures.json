@@ -1,0 +1,293 @@
+{
+  "card_is_live_channel": [
+    {
+      "error": null,
+      "name": "open-reaches-headless",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answer_mechanism": "poll",
+          "state": "open"
+        }
+      },
+      "result": true
+    },
+    {
+      "error": null,
+      "name": "open-message-mechanism",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answer_mechanism": "message",
+          "state": "open"
+        }
+      },
+      "result": false
+    },
+    {
+      "error": null,
+      "name": "answered-delivered",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answered_at": "2026-12-12T10:00:00Z",
+          "state": "answered"
+        },
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef/attempt": {
+          "status": "delivered"
+        }
+      },
+      "result": true
+    },
+    {
+      "error": null,
+      "name": "answered-not-delivered",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answered_at": "2026-12-12T10:00:00Z",
+          "state": "answered"
+        },
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef/attempt": {
+          "status": "failed"
+        }
+      },
+      "result": false
+    },
+    {
+      "error": "no readable delivery report for 0123456789abcdef0123456789abcdef",
+      "name": "answered-no-delivery-report",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answered_at": "2026-12-12T10:00:00Z",
+          "state": "answered"
+        }
+      },
+      "result": null
+    },
+    {
+      "error": null,
+      "name": "closed-without-answer",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "state": "closed"
+        }
+      },
+      "result": false
+    },
+    {
+      "error": null,
+      "name": "absent",
+      "payloads": {},
+      "result": false
+    }
+  ],
+  "gate_is_answerable": [
+    {
+      "closer": "\u23f0 Next: nothing",
+      "name": "pane-session-always-answerable",
+      "payloads": {},
+      "record": {
+        "entrypoint": "cli",
+        "sessionId": "s1"
+      },
+      "result": true
+    },
+    {
+      "closer": "\u23f0 Next: nothing",
+      "name": "headless-with-open-own-card",
+      "payloads": {
+        "/api/1.0/attention?limit=1000": [
+          {
+            "producer_id": "s1",
+            "state": "open"
+          }
+        ]
+      },
+      "record": {
+        "entrypoint": "sdk-cli",
+        "sessionId": "s1"
+      },
+      "result": true
+    },
+    {
+      "closer": "approve: run it (0123456789abcdef0123456789abcdef)",
+      "name": "headless-with-live-card-id",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answer_mechanism": "poll",
+          "state": "open"
+        },
+        "/api/1.0/attention?limit=1000": []
+      },
+      "record": {
+        "entrypoint": "sdk-cli",
+        "sessionId": "s1"
+      },
+      "result": true
+    },
+    {
+      "closer": "approve: run it (0123456789abcdef0123456789abcdef)",
+      "name": "headless-with-dead-card-id",
+      "payloads": {
+        "/api/1.0/attention/0123456789abcdef0123456789abcdef": {
+          "answer_mechanism": "message",
+          "state": "open"
+        },
+        "/api/1.0/attention?limit=1000": []
+      },
+      "record": {
+        "entrypoint": "sdk-cli",
+        "sessionId": "s1"
+      },
+      "result": false
+    },
+    {
+      "closer": "\u23f0 Next: nothing",
+      "name": "headless-unreadable-store-fails-closed",
+      "payloads": {},
+      "record": {
+        "entrypoint": "sdk-cli",
+        "sessionId": "s1"
+      },
+      "result": true
+    }
+  ],
+  "occupants": [
+    {
+      "cwd": "/w",
+      "entries": [
+        [
+          "a",
+          {
+            "cwd": "/w",
+            "pid": 1,
+            "sessionId": "s1"
+          }
+        ],
+        [
+          "b",
+          {
+            "cwd": "/w",
+            "pid": 1,
+            "sessionId": "s2"
+          }
+        ],
+        [
+          "c",
+          {
+            "cwd": "/w",
+            "pid": 0,
+            "sessionId": "s3"
+          }
+        ],
+        [
+          "d",
+          {
+            "cwd": "/other",
+            "pid": 1,
+            "sessionId": "s4"
+          }
+        ]
+      ],
+      "name": "counts-live-others-in-same-cwd",
+      "result": 1,
+      "sid": "s1"
+    },
+    {
+      "cwd": "",
+      "entries": [
+        [
+          "a",
+          {
+            "cwd": "/w",
+            "pid": 1,
+            "sessionId": "s1"
+          }
+        ],
+        [
+          "b",
+          {
+            "cwd": "/w",
+            "pid": 1,
+            "sessionId": "s2"
+          }
+        ],
+        [
+          "c",
+          {
+            "cwd": "/w",
+            "pid": 0,
+            "sessionId": "s3"
+          }
+        ],
+        [
+          "d",
+          {
+            "cwd": "/other",
+            "pid": 1,
+            "sessionId": "s4"
+          }
+        ]
+      ],
+      "name": "no-cwd-is-zero",
+      "result": 0,
+      "sid": "s1"
+    },
+    {
+      "cwd": "/w",
+      "entries": [],
+      "name": "pid-zero-is-not-alive",
+      "result": false,
+      "sid": "s9"
+    },
+    {
+      "cwd": "/w",
+      "entries": [],
+      "name": "negative-pid-is-not-alive",
+      "result": false,
+      "sid": "s9"
+    }
+  ],
+  "reaches_headless": [
+    {
+      "item": {
+        "answer_mechanism": "poll"
+      },
+      "name": "poll-mechanism",
+      "result": true
+    },
+    {
+      "item": {
+        "answer_mechanism": "message"
+      },
+      "name": "message-mechanism",
+      "result": false
+    },
+    {
+      "item": {},
+      "name": "no-mechanism",
+      "result": true
+    }
+  ],
+  "refuse": [
+    {
+      "detail": "the session is headless and its card is gone",
+      "exit": 1,
+      "name": "gate-held",
+      "stdout": "gate-held\n\u274c gate-held: the session is headless and its card is gone\n"
+    },
+    {
+      "detail": "3 tracked files differ",
+      "exit": 1,
+      "name": "worktree-dirty",
+      "stdout": "worktree-dirty\n\u274c worktree-dirty: 3 tracked files differ\n"
+    }
+  ],
+  "worktree": [
+    {
+      "name": "not-a-repo",
+      "result": [
+        "not-a-repo",
+        [],
+        0
+      ]
+    }
+  ]
+}

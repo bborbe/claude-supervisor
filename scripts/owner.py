@@ -620,17 +620,22 @@ def goals_section(text: str) -> list[str]:
     return lines
 
 
-def declares(text: str, goal: str) -> bool:
-    """Does this topic page list `[[<goal>]]` in its goals list?"""
-    # ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
-    # goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
-    # `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
-    # 2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
-    # only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
-    #
-    # Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
-    # declare it; a case-sensitive test would card a covered manager.
-    wanted = goal.casefold()
+def declared_goals(text: str) -> list[str]:
+    """Every goal this topic page's `## Goals` list declares, first link per bullet.
+
+    The LIST twin of `declares()`. That predicate answers "does this page declare THIS goal";
+    this one answers "which goals does it declare", which is what a topic manager's scope is
+    built from (`session-scope.py`). ⚠️ **One parser, two questions** — `declares()` is
+    implemented on top of this, so the two cannot disagree about which bullets count, and the
+    narrowness below applies to both.
+
+    ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
+    goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
+    `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
+    2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
+    only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
+    """
+    out = []
     for line in goals_section(text):
         if not line.lstrip().startswith(("- ", "* ")):
             continue
@@ -640,10 +645,21 @@ def declares(text: str, goal: str) -> bool:
         ends = [i for i in (line.find("]]", start), line.find("|", start), line.find("#", start)) if i != -1]
         if not ends:
             continue
-        target = line[start + 2 : min(ends)].strip().casefold()
-        if target == wanted:
-            return True
-    return False
+        target = line[start + 2 : min(ends)].strip()
+        if target:
+            out.append(target)
+    return out
+
+
+def declares(text: str, goal: str) -> bool:
+    """Does this topic page list `[[<goal>]]` in its goals list?
+
+    Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
+    declare it; a case-sensitive test would card a covered manager. The bullet-and-first-link
+    rules live in `declared_goals()` — this is that list, case-folded.
+    """
+    wanted = goal.casefold()
+    return any(declared.casefold() == wanted for declared in declared_goals(text))
 
 
 class Unreadable(Exception):

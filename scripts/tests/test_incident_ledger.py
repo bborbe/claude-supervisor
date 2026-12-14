@@ -862,7 +862,7 @@ class TestStall(Base):
     """The round-based stall — the one blocker that is a duration, not an event.
 
     ⚠️ **The streak is the drive leg's, and this suite exists mostly to prove it is
-    READ rather than recounted.** `scripts/drive-unverifiable.py` owns
+    READ rather than recounted.** `pkg/driveunverifiable` owns
     `unverifiable_streak`; a second counter here would be a second answer to the
     same question and the two would drift. `test_the_streak_is_read_not_recounted`
     is the discriminator: it calls `stall` twice against an unchanged streak of 1,
