@@ -285,12 +285,16 @@ func (r *Runner) arm(
 		// ⚠️ The PAGE goes first. The marker is the legacy half and every current
 		// reader prefers `running`, so removing the marker before a failed page clear
 		// would leave the subject stopped with its marker already gone — an arm that
-		// reports failure and cannot be retried from the same state.
-		resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
-		if len(resumeReasons) > 0 {
-			fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
-				strings.Join(resumeReasons, "; "))
-		} else {
+		// reports failure and cannot be retried from the same state. A page with no
+		// stand-down fields is left untouched (byte-identical) — nothing to clear.
+		if subjectPageHasStanddownField(subject, vault, branch) {
+			resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
+			if len(resumeReasons) > 0 {
+				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
+					strings.Join(resumeReasons, "; "))
+			}
+		}
+		if len(resumeReasons) == 0 {
 			stopPath, _ := r.resolve(s, "stopped")
 			if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
 				return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
@@ -401,11 +405,14 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 	s := slug(subject, branch)
 	// ⚠️ The PAGE goes first. Removing the marker before a failed page clear would
 	// leave the subject stopped with its marker already gone — a reopen that reports
-	// failure and cannot be retried from the same state.
-	if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
-		fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
-			strings.Join(reasons, "; "))
-		return 1, nil
+	// failure and cannot be retried from the same state. A page with no stand-down
+	// fields is left untouched (byte-identical) — nothing to clear.
+	if subjectPageHasStanddownField(subject, vault, branch) {
+		if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+			fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
+				strings.Join(reasons, "; "))
+			return 1, nil
+		}
 	}
 	candidates := []string{r.path(s, "stopped")}
 	if base := legacyBase(s); base != "" {

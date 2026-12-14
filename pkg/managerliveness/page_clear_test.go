@@ -40,6 +40,14 @@ func (c *recordingPageClearer) ClearStanddownFields(
 	return c.reasons
 }
 
+// writePage creates a goal page under the temp vault and returns its path.
+func writePage(vault, name, body string) string {
+	page := filepath.Join(vault, "24 Goals", name+".md")
+	gomega.Expect(os.MkdirAll(filepath.Dir(page), 0o755)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(page, []byte(body), 0o644)).To(gomega.Succeed())
+	return page
+}
+
 var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 	var (
 		ctx    context.Context
@@ -73,6 +81,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 	})
 
 	ginkgo.It("clears the page on --arm --resume, with the branch's kind and the vault", func() {
+		writePage(vault, "My Goal", "---\nrunning: false\nstopped: true\nstop_date: 2026-12-13T18:57:24+01:00\n---\n")
 		code := runner.Run(ctx, []string{
 			"--arm", "--resume", "--subject", "My Goal", "--branch", "goal",
 			"--interval", "900", "--vault", vault,
@@ -86,6 +95,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 
 	ginkgo.It("reports UNARMED and keeps the marker when the page clear is refused on resume", func() {
 		pages.reasons = []string{"running: write refused"}
+		writePage(vault, "My Goal", "---\nrunning: false\nstopped: true\n---\n")
 		marker := filepath.Join(state, "goal--my-goal.stopped")
 		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
@@ -110,6 +120,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 	})
 
 	ginkgo.It("clears the page on --clear-standdown", func() {
+		writePage(vault, "My Goal", "---\nrunning: false\nstopped: true\nstop_date: 2026-12-13T18:57:24+01:00\n---\n")
 		code := runner.Run(ctx, []string{
 			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
 		})
@@ -121,6 +132,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 
 	ginkgo.It("keeps the marker when --clear-standdown cannot clear the page", func() {
 		pages.reasons = []string{"stopped: write refused"}
+		writePage(vault, "My Goal", "---\nstopped: true\n---\n")
 		marker := filepath.Join(state, "goal--my-goal.stopped")
 		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
@@ -133,11 +145,29 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(marker).To(gomega.BeAnExistingFile())
 	})
 
+	ginkgo.It("leaves a page with no stand-down fields byte-identical on --clear-standdown", func() {
+		body := "---\npage_type: goal\nstatus: in_progress\n---\nTags: [[Goal]]\n\nA clean page.\n"
+		page := writePage(vault, "My Goal", body)
+		before, err := os.ReadFile(page)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		marker := filepath.Join(state, "goal--my-goal.stopped")
+		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(pages.calls).To(gomega.BeEmpty())
+		after, err := os.ReadFile(page)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(after).To(gomega.Equal(before))
+		gomega.Expect(marker).ToNot(gomega.BeAnExistingFile())
+	})
+
 	ginkgo.It("reads STOPPED, not OK, when the page says stopped and the marker is gone", func() {
-		page := filepath.Join(vault, "24 Goals", "Probe Goal.md")
-		gomega.Expect(os.MkdirAll(filepath.Dir(page), 0o755)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(page, []byte("---\nstopped: true\nstop_date: 2026-12-13T18:57:24+01:00\n---\n"),
-			0o644)).To(gomega.Succeed())
+		writePage(vault, "Probe Goal", "---\nstopped: true\nstop_date: 2026-12-13T18:57:24+01:00\n---\n")
+		// A fresh cadence is what a pre-fix re-arm leaves: classify would answer OK.
+		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.cadence"), []byte("900"), 0o644)).
+			To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
 			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
 		})
@@ -192,5 +222,25 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
 			ClearStanddownFields(ctx, "goal", "/some/vault/root", "Missing Goal")
 		gomega.Expect(reasons).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not rewrite SLEEPING to STOPPED when the page says stopped", func() {
+		writePage(vault, "Probe Goal", "---\nstopped: true\ndefer_date: 2099-01-01T00:00:00Z\n---\n")
+		code := runner.Run(ctx, []string{
+			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("SLEEPING\tgoal--probe-goal\t"))
+	})
+
+	ginkgo.It("does not rewrite INVALID to STOPPED when the page says stopped", func() {
+		writePage(vault, "Probe Goal", "---\nstopped: true\n---\n")
+		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.cadence"), []byte("not-an-int"), 0o644)).
+			To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("INVALID\tgoal--probe-goal\t"))
 	})
 })

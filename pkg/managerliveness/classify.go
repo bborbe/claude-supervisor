@@ -400,7 +400,9 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 	// disagreement, instead of OK over a page that still says stopped. Exit stays 0:
 	// `--state` exits 0 for every state it can answer, and a non-zero code is the
 	// caller's signal that the child died.
-	if branch != "fleet" {
+	// Only the marker-only OK case is overridden: SLEEPING, INVALID, STALE and the
+	// rest already answer a real state and must not be rewritten to STOPPED.
+	if branch != "fleet" && st == "OK" {
 		if stoppedPath, _ := r.resolve(s, "stopped"); !exists(stoppedPath) {
 			if stopped, stopDate, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
 				st = "STOPPED"
