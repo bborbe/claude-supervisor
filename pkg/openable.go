@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"reflect"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -211,15 +212,20 @@ func (t *FlaggedTick) openableServeBound() time.Duration {
 // full vault read per board poll.
 func (t *FlaggedTick) publishOpenableRows(rows []FlaggedRow, at time.Time) {
 	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	// Invalidate the computed verdict set only when the row set actually moved.
+	// Invalidating on every tick made one request per tick pay the whole gate
+	// pass — measured 2026-12-14 as a single 1.97 s call in an otherwise 0.45 s
+	// sample, which is what kept SC1 at 18/20 instead of 19/20. A tick that
+	// publishes an identical set has decided nothing new, so its verdict stands.
+	//
+	// The refresh itself is NOT run here: gateRow charges the worker caps, and a
+	// second pass inside the tick double-charged them (flagged_tick_test.go
+	// "passes the row mode to the caps").
+	if !reflect.DeepEqual(t.openableRows, rows) {
+		t.openableEntries, t.openableEntriesAt = nil, time.Time{}
+	}
 	t.openableRows, t.openableAt = rows, at
-	t.openableMu.Unlock()
-	// Invalidate the computed verdict set here so the next request reflects the
-	// rows this tick just decided on. The refresh itself is NOT run here: gateRow
-	// charges the worker caps, and running it a second time inside the tick
-	// double-charged them (flagged_tick_test.go "passes the row mode to the caps").
-	t.openableMu.Lock()
-	t.openableEntries, t.openableEntriesAt = nil, time.Time{}
-	t.openableMu.Unlock()
 }
 
 // cachedOpenableEntries returns the last computed verdict set when it is still
