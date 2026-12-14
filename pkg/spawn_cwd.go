@@ -409,6 +409,30 @@ var launcherCommentLine = regexp.MustCompile(`(?m)^[ \t]*#.*$`)
 // itself rather than being mistaken for a reference.
 var launcherModelReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$|^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 
+// ResolveLauncherPath returns the absolute path of the executable a launcher
+// names, or "" when it cannot be resolved.
+//
+// A bare name is looked up through PATH, the same rule LauncherModel follows, so
+// the script a headless child is exec'd through is the one its model was read
+// from. A path is checked for being an executable file. "" rather than an error:
+// a headless spawn whose launcher cannot be resolved keeps the bare-`claude`
+// path it always had, which is a degraded child, not a refused one.
+func ResolveLauncherPath(launcher string) string {
+	launcher = strings.TrimSpace(launcher)
+	if launcher == "" {
+		return ""
+	}
+	resolved, err := exec.LookPath(launcher)
+	if err != nil {
+		return ""
+	}
+	absolute, err := filepath.Abs(resolved)
+	if err != nil {
+		return ""
+	}
+	return absolute
+}
+
 // LauncherModel reads a launcher script and returns its model, or "".
 //
 // No error return: a missing or unreadable launcher is a MISSING MODEL, not a
