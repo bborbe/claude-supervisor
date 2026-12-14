@@ -253,3 +253,50 @@ var _ = Describe("ResolveTier", func() {
 			To(Equal("unknown"))
 	})
 })
+
+var _ = Describe("Aggregate", func() {
+	deps := cardcensus.AggregateDeps{
+		Exists:     func(string) bool { return false },
+		ReadRecord: func(string) (map[string]any, bool) { return nil, false },
+	}
+
+	It("agrees with the Python on every class", func() {
+		raw, err := os.ReadFile("testdata/aggregate.json")
+		Expect(err).To(BeNil())
+		var fixture struct {
+			Items    []map[string]any `json:"items"`
+			Expected []struct {
+				Class     string         `json:"class"`
+				Count     int            `json:"count"`
+				Percent   float64        `json:"percent"`
+				Answered  int            `json:"answered"`
+				Median    *float64       `json:"median"`
+				P90       *float64       `json:"p90"`
+				Answerers map[string]int `json:"answerers"`
+				Tiers     map[string]int `json:"tiers"`
+			} `json:"expected"`
+		}
+		Expect(json.Unmarshal(raw, &fixture)).To(BeNil())
+
+		got := cardcensus.Aggregate(fixture.Items, deps)
+		Expect(got).To(HaveLen(len(fixture.Expected)),
+			"EVERY class appears, including empty ones")
+		for index, want := range fixture.Expected {
+			Expect(got[index].Class).To(Equal(want.Class))
+			Expect(got[index].Count).To(Equal(want.Count), want.Class)
+			Expect(got[index].Percent).To(Equal(want.Percent), want.Class)
+			Expect(got[index].Answered).To(Equal(want.Answered), want.Class)
+			Expect(got[index].Answerers).To(Equal(want.Answerers), want.Class)
+			Expect(got[index].Tiers).To(Equal(want.Tiers), want.Class)
+		}
+	})
+
+	It("reports 0.0 percent per class for an empty census, never dividing by zero", func() {
+		rows := cardcensus.Aggregate(nil, deps)
+		Expect(rows).To(HaveLen(len(cardcensus.Classes)))
+		for _, row := range rows {
+			Expect(row.Count).To(Equal(0))
+			Expect(row.Percent).To(Equal(0.0))
+		}
+	})
+})
