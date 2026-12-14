@@ -282,15 +282,20 @@ func (r *Runner) arm(
 	}
 	var resumeReasons []string
 	if resume {
-		stopPath, _ := r.resolve(s, "stopped")
-		if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
-			return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
-		}
-		// The marker is only HALF a stand-down: the page's `running: false` /
-		// `stopped: true` / `stop_date` outrank it for every running-preferring
-		// reader, so a resume that cleared only the file left the subject stopped,
-		// reading its own page. Clear the fields too and report a refusal.
+		// ⚠️ The PAGE goes first. The marker is the legacy half and every current
+		// reader prefers `running`, so removing the marker before a failed page clear
+		// would leave the subject stopped with its marker already gone — an arm that
+		// reports failure and cannot be retried from the same state.
 		resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
+		if len(resumeReasons) > 0 {
+			fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
+				strings.Join(resumeReasons, "; "))
+		} else {
+			stopPath, _ := r.resolve(s, "stopped")
+			if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
+				return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
+			}
+		}
 	}
 	// An arm ENDS a sleep: the marker that suppressed the STALE report must not
 	// outlive the state it described.
@@ -302,11 +307,10 @@ func (r *Runner) arm(
 		suffix = " resumed"
 	}
 	fmt.Fprintf(r.Out, "armed %s interval=%ds%s\n", s, interval, suffix)
-	// A resume whose page clear was refused leaves the subject stopped whatever
-	// the marker says, so it is reported as UNARMED (exit 1) — after the arm line,
-	// so the marker half's success stays visible.
+	// A refused page clear leaves the subject stopped whatever the marker says, so it
+	// is reported as UNARMED (exit 1) — after the arm line, so the reading half's
+	// success stays visible.
 	if len(resumeReasons) > 0 {
-		fmt.Fprintf(r.Err, "resume: page not cleared: %s\n", strings.Join(resumeReasons, "; "))
 		return 1, nil
 	}
 	// The arm's own write landed, so the cadence is fresh. The wrapper reach is a
@@ -395,6 +399,14 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 // the resume path fixes — so both verbs clear both halves.
 func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault string) (int, error) {
 	s := slug(subject, branch)
+	// ⚠️ The PAGE goes first. Removing the marker before a failed page clear would
+	// leave the subject stopped with its marker already gone — a reopen that reports
+	// failure and cannot be retried from the same state.
+	if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+		fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
+			strings.Join(reasons, "; "))
+		return 1, nil
+	}
 	candidates := []string{r.path(s, "stopped")}
 	if base := legacyBase(s); base != "" {
 		candidates = append(candidates, r.path(base, "stopped"))
@@ -414,10 +426,6 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 		fmt.Fprintf(r.Out, "cleared %s\n", s)
 	} else {
 		fmt.Fprintf(r.Out, "not stopped %s\n", s)
-	}
-	if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
-		fmt.Fprintf(r.Err, "clear-standdown: page not cleared: %s\n", strings.Join(reasons, "; "))
-		return 1, nil
 	}
 	return 0, nil
 }

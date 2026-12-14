@@ -84,15 +84,20 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(stdout.String()).To(gomega.Equal("armed goal--my-goal interval=900s resumed\n"))
 	})
 
-	ginkgo.It("reports UNARMED when the page clear is refused on resume", func() {
+	ginkgo.It("reports UNARMED and keeps the marker when the page clear is refused on resume", func() {
 		pages.reasons = []string{"running: write refused"}
+		marker := filepath.Join(state, "goal--my-goal.stopped")
+		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
 			"--arm", "--resume", "--subject", "My Goal", "--branch", "goal",
 			"--interval", "900", "--vault", vault,
 		})
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stdout.String()).To(gomega.Equal("armed goal--my-goal interval=900s resumed\n"))
-		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("resume: page not cleared: running: write refused"))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(
+			"refused: page not cleared (running: write refused) — the subject would still read stopped"))
+		// The page goes first, so a refused clear must leave the marker for a retry.
+		gomega.Expect(marker).To(gomega.BeAnExistingFile())
 	})
 
 	ginkgo.It("writes no page field on a plain --arm", func() {
@@ -112,6 +117,20 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(pages.calls).To(gomega.Equal([]pageClearCall{
 			{kind: "goal", vault: vault, subject: "My Goal"},
 		}))
+	})
+
+	ginkgo.It("keeps the marker when --clear-standdown cannot clear the page", func() {
+		pages.reasons = []string{"stopped: write refused"}
+		marker := filepath.Join(state, "goal--my-goal.stopped")
+		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stdout.String()).To(gomega.BeEmpty())
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(
+			"page not cleared (stopped: write refused) — the subject still reads stopped"))
+		gomega.Expect(marker).To(gomega.BeAnExistingFile())
 	})
 
 	ginkgo.It("names a page that still says stopped when the marker is gone", func() {
