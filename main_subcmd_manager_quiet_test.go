@@ -217,6 +217,10 @@ var _ = ginkgo.Describe("manager-quiet subcommand", func() {
 		// whose argparse exits 0.
 		var out, errOut bytes.Buffer
 		gomega.Expect(runManagerQuiet([]string{"--help"}, &out, &errOut)).To(gomega.Equal(0))
+		// argparse prints help to STDOUT; `flag` writes usage to the set's output,
+		// which defaults to stderr. A caller capturing stdout would see nothing.
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("manager-quiet"))
+		gomega.Expect(errOut.String()).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("reproduces every captured case byte for byte", func() {
@@ -260,6 +264,39 @@ var _ = ginkgo.Describe("manager-quiet subcommand", func() {
 			gomega.Expect(stdout).To(gomega.HavePrefix("stood-down\t"),
 				"an unreadable count must not self-close")
 		}
+	})
+
+	ginkgo.It("counts a second read of the same tick as inert", func() {
+		// The fixture has no cadence file, so it never exercises tick dedupe — the
+		// one place the Python's filename was stale. manager-liveness writes
+		// `<branch>--<slug>.cadence`; reading the flat legacy name means the mtime
+		// never matches and every read counts as a new tick, standing a subject
+		// down early.
+		root := ginkgo.GinkgoT().TempDir()
+		vault := buildFixtureVault(root, []string{"Fixture Deferred"})
+		state := filepath.Join(root, "state")
+		gomega.Expect(os.MkdirAll(state, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(state, "goal--fixture-goal.cadence"), []byte("900\n"), 0o600,
+		)).To(gomega.Succeed())
+
+		base := []string{
+			"--subject", fixtureGoal, "--vault", vault,
+			"--state-dir", state, "--today", fixtureToday,
+		}
+		var out, errOut bytes.Buffer
+		gomega.Expect(runManagerQuiet(base, &out, &errOut)).To(gomega.Equal(0))
+		first := out.String()
+
+		out.Reset()
+		errOut.Reset()
+		gomega.Expect(runManagerQuiet(base, &out, &errOut)).To(gomega.Equal(0))
+		second := out.String()
+
+		gomega.Expect(first).To(gomega.HavePrefix("armed\t0\t1\t1\n"),
+			"first tick of a quiet subject counts 1")
+		gomega.Expect(second).To(gomega.Equal(first),
+			"a second read of the SAME tick must not advance the counter")
 	})
 
 	ginkgo.It("writes no state on a --read-only tick", func() {

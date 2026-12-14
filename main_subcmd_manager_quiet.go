@@ -58,7 +58,21 @@ var sourcesFor = func() (sweepgate.SubjectSource, sweepgate.TaskSource) {
 // [--read-only] [--reset]`.
 func runManagerQuiet(argv []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("manager-quiet", flag.ContinueOnError)
-	flags.SetOutput(errOut)
+	// argparse prints `--help` to STDOUT; `flag` writes usage to whatever output
+	// the set holds. Route help to stdout and everything else to stderr so the
+	// two streams match the Python's.
+	helpRequested := false
+	for _, arg := range argv {
+		if arg == "-h" || arg == "--help" {
+			helpRequested = true
+			break
+		}
+	}
+	if helpRequested {
+		flags.SetOutput(out)
+	} else {
+		flags.SetOutput(errOut)
+	}
 	subject := flags.String("subject", "", "the goal or topic to check")
 	vault := flags.String("vault", "", "the vault root, absolute")
 	today := flags.String("today", "", "YYYY-MM-DD or a full datetime; defaults to now")

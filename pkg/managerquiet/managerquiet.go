@@ -272,23 +272,43 @@ func QuietPath(slug, stateDir string) string {
 	return filepath.Join(stateDir, slug+".quiet")
 }
 
-// CadencePath is `<state_dir>/<slug>.cadence`.
-func CadencePath(slug, stateDir string) string {
+// CadencePath is the tick record for one subject.
+//
+// ⚠️ **The branch prefix is load-bearing.** The live state dir carries
+// `<branch>--<slug>.cadence` — `sweepgate.CadencePath` and `crashed_managers.go`
+// both use that shape, and `crashed_managers.go` calls the flat `<slug>.cadence`
+// the *legacy pre-split* name. The Python's `manager-quiet.py` read the flat
+// name, which no longer matches anything manager-liveness writes, so its
+// tick-dedupe never fired in production. Reading the flat name first here would
+// reproduce that: every read of one tick would count as a new tick and stand a
+// subject down early, the one direction that loses work silently.
+func CadencePath(branch, slug, stateDir string) string {
+	return filepath.Join(stateDir, branch+"--"+slug+".cadence")
+}
+
+// legacyCadencePath is the pre-split flat name, still accepted as a fallback so
+// a counter written before the split keeps its tick identity.
+func legacyCadencePath(slug, stateDir string) string {
 	return filepath.Join(stateDir, slug+".cadence")
 }
 
-// TickKey is the identity of the CURRENT tick: the mtime of `<slug>.cadence`.
+// TickKey is the identity of the CURRENT tick: the mtime of the cadence record.
 //
 // The manager arms at the head of every round, so that file's mtime marks the
 // tick a call belongs to — which is what makes a second read of the same tick
 // recognisable. ok is false when there is no cadence file: a subject with no loop
 // has no tick to be counted against.
-func TickKey(slug, stateDir string) (int64, bool) {
-	info, err := os.Stat(CadencePath(slug, stateDir))
-	if err != nil {
-		return 0, false
+func TickKey(branch, slug, stateDir string) (int64, bool) {
+	for _, path := range []string{
+		CadencePath(branch, slug, stateDir),
+		legacyCadencePath(slug, stateDir),
+	} {
+		info, err := os.Stat(path)
+		if err == nil {
+			return info.ModTime().Unix(), true
+		}
 	}
-	return info.ModTime().Unix(), true
+	return 0, false
 }
 
 // ReadQuietState returns (count, tick) for one subject.
@@ -667,7 +687,9 @@ func Tick(ctx context.Context, opts Options) (Result, error) {
 	// `ResolveSubject` refuses on both-match and no-match — never a silent
 	// preference. A refusal here must not touch the counter, so it is caught
 	// before any write.
-	_, members, err := sweepgate.ResolveSubject(ctx, opts.Subjects, opts.Vault, opts.Subject)
+	branch, members, err := sweepgate.ResolveSubject(
+		ctx, opts.Subjects, opts.Vault, opts.Subject,
+	)
 	if err != nil {
 		return Result{}, err
 	}
@@ -684,7 +706,7 @@ func Tick(ctx context.Context, opts Options) (Result, error) {
 	}
 	seen.LiveWorkers = liveWorkerCount(ctx, opts)
 	prior, priorTick := ReadQuietState(slug, stateDir)
-	key, hasKey := TickKey(slug, stateDir)
+	key, hasKey := TickKey(branch, slug, stateDir)
 	var count int
 	switch {
 	case len(seen.Runnable) > 0:
