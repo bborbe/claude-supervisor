@@ -1328,9 +1328,12 @@ func (s *RosterToolServer) spawnAgent(
 		return "", err
 	}
 	view := agent.View(s.A2A.Registry)
-	if id, ok := view["agent_id"].(string); ok {
-		bindReservation(s.Caps, reservation, id)
-	}
+	// ⚠️ Deliberately NOT bound. `agent_id`/`worker_id` are the A2A controller's
+	// own handles; the census's live set is keyed on the session id from the
+	// registry and heartbeat store, so binding to either would never match and the
+	// reservation would sit until expiry while looking released. The A2A path also
+	// writes no local ledger row, so this reservation is its ONLY accounting —
+	// leaving it unbound is what counts the worker, and the window is its bound.
 	return marshalJSON(ctx, view)
 }
 
