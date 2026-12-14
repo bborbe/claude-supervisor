@@ -5,10 +5,11 @@
 package pkg
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"os"
-	"regexp"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -48,51 +49,27 @@ var phasePreconditionGates = map[string]string{
 // phasePreconditionGateablePhases are the phases an operator flag lifts.
 var phasePreconditionGateablePhases = map[string]bool{"todo": true, "planning": true}
 
-// phasePreconditionInlineNote is a YAML inline comment.
-var phasePreconditionInlineNote = regexp.MustCompile(`\s+#.*$`)
-
-// PhasePreconditionFrontmatter returns the first `---` block with CR stripped off every
-// line, or nil when there is none.
-func PhasePreconditionFrontmatter(text string) *string {
-	lines := strings.Split(text, "\n")
-	for index := range lines {
-		lines[index] = strings.TrimSuffix(lines[index], "\r")
-	}
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return nil
-	}
-	for index := 1; index < len(lines); index++ {
-		if strings.TrimSpace(lines[index]) == "---" {
-			block := strings.Join(lines[1:index], "\n")
-			return &block
-		}
-	}
-	return nil
+// phasePreconditionAdmits is FlagAdmits over the typed projection.
+//
+// vault-api already applied the kind's own truthiness rule when it decoded `flag`
+// to a bool, so only the provenance half is left to decide here — the same
+// `OpeningActors` set FlagAdmits uses, so a goal and a task cannot disagree about
+// who may open them.
+func phasePreconditionAdmits(flag bool, flagSetBy string) bool {
+	return flag && slices.Contains(OpeningActors, flagSetBy)
 }
 
-// PhasePreconditionScalar reads one frontmatter scalar with quotes stripped, or "" when
-// the key is absent.
-func PhasePreconditionScalar(block, key string) string {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(.*)$`)
-	match := pattern.FindStringSubmatch(block)
-	if match == nil {
-		return ""
-	}
-	value := phasePreconditionInlineNote.ReplaceAllString(match[1], "")
-	return strings.Trim(strings.TrimSpace(value), `"'`)
-}
-
-// PhasePreconditionVerdict returns the verdict and phase for one frontmatter block on
-// branch (`goal` | `topic`). A nil block is an unreadable or absent page.
-func PhasePreconditionVerdict(block *string, branch string) (string, string) {
-	if block == nil {
+// PhasePreconditionVerdict returns the verdict and phase for one subject row as
+// vault-api serves it. A nil row is an unreadable or absent page.
+func PhasePreconditionVerdict(row *VaultAPIRow, branch string) (string, string) {
+	if row == nil {
 		return PhasePreconditionRefuse, ""
 	}
-	phase := strings.ToLower(strings.TrimSpace(PhasePreconditionScalar(*block, "phase")))
+	phase := strings.ToLower(strings.TrimSpace(row.Phase))
 	if phase == "execution" {
 		return PhasePreconditionArm, phase
 	}
-	if phasePreconditionGateablePhases[phase] && FlagAdmits(*block, branch) {
+	if phasePreconditionGateablePhases[phase] && phasePreconditionAdmits(row.Flag, row.FlagSetBy) {
 		return PhasePreconditionRunGate, phase
 	}
 	return PhasePreconditionRefuse, phase
@@ -100,22 +77,54 @@ func PhasePreconditionVerdict(block *string, branch string) (string, string) {
 
 // RunPhasePrecondition is the CLI: one line on stdout, exit 0 on every verdict, 2 on a
 // usage error.
-func RunPhasePrecondition(page, branch string, out, errOut io.Writer) int {
+func RunPhasePrecondition(
+	ctx context.Context,
+	lister VaultScopedTaskLister,
+	vaultLister VaultLister,
+	page, branch string,
+	out, errOut io.Writer,
+) int {
 	gate, known := phasePreconditionGates[branch]
 	if !known {
 		fmt.Fprintln(errOut, "phase-precondition: --branch must be goal or topic")
 		return 2
 	}
-	body, err := os.ReadFile(page)
-	var block *string
-	if err == nil {
-		block = PhasePreconditionFrontmatter(string(body))
-	}
-	result, phase := PhasePreconditionVerdict(block, branch)
+	row := phasePreconditionRow(ctx, lister, vaultLister, page, branch)
+	result, phase := PhasePreconditionVerdict(row, branch)
 	shown := phase
 	if shown == "" {
 		shown = "none"
 	}
 	fmt.Fprintf(out, "verdict=%s phase=%s gate=%s\n", result, shown, gate)
 	return 0
+}
+
+// phasePreconditionRow resolves a page path to its row through vault-api.
+//
+// A nil return is the unreadable/absent page the verdict already refuses: an
+// unresolvable vault, an outage, or a page the index does not hold all read as
+// "cannot tell", which is a refusal, never an arm.
+func phasePreconditionRow(
+	ctx context.Context,
+	lister VaultScopedTaskLister,
+	vaultLister VaultLister,
+	page, branch string,
+) *VaultAPIRow {
+	vault, err := VaultForPath(ctx, vaultLister, page)
+	if err != nil {
+		return nil
+	}
+	rows, err := lister.ListVault(ctx, branch, vault.Name)
+	if err != nil {
+		return nil
+	}
+	// vault-api serves a row's `path` relative to its vault root, so the join is
+	// what makes the comparison against the caller's absolute page path valid.
+	resolvedPage := resolveVaultPath(page)
+	for index := range rows {
+		if resolveVaultPath(filepath.Join(vault.Path, rows[index].Path)) == resolvedPage {
+			return &rows[index]
+		}
+	}
+	return nil
 }
