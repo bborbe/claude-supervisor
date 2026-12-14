@@ -2392,7 +2392,19 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     # `state`, never the word "closed": an attributed item that renders no
     # content is `answered` with nothing this renderer reads, and naming the
     # other state would misdescribe the transition that happened.
-    content = described or f"(no answer content recorded; item is {item.get('state')})"
+    # ⚠️ A `permission` item's answer IS its verdict — the store records
+    # `decision` and no `answer` text — so a reader that stops at
+    # `describe_answer` renders an answered permission card as carrying nothing,
+    # which is the same line a failed delivery produces and reads as the bug it
+    # is not. `decision` is deliberately not read inside `describe_answer` (that
+    # function is named for the answer, and the schema says the two "neither
+    # substitute for the other"), so it is rendered here, at the poll site.
+    decision = item.get("decision")
+    content = (
+        described
+        or (f"decision: {decision}" if decision else None)
+        or f"(no answer content recorded; item is {item.get('state')})"
+    )
     if verdict == attribution.ATTRIBUTED:
         print(f"ANSWERED: {content}", file=out)
         if answered_by:
