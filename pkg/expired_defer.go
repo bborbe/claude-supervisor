@@ -5,15 +5,10 @@
 package pkg
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -68,18 +63,10 @@ const (
 )
 
 var (
-	// `[ \t]*`, never `\s*`: `\s` matches a newline, so `\s*(.+)$` on a bare
-	// `recurring:` would capture the next line's text and exempt the task on the
-	// wrong value. The lint decides these two fields by YAML parse, so this must not
-	// drift.
-	expiredDeferStatusRe    = regexp.MustCompile(`(?m)^status:[ \t]*['"]?([A-Za-z_]+)`)
-	expiredDeferDateRe      = regexp.MustCompile(`(?m)^defer_date:[ \t]*['"]?(\d{4}-\d{2}-\d{2})`)
-	expiredDeferCreatedByRe = regexp.MustCompile(`(?m)^created_by:[ \t]*(.+)$`)
-	expiredDeferRecurringRe = regexp.MustCompile(`(?m)^recurring:[ \t]*(.*)$`)
-	// A `recurring:` with nothing after it opens a nested YAML block. The lint
-	// unmarshals the field into a `string` and fails on a map, so it reports nothing
-	// for such a file; this must skip it too.
-	expiredDeferRecurringBareRe = regexp.MustCompile(`(?m)^recurring:[ \t]*$`)
+	// The three rules read `status`, `defer_date`, `created_by` and `recurring`
+	// off the typed row vault-api serves, so there is no frontmatter regex here.
+	// The lint (`pkg/ops/lint.go`) decides the same two exemptions by YAML parse,
+	// and vault-api's decode is what this port now agrees with.
 )
 
 // ExpiredDeferRow is one expired park.
@@ -91,8 +78,13 @@ type ExpiredDeferRow struct {
 // ExpiredDeferConfig is one scan's inputs.
 type ExpiredDeferConfig struct {
 	// Roots is the repeatable `-expired-defer-root`. The caller supplies the default; this package
-	// deliberately carries no home-directory path.
+	// deliberately carries no home-directory path. Each root is resolved to its configured vault.
 	Roots []string
+	// Lister reads the task rows. The scan no longer opens a page: `status`,
+	// `defer_date`, `created_by` and `recurring` all arrive on the row.
+	Lister VaultScopedTaskLister
+	// VaultLister resolves each root to the configured vault that owns it.
+	VaultLister VaultLister
 	// Today is `-expired-defer-today` (`YYYY-MM-DD`); empty uses Now.
 	Today string
 	// Now is the clock an empty Today reads. Nil uses the wall clock, which is the one
@@ -142,7 +134,7 @@ func RunExpiredDefer(
 		return ExpiredDeferExitUsage
 	}
 	roots := cfg.Roots
-	rows, problems := ExpiredDeferScan(ctx, roots, today)
+	rows, problems := ExpiredDeferScan(ctx, cfg, today)
 	for _, problem := range problems {
 		fmt.Fprintf(stderr, "expired-defer: %s\n", problem)
 	}
@@ -212,165 +204,81 @@ func expiredDeferToday(ctx context.Context, value string, now time.Time) (time.T
 // ExpiredDeferScan returns the expired rows and the problems that make the count
 // unverifiable.
 //
-// A missing root, an unwalkable directory and an unreadable file all land in
-// `problems`, never in a silent skip: the caller prints `UNKNOWN (read failed)` rather
-// than a number it cannot stand behind.
+// Each root resolves to its configured vault and is read through vault-api's list
+// projection, so no page is opened. A root that resolves to no vault, an outage and
+// a cancelled scan all land in `problems`, never in a silent skip: the caller prints
+// `UNKNOWN (read failed)` rather than a number it cannot stand behind.
 //
-// ⚠️ **The walk is cancellable.** A full three-root scan measured over 300 s on a loaded
-// host, so a caller whose turn ends must be able to stop it rather than wait out a scan
-// nobody will read.
+// ⚠️ **The scan is cancellable.** A full three-root scan measured over 300 s on a
+// loaded host, so a caller whose turn ends must be able to stop it.
 func ExpiredDeferScan(
 	ctx context.Context,
-	roots []string,
+	cfg ExpiredDeferConfig,
 	today time.Time,
 ) ([]ExpiredDeferRow, []string) {
 	rows := make([]ExpiredDeferRow, 0)
 	problems := make([]string, 0)
-	for _, root := range roots {
+	// Two roots can name the same vault (`25 Tasks` and `24 Goals` are both under one
+	// root); listing it once is what keeps a task from being counted twice.
+	seenVaults := make(map[string]bool, len(cfg.Roots))
+	for _, root := range cfg.Roots {
 		if err := ctx.Err(); err != nil {
 			problems = append(problems, "scan cancelled: "+err.Error())
 			return rows, problems
 		}
-		info, err := os.Stat(root)
-		if err != nil || !info.IsDir() {
-			problems = append(problems, "root does not exist: "+root)
+		vault, err := VaultForPath(ctx, cfg.VaultLister, root)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("cannot resolve %s: %v", root, err))
 			continue
 		}
-		// ⚠️ Resolve the root before walking. `os.Stat` follows a symlink, so a root
-		// that IS a symlink to a directory passes the guard above — but `filepath.WalkDir`
-		// does not descend into a symlinked root, so the walk yields nothing and the
-		// scan reports zero rows with zero problems: a silent `expired-defer=0`, exit 0.
-		// The Python's `os.walk` follows the root, so this is a regression unless it is
-		// resolved here. A resolution failure is a problem, never an empty root.
-		walkRoot := root
-		if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
-			walkRoot = resolved
-		} else {
-			problems = append(problems, fmt.Sprintf("cannot resolve %s: %v", root, resolveErr))
+		if seenVaults[vault.Name] {
 			continue
 		}
-		walkErr := filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, err error) error {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
+		seenVaults[vault.Name] = true
+		vaultRows, listErr := cfg.Lister.ListVault(ctx, "task", vault.Name)
+		if listErr != nil {
+			problems = append(problems, fmt.Sprintf("cannot read %s: %v", root, listErr))
+			continue
+		}
+		for _, row := range vaultRows {
+			if deferDate := ExpiredDeferExpired(row, today); deferDate != "" {
+				rows = append(rows, ExpiredDeferRow{Path: row.Path, DeferDate: deferDate})
 			}
-			if err != nil {
-				problems = append(problems, fmt.Sprintf("cannot walk %s: %v", path, err))
-				return nil
-			}
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-				return nil
-			}
-			// Report the path under the ROOT THE CALLER PASSED, not the resolved one,
-			// so a symlinked root prints exactly what the Python's `os.walk` printed.
-			displayPath := root + strings.TrimPrefix(path, walkRoot)
-			block, readErr := expiredDeferFrontmatter(path)
-			if readErr != nil {
-				problems = append(problems, fmt.Sprintf("cannot read %s: %v", displayPath, readErr))
-				return nil
-			}
-			if block == nil {
-				return nil
-			}
-			if deferDate := ExpiredDeferExpired(*block, today); deferDate != "" {
-				rows = append(rows, ExpiredDeferRow{Path: displayPath, DeferDate: deferDate})
-			}
-			return nil
-		})
-		// ⚠️ A cancellation is a PROBLEM, never a silent stop. Suppressing it (the
-		// obvious `if !errors.Is(walkErr, context.Canceled)` guard) makes an
-		// interrupted scan report whatever it reached so far as a complete count —
-		// `expired-defer=0`, exit 0 — which is the false clean this counter exists to
-		// prevent. The caller renders `UNKNOWN (read failed)` and exits 3 instead.
-		if walkErr != nil {
-			problems = append(problems, fmt.Sprintf("cannot walk %s: %v", root, walkErr))
 		}
 	}
 	return rows, problems
 }
 
-// expiredDeferFrontmatter returns the frontmatter block, or nil when the file does not
-// open with `---`.
+// ExpiredDeferExpired returns the `defer_date` when this row is an expired, non-exempt
+// park, else the empty string.
 //
-// It streams line by line and stops at the closing delimiter, so a task body is never
-// read. ⚠️ The block itself is read in full — there is no byte cap.
-func expiredDeferFrontmatter(path string) (*string, error) {
-	handle, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = handle.Close() }()
-
-	reader := bufio.NewReader(handle)
-	first, err := reader.ReadString('\n')
-	if err != nil && first == "" {
-		if err == io.EOF {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if strings.TrimSpace(first) != "---" {
-		return nil, nil
-	}
-	lines := make([]string, 0)
-	for {
-		line, readErr := reader.ReadString('\n')
-		if line == "" && readErr != nil {
-			if readErr == io.EOF {
-				return nil, nil
-			}
-			return nil, readErr
-		}
-		trimmed := strings.TrimSuffix(line, "\n")
-		trimmed = strings.TrimSuffix(trimmed, "\r")
-		if strings.TrimSpace(trimmed) == "---" {
-			block := strings.Join(lines, "\n")
-			return &block, nil
-		}
-		lines = append(lines, trimmed)
-		if readErr != nil {
-			if readErr == io.EOF {
-				return nil, nil
-			}
-			return nil, readErr
-		}
-	}
-}
-
-// ExpiredDeferExpired returns the `defer_date` when this frontmatter is an expired,
-// non-exempt park, else the empty string.
-func ExpiredDeferExpired(block string, today time.Time) string {
-	status := expiredDeferStatusRe.FindStringSubmatch(block)
-	if status == nil || status[1] != "in_progress" {
+// The three rules read the typed row: `status` is exactly `in_progress`; the first ten
+// characters of `defer_date` are earlier than today (date-only, so a defer later today
+// is not expired); and the two `HOLD_WITH_DEFER_DATE` exemptions — `created_by:
+// recurring-task-creator` and a non-empty `recurring:` — are schedule dates, not snoozes.
+// An unparseable `defer_date` is not counted; the vault's `STATUS_DATE_MISMATCH` lint
+// owns that class.
+func ExpiredDeferExpired(row VaultAPIRow, today time.Time) string {
+	if row.Status != "in_progress" {
 		return ""
 	}
-	deferMatch := expiredDeferDateRe.FindStringSubmatch(block)
-	if deferMatch == nil {
+	if row.CreatedBy == ExpiredDeferRecurringCreator {
 		return ""
 	}
-	if createdBy := expiredDeferCreatedByRe.FindStringSubmatch(block); createdBy != nil {
-		if expiredDeferUnquote(createdBy[1]) == ExpiredDeferRecurringCreator {
-			return ""
-		}
-	}
-	if expiredDeferRecurringBareRe.MatchString(block) {
+	if strings.TrimSpace(row.Recurring) != "" {
 		return ""
 	}
-	if recurring := expiredDeferRecurringRe.FindStringSubmatch(block); recurring != nil {
-		if expiredDeferUnquote(recurring[1]) != "" {
-			return ""
-		}
+	value := strings.TrimSpace(row.DeferDate)
+	if len(value) < 10 {
+		return ""
 	}
-	when, err := time.Parse("2006-01-02", deferMatch[1])
+	value = value[:10]
+	when, err := time.Parse("2006-01-02", value)
 	if err != nil {
 		return ""
 	}
 	if when.Before(today) {
-		return deferMatch[1]
+		return value
 	}
 	return ""
-}
-
-// expiredDeferUnquote mirrors Python's `value.strip().strip("'\"")`.
-func expiredDeferUnquote(value string) string {
-	return strings.Trim(strings.TrimSpace(value), `'"`)
 }
