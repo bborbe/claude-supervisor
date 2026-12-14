@@ -1425,7 +1425,8 @@ type child struct {
 	// Each entry carries the size of the line it was decoded from, because the
 	// buffer is bounded by bytes as well as by count — see maxRetainedEventBytes.
 	events []retainedEvent
-	// eventBytes is the sum of the sizes of the retained events, maintained
+	// eventBytes is the sum of the retained events' line sizes charged at
+	// retainedEventMemoryFactor (the decoded-memory budget), maintained
 	// incrementally on publish so the byte bound costs one comparison per event
 	// instead of a walk of the buffer.
 	eventBytes int
@@ -2190,7 +2191,7 @@ func (c *child) dropOverRetentionBounds() int {
 	drop := 0
 	for drop < len(c.events)-1 &&
 		(len(c.events)-drop > maxRetainedEvents || c.eventBytes > maxRetainedEventBytes) {
-		c.eventBytes -= c.events[drop].size
+		c.eventBytes -= c.events[drop].size * retainedEventMemoryFactor
 		drop++
 	}
 	return drop
@@ -2223,7 +2224,7 @@ func (c *child) publishSized(seq int, event Event, size int) {
 		c.firstSeq = seq
 	}
 	c.events = append(c.events, retainedEvent{event: event, size: size})
-	c.eventBytes += size
+	c.eventBytes += size * retainedEventMemoryFactor
 	if drop := c.dropOverRetentionBounds(); drop > 0 {
 		// Compact in place. This previously read
 		//   c.events = append([]Event{}, c.events[len(c.events)-maxRetainedEvents:]...)
