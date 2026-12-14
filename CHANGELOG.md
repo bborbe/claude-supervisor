@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.492.0
 
 - feat: **A headless worker is exec'd through its resolved `cc-*` launcher instead of a bare `claude`, so headless and tab sessions start through the same script.** The launcher is resolved once (task `launcher:` → vault `worker_launcher` → `claude_script`, a bare name through `PATH`) and carried on `SpawnOptions.Launcher`, persisted in the session record. Under a launcher the wrapper passes no `--model`, no `--permission-mode` and no launcher `--mcp-config` (the script brings its own); it sets `CC_PERMISSION_MODE` to the resolved mode **always** (the launcher's own `auto` default must never replace it) and `CC_MODEL` only for an explicit `model`. The generated wrapper `--mcp-config`, `--permission-prompt-tool` and every stream-json/session flag are kept. This carries the launcher's `ANTHROPIC_DEFAULT_*_MODEL` exports and effort into the child — before, a subagent pinned `model: sonnet` in a headless worker sent the literal `claude-sonnet-5-5`. No resolvable launcher keeps the previous bare-`claude` path unchanged. Applies to `spawn_agent`, the open endpoint, `restart_session` resumes and the flagged-row headless reopen; the spawn reply reports `launcher` and `model`.
 
