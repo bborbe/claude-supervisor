@@ -168,10 +168,14 @@ func cardIsLiveChannel(itemID string, get StoreGetter) (bool, error) {
 	}
 	report, ok := reportRaw.(map[string]any)
 	if !ok {
-		return false, errStoreUnreadable
+		// %w, not errors.Wrapf: this path carries no ctx, and the wrap has to keep
+		// the sentinel recognisable. The message matches the Python's
+		// `StoreUnreadable(f"no readable delivery report for {item_id}")` — the
+		// 22-case replay compares it.
+		return false, fmt.Errorf("%w: no readable delivery report for %s", errStoreUnreadable, itemID)
 	}
 	if _, has := report["status"]; !has {
-		return false, errStoreUnreadable
+		return false, fmt.Errorf("%w: no readable delivery report for %s", errStoreUnreadable, itemID)
 	}
 	status, _ := report["status"].(string)
 	return status == "delivered", nil
