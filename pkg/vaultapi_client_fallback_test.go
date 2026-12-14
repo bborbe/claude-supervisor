@@ -54,6 +54,27 @@ var _ = ginkgo.Describe("ListRunning fallback policy", func() {
 		gomega.Expect(elapsed).To(gomega.BeNumerically("<=", 6*time.Second))
 	})
 
+	ginkgo.It("does not fall back when vault-api answers 500", func() {
+		var calls atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.RawQuery == "running=true" {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}))
+		defer server.Close()
+
+		client := HTTPVaultAPIClient{BaseURL: server.URL, Timeout: DefaultVaultAPITimeout}
+		rows, err := client.ListRunning(ctx, "task")
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(calls.Load()).To(gomega.BeEquivalentTo(1))
+	})
+
 	ginkgo.It("falls back to the full list only when vault-api answers 400 unknown_filter", func() {
 		var calls atomic.Int64
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
