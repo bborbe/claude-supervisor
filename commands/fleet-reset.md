@@ -25,7 +25,7 @@ folded into the other.
    per-store counts, each pid it would signal, and the task-file count — and changes nothing:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-reset.py --dry-run [--strip-task-links] [--task-dir "<dir>"]
+   claude-wrapper fleet-reset --dry-run [--strip-task-links] [--task-dir "<dir>"]
    ```
 
 3. **Hand the dry-run to the operator and get an explicit go-ahead for THAT plan.** A reset
@@ -36,7 +36,7 @@ folded into the other.
    deletion, and it is the literal string `fleet-reset`:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-reset.py --confirm fleet-reset [--strip-task-links] [--task-dir "<dir>"]
+   claude-wrapper fleet-reset --confirm fleet-reset [--strip-task-links] [--task-dir "<dir>"]
    ```
 
    Add `--strip-task-links` **only** when the operator asked for the task-link level. A

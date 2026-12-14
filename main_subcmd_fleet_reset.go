@@ -1,0 +1,142 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+
+	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
+)
+
+// `claude-wrapper fleet-reset` — clear the fleet's remembered state. Destructive; the
+// confirm token is checked before anything is read.
+
+func init() {
+	registerSubcommand("fleet-reset", func(argv []string) int {
+		args := fleetreset.Args{Root: "~/.claude", Grace: 10}
+		if env := os.Getenv("SUPERVISOR_FLEET_RESET_ROOT"); env != "" {
+			args.Root = env
+		}
+		for i := 0; i < len(argv); i++ {
+			switch argv[i] {
+			case "--dry-run":
+				args.DryRun = true
+			case "--strip-task-links":
+				args.StripTaskLinks = true
+			case "--root", "--confirm", "--task-dir", "--grace":
+				if i+1 >= len(argv) {
+					return 2
+				}
+				value := argv[i+1]
+				i++
+				switch argv[i-1] {
+				case "--root":
+					args.Root = value
+				case "--confirm":
+					args.Confirm = value
+				case "--task-dir":
+					args.TaskDirs = append(args.TaskDirs, value)
+				case "--grace":
+					parsed, err := strconv.ParseFloat(value, 64)
+					if err != nil {
+						return 2
+					}
+					args.Grace = parsed
+				}
+			default:
+				return 2
+			}
+		}
+		return fleetreset.Main(args, fleetResetDeps())
+	})
+}
+
+// fleetResetDeps wires the verb to the real system.
+func fleetResetDeps() fleetreset.MainDeps {
+	proc := fleetreset.ProcDeps{
+		Self:   os.Getpid(),
+		Parent: os.Getppid(),
+		Run: func(args []string) (string, int, error) {
+			out, err := runPS(args)
+			if err != nil {
+				return "", 1, err
+			}
+			return out, 0, nil
+		},
+		Kill0: killZero,
+	}
+	return fleetreset.MainDeps{
+		Stores: fleetreset.NewStores,
+		TaskDirs: func(explicit []string) []string {
+			return fleetreset.TaskDirs(explicit, fleetreset.TaskDirDeps{
+				Override: os.Getenv("SUPERVISOR_VAULT_CONFIG"),
+				Run: func(args []string) (string, int, error) {
+					return runVaultCLI(args)
+				},
+			})
+		},
+		Stop: func(stores fleetreset.Stores, dryRun bool, grace float64) ([]string, []fleetreset.Survivor, int) {
+			return fleetreset.StopSessions(fleetreset.StopDeps{
+				Proc:          proc,
+				Registry:      fleetreset.RegistryEntries(stores.Sessions),
+				SessionsDir:   stores.Sessions,
+				SelfSessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
+				Pattern:       fleetResetPattern(),
+				Grace:         grace,
+				DryRun:        dryRun,
+				Unlink:        func(path string) error { return os.Remove(path) },
+				Kill:          signalProcess,
+				WaitGone: func(pid int, grace float64) bool {
+					return fleetreset.WaitGone(fleetreset.WaitDeps{
+						Now:      monotonicSeconds,
+						Sleep:    sleepSeconds,
+						PidAlive: func(p int) bool { return fleetreset.PidAlive(proc, p) },
+					}, pid, grace)
+				},
+			})
+		},
+		ClearDir:   fleetreset.ClearJSONDir,
+		ClearFile:  fleetreset.ClearFile,
+		CountHolds: fleetreset.CountHolds,
+		FileCount:  fleetreset.FileCount,
+		Registry:   fleetreset.RegistryEntries,
+		Snapshot: func(ids []string) *fleetreset.LinkState {
+			return &fleetreset.LinkState{
+				Verdict: func(sid string) string {
+					return fleetreset.SessionVerdict(fleetreset.VerdictDeps{
+						Probe: probeLiveness,
+						Memo:  map[string]string{},
+					}, sid)
+				},
+				Alive: func(sid string) bool {
+					return fleetreset.IdentityAlive(proc, sid, "")
+				},
+			}
+		},
+		Strip: func(dirs []string, dryRun bool, state *fleetreset.LinkState) (int, int, int) {
+			return fleetreset.StripTaskLinks(dirs, dryRun, state)
+		},
+		Out: os.Stdout,
+	}
+}
+
+// fleetResetPattern is SUPERVISOR_FLEET_RESET_PROC_PATTERN, defaulting to `claude`.
+func fleetResetPattern() *regexp.Regexp {
+	pattern := os.Getenv("SUPERVISOR_FLEET_RESET_PROC_PATTERN")
+	if pattern == "" {
+		pattern = "claude"
+	}
+	compiled, err := regexp.Compile("(?i)" + pattern)
+	if err != nil {
+		return regexp.MustCompile("(?i)claude")
+	}
+	return compiled
+}
+
+// unusedRefs keeps the wiring honest while the four process primitives live below.
+var _ = fmt.Sprint
