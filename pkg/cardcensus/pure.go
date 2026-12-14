@@ -31,14 +31,19 @@ func ParseTS(value string) *time.Time {
 		return nil
 	}
 	parsed, err := time.Parse(time.RFC3339, strings.Replace(value, "Z", "+00:00", 1))
-	if err != nil {
-		parsed, err = time.Parse("2006-01-02T15:04:05", value)
-		if err != nil {
-			return nil
-		}
-		parsed = parsed.UTC()
+	if err == nil {
+		return &parsed
 	}
-	return &parsed
+	// ⚠️ Python's `fromisoformat` accepts a BARE DATE and a zone-less timestamp; RFC3339
+	// requires both a time and an offset. `--start 2026-12-13` is a documented invocation,
+	// so the loose forms are tried in turn rather than refusing a valid flag.
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02"} {
+		if loose, err := time.Parse(layout, value); err == nil {
+			utc := loose.UTC()
+			return &utc
+		}
+	}
+	return nil
 }
 
 // PayloadText is the card's payload as text, for matching only. Never written to disk.
@@ -658,7 +663,9 @@ func Main(argv []string, deps MainDeps) int {
 
 	since := ParseTS(*start)
 	if since == nil {
-		fmt.Fprintf(deps.Stderr, "REFUSED: unparseable --start %q\n", *start)
+		// ⚠️ Python's `!r` renders a string with SINGLE quotes; Go's %q uses double. The
+		// message is compared byte-for-byte by SC2, so the quoting is part of the contract.
+		fmt.Fprintf(deps.Stderr, "REFUSED: unparseable --start '%s'\n", *start)
 		return 2
 	}
 	if *days <= 0 {
