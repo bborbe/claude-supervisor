@@ -122,6 +122,11 @@ func isEnvAssignment(token string) bool {
 	if index <= 0 {
 		return false
 	}
+	// A variable name cannot start with a digit: bash reads `1=x` as a command
+	// word, not an assignment, so it is not inert.
+	if !isLetterOrUnderscore(rune(token[0])) {
+		return false
+	}
 	for position, r := range token {
 		if position == index {
 			return true
@@ -179,13 +184,14 @@ func isAssignmentSegment(segment string) bool {
 var dangerousAssignmentVars = map[string]bool{
 	"PATH": true, "IFS": true, "BASH_ENV": true, "ENV": true,
 	"SHELLOPTS": true, "BASHOPTS": true, "PS4": true, "PROMPT_COMMAND": true,
-	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true,
+	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "GCONV_PATH": true,
 	"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true,
 	"GIT_EXEC_PATH": true, "GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
 	"GIT_CONFIG_SYSTEM": true, "GIT_CONFIG_COUNT": true,
+	"GIT_DIR": true, "GIT_WORK_TREE": true,
 	"GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_ASKPASS": true,
 	"GIT_EXTERNAL_DIFF": true, "GIT_PAGER": true, "PAGER": true,
-	"EDITOR": true, "VISUAL": true, "HOME": true,
+	"EDITOR": true, "VISUAL": true, "HOME": true, "XDG_CONFIG_HOME": true,
 }
 
 // engineRefusedGitSubcommands are read-only by git's own definition but refused
@@ -214,7 +220,9 @@ func gitShapeAllows(segment string, cwd string, roots []string) bool {
 		return false
 	}
 	for _, token := range tokens {
-		if strings.ContainsAny(token, "$`\"'\\") {
+		// A glob expands at run time, so a `-C` operand or argument that looks
+		// bounded here can resolve elsewhere when the shell expands it.
+		if strings.ContainsAny(token, "$`\"'\\*?[]") {
 			return false
 		}
 	}

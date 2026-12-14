@@ -150,6 +150,15 @@ var _ = ginkgo.Describe("policy", func() {
 			ginkgo.Entry("a quoted option", "git -C %s show \"--output=/tmp/x\" HEAD"),
 			ginkgo.Entry("a backslash-escaped option", "git -C %s show --out\\put=/tmp/x HEAD"),
 			ginkgo.Entry("a variable option", "git -C %s show $ARGS HEAD"),
+			// A glob expands at run time, so a bounded-looking operand can
+			// resolve elsewhere once the shell expands it.
+			ginkgo.Entry("a globbed -C operand", "git -C %s/* grep -n x HEAD"),
+			ginkgo.Entry("a globbed argument", "git -C %s grep -n * HEAD"),
+			// A name starting with a digit is a command word to bash, not an
+			// assignment, so it is not inert.
+			ginkgo.Entry("a leading-digit assignment", "1=x; ls"),
+			ginkgo.Entry("a GIT_DIR assignment ahead of an allowed command", "GIT_DIR=/tmp/x; ls"),
+			ginkgo.Entry("an XDG_CONFIG_HOME assignment ahead of an allowed command", "XDG_CONFIG_HOME=/tmp/x; ls"),
 			// Without -C the guard would trust the session cwd, which a preceding
 			// `cd` has already moved.
 			ginkgo.Entry("a preceding cd with no -C", "cd /tmp && git grep -n x"),
