@@ -210,6 +210,15 @@ var _ = ginkgo.Describe("manager-quiet subcommand", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElement("manager-quiet"))
 	})
 
+	ginkgo.It("exits 0 on --help", func() {
+		// SC1's first clause. `flag.ContinueOnError` returns flag.ErrHelp from
+		// Parse, and folding that into the unreadable arm (2) would make `--help`
+		// indistinguishable from a bad vault — and would diverge from the Python,
+		// whose argparse exits 0.
+		var out, errOut bytes.Buffer
+		gomega.Expect(runManagerQuiet([]string{"--help"}, &out, &errOut)).To(gomega.Equal(0))
+	})
+
 	ginkgo.It("reproduces every captured case byte for byte", func() {
 		for _, test := range loadManagerQuietCases() {
 			stdout, stderr, code := runFixtureCase(test)

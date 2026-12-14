@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	stderrors "errors"
 	"flag"
 	"fmt"
 	"io"
@@ -67,6 +68,13 @@ func runManagerQuiet(argv []string, out, errOut io.Writer) int {
 			"for callers that only read (the wake)")
 	reset := flags.Bool("reset", false, "clear the counter and exit")
 	if err := flags.Parse(argv); err != nil {
+		// `--help` is a SUCCESSFUL invocation, not a misuse: Python's argparse
+		// exits 0 on it, and this subcommand's parity contract is the Python's.
+		// Returning 2 here would also make `manager-quiet --help` indistinguishable
+		// from an unreadable vault.
+		if stderrors.Is(err, flag.ErrHelp) {
+			return managerquiet.ExitOK
+		}
 		return managerquiet.ExitUnreadable
 	}
 	if *subject == "" || *vault == "" {
