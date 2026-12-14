@@ -378,6 +378,8 @@ var _ = ginkgo.Describe("Main", func() {
 		var out bytes.Buffer
 		d := base(&out, true)
 		d.SessionID = ""
-		gomega.Expect(reset.Main(nil, d)).To(gomega.Equal(2))
+		// ⚠️ 1, not 2: the Python's `sys.exit("error: …")` exits 1. My first spec
+		// asserted 2 from memory, and the SC2 diff against the real Python corrected it.
+		gomega.Expect(reset.Main(nil, d)).To(gomega.Equal(1))
 	})
 })

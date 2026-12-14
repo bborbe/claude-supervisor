@@ -55,7 +55,9 @@ func Main(argv []string, deps MainDeps) int {
 	sid := *session
 	if sid == "" {
 		fmt.Fprintln(deps.Stderr, "error: no session id — pass --session")
-		return 2
+		// ⚠️ 1, not 2: Python's `sys.exit("error: …")` exits 1, and SC2 requires the
+		// exit codes to match. 2 is argparse's usage-error code, a different arm.
+		return 1
 	}
 
 	statePath := deps.StateDir() + "/worker-manager/" + sid + ".json"
@@ -75,7 +77,7 @@ func Main(argv []string, deps MainDeps) int {
 			label = "(none)"
 		}
 		fmt.Fprintf(deps.Stderr, "error: vault %s not in vault-cli config — pass --vault\n", label)
-		return 2
+		return 1
 	}
 
 	suffix := ""
