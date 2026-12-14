@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.489.2
 
 - fix: **`ListVault` scopes the goal branch client-side, so `phase-precondition --branch goal` stops refusing every goal loop arm.** `/goals` shares vault-api's `goalTopicQuery` with `/topics`, and that parser refuses any filter other than `flag` and `status` with `400 unknown_filter` — but `ListVault` special-cased only `topic` and fell through to `GET /goals?vault=<vault>` for every other kind. `phasePreconditionRow` turns any `ListVault` error into a nil row ("cannot tell"), so every `/supervisor:goal-loop` arm read `verdict=refuse phase=none` for a goal that was in `execution`. Measured 2026-12-14 on two execution goals, both refused before and arming after. The `goal` branch now mirrors `topic`: read `/goals` unfiltered and scope by `row.Vault == vault`, inside the method, because the keepalive listers stamp the vault they are iterating onto the rows they receive. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `CHANGELOG.md`. Task: fc327dce-f25d-484c-8b2b-3812e26cb069
 
