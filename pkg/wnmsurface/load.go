@@ -88,10 +88,15 @@ func LoadEvents(ctx context.Context, stateDir string) ([]Record, error) {
 	for _, path := range paths {
 		opened := make(map[string]Record)
 		closed := make(map[string]struct{})
-		if err := scanEventLog(ctx, path, opened, closed); err != nil {
+		order := make([]string, 0)
+		if err := scanEventLog(ctx, path, opened, closed, &order); err != nil {
 			return nil, err
 		}
-		for itemID, rec := range opened {
+		// Emit in log order, never in map order: Go randomises map iteration, and
+		// the reference preserves the order the items were opened in. A caller that
+		// renders the list would otherwise reshuffle between identical runs.
+		for _, itemID := range order {
+			rec := opened[itemID]
 			if _, ok := closed[itemID]; ok {
 				rec.State = "answered"
 			} else {
@@ -104,7 +109,7 @@ func LoadEvents(ctx context.Context, stateDir string) ([]Record, error) {
 	return out, nil
 }
 
-func scanEventLog(ctx context.Context, path string, opened map[string]Record, closed map[string]struct{}) error {
+func scanEventLog(ctx context.Context, path string, opened map[string]Record, closed map[string]struct{}, order *[]string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil // an unreadable log is skipped, matching the reference
@@ -136,6 +141,9 @@ func scanEventLog(ctx context.Context, path string, opened map[string]Record, cl
 			continue
 		}
 		if header.Type == "open" {
+			if _, seen := opened[record.ItemID]; !seen {
+				*order = append(*order, record.ItemID)
+			}
 			opened[record.ItemID] = record
 		} else {
 			closed[record.ItemID] = struct{}{}
