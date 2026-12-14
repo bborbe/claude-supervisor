@@ -283,7 +283,7 @@ test: check check-server-deps $(TEST_WRAPPER_BIN)
 # inside `server/` works too.
 precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
+.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #
@@ -333,6 +333,16 @@ go-test: $(TEST_WRAPPER_BIN)
 
 build:
 	go build -o "$(INSTALL_BIN).new" .
+
+# A built binary must answer --version. This is a regression net, NOT the
+# quarantine fix: a CI artifact is never quarantined, so it stays green on a
+# binary that blocks before `main` on a user's machine — that guard lives in
+# .goreleaser.yaml and runs at install time. This one catches a build that
+# hangs on its own, which is what a startup deadlock looks like.
+VERSION_SMOKE_BIN ?= /tmp/claude-wrapper-version-smoke
+version-smoke:
+	go build -o "$(VERSION_SMOKE_BIN)" .
+	bash scripts/check-version-answers.sh "$(VERSION_SMOKE_BIN)"
 
 # The binary is signed before it is moved into place, so a rebuild never leaves
 # an ad-hoc-signed file that TCC treats as a different app on the next start.
