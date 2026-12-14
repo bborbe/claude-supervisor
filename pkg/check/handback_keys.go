@@ -78,7 +78,7 @@ var handbackLegs = map[string]handbackLeg{
 		agent: "agents/fleet-round.md",
 		sites: []string{"commands/steps/round-dispatch.md"},
 		required: []string{
-			"round", "digest", "parks",
+			"round", "digest", "parks", "sweep_seconds",
 			"progressing", "stalled", "parked", "finished", "held",
 			"orphan", "collision", "unmanaged",
 			"revived", "blocked", "reaped",
