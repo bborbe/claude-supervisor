@@ -63,6 +63,17 @@ var _ = ginkgo.Describe("under-target-state argument handling", func() {
 		}
 	})
 
+	ginkgo.It("refuses a positional token instead of dropping it", func() {
+		// argparse exits 2 on an undeclared positional; a parser that skipped it would
+		// run the verb with the token silently dropped.
+		var stdout, stderr bytes.Buffer
+		exit := undertargetstate.Run(
+			[]string{"read", "--topic", "manager-layer", "oops"},
+			&stdout, &stderr, ginkgo.GinkgoT().TempDir())
+		gomega.Expect(exit).To(gomega.Equal(undertargetstate.Refused))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("unrecognized arguments: oops"))
+	})
+
 	ginkgo.It("refuses a non-integer --live", func() {
 		var stdout, stderr bytes.Buffer
 		exit := undertargetstate.Run(

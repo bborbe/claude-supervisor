@@ -118,6 +118,11 @@ func Run(argv []string, out, errOut io.Writer, stateDir string) int {
 	verb := argv[0]
 	parsed := parse(argv[1:])
 
+	if len(parsed.positional) > 0 {
+		fmt.Fprintf(errOut, "usage: under-target-state %s: error: unrecognized arguments: %s\n",
+			verb, strings.Join(parsed.positional, " "))
+		return Refused
+	}
 	// ⚠️ argparse refuses an unknown flag BEFORE the verb runs, and every subcommand here
 	// declares its own set. A parser that ignored them would silently accept `--stat-dir`
 	// (a typo) and write to the live store — the failure this flag exists to prevent.
@@ -153,6 +158,9 @@ type args struct {
 	single   map[string]string
 	repeated map[string][]string
 	boolean  map[string]bool
+	// positional holds any token that was not a flag, so Run can refuse it the way
+	// argparse does instead of dropping it.
+	positional []string
 }
 
 // parse reads `--name value`, `--name=value`, repeated `--row`, and `--json`.
@@ -162,6 +170,10 @@ func parse(argv []string) *args {
 	for index := 0; index < len(argv); index++ {
 		arg := argv[index]
 		if !strings.HasPrefix(arg, "--") {
+			// ⚠️ argparse refuses a positional token it did not declare (`error:
+			// unrecognized arguments: foo`, exit 2). A parser that skipped it would run the
+			// verb with the token silently dropped — a typo'd flag becomes no flag.
+			parsed.positional = append(parsed.positional, arg)
 			continue
 		}
 		name := strings.TrimPrefix(arg, "--")
