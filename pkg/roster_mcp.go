@@ -18,6 +18,7 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
 	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
@@ -528,6 +529,17 @@ func (s *RosterToolServer) spawnLocalAgent(
 		"permission_mode":        mode,
 		"permission_mode_source": modeSource,
 	}
+	// A child exec'd through its launcher passes no --model, so the model it runs
+	// on is reported here — the caller's explicit one, else the launcher's own —
+	// or a wrong launcher would be indistinguishable from a correct one.
+	if session.Launcher != "" {
+		reply["launcher"] = session.Launcher
+		model := strings.TrimSpace(body.Model)
+		if model == "" {
+			model = LauncherModel(session.Launcher)
+		}
+		reply["model"] = model
+	}
 	// Bind the spawned session to the task the caller named. The bind is optional:
 	// a spawn that names no task writes nothing and reports no `bind` key, so a
 	// caller that never binds sees no change.
@@ -622,6 +634,45 @@ func (s *RosterToolServer) headlessModel(
 		return ""
 	}
 	return LauncherModel(launcher)
+}
+
+// headlessLauncher returns the absolute path of the launcher a headless child is
+// exec'd through, or "" when none resolves.
+//
+// The chain is the one headlessModel reads: the task's own `launcher:`, then the
+// vault's worker_launcher, then its claude_script. Executing the script — rather
+// than only parsing its `--model` and `--mcp-config` — is what carries the rest
+// of what a launcher sets up: the ANTHROPIC_DEFAULT_*_MODEL exports a subagent's
+// `model: sonnet` alias resolves against, the effort, the settings file. A child
+// that only borrowed the parsed model sent the literal `claude-sonnet-5-5` for
+// every pinned subagent.
+//
+// "" keeps the bare-`claude` path byte-identical to before: a spawn whose
+// launcher cannot be resolved is a degraded worker, not a refused one.
+func (s *RosterToolServer) headlessLauncher(
+	ctx context.Context,
+	body spawnAgentArgs,
+	cwd string,
+) string {
+	vault, err := s.vaultFor(ctx, body, cwd)
+	if err != nil || vault == nil {
+		return ""
+	}
+	if launcher, _ := TaskLauncher(ctx, s.VaultAPI, vault.Name, body.Task); launcher != "" {
+		// Validated like a vault launcher: the value is now EXECUTED, not only read.
+		if err := validateLauncher(ctx, launcher, "launcher", vault.Name); err == nil {
+			if resolved := ExecLauncherPath(launcher); resolved != "" {
+				return resolved
+			}
+		}
+		glog.V(2).Infof("headless launcher: task %q launcher %q unusable, trying vault %q", body.Task, launcher, vault.Name)
+	}
+	launcher, _, err := launcherForVault(ctx, vault)
+	if err != nil {
+		glog.V(2).Infof("headless launcher: vault %q has none: %v", vault.Name, err)
+		return ""
+	}
+	return ExecLauncherPath(launcher)
 }
 
 // headlessMCPConfigs returns the MCP config files a headless spawn must hand its

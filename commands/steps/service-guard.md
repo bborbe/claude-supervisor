@@ -6,7 +6,7 @@ user-invocable: false
 
 # Service guard
 
-When: every tick, as the fifth reading of `steps/readings.md` (router row 15) — run: `python3 $P/service-guard.py --apply`
+When: every tick, as the fifth reading of `steps/readings.md` (router row 15) — run: `claude-wrapper service-guard --apply`
 
 A standing resource guard for the long-running local services the fleet depends on. Each round reads every guarded service's memory footprint and CPU against its bar, and on a breach reopens the task row that owns the service — so a service that drifts back is caught by the round, not by the operator reading Activity Monitor.
 
