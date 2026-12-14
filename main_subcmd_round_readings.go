@@ -16,7 +16,6 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
-	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 )
 
@@ -29,6 +28,20 @@ func init() {
 	registerSubcommand("round-readings", func(argv []string) int {
 		return runRoundReadings(argv, os.Stdout, os.Stderr)
 	})
+}
+
+// roundReadingsVaultLister builds the lister pair the round-readings reader resolves
+// its vault through. It is a package variable so a spec can supply a fixed vault list
+// without a running vault-api; production leaves it nil and the real client is built.
+var roundReadingsVaultLister func(root string) (pkg.VaultScopedTaskLister, pkg.VaultLister)
+
+// roundReadingsLister returns the seam's listers for root, or the real vault-api pair.
+func roundReadingsLister(root string) (pkg.VaultScopedTaskLister, pkg.VaultLister) {
+	if roundReadingsVaultLister != nil {
+		return roundReadingsVaultLister(root)
+	}
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	return client, pkg.NewCachingVaultLister(pkg.NewVaultAPILister(client), pkg.VaultListCacheTTL)
 }
 
 // runRoundReadings is `round-readings --subject S [--tracked F] [--verify[=PATH]]
@@ -114,16 +127,18 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	}
 
 	members := roundreadings.ReadTracked(*tracked)
-	// ⚠️ `goalNames` is the fourth seam, and it is the one whose nil is NOT neutral.
-	// `ResolveTrackedByMember` admits a task only through its `goals:` declaration, so a
-	// nil reader leaves every task's Goals empty and no goal member can ever admit a row:
-	// measured 2026-12-11 on 0.446.1, a topic round over six declared goals resolved
-	// `unresolved` with `matched_members: 0` and every tracked row unseen. The Python this
-	// replaced read the declaration internally; the port turned that into an injected seam
-	// and left this call site nil. `goalsdeclaration.GoalNames` is the ONE normaliser for
-	// every `goals:` shape, so the admission rule stays single-homed.
+	// The rows and their bodies come through vault-api now. `Goals` arrives on the
+	// row, so the old `goalNames` seam — the normaliser the frontmatter parse fed —
+	// is gone with that parse.
+	client, vaultLister := roundReadingsLister(*vault)
+	reader, readerErr := newRoundReadingsReader(
+		context.Background(), client, vaultLister, *vault)
+	if readerErr != nil {
+		fmt.Fprintf(errOut, "round-readings: %v\n", readerErr)
+		return 2
+	}
 	resolved, matched := roundreadings.ResolveTrackedByMember(
-		*vault, members, goalsdeclaration.GoalNames)
+		context.Background(), reader, members)
 	trackedRows := make([]roundreadings.TrackedRow, 0, len(resolved))
 	for _, task := range resolved {
 		mtime := task.MTime

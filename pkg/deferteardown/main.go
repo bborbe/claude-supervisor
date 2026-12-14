@@ -20,13 +20,28 @@ type MainDeps struct {
 	Now    func() time.Time
 	// ResolveSubject is the subject the session owns, or nil.
 	ResolveSubject func(sessionID, vaultRoot string) []string
-	// Find and ReadPage back the tree walk.
-	Find     func(kind, name string) string
+	// Find and ReadPage back the tree walk. Find takes the vault root because a page path is
+	// only resolvable against it: a closure with a hardcoded root resolved nothing and made the
+	// whole teardown inert (measured 2026-12-14, every dry-run returned an empty tree).
+	Find     func(root, kind, name string) string
 	ReadPage func(path string) (map[string]string, string)
+	// ListPages enumerates the page names in a kind's directory, for the frontmatter `topics:`
+	// scan. Nil disables it.
+	ListPages func(root, kind string) []string
 	// IsLive is the liveness oracle; the second return says whether it answered.
 	IsLive func(sessionID string) (bool, bool)
 	// Close closes one session.
 	Close func(sessionID string, dryRun bool) (string, string)
+}
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
 }
 
 // Main runs one subcommand: `time`, `subject` or `close`.
@@ -92,12 +107,22 @@ func closeCommand(argv []string, deps MainDeps) int {
 	vaultRoot := fs.String("vault-root", "", "the vault root")
 	caller := fs.String("caller", deps.Env("CLAUDE_CODE_SESSION_ID"), "the calling session")
 	dryRun := fs.Bool("dry-run", false, "report without closing")
+	var keepList stringList
+	fs.Var(&keepList, "keep", "page name to leave up — shared with a parent outside this park (repeatable)")
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
-	_ = vaultRoot
 
-	tree := BuildTree("", *branch, *subject, deps.Find, deps.ReadPage)
+	keep := map[string]bool{}
+	for _, name := range keepList {
+		keep[name] = true
+	}
+	find := func(kind, name string) string { return deps.Find(*vaultRoot, kind, name) }
+	var list func(kind string) []string
+	if deps.ListPages != nil {
+		list = func(kind string) []string { return deps.ListPages(*vaultRoot, kind) }
+	}
+	tree := BuildTree(*vaultRoot, *branch, *subject, find, deps.ReadPage, list)
 	rows := make([]Row, 0, len(tree))
 	for _, node := range tree {
 		rows = append(rows, Row{
@@ -111,7 +136,7 @@ func closeCommand(argv []string, deps MainDeps) int {
 			live[row.SessionID] = known
 		}
 	}
-	results := Teardown(rows, live, *caller, *dryRun, deps.Close)
+	results := Teardown(rows, live, *caller, keep, *dryRun, deps.Close)
 
 	suffix := ""
 	if *dryRun {
@@ -144,7 +169,7 @@ func closeCommand(argv []string, deps MainDeps) int {
 	}
 	up := 0
 	for _, r := range results {
-		if !Closed[r.Verdict] {
+		if !Settled(r.Verdict) {
 			up++
 		}
 	}
