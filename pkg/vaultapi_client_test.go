@@ -140,6 +140,32 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics?"}))
 	})
 
+	ginkgo.It("reads goals without a vault filter and scopes them client-side", func() {
+		// `/goals` shares `goalTopicQuery` with `/topics`, and that parser refuses
+		// every filter except `flag` and `status` with 400 unknown_filter. The goal
+		// branch used to fall through to the `?vault=` read, so the 400 became a nil
+		// row in `phasePreconditionRow` and every goal manager loop arm stood down on
+		// `refuse phase=none`. The read is unfiltered and the scoping happens here,
+		// inside the client, for the same reason the topic branch does it: a caller
+		// that stamps the iterated vault onto the rows it receives cannot be handed
+		// an unscoped list.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Goal","vault":"private-personal","phase":"execution"},
+			{"id":"b","title":"Shared Goal","vault":"seibert-personal","phase":"execution"},
+			{"id":"c","title":"Only Here","vault":"private-personal","phase":"execution"}]}`)
+
+		rows, err := client.ListVault(ctx, "goal", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			gomega.Expect(row.Vault).To(gomega.Equal("private-personal"))
+			ids = append(ids, row.ID)
+		}
+		gomega.Expect(ids).To(gomega.ConsistOf("a", "c"))
+		gomega.Expect(ids).NotTo(gomega.ContainElement("b"))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals?"}))
+	})
+
 	ginkgo.It("resolves a same-titled topic to its own vault, not the first match", func() {
 		// One unfiltered read carries both vaults' topics. A title-only match would
 		// resolve whichever came first, which is the collision this goal keeps

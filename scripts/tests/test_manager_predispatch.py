@@ -463,6 +463,42 @@ class TestActionableSetGate(Base):
         self.assertIn("digest differs", out)
         self.assertEqual(self.check("AGoal")[0], self.m.EXIT_NOCHANGE)
 
+    def test_a_defer_crossing_adds_the_row_to_the_actionable_set(self):
+        """A `defer_date` crossing `now` moves the row INTO the actionable set -> CHANGE.
+
+        DoD8's false-skip negative, defer class: a future defer keeps the row out of the
+        set, so the crossing must dispatch rather than replay a table that still calls it
+        parked.
+        """
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2099-01-01")
+        self.prime("AGoal")
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2020-01-01")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_blocker_completing_moves_the_signature(self):
+        """DoD8's false-skip negative, blocker class: a blocker completing dispatches.
+
+        The blocked row's own status is unchanged; the dispatch comes from the blocker
+        row's status leaving the live-work set, which is in the signature.
+        """
+        self.write("25 Tasks/Blocker.md", TASK.format(sid="", progress=""))
+        blocked = TASK.format(sid="", progress="").replace(
+            "goals:\n    - '[[AGoal]]'",
+            "goals:\n    - '[[AGoal]]'\nblocked_by:\n    - '[[Blocker]]'",
+        )
+        self.write("25 Tasks/Blocked.md", blocked)
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/Blocker.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
 
 class TestProgressHashContract(Base):
     """Pins `progress_hash`'s derivation, which its docstring now publishes.
@@ -2507,6 +2543,10 @@ class HoldWindowDigest(Base):
         self.m.panes = lambda: [
             {"pane_id": self.PANE, "window_id": window, "title": "✳ " + self.NAME}
         ]
+        # `panes_cached()` reads the pane listing once per process, so a test that
+        # moves a pane between windows must reset it — in production one process
+        # sees one listing, which is the point.
+        self.m._PANES = self.m._PANES_UNREAD
 
     def row(self, name, session):
         return {
@@ -2538,6 +2578,77 @@ class HoldWindowDigest(Base):
         """The chosen response: no spurious CHANGE while the transport is down."""
         self.m.panes = lambda: None
         self.assertFalse(self.m.is_held(HELD))
+
+
+class PaneReadIsOncePerRun(Base):
+    """The pane listing is read ONCE per process, not once per tracked row.
+
+    ⚠️ **This is the hang, and it is a multiplication rather than a blocking call.**
+    `is_held` asks `panes()` for every tracked row, and an uncached `panes()` spawned a
+    fresh `wezterm cli list` per ask — each with its own 10 s ceiling. Measured
+    2026-12-14 on the live `private-personal` subject: `--print` spawned 112 and
+    `--save` 224 subprocesses, against baselines of 11 s and 29 s. Slowing the same call
+    to 0.5 s took that `--print` to 101 s; at the ceiling the count is 1 120 s, which is
+    the "over 10 minutes without returning" the task was filed on.
+
+    ⚠️ **The failure direction is asserted too.** Caching only a successful listing
+    leaves a mux that is DOWN costing its ceiling once per row — the worst case, not the
+    best — so `None` must be cached as well.
+
+    ⚠️ **Both cases count the SUBPROCESS, not an internal seam.** A counter on a helper
+    the unfixed build does not have fails there with `0 != 1` — it proves the seam is
+    absent, not that the read is multiplied. Counting `subprocess.run` itself makes the
+    red state read `5 != 1`, which is the defect. Neither case depends on the host
+    having WezTerm or on how fast its mux answers.
+    """
+
+    HOLD_WINDOW = 11
+
+    def setUp(self):
+        super().setUp()
+        self.m.HOLDS_PATH = os.path.join(self.tmp, "holds.json")
+        self.m.ROLE_MAP = os.path.join(self.tmp, "role-map.json")
+        with open(self.m.ROLE_MAP, "w", encoding="utf-8") as handle:
+            json.dump({"Hold": {"window_id": self.HOLD_WINDOW}}, handle)
+        self.m.registry_names = lambda: {}
+        self.reads = []
+        # `m.subprocess` IS the stdlib module, so the patch is restored in tearDown
+        # rather than left to the next suite.
+        self._real_run = self.m.subprocess.run
+        self.m.subprocess.run = self.counted(None)
+
+    def tearDown(self):
+        self.m.subprocess.run = self._real_run
+        super().tearDown()
+
+    def counted(self, listing):
+        def _run(*_a, **_kw):
+            self.reads.append(1)
+            return subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=json.dumps(listing or [])
+            )
+
+        return _run
+
+    def test_many_held_checks_share_one_pane_read(self):
+        self.m.subprocess.run = self.counted(
+            [{"pane_id": 874, "window_id": self.HOLD_WINDOW, "title": "⚙ held"}]
+        )
+        for sid in ("a", "b", "c", "d", "e"):
+            self.m.is_held(sid)
+        self.assertEqual(len(self.reads), 1)
+
+    def test_a_failed_pane_read_is_cached_too(self):
+        """A mux that is DOWN must cost its ceiling once, not once per row."""
+
+        def _boom(*_a, **_kw):
+            self.reads.append(1)
+            raise subprocess.TimeoutExpired(cmd="wezterm", timeout=10)
+
+        self.m.subprocess.run = _boom
+        for sid in ("a", "b", "c"):
+            self.assertFalse(self.m.is_held(sid))
+        self.assertEqual(len(self.reads), 1)
 
 
 class TestStuck(Base):
