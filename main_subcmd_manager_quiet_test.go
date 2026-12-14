@@ -16,6 +16,8 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // The parity fixture: `testdata/managerquiet/fixtures.json`, captured from
@@ -176,6 +178,13 @@ func pinLiveWorkers() {
 	liveWorkerListerFor = func() managerliveness.LiveWorkerLister {
 		return pinnedLiveWorkerLister{}
 	}
+	// The fixture vault is a temp directory with no index, so the two read seams
+	// point at disk. `DiskSubjectSource` / `DiskTaskSource` parse with sweepgate's
+	// own readers, so this compares the port against the fixture rather than
+	// against a second opinion about what a task page is.
+	sourcesFor = func() (sweepgate.SubjectSource, sweepgate.TaskSource) {
+		return sweepgatetest.DiskSubjectSource{}, sweepgatetest.DiskTaskSource{}
+	}
 }
 
 type pinnedLiveWorkerLister struct{}
@@ -237,7 +246,66 @@ var _ = ginkgo.Describe("manager-quiet subcommand", func() {
 				"an unreadable count must not self-close")
 		}
 	})
+
+	ginkgo.It("writes no state on a --read-only tick", func() {
+		// SC1's contract: `pane-wake.py` reads with `--read-only`, and a read that
+		// advanced the stand-down counter would stand a live manager down two wake
+		// ticks after it last looked. Parity alone cannot catch that — the captured
+		// cases assert stdout/stderr/exit, and a port that wrote state on every tick
+		// would reproduce all five.
+		//
+		// The evidence is a NEGATIVE one, so it is taken twice: the state dir must be
+		// identical across a read-only tick, and it must be non-empty first, or an
+		// empty dir would satisfy "unchanged" while proving nothing.
+		root := ginkgo.GinkgoT().TempDir()
+		vault := buildFixtureVault(root, []string{"Fixture Deferred"})
+		state := filepath.Join(root, "state")
+		gomega.Expect(os.MkdirAll(state, 0o750)).To(gomega.Succeed())
+
+		base := []string{
+			"--subject", fixtureGoal, "--vault", vault,
+			"--state-dir", state, "--today", fixtureToday,
+		}
+		var out, errOut bytes.Buffer
+		gomega.Expect(runManagerQuiet(base, &out, &errOut)).To(gomega.Equal(0))
+
+		before, ok := snapshotDir(state)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(before).NotTo(gomega.BeEmpty(),
+			"a recording tick must have written the counter, else the negative is vacuous")
+
+		readOnly := append(append([]string{}, base...), "--read-only")
+		out.Reset()
+		errOut.Reset()
+		gomega.Expect(runManagerQuiet(readOnly, &out, &errOut)).To(gomega.Equal(0))
+
+		after, ok := snapshotDir(state)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(after).To(gomega.Equal(before),
+			"a --read-only tick must not write the state dir")
+	})
 })
+
+// snapshotDir maps every file under dir to its bytes, so a tick that rewrites a
+// counter with the same value is still detected as a write.
+func snapshotDir(dir string) (map[string]string, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, false
+	}
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, false
+		}
+		out[entry.Name()] = string(body)
+	}
+	return out, true
+}
 
 type unreadableLiveWorkerLister struct{}
 

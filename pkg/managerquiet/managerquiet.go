@@ -194,6 +194,10 @@ type Options struct {
 	SessionID string
 	// Stderr receives the invalid-defer note. Nil discards it.
 	Stderr io.Writer
+	// Subjects resolves goal and topic pages. Required — see sweepgate.ErrNoSubjectSource.
+	Subjects sweepgate.SubjectSource
+	// Tasks reads the tracked task rows. Required — see sweepgate.ErrNoTaskSource.
+	Tasks sweepgate.TaskSource
 }
 
 // VaultRootError returns a message when `vault` is not a vault root, else "".
@@ -373,17 +377,6 @@ func Classify(
 	return RowVerdict{Kind: "runnable"}
 }
 
-// SubjectPage is the page for one member name, in the folders ResolveSubject reads.
-func SubjectPage(vault, name string) string {
-	for _, dirname := range subjectDirnames {
-		path := filepath.Join(vault, dirname, name+".md")
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path
-		}
-	}
-	return ""
-}
-
 // ResolveExemption resolves the wake-counted marker on this subject's own pages.
 //
 // Resolved through the TRACKED ROWS' `goals:` rather than from the subject name.
@@ -393,7 +386,17 @@ func SubjectPage(vault, name string) string {
 //
 // ⚠️ An unreadable or absent page is NOT an exemption. The marker is an opt-in
 // exception, so its absence is the default.
-func ResolveExemption(vault string, members []string, tracked []sweepgate.Task) Exemption {
+//
+// The page comes from the subject source, never a path join: `pkg/sweepgate`
+// opens no vault page outside tests, and a second reader here would be the third
+// copy of "where does a subject page live".
+func ResolveExemption(
+	ctx context.Context,
+	subjects sweepgate.SubjectSource,
+	vault string,
+	members []string,
+	tracked []sweepgate.Task,
+) Exemption {
 	memberSet := make(map[string]bool, len(members))
 	for _, member := range members {
 		memberSet[member] = true
@@ -414,19 +417,7 @@ func ResolveExemption(vault string, members []string, tracked []sweepgate.Task) 
 	reasons := make([]string, 0)
 	pages := make([]string, 0)
 	for _, name := range names {
-		path := SubjectPage(vault, name)
-		if path == "" {
-			continue
-		}
-		body, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		fm, ok := sweepgate.SplitFrontmatter(string(body))
-		if !ok {
-			continue
-		}
-		reason := strings.Trim(strings.TrimSpace(sweepgate.FMScalar(fm, ExemptKey)), `'"`)
+		reason := exemptionReason(ctx, subjects, vault, name)
 		if reason != "" {
 			reasons = append(reasons, reason)
 			pages = append(pages, name)
@@ -439,27 +430,56 @@ func ResolveExemption(vault string, members []string, tracked []sweepgate.Task) 
 	return Exemption{Reason: first, Pages: pages}
 }
 
+// exemptionReason reads `quiet_check_exempt` from the member's page, in either
+// subject folder. "" when the page is absent, unreadable, or carries no marker.
+func exemptionReason(
+	ctx context.Context,
+	subjects sweepgate.SubjectSource,
+	vault, name string,
+) string {
+	if subjects == nil {
+		return ""
+	}
+	for _, dirname := range subjectDirnames {
+		doc, found, err := subjects.Page(ctx, vault, dirname+"/"+name+".md")
+		if err != nil || !found {
+			continue
+		}
+		value, ok := doc.Frontmatter[ExemptKey]
+		if !ok {
+			continue
+		}
+		reason := strings.Trim(strings.TrimSpace(fmt.Sprintf("%v", value)), `'"`)
+		if reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
 // Survey classifies every tracked row of one subject.
 //
 // The task set is sweepgate.ResolveTracked — a member may be a goal (admits tasks
 // whose `goals:` name it) or a task named directly — so this check and the sweep
-// see the same rows.
+// see the same rows, through the same source.
 func Survey(
 	ctx context.Context,
+	subjects sweepgate.SubjectSource,
+	tasks sweepgate.TaskSource,
 	vault string,
 	members []string,
 	today time.Time,
 	stderr io.Writer,
 ) (Seen, error) {
-	tasks, err := sweepgate.ResolveTracked(ctx, vault, members)
+	tracked, err := sweepgate.ResolveTracked(ctx, tasks, vault, members)
 	if err != nil {
 		return Seen{}, err
 	}
-	statuses, err := sweepgate.BlockerStatuses(ctx, vault)
+	statuses, err := sweepgate.BlockerStatuses(ctx, tasks, vault)
 	if err != nil {
 		return Seen{}, err
 	}
-	sweepgate.ApplyBlockedUpstream(tasks, statuses)
+	sweepgate.ApplyBlockedUpstream(tracked, statuses)
 	out := Seen{
 		Runnable:   make([]string, 0),
 		Quiet:      make([]string, 0),
@@ -467,9 +487,9 @@ func Survey(
 		Defer:      make(map[string]string),
 		Blocked:    make(map[string][]string),
 		Unapproved: make([]string, 0),
-		Exempt:     ResolveExemption(vault, members, tasks),
+		Exempt:     ResolveExemption(ctx, subjects, vault, members, tracked),
 	}
-	for _, task := range tasks {
+	for _, task := range tracked {
 		verdict := Classify(ctx, task, today, stderr)
 		switch verdict.Kind {
 		case "terminal":
@@ -634,7 +654,7 @@ func Tick(ctx context.Context, opts Options) (Result, error) {
 	// `ResolveSubject` refuses on both-match and no-match — never a silent
 	// preference. A refusal here must not touch the counter, so it is caught
 	// before any write.
-	_, members, err := sweepgate.ResolveSubject(ctx, opts.Vault, opts.Subject)
+	_, members, err := sweepgate.ResolveSubject(ctx, opts.Subjects, opts.Vault, opts.Subject)
 	if err != nil {
 		return Result{}, err
 	}
@@ -643,7 +663,9 @@ func Tick(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	stateDir := ResolveStateDir(opts.StateDir)
-	seen, err := Survey(ctx, opts.Vault, members, opts.Today, opts.Stderr)
+	seen, err := Survey(
+		ctx, opts.Subjects, opts.Tasks, opts.Vault, members, opts.Today, opts.Stderr,
+	)
 	if err != nil {
 		return Result{}, err
 	}

@@ -43,6 +43,15 @@ func init() {
 // Python draws between `self-close` and `stood-down` (count unreadable).
 var liveWorkerListerFor = pkg.NewEnvLiveWorkerLister
 
+// sourcesFor builds the two vault read seams. The production path reads the
+// vault-api index — the same sources `sweepGateConfigFromFlags` wires, so this
+// check and the sweep cannot disagree about which rows a subject tracks. The
+// parity test swaps in the disk sources, because a fixture vault has no index.
+var sourcesFor = func() (sweepgate.SubjectSource, sweepgate.TaskSource) {
+	vaultAPI := pkg.VaultAPIClientFromEnv("")
+	return pkg.NewVaultAPISubjectSource(vaultAPI), pkg.NewVaultAPITaskSource(vaultAPI)
+}
+
 // runManagerQuiet is
 // `manager-quiet --subject <goal|topic> --vault <abs> [--today D] [--state-dir D]
 // [--read-only] [--reset]`.
@@ -104,12 +113,15 @@ func runManagerQuiet(argv []string, out, errOut io.Writer) int {
 	}
 
 	lister := liveWorkerListerFor()
+	subjects, tasks := sourcesFor()
 	result, err := managerquiet.Tick(ctx, managerquiet.Options{
 		Vault:    *vault,
 		Subject:  *subject,
 		Today:    todayKey,
 		StateDir: *stateDir,
 		Record:   !*readOnly,
+		Subjects: subjects,
+		Tasks:    tasks,
 		SessionID: managerquiet.SessionIDFromEnv(),
 		LiveWorkers: func(ctx context.Context, sessionID string) (int, bool) {
 			workers, known := lister.LiveWorkers(ctx, sessionID)
