@@ -286,6 +286,13 @@ func (s *RosterToolServer) headlessPreflightGuards(
 	if s.Supervisor == nil {
 		return errors.Errorf(ctx, "spawn_agent is not wired")
 	}
+	// The caller's env reaches the child on this path now, so it is validated
+	// here as the tab path validates its pane env: a reserved carrier the wrapper
+	// owns is refused, never silently overridden. CC_EFFORT is the one allowed
+	// exception (see ValidateHeadlessEnv).
+	if err := ValidateHeadlessEnv(ctx, body.Env); err != nil {
+		return err
+	}
 	// Role-mode matrix Rule 2: a manager is interactive always. Refused first, before
 	// any guard that costs a subprocess and before any side effect — a headless
 	// manager is unreachable by the pane wake and does no manager work while reading
