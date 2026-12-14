@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -101,4 +102,43 @@ func homeDir() string {
 		return ""
 	}
 	return home
+}
+
+// ConfiguredTaskDirs is every configured vault's task directory.
+//
+// ⚠️ **Read from the operator's config, never hardcoded** — this ships in a plugin that must
+// not depend on any particular vault. vault-cli's config is the single source of truth for
+// where each vault keeps its tasks, so a folder rename needs no edit here.
+//
+// ⚠️ **Returns an EMPTY slice on any failure, and the caller must then report a
+// task-carrying entry as UNRESOLVABLE rather than as fine.** "Could not check" and "checked,
+// resolves" rendering the same way is the exact defect this file exists to fix.
+func ConfiguredTaskDirs(run func() (string, error)) []string {
+	out, err := run()
+	if err != nil {
+		return []string{}
+	}
+	var vaults []struct {
+		Path     string `json:"path"`
+		TasksDir string `json:"tasks_dir"`
+	}
+	if err := json.Unmarshal([]byte(out), &vaults); err != nil {
+		return []string{}
+	}
+	dirs := []string{}
+	for _, vault := range vaults {
+		path := expandHome(vault.Path)
+		if path != "" && vault.TasksDir != "" {
+			dirs = append(dirs, filepath.Join(path, vault.TasksDir))
+		}
+	}
+	return dirs
+}
+
+// expandHome resolves a leading `~`.
+func expandHome(path string) string {
+	if !strings.HasPrefix(path, "~") {
+		return path
+	}
+	return filepath.Join(homeDir(), strings.TrimPrefix(path, "~"))
 }
