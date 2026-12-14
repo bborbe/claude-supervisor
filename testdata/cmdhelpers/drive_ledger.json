@@ -1,0 +1,448 @@
+[
+  {
+    "name": "read an absent ledger",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "{\n  \"entries\": [],\n  \"round\": null\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {}
+  },
+  {
+    "name": "read a canonical ledger",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n",
+    "ledger_kind": "text",
+    "stdout": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n"
+    }
+  },
+  {
+    "name": "read a legacy flat ledger",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "{\n  \"bbbbbbbb\": {\n    \"name\": \"beta\",\n    \"open_boxes\": 2,\n    \"sid\": \"bbbbbbbb\",\n    \"verdict\": \"blocked\"\n  },\n  \"cccccccc\": {\n    \"name\": \"gamma\",\n    \"sid\": \"cccccccc\",\n    \"verdict\": \"unverifiable\"\n  },\n  \"round\": \"2026-10-12T14:13Z\"\n}\n",
+    "ledger_kind": "text",
+    "stdout": "{\n  \"entries\": [\n    {\n      \"name\": \"beta\",\n      \"nudge\": \"none\",\n      \"open_boxes\": 2,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"bbbbbbbb\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"blocked\"\n    },\n    {\n      \"name\": \"gamma\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"cccccccc\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"unverifiable\"\n    }\n  ],\n  \"round\": \"2026-10-12T14:13Z\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"bbbbbbbb\": {\n    \"name\": \"beta\",\n    \"open_boxes\": 2,\n    \"sid\": \"bbbbbbbb\",\n    \"verdict\": \"blocked\"\n  },\n  \"cccccccc\": {\n    \"name\": \"gamma\",\n    \"sid\": \"cccccccc\",\n    \"verdict\": \"unverifiable\"\n  },\n  \"round\": \"2026-10-12T14:13Z\"\n}\n"
+    }
+  },
+  {
+    "name": "read a mixed ledger, canonical wins",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "{\n  \"bbbbbbbb\": {\n    \"name\": \"legacy-beta\",\n    \"sid\": \"bbbbbbbb\",\n    \"verdict\": \"blocked\"\n  },\n  \"entries\": [\n    {\n      \"name\": \"canonical-beta\",\n      \"session_id\": \"bbbbbbbb\",\n      \"verdict\": \"revive\"\n    },\n    {\n      \"name\": \"delta\",\n      \"session_id\": \"dddddddd\",\n      \"verdict\": \"finished\"\n    }\n  ],\n  \"round\": \"2026-10-12T14:13Z\"\n}\n",
+    "ledger_kind": "text",
+    "stdout": "{\n  \"entries\": [\n    {\n      \"name\": \"canonical-beta\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"bbbbbbbb\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    },\n    {\n      \"name\": \"delta\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"dddddddd\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"finished\"\n    }\n  ],\n  \"round\": \"2026-10-12T14:13Z\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"bbbbbbbb\": {\n    \"name\": \"legacy-beta\",\n    \"sid\": \"bbbbbbbb\",\n    \"verdict\": \"blocked\"\n  },\n  \"entries\": [\n    {\n      \"name\": \"canonical-beta\",\n      \"session_id\": \"bbbbbbbb\",\n      \"verdict\": \"revive\"\n    },\n    {\n      \"name\": \"delta\",\n      \"session_id\": \"dddddddd\",\n      \"verdict\": \"finished\"\n    }\n  ],\n  \"round\": \"2026-10-12T14:13Z\"\n}\n"
+    }
+  },
+  {
+    "name": "read a corrupt ledger is refused",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "{not json",
+    "ledger_kind": "text",
+    "stdout": "",
+    "stderr": "drive-ledger: <ROOT>/ledger.json exists but cannot be parsed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)) -- refusing to read it as an empty ledger; an empty read is the regression this guard exists for\n",
+    "exit": 2,
+    "files": {
+      "ledger.json": "{not json"
+    }
+  },
+  {
+    "name": "read a top-level array is refused",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "[1, 2]",
+    "ledger_kind": "text",
+    "stdout": "",
+    "stderr": "drive-ledger: <ROOT>/ledger.json exists but cannot be parsed (top level is list, not an object) -- refusing to read it as an empty ledger; an empty read is the regression this guard exists for\n",
+    "exit": 2,
+    "files": {
+      "ledger.json": "[1, 2]"
+    }
+  },
+  {
+    "name": "read an empty file is refused",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "",
+    "ledger_kind": "text",
+    "stdout": "",
+    "stderr": "drive-ledger: <ROOT>/ledger.json exists but cannot be parsed (Expecting value: line 1 column 1 (char 0)) -- refusing to read it as an empty ledger; an empty read is the regression this guard exists for\n",
+    "exit": 2,
+    "files": {
+      "ledger.json": ""
+    }
+  },
+  {
+    "name": "read a directory is refused",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": null,
+    "ledger_kind": "dir",
+    "stdout": "",
+    "stderr": "drive-ledger: <ROOT>/ledger.json exists but cannot be parsed ([Errno 21] Is a directory: '<ROOT>/ledger.json') -- refusing to read it as an empty ledger; an empty read is the regression this guard exists for\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "read a ledger with a bool streak",
+    "argv": [
+      "read"
+    ],
+    "stdin": "",
+    "ledger_before": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\", \"unverifiable_streak\": true}]}",
+    "ledger_kind": "text",
+    "stdout": "{\n  \"entries\": [\n    {\n      \"name\": \"\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"r\"\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\", \"unverifiable_streak\": true}]}"
+    }
+  },
+  {
+    "name": "merge into an absent ledger",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"2026-12-14T10:00Z\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"name\": \"alpha\", \"verdict\": \"revive\", \"open_boxes\": 3}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "ledger written: 1 entries \u00b7 2026-12-14T10:00Z \u00b7 bak: no\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"none\",\n      \"open_boxes\": 3,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n"
+    }
+  },
+  {
+    "name": "merge into an existing ledger keeps prior rows",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"2026-12-14T10:00Z\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"name\": \"alpha\", \"verdict\": \"revive\", \"open_boxes\": 3}]}",
+    "ledger_before": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n",
+    "ledger_kind": "text",
+    "stdout": "ledger written: 1 entries \u00b7 2026-12-14T10:00Z \u00b7 bak: yes\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"none\",\n      \"open_boxes\": 3,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n",
+      "ledger.json.bak": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n"
+    }
+  },
+  {
+    "name": "merge replaces the named row",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r2\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"finished\"}]}",
+    "ledger_before": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n",
+    "ledger_kind": "text",
+    "stdout": "ledger written: 1 entries \u00b7 r2 \u00b7 bak: yes\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"finished\"\n    }\n  ],\n  \"round\": \"r2\"\n}\n",
+      "ledger.json.bak": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"drafted\",\n      \"open_boxes\": 3,\n      \"probe\": \"p1\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"25 Tasks/Alpha.md\",\n      \"transcript_mtime\": 1765000000,\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n"
+    }
+  },
+  {
+    "name": "merge a qualified verdict",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"asleep-until:2026-12-15T08:00Z\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "ledger written: 1 entries \u00b7 r \u00b7 bak: no\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"asleep-until:2026-12-15T08:00Z\"\n    }\n  ],\n  \"round\": \"r\"\n}\n"
+    }
+  },
+  {
+    "name": "merge refuses an unknown verdict",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"nope\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa carries verdict 'nope', not one of revive|blocked|unverifiable|finished|closed|wrote-nothing|stuck|asleep-until|lapsed -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a qualified non-qualified verdict",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive:junk\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa carries verdict 'revive:junk', not one of revive|blocked|unverifiable|finished|closed|wrote-nothing|stuck|asleep-until|lapsed -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a bad nudge",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\", \"nudge\": \"sent\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa carries nudge 'sent', not one of drafted|none -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a negative streak",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\", \"unverifiable_streak\": -1}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa carries unverifiable_streak -1, not a non-negative int -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a bad action",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\", \"unverifiable_action\": \"x\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa carries unverifiable_action 'x', not one of ('', 'nudge', 'escalation') -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a bad observation",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\", \"unverifiable_observation\": \"x\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa carries unverifiable_observation 'x', not one of ('', 'observation') -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a duplicate session",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"verdict\": \"revive\"}, {\"session_id\": \"aaaaaaaa\", \"verdict\": \"blocked\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: session aaaaaaaa appears twice in one payload -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a missing session_id",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"verdict\": \"revive\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: a round entry carries no session_id -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a non-object entry",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [\"nope\"]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: a round entry is str, not an object -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a missing entries list",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\"}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: round payload carries no `entries` list -- nothing written\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a non-object payload",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "[1]",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: round payload is list, not an object\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a non-JSON payload",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "not json",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: round payload is not JSON: Expecting value: line 1 column 1 (char 0)\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses an empty stdin",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "drive-ledger: round payload is not JSON: Expecting value: line 1 column 1 (char 0)\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "merge refuses a corrupt ledger and leaves it",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"2026-12-14T10:00Z\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"name\": \"alpha\", \"verdict\": \"revive\", \"open_boxes\": 3}]}",
+    "ledger_before": "{not json",
+    "ledger_kind": "text",
+    "stdout": "",
+    "stderr": "drive-ledger: <ROOT>/ledger.json exists but cannot be parsed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)) -- refusing to overwrite it; the .bak is the forensic copy\n",
+    "exit": 2,
+    "files": {
+      "ledger.json": "{not json"
+    }
+  },
+  {
+    "name": "merge accepts a legacy row via sid",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"r\", \"entries\": [{\"sid\": \"eeeeeeee\", \"verdict\": \"blocked\"}]}",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "ledger written: 1 entries \u00b7 r \u00b7 bak: no\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"eeeeeeee\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"blocked\"\n    }\n  ],\n  \"round\": \"r\"\n}\n"
+    }
+  },
+  {
+    "name": "merge writes a bak on an existing ledger",
+    "argv": [
+      "merge"
+    ],
+    "stdin": "{\"round\": \"2026-12-14T10:00Z\", \"entries\": [{\"session_id\": \"aaaaaaaa\", \"name\": \"alpha\", \"verdict\": \"revive\", \"open_boxes\": 3}]}",
+    "ledger_before": "{\n  \"bbbbbbbb\": {\n    \"name\": \"beta\",\n    \"open_boxes\": 2,\n    \"sid\": \"bbbbbbbb\",\n    \"verdict\": \"blocked\"\n  },\n  \"cccccccc\": {\n    \"name\": \"gamma\",\n    \"sid\": \"cccccccc\",\n    \"verdict\": \"unverifiable\"\n  },\n  \"round\": \"2026-10-12T14:13Z\"\n}\n",
+    "ledger_kind": "text",
+    "stdout": "ledger written: 3 entries \u00b7 2026-12-14T10:00Z \u00b7 bak: yes\n",
+    "stderr": "",
+    "exit": 0,
+    "files": {
+      "ledger.json": "{\n  \"entries\": [\n    {\n      \"name\": \"alpha\",\n      \"nudge\": \"none\",\n      \"open_boxes\": 3,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"revive\"\n    },\n    {\n      \"name\": \"beta\",\n      \"nudge\": \"none\",\n      \"open_boxes\": 2,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"bbbbbbbb\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"blocked\"\n    },\n    {\n      \"name\": \"gamma\",\n      \"nudge\": \"none\",\n      \"open_boxes\": null,\n      \"probe\": \"\",\n      \"reprobe_probe\": \"\",\n      \"reprobe_verdict\": \"\",\n      \"session_id\": \"cccccccc\",\n      \"suppression\": \"none\",\n      \"task_file\": \"\",\n      \"transcript_mtime\": \"\",\n      \"unverifiable_action\": \"\",\n      \"unverifiable_observation\": \"\",\n      \"unverifiable_round\": \"\",\n      \"unverifiable_streak\": 0,\n      \"verdict\": \"unverifiable\"\n    }\n  ],\n  \"round\": \"2026-12-14T10:00Z\"\n}\n",
+      "ledger.json.bak": "{\n  \"bbbbbbbb\": {\n    \"name\": \"beta\",\n    \"open_boxes\": 2,\n    \"sid\": \"bbbbbbbb\",\n    \"verdict\": \"blocked\"\n  },\n  \"cccccccc\": {\n    \"name\": \"gamma\",\n    \"sid\": \"cccccccc\",\n    \"verdict\": \"unverifiable\"\n  },\n  \"round\": \"2026-10-12T14:13Z\"\n}\n"
+    }
+  },
+  {
+    "name": "no subcommand is a usage error",
+    "argv": [],
+    "stdin": "",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "usage: drive-ledger.py [-h] {read,merge} ...\ndrive-ledger.py: error: the following arguments are required: command\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "an unknown subcommand is a usage error",
+    "argv": [
+      "nope"
+    ],
+    "stdin": "",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "usage: drive-ledger.py [-h] {read,merge} ...\ndrive-ledger.py: error: argument command: invalid choice: 'nope' (choose from 'read', 'merge')\n",
+    "exit": 2,
+    "files": {}
+  },
+  {
+    "name": "an unknown flag is a usage error",
+    "argv": [
+      "read",
+      "--wat"
+    ],
+    "stdin": "",
+    "ledger_before": null,
+    "ledger_kind": "absent",
+    "stdout": "",
+    "stderr": "usage: drive-ledger.py [-h] {read,merge} ...\ndrive-ledger.py: error: unrecognized arguments: --wat\n",
+    "exit": 2,
+    "files": {}
+  }
+]
