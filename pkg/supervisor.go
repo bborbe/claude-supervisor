@@ -1425,7 +1425,8 @@ type child struct {
 	// Each entry carries the size of the line it was decoded from, because the
 	// buffer is bounded by bytes as well as by count — see maxRetainedEventBytes.
 	events []retainedEvent
-	// eventBytes is the sum of the sizes of the retained events, maintained
+	// eventBytes is the sum of the retained events' line sizes charged at
+	// retainedEventMemoryFactor (the decoded-memory budget), maintained
 	// incrementally on publish so the byte bound costs one comparison per event
 	// instead of a walk of the buffer.
 	eventBytes int

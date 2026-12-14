@@ -19,8 +19,9 @@ type Event map[string]any
 // growing this process without limit.
 const maxRetainedEvents = 4096
 
-// maxRetainedEventBytes bounds the replay buffer by the size of the lines it
-// retains, not only by how many there are.
+// maxRetainedEventBytes bounds the replay buffer by the decoded memory its
+// retained events hold, not only by how many there are. The budget is charged
+// from each line's length at retainedEventMemoryFactor (see below).
 //
 // A count cap is not a memory cap. With --include-partial-messages a single turn
 // emits thousands of stream_event lines, and one line can carry a whole tool
