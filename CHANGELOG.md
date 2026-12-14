@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.486.0
 
 - feat: `pkg/wnmsurface` adds `QuietSessionIDs`, `TaskStatusFromCloser` and `CloserFromTranscript`, plus the shared test helpers the remaining chunks need. Quiet is both signals — absent from the registry AND a stale transcript — because registry absence alone describes every headless worker, live or not; a store-vouched session is never quiet, since the store already decided its liveness server-side, and a nil registry read keeps everything. `TaskStatusFromCloser` reads the `status:` of the task a closer names through its own `📌 Task:` link, so no vault scan is needed; it returns not-found rather than guessing when the anchor or file is missing, and it skips a non-directory entry in the vault root so a stray file cannot turn the lookup into a fatal read. `CloserFromTranscript` is the Python-faithful sibling of `pkg.CloserFromTranscript`: dialect order is the rule — `👤 You:` wins, a resume block is read only when no `👤 You:` line exists, and a standalone `⏰ Ends:` line or a condensed `📌` line carrying a state token is returned whole; the `pkg/` symbol's lone `⏰ Next:` return is deliberately not reproduced, because `pkg/managerfleet` depends on it. Proved against 20 Python-captured goldens. The two test helpers (`setOf`, `transcriptJSONL`) move into `helpers_test.go` here rather than staying in the gate chunk, so a chunk that needs them does not depend on a later one. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 
