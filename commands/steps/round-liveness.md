@@ -10,7 +10,7 @@ When: every round, before the pre-dispatch gate
 
 - **Write the liveness record every round, and before anything can stop the round.** `manager-liveness --arm` writes the `<slug>.arms` cadence that `--state` classifies and that `answer-path-check.py` gates a headless spawn on. A round that skips it leaves a live manager reading `STALE` one period later, and the fleet sweep then reports a healthy manager as lapsed. This step is that write.
 
-  ⚠️ **It runs BEFORE the pre-dispatch gate.** A no-change by-hand round stops at that gate (`commands/goal-drive.md` § Pre-dispatch gate, exit 0) and never reaches the router's later steps — so a record placed after the gate is absent on exactly the rounds that most often go stale. That is the gap this step closes; do not move it below the gate.
+  ⚠️ **It runs BEFORE the pre-dispatch gate.** A no-change by-hand round stops at that gate (`commands/steps/round-predispatch.md`, exit 0) and never reaches the router's later steps — so a record placed after the gate is absent on exactly the rounds that most often go stale. That is the gap this step closes; do not move it below the gate.
 
   ⚠️ **The record is the ROUND's; the goal loop's wakeup arm is gone.** `commands/goal-loop.md` § step 3 no longer arms a `ScheduleWakeup` — the detached sweep gate is the goal tier's sole wake source — and `commands/goal-drive.md` opens with *"This is the round, not the arm."* This step writes the liveness **record** every round: a different file from the wakeup the **topic** and **fleet** tiers still arm, and never a wakeup itself — two files, two jobs. Reading the one-shot rule as covering the record is what left the record unwritten.
 
