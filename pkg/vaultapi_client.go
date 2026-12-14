@@ -480,14 +480,20 @@ func (c HTTPVaultAPIClient) ListVault(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
-	// `/topics` serves no `vault` filter: it answers 400 unknown_filter, which the
-	// flagged tick logged as `spawn-refused: resolve the topic page` and then opened
-	// no session. Read the unfiltered list and scope it here. The filter must stay
-	// inside this method rather than move to the caller: the keepalive topic lister
-	// takes this same call and stamps the vault it is iterating onto every row it
-	// receives, so an unscoped list would label one vault's topics as another's.
-	// Every row carries its own `vault`, so the scoping is exact.
-	if kind == "topic" {
+	// `/topics` and `/goals` serve no `vault` filter: both are answered by
+	// vault-api's `goalTopicQuery`, which refuses any parameter other than `flag`
+	// and `status` with 400 unknown_filter. On `/topics` the flagged tick logged
+	// that as `spawn-refused: resolve the topic page` and opened no session; on
+	// `/goals` it reached `phase-precondition --branch goal`, where the 400 became
+	// a nil row and every goal manager loop arm read `refuse phase=none` for a goal
+	// that was in `execution`.
+	//
+	// Read the unfiltered list and scope it here. The filter must stay inside this
+	// method rather than move to the caller: the keepalive listers take this same
+	// call and stamp the vault they are iterating onto every row they receive, so
+	// an unscoped list would label one vault's rows as another's. Every row
+	// carries its own `vault`, so the scoping is exact.
+	if kind == "topic" || kind == "goal" {
 		if err := c.get(ctx, segment, &payload); err != nil {
 			return nil, err
 		}
