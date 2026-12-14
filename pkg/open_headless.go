@@ -71,17 +71,7 @@ func (s *RosterToolServer) startHeadless(
 			vaultName = vault.Name
 		}
 	}
-	session, err := s.Supervisor.Spawn(ctx, SpawnOptions{
-		Cwd:            cwd,
-		Model:          s.headlessModel(ctx, body, cwd),
-		PermissionMode: mode,
-		Label:          body.Label,
-		Role:           body.Role,
-		Vault:          vaultName,
-		Policy:         body.Policy,
-		Resume:         body.Resume,
-		MCPConfigs:     s.headlessMCPConfigs(ctx, body, cwd),
-	})
+	session, err := s.Supervisor.Spawn(ctx, s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName))
 	if err != nil {
 		// The spawn produced no session, so nothing will ever release the admission
 		// reservation.
@@ -130,6 +120,46 @@ func (s *RosterToolServer) startHeadless(
 	bindReservation(s.Caps, reservation, session.ID)
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
+}
+
+// headlessSpawnOptions builds the options a headless child is started with.
+//
+// With a resolved launcher the child is exec'd THROUGH that script: the model is
+// only the caller's explicit `model` (the launcher picks its own otherwise) and
+// no launcher MCP config is passed, because the script brings its own. Without
+// one, the options are exactly what they were before the launcher branch
+// existed — the parsed model and MCP configs on a bare `claude`.
+//
+// The caller's `env` reaches the child here as it does on the tab and A2A paths:
+// launcherEnv merges it with CC_PERMISSION_MODE (always) and CC_MODEL (explicit
+// model only), so a caller's CC_EFFORT override reaches the launcher's
+// `--effort "${CC_EFFORT:-high}"`. Dropping it made `spawn_agent env:` a silent
+// no-op for every headless worker.
+func (s *RosterToolServer) headlessSpawnOptions(
+	ctx context.Context,
+	body spawnAgentArgs,
+	cwd string,
+	mode string,
+	vaultName string,
+) SpawnOptions {
+	options := SpawnOptions{
+		Cwd:            cwd,
+		PermissionMode: mode,
+		Label:          body.Label,
+		Role:           body.Role,
+		Vault:          vaultName,
+		Policy:         body.Policy,
+		Resume:         body.Resume,
+		Env:            body.Env,
+	}
+	if launcher := s.headlessLauncher(ctx, body, cwd); launcher != "" {
+		options.Launcher = launcher
+		options.Model = strings.TrimSpace(body.Model)
+		return options
+	}
+	options.Model = s.headlessModel(ctx, body, cwd)
+	options.MCPConfigs = s.headlessMCPConfigs(ctx, body, cwd)
+	return options
 }
 
 // resumeOpeningTurnBound bounds how long a resume waits for its child's first
@@ -255,6 +285,13 @@ func (s *RosterToolServer) headlessPreflightGuards(
 ) error {
 	if s.Supervisor == nil {
 		return errors.Errorf(ctx, "spawn_agent is not wired")
+	}
+	// The caller's env reaches the child on this path now, so it is validated
+	// here as the tab path validates its pane env: a reserved carrier the wrapper
+	// owns is refused, never silently overridden. CC_EFFORT is the one allowed
+	// exception (see ValidateHeadlessEnv).
+	if err := ValidateHeadlessEnv(ctx, body.Env); err != nil {
+		return err
 	}
 	// Role-mode matrix Rule 2: a manager is interactive always. Refused first, before
 	// any guard that costs a subprocess and before any side effect — a headless
