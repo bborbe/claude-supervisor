@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.495.3
 
 - perf: **the per-round `commands/goal-drive.md` doc injected into every manager round drops from 10.0 to 5.9 KB (4.1 KB/round, 41%), with every rule preserved.** It is the largest single component of the round's main-thread bytes (80.0 KB / 17.8% over the 8 agent-dispatching goal-drive rounds of `2026-12-14`, 10.0 KB/round in 8/8 — `.claude/scripts/attribute-round-bytes.py`). The cut: the router table's 20 step paths drop the `${CLAUDE_PLUGIN_ROOT}/` prefix (`Paths are relative to \`${CLAUDE_PLUGIN_ROOT}/\`` stated once, −1.2 KB of expansion), the by-hand **Pre-dispatch gate** moves verbatim to `commands/steps/round-predispatch.md` and becomes router row `0` (`When: by-hand rounds only`), and the duplicated voiced-question line is dropped (it lives in the arm `commands/goal-loop.md`). `commands/steps/round-liveness.md` now points at the moved step. Task: 8061490f-d747-424a-a6f8-e65a0050bf54
 
