@@ -26,8 +26,9 @@ Three card kinds, one verdict line each — `kind` says which:
 **Approve checks, in order** (a `command-approval:` message card):
 
   1. the key — `dedup_key` starts `command-approval:` (the class alone is self-report)
-  2. the target — the stored `target` is `goal:<a goal this manager serves>`, derived from
-     `--self`; a card targeted at another subject, or `fleet`, is not this manager's
+  2. the target — the stored `target` is `goal:<a goal this manager serves>` or
+     `topic:<a topic this manager serves>` (`manager_subjects()`), derived from `--self`; a
+     card targeted at another subject, or `fleet`, is not this manager's
   3. the command tier — the fenced command re-classifies `manager` or `allowlist` through
      the same `permission-tier.py` `tier_for("Bash", …)` the park path uses, and runs no
      script file; an operator verdict, a failed call or a timeout all fail closed to the
@@ -613,11 +614,32 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
             # no script file, readable brief) still runs, so a production-touching or
             # operator-tier prompt is refused below. FAIL CLOSED: `live is None` (registry
             # unreadable) or an unnameable spawner escalates, never adopts.
-            spawner = own_mod.spawner_of((ledger or {}).get(producer))
-            if spawner and self_id and live is not None and spawner not in live:
-                why = "adopted: spawner %s not live" % spawner[:8]
-            else:
+            #
+            # ⚠️ **A producer with NO ledger row is the same case one step earlier.** It was
+            # spawned outside the ledger path entirely, so no row will ever name a spawner and
+            # no manager can ever be asked for it — escalating there is a wait with no
+            # responder. Adopted under the same rubric.
+            #
+            # ⚠️ **`producer != self_id` guards BOTH arms, and it is the load-bearing one.**
+            # A session's own ledger row names ITS spawner, so for its own card the spawn-edge
+            # check fails ("spawned by X, not this session") and `Scope.admission()` refuses
+            # explicitly as self-approval. If either adopt arm could still fire there, a
+            # manager whose own row names a DEAD spawner would adopt and answer its own card —
+            # the exact self-approval the scope layer refuses. The guard therefore sits above
+            # both branches rather than inside the newer one, and the two fail-closed inputs
+            # are unchanged: an unreadable ledger (`ledger is None`) and an unreadable registry
+            # (`live is None`) escalate, never adopt.
+            row = (ledger or {}).get(producer)
+            spawner = own_mod.spawner_of(row)
+            adopted = ""
+            if producer != self_id and self_id and live is not None and ledger is not None:
+                if row is None:
+                    adopted = "adopted: no ledger row for producer %s" % producer[:8]
+                elif spawner and spawner not in live:
+                    adopted = "adopted: spawner %s not live" % spawner[:8]
+            if not adopted:
                 return done(ESCALATE, "not this session's worker: %s" % why)
+            why = adopted
 
     if out["kind"] == "approve":
         out["expect"] = approve_hash(item)
@@ -773,16 +795,20 @@ def approve_command(payload):
 def manager_subjects(scope):
     """The kinded subjects this manager answers for, derived from `--self`.
 
-    A goal manager's scope carries its goal titles; an unresolved scope carries none, and an
-    empty set refuses (fail closed) rather than matching every card.
+    A goal manager's scope carries its goal titles; a TOPIC manager's carries its topic titles
+    as well (`Scope.self_topics`), because `attention-controller` `resolveTarget` falls through
+    to `topic:<title>` when no goal manager owns the producer. An unresolved scope carries
+    neither, and an empty set refuses (fail closed) rather than matching every card.
 
-    ⚠️ Goal subjects ONLY, by design: `attention-controller` `resolveTarget` falls through to
-    the goal owner, so a routine approve card is targeted `goal:<title>`. A topic manager's
-    `topic:<title>` card is not this arm's and escalates — the topic tier answers no approve
-    card today.
+    ⚠️ **Both kinds, one set.** Until 2026-12-13 this returned `goal:` subjects only and a
+    `topic:<title>` card escalated at the target clause, so the topic tier answered no approve
+    card at all. Widening it is by SUBJECT, never blanket: a topic manager's titles come from
+    the `## Goals` list on the page that stamps it, so a card for a goal its topic does not
+    declare is still `target … is not this manager's subject`.
     """
-    goals = getattr(scope, "self_goals", None) or []
-    return {"goal:%s" % g for g in goals}
+    subjects = {"goal:%s" % g for g in getattr(scope, "self_goals", None) or []}
+    subjects |= {"topic:%s" % t for t in getattr(scope, "self_topics", None) or []}
+    return subjects
 
 
 def option_labels(item):
