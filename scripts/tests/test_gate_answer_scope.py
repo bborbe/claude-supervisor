@@ -503,24 +503,74 @@ class FleetRegistrationTest(unittest.TestCase):
         """`SUPERVISOR_WORKER_MANAGER_DIR` — the same override its writer reads.
 
         A reader pointed at a different directory than the writer is a silent no-op, and
-        the scripted E2E drives this path through that variable.
+        the scripted E2E drives this path through that variable. ⚠️ Restores `self._orig`
+        (the REAL function saved in setUp), never `ss._worker_manager_dir` — that is the
+        patched lambda, so restoring it left the override unexercised.
         """
         import os as _os
-        saved_fn = ss._worker_manager_dir
         saved_env = _os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR")
 
         def restore():
-            ss._worker_manager_dir = saved_fn
+            ss._worker_manager_dir = self._orig
             if saved_env is None:
                 _os.environ.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
             else:
                 _os.environ["SUPERVISOR_WORKER_MANAGER_DIR"] = saved_env
 
         self.addCleanup(restore)
-        ss._worker_manager_dir = saved_fn  # the real function, not the patched one
+        ss._worker_manager_dir = self._orig  # the real function, not the patched one
         _os.environ["SUPERVISOR_WORKER_MANAGER_DIR"] = self.tmp.name
         self._write("fleetenv", "fleet", "2026-12-14T09:00:00+00:00")
         self.assertEqual(ss.fleet_manager_sid(), "fleetenv")
+
+
+class FleetLoadTest(unittest.TestCase):
+    """`load()` end-to-end for the registered Fleet Manager — the bug FleetTierTest missed.
+
+    ⚠️ `FleetTierTest` builds `Scope` directly, so it cannot see what `load()` passes as the
+    `manager` positional arg. The fleet branch once set a local `manager_scope = True`
+    instead of `manager = True`, so `manager_scope` stayed False and `admission()` refused
+    every fleet-targeted card — the fix was a no-op while the direct-construction tests
+    were green. This drives `load()` over a stub vault.
+    """
+
+    FLEET = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    WORKER = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+
+    def setUp(self):
+        import json
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self._orig = ss._worker_manager_dir
+        ss._worker_manager_dir = lambda: self.tmp.name
+        vault = os.path.join(self.tmp.name, "vault")
+        os.makedirs(os.path.join(vault, "24 Goals"))
+        os.makedirs(os.path.join(vault, "25 Tasks"))
+        with open(os.path.join(vault, "24 Goals", "Some Goal.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\npage_type: goal\n---\n\n# Tasks\n\n- [[Some Task]]\n")
+        with open(os.path.join(vault, "25 Tasks", "Some Task.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\npage_type: task\ngoals:\n  - '[[Some Goal]]'\n---\n\nbody\n")
+        with open(os.path.join(self.tmp.name, self.FLEET + ".json"), "w", encoding="utf-8") as fh:
+            json.dump({"branch": "fleet", "resolved_at": "2026-12-14T09:00:00+00:00"}, fh)
+        self.vault = vault
+
+    def tearDown(self):
+        ss._worker_manager_dir = self._orig
+        self.tmp.cleanup()
+
+    def test_load_gives_the_fleet_manager_a_manager_scope(self):
+        scope = ss.load(self.FLEET, vault_paths=[self.vault])
+        self.assertTrue(scope.manager_scope, scope.reason)
+        self.assertTrue(scope.is_fleet_manager)
+        admit, why = scope.admission(self.WORKER, self.FLEET, target="fleet")
+        self.assertTrue(admit, why)
+        self.assertIn("fleet tier", why)
+
+    def test_load_still_refuses_a_non_fleet_target_for_the_fleet_manager(self):
+        scope = ss.load(self.FLEET, vault_paths=[self.vault])
+        admit, why = scope.admission(self.WORKER, self.FLEET, target="goal:Some Goal")
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
 
 
 class AdoptionTest(unittest.TestCase):

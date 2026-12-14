@@ -949,7 +949,11 @@ def load(self_id, vault_paths=None, ownership=None):
         # `fleet` (see `is_fleet_manager` there), which is the routing decision, not a
         # shape the answerer infers.
         self_goals = sorted(goals)
-        manager_scope = True
+        # ⚠️ `manager`, NOT `manager_scope`: the constructor takes the positional `manager`
+        # arg, which `Scope.__init__` stores as `manager_scope`. Assigning a local named
+        # `manager_scope` sets nothing and left `admission()` refusing every fleet card —
+        # the whole fix was a no-op until the bot review caught it.
+        manager = True
         fleet_scope = True
     else:
         entries = sessions.get(self_id) or []
