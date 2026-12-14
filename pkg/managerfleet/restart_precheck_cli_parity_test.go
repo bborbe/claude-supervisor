@@ -163,7 +163,14 @@ var _ = ginkgo.Describe("restart-precheck CLI parity against the Python", func()
 				// real closer and `gate-held`. That reader is shipped and owned
 				// by another row — this port did not write it — so the test
 				// records it and keeps failing on anything else.
-				if goClass == "mid-work" && strings.Contains(go_, "   closer: (none)") {
+				// The predicate is the DEFECT CLASS, not an id: the shipped
+				// pkg.CloserFromTranscript returns "" whenever the closer sits
+				// behind trailing blocks, so whichever session in the sample has
+				// that shape diverges the same way (765e47e4, 81b82843 so far).
+				// An id allowlist would fail on an unrelated session for the same
+				// known reason. Every other mismatch still fails.
+				if goClass == "mid-work" && strings.Contains(go_, "   closer: (none)") &&
+					!strings.Contains(py, "   closer: (none)") {
 					diverged = append(diverged, sid+"("+pyClass+")")
 				} else {
 					gomega.Expect(goClass).To(
