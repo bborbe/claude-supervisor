@@ -160,6 +160,12 @@ EXIT_BUDGET_SPENT = 14
 # `WHO-NEEDS-ME-REFUSED: …`; the round recorded that file, did not arm a Monitor on it
 # and rendered every feed cell `unread`, and `--check` still called it a skip.
 EXIT_REFUSED = 15
+# The round ran past its OWN duration budget. A third state, distinct from every code
+# above: it is neither a skip (the round may have written every step), nor a refusal
+# (no upstream producer refused), nor `EXIT_BUDGET_SPENT` (14 — the DELEGATE's in-round
+# brake, measured from the live clock, not a retrospective verdict on a finished round).
+# The round is STALLED: it ran longer than this subject ever runs.
+EXIT_OVER_BUDGET = 16
 
 # The positive marker a skipped round prints.
 #
@@ -174,6 +180,15 @@ SENTINEL = "INCOMPLETE ROUND"
 # complete and correct, and reporting it as `INCOMPLETE ROUND` is the conflation this
 # distinction exists to end (measured 2026-11-17, round 472).
 REFUSED_SENTINEL = "REFUSED LEG"
+
+# The positive marker a round prints when it exceeded its own duration budget.
+#
+# Deliberately NOT `SENTINEL`, and that distinction is the whole point: the lapsed
+# branch at `check()` exists because a round that did its work in a normal span was
+# called `INCOMPLETE ROUND` purely for an old start (measured 2026-12-12, start
+# 11 439 s old). This marker makes the opposite claim — the round's own span was too
+# long — so reusing `SENTINEL` would re-open exactly the conflation that repair closed.
+OVER_BUDGET_SENTINEL = "ROUND OVER BUDGET"
 
 # The refusal a producer emits instead of its normal payload: `<TOOL>-REFUSED: <why>`.
 # `who-needs-me.py` documents exactly this prefix (`WHO-NEEDS-ME-REFUSED:`), and the
@@ -739,6 +754,14 @@ def budget(topic: str, branch: str = "") -> int:
     The limit is `window()`'s, imported from `manager-liveness`: the same
     `observed_period + SLACK` the manager's `--check` uses, so a delegate and its manager
     cannot disagree about how long the round is allowed to take.
+
+    ⚠️ **That is the CADENCE bound, and it is not the round's duration bound.** It is
+    measured start-to-start, so it says how recently a round must have STARTED — not how
+    long one may RUN. The duration bound is `duration_budget()`, calibrated from the
+    subject's own `.durations` ring, and it is the manager's retrospective verdict. The
+    two are near-homonyms on purpose-adjacent names and are not interchangeable: this
+    one is the delegate's in-round brake on the live clock, that one is a post-hoc
+    judgement on the round's last artifact.
     """
     s = slug(topic, branch)
     started = round_started(read_receipt(s))
@@ -1557,6 +1580,13 @@ def finish(topic: str, branch: str = "", force: bool = False, reason: str = "") 
 # asserts the two agree, so this cannot quietly become a second retention rule.
 DURATIONS_KEEP = 12
 
+# The duration budget's history threshold, in DEDUPED samples. Mirrors
+# `observedPeriod`'s `len(heads) < 4` (`pkg/managerliveness/period.go`): one or two
+# samples are not a series, and a budget derived from them would flag ordinary rounds
+# as stalls. Below this the budget is None and `--check` behaves exactly as it did
+# before the budget existed.
+MIN_DURATION_SAMPLES = 4
+
 
 def durations_path(s: str) -> str:
     """`<slug>.durations` — the ring's home, beside the receipt it describes."""
@@ -1583,6 +1613,90 @@ def read_durations(s: str) -> list:
     except OSError:
         return []
     return out
+
+
+def deduped_durations(s: str) -> list:
+    """The ring's durations, ONE PER ROUND, oldest first.
+
+    ⚠️ **The dedupe key is the derived start, not the duration.** `record_duration()`
+    writes `(end, seconds)`, and a round re-recorded before PR #1648 appended a second
+    line — measured 2026-12-13: `1797196697 792` and `1797196734 829`, both deriving
+    the start `1797195905`, i.e. one round counted twice. Any statistic over that ring
+    would weight the round twice. `end - seconds` reconstructs the start, which needs no
+    format change and cannot collide across rounds: `--start` overwrites
+    `round_started_at`, so two rounds cannot share one.
+
+    The 1 s tolerance is the same one `record_duration()` applies, and for the same
+    reason: both values are truncated ints, so `e - v` reproduces the start only when
+    the end's fraction is at least the start's. Two distinct rounds cannot start within
+    a second of each other — a round lasts hundreds of seconds.
+
+    ⚠️ **Dedupe is not a duration filter.** It removes a second copy of one round; it
+    never removes a round. A 300 s floor was withdrawn precisely because the ring's
+    80 s sample is a genuine completed round.
+    """
+    seen = set()
+    out = []
+    for end, seconds in read_durations(s):
+        start = end - seconds
+        if any(abs(start - other) <= 1 for other in seen):
+            continue
+        seen.add(start)
+        out.append(seconds)
+    return out
+
+
+def duration_budget(s: str) -> float:
+    """The subject's own round-duration budget in seconds, or None below the threshold.
+
+    The DURATION bound: how long a round may RUN. Deliberately not `window()`'s limit,
+    which is the CADENCE bound — how recently a round must have STARTED — and is
+    measured start-to-start, not start-to-end.
+
+    The rule is **the subject's longest recorded round, plus SLACK**: a round is STALLED
+    only when it runs longer than anything this subject has ever run.
+
+    ⚠️ **Why the longest and not the p90.** `observedPeriod`'s p90 rule describes a
+    cadence, where the statistic has to track a moving normal. A round's LENGTH does
+    not need that: the top decile of a p90+slack bar is ordinary variance, so on the 24
+    live rings that rule flipped 5 subjects — 2 of them still inside their own recorded
+    range (one has a 664 s round on file against a 514 s current one). A flag-only check
+    that fires on ordinary work is one readers learn to ignore, which is the same
+    invisibility it exists to end. Measured before and after over every ring, the
+    longest-round rule flips 3: 27 138 s against a 1981 s budget, 12 888 s against 4398,
+    and 980 s against 871 — every one a new record for its subject, and the two that
+    were green before were already red for another reason.
+
+    ⚠️ **One polluted sample raises a subject's budget for good**, because `max` is not
+    robust to an outlier the way a percentile is. The ring's samples come from
+    `_round_end()`, which takes the latest artifact mtime recorded against the receipt —
+    so a leg that records without a fresh `--start` extends the previous round's
+    receipt, and that inflated span lands in the ring. `vault-ui-reads…` carries one:
+    its deduped samples are `[432, 648, 714, 772, 835, 1192, 1261, 4218]` against a
+    median of 1013, so the 4218 s outlier sets its budget at 4398 s. The two largest
+    raw samples on the fleet (12 888 s and 28 091 s) happen to be dedupe duplicates and
+    so never reach a maximum — which is luck, not a guarantee. Named rather than fixed:
+    capping the maximum at `PERIOD_CAP` x the median would bound it, and that is a
+    follow-up, not a silent change to the rule this task specifies.
+
+    `None` below `MIN_DURATION_SAMPLES` deduped samples: a budget calibrated from one
+    or two rounds would flag ordinary work as a stall, so a subject with a short ring
+    must behave exactly as it did before this term existed.
+    """
+    samples = deduped_durations(s)
+    if len(samples) < MIN_DURATION_SAMPLES:
+        return None
+    return float(max(samples)) + _slack(s)
+
+
+def _slack(s: str) -> float:
+    """`SLACK` as `window()` reads it: the liveness view's value, 180 s by default.
+
+    Read rather than restated so the duration budget and the staleness bound cannot
+    disagree about the slack the rule uses.
+    """
+    view = _liveness_json("--slug", liveness_slug(s)) or {}
+    return float(view.get("slack", 180))
 
 
 def record_duration(s: str, d: dict) -> None:
@@ -2187,6 +2301,30 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
     if started is None:
         print(f"{SENTINEL} — skipped: receipt — no receipt for {s}; the round did not write one")
         return EXIT_SKIPPED
+    # ⚠️ **The DURATION bound, beside the cadence bound and never replacing it.** The
+    # cadence limit answers "how recently did this round start"; it says nothing about
+    # how long the round ran, so a round that runs far past its own norm stays green as
+    # long as it starts on time — an over-loaded manager invisible to the instrument
+    # built to show it.
+    #
+    # The span is the round's OWN: start to the last artifact it recorded. It is never
+    # `now - started` once an artifact exists, and that is what keeps this term out of
+    # the false-`INCOMPLETE` class the lapsed branch below was repaired for — a round
+    # that did its work in a normal span passes however long ago it started.
+    #
+    # Guarded on `round_end` being present: a round that recorded no artifact keeps the
+    # existing `skipped: receipt` verdict below rather than being re-reported as a
+    # stall, so this term can only ever ADD a verdict for a round with evidence.
+    round_end = _round_end(d, started)
+    budget_seconds = duration_budget(s)
+    if budget_seconds is not None and round_end is not None:
+        ran = max(round_end - started, 0.0)
+        if ran > budget_seconds:
+            print(f"{OVER_BUDGET_SENTINEL} — ran {int(ran)}s, duration budget "
+                  f"{math.ceil(budget_seconds)}s (longest of {len(deduped_durations(s))} "
+                  f"recorded rounds + {int(_slack(s))}s); the round ran longer than this "
+                  f"subject ever runs")
+            return EXIT_OVER_BUDGET
     if (now - started) > limit:
         # ⚠️ **The cadence limit has lapsed — that is a fact about the round's START,
         # never evidence that its work is missing.** `limit` is `observed_period() + 180`
@@ -2201,7 +2339,6 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         # last artifact it recorded. `_skips` then asks whether each step was produced
         # inside the round it belongs to — the question the receipt can answer — rather
         # than whether the round began inside the current cadence window.
-        round_end = _round_end(d, started)
         if round_end is None:
             print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, "
                   f"limit {math.ceil(limit)}s {basis}; the round recorded no artifact, so it "
