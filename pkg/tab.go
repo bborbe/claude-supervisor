@@ -321,6 +321,26 @@ var reservedEnvNames = map[string]string{
 // Refused, never dropped: a value silently missing from the worker looks exactly
 // like a value that was never asked for.
 func ValidateTabEnv(ctx context.Context, env map[string]string) error {
+	return validateEnvNames(ctx, env, nil)
+}
+
+// ValidateHeadlessEnv refuses an env map a headless child cannot safely carry.
+//
+// The same shell-name and reserved-name rules as ValidateTabEnv, with ONE
+// exception: CC_EFFORT. spawn_agent has no `effort` argument and the wrapper
+// sets no CC_EFFORT of its own, so the launcher's `--effort "${CC_EFFORT:-high}"`
+// is the only way a caller can set a headless worker's effort. CC_MODEL stays
+// refused: the `model` argument already sets it and the spawn reply reports
+// that model, so an env CC_MODEL would move the worker off the reported model.
+// CC_PERMISSION_MODE stays refused: launcherEnv sets it from the resolved mode
+// and overrides any caller value.
+func ValidateHeadlessEnv(ctx context.Context, env map[string]string) error {
+	return validateEnvNames(ctx, env, map[string]bool{"CC_EFFORT": true})
+}
+
+// validateEnvNames applies the shared env-name rules; names in allowed bypass
+// the reserved-name refusal.
+func validateEnvNames(ctx context.Context, env map[string]string, allowed map[string]bool) error {
 	for name := range env {
 		if !shellEnvName.MatchString(name) {
 			return errors.Errorf(
@@ -329,6 +349,9 @@ func ValidateTabEnv(ctx context.Context, env map[string]string) error {
 					"letter or underscore and contain only letters, digits and underscores",
 				name,
 			)
+		}
+		if allowed[name] {
+			continue
 		}
 		if why, reserved := reservedEnvNames[name]; reserved {
 			return errors.Errorf(ctx, "env cannot set %s: %s. Omit it", name, why)
