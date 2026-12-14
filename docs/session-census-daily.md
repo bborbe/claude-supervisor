@@ -42,14 +42,14 @@ Three readers, two of them subprocesses, kept as subprocesses on purpose:
 | the census total | the in-process snapshot (`len(Census.Sessions)`) | none — no I/O |
 | the registry status split | `pkg.SessionRegistry` entries (`RegistryEntry.Status`) | none — no I/O |
 | the idle buckets and both idle populations | `session-activity.py --json` | 120 s |
-| the parked verdict for one idle session | `reap-closer.py <sid>` | 30 s per session |
+| the parked verdict for one idle session | in-process (`pkg/reapcloser`) | none — no subprocess |
 | the goal page | a read through the writer | 45 s |
 | the compare-and-swap | retried on a moved signature | 3 attempts |
 
 `session-activity.py` is not ported because it reads `~/.claude/projects/*.jsonl` with
-its own state file — its own change. `reap-closer.py` is not re-derived because a second
-`PARKED_RE` would drift from the classifier the fleet actually reaps on; the entry names
-the classifier it used rather than reimplementing it.
+its own state file — its own change. The closer is no longer a subprocess: `pkg/reapcloser`
+is the port of `scripts/reap-closer.py`, and both this census and the sweep gate call it,
+so there is exactly one `PARKED_RE` — the classifier the fleet reaps on.
 
 A failing instrument is a `FAIL <reason>` line and **no entry** — never an entry quoting
 zero. A classifier that exits non-zero lists that session as not-closable with the

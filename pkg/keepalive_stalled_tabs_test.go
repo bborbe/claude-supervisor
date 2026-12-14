@@ -97,32 +97,39 @@ var _ = ginkgo.Describe("StalledTabsProcedure", func() {
 var _ = ginkgo.Describe("ParseStalledTabRows", func() {
 	ctx := context.Background()
 
-	ginkgo.It("reads one row per verdict line and ignores the summary", func() {
-		output := "deadbeef\tcarded\ncafebabe\tskipped\tbusy-target\n" +
-			"stalled-tabs: 2 seen · 0 restarted · 1 carded · 0 capped · 0 held · 1 skipped · 0 cannot-tell\n"
-
-		rows, err := ParseStalledTabRows(ctx, output)
+	ginkgo.It("reads the verdict from the first line and the reason from the second", func() {
+		// ⚠️ The step prints `print("carded")` then its reason line — the plain
+		// shape, captured from `scripts/stalled-tab-restart.py` before deletion.
+		// A tab-separated fixture here would pin a format NOTHING produces, which
+		// is how the original parser came to read every real row as zero.
+		rows, err := ParseStalledTabRows(ctx, "carded\n")
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(rows).To(gomega.Equal([]StalledTab{
-			{SessionID: "deadbeef", Verdict: "carded"},
-			{SessionID: "cafebabe", Verdict: "skipped", Token: "busy-target"},
-		}))
+		gomega.Expect(rows).To(gomega.Equal([]StalledTab{{Verdict: "carded"}}))
+
+		rows, _ = ParseStalledTabRows(ctx, "skipped\nnot-busy (the dry run would have restarted it)\n")
+		gomega.Expect(rows).To(gomega.Equal([]StalledTab{{
+			Verdict: "skipped",
+			Token:   "not-busy (the dry run would have restarted it)",
+		}}))
 	})
 
-	ginkgo.It("ignores a line whose second field is not a verdict", func() {
+	ginkgo.It("returns no row when the first line is not a verdict", func() {
 		rows, _ := ParseStalledTabRows(ctx, "deadbeef\tnot-a-verdict\n")
 
 		gomega.Expect(rows).To(gomega.BeEmpty())
 	})
 })
 
-// ⚠️ The two safety properties of this leg, asserted against its own wiring source.
+// ⚠️ The safety properties of this leg, asserted against its own wiring source.
 // `--allow-busy-lapse` is the operator's own judgement (ruled 2026-11-12) and the
-// tick must never carry it; `--dry-run` is mandatory because without it the script
-// acts on any row reading `idle` at call time.
+// tick must never carry it. `--dry-run` must not appear either: the Python script
+// never accepted it, so the tick's old argument made argparse exit 2 on every
+// stalled row and the leg reported `cannot-tell` for its whole population. The
+// unattended dry run is the leg's own first step now, and the tick reaches it
+// through `stalledtabs.NewRunner` rather than through a script path.
 var _ = ginkgo.Describe("the stalled-tabs wiring", func() {
-	ginkgo.It("never passes --allow-busy-lapse and always passes --dry-run", func() {
+	ginkgo.It("never passes --allow-busy-lapse, and drives the in-process leg", func() {
 		source, err := os.ReadFile(filepath.Join("..", "main_keepalive.go"))
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		// ⚠️ Comments are stripped first: this file's own comments NAME the
@@ -135,8 +142,12 @@ var _ = ginkgo.Describe("the stalled-tabs wiring", func() {
 			"the tick must never pass --allow-busy-lapse: that flag is the operator's own judgement",
 		)
 		gomega.Expect(strings.Contains(text, `"--dry-run"`)).To(
+			gomega.BeFalse(),
+			"the tick must not pass --dry-run: the script never accepted it, and the port's unattended path is a dry run by construction",
+		)
+		gomega.Expect(strings.Contains(text, "stalledtabs.NewRunner(")).To(
 			gomega.BeTrue(),
-			"the tick must always pass --dry-run, or the unattended restart becomes reachable",
+			"the tick must drive the in-process leg, not exec a deleted script",
 		)
 	})
 })
@@ -152,3 +163,36 @@ func codeOnly(source string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// ⚠️ SC3a's flip for this port. The tick's own line must read `result=error`
+// when the row source fails and must NOT read the steady-state `kept`. Without
+// this assertion the criterion could only be satisfied by breaking the predicate,
+// running `make install` and restarting the live daemon — this is the same shape
+// that already closes `session-holds` (`pkg/keepalive_session_holds_test.go`).
+var _ = ginkgo.Describe("stalled-tabs predicate flip", func() {
+	ctx := context.Background()
+
+	tickLine := func(rows func(context.Context) ([]StalledTab, error)) string {
+		lines := []string{}
+		job := &KeepaliveJob{
+			Procedures: []KeepaliveProcedure{&StalledTabsProcedure{Rows: rows}},
+			Logf:       func(line string) { lines = append(lines, line) },
+		}
+		job.TickAndLog(ctx)
+		gomega.Expect(lines).To(gomega.HaveLen(1))
+		return lines[0]
+	}
+
+	ginkgo.It("writes result=none when the row source returns nothing", func() {
+		line := tickLine(func(context.Context) ([]StalledTab, error) { return nil, nil })
+
+		gomega.Expect(line).To(gomega.Equal("job=keepalive action=stalled-tabs result=none"))
+	})
+
+	ginkgo.It("flips to result=error when the predicate is broken", func() {
+		line := tickLine(func(context.Context) ([]StalledTab, error) { return nil, os.ErrInvalid })
+
+		gomega.Expect(line).To(gomega.HavePrefix("job=keepalive action=stalled-tabs result=error"))
+		gomega.Expect(line).NotTo(gomega.ContainSubstring("result=kept"))
+	})
+})

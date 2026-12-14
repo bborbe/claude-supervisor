@@ -1,0 +1,490 @@
+[
+  {
+    "name": "claim an owned goal",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--manager-session-id",
+      "aaaa-1111",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {
+        "private-personal/Some Task": {
+          "claimed_at": "2026-12-13T12:53:46Z",
+          "goal": "A Goal",
+          "key": "private-personal/Some Task",
+          "manager": "Goal Manager",
+          "manager_session_id": "aaaa-1111",
+          "round": "r-1",
+          "task": "Some Task",
+          "vault": "/tmp/stubvault/private-personal",
+          "worker_session_id": null
+        }
+      },
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "claim a goal owned by someone else",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--manager-session-id",
+      "aaaa-1111",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Other Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "",
+    "stderr": "refused private-personal/Some Task: goal 'A Goal' is owned by 'Other Manager', not 'Goal Manager'\n",
+    "exit": 2,
+    "ledger_after": null,
+    "held_out": true
+  },
+  {
+    "name": "claim an unknown goal",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--manager-session-id",
+      "aaaa-1111",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {},
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "",
+    "stderr": "refused private-personal/Some Task: manager-for.py exited 2 (fleet UNKNOWN): no live manager for A Goal\n",
+    "exit": 2,
+    "ledger_after": null,
+    "held_out": false
+  },
+  {
+    "name": "claim with an empty manager",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "  ",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "",
+    "stderr": "error: --manager is empty; a claim names its manager\n",
+    "exit": 2,
+    "ledger_after": null,
+    "held_out": false
+  },
+  {
+    "name": "a failed assignee write rolls the claim back",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--manager-session-id",
+      "aaaa-1111",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 3,
+    "stdout": "",
+    "stderr": "refused private-personal/Some Task: vault-cli task set exited 3: \n",
+    "exit": 2,
+    "ledger_after": {
+      "claims": {},
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "a claim takes over a different manager's entry",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--manager-session-id",
+      "aaaa-1111",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Old Manager",
+          "worker_session_id": "wwww-2222"
+        }
+      }
+    },
+    "vault_cli_exit": 0,
+    "stdout": "claimed private-personal/Some Task (manager Goal Manager, took over from Old Manager, round r-1)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {
+        "private-personal/Some Task": {
+          "claimed_at": "2026-12-13T12:53:46Z",
+          "goal": "A Goal",
+          "key": "private-personal/Some Task",
+          "manager": "Goal Manager",
+          "manager_session_id": "aaaa-1111",
+          "round": "r-1",
+          "task": "Some Task",
+          "vault": "/tmp/stubvault/private-personal",
+          "worker_session_id": "wwww-2222"
+        }
+      },
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "start records the worker session",
+    "args": [
+      "start",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--worker-session-id",
+      "wwww-2222"
+    ],
+    "managers": {},
+    "seed": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager",
+          "worker_session_id": null
+        }
+      }
+    },
+    "vault_cli_exit": 0,
+    "stdout": "started private-personal/Some Task (worker wwww-2222)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager",
+          "worker_session_id": "wwww-2222"
+        }
+      },
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "start with no claim refuses",
+    "args": [
+      "start",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--worker-session-id",
+      "wwww-2222"
+    ],
+    "managers": {},
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "",
+    "stderr": "refused private-personal/Some Task: no claim to start\n",
+    "exit": 2,
+    "ledger_after": null,
+    "held_out": false
+  },
+  {
+    "name": "release a held claim",
+    "args": [
+      "release",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task"
+    ],
+    "managers": {},
+    "seed": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager"
+        }
+      }
+    },
+    "vault_cli_exit": 0,
+    "stdout": "released private-personal/Some Task (was held by Goal Manager)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {},
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "release an absent claim is not an error",
+    "args": [
+      "release",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task"
+    ],
+    "managers": {},
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "no claim for private-personal/Some Task\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": null,
+    "held_out": false
+  },
+  {
+    "name": "list an empty ledger",
+    "args": [
+      "list"
+    ],
+    "managers": {},
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "task-claims: no claims\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": null,
+    "held_out": false
+  },
+  {
+    "name": "list renders every claim",
+    "args": [
+      "list"
+    ],
+    "managers": {},
+    "seed": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager",
+          "worker_session_id": "wwww-2222",
+          "round": "r-1",
+          "claimed_at": "2026-12-13T10:00:00Z"
+        }
+      }
+    },
+    "vault_cli_exit": 0,
+    "stdout": "task-claims: 1 claim(s)\n  private-personal/Some Task                        manager=Goal Manager  worker=wwww-2222  round=r-1  2026-12-13T10:00:00Z\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager",
+          "worker_session_id": "wwww-2222",
+          "round": "r-1",
+          "claimed_at": "2026-12-13T10:00:00Z"
+        }
+      }
+    },
+    "held_out": false
+  },
+  {
+    "name": "list --json",
+    "args": [
+      "list",
+      "--json"
+    ],
+    "managers": {},
+    "seed": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager",
+          "worker_session_id": null,
+          "round": "r-1",
+          "claimed_at": "2026-12-13T10:00:00Z"
+        }
+      }
+    },
+    "vault_cli_exit": 0,
+    "stdout": "{\n  \"claims\": {\n    \"private-personal/Some Task\": {\n      \"claimed_at\": \"2026-12-13T10:00:00Z\",\n      \"manager\": \"Goal Manager\",\n      \"round\": \"r-1\",\n      \"worker_session_id\": null\n    }\n  },\n  \"count\": 1\n}\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "version": 1,
+      "claims": {
+        "private-personal/Some Task": {
+          "manager": "Goal Manager",
+          "worker_session_id": null,
+          "round": "r-1",
+          "claimed_at": "2026-12-13T10:00:00Z"
+        }
+      }
+    },
+    "held_out": false
+  },
+  {
+    "name": "claim with no manager session id records null",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {
+        "private-personal/Some Task": {
+          "claimed_at": "2026-12-13T12:53:47Z",
+          "goal": "A Goal",
+          "key": "private-personal/Some Task",
+          "manager": "Goal Manager",
+          "manager_session_id": null,
+          "round": "r-1",
+          "task": "Some Task",
+          "vault": "/tmp/stubvault/private-personal",
+          "worker_session_id": null
+        }
+      },
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "a vault path and a vault name key the same entry",
+    "args": [
+      "claim",
+      "--vault",
+      "private-personal",
+      "--task",
+      "Some  Task ",
+      "--manager",
+      "Goal Manager",
+      "--manager-session-id",
+      "aaaa-1111",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {
+        "private-personal/Some Task": {
+          "claimed_at": "2026-12-13T12:53:47Z",
+          "goal": "A Goal",
+          "key": "private-personal/Some Task",
+          "manager": "Goal Manager",
+          "manager_session_id": "aaaa-1111",
+          "round": "r-1",
+          "task": "Some  Task ",
+          "vault": "private-personal",
+          "worker_session_id": null
+        }
+      },
+      "version": 1
+    },
+    "held_out": false
+  },
+  {
+    "name": "an unparseable ledger refuses rather than reading as empty",
+    "args": [
+      "list"
+    ],
+    "managers": {},
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "",
+    "stderr": "refused: cannot read <LEDGER>: Expecting value: line 1 column 1 (char 0) (UNKNOWN, not empty)\n",
+    "exit": 2,
+    "ledger_after": "UNPARSEABLE",
+    "held_out": false
+  }
+]

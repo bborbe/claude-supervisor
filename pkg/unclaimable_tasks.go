@@ -10,11 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -63,9 +60,6 @@ var unclaimableRuntimeVaults = map[string]bool{
 	"seibert-agent": true,
 }
 
-// unclaimableFieldRe reads one `key: value` frontmatter line.
-var unclaimableFieldRe = regexp.MustCompile(`^([A-Za-z0-9_]+):\s*(.*)$`)
-
 // UnclaimableRow is one unclaimable record.
 type UnclaimableRow struct {
 	File           string `json:"file"`
@@ -82,8 +76,12 @@ type UnclaimableConfig struct {
 	Since string
 	// Limit caps the recent rows printed; zero uses the Python's default of 10.
 	Limit int
-	// Roots overrides the configured vaults (fixtures).
+	// Roots overrides the configured vaults (fixtures). Each resolves to its vault.
 	Roots []string
+	// Lister reads the task rows; the scan no longer opens a page.
+	Lister VaultScopedTaskLister
+	// VaultLister resolves each root to the configured vault that owns it.
+	VaultLister VaultLister
 	// JSON selects the envelope instead of the section.
 	JSON bool
 }
@@ -132,7 +130,8 @@ func RunUnclaimableTasks(
 		roots = resolved
 	}
 
-	found, unreadableCount, cancelled := UnclaimableScan(ctx, roots)
+	cfg.Roots = roots
+	found, unreadableCount, cancelled := UnclaimableScan(ctx, cfg)
 	if cancelled {
 		// ⚠️ A cancelled walk is a FAILED read, never a short one. Rendering the rows it
 		// reached would print a complete-looking count for a partial scan — the exact
@@ -225,21 +224,13 @@ func RunUnclaimableTasks(
 func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
-	out, err := command.Output()
+	// The vault list comes from vault-api, never a `vault-cli config list`
+	// subprocess: this pass runs inside the daemon, and the daemon starts no
+	// vault-cli process (operator ruling, 2026-12-13).
+	vaults, err := NewVaultAPILister(VaultAPIClientFromEnv(DefaultVaultAPIURL)).List(runCtx)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err,
-			"no agent runtime vault resolved from vault-cli config; "+
-				"refusing to report 'none' for a pass that scanned nothing")
-	}
-	var vaults []struct {
-		Path     string `json:"path"`
-		TasksDir string `json:"tasks_dir"`
-		GoalsDir string `json:"goals_dir"`
-	}
-	if err := json.Unmarshal(out, &vaults); err != nil {
-		return nil, errors.Wrapf(ctx, err,
-			"no agent runtime vault resolved from vault-cli config; "+
+			"no agent runtime vault resolved from vault-api; "+
 				"refusing to report 'none' for a pass that scanned nothing")
 	}
 	roots := make([]string, 0)
@@ -289,49 +280,53 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 // a few thousand task files nobody will render — and `cancelled` is returned so the
 // caller can refuse to render a partial scan as a complete one. A silent break here is
 // the "partial scan reads clean" failure this section exists to prevent.
-func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int, bool) {
+func UnclaimableScan(
+	ctx context.Context,
+	cfg UnclaimableConfig,
+) ([]UnclaimableRow, int, bool) {
 	found := make([]UnclaimableRow, 0)
 	unreadable := 0
 	cancelled := false
-	for _, root := range roots {
+	// Two roots under one vault (`25 Tasks` and `24 Goals`) must list it once.
+	seenVaults := make(map[string]bool, len(cfg.Roots))
+	for _, root := range cfg.Roots {
 		if ctx.Err() != nil {
 			cancelled = true
 			break
 		}
-		entries, err := os.ReadDir(root)
+		vault, err := VaultForPath(ctx, cfg.VaultLister, root)
 		if err != nil {
+			// A root that resolves to no configured vault is a FAILED read, never a
+			// skipped one: dropping it would silently shrink the count.
 			unreadable++
 			continue
 		}
-		for _, entry := range entries {
+		if seenVaults[vault.Name] {
+			continue
+		}
+		seenVaults[vault.Name] = true
+		rows, listErr := cfg.Lister.ListVault(ctx, "task", vault.Name)
+		if listErr != nil {
+			unreadable++
+			continue
+		}
+		for _, row := range rows {
 			if ctx.Err() != nil {
 				cancelled = true
 				break
 			}
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-				continue
-			}
-			path := filepath.Join(root, entry.Name())
-			fields, ok := UnclaimableFrontmatter(path)
-			if !ok {
-				// Recorded, not swallowed: an unreadable task file is skipped by every
-				// sweep, so a silent skip here reads exactly like a clean scan.
-				unreadable++
-				continue
-			}
-			if fields["task_type"] == "" {
-				continue
-			}
-			if fields["target_vault"] != "" {
+			// Only agent-minted records are in scope, and only those no controller
+			// claims.
+			if row.TaskType == "" || row.TargetVault != "" {
 				continue
 			}
 			found = append(found, UnclaimableRow{
-				File:           entry.Name(),
-				Path:           path,
-				TaskIdentifier: fields["task_identifier"],
-				TaskType:       fields["task_type"],
-				Status:         fields["status"],
-				Touched:        UnclaimableWindowDate(fields),
+				File:           filepath.Base(row.Path),
+				Path:           row.Path,
+				TaskIdentifier: row.ID,
+				TaskType:       row.TaskType,
+				Status:         row.Status,
+				Touched:        unclaimableWindowDate(row),
 			})
 		}
 	}
@@ -344,39 +339,14 @@ func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int
 	return found, unreadable, cancelled
 }
 
-// UnclaimableFrontmatter returns a task file's frontmatter fields, and ok=false when the
-// file could not be read.
-func UnclaimableFrontmatter(path string) (map[string]string, bool) {
-	fields := map[string]string{}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return fields, false
-	}
-	lines := strings.Split(string(body), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return fields, true
-	}
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		match := unclaimableFieldRe.FindStringSubmatch(line)
-		if match == nil {
-			continue
-		}
-		value := strings.TrimSpace(match[2])
-		value = strings.Trim(value, `"`)
-		value = strings.Trim(value, `'`)
-		fields[match[1]] = value
-	}
-	return fields, true
-}
-
-// UnclaimableWindowDate returns the row's window date: `created_date`, else
+// unclaimableWindowDate returns the row's window date: `created_date`, else
 // `job_started_at`, truncated to its first ten characters.
-func UnclaimableWindowDate(fields map[string]string) string {
-	for _, key := range []string{"created_date", "job_started_at"} {
-		value := fields[key]
+//
+// ⚠️ Never the file mtime: measured 2026-11-11, mtime is the clone date on most of
+// these files, so an mtime window reported 9,624 "recent" emissions when the true
+// number was zero.
+func unclaimableWindowDate(row VaultAPIRow) string {
+	for _, value := range []string{derefString(row.CreatedDate), derefString(row.JobStartedAt)} {
 		if value == "" {
 			continue
 		}

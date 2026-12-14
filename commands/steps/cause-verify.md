@@ -11,7 +11,7 @@ When: about to name a cause in the round's report
 **A session-scoped cause is resolved by script, never by reading.** Run:
 
 ```
-python3 $P/cause-resolve.py --session <sid>
+claude-wrapper cause-resolve --session <sid>
 ```
 
 It reads exactly two things — that session's own `sessions/<sid>/events.jsonl` and the state ledger — and answers one of:

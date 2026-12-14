@@ -19,7 +19,7 @@ allowed-tools:
 <objective>
 Park a whole branch of the vault in one call, then stand its loop down.
 
-Give it a task, a goal or a topic; it detects which, defers that item and every **running** row beneath it to one instant, records a **sleep** for the subject, and registers the park watch — so no session holds a spawn slot on a tree that cannot move and the parking session can exit cleanly. A row with no live session is left untouched: it is not burning anything.
+Give it a task, a goal or a topic; it detects which, defers that item and every **running or flagged** row beneath it to one instant, records a **sleep** for the subject, and registers the park watch — so no session holds a spawn slot on a tree that cannot move and the parking session can exit cleanly. A row that is neither running nor flagged is left untouched: it is not burning anything.
 
 **Two layers, and only this one cascades.**
 
@@ -42,7 +42,9 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 - **Resolve the type, never guess it.** One exact title match across `topics_dir`, `goals_dir` and `tasks_dir` decides the type. A title is not namespaced, so a name matching more than one kind STOPS and lists every match with its type.
 - **Only real files are rows.** A `[[wikilink]]` inside a `# Tasks` section is not necessarily a task — those sections routinely carry the topic, a KB page and sibling goals. A link that resolves to no file under `tasks_dir` is ignored and counted, never deferred and never reported as "missing".
 - **Dedupe.** One task named under three goals is one defer.
-- **Only rows with a live session are deferred.** A row whose page carries no `claude_session_id`, or whose id `session-liveness.py --check` does not read `LIVE`, is **not touched** — its `status` and `defer_date` stay byte-identical, and it is counted `untouched`. Measured 2026-11-30: a cascade that stamped 245 rows on a 212-task subject touched only **five** with a live session, and all 245 were reverted on the operator's correction — *"we only need to defer running manager and workers … things that are not running we dont need to touch"*. The rows that burn turns are the running ones.
+- **A row is deferred when it is running OR flagged.** Running means the page carries a `claude_session_id` whose `session-liveness.py --check` reads `LIVE`. Flagged means `flag: true` with `flag_set_by` `operator` or `legacy` — a flagged row with no session is reopened by the flagged tick, so it burns turns exactly like a running one. A row with neither is **not touched**: its `status` and `defer_date` stay byte-identical, and it is counted `untouched`. Measured 2026-11-30: a cascade that stamped 245 rows on a 212-task subject touched only **five** with a live session, and all 245 were reverted on the operator's correction — *"we only need to defer running manager and workers … things that are not running we dont need to touch"*. **That rule covered only running rows, and it left a hole:** measured 2026-12-13, five flagged sessionless tasks sat under a topic parked to the next evening and the flagged tick re-attempted one of them every two minutes (`open: row=… branch=refused reason=spawn-refused`) until the spawn cap happened to be full. The operator's correction the same night — *"if we had flag goals or tasks ... they reopen if not defered too"* — is why flagged joins running here.
+- **A shared row waits for its last parent.** A task or goal with more than one parent is deferred only when **every** parent is parked — terminal, carrying a future `defer_date`, or holding a `.sleeping` / `.stopped` marker (`manager-liveness --state`). While any parent is active the row is left as it is and reported `kept — shared with <parent>`: stamping or closing it would stop another subject's work, and this park's own wake would then clear the date that other subject is running under. When every parent is parked it takes the **latest** parent date, so it never wakes before the last parent does. Parents are found by scan, because no reverse index exists: a task's parents are every goal whose `# Tasks` links it plus its own frontmatter `goals:`; a goal's are every topic whose `## Goals` links it plus its own frontmatter `topics:`.
+- **Never pull a date earlier, and never second-guess an explicit subject.** A row already carrying a `defer_date` later than the one being written keeps it. A row named explicitly as the subject (step 3) is deferred regardless of its other parents — that is the operator's decision, not a cascade side effect.
 - **Never touch a terminal or held item.** `completed` / `aborted` goals and tasks are skipped and counted, not re-deferred. A `status: hold` row is **skipped on input too** — `vault-cli task defer` promotes a held row to `in_progress` (`HOLD_WITH_DEFER_DATE`), so deferring one flips an operator-only status; skip it and count it.
 - **Children before parents** — tasks, then goals, then the topic — so a failure part-way leaves the parent runnable rather than a parked parent over live children.
 - **`defer_date` keeps an item `in_progress`.** This command never sets `hold`; a parked item is still in progress, just not due.
@@ -50,7 +52,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 - **Never stamp a deferred task `stopped: true`.** `task-standdown.py`'s marker outranks `defer_date` in `worker-keepalive.py` and `open-queue.py`, so a task stamped that way never resurfaces on its date. The task tier's `defer_date` is the park; `task-standdown.py` is the exhausted-case stamp this command never takes.
 - **Idempotent.** Re-running writes the same dates and reports the same counts.
 - **`--dry-run` writes nothing and closes nothing** — no page, no `.sleeping` marker, no park watch, no session closed (every close runs `close-worker.py --dry-run`). Every target page's mtime is unchanged after it.
-- **A bare `HH:MM` means today, and a past one refuses.** `scripts/defer-teardown.py time` turns it into a full ISO instant with offset (`18:00` → `2026-12-03T18:00:00+01:00`); a time already passed stops the run before any write — it never rolls to tomorrow silently.
+- **A bare `HH:MM` means today, and a past one refuses.** `claude-wrapper defer-teardown time` turns it into a full ISO instant with offset (`18:00` → `2026-12-03T18:00:00+01:00`); a time already passed stops the run before any write — it never rolls to tomorrow silently.
 - **Close through `close-worker.py` only — never force.** No `--force`, no `wezterm cli kill-pane`, no `/exit`, no `/supervisor:stop`. A session that still refuses after its one owner-path retry is reported with its jump link and its parent stays up: a tier that will not close blocks the tier above it.
 </rules>
 
@@ -65,14 +67,14 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    - **Resolve the date** (read-only, runs under `--dry-run` too):
 
      ```bash
-     python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/defer-teardown.py time "<date>"
+     claude-wrapper defer-teardown time "<date>"
      ```
 
      Exit 0 → use the printed value as `date` from here on (unchanged unless it was a bare `HH:MM`). Exit 1 (`past-time`) → print its reason and STOP; nothing is written.
    - **No name → the subject comes from the session** (after step 2 resolved the vault root):
 
      ```bash
-     python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/defer-teardown.py subject --vault-root "<vault-root>"
+     claude-wrapper defer-teardown subject --vault-root "<vault-root>"
      ```
 
      Exit 0 prints `<branch>\t<name>\t<source>` — use it as the forced type and name and print `Subject: <name> (<branch>, from session)` before any write. Exit 1 → print its line and the usage line, STOP.
@@ -109,6 +111,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    - **task** → itself only.
    - **goal** → itself, plus every `[[wikilink]]` in its `# Tasks` section that resolves to a file under `tasks_dir`.
    - **topic** → itself, plus every `[[wikilink]]` in its `## Goals` section — resolving to a **goal** (then that goal's `# Tasks` links) **or directly to a task** (a topic's `## Goals` may name a task, a structure `fleet-board.py` models) — plus, for each goal, the same `# Tasks` links as above.
+   - **A topic's goals are found two ways, and both are load-bearing.** The `## Goals` links are the declared membership; a goal whose **frontmatter `topics:`** names the topic is a member too. Reading only the links misses it — measured 2026-12-13, `Produce a VYRMA-Style Elin Song the Operator Likes` is tagged `topics: [[AI Character Studio]]` and never listed under `## Goals`, so a whole-topic park left its live manager running. Union the two sets; a goal found both ways is one entry.
 
    Extract links from the right section and resolve each to a real file:
 
@@ -117,15 +120,22 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    awk '/^## Goals/{f=1;next}/^## /{f=0}f' "<topic>.md" | grep -oE '\[\[[^]]+\]\]'
    # links in a goal's # Tasks section
    awk '/^# Tasks/{f=1;next}/^# /{f=0}f' "<goal>.md" | grep -oE '\[\[[^]]+\]\]'
+   # goals tagged to the topic in frontmatter, not listed under ## Goals
+   grep -lE "^topics:" "<goals_dir>"/*.md | while read -r g; do
+     awk '/^topics:/{f=1;next} f&&/^[^ -]/{f=0} f' "$g" | grep -qF "[[<topic>]]" && basename "$g" .md
+   done
    ```
 
    A link that resolves to no file under `tasks_dir` (or `goals_dir`) is **ignored and counted** — never deferred, never reported as missing. Dedupe with `sort -u`.
 
-5. **Classify each collected item** by its `status` frontmatter and its session:
+5. **Classify each collected item** by its `status` frontmatter, its session and its parents:
 
    - `completed` / `aborted` / `hold` → skip (counted).
-   - no live session — no `claude_session_id`, or `python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/session-liveness.py --check "<id>"` does not print `LIVE` → **untouched** (counted, not written).
-   - otherwise → defer.
+   - running — a `claude_session_id` whose `python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/session-liveness.py --check "<id>"` prints `LIVE` → **defer**.
+   - flagged — `flag: true` and `flag_set_by` `operator` or `legacy`, with no live session → **defer**. The flagged tick reopens these, so a park that leaves them alone parks nothing.
+   - neither → **untouched** (counted, not written).
+   - shared with an active parent (see the shared-row rule) → **kept** (counted, not written), and reported `kept — shared with <parent>`. Collect every kept page name for step 11's `--keep`.
+   - already carrying a later `defer_date` than `<date>` → **kept** (counted, not written); never pull a date earlier.
 
 6. **Apply, unless `--dry-run` — children first**, printing each write in the order it lands:
 
@@ -175,23 +185,28 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
       topic   <0|1>
       goals   <n> deferred · <n> terminal
       tasks   <n> deferred · <n> terminal
+      flagged <n> deferred with no live session
+      kept    <n> shared with an active parent — <name> (<parent>)
       ignored <n> links that are not task files
-      untouched <n> rows with no live session
+      untouched <n> rows that are neither running nor flagged
       ✓ sleep marker — <path>
       ✓ park watch — <event>
       <dry-run: nothing written>
     ```
 
-    Omit a line whose count is 0. Name each terminal skip on its own line, capped at 10 with `+N more`. On `--dry-run`, omit the two `✓` lines and print `dry-run: nothing written`.
+    Omit a line whose count is 0. Name each terminal skip on its own line, capped at 10 with `+N more`, and name each kept row with its blocking parent — a kept row is the one thing an operator may need to act on after the run. On `--dry-run`, omit the two `✓` lines and print `dry-run: nothing written`.
 
 11. **Stand the tree down — bottom-up.** Runs after step 10 (and under `--dry-run`, as a plan):
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/defer-teardown.py close \
-      --subject "<name>" --branch "<type>" --vault-root "<vault-root>" [--dry-run]
+    claude-wrapper defer-teardown close \
+      --subject "<name>" --branch "<type>" --vault-root "<vault-root>" \
+      [--keep "<page>"]... [--dry-run]
     ```
 
-    It reads the subject's tree (the same `## Goals` / `# Tasks` sections as step 4), keeps the rows whose `claude_session_id` reads `LIVE`, drops the caller, and runs `close-worker.py <sid>` on each — workers, then goal managers, then the subject's manager. A goal manager whose worker stayed up is reported `blocked-below` and not closed; so is the topic manager while anything beneath it stayed up. Print its table verbatim: `session · tier · page · result · detail`. `close-worker.py` writes the SLEEPING marker for a closed manager whose page carries the future `defer_date` — no per-session `--sleep`.
+    It reads the subject's tree (the same `## Goals` / `# Tasks` sections as step 4, **plus** the frontmatter `topics:` goals), keeps the rows whose `claude_session_id` reads `LIVE`, drops the caller, and runs `close-worker.py <sid>` on each — workers, then goal managers, then the subject's manager. A goal manager whose worker stayed up is reported `blocked-below` and not closed; so is the topic manager while anything beneath it stayed up. Print its table verbatim: `session · tier · page · result · detail`. `close-worker.py` writes the SLEEPING marker for a closed manager whose page carries the future `defer_date` — no per-session `--sleep`.
+
+    ⚠️ **Pass every kept row as `--keep "<page>"`, once per row.** Step 5 kept it because another parent is still active, so closing it here would stop that other subject's work. The teardown reports it `kept` and does **not** treat it as blocking, so the tiers above it still close. Omitting the flag is the whole defect this pair of changes exists to remove: the defer would keep a shared row and the teardown would close it a second later.
 
 12. **Clear `gate-held` and `busy-target` through the session — once each.** Skip under `--dry-run`. For every row whose result is `gate-held`:
 
@@ -208,7 +223,15 @@ The header is the contract: `⏸️ DEFER — <name> (<type> · <vault>) · <def
 
 **Three objects, three jobs — do not let one stand in for another:** the `.sleeping` marker keeps `--state` honest (SLEEPING, not STALE, while the instant is future); the subject's `defer_date` brings it back; the park watch lets the session exit. A park missing any one of them fails differently, so report each separately.
 
-**On the defer date, clear the dates.** An expired `defer_date` is a dead park (`vault-cli task lint` reports `EXPIRED_DEFER_DATE`), so the wake step must strip them per row — `vault-cli task clear "<task>" defer_date` — rather than leaving a large park to become a mass cleanup. The runbook's § Restart owns the sequence.
+**On the defer date, clear only the dates this park wrote.** An expired `defer_date` is a dead park (`vault-cli task lint` reports `EXPIRED_DEFER_DATE`), so the wake step must strip them per row rather than leaving a large park to become a mass cleanup — but **only where the row's value equals the subject's own `defer_date` read back in step 7**, never by mere expiry. A row carrying a date another parent or the operator set must keep it: clearing it on expiry would un-park another subject's work as a side effect of waking this one. The check is a string equality, on the raw value `vault-cli` wrote (date-only or instant), so it needs no new frontmatter field:
+
+```bash
+S=$(vault-cli --vault "<VAULT>" <type> get "<name>" defer_date)
+[ "$(vault-cli --vault "<VAULT>" task get "<row>" defer_date)" = "$S" ] \
+  && vault-cli --vault "<VAULT>" task clear "<row>" defer_date
+```
+
+The runbook's § Restart owns the sequence.
 </report>
 
 <error_handling>

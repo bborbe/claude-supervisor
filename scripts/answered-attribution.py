@@ -185,6 +185,19 @@ def classify(item):
     to re-derive it.
     """
     item = item or {}
+    # ⚠️ **An OPEN item is a live gate, whatever answer fields it still carries.**
+    # `attention-controller`'s `ReopenAfterFailedDelivery` reopens a card whose
+    # answer was stored but never delivered, and it KEEPS `answered_by` and
+    # `answered_at` — so the rules below read it as ATTRIBUTED and `poll` printed
+    # `ANSWERED: (no answer content recorded; item is open)`: a line claiming the
+    # gate is settled and open at once, on a card whose worker is still parked.
+    # Measured 2026-12-13 on a permission card reopened by the delivery bound.
+    if item.get("state") == OPEN:
+        return (
+            NOTHING,
+            "the card was reopened after its answer failed to deliver (state open), "
+            "so the asking session is still parked",
+        )
     if not was_acted_on(item):
         # ⚠️ **Never default this to `OPEN`.** `attention-ask.py`'s poll gates its
         # `OPEN` terminal on `state == "open"`, so a record with no readable

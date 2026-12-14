@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -35,11 +36,19 @@ func NewMultiOpenableHandler(sources ...OpenableSource) http.Handler {
 			return
 		}
 		entries := make([]pkg.OpenableEntry, 0, 128)
+		// One family's failure must not blank the other family's verdicts: the
+		// board reads this route to badge held rows, and a 500 for the whole
+		// payload hides rows the daemon answered correctly. The failure is logged
+		// and reported only when NO family answered.
+		var firstErr error
 		for _, source := range sources {
 			rows, err := source.Openable(ctx)
 			if err != nil {
-				writeError(resp, http.StatusInternalServerError, err)
-				return
+				if firstErr == nil {
+					firstErr = err
+				}
+				glog.Warningf("openable: a vault family failed, serving the rest: %v", err)
+				continue
 			}
 			// A row this tick does not serve belongs to the tick that does; it is
 			// reported there with its real verdict, so appending it here would
@@ -51,6 +60,10 @@ func NewMultiOpenableHandler(sources ...OpenableSource) http.Handler {
 				}
 				entries = append(entries, row)
 			}
+		}
+		if len(entries) == 0 && firstErr != nil {
+			writeError(resp, http.StatusInternalServerError, firstErr)
+			return
 		}
 		writeJSON(resp, http.StatusOK, map[string]any{"rows": entries})
 	})
