@@ -1808,27 +1808,9 @@ def panes():
     `FileNotFoundError` reads that way; any other `OSError` (a mux socket that is
     gone) is a genuine failure and stays `None`. See `docs/pane-reads.md`.
 
-    ⚠️ **One `wezterm cli list` per process, cached for the run — and that is what
-    bounds the run.** `is_held` asks this per tracked row, so an uncached read spawned
-    one subprocess per row, each with its own 10 s ceiling: measured 2026-12-14 on the
-    live `private-personal` subject, `--print` spawned 112 and `--save` 224 of them.
-    Against an 11 s baseline the same `--print` took 101 s once each call cost 0.5 s,
-    and at the ceiling the count is 1 120 s — so the multi-minute "hang" in
-    [[The Pre-Dispatch Gate Hangs on Print and Save So the Round Snapshot Is Never
-    Written]] is this multiplication, not one blocking call. Caching `None` too is
-    deliberate: a mux that is down must cost its ceiling once, not once per row.
-
-    A run's digest is decided from one listing, so a second read could only mix two
-    listings into one verdict — the cache makes the answer consistent as well as cheap.
+    This is the RAW read — the transport site `transport-read-check.py` enumerates.
+    Callers go through `panes_cached()`; nothing in a run asks this more than once.
     """
-    global _PANES
-    if _PANES is _PANES_UNREAD:
-        _PANES = _read_panes()
-    return _PANES
-
-
-def _read_panes():
-    """The raw `wezterm cli list` read behind `panes()` — never called per row."""
     try:
         result = subprocess.run(
             ["wezterm", "cli", "list", "--format", "json"],
@@ -1847,6 +1829,32 @@ def _read_panes():
     except ValueError:
         return None
     return listing if isinstance(listing, list) else None
+
+
+def panes_cached():
+    """`panes()`, read ONCE per process — and that is what bounds a run.
+
+    ⚠️ **The cache is the fix for the multi-minute hang.** `is_held` asks this per
+    tracked row, so an uncached read spawned one `wezterm cli list` per row, each with
+    its own 10 s ceiling: measured 2026-12-14 on the live `private-personal` subject,
+    `--print` spawned 112 and `--save` 224 of them. Against an 11 s baseline the same
+    `--print` took 101 s once each call cost 0.5 s, and at the ceiling the count is
+    1 120 s — so the "hang" in [[The Pre-Dispatch Gate Hangs on Print and Save So the
+    Round Snapshot Is Never Written]] is this multiplication, not one blocking call.
+
+    Caching `None` too is deliberate: a mux that is down must cost its ceiling once,
+    not once per row. A run's digest is decided from one listing, so a second read
+    could only mix two listings into one verdict — the cache makes the answer
+    consistent as well as cheap.
+
+    ⚠️ `panes()` stays the raw read because `transport-read-check.py` probes it
+    directly for the three-state contract, and one probe sequence needs the transport
+    re-read; the cache lives here so that harness is untouched.
+    """
+    global _PANES
+    if _PANES is _PANES_UNREAD:
+        _PANES = panes()
+    return _PANES
 
 
 # The activity glyph WezTerm puts in front of a pane title (`✳` active, `◑`/`◐`
@@ -1932,7 +1940,7 @@ def in_hold_window(target):
     window = hold_window_id()
     if window is None:
         return False
-    listing = panes()
+    listing = panes_cached()
     if listing is None:
         return None
     pane = target if str(target).isdigit() else session_pane(target, listing)

@@ -2543,6 +2543,10 @@ class HoldWindowDigest(Base):
         self.m.panes = lambda: [
             {"pane_id": self.PANE, "window_id": window, "title": "✳ " + self.NAME}
         ]
+        # `panes_cached()` reads the pane listing once per process, so a test that
+        # moves a pane between windows must reset it — in production one process
+        # sees one listing, which is the point.
+        self.m._PANES = self.m._PANES_UNREAD
 
     def row(self, name, session):
         return {
