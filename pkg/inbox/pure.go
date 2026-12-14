@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -299,12 +300,21 @@ type ScanDeps struct {
 
 // ScannedRow is one row the caller asked for.
 type ScannedRow struct {
-	Group     string
-	Title     string
-	Vault     string
-	Why       string
-	Goals     []string
-	BlockedBy []string
+	Group     string   `json:"group"`
+	Title     string   `json:"title"`
+	Vault     string   `json:"vault"`
+	Why       string   `json:"why"`
+	Goals     []string `json:"goals"`
+	BlockedBy []string `json:"blocked_by"`
+}
+
+// frontmatterBlock returns the RAW frontmatter block (quotes intact), or "".
+func frontmatterBlock(text string) string {
+	match := fmRe.FindStringSubmatch(text)
+	if match == nil {
+		return ""
+	}
+	return match[1]
 }
 
 // Scan is every row the caller asked for, plus the skipped reasons.
@@ -347,7 +357,7 @@ func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]Scanned
 			fm, body := Parse(text)
 			// An operator-flagged `todo` row is approved, so it is not inbox work.
 			if inboxOnly && (fm["phase"] != "todo" || NotLive[fm["status"]] ||
-				(deps.Approved != nil && deps.Approved(text))) {
+				(deps.Approved != nil && deps.Approved(frontmatterBlock(text)))) {
 				continue
 			}
 			title := strings.TrimSuffix(entry, ".md")
@@ -385,7 +395,7 @@ type MainDeps struct {
 	// Clause7Cap reads clause (7)'s recommendation cap.
 	Clause7Cap func() (int, error)
 	// SessionSubject is this session's manager subject, or "".
-	SessionSubject func() string
+	SessionSubject func(sessionID string) string
 	// LiveSlugs is the slugs whose manager loop is live.
 	LiveSlugs func(useResidual bool) map[string]bool
 	// CachedScores is title -> score from the verdicts caches.
@@ -409,6 +419,8 @@ func Main(argv []string, deps MainDeps) int {
 	all := fs.Bool("all", false, "every live row, flat and unscoped")
 	resolve := fs.String("resolve", "", "print the vault owning this live row")
 	locate := fs.String("locate", "", "print the vault holding this task at ANY phase")
+	session := fs.String("session", os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"session whose manager record scopes the view")
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
@@ -436,19 +448,13 @@ func Main(argv []string, deps MainDeps) int {
 	}
 	if *all {
 		if *asJSON {
-			encoded, _ := json.MarshalIndent(map[string]any{
-				"count": len(rows), "skipped": skipped, "rows": rows,
+			encoded, _ := json.MarshalIndent(allReport{
+				Count: len(rows), Skipped: nonNil(skipped), Rows: nonNilRows(rows),
 			}, "", "  ")
 			fmt.Fprintln(deps.Stdout, string(encoded))
 			return 0
 		}
-		renderRows := make([]Row, 0, len(rows))
-		for _, row := range rows {
-			renderRows = append(renderRows, Row{
-				Group: row.Group, Title: row.Title, Vault: row.Vault, Why: row.Why,
-			})
-		}
-		fmt.Fprint(deps.Stdout, Render(renderRows, skipped))
+		fmt.Fprint(deps.Stdout, Render(toRows(rows), skipped))
 		return 0
 	}
 	// The default view is clause (7)'s scoped, ranked order.
@@ -457,7 +463,7 @@ func Main(argv []string, deps MainDeps) int {
 		fmt.Fprintf(deps.Stderr, "❌ %v\n", err)
 		return 2
 	}
-	subject := deps.SessionSubject()
+	subject := deps.SessionSubject(*session)
 	scoped := Scope(rows, subject, deps.LiveSlugs(subject != ""))
 	scores := deps.CachedScores()
 	ranked := Rank(scoped, scores)
@@ -466,15 +472,77 @@ func Main(argv []string, deps MainDeps) int {
 		label = "subject: " + subject
 	}
 	if *asJSON {
-		encoded, _ := json.MarshalIndent(map[string]any{
-			"scope": label, "count": len(ranked), "cap": cap,
-			"skipped": skipped, "rows": ranked,
+		shown := ranked
+		if cap < len(shown) {
+			shown = shown[:cap]
+		}
+		jsonRows := make([]rankedJSONRow, 0, len(shown))
+		for _, row := range shown {
+			var score *float64
+			if value, ok := scores[row.Title]; ok {
+				score = &value
+			}
+			jsonRows = append(jsonRows, rankedJSONRow{
+				Group: row.Group, Score: score, Title: row.Title, Vault: row.Vault,
+				Why: row.Why, Goals: nonNil(row.Goals), BlockedBy: nonNil(row.BlockedBy),
+			})
+		}
+		scopeName := "residual"
+		if subject != "" {
+			scopeName = subject
+		}
+		encoded, _ := json.MarshalIndent(rankedReport{
+			Scope: scopeName, Count: len(ranked), Cap: cap,
+			Skipped: nonNil(skipped), Rows: jsonRows,
 		}, "", "  ")
 		fmt.Fprintln(deps.Stdout, string(encoded))
 		return 0
 	}
 	fmt.Fprint(deps.Stdout, RenderRanked(ranked, cap, label, skipped, scores))
 	return 0
+}
+
+// allReport is `--all --json`'s document shape.
+type allReport struct {
+	Count   int          `json:"count"`
+	Skipped []string     `json:"skipped"`
+	Rows    []ScannedRow `json:"rows"`
+}
+
+// rankedJSONRow is one default-view row in `--json`.
+type rankedJSONRow struct {
+	Group     string   `json:"group"`
+	Score     *float64 `json:"score"`
+	Title     string   `json:"title"`
+	Vault     string   `json:"vault"`
+	Why       string   `json:"why"`
+	Goals     []string `json:"goals"`
+	BlockedBy []string `json:"blocked_by"`
+}
+
+// rankedReport is the default `--json` document shape.
+type rankedReport struct {
+	Scope   string          `json:"scope"`
+	Count   int             `json:"count"`
+	Cap     int             `json:"cap"`
+	Skipped []string        `json:"skipped"`
+	Rows    []rankedJSONRow `json:"rows"`
+}
+
+// nonNil returns [] rather than nil so JSON renders `[]`, never `null`.
+func nonNil(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
+// nonNilRows returns [] rather than nil so JSON renders `[]`, never `null`.
+func nonNilRows(rows []ScannedRow) []ScannedRow {
+	if rows == nil {
+		return []ScannedRow{}
+	}
+	return rows
 }
 
 // reportHits prints the one vault owning a name, or the refusal that explains why not.
@@ -654,8 +722,13 @@ func RenderRanked(ranked []ScannedRow, cap int, label string, skipped []string, 
 	for index, row := range shown {
 		score := "unscored"
 		if value, ok := scores[row.Title]; ok {
-			// ⚠️ Python's f-string renders a float with its decimal: `2.0/10`, not `2/10`.
-			score = strconv.FormatFloat(value, 'f', 1, 64) + "/10"
+			// Python's f-string renders a float with its decimal (`2.0/10`) and keeps
+			// every fractional digit (`8.25/10`); `f,-1` drops the `.0`.
+			if value == math.Trunc(value) {
+				score = strconv.FormatInt(int64(value), 10) + ".0/10"
+			} else {
+				score = strconv.FormatFloat(value, 'f', -1, 64) + "/10"
+			}
 		}
 		out.WriteString(fmt.Sprintf("%d. %s\n", index+1, row.Title))
 		out.WriteString(fmt.Sprintf("   [%s] %s · %s · %s\n", row.Vault, row.Group, score, row.Why))
@@ -667,11 +740,6 @@ func RenderRanked(ranked []ScannedRow, cap int, label string, skipped []string, 
 		out.WriteString(fmt.Sprintf("\n⚠️ skipped %d: %s\n", len(skipped), strings.Join(skipped, "; ")))
 	}
 	return out.String()
-}
-
-// itoa is strconv.Itoa without the import churn.
-func itoa(value int) string {
-	return strconv.Itoa(value)
 }
 
 // SessionSubject is the manager record's subject for a session, or "" (→ residual).

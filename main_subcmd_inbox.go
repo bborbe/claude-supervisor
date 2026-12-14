@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +19,6 @@ import (
 )
 
 // `claude-wrapper inbox` — the unapproved inbox view, with locate and resolve.
-//
-// ⚠️ The `.py` stays until the SC2 diff and the three SC3 probes are quoted.
 
 func init() {
 	registerSubcommand("inbox", func(argv []string) int {
@@ -65,17 +64,16 @@ func inboxDeps() inbox.MainDeps {
 		},
 		Clause7Cap: func() (int, error) {
 			return inbox.Clause7Cap(func() (string, error) {
-				raw, err := os.ReadFile(filepath.Join(os.Getenv("CLAUDE_PLUGIN_ROOT"),
-					"agents", "goal-drive.md"))
+				raw, err := os.ReadFile(filepath.Join(pluginRoot(), "agents", "goal-drive.md"))
 				return string(raw), err
 			})
 		},
-		SessionSubject: func() string {
-			return inbox.SessionSubject(os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		SessionSubject: func(sessionID string) string {
+			managerDir := envOr("SUPERVISOR_WORKER_MANAGER_DIR",
+				filepath.Join(homeDir(), ".claude", "state", "worker-manager"))
+			return inbox.SessionSubject(sessionID,
 				func(sid string) (map[string]any, bool) {
-					home, _ := os.UserHomeDir()
-					raw, err := os.ReadFile(filepath.Join(home, ".claude", "state",
-						"worker-manager", sid+".json"))
+					raw, err := os.ReadFile(filepath.Join(managerDir, sid+".json"))
 					if err != nil {
 						return nil, false
 					}
@@ -90,8 +88,8 @@ func inboxDeps() inbox.MainDeps {
 			if !useResidual {
 				return map[string]bool{}
 			}
-			home, _ := os.UserHomeDir()
-			stateDir := filepath.Join(home, ".claude", "state", "sweep-gate")
+			stateDir := envOr("MANAGER_LIVENESS_STATE_DIR",
+				filepath.Join(homeDir(), ".claude", "state", "sweep-gate"))
 			entries, err := os.ReadDir(stateDir)
 			if err != nil {
 				return map[string]bool{}
@@ -116,8 +114,8 @@ func inboxDeps() inbox.MainDeps {
 			})
 		},
 		CachedScores: func() map[string]float64 {
-			home, _ := os.UserHomeDir()
-			dir := filepath.Join(home, ".claude", "state", "manager-predispatch")
+			dir := envOr("SUPERVISOR_PREDISPATCH_DIR",
+				filepath.Join(homeDir(), ".claude", "state", "manager-predispatch"))
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				return map[string]float64{}
@@ -161,10 +159,32 @@ func runVaultConfigListQuiet() (string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if message := strings.TrimSpace(stderr.String()); message != "" {
+			return "", fmt.Errorf("%v: %s", err, message)
+		}
 		return "", err
 	}
 	return stdout.String(), nil
 }
 
-// ensure filepath stays referenced for the future task-dir join.
-var _ = filepath.Join
+// pluginRoot is CLAUDE_PLUGIN_ROOT, falling back to the marketplace clone path.
+func pluginRoot() string {
+	if root := os.Getenv("CLAUDE_PLUGIN_ROOT"); root != "" {
+		return root
+	}
+	return filepath.Join(homeDir(), ".claude", "plugins", "marketplaces", "claude-supervisor")
+}
+
+// homeDir is the user's home directory, or "" when it cannot be resolved.
+func homeDir() string {
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+// envOr returns the environment value, or fallback when unset or empty.
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}

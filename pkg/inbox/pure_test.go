@@ -354,7 +354,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 				return []inbox.ScannedRow{{Group: "G", Title: "T", Vault: "V", Why: "w"}}, nil
 			},
 			Clause7Cap:     func() (int, error) { return 5, nil },
-			SessionSubject: func() string { return "Fleet Manager" },
+			SessionSubject: func(string) string { return "Fleet Manager" },
 			LiveSlugs:      func(bool) map[string]bool { return map[string]bool{} },
 			CachedScores:   func() map[string]float64 { return map[string]float64{} },
 		}
@@ -378,5 +378,52 @@ var _ = Describe("Main's clause-7 branch", func() {
 		}
 		Expect(inbox.Main(nil, d)).To(Equal(2),
 			"a missing cap is a config failure, not a silent default")
+	})
+
+	It("caps --json rows to the cap and includes scope and score", func() {
+		var out, errOut bytes.Buffer
+		d := inbox.MainDeps{
+			Stdout: &out, Stderr: &errOut,
+			LoadVaults: func() ([]inbox.Vault, error) {
+				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
+			},
+			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+				return []inbox.ScannedRow{
+					{Group: "G", Title: "A", Vault: "V", Why: "w"},
+					{Group: "G", Title: "B", Vault: "V", Why: "w"},
+				}, nil
+			},
+			Clause7Cap:     func() (int, error) { return 1, nil },
+			SessionSubject: func(string) string { return "" },
+			LiveSlugs:      func(bool) map[string]bool { return map[string]bool{} },
+			CachedScores:   func() map[string]float64 { return map[string]float64{"A": 8} },
+		}
+		Expect(inbox.Main([]string{"--json"}, d)).To(Equal(0))
+		var doc map[string]any
+		Expect(json.Unmarshal(out.Bytes(), &doc)).To(BeNil())
+		Expect(doc["scope"]).To(Equal("residual"))
+		Expect(doc["cap"]).To(Equal(float64(1)))
+		rows, ok := doc["rows"].([]any)
+		Expect(ok).To(BeTrue())
+		Expect(rows).To(HaveLen(1))
+		row := rows[0].(map[string]any)
+		Expect(row["score"]).To(Equal(float64(8)))
+	})
+
+	It("passes only the raw frontmatter block to Approved", func() {
+		var seen string
+		_, _ = inbox.Scan([]inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25", HasTopics: false}},
+			"", true, inbox.ScanDeps{
+				IsDir: func(string) bool { return true },
+				ListDir: func(string) ([]string, error) { return []string{"T.md"}, nil },
+				ReadFile: func(string) (string, error) {
+					return "---\nphase: todo\nflag: true\n---\n\n# Body\nflag: false\n", nil
+				},
+				Approved: func(raw string) bool {
+					seen = raw
+					return false
+				},
+			})
+		Expect(seen).To(Equal("phase: todo\nflag: true"))
 	})
 })
