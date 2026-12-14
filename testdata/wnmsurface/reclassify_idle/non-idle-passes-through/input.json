@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    "\ud83d\udc64 You: approve: deploy the fix"
+  ],
+  "rec": {
+    "kind": "permission",
+    "session_id": "r5"
+  }
+}

@@ -424,6 +424,19 @@ var _ = ginkgo.Describe("ValidateTabEnv", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("PERMISSION_MODE"))
 	})
 
+	// The cc-* launchers read these as their --permission-mode, --model and
+	// --effort overrides, so the server owns them.
+	ginkgo.DescribeTable("refuses the launcher override carriers",
+		func(name string) {
+			err := ValidateTabEnv(ctx, map[string]string{name: "x"})
+			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("env cannot set " + name))
+		},
+		ginkgo.Entry("permission mode", "CC_PERMISSION_MODE"),
+		ginkgo.Entry("model", "CC_MODEL"),
+		ginkgo.Entry("effort", "CC_EFFORT"),
+	)
+
 	ginkgo.It("refuses the worker-mode variable", func() {
 		err := ValidateTabEnv(ctx, map[string]string{"SUPERVISOR_WORKER_MODE": "headless"})
 		gomega.Expect(err).NotTo(gomega.BeNil())
