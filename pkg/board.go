@@ -701,6 +701,21 @@ func (d *BoardDelivery) settle(
 		}
 	}
 	log.Printf("board delivery: %s settled %s (%s)", mechanism, question.RequestID, item.ItemID)
+	// The park is settled; close its card too, or the store keeps the gate open
+	// and every manager keeps waking on it. Only a permission card has one. This
+	// is the board-arm counterpart of closeSettledCard: the answer_permission path
+	// closes its own card, and a card answered on the board never reaches that
+	// path, so without this it stays open (the stale-mirror defect).
+	if item.AnswerMechanism == "permission" && d.Store != nil {
+		if err := d.Store.Answer(
+			ctx, item.ItemID, "supervisor", mechanism, answer.Behavior, question.RequestID,
+		); err != nil {
+			log.Printf("board delivery: card %s left open — close after settle failed: %v", item.ItemID, err)
+		} else {
+			log.Printf("board delivery: card %s closed by the delivery arm (%s, request %s)",
+				item.ItemID, answer.Behavior, question.RequestID)
+		}
+	}
 	return nil
 }
 
