@@ -129,6 +129,12 @@ func (s *RosterToolServer) startHeadless(
 // no launcher MCP config is passed, because the script brings its own. Without
 // one, the options are exactly what they were before the launcher branch
 // existed — the parsed model and MCP configs on a bare `claude`.
+//
+// The caller's `env` reaches the child here as it does on the tab and A2A paths:
+// launcherEnv merges it with CC_PERMISSION_MODE (always) and CC_MODEL (explicit
+// model only), so a caller's CC_EFFORT override reaches the launcher's
+// `--effort "${CC_EFFORT:-high}"`. Dropping it made `spawn_agent env:` a silent
+// no-op for every headless worker.
 func (s *RosterToolServer) headlessSpawnOptions(
 	ctx context.Context,
 	body spawnAgentArgs,
@@ -144,6 +150,7 @@ func (s *RosterToolServer) headlessSpawnOptions(
 		Vault:          vaultName,
 		Policy:         body.Policy,
 		Resume:         body.Resume,
+		Env:            body.Env,
 	}
 	if launcher := s.headlessLauncher(ctx, body, cwd); launcher != "" {
 		options.Launcher = launcher
