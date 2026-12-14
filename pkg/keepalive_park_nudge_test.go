@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"os"
 
 	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
@@ -108,4 +109,39 @@ var _ = ginkgo.Describe("ParkNudgeProcedure", func() {
 			Nudges: func(context.Context) ([]ParkNudge, error) { return nil, nil },
 		}),
 	)
+})
+
+// ⚠️ SC2's producer flip for `park-event`. `cmd/park-event` has no probe verb and
+// emits no `action=` line, so the line that exercises the port is the `park-nudge`
+// leg that calls `pkg.NewParkEventDue(parkEventRunner())` / `pkg.NewParkEventRelease`
+// — this pins it on the tick's own line, the same shape as the session-holds flip.
+var _ = ginkgo.Describe("park-nudge predicate flip", func() {
+	ctx := context.Background()
+
+	tickLine := func(nudges func(context.Context) ([]ParkNudge, error)) string {
+		lines := []string{}
+		job := &KeepaliveJob{
+			Procedures: []KeepaliveProcedure{&ParkNudgeProcedure{
+				Nudges: nudges,
+				Send:   func(context.Context, string, string) error { return nil },
+			}},
+			Logf: func(line string) { lines = append(lines, line) },
+		}
+		job.TickAndLog(ctx)
+		gomega.Expect(lines).To(gomega.HaveLen(1))
+		return lines[0]
+	}
+
+	ginkgo.It("writes result=none when no nudge is selected", func() {
+		line := tickLine(func(context.Context) ([]ParkNudge, error) { return nil, nil })
+
+		gomega.Expect(line).To(gomega.Equal("job=keepalive action=park-nudge result=none"))
+	})
+
+	ginkgo.It("flips to result=error when the predicate is broken", func() {
+		line := tickLine(func(context.Context) ([]ParkNudge, error) { return nil, os.ErrInvalid })
+
+		gomega.Expect(line).To(gomega.HavePrefix("job=keepalive action=park-nudge result=error"))
+		gomega.Expect(line).NotTo(gomega.ContainSubstring("result=none"))
+	})
 })
