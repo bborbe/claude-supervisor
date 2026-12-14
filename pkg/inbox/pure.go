@@ -12,7 +12,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // WhyWidth is the truncation width of the one-line impact summary.
@@ -41,6 +44,12 @@ func Parse(text string) (map[string]string, string) {
 		return map[string]string{}, text
 	}
 	fm := map[string]string{}
+	// ⚠️ `_approved` is an INTERNAL key, never a frontmatter field: `FlagAdmits` over the
+	// RAW block (quotes intact). **An operator flag IS the approval (ruling 2026-11-15)**,
+	// and a quoted `flag: "true"` does not count. It is the FLAG predicate, not
+	// `IsApproved`: a `todo` row with only `approved_at` is an anomaly `work-on` refuses,
+	// so it stays visible here.
+	fm["_approved"] = boolText(pkg.FlagAdmits(match[1], "task"))
 	key := ""
 	for _, line := range strings.Split(match[1], "\n") {
 		if km := keyRe.FindStringSubmatch(line); km != nil {
@@ -356,4 +365,9 @@ func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]Scanned
 		}
 	}
 	return rows, skipped
+}
+
+// boolText renders a bool the way the Python's `_approved` key holds it.
+func boolText(value bool) string {
+	return strconv.FormatBool(value)
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -38,11 +39,13 @@ var _ = Describe("inbox", func() {
 			// the declared keys only, which is what Parse is responsible for.
 			declared := map[string]string{}
 			for key, value := range c.FM {
-				if key == "_approved" {
-					continue
-				}
-				if text, ok := value.(string); ok {
-					declared[key] = text
+				switch typed := value.(type) {
+				case string:
+					declared[key] = typed
+				case bool:
+					// `_approved` is a bool in the fixture and a "true"/"false" string in
+					// the port's map; compare them on the same footing.
+					declared[key] = strconv.FormatBool(typed)
 				}
 			}
 			Expect(fm).To(Equal(declared), c.Label)
