@@ -6,6 +6,7 @@ package openitems_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -155,5 +156,27 @@ var _ = Describe("Load and Save", func() {
 		data, err := openitems.Load("mine", func() string { return "T" })
 		Expect(err).To(BeNil())
 		Expect(data["session_id"]).To(Equal("mine"))
+	})
+})
+
+var _ = Describe("ConfiguredTaskDirs", func() {
+	It("joins each vault's path and tasks_dir", func() {
+		out := `[{"path":"/v/a","tasks_dir":"25 Tasks"},{"path":"/v/b","tasks_dir":"24 Tasks"}]`
+		dirs := openitems.ConfiguredTaskDirs(func() (string, error) { return out, nil })
+		Expect(dirs).To(Equal([]string{"/v/a/25 Tasks", "/v/b/24 Tasks"}))
+	})
+
+	It("returns empty on failure, never a partial answer", func() {
+		Expect(openitems.ConfiguredTaskDirs(func() (string, error) {
+			return "", errors.New("vault-cli absent")
+		})).To(BeEmpty(), "a failed lookup must not read as a resolved one")
+		Expect(openitems.ConfiguredTaskDirs(func() (string, error) {
+			return "not json", nil
+		})).To(BeEmpty())
+	})
+
+	It("skips a vault missing either half", func() {
+		out := `[{"path":"/v/a","tasks_dir":""},{"path":"","tasks_dir":"25 Tasks"}]`
+		Expect(openitems.ConfiguredTaskDirs(func() (string, error) { return out, nil })).To(BeEmpty())
 	})
 })
