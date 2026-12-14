@@ -1,0 +1,96 @@
+{
+  "resolved_session_id": [
+    {
+      "label": "unset",
+      "environ": {},
+      "expected": ""
+    },
+    {
+      "label": "set",
+      "environ": {
+        "CLAUDE_CODE_SESSION_ID": "sid-1"
+      },
+      "expected": "sid-1"
+    },
+    {
+      "label": "empty",
+      "environ": {
+        "CLAUDE_CODE_SESSION_ID": ""
+      },
+      "expected": ""
+    },
+    {
+      "label": "other-var",
+      "environ": {
+        "X": "y"
+      },
+      "expected": ""
+    }
+  ],
+  "producer_or_refuse": [
+    {
+      "label": "explicit",
+      "pid": "p-1",
+      "environ": {},
+      "expected": {
+        "ok": true,
+        "value": "p-1",
+        "out": ""
+      }
+    },
+    {
+      "label": "from-env",
+      "pid": "",
+      "environ": {
+        "CLAUDE_CODE_SESSION_ID": "sid-2"
+      },
+      "expected": {
+        "ok": true,
+        "value": "sid-2",
+        "out": ""
+      }
+    },
+    {
+      "label": "refused",
+      "pid": "",
+      "environ": {},
+      "expected": {
+        "ok": true,
+        "value": null,
+        "out": "REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset, so this item would have no producer to poll it back. Pass --producer-id explicitly.\n"
+      }
+    }
+  ],
+  "guard": [
+    {
+      "label": "local-no-token",
+      "store": "http://127.0.0.1:8080",
+      "token": "",
+      "expected": {
+        "ok": true,
+        "value": false,
+        "out": ""
+      }
+    },
+    {
+      "label": "remote-no-token",
+      "store": "https://s.example.com",
+      "token": "",
+      "expected": {
+        "ok": true,
+        "value": true,
+        "out": "REFUSED: store https://s.example.com is not loopback and no POD_ATTENTION_TOKEN is set. An unauthenticated remote store lets anything that can reach the port read every card and release every gate. Inject the token as a runtime-only secret.\n"
+      }
+    },
+    {
+      "label": "remote-token",
+      "store": "https://s.example.com",
+      "token": "t",
+      "expected": {
+        "ok": true,
+        "value": false,
+        "out": ""
+      }
+    }
+  ]
+}
