@@ -9,9 +9,15 @@
 # 7 file descriptors, no sockets, empty stdout and stderr).
 #
 # The strip used to run with `must_succeed: false`, so a strip that did nothing
-# installed a dead daemon silently. This script fails when either step becomes
-# optional again, and — on macOS, where xattr is the mechanism under test —
-# exercises both steps against fixtures.
+# installed a dead daemon silently. This script fails when either remaining step
+# becomes optional again, and — on macOS, where xattr is the mechanism under test —
+# exercises the strip against fixtures.
+#
+# There is deliberately NO `--version` probe in the hook (removed 2026-12-14): the
+# probe executed the staged binary, and inside Homebrew's sandbox the signing step
+# cannot reach the login keychain, so the staged copy is ad-hoc signed and
+# Gatekeeper blocks the exec — the 10 s bound then SIGKILLs it (exit 137) and brew
+# reverts the upgrade. The static half asserts the probe stays gone.
 #
 # Static half: every platform. Dynamic half: macOS only, skipped elsewhere.
 set -euo pipefail
@@ -26,20 +32,25 @@ ok()  { echo "  ✓ $*"; }
 [ -f "$yaml" ] || die "no .goreleaser.yaml at $yaml"
 grep -q 'install_steps' "$yaml" || die "the cask install_steps hook is gone"
 grep -q 'com.apple.quarantine' "$yaml" || die "the quarantine strip is gone"
-grep -q -- '--version' "$yaml" || die "the --version probe is gone"
 # The CI build ships ad-hoc-signed bytes (the release identity never leaves the
 # login keychain), so the cask is the only place the installed binary gets signed.
 # Without this step an upgrade installs unsigned bytes and the Full Disk Access
 # grant, which is pinned to the certificate leaf, no longer matches.
 grep -q 'codesign --force --sign' "$yaml" || die "the post-install codesign step is gone"
+# The probe executes the staged binary before the sandboxed sign step can sign it,
+# so Gatekeeper refuses the exec and the bound kills it — brew then reverts the
+# upgrade. It must not come back.
+if grep -q 'sleep 10' "$yaml"; then
+  die "a --version probe is back in .goreleaser.yaml — it runs the unsigned staged binary and brew reverts the upgrade"
+fi
 
 if grep -q 'must_succeed: false' "$yaml"; then
   die "a hook step is optional again (must_succeed: false) — a failed strip would install a dead daemon silently"
 fi
 
 mandatory=$(grep -c 'must_succeed: true' "$yaml" || true)
-[ "$mandatory" -ge 3 ] || die "expected 3 mandatory hook steps, found $mandatory"
-ok "hook is mandatory (3 steps), signs on install, and probes --version"
+[ "$mandatory" -ge 2 ] || die "expected 2 mandatory hook steps, found $mandatory"
+ok "hook is mandatory (2 steps), signs on install, and has no --version probe"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "  · dynamic half skipped (xattr is macOS-only)"
@@ -57,10 +68,10 @@ trap cleanup EXIT
 # Lift the shell snippets straight out of the hook, so the test cannot pass
 # against a copy that has drifted from what the cask actually runs.
 #
-# Three steps: strip, sign, probe. Only the strip and the probe are lifted — the
-# sign step is covered by the static half above and is NOT executed here, because
-# running it on the operator's Mac would touch the login keychain and could raise a
-# codesign authorization prompt from a test.
+# Two steps: strip, sign. Only the strip is lifted — the sign step is covered by
+# the static half above and is NOT executed here, because running it on the
+# operator's Mac would touch the login keychain and could raise a codesign
+# authorization prompt from a test.
 python3 - "$yaml" "$work" <<'PY'
 import pathlib, re, sys
 
@@ -68,10 +79,9 @@ text = pathlib.Path(sys.argv[1]).read_text()
 out = pathlib.Path(sys.argv[2])
 pattern = re.compile(r'args: \["-c", "(.*?)", "sh", "\{\{ \.StagedPath \}\}/claude-wrapper"\]')
 scripts = [match.replace('\\"', '"') for match in pattern.findall(text)]
-if len(scripts) != 3:
-    sys.exit(f"expected 3 hook steps in {sys.argv[1]}, found {len(scripts)}")
+if len(scripts) != 2:
+    sys.exit(f"expected 2 hook steps in {sys.argv[1]}, found {len(scripts)}")
 (out / "step-strip.sh").write_text(scripts[0] + "\n")
-(out / "step-probe.sh").write_text(scripts[2] + "\n")
 PY
 
 # The hook invokes `sh -c <snippet> sh <path>`, so `$0` is "sh" and `$1` is the
@@ -116,20 +126,3 @@ if run_step "$work/step-strip.sh" "$i"; then
 fi
 chflags nouchg "$i"
 ok "strip fails when the quarantine survives"
-
-# 4. a working binary answers --version
-run_step "$work/step-probe.sh" "$good" || die "probe failed on a binary that answers --version"
-ok "probe passes on a working binary"
-
-# 5. a binary that blocks before main fails the install, inside the bound
-h="$work/hang/claude-wrapper"
-mkdir -p "$work/hang"
-printf '#!/bin/sh\nsleep 60\n' > "$h"
-chmod +x "$h"
-started=$(date +%s)
-if run_step "$work/step-probe.sh" "$h"; then
-  die "probe passed on a binary that never answers"
-fi
-elapsed=$(( $(date +%s) - started ))
-[ "$elapsed" -le 20 ] || die "probe took ${elapsed}s — the 10s bound is not enforced"
-ok "probe fails on a hanging binary after ${elapsed}s"
