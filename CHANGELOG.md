@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **GET /api/1.0/openable caches the computed verdict, not just the rows, so a board poll no longer re-runs the per-row gate pass.** Serving the tick's row set removed the vault download but left `Openable()` running the ledger read, the two liveness probes and `gateRow`'s per-row page read on every request — measured 0.48–10.30 s across 20 polls on v0.485.5, only 10 of 20 under one second. The route now caches the `[]OpenableEntry` it computed and serves it until the next tick publishes, which invalidates the cache, so the verdict is never older than one flagged tick. The refresh is deliberately NOT run from inside the tick: `gateRow` charges the worker caps, and a second pass there double-charged them (`flagged_tick_test.go` "passes the row mode to the caps"). Change set: `pkg/openable.go`, `pkg/flagged_tick.go`, `pkg/openable_test.go`, `CHANGELOG.md`.
+
 ## v0.486.0
 
 - fix: **the liveness oracle answers LIVE for a session held by both its launcher and its child, so the topic takeover gate stops withholding every goal as `cannot-tell`.** `HolderIndex.byTarget` mapped each `--resume` target to a **slice of pids** and `holderVerdictFor` answered `Ambiguous` on `len(pids) > 1`; a cc-* launcher is the parent of the claude process it starts and both carry the identical `--resume <id>`, so every resumed tab session read as two holders. `HolderFromTable` already keyed by target and answered `Held` for the same table, which is why the two disagreed on the same rows. The index now stores one pid per target and `Lookup` counts distinct **targets** for ambiguity — several pids on one target are one holder, while several targets under one prefix stay `Ambiguous`. Change set: `pkg/liveness_sources.go`, `pkg/liveness_holder_index_test.go`, `CHANGELOG.md`. Task: 5c2724e9-4b67-421e-8b71-831684eba2ea
