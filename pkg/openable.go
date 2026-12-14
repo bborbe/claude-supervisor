@@ -65,6 +65,21 @@ type OpenableEntry struct {
 // the endpoint's budget counter is lower than the tick's, and it can report `open`
 // for a row the tick would refuse with `row budget`. Every other gate is shared.
 func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
+	if cached, ok := t.cachedOpenableEntries(); ok {
+		return cached, nil
+	}
+	out, err := t.computeOpenable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t.storeOpenableEntries(out)
+	return out, nil
+}
+
+// computeOpenable runs the read-only verdict pass. It is expensive — a ledger
+// read, two liveness probes and gateRow's per-row page read — so Openable serves
+// the tick-refreshed cache instead of calling it per request.
+func (t *FlaggedTick) computeOpenable(ctx context.Context) ([]OpenableEntry, error) {
 	rows, err := t.openableRowsCached(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read flagged rows failed")
@@ -196,6 +211,34 @@ func (t *FlaggedTick) openableServeBound() time.Duration {
 // full vault read per board poll.
 func (t *FlaggedTick) publishOpenableRows(rows []FlaggedRow, at time.Time) {
 	t.openableMu.Lock()
-	defer t.openableMu.Unlock()
 	t.openableRows, t.openableAt = rows, at
+	t.openableMu.Unlock()
+	// Invalidate the computed verdict set here so the next request reflects the
+	// rows this tick just decided on. The refresh itself is NOT run here: gateRow
+	// charges the worker caps, and running it a second time inside the tick
+	// double-charged them (flagged_tick_test.go "passes the row mode to the caps").
+	t.openableMu.Lock()
+	t.openableEntries, t.openableEntriesAt = nil, time.Time{}
+	t.openableMu.Unlock()
+}
+
+// cachedOpenableEntries returns the last computed verdict set when it is still
+// within the serve bound. The bound is the row set's own: one slow or skipped
+// tick must not empty the board.
+func (t *FlaggedTick) cachedOpenableEntries() ([]OpenableEntry, bool) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	if t.openableEntries == nil || t.openableEntriesAt.IsZero() {
+		return nil, false
+	}
+	if t.now().Sub(t.openableEntriesAt) >= t.openableServeBound() {
+		return nil, false
+	}
+	return t.openableEntries, true
+}
+
+func (t *FlaggedTick) storeOpenableEntries(entries []OpenableEntry) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	t.openableEntries, t.openableEntriesAt = entries, t.now()
 }
