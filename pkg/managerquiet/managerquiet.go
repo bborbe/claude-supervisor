@@ -59,13 +59,17 @@ import (
 // gone quiet. Mirrors `manager-quiet.py:130`.
 const QuietTicksToStandDown = 2
 
-// DefaultStateDir is where the counter lives, beside the `<slug>.cadence` /
-// `<slug>.arms` / `<slug>.stopped` files manager-liveness already owns. Same
-// namespace, same slug — deliberately, so the two readers cannot disagree about
-// which subject a file describes.
-const DefaultStateDir = "~/.claude/state/sweep-gate"
+// DefaultStateDirParts is where the counter lives by default, relative to the
+// user's home — beside the `<slug>.cadence` / `<slug>.arms` / `<slug>.stopped`
+// files manager-liveness already owns. Same namespace, same slug —
+// deliberately, so the two readers cannot disagree about which subject a file
+// describes.
+//
+// Spelled as parts rather than a `~/…` literal so no home path sits in the
+// source, matching `sweepgate.Config.WithDefaults`'s `resolveDir` convention.
+var DefaultStateDirParts = []string{".claude", "state", "sweep-gate"}
 
-// StateDirEnv overrides DefaultStateDir.
+// StateDirEnv overrides DefaultStateDirParts.
 const StateDirEnv = "MANAGER_LIVENESS_STATE_DIR"
 
 // ExemptKey is the subject-page marker that keeps a wake-counted subject off
@@ -181,7 +185,7 @@ type Options struct {
 	Subject string
 	// Today is the instant a defer_date is compared against.
 	Today time.Time
-	// StateDir overrides DefaultStateDir when non-empty.
+	// StateDir overrides DefaultStateDirParts when non-empty.
 	StateDir string
 	// Record writes the counter. False answers the same question WITHOUT
 	// writing, reporting the STORED count — a read-only caller must not advance
@@ -240,7 +244,16 @@ func ResolveStateDir(override string) string {
 	if fromEnv := os.Getenv(StateDirEnv); fromEnv != "" {
 		return expandHome(fromEnv)
 	}
-	return expandHome(DefaultStateDir)
+	return defaultStateDir()
+}
+
+// defaultStateDir is DefaultStateDirParts under the user's home.
+func defaultStateDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(DefaultStateDirParts...)
+	}
+	return filepath.Join(append([]string{home}, DefaultStateDirParts...)...)
 }
 
 func expandHome(path string) string {
