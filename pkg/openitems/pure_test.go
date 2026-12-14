@@ -102,3 +102,58 @@ var _ = Describe("Migrate", func() {
 		Expect(item["closed_evidence"]).To(Equal("operator answered in session: yes"))
 	})
 })
+
+var _ = Describe("Load and Save", func() {
+	It("round-trips a ledger and heals on read", func() {
+		dir := GinkgoT().TempDir()
+		old := openitems.Root
+		openitems.Root = dir
+		defer func() { openitems.Root = old }()
+
+		data := map[string]any{
+			"session_id": "s1",
+			"items": []any{
+				map[string]any{"id": "a", "kind": "asked-of-you", "state": "answered", "answer": "yes"},
+			},
+		}
+		Expect(openitems.Save(data, func() string { return "T0" })).To(BeNil())
+		Expect(data["origin_session_id"]).To(Equal("s1"), "set on first save")
+
+		loaded, err := openitems.Load("s1", func() string { return "T1" })
+		Expect(err).To(BeNil())
+		Expect(loaded["session_id"]).To(Equal("s1"))
+
+		items, _ := loaded["items"].([]any)
+		Expect(items).To(HaveLen(1))
+		item, _ := items[0].(map[string]any)
+		Expect(item["state"]).To(Equal("closed"), "the legacy answered entry is healed on read")
+	})
+
+	It("returns an empty ledger for a session with no file", func() {
+		dir := GinkgoT().TempDir()
+		old := openitems.Root
+		openitems.Root = dir
+		defer func() { openitems.Root = old }()
+
+		data, err := openitems.Load("absent", func() string { return "T" })
+		Expect(err).To(BeNil())
+		Expect(data["session_id"]).To(Equal("absent"))
+		Expect(data["items"]).To(BeEmpty())
+	})
+
+	It("takes the FILENAME as the authority, not the stored session_id", func() {
+		dir := GinkgoT().TempDir()
+		old := openitems.Root
+		openitems.Root = dir
+		defer func() { openitems.Root = old }()
+
+		// A copied file carrying a foreign id must not redirect writes.
+		Expect(openitems.Save(map[string]any{"session_id": "foreign", "items": []any{}},
+			func() string { return "T" })).To(BeNil())
+		Expect(openitems.PathFor("foreign")).To(BeAnExistingFile())
+
+		data, err := openitems.Load("mine", func() string { return "T" })
+		Expect(err).To(BeNil())
+		Expect(data["session_id"]).To(Equal("mine"))
+	})
+})
