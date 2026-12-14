@@ -22,7 +22,7 @@ the named-system probe), which read the digest this script does not hold. A row 
 survives to that point is emitted as `needs-step-4` and the agent runs them; the
 script never guesses a revive.
 
-Storage and the merge belong to `drive-ledger.py` -- this reads through it and writes
+Storage and the merge belong to `claude-wrapper drive-ledger` -- this reads through it and writes
 nothing. Same rule as that script: one owner per file.
 
 Subcommands: reprobe | render
@@ -70,11 +70,16 @@ def read_ledger(script=None):
         if script
         else [CLAUDE_WRAPPER, "drive-ledger", "read"]
     )
-    out = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        out = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:
+        # A missing binary is a refusal, not a crash: the caller must report the row as
+        # unverifiable rather than die with a traceback.
+        return None, "drive-ledger read could not run: %s" % exc
     if out.returncode != 0:
         return None, (out.stderr or "").strip() or "drive-ledger read refused"
     try:
@@ -209,7 +214,7 @@ def retained_entries(ledger, alive_fn=None):
 
     A row with no `task_file` cannot be probed -- `probe()` returns "no task file
     recorded" every round -- and a row whose session is not live has nobody to nudge.
-    Both stay in the ledger (`drive-ledger.py` owns the store) but neither is this
+    Both stay in the ledger (`claude-wrapper drive-ledger` owns the store) but neither is this
     leg's to carry. Measured 2026-11-26: 737 retained, 410 without a `task_file`, and
     19 LIVE among the 323 with one; retaining all 737 made the round's header number
     track the ledger's total size rather than the round's work.

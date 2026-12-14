@@ -21,14 +21,27 @@ func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
 	if len(argv) == 0 {
 		return usage("the following arguments are required: command")
 	}
+	if argv[0] == "-h" || argv[0] == "--help" {
+		fmt.Fprintln(out, "usage: drive-ledger [-h] {read,merge} ...")
+		fmt.Fprintln(out, "Read and merge the fleet-drive ledger.")
+		return 0
+	}
 	switch argv[0] {
 	case "read":
 		if len(argv) > 1 {
+			if argv[1] == "-h" || argv[1] == "--help" {
+				fmt.Fprintln(out, "usage: drive-ledger read [-h]")
+				return 0
+			}
 			return usage("unrecognized arguments: " + strings.Join(argv[1:], " "))
 		}
 		return CmdRead(out, errOut)
 	case "merge":
 		if len(argv) > 1 {
+			if argv[1] == "-h" || argv[1] == "--help" {
+				fmt.Fprintln(out, "usage: drive-ledger merge [-h]")
+				return 0
+			}
 			return usage("unrecognized arguments: " + strings.Join(argv[1:], " "))
 		}
 		return CmdMerge(stdin, out, errOut)

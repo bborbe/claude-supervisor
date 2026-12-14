@@ -234,6 +234,13 @@ func load(ledger string) (map[string]any, bool, error) {
 	if err := decoder.Decode(&data); err != nil {
 		return nil, true, Corrupt{Reason: err.Error()}
 	}
+	// Python's `json.load` refuses a file with trailing data ("Extra data"); a decoder
+	// that stops at the first value would read `{}{"entries": [...]}` as the first
+	// object and silently drop the rest.
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, true, Corrupt{Reason: "extra data after the top-level value"}
+	}
 	object, ok := data.(map[string]any)
 	if !ok {
 		return nil, true, Corrupt{Reason: fmt.Sprintf("top level is %s, not an object", pyTypeName(data))}
@@ -283,7 +290,7 @@ func osErrorMessage(err error) string {
 func write(ledger string, data map[string]any) error {
 	parent := filepath.Dir(ledger)
 	if parent != "" {
-		if err := os.MkdirAll(parent, 0o755); err != nil {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
 			return err
 		}
 	}
@@ -293,7 +300,7 @@ func write(ledger string, data map[string]any) error {
 		return err
 	}
 	body = append(body, '\n')
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, ledger); err != nil {
@@ -305,16 +312,21 @@ func write(ledger string, data map[string]any) error {
 
 // snapshot copies the PRE-merge file aside. False when there is nothing to lose yet.
 // A byte copy, not a re-serialisation: the `.bak` has to be the file as it stood.
-func snapshot(ledger string) bool {
+// ⚠️ A failed write is an ERROR, never a silent `bak: yes` — the Python's
+// `shutil.copyfile` raised and the merge never wrote the ledger, and reporting a
+// backup that is not there is worse than refusing.
+func snapshot(ledger string) (bool, error) {
 	if _, err := os.Stat(ledger); err != nil {
-		return false
+		return false, nil
 	}
 	body, err := os.ReadFile(ledger)
 	if err != nil {
-		return false
+		return false, err
 	}
-	_ = os.WriteFile(bakPath(ledger), body, 0o644)
-	return true
+	if err := os.WriteFile(bakPath(ledger), body, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // lock holds the sidecar flock across the read-modify-write.
@@ -325,9 +337,9 @@ type lock struct {
 func acquire(ledger string) (*lock, error) {
 	path := lockPath(ledger)
 	if parent := filepath.Dir(path); parent != "" {
-		_ = os.MkdirAll(parent, 0o755)
+		_ = os.MkdirAll(parent, 0o700)
 	}
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +484,10 @@ func CmdMerge(stdin io.Reader, out, errOut io.Writer) int {
 	}
 	merged := collect(data)
 	maps.Copy(merged, fresh)
-	hadBak := snapshot(ledger)
+	hadBak, bakErr := snapshot(ledger)
+	if bakErr != nil {
+		return refuse(errOut, fmt.Sprintf("cannot write the .bak: %s -- nothing written", bakErr))
+	}
 	if writeErr := write(ledger, map[string]any{
 		"round":   payload["round"],
 		"entries": ordered(merged),

@@ -74,6 +74,35 @@ var _ = ginkgo.Describe("drive-ledger argument handling", func() {
 		gomega.Expect(string(body)).To(gomega.ContainSubstring(`"session_id": "aaaaaaaa"`))
 	})
 
+	ginkgo.It("refuses trailing data after the ledger's first JSON value", func() {
+		gomega.Expect(os.WriteFile(ledger, []byte(`{"round":"r"}{"entries":[]}`), 0o600)).To(gomega.Succeed())
+		exit, stdout, stderr := run([]string{"read"}, "")
+		gomega.Expect(exit).To(gomega.Equal(driveledger.Refused))
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+		gomega.Expect(stderr).To(gomega.ContainSubstring("cannot be parsed"))
+	})
+
+	ginkgo.It("answers -h without refusing", func() {
+		exit, stdout, stderr := run([]string{"-h"}, "")
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(stdout).To(gomega.ContainSubstring("usage: drive-ledger"))
+		gomega.Expect(stderr).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("writes the ledger owner-only", func() {
+		nested := filepath.Join(filepath.Dir(ledger), "state", "ledger.json")
+		gomega.Expect(os.Setenv("SUPERVISOR_DRIVE_LEDGER", nested)).To(gomega.Succeed())
+		exit, _, _ := run([]string{"merge"},
+			`{"round":"r1","entries":[{"session_id":"aaaaaaaa","verdict":"revive"}]}`)
+		gomega.Expect(exit).To(gomega.Equal(0))
+		info, err := os.Stat(nested)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(info.Mode().Perm()).To(gomega.Equal(os.FileMode(0o600)))
+		dirInfo, err := os.Stat(filepath.Dir(nested))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(dirInfo.Mode().Perm()).To(gomega.Equal(os.FileMode(0o700)))
+	})
+
 	ginkgo.It("prints nothing on stdout when it refuses", func() {
 		exit, stdout, _ := run([]string{"merge"}, `{"round":"r","entries":[{"session_id":"a","verdict":"nope"}]}`)
 		gomega.Expect(exit).To(gomega.Equal(driveledger.Refused))
