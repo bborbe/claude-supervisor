@@ -31,6 +31,13 @@ permissions:
 
 jobs:
   guard:
+    # Only judge a run the `release` event started. `release.yml` is also
+    # `workflow_dispatch`-able (its manual, non-publishing build), and such a run
+    # carries a BRANCH — not a tag — in `head_branch`, so the tag lookup below
+    # would hit `releases/tags/<branch>`, 404, and fail the guard on a harmless
+    # manual build. The guard's own `workflow_dispatch` still runs, judged against
+    # `inputs.tag` or the newest release.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'release' }}
     runs-on: ubuntu-latest
     steps:
       - name: "Resolve the tag to check"
