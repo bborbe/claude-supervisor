@@ -641,8 +641,38 @@ class Receipt(unittest.TestCase):
         self.assertGreaterEqual(secs, 0)
         self.assertLess(secs, 600, "a fixture round must not report a huge duration")
 
-    def test_an_unwritable_ring_never_fails_the_round(self):
-        # THE load-bearing property: the receipt is the authority and the ring is
+    def test_recording_a_step_twice_does_not_duplicate_the_round(self):
+        # MEASURED REGRESSION, 2026-12-13: `record_duration()` runs from `record()` on
+        # every call once all four steps are present, so a later re-record of a step
+        # appended the round a second time with a newer `_round_end`. The live ring
+        # carried `1797196697 792` and `1797196734 829` — 37 s apart, both deriving
+        # start `1797195905`, one round counted twice.
+        s = self.m.slug(self.topic)
+        self.full_round()
+        self.assertEqual(len(self.m.read_durations(s)), 1)
+        # Re-record a step the round already owes — the round is complete, so this is
+        # exactly the shape that produced the duplicate.
+        self.record("drive", self.artifact("drive.txt", DRIVE_OK))
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the round was recorded twice")
+        # And the round still reads COMPLETE — the dedupe must not disturb the verdict.
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+
+    def test_the_dedupe_holds_when_the_end_fraction_is_below_the_start_fraction(self):
+        # REVIEW FINDING, 2026-12-13: the first dedupe key was `e - v == int(started)`,
+        # which truncates twice and only matches when `frac(end) >= frac(started)`.
+        # `started=100.7, end=200.3` gives `e-v = 101` against `int(started) = 100`, so
+        # the duplicate slipped through for roughly half of real rounds. This pins the
+        # shape the `full_round()` fixture happened to miss.
+        s = self.m.slug(self.topic)
+        d = {"round_started_at": 100.7,
+             "fields": {"drive": self.artifact("drive.txt", DRIVE_OK)}}
+        with unittest.mock.patch.object(self.m, "_round_end", return_value=200.3):
+            self.m.record_duration(s, d)
+            self.m.record_duration(s, d)
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the fraction-mismatch duplicate was appended")
+
+    def test_an_unwritable_ring_never_fails_the_round(self):        # THE load-bearing property: the receipt is the authority and the ring is
         # telemetry. A ring that cannot be written must leave the round COMPLETE and
         # the failure logged — never raised, never a non-zero exit.
         s = self.m.slug(self.topic)
