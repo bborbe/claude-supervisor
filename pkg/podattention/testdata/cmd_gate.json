@@ -1,0 +1,52 @@
+[
+  {
+    "label": "answered-first",
+    "code": 0,
+    "out": "ITEM_ID: item-1\nDECISION: allow -- answered by arm 'arm-1'\n",
+    "sleeps": []
+  },
+  {
+    "label": "open-then-timeout",
+    "code": 1,
+    "out": "ITEM_ID: item-1\nNO_DECISION: state is 'open', not 'answered'\n",
+    "sleeps": [
+      5.0
+    ]
+  },
+  {
+    "label": "404-then-timeout",
+    "code": 1,
+    "out": "ITEM_ID: item-1\nNO_DECISION: store returned 404 for item-1\n",
+    "sleeps": []
+  },
+  {
+    "label": "unreachable-then-timeout",
+    "code": 1,
+    "out": "ITEM_ID: item-1\nNO_DECISION: store unreachable (<urlopen error boom>)\n",
+    "sleeps": []
+  },
+  {
+    "label": "post-400",
+    "code": 1,
+    "out": "FAILED: store returned 400 for the push -- {\"error\":\"bad\"}\n",
+    "sleeps": []
+  },
+  {
+    "label": "remote-no-token",
+    "code": 2,
+    "out": "REFUSED: store https://s.example.com is not loopback and no POD_ATTENTION_TOKEN is set. An unauthenticated remote store lets anything that can reach the port read every card and release every gate. Inject the token as a runtime-only secret.\n",
+    "sleeps": []
+  },
+  {
+    "label": "no-producer",
+    "code": 2,
+    "out": "REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset, so this item would have no producer to poll it back. Pass --producer-id explicitly.\n",
+    "sleeps": []
+  },
+  {
+    "label": "past-expires",
+    "code": 2,
+    "out": "REFUSED: --expires-at '2020-01-01T00:00:00Z' is already in the past, so the store would remove the card on its first read.\n",
+    "sleeps": []
+  }
+]
