@@ -103,7 +103,7 @@ func Percentile(values []float64, fraction float64) *float64 {
 	}
 	ordered := append([]float64{}, values...)
 	sort.Float64s(ordered)
-	index := int(math.Round(fraction * float64(len(ordered)-1)))
+	index := int(math.RoundToEven(fraction * float64(len(ordered)-1)))
 	if index < 0 {
 		index = 0
 	}
@@ -392,14 +392,14 @@ func ResolveTier(item map[string]any, readRecord func(sid string) (map[string]an
 
 // ClassRow is one class's stats.
 type ClassRow struct {
-	Class      string
-	Count      int
-	Percent    float64
-	Answered   int
-	MedianWait *float64
-	P90Wait    *float64
-	Answerers  map[string]int
-	Tiers      map[string]int
+	Class      string         `json:"class"`
+	Count      int            `json:"count"`
+	Percent    float64        `json:"percent"`
+	Answered   int            `json:"answered"`
+	MedianWait *float64       `json:"median_wait_s"`
+	P90Wait    *float64       `json:"p90_wait_s"`
+	Answerers  map[string]int `json:"answerers"`
+	Tiers      map[string]int `json:"tiers"`
 }
 
 // AggregateDeps are the reads a per-class aggregation needs.
@@ -446,7 +446,7 @@ func Aggregate(items []map[string]any, deps AggregateDeps) []ClassRow {
 		rows = append(rows, ClassRow{
 			Class:      class,
 			Count:      len(group),
-			Percent:    math.Round(100.0*float64(len(group))/float64(total)*10) / 10,
+			Percent:    math.RoundToEven(100.0*float64(len(group))/float64(total)*10) / 10,
 			Answered:   len(waits),
 			MedianWait: Percentile(waits, 0.50),
 			P90Wait:    Percentile(waits, 0.90),
@@ -459,10 +459,11 @@ func Aggregate(items []map[string]any, deps AggregateDeps) []ClassRow {
 
 // Meta is the census's window header.
 type Meta struct {
-	Since string
-	Until string
-	Total int
-	Pages int
+	Since   string `json:"since"`
+	Until   string `json:"until"`
+	Total   int    `json:"total"`
+	Pages   int    `json:"pages"`
+	Shifted int    `json:"shifted"`
 }
 
 // RenderMarkdown is the census report.
@@ -483,11 +484,11 @@ func RenderMarkdown(rows []ClassRow, meta Meta) string {
 	for _, row := range rows {
 		median := "-"
 		if row.MedianWait != nil {
-			median = itoa(int(math.Round(*row.MedianWait))) + "s"
+			median = itoa(int(math.RoundToEven(*row.MedianWait))) + "s"
 		}
 		p90 := "-"
 		if row.P90Wait != nil {
-			p90 = itoa(int(math.Round(*row.P90Wait))) + "s"
+			p90 = itoa(int(math.RoundToEven(*row.P90Wait))) + "s"
 		}
 		lines = append(lines, "| "+row.Class+" | "+itoa(row.Count)+" | "+
 			formatPercent(row.Percent)+"% | "+itoa(row.Answered)+" | "+median+" | "+p90+
@@ -541,7 +542,7 @@ func CSVRows(items []map[string]any, deps AggregateDeps) [][]string {
 		if seconds := WaitSeconds(item); seconds != nil {
 			// ⚠️ At least one decimal: Python's `round(30.0, 1)` renders `30.0` in the
 			// CSV, and a bare `30` would not match a column the Python wrote.
-			rounded := math.Round(*seconds*10) / 10
+			rounded := math.RoundToEven(*seconds*10) / 10
 			wait = strconv.FormatFloat(rounded, 'f', 1, 64)
 		}
 		rows = append(rows, []string{
@@ -580,15 +581,18 @@ type FetchMeta struct {
 // live store's index moves under a pager, and that is a normal condition, not a failure.
 func FetchUntil(
 	stopBefore *time.Time, pageSize, maxPages int,
-	fetch func(limit, offset int) []map[string]any,
-) ([]map[string]any, FetchMeta) {
+	fetch func(limit, offset int) ([]map[string]any, error),
+) ([]map[string]any, FetchMeta, error) {
 	var items []map[string]any
 	seen := map[string]bool{}
 	offset, shifted := 0, 0
 	for pageNo := 0; pageNo < maxPages; pageNo++ {
-		page := fetch(pageSize, offset)
+		page, err := fetch(pageSize, offset)
+		if err != nil {
+			return nil, FetchMeta{Pages: pageNo + 1, Shifted: shifted}, err
+		}
 		if len(page) == 0 {
-			return items, FetchMeta{Pages: pageNo + 1, Complete: true, Shifted: shifted}
+			return items, FetchMeta{Pages: pageNo + 1, Complete: true, Shifted: shifted}, nil
 		}
 		for _, item := range page {
 			id := rawText(item["item_id"])
@@ -603,7 +607,7 @@ func FetchUntil(
 		}
 		oldest := oldestTS(page)
 		if len(page) < pageSize || (oldest != nil && stopBefore != nil && oldest.Before(*stopBefore)) {
-			return items, FetchMeta{Pages: pageNo + 1, Complete: true, Shifted: shifted}
+			return items, FetchMeta{Pages: pageNo + 1, Complete: true, Shifted: shifted}, nil
 		}
 		offset += len(page)
 	}
@@ -612,7 +616,7 @@ func FetchUntil(
 		Shifted: shifted,
 		Refused: "hit --max-pages " + itoa(maxPages) + " at offset " + itoa(offset) +
 			" — the read is truncated",
-	}
+	}, nil
 }
 
 // oldestTS is the earliest timestamp on a page, or nil when none parses.
@@ -637,10 +641,15 @@ type MainDeps struct {
 	Exists     func(path string) bool
 	ReadRecord func(sid string) (map[string]any, bool)
 	// Fetch pages the store; a nil slice means the page was empty.
-	Fetch func(limit, offset int) ([]map[string]any, error)
-	// WriteCSV and WriteMarkdown persist the report.
-	WriteCSV      func(name string, rows [][]string) error
-	WriteMarkdown func(name, body string) error
+	Fetch func(store string, limit, offset int) ([]map[string]any, error)
+	// WriteCSV and WriteMarkdown persist the report under outDir.
+	WriteCSV      func(outDir, name string, rows [][]string) error
+	WriteMarkdown func(outDir, name, body string) error
+	// Store, Out, PageSize and MaxPages are the env-resolved flag defaults.
+	Store    string
+	Out      string
+	PageSize int
+	MaxPages int
 }
 
 // Main classifies every attention card in a window and reports by class.
@@ -654,8 +663,22 @@ func Main(argv []string, deps MainDeps) int {
 	fs.SetOutput(deps.Stderr)
 	start := fs.String("start", "", "window start, ISO date or datetime")
 	days := fs.Int("days", 7, "window length in days")
-	pageSize := fs.Int("page-size", 100, "page size")
-	maxPages := fs.Int("max-pages", 50, "max pages")
+	storeDefault := deps.Store
+	if storeDefault == "" {
+		storeDefault = "http://localhost:18080"
+	}
+	pageSizeDefault := deps.PageSize
+	if pageSizeDefault <= 0 {
+		pageSizeDefault = 10000
+	}
+	maxPagesDefault := deps.MaxPages
+	if maxPagesDefault <= 0 {
+		maxPagesDefault = 40
+	}
+	store := fs.String("store", storeDefault, "attention store base URL")
+	out := fs.String("out", deps.Out, "output directory")
+	pageSize := fs.Int("page-size", pageSizeDefault, "page size")
+	maxPages := fs.Int("max-pages", maxPagesDefault, "max pages")
 	asJSON := fs.Bool("json", false, "print the aggregate as JSON")
 	if err := fs.Parse(argv); err != nil {
 		return 2
@@ -674,14 +697,14 @@ func Main(argv []string, deps MainDeps) int {
 	}
 	until := since.Add(time.Duration(*days) * 24 * time.Hour)
 
-	items, meta := FetchUntil(since, *pageSize, *maxPages,
-		func(limit, offset int) []map[string]any {
-			page, err := deps.Fetch(limit, offset)
-			if err != nil {
-				return nil
-			}
-			return page
+	items, meta, fetchErr := FetchUntil(since, *pageSize, *maxPages,
+		func(limit, offset int) ([]map[string]any, error) {
+			return deps.Fetch(*store, limit, offset)
 		})
+	if fetchErr != nil {
+		fmt.Fprintf(deps.Stderr, "FAILED: attention store unreachable at %s (%v)\n", *store, fetchErr)
+		return 1
+	}
 	if meta.Refused != "" {
 		fmt.Fprintf(deps.Stderr, "REFUSED: %s\n", meta.Refused)
 		return 2
@@ -698,17 +721,24 @@ func Main(argv []string, deps MainDeps) int {
 	rows := Aggregate(window, AggregateDeps{Exists: deps.Exists, ReadRecord: deps.ReadRecord})
 	reportMeta := Meta{
 		Since: since.Format(time.RFC3339), Until: until.Format(time.RFC3339),
-		Total: len(window), Pages: meta.Pages,
+		Total: len(window), Pages: meta.Pages, Shifted: meta.Shifted,
 	}
 	stem := "census-" + since.Format("2006-01-02") + "-" + itoa(*days) + "d"
 	if deps.WriteCSV != nil {
-		_ = deps.WriteCSV(stem+".csv", append([][]string{CSVHeader}, CSVRows(window, AggregateDeps{
-			Exists: deps.Exists, ReadRecord: deps.ReadRecord,
-		})...))
+		if err := deps.WriteCSV(*out, stem+".csv",
+			append([][]string{CSVHeader}, CSVRows(window, AggregateDeps{
+				Exists: deps.Exists, ReadRecord: deps.ReadRecord,
+			})...)); err != nil {
+			fmt.Fprintf(deps.Stderr, "FAILED: %v\n", err)
+			return 1
+		}
 	}
 	markdown := RenderMarkdown(rows, reportMeta)
 	if deps.WriteMarkdown != nil {
-		_ = deps.WriteMarkdown(stem+".md", markdown)
+		if err := deps.WriteMarkdown(*out, stem+".md", markdown); err != nil {
+			fmt.Fprintf(deps.Stderr, "FAILED: %v\n", err)
+			return 1
+		}
 	}
 
 	if *asJSON {

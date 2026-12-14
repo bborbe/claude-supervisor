@@ -7,6 +7,7 @@ package cardcensus_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -392,13 +393,14 @@ var _ = Describe("FetchUntil", func() {
 			{"item_id": "a", "asked_at": "2026-12-13T20:00:00Z"},
 			{"item_id": "b", "asked_at": "2026-12-01T00:00:00Z"},
 		}
-		items, meta := cardcensus.FetchUntil(stop("2026-12-10T00:00:00Z"), 10, 5,
-			func(limit, offset int) []map[string]any {
+		items, meta, err := cardcensus.FetchUntil(stop("2026-12-10T00:00:00Z"), 10, 5,
+			func(limit, offset int) ([]map[string]any, error) {
 				if offset == 0 {
-					return page
+					return page, nil
 				}
-				return nil
+				return nil, nil
 			})
+		Expect(err).To(BeNil())
 		Expect(items).To(HaveLen(2))
 		Expect(meta.Complete).To(BeTrue())
 		Expect(meta.Pages).To(Equal(1), "one page covered the window")
@@ -407,36 +409,38 @@ var _ = Describe("FetchUntil", func() {
 	It("REFUSES a truncated read rather than returning a partial census", func() {
 		// ⚠️ A truncated history renders as a smaller, plausible census and is
 		// indistinguishable from a quiet window.
-		_, meta := cardcensus.FetchUntil(stop("2026-01-01T00:00:00Z"), 2, 2,
-			func(limit, offset int) []map[string]any {
+		_, meta, err := cardcensus.FetchUntil(stop("2026-01-01T00:00:00Z"), 2, 2,
+			func(limit, offset int) ([]map[string]any, error) {
 				return []map[string]any{
 					{"item_id": "x" + strconv.Itoa(offset), "asked_at": "2026-12-13T20:00:00Z"},
 					{"item_id": "y" + strconv.Itoa(offset), "asked_at": "2026-12-13T20:00:00Z"},
-				}
+				}, nil
 			})
+		Expect(err).To(BeNil())
 		Expect(meta.Refused).NotTo(BeEmpty())
 		Expect(meta.Complete).To(BeFalse())
 	})
 
 	It("de-duplicates a repeated id and counts it as shifted, never refusing", func() {
 		calls := 0
-		_, meta := cardcensus.FetchUntil(stop("2026-01-01T00:00:00Z"), 2, 3,
-			func(limit, offset int) []map[string]any {
+		_, meta, err := cardcensus.FetchUntil(stop("2026-01-01T00:00:00Z"), 2, 3,
+			func(limit, offset int) ([]map[string]any, error) {
 				calls++
 				if calls == 1 {
 					return []map[string]any{
 						{"item_id": "same", "asked_at": "2026-12-13T20:00:00Z"},
 						{"item_id": "b", "asked_at": "2026-12-13T20:00:00Z"},
-					}
+					}, nil
 				}
 				if calls == 2 {
 					return []map[string]any{
 						{"item_id": "same", "asked_at": "2026-12-13T20:00:00Z"},
 						{"item_id": "c", "asked_at": "2026-12-13T20:00:00Z"},
-					}
+					}, nil
 				}
-				return nil
+				return nil, nil
 			})
+		Expect(err).To(BeNil())
 		Expect(meta.Shifted).To(Equal(1), "a live store's index moves under a pager")
 		Expect(meta.Refused).To(BeEmpty())
 	})
@@ -448,7 +452,12 @@ var _ = Describe("Main", func() {
 			Stdout: out, Stderr: &bytes.Buffer{},
 			Exists:     func(string) bool { return false },
 			ReadRecord: func(string) (map[string]any, bool) { return nil, false },
-			Fetch:      fetch,
+			Fetch: func(_ string, limit, offset int) ([]map[string]any, error) {
+				if fetch == nil {
+					return nil, nil
+				}
+				return fetch(limit, offset)
+			},
 		}
 	}
 
@@ -491,5 +500,14 @@ var _ = Describe("Main", func() {
 			}))
 		Expect(code).To(Equal(0))
 		Expect(out.String()).To(ContainSubstring("Attention card census"))
+	})
+
+	It("fails with exit 1 when the store fetch errors", func() {
+		var out bytes.Buffer
+		code := cardcensus.Main([]string{"--start", "2026-12-13T00:00:00Z"},
+			deps(&out, func(limit, offset int) ([]map[string]any, error) {
+				return nil, fmt.Errorf("boom")
+			}))
+		Expect(code).To(Equal(1), "a store error is FAILED, never an empty census")
 	})
 })

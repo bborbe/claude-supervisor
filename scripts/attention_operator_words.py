@@ -14,9 +14,9 @@ read the same set:
     `pick` carrying one of these words at the operator instead of the manager.
 
 ⚠️ One table, two readers. Neither instrument may re-type this list: a second copy
-drifts silently and the two then disagree about the same card. The census test
-(`scripts/tests/test_attention_card_census.py`) loads the placement probe and asserts
-both resolve this exact pattern, so a re-typed copy fails there.
+drifts silently and the two then disagree about the same card. The placement probe
+loads this module; the Go `pkg/operatorwords` mirrors the same pattern and its own
+tests pin the Go copy.
 """
 
 import re

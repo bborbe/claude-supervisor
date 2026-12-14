@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +20,6 @@ import (
 )
 
 // `claude-wrapper attention-card-census` — classify every attention card in a window.
-//
-// ⚠️ The `.py` stays until the SC2 diff and the three SC3 probes are quoted.
 
 func init() {
 	registerSubcommand("attention-card-census", func(argv []string) int {
@@ -31,16 +30,44 @@ func init() {
 // cardCensusDeps wires the entry point to the real store and disk.
 func cardCensusDeps() cardcensus.MainDeps {
 	home, _ := os.UserHomeDir()
-	outDir := filepath.Join(home, ".claude", "state", "attention-census")
+	store := strings.TrimRight(envOr("ATTENTION_STORE_URL", "http://localhost:18080"), "/")
+	timeoutSeconds := 20.0
+	if raw := os.Getenv("ATTENTION_STORE_TIMEOUT"); raw != "" {
+		if parsed, err := strconv.ParseFloat(raw, 64); err == nil {
+			timeoutSeconds = parsed
+		}
+	}
+	pageSize := 10000
+	if raw := os.Getenv("ATTENTION_CENSUS_PAGE_SIZE"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			pageSize = parsed
+		}
+	}
+	maxPages := 40
+	if raw := os.Getenv("ATTENTION_CENSUS_MAX_PAGES"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			maxPages = parsed
+		}
+	}
+	outDir := envOr("ATTENTION_CENSUS_OUT",
+		filepath.Join(home, ".claude", "state", "attention-census"))
+	ledgerDir := envOr("SUPERVISOR_LEDGER_DIR",
+		filepath.Join(home, ".local", "state", "claude-supervisor", "sessions"))
+	managerDir := envOr("SUPERVISOR_WORKER_MANAGER_DIR",
+		filepath.Join(home, ".claude", "state", "worker-manager"))
 	return cardcensus.MainDeps{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
-		Exists: func(path string) bool {
-			_, err := os.Stat(path)
+		// The path passed in is `<sid>.json`, resolved against the worker-manager
+		// registry directory, not the process cwd.
+		Exists: func(name string) bool {
+			_, err := os.Stat(filepath.Join(managerDir, name))
 			return err == nil
 		},
+		// The spawn ledger lives under SUPERVISOR_LEDGER_DIR, not a spawn-ledger
+		// directory under ~/.claude/state.
 		ReadRecord: func(sid string) (map[string]any, bool) {
-			raw, err := os.ReadFile(filepath.Join(home, ".claude", "state", "spawn-ledger", sid+".json"))
+			raw, err := os.ReadFile(filepath.Join(ledgerDir, sid+".json"))
 			if err != nil {
 				return nil, false
 			}
@@ -50,15 +77,22 @@ func cardCensusDeps() cardcensus.MainDeps {
 			}
 			return record, true
 		},
-		Fetch: func(limit, offset int) ([]map[string]any, error) {
+		Fetch: func(storeURL string, limit, offset int) ([]map[string]any, error) {
+			base := strings.TrimRight(storeURL, "/")
+			if base == "" {
+				base = store
+			}
 			url := fmt.Sprintf("%s/api/1.0/attention/history?limit=%d&offset=%d",
-				os.Getenv("ATTENTION_STORE"), limit, offset)
-			client := &http.Client{Timeout: 10 * time.Second}
+				base, limit, offset)
+			client := &http.Client{Timeout: time.Duration(timeoutSeconds * float64(time.Second))}
 			resp, err := client.Get(url)
 			if err != nil {
 				return nil, err
 			}
 			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+			}
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, err
@@ -69,11 +103,14 @@ func cardCensusDeps() cardcensus.MainDeps {
 			}
 			return cardcensus.ItemsOf(payload), nil
 		},
-		WriteCSV: func(name string, rows [][]string) error {
-			if err := os.MkdirAll(outDir, 0o755); err != nil {
+		WriteCSV: func(dir string, name string, rows [][]string) error {
+			if dir == "" {
+				dir = outDir
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			handle, err := os.Create(filepath.Join(outDir, name))
+			handle, err := os.Create(filepath.Join(dir, name))
 			if err != nil {
 				return err
 			}
@@ -85,12 +122,27 @@ func cardCensusDeps() cardcensus.MainDeps {
 			writer.Flush()
 			return writer.Error()
 		},
-		WriteMarkdown: func(name, body string) error {
-			if err := os.MkdirAll(outDir, 0o755); err != nil {
+		WriteMarkdown: func(dir string, name, body string) error {
+			if dir == "" {
+				dir = outDir
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(outDir, name),
+			return os.WriteFile(filepath.Join(dir, name),
 				[]byte(strings.TrimSuffix(body, "\n")+"\n"), 0o644)
 		},
+		Store:    store,
+		Out:      outDir,
+		PageSize: pageSize,
+		MaxPages: maxPages,
 	}
+}
+
+// envOr returns the environment value, or fallback when unset or empty.
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }
