@@ -33,6 +33,12 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
 
 <process>
 
+0. **Take the sweep's share of the round before every pass.** The round is bounded (`period + SLACK`), but the delegate reads that only BETWEEN legs, so a slow sweep spends the round and the drive leg never starts — measured 2026-12-13, three rounds `revived/blocked/reaped = not-run`, the last at 784 s of a 1080 s round.
+
+   Read the sweep's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, **before every pass**, run `python3 $P/fleet-sweep-budget.py --subject "Fleet Manager" --branch fleet --started-at "<stamp>" --completed <n> --total <m> --remaining "<section>"`. The leading token is the contract: **`CONTINUE`** run the next pass; **`TERMINAL:`** stop, print the line verbatim and mark every section it names `UNKNOWN (pass not run)` — never a count; **`REFUSED`** the read failed, so there is **no** bound — say so and take **neither** branch. Reading `REFUSED` as `CONTINUE` leaves the sweep unbounded while every check reads green; reading it as `TERMINAL` stops a sweep on a typo.
+
+   ⚠️ **One clock for the whole sweep** — `--started-at` is passed unchanged on every call. The share's value lives in the `fleet-sweep-budget.py` constant and nowhere else; rationale is `docs/fleet-sweep-budget.md`. ⚠️ **This is the one place a pass may be skipped for budget**: the non-skippable-passes rule below still stands, but a sweep that cannot afford them now **stops and says so** instead of overrunning.
+
 1. **Read the four channels.** None replaces another.
    - **Attention feed — who is blocked:** `python3 $P/who-needs-me.py`. It answers "was a gate raised", never "is a gate open" — list its entries as *raised*, with pane id and the gate's `approve:` detail; the caller reads the pane before calling one open. Build `CLOSERS` from its **`Last closers`** section — `python3 $P/who-needs-me.py --section last-closers` — which carries every live session's last-turn closer **with its class** (`ask` / `routine` / `parked-wait` / `none`), not only real asks. That line is the only place a chat-only `pick` / `review:` / `approve:` is visible; the task file never carries it.
    - **Roster — who exists:** the caller's `ListAgents` text. The mode column reports `interactive` for headless workers too, so it cannot tell the two apart; the roster is volatile, so timestamp any conclusion drawn from it.

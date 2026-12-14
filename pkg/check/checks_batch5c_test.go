@@ -105,7 +105,7 @@ var _ = ginkgo.Describe("handback-keys", func() {
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
 			"handback-keys ok: 1 tested fleet key(s), all emitted by the sweep hand-back; " +
-				"3 delegated leg(s) dispatch and emit all 58 required key(s)\n"))
+				"3 delegated leg(s) dispatch and emit all 59 required key(s)\n"))
 	})
 
 	ginkgo.It("fails a tested key the sweep never emits", func() {
@@ -154,6 +154,6 @@ var _ = ginkgo.Describe("batch-5c checks on the shipped tree", func() {
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
 			"handback-keys ok: 5 tested fleet key(s), all emitted by the sweep hand-back; " +
-				"3 delegated leg(s) dispatch and emit all 58 required key(s)\n"))
+				"3 delegated leg(s) dispatch and emit all 59 required key(s)\n"))
 	})
 })

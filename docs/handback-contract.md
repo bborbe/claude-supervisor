@@ -33,7 +33,9 @@ The shape a sweep's **read half** and **act half** return to their caller. Nine 
     `decision-resumed-a`, `decision-resumed-d`, `decision-unread`, `decision-persist`), whose
     persisted home is the round's `.decision` (§ Which readings survive the round).
   - the **round delegate** returns the **round's bucket counts, its leg tallies and its own fill
-    level** — `round` and the two artifact paths (`digest`, `parks`), every peer bucket
+    level** — `round` and the two artifact paths (`digest`, `parks`), `sweep_seconds` (the
+    sweep leg's dispatch-to-return wall clock — what makes a bound hit attributable to a
+    named leg, `docs/fleet-sweep-budget.md`), every peer bucket
     (`progressing`, `stalled`, `parked`, `finished`, `held`, `orphan`, `collision`, `unmanaged`), the
     drive tallies (`revived`, `blocked`, `reaped`), the keep-alive tallies (`legs`, `restarted`,
     `resumed`, `parked-due`, `nudged`, `undelivered`), `managers-reaped`, the own-parks split
