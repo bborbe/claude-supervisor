@@ -85,21 +85,54 @@ var _ = ginkgo.Describe("child token", func() {
 		gomega.Expect(gotHeader).To(gomega.BeEmpty())
 	})
 
-	// A refused registration is logged, never returned as a spawn failure: the
-	// child is already running and an unregistered token only degrades its audit.
-	ginkgo.It("does not fail when the controller rejects the registration", func() {
+	// ⚠️ One attempt was the defect. The controller's startup gate answers 503 on
+	// every path but /healthz and /metrics until it opens, so a registration that
+	// lands inside a restart was refused — and the refusal was returned as nil,
+	// leaving the token unbound for the session's whole life: every observed write
+	// for it 403, the exited write refused with it.
+	//
+	// The attempt count is asserted at the RECEIVER (the server), never from the
+	// code's own log line: a one-attempt implementation that printed "after 3
+	// attempts" would pass a log-based check.
+	ginkgo.It("retries a refused registration and succeeds when the controller recovers", func() {
+		attempts := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusBadRequest)
+			attempts++
+			if attempts < childTokenRegistrationAttempts {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
 		}))
 		defer server.Close()
 
-		gomega.Expect(registerChildToken(context.Background(), server.URL, "child-1", "tok-a")).To(gomega.Succeed())
+		gomega.Expect(registerChildToken(context.Background(), server.URL, "child-1", "tok-a")).
+			To(gomega.Succeed())
+		gomega.Expect(attempts).To(gomega.Equal(childTokenRegistrationAttempts))
 	})
 
-	// The rejection must reach the operator's log. glog's default sink is
+	// A failure is still not a spawn failure — the child is already running — but
+	// it is RETURNED now, so the caller can see it instead of the operator
+	// discovering it later as a refusal storm.
+	ginkgo.It("returns the failure after every attempt is refused", func() {
+		attempts := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			attempts++
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+
+		err := registerChildToken(context.Background(), server.URL, "child-1", "tok-a")
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("child token registration failed after 3 attempts"))
+		gomega.Expect(attempts).To(gomega.Equal(childTokenRegistrationAttempts))
+	})
+
+	// The failure must reach the operator's log. glog's default sink is
 	// os.TempDir(), so a V(0) line landed in a $TMPDIR file nothing reads and the
-	// rejection stayed invisible; stdlib log is the sink launchd captures.
-	ginkgo.It("writes the rejection to the stdlib log sink and never the token", func() {
+	// failure stayed invisible; stdlib log is the sink launchd captures.
+	ginkgo.It("writes the final failure to the stdlib log sink and never the token", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
@@ -110,12 +143,12 @@ var _ = ginkgo.Describe("child token", func() {
 		log.SetOutput(&buf)
 		defer log.SetOutput(previous)
 
-		gomega.Expect(registerChildToken(context.Background(), server.URL, "child-1", "tok-a")).To(gomega.Succeed())
+		gomega.Expect(registerChildToken(context.Background(), server.URL, "child-1", "tok-a")).
+			To(gomega.HaveOccurred())
 
 		line := buf.String()
-		gomega.Expect(line).To(gomega.ContainSubstring("child token registration rejected: status=503 session=child-1"))
-		gomega.Expect(line).To(gomega.MatchRegexp(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} child token registration rejected`))
-		gomega.Expect(line).To(gomega.MatchRegexp(`status=503 session=child-1`))
+		gomega.Expect(line).To(gomega.ContainSubstring("child token registration failed after 3 attempts: status=503 session=child-1"))
+		gomega.Expect(line).To(gomega.MatchRegexp(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} child token registration failed after 3 attempts`))
 		gomega.Expect(line).NotTo(gomega.ContainSubstring("tok-a"))
 		gomega.Expect(line).NotTo(gomega.ContainSubstring("token="))
 		gomega.Expect(line).NotTo(gomega.MatchRegexp(`[0-9a-f]{64}`))
