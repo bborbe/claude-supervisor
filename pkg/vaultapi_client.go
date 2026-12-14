@@ -169,6 +169,13 @@ type VaultAPIRow struct {
 type VaultAPIPage struct {
 	Frontmatter map[string]any `json:"frontmatter"`
 	Body        string         `json:"body"`
+	// Members is a topic's declared `## Goals` section, parsed by vault-api.
+	//
+	// Empty for goals and tasks, whose content routes do not serve it. A caller
+	// that needs a topic's membership must read it here rather than parsing the
+	// body: the list projection's `goals` field is populated for 1 of 37 topics,
+	// while every topic declares its membership in the body.
+	Members []string `json:"members"`
 }
 
 // VaultAPIClient answers the flagged tick's two questions: which rows are
@@ -558,6 +565,11 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 }
 
 // Page returns one record's frontmatter and body.
+//
+// A task is served by its record endpoint, which already carries the typed
+// `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
+// route, which serves the same two fields plus `members` for a topic; the record
+// endpoint answers the list projection, which has neither.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
 	kind, id string,
@@ -566,19 +578,12 @@ func (c HTTPVaultAPIClient) Page(
 	if !ok {
 		return VaultAPIPage{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	// Only the task endpoint serves frontmatter; a goal or topic record is its
-	// list projection, which the caller already has. Refusing here is better than
-	// returning an empty map that reads as "no fields set".
+	path := segment + "/" + url.PathEscape(id)
 	if kind != "task" {
-		return VaultAPIPage{}, errors.Wrapf(
-			ctx,
-			ErrVaultAPIUnavailable,
-			"no frontmatter endpoint for kind %q",
-			kind,
-		)
+		path += "/content"
 	}
 	var page VaultAPIPage
-	if err := c.get(ctx, segment+"/"+url.PathEscape(id), &page); err != nil {
+	if err := c.get(ctx, path, &page); err != nil {
 		return VaultAPIPage{}, err
 	}
 	return page, nil

@@ -186,6 +186,40 @@ every read at a temporary tree.
 - **The live-vault capture under `testdata/sweepgate/live/` is preserved only as
   the post-deploy diff reference**, not as a parity golden: it cannot be reproduced
   from the fixture vault.
+- **The digest is classification-keyed, and the reference's is text-keyed.** The
+  port's `Digest` hashes `name|status|phase|session|defer_date|blocked_by|met|
+  operator_flagged|liveness_dead|stuck|declared_wait`; the reference hashes
+  `name|status|phase|session|progress_hash|liveness|stuck`. Two inputs are dropped
+  and five are added, so the two digests differ by construction and
+  `digest_test.go` asserts that they do rather than that they match.
+  - **Dropped — `progress_hash`.** The `# Progress` body moves on every worker page
+    write and every manager bookkeeping write while moving no classification, so it
+    turned bookkeeping into a wake offer. Measured 2026-12-14 on
+    `Manager Token Overhead Falls and the Worker Share Rises`: 26 of 42 ticks
+    reported `CHANGE` (20/hour) while only 5.4 wakes/hour started a round, each
+    ~7.1M main-thread tokens.
+  - **Dropped — the raw `liveness` word.** `live` and `parked` are both alive;
+    hashing the word made a worker merely starting or ending a turn move the
+    digest. The death term (`none` ⇒ 1) keeps the `LIVE → ABSENT` transition, which
+    is the one the gate is graded on.
+  - **Added — `defer_date`, `blocked_by`, `met`, `operator_flagged`,
+    `declared_wait`.** All five are classification inputs the reference never
+    hashed, so on the reference a checkbox tick, a defer coming due, a blocker being
+    declared or an operator flag landing woke nobody. This is the half that keeps
+    the dropped inputs from buying a missed change.
+  - **The two gates now agree.** `scripts/manager-predispatch.py`'s `digest_of` made
+    the same move on 2026-12-09; the sweep gate was the outlier. The first tick after
+    the upgrade reports one spurious `CHANGE` per subject (the stored record carries
+    no version), which is fail-open and self-heals on that pass's `--save`.
+  - ⚠️ **The trade-off, stated rather than hidden.** Collapsing liveness means a row
+    going `live → parked` — a worker opening a gate — no longer moves the digest by
+    itself. That is deliberate and it is covered elsewhere: the wake job and the
+    feed-Monitor arm fire `NEW GATE` off the registry and the attention feed, never
+    off this digest, so a newly opened gate still reaches its manager. What the
+    collapse removes is the churn that informed nothing — the same split
+    `digest_of`'s `liveness_change_term` docstring records. A `stuck` flip, a
+    `defer_date` crossing, a checkbox tick and a status change all still move the
+    digest.
 
 Both reference copies are kept permanently. `generate.sh` stays re-runnable against
 them, and the line numbers cited in this page stay checkable after the vault's own
