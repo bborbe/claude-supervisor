@@ -6,6 +6,7 @@ package managerliveness
 
 import (
 	"context"
+	stderrors "errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +87,15 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 		if err == nil {
 			continue
 		}
+		// A missing `vault-cli` is NOT "no page": the clear cannot run, and reporting
+		// success would silently defeat the fix. Report it as a failure. Two shapes:
+		// a bare name fails LookPath (ErrNotFound), an absolute path fails the stat
+		// (ErrNotExist) — a non-zero EXIT from a present binary is neither, and is
+		// handled below as vault-cli's own verdict.
+		if stderrors.Is(err, exec.ErrNotFound) || stderrors.Is(err, os.ErrNotExist) {
+			reasons = append(reasons, "vault-cli not found on PATH")
+			return reasons
+		}
 		reason := strings.TrimSpace(string(out))
 		if reason == "" {
 			reason = err.Error()
@@ -101,12 +111,12 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 }
 
 // pageAbsent reports whether a `vault-cli` failure means "there is no such page",
-// rather than "the write failed". A subject with no page — a drill, a hand-run
-// probe, a worker whose task was never filed — has nothing to stamp; treating
-// that as a write failure would make every such resume refuse.
+// rather than "the write failed". Only vault-cli's own page-absence messages count:
+// a bare "not found" would also match `exec`'s missing-binary error, which must fail
+// loudly instead — it means the clear never ran.
 func pageAbsent(reason string) bool {
 	lower := strings.ToLower(reason)
-	return strings.Contains(lower, "not found") ||
+	return strings.Contains(lower, "not found in any vault") ||
 		strings.Contains(lower, "no page for branch")
 }
 

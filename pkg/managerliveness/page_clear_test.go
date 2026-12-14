@@ -133,7 +133,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(marker).To(gomega.BeAnExistingFile())
 	})
 
-	ginkgo.It("names a page that still says stopped when the marker is gone", func() {
+	ginkgo.It("reads STOPPED, not OK, when the page says stopped and the marker is gone", func() {
 		page := filepath.Join(vault, "24 Goals", "Probe Goal.md")
 		gomega.Expect(os.MkdirAll(filepath.Dir(page), 0o755)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(page, []byte("---\nstopped: true\nstop_date: 2026-12-13T18:57:24+01:00\n---\n"),
@@ -141,9 +141,9 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		code := runner.Run(ctx, []string{
 			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
 		})
-		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("PAGE-STOPPED\tgoal--probe-goal\t"))
-		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped but no marker"))
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
 	})
 
 	ginkgo.It("leaves --state unchanged when the marker and the page agree", func() {
@@ -175,5 +175,22 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 			"goal\nclear\nMy Goal\nrunning\n" +
 				"goal\nclear\nMy Goal\nstopped\n" +
 				"goal\nclear\nMy Goal\nstop_date\n"))
+	})
+
+	ginkgo.It("fails loudly when vault-cli is missing, never as a silent no-op", func() {
+		reasons := managerliveness.VaultCLIPageClearer{Binary: "/nonexistent/vault-cli"}.
+			ClearStanddownFields(ctx, "goal", "/some/vault/root", "My Goal")
+		gomega.Expect(reasons).To(gomega.ContainElement("vault-cli not found on PATH"))
+	})
+
+	ginkgo.It("treats a page that does not exist as absent, not a failed write", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		script := filepath.Join(dir, "vault-cli-missing-page")
+		gomega.Expect(os.WriteFile(script, []byte(
+			"#!/bin/sh\necho 'Error: not found in any vault (tried: private-personal)' >&2\nexit 1\n"),
+			0o755)).To(gomega.Succeed())
+		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
+			ClearStanddownFields(ctx, "goal", "/some/vault/root", "Missing Goal")
+		gomega.Expect(reasons).To(gomega.BeEmpty())
 	})
 })

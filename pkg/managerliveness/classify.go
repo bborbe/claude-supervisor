@@ -395,16 +395,19 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 	st, detail := r.classify(ctx, s, now, deferEpoch)
 	// A marker-only read calls a page-stopped subject OK: the `.stopped` marker is
 	// gone but the page still says `stopped: true`, and every running-preferring
-	// reader honours the page. Name the disagreement instead of reporting OK over it.
+	// reader honours the page. Report STOPPED (the vocabulary `--state` already
+	// answers, and what `scripts/owner.py` reads) with a detail that names the
+	// disagreement, instead of OK over a page that still says stopped. Exit stays 0:
+	// `--state` exits 0 for every state it can answer, and a non-zero code is the
+	// caller's signal that the child died.
 	if branch != "fleet" {
 		if stoppedPath, _ := r.resolve(s, "stopped"); !exists(stoppedPath) {
 			if stopped, stopDate, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
-				detail = "page says stopped but no marker"
+				st = "STOPPED"
+				detail = "page says stopped (no marker)"
 				if stopDate != "" {
 					detail += " (stop_date " + stopDate + ")"
 				}
-				fmt.Fprintf(r.Out, "PAGE-STOPPED\t%s\t%s\n", s, detail)
-				return 1
 			}
 		}
 	}
