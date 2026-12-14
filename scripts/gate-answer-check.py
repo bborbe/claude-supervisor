@@ -809,13 +809,15 @@ def manager_subjects(scope):
     the `## Goals` list on the page that stamps it, so a card for a goal its topic does not
     declare is still `target … is not this manager's subject`.
     """
+    # ⚠️ **The fleet tier's subject IS the routing decision, and ONLY that.** Its
+    # `self_goals` is every goal the vault walk saw — the scope branch needs a non-empty
+    # `own_titles` to resolve at all — so deriving subjects from it would hand a
+    # fleet-spawned worker's goal-targeted approve card to the fleet manager, the blanket
+    # widening `admission()` refuses. Return `{"fleet"}` and nothing else.
+    if getattr(scope, "is_fleet_manager", False):
+        return {"fleet"}
     subjects = {"goal:%s" % g for g in getattr(scope, "self_goals", None) or []}
     subjects |= {"topic:%s" % t for t in getattr(scope, "self_topics", None) or []}
-    # The fleet tier's subject IS the routing decision: `keeps()` sends a card here only
-    # when the escalation ladder stored `target: fleet`, so `fleet` is this manager's own
-    # subject and nothing else becomes one. A goal- or topic-targeted card still refuses.
-    if getattr(scope, "is_fleet_manager", False):
-        subjects.add("fleet")
     return subjects
 
 

@@ -452,8 +452,10 @@ class FleetTierTest(unittest.TestCase):
         self.assertIn("fleet tier", why)
 
     def test_manager_subjects_carries_fleet_only_for_the_fleet_manager(self):
-        self.assertEqual(gac.manager_subjects(self._fleet_scope()),
-                         {"goal:%s" % GOAL, "fleet"})
+        """⚠️ `{"fleet"}` and nothing else — `self_goals` is every goal, so deriving
+        subjects from it would hand a fleet-spawned worker's goal-targeted approve card
+        to the fleet manager, bypassing the fleet-only admission contract."""
+        self.assertEqual(gac.manager_subjects(self._fleet_scope()), {"fleet"})
         self.assertEqual(gac.manager_subjects(_resolved_scope()), {"goal:%s" % GOAL})
 
     def test_a_fleet_approve_card_is_answerable(self):
@@ -496,6 +498,29 @@ class FleetRegistrationTest(unittest.TestCase):
 
     def test_returns_empty_with_no_registration(self):
         self.assertEqual(ss.fleet_manager_sid(), "")
+
+    def test_worker_manager_dir_honours_the_env_override(self):
+        """`SUPERVISOR_WORKER_MANAGER_DIR` — the same override its writer reads.
+
+        A reader pointed at a different directory than the writer is a silent no-op, and
+        the scripted E2E drives this path through that variable.
+        """
+        import os as _os
+        saved_fn = ss._worker_manager_dir
+        saved_env = _os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR")
+
+        def restore():
+            ss._worker_manager_dir = saved_fn
+            if saved_env is None:
+                _os.environ.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
+            else:
+                _os.environ["SUPERVISOR_WORKER_MANAGER_DIR"] = saved_env
+
+        self.addCleanup(restore)
+        ss._worker_manager_dir = saved_fn  # the real function, not the patched one
+        _os.environ["SUPERVISOR_WORKER_MANAGER_DIR"] = self.tmp.name
+        self._write("fleetenv", "fleet", "2026-12-14T09:00:00+00:00")
+        self.assertEqual(ss.fleet_manager_sid(), "fleetenv")
 
 
 class AdoptionTest(unittest.TestCase):

@@ -148,8 +148,17 @@ FLEET_BRANCH = "fleet"
 
 
 def _worker_manager_dir():
-    """The registration store `fleet-register.py` writes — the fleet tier's only identity."""
-    return os.path.join(os.path.expanduser("~"), ".claude", "state", "worker-manager")
+    """The registration store `fleet-register.py` writes — the fleet tier's only identity.
+
+    ⚠️ **The same two overrides its writer reads** — `attention-ask.py`'s
+    `_worker_manager_dir()` carries the same warning: a writer pointed at one
+    directory while a reader reads another is a silent no-op, and the scripted E2E
+    drives this path through `SUPERVISOR_WORKER_MANAGER_DIR`.
+    """
+    return os.path.expanduser(
+        os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR")
+        or os.environ.get("WORKER_MANAGER_STATE_DIR")
+        or "~/.claude/state/worker-manager")
 
 
 def fleet_manager_sid():
