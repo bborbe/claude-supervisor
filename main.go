@@ -1269,7 +1269,7 @@ func startFleetFaces(
 	// command paths that resolve one session keep the raw reader: a cached "no row"
 	// there authorises a spawn or misroutes a command.
 	ledgerSnapshot := pkg.NewLedgerSnapshot(ledger, pkg.DefaultLedgerSnapshotTTL, now)
-	startBoardDelivery(supervisor, decider, attentionURL)
+	startBoardDelivery(supervisor, decider, attentionURL, sessions)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
 	go startA2AGatePoll(ctx, a2aManager)

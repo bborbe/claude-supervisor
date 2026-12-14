@@ -403,8 +403,20 @@ run:
 # refuses to build when the identity is absent and requires a tagged HEAD, which
 # is what makes "identity absent → nothing is published" true rather than hopeful.
 #
+# The release watcher cuts the tag and the GitHub Release from a keychain-less
+# Kubernetes Job, so it cannot attach the assets. `scripts/release-watch.sh` closes
+# that gap on this machine: it finds the newest release that published with zero
+# assets and runs `scripts/release.sh` for it in a throwaway worktree at its tag.
+# The launchd job below runs that tick every five minutes, so no human runs anything.
+#
 #   make release         attach the signed assets to the published Release, push the cask
 #   make release-check   build and sign every target with --snapshot, publish nothing
+#   make release-watch   one tick of the watcher, by hand
+#   make install-release-watch  install the launchd job that runs the tick for you
+#
+# ⚠️ `install-release-watch` is a DEPLOY, not part of a merge: it changes what a
+# running launchd job does next. Run it deliberately, after the PR that ships the
+# script has merged and been released.
 
 .PHONY: release-check
 release-check:
@@ -413,3 +425,18 @@ release-check:
 .PHONY: release
 release:
 	./scripts/release.sh
+
+RELEASE_WATCH_LABEL ?= com.bborbe.release-watch
+RELEASE_WATCH_BIN ?= $(HOME)/.local/libexec/claude-supervisor/release-watch.sh
+
+.PHONY: release-watch
+release-watch:
+	./scripts/release-watch.sh
+
+.PHONY: install-release-watch
+install-release-watch:
+	mkdir -p "$(dir $(RELEASE_WATCH_BIN))" "$(HOME)/Library/LaunchAgents"
+	install -m 0755 scripts/release-watch.sh "$(RELEASE_WATCH_BIN)"
+	cp "launchd/$(RELEASE_WATCH_LABEL).plist" "$(HOME)/Library/LaunchAgents/"
+	-launchctl bootout gui/$$UID/$(RELEASE_WATCH_LABEL) 2>/dev/null
+	launchctl bootstrap gui/$$UID "$(HOME)/Library/LaunchAgents/$(RELEASE_WATCH_LABEL).plist"
