@@ -210,27 +210,59 @@ func loadSnapshots(stateDir, suffix, ownSession string, covered map[string]bool)
 func WeztermPanes(ctx context.Context) (map[string]bool, string) {
 	failure := PaneFailUnreadable
 	for _, budget := range []time.Duration{PaneListTimeout, PaneListRetryTimeout} {
-		cctx, cancel := context.WithTimeout(ctx, budget)
-		out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
-		cancel()
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				failure = PaneFailTimeout
-				continue
-			}
-			// A deterministic failure — a missing binary, a permission error. A second
-			// attempt cannot help.
-			failure = PaneFailUnreadable
+		panes, kind := weztermPanesOnce(ctx, budget)
+		if kind == "" {
+			return panes, ""
+		}
+		failure = kind
+		// Only a timeout is worth a second attempt; a deterministic failure — a
+		// missing binary, a permission error — cannot be helped by one.
+		if kind != PaneFailTimeout {
 			break
 		}
-		panes, ok := parsePaneList(out)
-		if !ok {
-			failure = PaneFailUnreadable
-			break
-		}
-		return panes, ""
 	}
 	return nil, failure
+}
+
+// weztermPanesOnce makes one `wezterm cli list` attempt inside budget.
+//
+// ⚠️ **The timeout test is the CONTEXT, not the error.** `exec.CommandContext`
+// kills the child on its deadline and `Output()` then reports `*exec.ExitError`
+// ("signal: killed"), never `context.DeadlineExceeded` — so testing the error made
+// this branch unreachable, sent a slow mux down the deterministic `unreadable`
+// path, and skipped the 30 s retry. That was a parity break with the Python
+// (`subprocess.TimeoutExpired`) and with `pkg/sweepgate/panefor.go`, which reads
+// `runCtx.Err()` for exactly this reason. Chunked review, 2026-12-13, chunk 5.
+//
+// The check runs BEFORE the deferred cancel, so our own deadline is still the
+// context's cause; a cancelled parent is not the mux being slow, and reporting it
+// as such would send the operator to restart a healthy GUI.
+func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]bool, string) {
+	cctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
+	if err != nil {
+		return nil, paneFailureFor(cctx.Err())
+	}
+	panes, ok := parsePaneList(out)
+	if !ok {
+		return nil, PaneFailUnreadable
+	}
+	return panes, ""
+}
+
+// paneFailureFor classifies one attempt from the CONTEXT's error.
+//
+// Passing the exec error here is the defect this function exists to prevent:
+// `exec.CommandContext` kills the child on its deadline, so `Output()` reports
+// `*exec.ExitError` and the timeout branch never fires. Only our own deadline is a
+// timeout; everything else — a missing binary, a permission error, a cancelled
+// parent — is deterministic.
+func paneFailureFor(ctxErr error) string {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return PaneFailTimeout
+	}
+	return PaneFailUnreadable
 }
 
 func parsePaneList(out []byte) (map[string]bool, bool) {

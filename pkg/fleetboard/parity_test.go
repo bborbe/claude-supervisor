@@ -96,6 +96,11 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		t := ginkgo.GinkgoT()
 		t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+		// The transcript root is the FIXTURE, never the developer's real
+		// ~/.claude/projects: Fresh walks it, and an unpinned root makes every
+		// board spec read (and stat) thousands of live files — measured 2026-12-14,
+		// 85 s for one spec.
+		t.Setenv("PROJECTS_DIR", filepath.Join(dir, "projects"))
 		t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
 		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
 		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
@@ -137,6 +142,11 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		t := ginkgo.GinkgoT()
 		t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+		// The transcript root is the FIXTURE, never the developer's real
+		// ~/.claude/projects: Fresh walks it, and an unpinned root makes every
+		// board spec read (and stat) thousands of live files — measured 2026-12-14,
+		// 85 s for one spec.
+		t.Setenv("PROJECTS_DIR", filepath.Join(dir, "projects"))
 		t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
 		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
 		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))

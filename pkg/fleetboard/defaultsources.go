@@ -82,9 +82,20 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 	}
 }
 
+// defaultColours runs the colour census over the SAME directories the board reads.
+//
+// `fleetcolours.Config` defaults its two dirs to the real `~/.claude` paths with no
+// env override, so passing an empty Config made the census ignore SESSIONS_DIR and
+// PROJECTS_DIR — the board would then colour sessions from a different registry than
+// the one it renders, and every board spec read the developer's live transcripts
+// (measured 2026-12-14: 83 s for one spec).
 func defaultColours(ctx context.Context) map[string]string {
 	out := map[string]string{}
-	for _, r := range fleetcolours.Read(ctx, fleetcolours.Config{}, "").Rows {
+	cfg := fleetcolours.Config{
+		SessionsDir: os.Getenv("SESSIONS_DIR"),
+		ProjectsDir: os.Getenv("PROJECTS_DIR"),
+	}
+	for _, r := range fleetcolours.Read(ctx, cfg, "").Rows {
 		out[r.SessionID] = r.Colour
 	}
 	return out
