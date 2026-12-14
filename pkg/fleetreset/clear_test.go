@@ -86,3 +86,40 @@ var _ = Describe("fleet-reset clear helpers", func() {
 		Expect(fleetreset.TaskDirs([]string{"/a", "/b"}, fleetreset.TaskDirDeps{})).To(Equal([]string{"/a", "/b"}))
 	})
 })
+
+var _ = Describe("fleet-reset task scan and atomic write", func() {
+	var dir string
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+	})
+
+	It("writes atomically through a temp sibling", func() {
+		path := filepath.Join(dir, "page.md")
+		Expect(os.WriteFile(path, []byte("old"), 0o644)).To(Succeed())
+		Expect(fleetreset.WriteAtomic(path, "new")).To(Succeed())
+		content, err := os.ReadFile(path)
+		Expect(err).To(BeNil())
+		Expect(string(content)).To(Equal("new"))
+		_, statErr := os.Stat(path + ".fleet-reset.tmp")
+		Expect(os.IsNotExist(statErr)).To(BeTrue(), "the temp sibling is renamed away")
+	})
+
+	It("scans task files in a stable order, skipping pages with no frontmatter", func() {
+		Expect(os.WriteFile(filepath.Join(dir, "b.md"), []byte("---\nstatus: next\n---\nbody\n"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "a.md"), []byte("---\nstatus: completed\n---\nbody\n"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "plain.md"), []byte("no frontmatter\n"), 0o644)).To(Succeed())
+		rows := fleetreset.ScanTasks([]string{dir})
+		Expect(rows).To(HaveLen(2), "the page with no frontmatter is skipped")
+		Expect(filepath.Base(rows[0].Path)).To(Equal("a.md"), "sorted by path")
+		Expect(rows[0].Status).To(Equal("completed"))
+		Expect(rows[1].Status).To(Equal("next"))
+		Expect(rows[0].Rest).To(Equal("\n---\nbody\n"))
+	})
+
+	It("reads claude_session_id, stripping quotes", func() {
+		Expect(fleetreset.SessionIDOf("\nclaude_session_id: abc-1\n")).To(Equal("abc-1"))
+		Expect(fleetreset.SessionIDOf("\nclaude_session_id: 'abc-2'\n")).To(Equal("abc-2"))
+		Expect(fleetreset.SessionIDOf("\nstatus: next\n")).To(BeEmpty())
+	})
+})

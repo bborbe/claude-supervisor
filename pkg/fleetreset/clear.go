@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
 )
 
 // ClearJSONDir empties a directory of `*.json` files and returns `(before, after)`.
@@ -114,3 +117,65 @@ func trimSpace(value string) string {
 	}
 	return value[start:end]
 }
+
+// WriteAtomic writes a file via a temp sibling and a rename, so a crash mid-write leaves
+// the previous file intact rather than a truncated one.
+func WriteAtomic(path, text string) error {
+	tmp := path + ".fleet-reset.tmp"
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// TaskRow is one task file the strip can touch.
+type TaskRow struct {
+	Path        string
+	Status      string
+	Frontmatter string
+	Rest        string
+}
+
+// ScanTasks returns every task file under the dirs, in a stable order.
+//
+// ⚠️ **A page with no frontmatter is skipped, not returned with an empty block.** The strip
+// rewrites what it is given, and a page it cannot parse is one it must not touch.
+func ScanTasks(dirs []string) []TaskRow {
+	rows := make([]TaskRow, 0, len(dirs))
+	for _, dir := range dirs {
+		paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
+		if err != nil {
+			continue
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				continue
+			}
+			frontmatter, rest := SplitFrontmatter(string(raw))
+			if frontmatter == nil {
+				continue
+			}
+			rows = append(rows, TaskRow{
+				Path:        path,
+				Status:      FrontmatterStatus(*frontmatter),
+				Frontmatter: *frontmatter,
+				Rest:        rest,
+			})
+		}
+	}
+	return rows
+}
+
+// SessionIDOf is the task's `claude_session_id`, or "" when it carries none.
+func SessionIDOf(frontmatter string) string {
+	match := sessionIDPattern.FindStringSubmatch(frontmatter)
+	if match == nil {
+		return ""
+	}
+	return trimSpace(strings.Trim(match[1], `'"`))
+}
+
+// sessionIDPattern matches a top-level `claude_session_id:` value.
+var sessionIDPattern = regexp.MustCompile(`(?m)^claude_session_id:\s*(\S+)`)
