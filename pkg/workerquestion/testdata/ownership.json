@@ -1,0 +1,1552 @@
+{
+ "classify": [
+  {
+   "entrypoint": "cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "",
+   "session_id": "plain-worker",
+   "verdict": "worker"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-tab-session",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-tab-session",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-tab-session",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "operator-session",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "operator-session",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "operator-session",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "operator-session",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "headless-session",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "headless-session",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "headless-session",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "headless-session",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": {},
+   "reason": "not-a-worker",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "plain-worker",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "mgr-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "human-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "headless-explicit",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "sdk-cli",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": "",
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "absent",
+   "verdict": "allow"
+  },
+  {
+   "entrypoint": null,
+   "ledger": null,
+   "reason": "ledger-unreadable",
+   "session_id": "absent",
+   "verdict": "allow"
+  }
+ ],
+ "is_headless": [
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "mgr-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "human-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": true,
+   "session_id": "headless-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "plain-worker"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "role-null"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "mode-null"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": true,
+   "session_id": "mgr-headless"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "absent"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": ""
+  }
+ ],
+ "is_human": [
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "mgr-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": true,
+   "session_id": "human-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "headless-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "plain-worker"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "role-null"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "mode-null"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "mgr-headless"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "absent"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": ""
+  }
+ ],
+ "is_manager": [
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": true,
+   "session_id": "mgr-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "human-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "headless-explicit"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "plain-worker"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "role-null"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": "mode-null"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": true,
+   "session_id": "mgr-headless"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": true,
+   "session_id": "absent"
+  },
+  {
+   "ledger": {
+    "headless-explicit": {
+     "mode": "headless"
+    },
+    "human-explicit": {
+     "role": "human"
+    },
+    "mgr-explicit": {
+     "role": "manager"
+    },
+    "mgr-headless": {
+     "mode": "headless",
+     "role": "manager"
+    },
+    "mode-null": {
+     "mode": null
+    },
+    "plain-worker": {},
+    "role-null": {
+     "role": null
+    }
+   },
+   "out": false,
+   "session_id": ""
+  }
+ ]
+}

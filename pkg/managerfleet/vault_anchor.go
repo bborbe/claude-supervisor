@@ -26,13 +26,15 @@ var taskTerminal = map[string]bool{
 	"hold":      true,
 }
 
-// pageTerminal is `PAGE_TERMINAL`, the goal/topic rule. Narrower than the task set
-// on purpose: `hold` on a goal or topic is a parked page whose manager still holds
-// it, not a finished one — so a goal manager on `hold` is refused, and a task on
-// `hold` is closed.
-var pageTerminal = map[string]bool{
+// pageClosable is `PAGE_CLOSABLE`, the goal/topic rule. Narrower than the task set
+// on purpose, and wider than "finished": `hold` is the operator's park — the page
+// is not being worked, so the session holding it must not keep a fleet slot. It is
+// not a finished page, which is why this is named closable rather than terminal:
+// the flag survives, and the flagged tick reopens the row when the hold is lifted.
+var pageClosable = map[string]bool{
 	"completed": true,
 	"aborted":   true,
+	"hold":      true,
 }
 
 // productionTouchingMarker is the checkbox marker that declares an operator gate.
@@ -77,7 +79,7 @@ func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
 // here: a terminal status (the task and goal/topic sets differ), a future
 // `defer_date`, and an operator stand-down (`stopped: true`). Implementing only
 // the status arm would refuse a task the operator deliberately stopped, and would
-// admit a goal parked on `hold` — both wrong in opposite directions.
+// refuse a goal the operator parked on `hold` — whose session must not keep a slot.
 func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	a.load()
 	row, ok := a.rows[sessionID]
@@ -86,7 +88,7 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	}
 	terminal := taskTerminal
 	if a.kinds[sessionID] != "task" {
-		terminal = pageTerminal
+		terminal = pageClosable
 	}
 	if terminal[strings.ToLower(strings.TrimSpace(row.Status))] {
 		return false

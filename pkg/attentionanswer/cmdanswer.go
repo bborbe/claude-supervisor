@@ -34,6 +34,9 @@ func CmdAnswer(
 		if !asStatus(err, &status) || status.Code != 404 {
 			if asStatus(err, &status) {
 				_, _ = fmt.Fprintf(out, "FAILED: store returned %d for %s\n", status.Code, itemID)
+				if explanation := StoreExplanation(status.Body); explanation != "" {
+					_, _ = fmt.Fprintf(out, "REASON: %s\n", explanation)
+				}
 			} else {
 				return storeFailure(ctx, cfg, err, out)
 			}

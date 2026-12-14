@@ -30,15 +30,6 @@ const (
 // because the owning tick reports the same row.
 const ReasonForeignVault = "foreign-vault"
 
-// openableCacheTTL bounds how stale the openable route's row set may be.
-//
-// It is deliberately short: the route reports what the tick WOULD do this cycle,
-// and a manager reads it to decide whether to open a row itself. Five seconds is
-// shorter than any caller's poll interval, so a manager polling in a loop still
-// sees each tick's fresh verdict, while five requests inside one second cost one
-// download instead of five.
-const openableCacheTTL = 5 * time.Second
-
 type OpenableEntry struct {
 	Vault     string `json:"vault"`
 	Kind      string `json:"kind"`
@@ -159,38 +150,52 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 	return out, nil
 }
 
-// openableRowsCached serves the openable route's row set from a short-lived cache.
+// openableRowsCached serves the openable route's row set from the last tick's read.
 //
-// The route runs the tick's whole read per request, so a manager polling it once a
-// minute used to download the entire vault once a minute — the same allocation the
-// per-tick snapshot removes, arriving on a request path instead. The TTL is
-// openableCacheTTL (5 s) and the staleness bound it carries is exactly that: the
-// route may report a verdict up to five seconds old, which is shorter than any
-// caller's poll interval and far shorter than the tick interval whose verdict it
-// echoes.
+// The tick already reads the whole eligible set once per interval. The route used
+// to repeat that read per board request, bounded only by a 5 s TTL — shorter than
+// any caller's poll interval, so every poll paid a full vault download (measured
+// 2026-12-13: 5.6 s, 7.0 s, 7.2 s, 14.3 s, and one HTTP 500 after 19 s).
 //
-// The mutex is held across the read on purpose. Concurrent requests then share one
-// download rather than racing several; the alternative — read outside the lock and
-// store after — lets N simultaneous callers each pay for a full read, which is the
-// cost this exists to remove.
+// publishOpenableRows stores each tick's row set here, so a request serves the
+// verdict the tick just computed: no vault read, and never staler than one tick.
+// Only a set older than twice the interval — the tick has stopped landing reads —
+// falls back to a direct read. That read is slow, but a daemon whose tick is dead
+// is already broken and a wrong fast answer would hide it.
 //
-// A FAILED read is not cached: the error is returned to this caller and the next
-// request retries immediately, because an outage is exactly when a stale "nothing
-// to do" answer would be most misleading.
+// The mutex is held across the fallback read on purpose: concurrent requests then
+// share one download rather than racing several.
+//
+// A FAILED fallback read is not cached, because an outage is exactly when a stale
+// "nothing to do" answer would mislead.
 func (t *FlaggedTick) openableRowsCached(ctx context.Context) ([]FlaggedRow, error) {
 	t.openableMu.Lock()
 	defer t.openableMu.Unlock()
 	now := t.now()
-	if !t.openableAt.IsZero() && now.Sub(t.openableAt) < openableCacheTTL {
+	if !t.openableAt.IsZero() && now.Sub(t.openableAt) < t.openableServeBound() {
 		return t.openableRows, nil
 	}
 	rows, err := t.Source.Rows(ctx)
 	if err != nil {
-		// A failed read is NOT cached: the next request retries immediately, because
-		// an outage is exactly when a stale "nothing to do" answer would mislead.
 		t.openableRows, t.openableAt = nil, time.Time{}
 		return nil, err
 	}
 	t.openableRows, t.openableAt = rows, now
 	return rows, nil
+}
+
+// openableServeBound is how old a published row set may be before the route stops
+// trusting it: two tick intervals, so one slow or skipped tick still serves the
+// last good set and a tick that stopped landing reads does not serve forever.
+func (t *FlaggedTick) openableServeBound() time.Duration {
+	return 2 * t.intervalOrDefault()
+}
+
+// publishOpenableRows records the row set a tick just decided on, so the
+// read-only Openable endpoint serves the tick's own result instead of paying a
+// full vault read per board poll.
+func (t *FlaggedTick) publishOpenableRows(rows []FlaggedRow, at time.Time) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	t.openableRows, t.openableAt = rows, at
 }

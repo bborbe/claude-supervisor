@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,29 @@ type AttentionPostRequest struct {
 	InterruptClass  string
 	Payload         string
 	AnswerMechanism string
+	// Context is what the card is blocked on and why it matters. Omitted when empty.
+	Context string
+	// Risk is the declared risk, or empty for "declared nothing". Omitted when empty.
+	Risk string
+	// Options are the selectable labels on a `pick` card.
+	//
+	// ⚠️ **A pick card without them cannot be answered**: the answer names one of these
+	// labels, so a card posted bare leaves the asker with nothing to adopt. Omitted when nil.
+	Options []AttentionOption
+	// ExpiresAt is the card's deadline as an RFC3339 stamp. Omitted when empty.
+	//
+	// ⚠️ **Without a bound a card nobody answers lives on the board forever**, which is why
+	// every question poster sets one.
+	ExpiresAt string
+}
+
+// AttentionOption is one selectable label on a pick card.
+//
+// At most one may be Recommended: the store enforces the same rule, and a card with several
+// recommendations is a nudge the question never carried.
+type AttentionOption struct {
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended"`
 }
 
 // AttentionPoster posts a condition card and returns the store's item id.
@@ -59,7 +83,7 @@ func (p *attentionPoster) Post(
 	ctx context.Context,
 	request AttentionPostRequest,
 ) (string, error) {
-	body := map[string]string{
+	body := map[string]any{
 		"producer_id":      request.ProducerID,
 		"producer_kind":    request.ProducerKind,
 		"liveness_ref":     request.LivenessRef,
@@ -67,6 +91,21 @@ func (p *attentionPoster) Post(
 		"interrupt_class":  request.InterruptClass,
 		"payload":          request.Payload,
 		"answer_mechanism": request.AnswerMechanism,
+	}
+	// ⚠️ **Omitted rather than sent empty.** The schema treats an absent `context` and an absent
+	// `expires_at` as pre-change/optional values, while "" would be a *present* field holding
+	// nothing — the same distinction attention-answer.py draws for `resolved_by`.
+	if request.Risk != "" {
+		body["risk"] = request.Risk
+	}
+	if request.Context != "" {
+		body["context"] = request.Context
+	}
+	if len(request.Options) > 0 {
+		body["options"] = request.Options
+	}
+	if request.ExpiresAt != "" {
+		body["expires_at"] = request.ExpiresAt
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -103,6 +142,89 @@ func (p *attentionPoster) Post(
 // AttentionCloser withdraws a card this process posted.
 type AttentionCloser interface {
 	Close(ctx context.Context, itemID string) error
+}
+
+// AttentionItem is the slice of a stored card a poller reads.
+type AttentionItem struct {
+	ItemID string `json:"item_id"`
+	// State is the store's own word: `open`, `answered`, or another terminal.
+	State string `json:"state"`
+	// AnsweredBy names the surface that moved the item, or empty while open.
+	AnsweredBy string `json:"answered_by"`
+	// Answer is the single-question content: `{kind, value, values}`.
+	Answer map[string]any `json:"answer"`
+}
+
+// AttentionItemReader reads one card.
+//
+// ⚠️ **This is the poll half the poster never had.** A producer could post a card and withdraw
+// it, but nothing could ask what had become of it, so a question poster had no way to learn its
+// own answer.
+type AttentionItemReader interface {
+	Fetch(ctx context.Context, itemID string) (AttentionItem, error)
+}
+
+// Fetch reads one card: GET /api/1.0/attention/{itemID}.
+func (p *attentionPoster) Fetch(ctx context.Context, itemID string) (AttentionItem, error) {
+	req, err := http.NewRequestWithContext(
+		ctx, http.MethodGet, p.baseURL+AttentionPath+"/"+itemID, nil,
+	)
+	if err != nil {
+		return AttentionItem{}, errors.Wrapf(ctx, err, "build attention item request failed")
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return AttentionItem{}, errors.Wrapf(ctx, err, "fetch attention item failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return AttentionItem{}, errors.Errorf(ctx, "attention store answered %d", resp.StatusCode)
+	}
+	var item AttentionItem
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&item); err != nil {
+		return AttentionItem{}, errors.Wrapf(ctx, err, "decode attention item failed")
+	}
+	return item, nil
+}
+
+// DescribeAnswer renders one `answer` entry, or "" when it carries no kind.
+//
+// The shape is the schema's `answer`: `{kind: option|skip|text, value, values}`. ⚠️ **A `skip`
+// carries no value and renders as the bare word** — printing `skip ` with nothing after it reads
+// as a truncated option answer. `values` is a multi-select question's several labels.
+func DescribeAnswer(answer map[string]any) string {
+	kind, _ := answer["kind"].(string)
+	if kind == "" {
+		return ""
+	}
+	if values, ok := answer["values"].([]any); ok && len(values) > 0 {
+		parts := make([]string, 0, len(values))
+		for _, v := range values {
+			parts = append(parts, describeValue(v))
+		}
+		return kind + ": " + strings.Join(parts, ", ")
+	}
+	if value := describeValue(answer["value"]); value != "" {
+		return kind + ": " + value
+	}
+	return kind
+}
+
+// describeValue renders one answer value the way the Python's `str()` did.
+func describeValue(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case float64:
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	case bool:
+		return strconv.FormatBool(v)
+	default:
+		return ""
+	}
 }
 
 // Close withdraws one card: POST /api/1.0/attention/{itemID}/close with NO body.
@@ -145,7 +267,15 @@ type OpenCardReader interface {
 }
 
 // NewBoardOpenCards creates an OpenCardReader over the attention store.
+//
+// A nil store yields a nil reader: a daemon started without a store has nothing
+// to read, and the caller treats nil as "no store configured", never as an
+// unreadable one. Returning a non-nil reader over a nil store would make
+// OpenSessionIDs panic on the first call.
 func NewBoardOpenCards(store BoardStore) OpenCardReader {
+	if store == nil {
+		return nil
+	}
 	return &boardOpenCards{store: store}
 }
 
@@ -153,7 +283,45 @@ type boardOpenCards struct {
 	store BoardStore
 }
 
-// OpenSessionIDs reads the open items and keeps their producer ids.
+// excludedOpenCardDedupPrefixes names the card classes that carry no operator
+// decision and must not be presented as open.
+//
+// ⚠️ This is a reader-side STOPGAP, not the structural fix. The cards are
+// posted by a producer that should not post them at all; that half is owned by
+// the vault row "Stop the Other Manager-Kind Producers Posting Ack-Only
+// Cards". Until it lands, a card whose dedup key names one of these classes is
+// dropped from the open set so `pending_permissions`, the parked probe, the
+// terminal-task read and the fleet pusher do not report a decision that does
+// not exist.
+//
+// Every entry is a dedup-key PREFIX. A report card — `broken-rows`,
+// `stalled-row`, `github-actions-usage-meter`, `vault-probe|`,
+// `keeper-census-*`, `exit-observer-silent-*` — matches none of them and is
+// kept. Under-showing a real report is the failure this list exists to
+// prevent, so the list stays explicit and a new producer is kept by default.
+//
+// ⚠️ `park:` is deliberately ABSENT. A `park:<sid8>` card exists only for a
+// session with no other open card, so dropping it would flip `CardProbe` to
+// "answered" for a session that is still parked and remove the branch-session
+// row `pending_permissions` exists to surface. Its lifecycle is the
+// re-registration's own retract/close leg.
+var excludedOpenCardDedupPrefixes = []string{
+	"topic-rung-probe-",
+}
+
+// excludedOpenCard reports whether a card's dedup key names a no-decision
+// class. An empty dedup key matches nothing and is kept.
+func excludedOpenCard(item BoardItem) bool {
+	for _, prefix := range excludedOpenCardDedupPrefixes {
+		if strings.HasPrefix(item.DedupKey, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenSessionIDs reads the open items and keeps their producer ids, dropping
+// the classes excludedOpenCardDedupPrefixes names.
 func (b *boardOpenCards) OpenSessionIDs(ctx context.Context) (map[string]struct{}, error) {
 	items, err := b.store.Open(ctx)
 	if err != nil {
@@ -162,6 +330,9 @@ func (b *boardOpenCards) OpenSessionIDs(ctx context.Context) (map[string]struct{
 	ids := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		if item.ProducerID == "" {
+			continue
+		}
+		if excludedOpenCard(item) {
 			continue
 		}
 		ids[item.ProducerID] = struct{}{}

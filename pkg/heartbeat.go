@@ -196,6 +196,28 @@ func WithHeadlessLookup(lookup HeadlessSessionLookup) HeartbeatPosterOption {
 	}
 }
 
+// WithTabRecords stops the poster stamping an interactive tab the tab record
+// writer owns.
+//
+// ⚠️ **The tab arm of the session record owns a tab's activity now.** A tab's
+// own hooks write its activity, question and close, and the daemon's tab record
+// writer posts them; the poster's constant `idle` would be a second, wrong
+// answer for the same session — exactly the two-answers defect the record
+// removes.
+//
+// ⚠️ **The poster skips a tab only once the writer's bind has SUCCEEDED.** It
+// asks the owner per entry rather than skipping every `entrypoint: cli` tab: a
+// tab whose bind failed — during an attention-controller outage, or a permanent
+// 401 when the daemon holds no spawner token — is posted by neither path, so
+// skipping it on the entrypoint alone would make it invisible. A nil owner skips
+// nothing, which is the safe direction: a tab with no writer keeps its heartbeat
+// row as its only published state.
+func WithTabRecords(owner TabRecordOwner) HeartbeatPosterOption {
+	return func(p *heartbeatPoster) {
+		p.tabRecords = owner
+	}
+}
+
 type heartbeatPoster struct {
 	registry SessionRegistry
 	client   HeartbeatClient
@@ -206,7 +228,11 @@ type heartbeatPoster struct {
 	// headless identifies the children whose state the session record owns, so the
 	// poster stops stamping them. Nil keeps the old behaviour for every entry.
 	headless HeadlessSessionLookup
-	interval time.Duration
+	// tabRecords is the tab record writer's ownership predicate. The poster skips
+	// a tab only when the writer owns it — see WithTabRecords. Nil keeps the old
+	// behaviour: every tab is stamped.
+	tabRecords TabRecordOwner
+	interval   time.Duration
 }
 
 // terminalLedgerStatuses is the ledger's terminal vocabulary — the statuses that
@@ -283,6 +309,23 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 		// event stream, so the poster must not also stamp it with a constant
 		// `idle`: two answers for one session is the defect the record removes.
 		if p.headless != nil && p.headless.Headless(ctx, entry.SessionID) {
+			continue
+		}
+		// An interactive tab's activity is written to the session record from its
+		// own hook files, so the poster must not also stamp it with a constant
+		// `idle` — two answers for one session is the defect the record removes.
+		//
+		// ⚠️ The test is the tab writer's OWN ownership, not the registry's
+		// `entrypoint`. The entrypoint says the session is a tab, but the tab
+		// writer only owns it once its token bind SUCCEEDED; skipping on the
+		// entrypoint alone would make a tab whose bind failed — an
+		// attention-controller outage, or a permanent 401 with no spawner token —
+		// invisible to both paths. Until the bind succeeds the poster keeps
+		// stamping, so the tab always has one published state. An entry with an
+		// empty entrypoint (older than the field) is still stamped, which is the
+		// pre-existing behaviour for it.
+		if p.tabRecords != nil && entry.Entrypoint == "cli" &&
+			p.tabRecords.Owns(entry.SessionID) {
 			continue
 		}
 		if err := p.client.Post(ctx, HeartbeatRow{
