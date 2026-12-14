@@ -16,7 +16,9 @@ import (
 func Run(argv []string, out, errOut io.Writer) int {
 	var digest string
 	var check, status bool
-	var leg, notRun string
+	var leg string
+	var notRun string
+	var notRunSet bool
 	var count *int
 	var floor, exact bool
 
@@ -27,35 +29,63 @@ func Run(argv []string, out, errOut io.Writer) int {
 	}
 
 	for index := 0; index < len(argv); index++ {
-		switch argv[index] {
-		case "--digest":
-			if index+1 < len(argv) {
-				digest = argv[index+1]
-				index++
+		// `--flag=value` is the same argument as `--flag value`; argparse accepts both and
+		// callers write both, so a parser that only understood the second spelling would
+		// reject a correct invocation with "unrecognized arguments".
+		name, inline, inlineSet := strings.Cut(argv[index], "=")
+		// argparse refuses a token that looks like another option rather than swallowing it,
+		// so `--digest --check` is a missing argument, not a path named "--check". A negative
+		// number is the one token argparse still accepts as a value.
+		value := func() (string, bool) {
+			if inlineSet {
+				return inline, true
 			}
+			if index+1 >= len(argv) {
+				return "", false
+			}
+			candidate := argv[index+1]
+			if candidate != "-" && strings.HasPrefix(candidate, "-") {
+				if _, err := strconv.Atoi(candidate); err != nil {
+					return "", false
+				}
+			}
+			index++
+			return candidate, true
+		}
+
+		switch name {
+		case "--digest":
+			read, ok := value()
+			if !ok {
+				return usage("argument --digest: expected one argument")
+			}
+			digest = read
 		case "--check":
 			check = true
 		case "--status":
 			status = true
 		case "--leg":
-			if index+1 < len(argv) {
-				leg = argv[index+1]
-				index++
+			read, ok := value()
+			if !ok {
+				return usage("argument --leg: expected one argument")
 			}
+			leg = read
 		case "--not-run":
-			if index+1 < len(argv) {
-				notRun = argv[index+1]
-				index++
+			read, ok := value()
+			if !ok {
+				return usage("argument --not-run: expected one argument")
 			}
+			notRun, notRunSet = read, true
 		case "--count":
-			if index+1 < len(argv) {
-				value, err := strconv.Atoi(argv[index+1])
-				if err != nil {
-					return usage("argument --count: invalid int value")
-				}
-				count = &value
-				index++
+			read, ok := value()
+			if !ok {
+				return usage("argument --count: expected one argument")
 			}
+			parsed, err := strconv.Atoi(read)
+			if err != nil {
+				return usage(fmt.Sprintf("argument --count: invalid int value: '%s'", read))
+			}
+			count = &parsed
 		case "--floor":
 			floor = true
 		case "--exact":
@@ -68,26 +98,26 @@ func Run(argv []string, out, errOut io.Writer) int {
 	if digest == "" {
 		return usage("the following arguments are required: --digest")
 	}
-	if !check && !status && count == nil && notRun == "" {
+	if !check && !status && count == nil && !notRunSet {
 		return usage("one of --check, --status, --count or --not-run is required")
 	}
-	if status && (check || leg != "" || count != nil || notRun != "") {
+	if status && (check || leg != "" || count != nil || notRunSet) {
 		return usage("--status takes no --check, --leg, --count or --not-run")
 	}
-	if count != nil && notRun != "" {
+	if count != nil && notRunSet {
 		return usage("--count and --not-run are mutually exclusive")
 	}
 	if floor && exact {
 		return usage("--floor and --exact are mutually exclusive")
 	}
-	if check && (leg != "" || count != nil || notRun != "") {
+	if check && (leg != "" || count != nil || notRunSet) {
 		return usage("--check takes no --leg, --count or --not-run")
 	}
 	if count != nil && *count < 0 {
 		return usage("--count cannot be negative — a negative reading is not a count")
 	}
 	reason := ""
-	if notRun != "" {
+	if notRunSet {
 		reason = strings.TrimSpace(notRun)
 		if reason == "" {
 			return usage("--not-run needs a reason — an empty one reads as no line at all")
