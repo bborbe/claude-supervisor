@@ -98,4 +98,25 @@ var _ = ginkgo.Describe("ListRunning fallback policy", func() {
 		// Two requests: the refused filtered read, then the full list.
 		gomega.Expect(calls.Load()).To(gomega.BeEquivalentTo(2))
 	})
+
+	ginkgo.It("keeps the body detail for a 400 that is not unknown_filter", func() {
+		var calls atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"bad_request","detail":"vault_list_unavailable"}`))
+		}))
+		defer server.Close()
+
+		client := HTTPVaultAPIClient{BaseURL: server.URL, Timeout: DefaultVaultAPITimeout}
+		rows, err := client.ListRunning(ctx, "task")
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIFilterUnsupported)).To(gomega.BeFalse())
+		// The body is read once: a non-unknown_filter 400 keeps its detail.
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("vault_list_unavailable"))
+		gomega.Expect(calls.Load()).To(gomega.BeEquivalentTo(1))
+	})
 })

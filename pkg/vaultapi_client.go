@@ -655,28 +655,28 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 		)
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode == http.StatusBadRequest {
-		// The only status that means "this filter is not implemented". The body
-		// names it (`unknown_filter`); a 400 without that token is some other
-		// refusal and stays an outage.
-		snippet, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		if strings.Contains(string(snippet), "unknown_filter") {
+	if response.StatusCode != http.StatusOK {
+		// Carry the body: vault-api's 503s put a stable discriminator there
+		// ({"status":"starting"}, {"error":"index_not_fresh"},
+		// {"error":"vault_list_unavailable"}), and without it every failure
+		// reads as an opaque "answered 503" that cannot be traced to a source.
+		// Read ONCE: the 400 branch shares this body, and a second read would
+		// find the stream drained and lose the detail for a non-unknown_filter
+		// 400.
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		text := strings.TrimSpace(string(detail))
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_filter") {
+			// The only status that means "this filter is not implemented". A 400
+			// without that token is some other refusal and stays an outage.
 			return errors.Wrapf(
 				ctx,
 				ErrVaultAPIFilterUnsupported,
 				"vault-api answered 400 for %s after %s: %s",
 				path,
 				time.Since(started).Round(time.Millisecond),
-				strings.TrimSpace(string(snippet)),
+				text,
 			)
 		}
-	}
-	if response.StatusCode != http.StatusOK {
-		// Carry the body: vault-api's 503s put a stable discriminator there
-		// ({"status":"starting"}, {"error":"index_not_fresh"},
-		// {"error":"vault_list_unavailable"}), and without it every failure
-		// reads as an opaque "answered 503" that cannot be traced to a source.
-		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
@@ -684,7 +684,7 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 			response.StatusCode,
 			path,
 			time.Since(started).Round(time.Millisecond),
-			strings.TrimSpace(string(detail)),
+			text,
 		)
 	}
 	body, err := io.ReadAll(response.Body)
