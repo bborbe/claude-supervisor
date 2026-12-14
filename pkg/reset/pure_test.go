@@ -5,6 +5,7 @@
 package reset_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -328,5 +329,55 @@ var _ = ginkgo.Describe("GoalsOf and TrackedSet", func() {
 		gomega.Expect(joined).To(gomega.ContainSubstring("ViaGoal"),
 			"a task declaring the member in goals: is tracked too")
 		gomega.Expect(joined).NotTo(gomega.ContainSubstring("Other"))
+	})
+})
+
+var _ = ginkgo.Describe("Main", func() {
+	base := func(out *bytes.Buffer, resolved bool) reset.MainDeps {
+		return reset.MainDeps{
+			Stdout: out, Stderr: &bytes.Buffer{},
+			SessionID:  "abcdef123456",
+			ReadState:  func(string) map[string]any { return map[string]any{"vault": "V"} },
+			WriteState: func(string, map[string]any) error { return nil },
+			VaultConfig: func(string) *reset.VaultConfig {
+				return &reset.VaultConfig{Name: "V", Path: "/v"}
+			},
+			Resolve: func(string, bool, reset.VaultConfig) (reset.Resolved, bool) {
+				if !resolved {
+					return reset.Resolved{Lines: []string{"  miss     explicit: Ghost"}}, false
+				}
+				return reset.Resolved{
+					Subject: "S", Branch: "goal", Page: "/v/24 Goals/S.md", Source: "explicit",
+					Lines: []string{"  used     explicit: S"},
+				}, true
+			},
+			Digest:     func(string, string, bool) ([]string, error) { return []string{"digest"}, nil },
+			Revalidate: func(string, bool) ([]string, error) { return []string{"reval"}, nil },
+			Tracked:    func(string, string, string, reset.VaultConfig) ([]string, error) { return []string{"tracked"}, nil },
+			StateDir:   func() string { return "/tmp/state" },
+			Now:        func() string { return "T" },
+		}
+	}
+
+	ginkgo.It("returns 3 when no subject resolves, distinct from a failure", func() {
+		var out bytes.Buffer
+		gomega.Expect(reset.Main(nil, base(&out, false))).To(gomega.Equal(3),
+			"exit 3 means 'pass a subject', not 'something broke'")
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("No subject resolves"))
+	})
+
+	ginkgo.It("runs all four steps when a subject resolves", func() {
+		var out bytes.Buffer
+		gomega.Expect(reset.Main(nil, base(&out, true))).To(gomega.Equal(0))
+		for _, step := range []string{"1. subject", "2. sweep-gate digest", "3. ledger re-validation", "4. tracked set"} {
+			gomega.Expect(out.String()).To(gomega.ContainSubstring(step))
+		}
+	})
+
+	ginkgo.It("refuses without a session id", func() {
+		var out bytes.Buffer
+		d := base(&out, true)
+		d.SessionID = ""
+		gomega.Expect(reset.Main(nil, d)).To(gomega.Equal(2))
 	})
 })
