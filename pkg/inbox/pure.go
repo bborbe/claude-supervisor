@@ -268,3 +268,92 @@ func expandHome(path string) string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, strings.TrimPrefix(path, "~"))
 }
+
+// NotLive are the statuses that are not inbox work.
+var NotLive = map[string]bool{
+	"completed": true, "aborted": true, "backlog": true, "hold": true,
+}
+
+// ScanDeps are the reads a scan needs.
+type ScanDeps struct {
+	// ListDir lists a directory's entries, or reports why it could not.
+	ListDir func(path string) ([]string, error)
+	// ReadFile reads a page.
+	ReadFile func(path string) (string, error)
+	// IsDir reports whether a path is a directory.
+	IsDir func(path string) bool
+	// Approved is the operator-flag predicate over the RAW frontmatter block.
+	Approved func(rawFrontmatter string) bool
+}
+
+// ScannedRow is one row the caller asked for.
+type ScannedRow struct {
+	Group     string
+	Title     string
+	Vault     string
+	Why       string
+	Goals     []string
+	BlockedBy []string
+}
+
+// Scan is every row the caller asked for, plus the skipped reasons.
+//
+// ⚠️ **`inboxOnly` keeps only `phase: todo` rows — the inbox population. `--locate` passes
+// false, because a caller resolving a name it already holds is NOT asking the inbox
+// question.** Ready's input is the *complement* of the inbox: Gate 1 refuses an unflagged
+// `phase: todo` row and proceeds only on approved ones, so a resolver scoped to `phase:
+// todo` resolves precisely the set ready must reject (measured 2026-10-05).
+//
+// ⚠️ **A skipped vault or page is REPORTED, never silently dropped.** An unreadable
+// directory that vanishes from the report makes a partial scan read as a complete one.
+func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]ScannedRow, []string) {
+	var rows []ScannedRow
+	var skipped []string
+	for _, vault := range vaults {
+		if only != "" && vault.Name != only {
+			continue
+		}
+		dir := filepath.Join(vault.Path, vault.TasksDir)
+		if !deps.IsDir(dir) {
+			skipped = append(skipped, vault.Name+" (no "+vault.TasksDir+"/)")
+			continue
+		}
+		entries, err := deps.ListDir(dir)
+		if err != nil {
+			skipped = append(skipped, vault.Name+" ("+err.Error()+")")
+			continue
+		}
+		sort.Strings(entries)
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry, ".md") {
+				continue
+			}
+			text, err := deps.ReadFile(filepath.Join(dir, entry))
+			if err != nil {
+				skipped = append(skipped, vault.Name+"/"+entry+" ("+err.Error()+")")
+				continue
+			}
+			fm, body := Parse(text)
+			// An operator-flagged `todo` row is approved, so it is not inbox work.
+			if inboxOnly && (fm["phase"] != "todo" || NotLive[fm["status"]] ||
+				(deps.Approved != nil && deps.Approved(text))) {
+				continue
+			}
+			title := strings.TrimSuffix(entry, ".md")
+			if inboxOnly && IsRecurring(fm, title) {
+				continue
+			}
+			group := TopicOf(fm, body, vault.HasTopics)
+			if group == "" {
+				group = vault.Name
+			}
+			rows = append(rows, ScannedRow{
+				Group: group, Title: title, Vault: vault.Name,
+				Why:       WhyItMatters(body),
+				Goals:     Names(fm["goals"]),
+				BlockedBy: Names(fm["blocked_by"]),
+			})
+		}
+	}
+	return rows, skipped
+}
