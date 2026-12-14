@@ -163,3 +163,57 @@ var _ = Describe("LoadVaults", func() {
 		Expect(vaults).To(BeEmpty())
 	})
 })
+
+var _ = Describe("Scan", func() {
+	pages := map[string]string{
+		"/v/25 Tasks/todo.md":  "---\nphase: todo\n---\n\n# Impact\n\nWhy it matters.\n",
+		"/v/25 Tasks/done.md":  "---\nphase: execution\n---\nBody\n",
+		"/v/25 Tasks/dead.md":  "---\nphase: todo\nstatus: completed\n---\nBody\n",
+		"/v/25 Tasks/recur.md": "---\nphase: todo\nrecurring: weekly\n---\nBody\n",
+		"/v/25 Tasks/topic.md": "---\nphase: todo\ntopics: '[[My Topic]]'\n---\nBody\n",
+	}
+	deps := inbox.ScanDeps{
+		IsDir: func(string) bool { return true },
+		ListDir: func(string) ([]string, error) {
+			return []string{"todo.md", "done.md", "dead.md", "recur.md", "topic.md", "skip.txt"}, nil
+		},
+		ReadFile: func(path string) (string, error) { return pages[path], nil },
+		Approved: func(string) bool { return false },
+	}
+	vaults := []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25 Tasks", HasTopics: true}}
+
+	It("keeps only phase:todo rows and drops recurring ones", func() {
+		rows, skipped := inbox.Scan(vaults, "", true, deps)
+		titles := []string{}
+		for _, row := range rows {
+			titles = append(titles, row.Title)
+		}
+		Expect(titles).To(ConsistOf("todo", "topic"),
+			"done is execution, dead is completed, recur is a cadence, skip.txt is not markdown")
+		Expect(skipped).To(BeEmpty())
+	})
+
+	It("keeps every row when inboxOnly is false — ready's input is the COMPLEMENT", func() {
+		rows, _ := inbox.Scan(vaults, "", false, deps)
+		Expect(len(rows)).To(BeNumerically(">=", 5),
+			"a resolver scoped to phase:todo would resolve the set ready must reject")
+	})
+
+	It("REPORTS an unreadable directory rather than dropping it", func() {
+		bad := deps
+		bad.IsDir = func(string) bool { return false }
+		_, skipped := inbox.Scan(vaults, "", true, bad)
+		Expect(skipped).To(HaveLen(1))
+		Expect(skipped[0]).To(ContainSubstring("no 25 Tasks/"))
+	})
+
+	It("groups a row by its topic when the vault has topics", func() {
+		rows, _ := inbox.Scan(vaults, "", true, deps)
+		groups := map[string]string{}
+		for _, row := range rows {
+			groups[row.Title] = row.Group
+		}
+		Expect(groups["topic"]).To(Equal("My Topic"))
+		Expect(groups["todo"]).To(Equal("V"), "no topic falls back to the vault name")
+	})
+})
