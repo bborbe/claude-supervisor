@@ -19,6 +19,9 @@ const parkedVerb = "later (on "
 // closeGate is the sanctioned "close this session" closer, in its approve: form.
 const closeGate = "approve: /vault-cli:session-close"
 
+// closeTarget is the command both sanctioned close forms must name.
+const closeTarget = "/vault-cli:session-close"
+
 // paneRef matches a pane id named inside a closer's detail.
 var paneRef = regexp.MustCompile(`(?i)\bpane\s*#?\s*(\d+)\b`)
 
@@ -192,10 +195,21 @@ func isReapable(ctx context.Context, cfg Config, rec Record, taskStatus func(Rec
 	return taskStatus(rec) == "completed"
 }
 
+// pickFirst matches a `pick — 1. <first option> · 2. …` menu and captures the
+// first (recommended) option. Both sanctioned close forms count: the `approve:`
+// form and a pick menu whose FIRST option is session-close. A menu whose first
+// option is other work is not a close gate — the operator is being offered
+// something else — which is why only group 1 is tested.
+var pickFirst = regexp.MustCompile(`^pick\s*[—–-]\s*1\.\s*(.*?)(?:\s*·\s*2\.|$)`)
+
 func isCloseGateCloser(text string) bool {
 	normalized := NormalizeCloser(text)
 	if normalized == "" || IsParkedVerb(normalized) {
 		return false
 	}
-	return strings.HasPrefix(normalized, closeGate)
+	if strings.HasPrefix(normalized, closeGate) {
+		return true
+	}
+	match := pickFirst.FindStringSubmatch(normalized)
+	return match != nil && strings.Contains(match[1], closeTarget)
 }
