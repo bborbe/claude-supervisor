@@ -4,15 +4,6 @@ Captured from `scripts/attention-ask.py`. Slice 1 ports 8 of the 11 functions in
 row: `manager_first_inputs`, `producer_kind_for` and the refusal in
 `_producer_or_refuse` land in slices 2/3/6.
 
-| # | slice | functions |
-|---|---|---|
-| 1 | inputs + validation + payload | **11** |
-| 2 | guard chain | 23 |
-| 3 | transport | 13 |
-| 4 | ledger | 3 |
-| 5 | orchestration | 3 |
-| 6 | sibling bridge | 5 |
-
 ## Cases (9) — all refused before transport, so `items` is `{}`
 
 | case | exit | stream | first line |
@@ -37,5 +28,4 @@ cases are **exit-code-only**: Go's `flag` package cannot reproduce argparse's us
 
 `manager_guard()` loads `manager-menu-guard.py` **before** `--subject-page` is validated,
 so a missing guard module prepends its fail-open warning to that case's stderr.
-
 Regenerate: `python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json`
