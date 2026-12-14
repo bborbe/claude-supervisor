@@ -380,3 +380,70 @@ func ResolveTier(item map[string]any, readRecord func(sid string) (map[string]an
 	}
 	return "unknown"
 }
+
+// ClassRow is one class's stats.
+type ClassRow struct {
+	Class      string
+	Count      int
+	Percent    float64
+	Answered   int
+	MedianWait *float64
+	P90Wait    *float64
+	Answerers  map[string]int
+	Tiers      map[string]int
+}
+
+// AggregateDeps are the reads a per-class aggregation needs.
+type AggregateDeps struct {
+	Exists     func(path string) bool
+	ReadRecord func(sid string) (map[string]any, bool)
+}
+
+// Aggregate is per-class stats, in Classes order.
+//
+// ⚠️ **Every class appears, including the empty ones.** A report that omits a class with
+// zero cards reads as "this class does not exist" rather than "none were observed", and the
+// difference matters when the question is whether a routing change worked.
+//
+// ⚠️ **`Percent` divides by `len(items) or 1`** — an empty census reports 0.0 per class
+// rather than dividing by zero.
+func Aggregate(items []map[string]any, deps AggregateDeps) []ClassRow {
+	buckets := map[string][]map[string]any{}
+	for _, class := range Classes {
+		buckets[class] = nil
+	}
+	for _, item := range items {
+		class := Classify(item, deps.Exists)
+		buckets[class] = append(buckets[class], item)
+	}
+	total := len(items)
+	if total == 0 {
+		total = 1
+	}
+
+	rows := make([]ClassRow, 0, len(Classes))
+	for _, class := range Classes {
+		group := buckets[class]
+		var waits []float64
+		answerers := map[string]int{}
+		tiers := map[string]int{}
+		for _, item := range group {
+			if wait := WaitSeconds(item); wait != nil {
+				waits = append(waits, *wait)
+			}
+			answerers[AnswererSurface(item)]++
+			tiers[ResolveTier(item, deps.ReadRecord)]++
+		}
+		rows = append(rows, ClassRow{
+			Class:      class,
+			Count:      len(group),
+			Percent:    math.Round(100.0*float64(len(group))/float64(total)*10) / 10,
+			Answered:   len(waits),
+			MedianWait: Percentile(waits, 0.50),
+			P90Wait:    Percentile(waits, 0.90),
+			Answerers:  answerers,
+			Tiers:      tiers,
+		})
+	}
+	return rows
+}
