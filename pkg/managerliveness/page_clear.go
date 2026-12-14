@@ -120,10 +120,13 @@ func pageAbsent(reason string) bool {
 		strings.Contains(lower, "no page for branch")
 }
 
-// subjectPageStopped reports whether the subject's own-tier page carries
-// `stopped: true`, plus its `stop_date` when present. ok is false when there is no
-// page, no `stopped` key, or the page is unreadable — a subject with no page has
-// no disagreement to name.
+// subjectPageStopped reports whether the subject's own-tier page reads as stood
+// down — `stopped: true` OR `running: false` — plus its `stop_date` when present.
+// `running: false` is the Go stop path's mark (`pkg/managerfleet/stop.go`), which
+// writes no `stopped`/`stop_date`; the fleet reads `running` ahead of everything,
+// so a `running: false` page with no marker IS the stopped state a re-arm must
+// clear. ok is false when there is no page, no stand-down field, or it is
+// unreadable — a subject with no page has no disagreement to name.
 func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate string, ok bool) {
 	page, found := pagePath(subject, vault, kind)
 	if !found {
@@ -133,12 +136,16 @@ func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate str
 	if err != nil {
 		return false, "", false
 	}
-	value, present := frontmatterValue(string(raw), "stopped")
-	if !present {
+	text := string(raw)
+	stoppedField, hasStopped := frontmatterValue(text, "stopped")
+	runningField, hasRunning := frontmatterValue(text, "running")
+	pageStopped := (hasStopped && strings.EqualFold(strings.TrimSpace(stoppedField), "true")) ||
+		(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "false"))
+	if !pageStopped {
 		return false, "", false
 	}
-	stopDate, _ = frontmatterValue(string(raw), "stop_date")
-	return strings.EqualFold(strings.TrimSpace(value), "true"), stopDate, true
+	stopDate, _ = frontmatterValue(text, "stop_date")
+	return true, stopDate, true
 }
 
 // subjectPageHasStanddownField reports whether the subject's page carries any of

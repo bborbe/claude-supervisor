@@ -176,6 +176,19 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
 	})
 
+	ginkgo.It("reads STOPPED when the page says running: false and the marker is gone", func() {
+		// The Go stop path writes `running: false` with no `stopped`/`stop_date`.
+		writePage(vault, "Probe Goal", "---\nrunning: false\n---\n")
+		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.cadence"), []byte("900"), 0o644)).
+			To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
+	})
+
 	ginkgo.It("leaves --state unchanged when the marker and the page agree", func() {
 		page := filepath.Join(vault, "24 Goals", "Probe Goal.md")
 		gomega.Expect(os.MkdirAll(filepath.Dir(page), 0o755)).To(gomega.Succeed())
