@@ -37,9 +37,15 @@ var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
 			os.WriteFile(filepath.Join(dir, own, "record.json"), []byte("{}"), 0o600),
 		).To(gomega.Succeed())
 
+		exitZero := 0
 		closer := &boardCloseRecorder{}
 		delivery := &BoardDelivery{
-			Supervisor: &rosterSupervisor{sessions: []Session{{ID: live}}},
+			// The supervisor keeps exited records in its map, so the own session is
+			// present with ExitCode set; the live one is present with it nil.
+			Supervisor: &rosterSupervisor{sessions: []Session{
+				{ID: own, ExitCode: &exitZero},
+				{ID: live},
+			}},
 			SessionDir: func(id string) string { return filepath.Join(dir, id) },
 			CardCloser: closer,
 		}
@@ -66,10 +72,15 @@ var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
 			os.WriteFile(filepath.Join(dir, worker, "record.json"), []byte("{}"), 0o600),
 		).To(gomega.Succeed())
 
+		exitZero := 0
 		closer := &boardCloseRecorder{}
 		delivery := &BoardDelivery{
-			// The relaying manager is still live; the worker is not.
-			Supervisor: &rosterSupervisor{sessions: []Session{{ID: relayingManager}}},
+			// The relaying manager is still live; the worker exited (present in the
+			// list with ExitCode set, because exited records are never removed).
+			Supervisor: &rosterSupervisor{sessions: []Session{
+				{ID: relayingManager},
+				{ID: worker, ExitCode: &exitZero},
+			}},
 			SessionDir: func(id string) string { return filepath.Join(dir, id) },
 			CardCloser: closer,
 		}

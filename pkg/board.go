@@ -472,27 +472,33 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 	if d.SessionDir == nil || d.CardCloser == nil || d.Supervisor == nil {
 		return
 	}
-	live, err := d.Supervisor.List(ctx)
+	// ⚠️ The supervisor keeps exited records in its map — "exited records are
+	// never removed from s.sessions" (pkg/supervisor.go) — so an exited worker is
+	// still returned by List, with ExitCode set. Absence from the list is NOT the
+	// test; ExitCode is. A nil ExitCode is a live child.
+	sessions, err := d.Supervisor.List(ctx)
 	if err != nil {
 		// An unreadable session list is "cannot tell", never "everyone exited".
 		return
 	}
-	liveIDs := make(map[string]struct{}, len(live))
-	for _, session := range live {
-		liveIDs[session.ID] = struct{}{}
+	live := make(map[string]bool, len(sessions))
+	for _, session := range sessions {
+		live[session.ID] = session.ExitCode == nil
 	}
 	for _, item := range items {
 		subject := subjectSessionID(item)
 		if subject == "" || answeredCard(item) {
 			continue
 		}
-		if _, ok := liveIDs[subject]; ok {
+		if isLive, known := live[subject]; known && isLive {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(d.SessionDir(subject), "record.json")); err != nil {
-			// No record under this daemon's root: another daemon's park, or a
-			// session that never lived here. Never close it.
-			continue
+		if _, known := live[subject]; !known {
+			// Not in this daemon's list: another daemon's park, or a session it no
+			// longer holds. Only a record written at spawn here proves it is ours.
+			if _, err := os.Stat(filepath.Join(d.SessionDir(subject), "record.json")); err != nil {
+				continue
+			}
 		}
 		if err := d.CardCloser.Close(ctx, item.ItemID); err != nil {
 			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, err)
