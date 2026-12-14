@@ -1347,17 +1347,26 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 			ProducerID: "s1", RequestID: "req-1",
 			CanRelease: true, InvocationID: "inv-1",
 		}
+		// A second open card with a different request_id: the fixture must prove the
+		// answer targets the card this park settled, not "the first open item".
+		other := BoardItem{
+			ItemID: "b", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-other",
+			CanRelease: true, InvocationID: "inv-2",
+		}
 		var posts []map[string]string
+		var paths []string
 		storeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention":
-				_ = json.NewEncoder(w).Encode([]BoardItem{card})
+				_ = json.NewEncoder(w).Encode([]BoardItem{other, card})
 			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/a":
 				_ = json.NewEncoder(w).Encode(card)
 			case r.Method == http.MethodPost && r.URL.Path == "/api/1.0/attention/a/answer":
 				var body map[string]string
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				posts = append(posts, body)
+				paths = append(paths, r.URL.Path)
 				if len(posts) == 1 {
 					w.WriteHeader(http.StatusConflict)
 					_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","details":{"reason":"answer resolver does not match the live claim"}}}`))
@@ -1373,6 +1382,10 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
 
 		gomega.Expect(posts).To(gomega.HaveLen(2))
+		gomega.Expect(paths).To(gomega.Equal([]string{
+			"/api/1.0/attention/a/answer",
+			"/api/1.0/attention/a/answer",
+		}))
 		gomega.Expect(posts[0]).To(gomega.HaveKeyWithValue("resolved_by", "mgr-1"))
 		gomega.Expect(posts[1]).To(gomega.HaveKeyWithValue("invocation_id", "inv-1"))
 		gomega.Expect(posts[1]).ToNot(gomega.HaveKey("resolved_by"))
