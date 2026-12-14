@@ -7,7 +7,9 @@ package inbox
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -370,4 +372,121 @@ func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]Scanned
 // boolText renders a bool the way the Python's `_approved` key holds it.
 func boolText(value bool) string {
 	return strconv.FormatBool(value)
+}
+
+// MainDeps are the entry point's seams.
+type MainDeps struct {
+	Stdout io.Writer
+	Stderr io.Writer
+	// LoadVaults reads vault-cli's config.
+	LoadVaults func() ([]Vault, error)
+	// Scan runs the scan.
+	Scan func(vaults []Vault, only string, inboxOnly bool) ([]ScannedRow, []string)
+}
+
+// Main is the inbox view, with locate and resolve.
+//
+// ⚠️ **Four exit codes, and each says something different:** 2 = the config could not be
+// read, 3 = the name was not found, 4 = the name is ambiguous. Collapsing 3 and 4 would tell
+// an operator to pass `--vault` when the real answer is "that task does not exist".
+//
+// ⚠️ **A not-found answer carries a CAVEAT when any vault was skipped.** *"A SHORT list must
+// never read as a complete one: without this the rc 3 message asserts absence when a vault
+// simply failed to parse."* The caveat is what keeps "not found" honest.
+func Main(argv []string, deps MainDeps) int {
+	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
+	fs.SetOutput(deps.Stderr)
+	vault := fs.String("vault", "", "narrow the scan to one vault")
+	asJSON := fs.Bool("json", false, "machine-readable output")
+	all := fs.Bool("all", false, "every live row, flat and unscoped")
+	resolve := fs.String("resolve", "", "print the vault owning this live row")
+	locate := fs.String("locate", "", "print the vault holding this task at ANY phase")
+	if err := fs.Parse(argv); err != nil {
+		return 2
+	}
+
+	vaults, err := deps.LoadVaults()
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "❌ %v\n", err)
+		return 2
+	}
+	if len(vaults) == 0 {
+		fmt.Fprintln(deps.Stderr, "❌ no vault declares a tasks_dir")
+		return 2
+	}
+
+	if *locate != "" {
+		rows, skipped := deps.Scan(vaults, *vault, false)
+		return reportHits(rows, skipped, *locate, deps,
+			"no task named", "in any scanned vault")
+	}
+
+	rows, skipped := deps.Scan(vaults, *vault, true)
+	if *resolve != "" {
+		return reportHits(rows, skipped, *resolve, deps,
+			"no live row named", "— it is approved, rejected, deferred, or does not exist")
+	}
+	if *all {
+		if *asJSON {
+			encoded, _ := json.MarshalIndent(map[string]any{
+				"count": len(rows), "skipped": skipped, "rows": rows,
+			}, "", "  ")
+			fmt.Fprintln(deps.Stdout, string(encoded))
+			return 0
+		}
+		renderRows := make([]Row, 0, len(rows))
+		for _, row := range rows {
+			renderRows = append(renderRows, Row{
+				Group: row.Group, Title: row.Title, Vault: row.Vault, Why: row.Why,
+			})
+		}
+		fmt.Fprint(deps.Stdout, Render(renderRows, skipped))
+		return 0
+	}
+	fmt.Fprint(deps.Stdout, Render(toRows(rows), skipped))
+	return 0
+}
+
+// reportHits prints the one vault owning a name, or the refusal that explains why not.
+func reportHits(
+	rows []ScannedRow, skipped []string, name string, deps MainDeps,
+	missingPrefix, missingSuffix string,
+) int {
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.Title == name {
+			seen[row.Vault] = true
+		}
+	}
+	hits := make([]string, 0, len(seen))
+	for vault := range seen {
+		hits = append(hits, vault)
+	}
+	sort.Strings(hits)
+	if len(hits) == 0 {
+		fmt.Fprintf(deps.Stderr, "❌ %s '%s' %s\n", missingPrefix, name, missingSuffix)
+		if len(skipped) > 0 {
+			// ⚠️ A SHORT list must never read as a complete one.
+			fmt.Fprintf(deps.Stderr,
+				"⚠️ %d vault(s) could not be read — the row may exist there: %s\n",
+				len(skipped), strings.Join(skipped, "; "))
+		}
+		return 3
+	}
+	if len(hits) > 1 {
+		fmt.Fprintf(deps.Stderr, "❌ '%s' exists in more than one vault: %s — pass --vault to say which\n",
+			name, strings.Join(hits, ", "))
+		return 4
+	}
+	fmt.Fprintln(deps.Stdout, hits[0])
+	return 0
+}
+
+// toRows adapts scanned rows for the renderer.
+func toRows(rows []ScannedRow) []Row {
+	out := make([]Row, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, Row{Group: row.Group, Title: row.Title, Vault: row.Vault, Why: row.Why})
+	}
+	return out
 }
