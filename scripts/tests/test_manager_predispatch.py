@@ -407,6 +407,117 @@ class TestVerdict(Base):
         self.assertIn("fail-open", out)
 
 
+class TestActionableSetGate(Base):
+    """The gate dispatches on the ACTIONABLE SET, not the full digest.
+
+    A digest that moves in a non-actionable field (a box tick) no longer forces a sweep;
+    a change that moves what the act leg could act on — a row entering or leaving the
+    live-work set, or a status change within it — does. This is SC1's mechanism.
+    """
+
+    def test_a_met_box_tick_on_an_unchanged_actionable_set_skips(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_NOCHANGE, out)
+
+    def test_a_new_actionable_row_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.task("ANewTask", sid="", goals="AGoal")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_row_leaving_the_actionable_set_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_status_change_within_the_set_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: next"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_record_without_an_actionable_signature_forces_a_sweep(self):
+        """Fail-open: a record predating the signature cannot prove the set is unchanged."""
+        self.prime("AGoal")
+        path = self.m.state_path("AGoal")
+        with open(path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        state.pop("actionable", None)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_stale_digest_is_healed_by_save_even_when_the_set_is_unchanged(self):
+        """`--save` writes a moved digest even when the actionable set did not move.
+
+        Without this a skipped round would never heal a stale stored digest, and the
+        predicate would read NOT-FROZEN forever.
+        """
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
+        rc, out = self.save("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("digest differs", out)
+        self.assertEqual(self.check("AGoal")[0], self.m.EXIT_NOCHANGE)
+
+    def test_a_defer_crossing_adds_the_row_to_the_actionable_set(self):
+        """A `defer_date` crossing `now` moves the row INTO the actionable set -> CHANGE.
+
+        DoD8's false-skip negative, defer class: a future defer keeps the row out of the
+        set, so the crossing must dispatch rather than replay a table that still calls it
+        parked.
+        """
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2099-01-01")
+        self.prime("AGoal")
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2020-01-01")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_blocker_completing_moves_the_signature(self):
+        """DoD8's false-skip negative, blocker class: a blocker completing dispatches.
+
+        The blocked row's own status is unchanged; the dispatch comes from the blocker
+        row's status leaving the live-work set, which is in the signature.
+        """
+        self.write("25 Tasks/Blocker.md", TASK.format(sid="", progress=""))
+        blocked = TASK.format(sid="", progress="").replace(
+            "goals:\n    - '[[AGoal]]'",
+            "goals:\n    - '[[AGoal]]'\nblocked_by:\n    - '[[Blocker]]'",
+        )
+        self.write("25 Tasks/Blocked.md", blocked)
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/Blocker.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+
 class TestProgressHashContract(Base):
     """Pins `progress_hash`'s derivation, which its docstring now publishes.
 
@@ -808,42 +919,47 @@ class TestFrozenSettle(Base):
     def predicate(self, *extra):
         return self.run_gate("--subject", "ATopic", "--predicate", *extra)
 
-    def test_a_stale_digest_is_not_frozen_and_heals_on_save(self):
-        """A stale stored digest dispatches one sweep and self-heals on `--save`.
+    def test_a_stale_digest_alone_is_frozen_and_heals_on_save(self):
+        """A stale stored digest does NOT move the ACTIONABLE SET, so it is FROZEN.
 
-        With `--print` and `--predicate` both keyed on the action-relevant digest they can
-        no longer disagree, so a stale digest is NOT-FROZEN rather than settled: one bounded
-        sweep runs, its `--save` rewrites the digest, and the next predicate is FROZEN.
+        The gate dispatches on the actionable set, not the full digest: a digest that
+        moved only in a cosmetic term (`met`, `phase`, `session`) must not force a sweep.
+        The digest is a record, healed by the next `--save`, never a reason to dispatch.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
-        rc, out = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
-        rc, out = self.predicate()
-        self.assertEqual(rc, 1, out)
-        self.assertIn("NOT-FROZEN", out)
-        # The sweep's own --save heals it; the next predicate is frozen.
-        self.save("ATopic")
         rc, out = self.predicate()
         self.assertEqual(rc, 0, out)
         self.assertIn("FROZEN", out)
+        # `--save` still heals the record's digest even when the set is unchanged.
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("digest differs", out)
 
-    def test_a_stale_digest_is_not_frozen_without_persist(self):
+    def test_an_actionable_change_is_not_frozen_even_with_a_matching_digest(self):
+        """The trigger is the actionable set, not the digest.
+
+        A new live-work row moves the actionable set and must dispatch, whatever the
+        stored digest says. This is the complement of the frozen case above: it proves the
+        gate is not merely "frozen whenever the digest matches".
+        """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
-        self.stale_digest()
+        self.save("ATopic")
+        self.task("ANewTask", sid="", goals="AGoal")
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_persist_does_nothing_when_the_verdict_is_not_frozen(self):
-        # A fresh tree is not frozen, so the flag must not touch the record: the legs run
-        # and the sweep's own `--save` writes it.
+        # An actionable change is not frozen, so the flag must not touch the record: the
+        # legs run and the sweep's own `--save` writes it.
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
-        self.stale_digest()
+        self.age_the_tree()
+        self.save("ATopic")
+        self.task("ANewTask", sid="", goals="AGoal")
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -886,14 +1002,14 @@ class TestFrozenSettle(Base):
         )
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_a_parked_flip_on_a_quiet_tree_is_not_frozen(self):
         """A live<->parked flip moves no mtime and no digest liveness term, but it does
@@ -941,7 +1057,7 @@ class TestFrozenSettle(Base):
         os.unlink(os.path.join(self.m.REGISTRY_DIR, "1.json"))
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -949,7 +1065,7 @@ class TestFrozenSettle(Base):
         # And nothing was settled: the change is still owed.
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_a_hold_set_on_a_quiet_tree_is_not_frozen(self):
         """Same shape, the other non-mtime input: a hold landing after the stored sweep."""
@@ -971,21 +1087,20 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
-    def test_a_stale_digest_dispatches_instead_of_settling(self):
-        """A stored digest that differs from the current one is NOT-FROZEN.
+    def test_a_stale_digest_is_frozen_and_heals_on_save(self):
+        """A stored digest that differs from the current one does NOT force a sweep.
 
-        `--print` and `--predicate` are now keyed on the SAME action-relevant digest, so
-        they can no longer disagree — the old settle workaround (write the digest on a
-        FROZEN verdict) is unnecessary. A stale digest dispatches one sweep whose `--save`
-        heals it; the next tick is FROZEN. No suppression, one bounded extra sweep.
+        `--print` and `--predicate` are keyed on the SAME actionable signature, so they
+        cannot disagree — and a digest that moved only in a cosmetic term (`met`, `phase`,
+        `session`) is FROZEN, because it does not change what the act leg could do. The
+        digest is healed by `--save`, never a reason to dispatch.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
         rc, out = self.predicate()
-        self.assertEqual(rc, 1, out)
-        self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("FROZEN", out)
         self.save("ATopic")
         self.assertEqual(self.predicate()[0], 0)
 
@@ -1308,23 +1423,22 @@ class TestLiveness(Base):
     def test_a_pre_collapse_stored_digest_reports_one_change_then_heals(self):
         """The consequence EVERY subject hits at once on deploy, and it is fail-open.
 
-        The liveness term's SHAPE changed (the raw word -> a bare `0`/`1`) and the stored
-        record carries no version, so `load_stored` returns the old string and
-        `digest_moved` fires once with nothing about the tree moved. Pinned because a
-        one-shot spurious CHANGE is indistinguishable from a real one in a log, and
-        because the healing half -- `--save` rewriting the digest in the new format -- is
-        what bounds it to exactly once per subject.
+        A record written before the ACTIONABLE SIGNATURE existed carries no `actionable`
+        key, so `evaluate` cannot say the set is unchanged and fires one CHANGE with
+        nothing about the tree moved. Pinned because a one-shot spurious CHANGE is
+        indistinguishable from a real one in a log, and because the healing half —
+        `--save` writing the signature — bounds it to exactly once per subject.
         """
         self.prime("ATopic")
         state = json.loads(self.read_state("ATopic"))
-        self.assertIn("digest", state)
-        state["digest"] = "0" * 64  # no build computes this — stands in for the old shape
+        self.assertIn("actionable", state)
+        del state["actionable"]  # a record predating the signature
         with open(self.m.state_path("ATopic"), "w", encoding="utf-8") as fh:
             json.dump(state, fh)
 
         rc, out = self.check("ATopic")
         self.assertEqual(
-            rc, self.m.EXIT_CHANGE, "a pre-collapse digest did not report a change"
+            rc, self.m.EXIT_CHANGE, "a pre-signature record did not report a change"
         )
 
         self.save("ATopic")
