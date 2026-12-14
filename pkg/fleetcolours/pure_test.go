@@ -5,6 +5,7 @@
 package fleetcolours_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -102,5 +103,43 @@ var _ = Describe("Render", func() {
 		Expect(out).To(ContainSubstring("backlog (green/blue/cyan):  2"))
 		Expect(out).To(ContainSubstring("default (colour never set): 1"))
 		Expect(out).To(ContainSubstring("unknown (no transcript):    1"))
+	})
+})
+
+var _ = Describe("Main", func() {
+	deps := func(out *bytes.Buffer, panesRead bool, rows []fleetcolours.Row) fleetcolours.MainDeps {
+		return fleetcolours.MainDeps{
+			Stdout: out, Stderr: &bytes.Buffer{},
+			SessionsExist: func() bool { return true },
+			Read: func(string) fleetcolours.Census {
+				return fleetcolours.Census{Rows: rows, PanesRead: panesRead}
+			},
+		}
+	}
+
+	It("tolerates the retired --all and --vault flags", func() {
+		var out bytes.Buffer
+		code := fleetcolours.Main([]string{"--all", "--vault", "x", "--json"},
+			deps(&out, true, nil))
+		Expect(code).To(Equal(0), "retired flags are accepted, not rejected")
+	})
+
+	It("rejects an unknown argument with exit 2", func() {
+		var out bytes.Buffer
+		Expect(fleetcolours.Main([]string{"--nope"}, deps(&out, true, nil))).To(Equal(2))
+	})
+
+	It("emits paned as null, never 0, when the pane read failed", func() {
+		var out bytes.Buffer
+		fleetcolours.Main([]string{"--json"},
+			deps(&out, false, []fleetcolours.Row{{Colour: "green", SessionID: "a"}}))
+		Expect(out.String()).To(ContainSubstring(`"paned": null`),
+			"a failed read cannot count panes, and 0 reads as a measured fact")
+		Expect(out.String()).To(ContainSubstring(`"panes_read": false`))
+	})
+
+	It("returns 1 when a session filter matches nothing", func() {
+		var out bytes.Buffer
+		Expect(fleetcolours.Main([]string{"--session", "zzz"}, deps(&out, true, nil))).To(Equal(1))
 	})
 })

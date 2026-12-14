@@ -8,6 +8,7 @@ package fleetcolours
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -186,4 +187,109 @@ func shortID(sid string) string {
 		return sid[:8]
 	}
 	return sid
+}
+
+// Main runs the colour census.
+//
+// ⚠️ **`--all` and `--vault NAME` are RETIRED scoping flags: accepted and ignored.** The
+// census is always every live session, so there is nothing left for them to select — but
+// they are tolerated rather than rejected so callers that still pass them keep working.
+//
+// ⚠️ **In JSON form, `paned` is `null` when the pane read failed, never `0`.** A failed read
+// cannot count panes, and `0` is exactly what a broken transport used to report as a
+// measured fact.
+func Main(argv []string, deps MainDeps) int {
+	var session string
+	asJSON := false
+	for index := 0; index < len(argv); index++ {
+		switch argv[index] {
+		case "--all":
+			// retired, tolerated
+		case "--vault":
+			index++
+		case "--session":
+			if index+1 < len(argv) {
+				index++
+				session = argv[index]
+			}
+		case "--json":
+			asJSON = true
+		default:
+			fmt.Fprintf(deps.Stderr, "unknown argument: %s\n", argv[index])
+			return 2
+		}
+	}
+	if !deps.SessionsExist() {
+		fmt.Fprintln(deps.Stderr, "no ~/.claude/sessions")
+		return 2
+	}
+
+	census := deps.Read(session)
+	if session != "" && len(census.Rows) == 0 {
+		fmt.Fprintf(deps.Stderr, "no live session matching %q\n", session)
+		return 1
+	}
+	if asJSON {
+		doc := map[string]any{"sessions": census.Rows, "panes_read": census.PanesRead}
+		if session == "" {
+			counts := CountsOf(rowsAsMaps(census.Rows))
+			doc["counts"] = counts
+			doc["backlog"] = backlogTotal(counts)
+			// ⚠️ nil, never 0: a failed read cannot count panes.
+			if census.PanesRead {
+				doc["paned"] = panedTotal(census.Rows)
+			} else {
+				doc["paned"] = nil
+			}
+			doc["total"] = len(census.Rows)
+		}
+		encoded, _ := json.MarshalIndent(doc, "", "  ")
+		fmt.Fprintln(deps.Stdout, string(encoded))
+		return 0
+	}
+	if session != "" {
+		for _, row := range census.Rows {
+			fmt.Fprintln(deps.Stdout, row.Colour)
+		}
+		return 0
+	}
+	fmt.Fprint(deps.Stdout, Render(census.Rows, census.PanesRead))
+	return 0
+}
+
+// MainDeps are the entry point's seams.
+type MainDeps struct {
+	Stdout        io.Writer
+	Stderr        io.Writer
+	SessionsExist func() bool
+	Read          func(prefix string) Census
+}
+
+// rowsAsMaps adapts rows for CountsOf.
+func rowsAsMaps(rows []Row) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, map[string]any{"colour": row.Colour})
+	}
+	return out
+}
+
+// backlogTotal sums the backlog colours.
+func backlogTotal(counts map[string]int) int {
+	total := 0
+	for _, colour := range Backlog {
+		total += counts[colour]
+	}
+	return total
+}
+
+// panedTotal counts rows with a known pane.
+func panedTotal(rows []Row) int {
+	total := 0
+	for _, row := range rows {
+		if row.Pane != nil {
+			total++
+		}
+	}
+	return total
 }
