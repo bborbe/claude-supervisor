@@ -5,6 +5,7 @@
 package cardcensus_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"strconv"
@@ -438,5 +439,57 @@ var _ = Describe("FetchUntil", func() {
 			})
 		Expect(meta.Shifted).To(Equal(1), "a live store's index moves under a pager")
 		Expect(meta.Refused).To(BeEmpty())
+	})
+})
+
+var _ = Describe("Main", func() {
+	deps := func(out *bytes.Buffer, fetch func(int, int) ([]map[string]any, error)) cardcensus.MainDeps {
+		return cardcensus.MainDeps{
+			Stdout: out, Stderr: &bytes.Buffer{},
+			Exists:     func(string) bool { return false },
+			ReadRecord: func(string) (map[string]any, bool) { return nil, false },
+			Fetch:      fetch,
+		}
+	}
+
+	It("refuses an unparseable start with exit 2", func() {
+		var out bytes.Buffer
+		Expect(cardcensus.Main([]string{"--start", "not-a-date"}, deps(&out, nil))).
+			To(Equal(2), "2 is REFUSED, distinct from 1 FAILED")
+	})
+
+	It("refuses a non-positive day count", func() {
+		var out bytes.Buffer
+		Expect(cardcensus.Main([]string{"--start", "2026-12-13T00:00:00Z", "--days", "0"},
+			deps(&out, nil))).To(Equal(2))
+	})
+
+	It("refuses a truncated read rather than reporting a smaller census", func() {
+		var out bytes.Buffer
+		code := cardcensus.Main(
+			[]string{"--start", "2026-12-13T00:00:00Z", "--page-size", "2", "--max-pages", "1"},
+			deps(&out, func(limit, offset int) ([]map[string]any, error) {
+				return []map[string]any{
+					{"item_id": "a", "asked_at": "2026-12-13T20:00:00Z"},
+					{"item_id": "b", "asked_at": "2026-12-13T20:00:00Z"},
+				}, nil
+			}))
+		Expect(code).To(Equal(2), "a truncated read is REFUSED, never a quiet-looking report")
+	})
+
+	It("renders the report for a complete read", func() {
+		var out bytes.Buffer
+		code := cardcensus.Main([]string{"--start", "2026-12-13T00:00:00Z"},
+			deps(&out, func(limit, offset int) ([]map[string]any, error) {
+				if offset > 0 {
+					return nil, nil
+				}
+				return []map[string]any{
+					{"item_id": "a", "payload": "x", "options": []any{},
+						"asked_at": "2026-12-13T20:00:00Z"},
+				}, nil
+			}))
+		Expect(code).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("Attention card census"))
 	})
 })
