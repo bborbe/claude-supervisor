@@ -231,7 +231,7 @@ class Base(unittest.TestCase):
         self.m = load(os.path.join(self.tmp, "state"))
         # `--save` now writes the loop snapshot, and `loop_snapshot_path` resolves
         # `SWEEP_GATE_BASE` at call time. Without this pin every test's save would write
-        # into the operator's real `~/.claude/state/sweep-gate-loop/`, so the suite would
+        # into the operator's real sweep-gate state tree, so the suite would
         # both litter live state and pass or fail on whatever a real run left there.
         self._old_sweep_gate_base = os.environ.get("SWEEP_GATE_BASE")
         os.environ["SWEEP_GATE_BASE"] = os.path.join(self.tmp, "sweep-gate-loop")
