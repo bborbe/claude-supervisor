@@ -65,6 +65,14 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 	}
 	var reasons []string
 	for _, key := range standdownPageFields {
+		// A cancellation mid-clear is a real reason, not a silent success: the
+		// caller asked for the fields gone and they are not all gone.
+		select {
+		case <-ctx.Done():
+			reasons = append(reasons, "cancelled: "+ctx.Err().Error())
+			return reasons
+		default:
+		}
 		// argv, no shell: the page name is vault-controlled and never interpolated.
 		argv := make([]string, 0, 6)
 		if vault != "" {
