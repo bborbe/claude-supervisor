@@ -157,7 +157,16 @@ func ReclassifyIdle(ctx context.Context, cfg Config, rec Record, postedCloser st
 	if rec.Kind != "idle" {
 		return rec
 	}
-	ask := currentCloser(ctx, cfg, rec)
+	// The transcript is the only source here, with no `Detail` fallback: the
+	// reference reads `closer_from_transcript(rec)` directly, so an idle record
+	// whose hook-written `Detail` is stale must stay idle rather than become a
+	// phantom question. (The fallback is right for `isReapable`, which asks what
+	// the session's closer is *now*; it is wrong here, which asks whether a live
+	// closer exists at all.)
+	ask, err := CloserFromTranscript(ctx, cfg, rec.SessionID)
+	if err != nil {
+		return rec
+	}
 	if ask == "" || strings.HasPrefix(ask, "nothing") || IsParkedVerb(ask) {
 		return rec
 	}
