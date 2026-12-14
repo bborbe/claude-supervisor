@@ -33,7 +33,7 @@ func pyWhoNeedsMe(python, expr, projectsRoot string) string {
 		"spec.loader.exec_module(m)\n" +
 		"print(" + expr + ")\n"
 	cmd := exec.Command(python, "-c", prog, script)
-	cmd.Env = append(os.Environ(), "PROJECTS_DIR="+projectsRoot)
+	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1", "PROJECTS_DIR="+projectsRoot)
 	out, err := cmd.CombinedOutput()
 	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "python: %s", out)
 	return strings.TrimSpace(string(out))

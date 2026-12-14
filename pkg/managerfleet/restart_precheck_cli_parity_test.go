@@ -134,7 +134,7 @@ var _ = ginkgo.Describe("restart-precheck CLI parity against the Python", func()
 		compared := 0
 		for _, sid := range ids {
 			cmd := exec.Command(python, script, sid, "--sessions-dir", sessionsDir)
-			cmd.Env = append(os.Environ(), "PROJECTS_DIR="+projectsRoot)
+			cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1", "PROJECTS_DIR="+projectsRoot)
 			pythonOut, _ := cmd.CombinedOutput()
 
 			var goOut strings.Builder
@@ -242,7 +242,7 @@ var _ = ginkgo.Describe("restart-precheck CLI parity on constructed inputs", fun
 
 	runBoth := func(python, script, sid, sessionsDir, projectsRoot string) (string, string) {
 		cmd := exec.Command(python, script, sid, "--sessions-dir", sessionsDir)
-		cmd.Env = append(os.Environ(), "PROJECTS_DIR="+projectsRoot)
+		cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1", "PROJECTS_DIR="+projectsRoot)
 		out, _ := cmd.CombinedOutput()
 		var goOut strings.Builder
 		managerfleet.RunPrecheck(context.Background(), &goOut, managerfleet.PrecheckOptions{
