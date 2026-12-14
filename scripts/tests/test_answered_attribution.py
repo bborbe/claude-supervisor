@@ -74,6 +74,21 @@ class ClassifyTest(unittest.TestCase):
     def test_missing_item_records_nothing(self):
         self.assertEqual(self.verdict(None), attribution.NOTHING)
 
+    # ⚠️ The reopen: the store reopens a card whose answer failed to deliver and
+    # KEEPS answered_by/answered_at, so the attributed rules read it as a settled
+    # gate. Measured 2026-12-13 — `poll` printed
+    # `ANSWERED: (no answer content recorded; item is open)` for a card whose
+    # worker was still parked. `state` decides, not the stale answer fields.
+    def test_a_reopened_card_is_open_not_answered(self):
+        reopened = {
+            "state": "open",
+            "answered_by": "supervisor:gate-answerer",
+            "answered_at": "2026-12-13T23:00:37Z",
+            "decision": "allow",
+            "resolved_by": "invocation:abc",
+        }
+        self.assertEqual(self.verdict(reopened), attribution.NOTHING)
+
     # --- the attributed cases, both paths ------------------------------------
 
     def test_operator_answer_is_attributed(self):
