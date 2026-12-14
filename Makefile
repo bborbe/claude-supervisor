@@ -155,6 +155,13 @@ check-topic-sweep-budget: $(CHECK_BIN)
 check-topic-act-predicate-gate: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-act-predicate-gate
 
+# Both act legs lost the pre-dispatch save's SAVED line and exit code behind `2>&1 | tail -1`
+# (measured 2026-12-13 on sessions d8c941d1 and 1057c1cf), so a failed save was indistinguishable
+# from a successful one in every round's transcript. The four save call sites must run unpiped,
+# echo SAVE_EXIT=$?, and keep the warning that forbids the discard.
+check-save-output: $(CHECK_BIN)
+	@$(CHECK_BIN) save-output
+
 check-drive-unverifiable-paste: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-unverifiable-paste
 
@@ -281,9 +288,9 @@ test: check check-server-deps $(TEST_WRAPPER_BIN)
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
+.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #
@@ -329,6 +336,16 @@ go-test:
 
 build:
 	go build -o "$(INSTALL_BIN).new" .
+
+# A built binary must answer --version. This is a regression net, NOT the
+# quarantine fix: a CI artifact is never quarantined, so it stays green on a
+# binary that blocks before `main` on a user's machine — that guard lives in
+# .goreleaser.yaml and runs at install time. This one catches a build that
+# hangs on its own, which is what a startup deadlock looks like.
+VERSION_SMOKE_BIN ?= /tmp/claude-wrapper-version-smoke
+version-smoke:
+	go build -o "$(VERSION_SMOKE_BIN)" .
+	bash scripts/check-version-answers.sh "$(VERSION_SMOKE_BIN)"
 
 # The binary is signed before it is moved into place, so a rebuild never leaves
 # an ad-hoc-signed file that TCC treats as a different app on the next start.
@@ -397,26 +414,18 @@ run:
 
 # ── Release ─────────────────────────────────────────────────────────────
 #
-# Releases are cut on this Mac, not in CI. The Darwin binaries are signed with the
-# login-keychain identity after their last modification, and this repo is public —
-# so no release signing key is ever stored in its secrets. `scripts/release.sh`
-# refuses to build when the identity is absent and requires a tagged HEAD, which
-# is what makes "identity absent → nothing is published" true rather than hopeful.
+# Releases build in CI, not on this Mac. `.github/workflows/release.yml` runs
+# goreleaser on `release: published`, attaches the assets to the Release the
+# watcher cut, and pushes the Homebrew cask.
 #
-# The release watcher cuts the tag and the GitHub Release from a keychain-less
-# Kubernetes Job, so it cannot attach the assets. `scripts/release-watch.sh` closes
-# that gap on this machine: it finds the newest release that published with zero
-# assets and runs `scripts/release.sh` for it in a throwaway worktree at its tag.
-# The launchd job below runs that tick every five minutes, so no human runs anything.
+# No signing key is stored in the repo's secrets — it is public, and the operator's
+# rule (2026-12-13, card d17454b3) is that the identity never leaves the login
+# keychain. So CI ships ad-hoc-signed Darwin binaries and the cask signs the
+# INSTALLED binary on this Mac (`homebrew_casks[0].hooks.post.install_steps`), which
+# is what keeps the Full Disk Access grant pinned across an upgrade.
 #
-#   make release         attach the signed assets to the published Release, push the cask
-#   make release-check   build and sign every target with --snapshot, publish nothing
-#   make release-watch   one tick of the watcher, by hand
-#   make install-release-watch  install the launchd job that runs the tick for you
-#
-# ⚠️ `install-release-watch` is a DEPLOY, not part of a merge: it changes what a
-# running launchd job does next. Run it deliberately, after the PR that ships the
-# script has merged and been released.
+#   make release         FALLBACK: attach assets to an already-published Release by hand
+#   make release-check   build every target with --snapshot, publish nothing
 
 .PHONY: release-check
 release-check:
@@ -425,18 +434,3 @@ release-check:
 .PHONY: release
 release:
 	./scripts/release.sh
-
-RELEASE_WATCH_LABEL ?= com.bborbe.release-watch
-RELEASE_WATCH_BIN ?= $(HOME)/.local/libexec/claude-supervisor/release-watch.sh
-
-.PHONY: release-watch
-release-watch:
-	./scripts/release-watch.sh
-
-.PHONY: install-release-watch
-install-release-watch:
-	mkdir -p "$(dir $(RELEASE_WATCH_BIN))" "$(HOME)/Library/LaunchAgents"
-	install -m 0755 scripts/release-watch.sh "$(RELEASE_WATCH_BIN)"
-	cp "launchd/$(RELEASE_WATCH_LABEL).plist" "$(HOME)/Library/LaunchAgents/"
-	-launchctl bootout gui/$$UID/$(RELEASE_WATCH_LABEL) 2>/dev/null
-	launchctl bootstrap gui/$$UID "$(HOME)/Library/LaunchAgents/$(RELEASE_WATCH_LABEL).plist"

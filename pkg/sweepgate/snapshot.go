@@ -86,22 +86,26 @@ func ResolveSubject(ctx context.Context, subjects SubjectSource, vault, subject 
 		return "goal", []string{subject}, nil
 	}
 	if isTopic {
-		// The page is read ONCE and both answers come from it: the `## Goals`
-		// section is the member list. It is read through the index now, which is a
-		// disk read removed — the caller still splits the frontmatter fence, so
-		// this is not a frontmatter parse removed.
-		text, found, err := subjects.Page(ctx, vault, "23 Topics/"+subject+".md")
+		// The page is read ONCE and the members come from the index's own parse of
+		// its `## Goals` section. The kind the listing came from already says this
+		// is a topic, so `page_type` is not consulted and no fence is split here.
+		doc, found, err := subjects.Page(ctx, vault, "23 Topics/"+subject+".md")
 		if err != nil {
 			return "", nil, errors.Wrapf(ctx, err, "read topic page %q", subject)
 		}
 		if !found {
 			return "", nil, errors.Errorf(ctx, "no topic page for %q", subject)
 		}
-		members, err := declaredMembersFrom(text)
-		if err != nil {
-			return "", nil, err
+		// The index answers an empty list for a topic that declares nothing, which
+		// collapses "no `## Goals` section" into "a section with no items". The
+		// section's absence stays a refusal: a topic page that never declared
+		// membership is a page the sweep cannot classify, and reading it as a
+		// subject with zero members would render an empty table as if it were a
+		// result.
+		if !goalsHeaderRe.MatchString(doc.Body) {
+			return "", nil, errors.Errorf(ctx, "no `## Goals` section in the topic page")
 		}
-		return "topic", members, nil
+		return "topic", doc.Members, nil
 	}
 	return "", nil, errors.Errorf(ctx,
 		"no subject page for %q in 24 Goals/ or 23 Topics/", subject)
@@ -117,14 +121,6 @@ func containsName(names []string, name string) bool {
 	return false
 }
 
-// pageTypeOfText returns a page's `page_type:` from text already read.
-func pageTypeOfText(text string) string {
-	fm, ok := SplitFrontmatter(text)
-	if !ok {
-		return ""
-	}
-	return FMScalar(fm, "page_type")
-}
 
 // ResolveTracked resolves the members to the tracked task set.
 //

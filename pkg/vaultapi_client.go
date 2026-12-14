@@ -169,6 +169,13 @@ type VaultAPIRow struct {
 type VaultAPIPage struct {
 	Frontmatter map[string]any `json:"frontmatter"`
 	Body        string         `json:"body"`
+	// Members is a topic's declared `## Goals` section, parsed by vault-api.
+	//
+	// Empty for goals and tasks, whose content routes do not serve it. A caller
+	// that needs a topic's membership must read it here rather than parsing the
+	// body: the list projection's `goals` field is populated for 1 of 37 topics,
+	// while every topic declares its membership in the body.
+	Members []string `json:"members"`
 }
 
 // VaultAPIClient answers the flagged tick's two questions: which rows are
@@ -473,14 +480,20 @@ func (c HTTPVaultAPIClient) ListVault(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
-	// `/topics` serves no `vault` filter: it answers 400 unknown_filter, which the
-	// flagged tick logged as `spawn-refused: resolve the topic page` and then opened
-	// no session. Read the unfiltered list and scope it here. The filter must stay
-	// inside this method rather than move to the caller: the keepalive topic lister
-	// takes this same call and stamps the vault it is iterating onto every row it
-	// receives, so an unscoped list would label one vault's topics as another's.
-	// Every row carries its own `vault`, so the scoping is exact.
-	if kind == "topic" {
+	// `/topics` and `/goals` serve no `vault` filter: both are answered by
+	// vault-api's `goalTopicQuery`, which refuses any parameter other than `flag`
+	// and `status` with 400 unknown_filter. On `/topics` the flagged tick logged
+	// that as `spawn-refused: resolve the topic page` and opened no session; on
+	// `/goals` it reached `phase-precondition --branch goal`, where the 400 became
+	// a nil row and every goal manager loop arm read `refuse phase=none` for a goal
+	// that was in `execution`.
+	//
+	// Read the unfiltered list and scope it here. The filter must stay inside this
+	// method rather than move to the caller: the keepalive listers take this same
+	// call and stamp the vault they are iterating onto every row they receive, so
+	// an unscoped list would label one vault's rows as another's. Every row
+	// carries its own `vault`, so the scoping is exact.
+	if kind == "topic" || kind == "goal" {
 		if err := c.get(ctx, segment, &payload); err != nil {
 			return nil, err
 		}
@@ -558,6 +571,11 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 }
 
 // Page returns one record's frontmatter and body.
+//
+// A task is served by its record endpoint, which already carries the typed
+// `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
+// route, which serves the same two fields plus `members` for a topic; the record
+// endpoint answers the list projection, which has neither.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
 	kind, id string,
@@ -566,19 +584,12 @@ func (c HTTPVaultAPIClient) Page(
 	if !ok {
 		return VaultAPIPage{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	// Only the task endpoint serves frontmatter; a goal or topic record is its
-	// list projection, which the caller already has. Refusing here is better than
-	// returning an empty map that reads as "no fields set".
+	path := segment + "/" + url.PathEscape(id)
 	if kind != "task" {
-		return VaultAPIPage{}, errors.Wrapf(
-			ctx,
-			ErrVaultAPIUnavailable,
-			"no frontmatter endpoint for kind %q",
-			kind,
-		)
+		path += "/content"
 	}
 	var page VaultAPIPage
-	if err := c.get(ctx, segment+"/"+url.PathEscape(id), &page); err != nil {
+	if err := c.get(ctx, path, &page); err != nil {
 		return VaultAPIPage{}, err
 	}
 	return page, nil
@@ -619,12 +630,18 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
+		// Carry the body: vault-api's 503s put a stable discriminator there
+		// ({"status":"starting"}, {"error":"index_not_fresh"},
+		// {"error":"vault_list_unavailable"}), and without it every failure
+		// reads as an opaque "answered 503" that cannot be traced to a source.
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s",
+			"vault-api answered %d for %s: %s",
 			response.StatusCode,
 			path,
+			strings.TrimSpace(string(detail)),
 		)
 	}
 	body, err := io.ReadAll(response.Body)
@@ -725,8 +742,10 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 		return false, nil
 	}
 	if response.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return false, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s", response.StatusCode, path)
+			"vault-api answered %d for %s: %s",
+			response.StatusCode, path, strings.TrimSpace(string(detail)))
 	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {

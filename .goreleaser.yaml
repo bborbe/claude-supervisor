@@ -22,12 +22,12 @@ builds:
     # from the embedded module info (`go version -m`). See docs/releasing-*.md.
     ldflags:
       - -s -w
-    # Sign the Darwin binary after its last modification and BEFORE the archive is
-    # built, so the tar.gz, checksums.txt and the cask sha256 all describe the
-    # signed bytes. The Linux targets exit 0 inside the script.
-    hooks:
-      post:
-        - cmd: 'sh scripts/sign-darwin.sh "{{ .Target }}" "{{ .Path }}"'
+    # ⚠️ NO build-time signing hook, deliberately. It used to run
+    # `scripts/sign-darwin.sh`, which aborts when RELEASE_SIGN_ID is unset — so a
+    # builder without the login-keychain identity (every CI runner) failed the whole
+    # release and published zero assets (measured 2026-12-14, v0.485.0–v0.486.1).
+    # The identity never leaves the operator's Mac, so signing happens AFTER the
+    # cask installs the binary: see `homebrew_casks[0].hooks.post.install_steps`.
 
 archives:
   - id: claude-wrapper
@@ -75,17 +75,38 @@ homebrew_casks:
     # xattr removed prints and exits 0. launchd reports the job `running` throughout,
     # so the fleet loses its supervisor while nothing looks wrong.
     #
-    # Both steps are mandatory, so an install can no longer end with a dead daemon:
+    # Steps, in order, so an install can no longer end with a dead daemon and the
+    # installed binary carries the local signature:
     #   1. strip, then ASSERT the xattr is gone. The strip's own exit code cannot be
     #      the gate — `xattr -d` fails when there was nothing to remove, which would
     #      fail every clean install — so the assertion on `xattr -p` decides.
-    #   2. probe `--version` under a 10 s bound, so a binary that blocks before
-    #      `main` fails the install instead of hanging it forever.
+    #   2. sign with the local identity, when this Mac has it. The CI build ships
+    #      ad-hoc-signed bytes because the identity never leaves the login keychain;
+    #      signing here is what gives the installed binary the stable certificate-leaf
+    #      designated requirement that a TCC grant (Full Disk Access) is pinned to, so
+    #      an upgrade keeps the grant instead of asking for it again.
+    #      ⚠️ It SKIPS when the identity is absent, so an install on another machine
+    #      still works; it fails only when the identity IS present and codesign fails,
+    #      because a silent failure there is exactly the upgrade that loses FDA.
+    #      ⚠️ Do NOT pre-check with `security find-identity -p codesigning`: that policy
+    #      filter does not list a self-signed cert without the code-signing EKU, even
+    #      though `codesign --sign <sha1>` resolves it fine — so the check took the
+    #      "leave as shipped" branch on every install and shipped an ad-hoc binary on
+    #      the one Mac that holds the identity (measured 2026-12-14: v0.489.1 and
+    #      v0.490.0 both `Identifier=a.out`). Attempt the sign directly and branch on
+    #      its failure instead.
+    #      ⚠️ The first run may raise a keychain prompt — answer it once with
+    #      "Always Allow". The fingerprint, not the common name, is required: the
+    #      login keychain holds two certificates whose CN is `bborbe local codesign`
+    #      (one untrusted), so `codesign -s "bborbe local codesign"` is ambiguous.
+    #   3. probe `--version` under a 10 s bound, on the SIGNED bytes, so a binary
+    #      that blocks before `main` fails the install instead of hanging it forever.
     hooks:
       post:
         install_steps: |
           on_macos do
             run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
+            run "/bin/sh", args: ["-c", "id=21185E9CA24A1E2B84DF37409BEF57F160CDDE60; out=$(/usr/bin/codesign --force --sign \"$id\" --identifier de.bborbe.claude-wrapper \"$1\" 2>&1); rc=$?; if [ \"$rc\" -eq 0 ]; then /usr/bin/codesign --verify --strict \"$1\" || exit 1; else case \"$out\" in *\"no identity found\"*|*\"could not be found in the keychain\"*|*\"unable to find identity\"*) echo 'release identity not present on this machine — leaving the binary as shipped'; exit 0;; *) echo \"$out\" >&2; exit 1;; esac; fi", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
             # stderr is suppressed: when the bound fires, sh prints its own
             # `Killed: 9` job line, which reads like a second failure on top of the
             # install's own. The exit code is the verdict.

@@ -103,19 +103,12 @@ func (DiskSubjectSource) ListSubjects(_ context.Context, vault, kind string) ([]
 	return names, nil
 }
 
-// Page reads one page's raw markdown from disk.
+// Page reads one page from disk into the document shape the index serves.
 func (DiskSubjectSource) Page(
 	_ context.Context,
 	vault, relPath string,
-) (string, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(vault, filepath.FromSlash(relPath)))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	return string(raw), true, nil
+) (sweepgate.PageDocument, bool, error) {
+	return sweepgate.ReadDiskPage(vault, relPath)
 }
 
 // WithDiskSources fills the two index seams with fixture-backed readers.

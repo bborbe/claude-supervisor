@@ -32,5 +32,12 @@ jobs:
           cache: true
       - name: Run the Go suite
         run: make go-test
+      # A built binary must answer `--version`. This is a regression net, NOT the
+      # quarantine fix: a CI artifact is never quarantined, so it stays green on a
+      # binary that blocks before `main` on a user's machine — that guard lives in
+      # `.goreleaser.yaml` and runs at install time. This one catches a build that
+      # hangs on its own (an `init()` that blocks, a lock added to startup).
+      - name: Smoke test — the built binary answers --version
+        run: make version-smoke
       - name: Run precommit checks
         run: make precommit
