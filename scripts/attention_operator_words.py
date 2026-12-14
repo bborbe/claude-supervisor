@@ -6,7 +6,7 @@ standing rules reserve to the operator: a merge, a deploy / apply, a release, a 
 or credential, prod, a live trade, a TDR ack, or an `approve:` verb. Two instruments
 read the same set:
 
-  * `scripts/attention-card-census.py` — keeps such a card out of `manager-answerable`,
+  * the Go `pkg/cardcensus` (was `scripts/attention-card-census.py`) — keeps such a card out of `manager-answerable`,
     because a card asking to merge or deploy is not a manager's routine call and
     counting it there measured a bar the routing can never reach (operator's ruling,
     2026-12-03);
