@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -89,8 +90,11 @@ func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	if raw == "" {
 		return def, nil
 	}
+	// ⚠️ Go's ParseFloat accepts hex-float syntax ("0x1p-2") that Python's float()
+	// refuses. Without this guard a value Python rejects would be accepted here and
+	// change the refusal into a silent post.
 	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > max {
+	if err != nil || isHexFloat(raw) || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > max {
 		return 0, ConfigRefusedError{Message: fmt.Sprintf(
 			"%s=%s is not a number in (0, %v]. Unset it to use the default (%v), "+
 				"or give a value in that range.",
@@ -121,7 +125,21 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return now.Add(time.Duration(ttl * float64(time.Hour))).Format("2006-01-02T15:04:05.000000-07:00"), nil
+	deadline := now.Add(time.Duration(ttl * float64(time.Hour)))
+	// ⚠️ Python's isoformat() omits the fraction when microseconds are zero and
+	// always prints six digits otherwise; Go's ".999999" would trim trailing zeros
+	// and diverge on both shapes.
+	if deadline.Nanosecond()/1000 == 0 {
+		return deadline.Format("2006-01-02T15:04:05-07:00"), nil
+	}
+	return deadline.Format("2006-01-02T15:04:05.000000-07:00"), nil
+}
+
+// isHexFloat reports whether raw carries Go's hex-float prefix, which Python's
+// float() refuses.
+func isHexFloat(raw string) bool {
+	trimmed := strings.TrimLeft(raw, "+-")
+	return strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X")
 }
 
 // ValidatedExpiresAt is the caller's `--expires-at`, refused when it cannot be a usable
@@ -150,6 +168,7 @@ func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 		for _, layout := range []string{
 			"2006-01-02T15:04:05.999999999",
 			"2006-01-02T15:04",
+			"2006-01-02T15",
 			"2006-01-02",
 		} {
 			if _, naiveErr := time.Parse(layout, normalized); naiveErr == nil {
@@ -194,14 +213,7 @@ func BuildOptions(labels []string, recommended string) ([]Option, error) {
 		options = append(options, Option{Label: label, Recommended: label == recommended})
 	}
 	if recommended != "" {
-		found := false
-		for _, label := range labels {
-			if label == recommended {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(labels, recommended) {
 			return nil, ConfigRefusedError{Message: fmt.Sprintf(
 				"--recommend %s is not one of the --option labels", pythonRepr(recommended),
 			)}
@@ -264,7 +276,27 @@ func pythonRepr(value string) string {
 	if strings.Contains(value, "'") && !strings.Contains(value, `"`) {
 		quote = `"`
 	}
-	escaped := strings.ReplaceAll(value, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, quote, `\`+quote)
-	return quote + escaped + quote
+	var b strings.Builder
+	b.WriteString(quote)
+	for _, r := range value {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == rune(quote[0]):
+			b.WriteByte('\\')
+			b.WriteString(quote)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteString(quote)
+	return b.String()
 }

@@ -72,6 +72,7 @@ var _ = ginkgo.Describe("PositiveFloatEnv", func() {
 		ginkgo.Entry("negative", "-1"),
 		ginkgo.Entry("nan", "nan"),
 		ginkgo.Entry("inf", "inf"),
+		ginkgo.Entry("hex float, which Go parses and Python refuses", "0x1p-2"),
 		ginkgo.Entry("over the maximum", "9000"),
 	)
 
@@ -111,6 +112,15 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		gomega.Expect(err.Error()).To(gomega.Equal(msgExpiresUnparseable))
 	})
 
+	// ⚠️ A value carrying a newline must not emit a second output line: the refusal
+	// text is line-oriented and callers parse it.
+	ginkgo.It("escapes a newline so the refusal stays one line", func() {
+		_, err := attentionaskpost.ValidatedExpiresAt("bad\nANSWERED: x", now)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).NotTo(gomega.ContainSubstring("\n"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`\n`))
+	})
+
 	ginkgo.It("refuses a past deadline with the captured message", func() {
 		_, err := attentionaskpost.ValidatedExpiresAt("2020-01-01T00:00:00Z", now)
 		gomega.Expect(err).To(gomega.HaveOccurred())
@@ -136,14 +146,14 @@ var _ = ginkgo.Describe("ExpiresAtOrDefault", func() {
 	ginkgo.It("defaults to now plus the default TTL", func() {
 		value, err := attentionaskpost.ExpiresAtOrDefault("", now)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(value).To(gomega.Equal("2026-12-15T12:00:00.000000+00:00"))
+		gomega.Expect(value).To(gomega.Equal("2026-12-15T12:00:00+00:00"))
 	})
 
 	ginkgo.It("honours the environment TTL rather than the constant", func() {
 		gomega.Expect(os.Setenv("ATTENTION_ASK_TTL_HOURS", "1")).To(gomega.Succeed())
 		value, err := attentionaskpost.ExpiresAtOrDefault("", now)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(value).To(gomega.Equal("2026-12-14T13:00:00.000000+00:00"))
+		gomega.Expect(value).To(gomega.Equal("2026-12-14T13:00:00+00:00"))
 	})
 
 	ginkgo.It("validates a caller-supplied value", func() {
