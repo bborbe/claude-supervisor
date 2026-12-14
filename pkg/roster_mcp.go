@@ -52,6 +52,7 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolFleetSetGoal           ToolName = "fleet_set_goal"
 	ToolManagerCensus          ToolName = "manager_census"
 	ToolManagerDrive           ToolName = "manager_drive"
 	ToolManagerPark            ToolName = "manager_park"
@@ -81,6 +82,7 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolFleetSetGoal,
 		ToolManagerCensus,
 		ToolManagerDrive,
 		ToolManagerPark,
@@ -432,6 +434,8 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolFleetSetGoal:
+		return s.fleetSetGoal(ctx, args)
 	case ToolManagerCensus:
 		return s.managerCensus(ctx)
 	case ToolManagerDrive:
@@ -1800,6 +1804,7 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, setGoalToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, fleetSetGoalToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, managerDriveToolDefinition())
 	definitions = append(definitions, managerParkToolDefinition())
