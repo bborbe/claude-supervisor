@@ -329,6 +329,16 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		rows, err := client.List(ctx, "task")
 		gomega.Expect(rows).To(gomega.BeNil())
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`{"error":"down"}`))
+	})
+
+	ginkgo.It("carries the response body on a PageText outage, so a 503 names its own source", func() {
+		serve(http.StatusServiceUnavailable, `{"error":"index_not_fresh"}`)
+
+		_, found, err := client.PageText(ctx, "25 Tasks/A.md")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`{"error":"index_not_fresh"}`))
 	})
 
 	ginkgo.It("treats an unreachable server as an outage", func() {
