@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -31,6 +32,8 @@ func TestDecide(t *testing.T) {
 		{KindStreamClosed, 2, ActionReopenInteractive},
 		{KindPermissionChannel, 0, ActionResumeHeadless},
 		{KindIdleNoWait, 0, ActionResumeHeadless},
+		{KindPermissionChannel, 1, ActionReopenInteractive},
+		{KindIdleNoWait, 1, ActionReopenInteractive},
 		{KindBlockedCloser, 0, ActionReportOnly},
 		{KindPermissionFailures, 0, ActionReportOnly},
 		{"bogus", 0, ActionReportOnly},
@@ -46,6 +49,8 @@ type healRecorder struct {
 	resumed     []string
 	modes       []string
 	cards       []string
+	jumps       []string
+	spawnedTask string
 	spawnPane   string
 	spawnErr    error
 	panicOnCard bool
@@ -55,6 +60,7 @@ func (r *healRecorder) effects() Effects {
 	return Effects{
 		SpawnHeadless: func(sid string) { r.resumed = append(r.resumed, sid) },
 		SpawnInteractive: func(task string) (string, error) {
+			r.spawnedTask = task
 			return r.spawnPane, r.spawnErr
 		},
 		SetTaskMode: func(task, mode string) { r.modes = append(r.modes, task+":"+mode) },
@@ -63,6 +69,7 @@ func (r *healRecorder) effects() Effects {
 				panic("card failed")
 			}
 			r.cards = append(r.cards, text)
+			r.jumps = append(r.jumps, jump)
 		},
 		JumpLink: func(pane string) string { return "jump:" + pane },
 	}
@@ -91,8 +98,14 @@ func TestHeal(t *testing.T) {
 	if len(r.modes) != 1 || r.modes[0] != testTask+":interactive" {
 		t.Fatalf("modes = %v, want [%s:interactive]", r.modes, testTask)
 	}
+	if r.spawnedTask != testTask {
+		t.Fatalf("SpawnInteractive task = %q, want %q", r.spawnedTask, testTask)
+	}
 	if len(r.cards) != 1 || !strings.Contains(r.cards[0], "reopened as an interactive tab") {
 		t.Fatalf("cards = %v", r.cards)
+	}
+	if len(r.jumps) != 1 || r.jumps[0] != "jump:42" {
+		t.Fatalf("jump links = %v, want [jump:42]", r.jumps)
 	}
 
 	// A parked judgement gate is reported and never answered.
@@ -124,8 +137,9 @@ func TestHeal(t *testing.T) {
 
 // fixtureServer serves an empty attention store and a session ledger.
 type fixtureServer struct {
-	items  []map[string]any
-	ledger []map[string]any
+	items     []map[string]any
+	ledger    []map[string]any
+	ledgerRaw string
 }
 
 func (f *fixtureServer) start(t *testing.T) *httptest.Server {
@@ -139,6 +153,10 @@ func (f *fixtureServer) start(t *testing.T) *httptest.Server {
 		_ = json.NewEncoder(w).Encode(items)
 	})
 	mux.HandleFunc("/api/1.0/session-ledger", func(w http.ResponseWriter, r *http.Request) {
+		if f.ledgerRaw != "" {
+			_, _ = w.Write([]byte(f.ledgerRaw))
+			return
+		}
 		ledger := f.ledger
 		if ledger == nil {
 			ledger = []map[string]any{}
@@ -170,6 +188,48 @@ func TestDeathsFromLedger(t *testing.T) {
 	}
 	if got := DeathsFromLedger("deadbeef", server.URL); got != 0 {
 		t.Fatalf("unrelated session: deaths = %d, want 0", got)
+	}
+}
+
+func TestDeathsFromLedgerSkipsNonObjectRows(t *testing.T) {
+	f := &fixtureServer{ledgerRaw: `["not-an-object", {"session_id": "x", "resumed_from": "` + testSID + `"}]`}
+	server := f.start(t)
+	if got := DeathsFromLedger(testSID8, server.URL); got != 1 {
+		t.Fatalf("non-object row hid the valid one: deaths = %d, want 1", got)
+	}
+}
+
+func TestOpenCardFallbacks(t *testing.T) {
+	f := &fixtureServer{}
+	server := f.start(t)
+
+	// producer_id is the wire field; session_id is the normalised fallback.
+	f.items = []map[string]any{{"session_id": testSID, "item_id": "item-1"}}
+	if card, err := OpenCard(context.Background(), testSID8, server.URL); err != nil || card != "item-1" {
+		t.Fatalf("session_id fallback: card=%q err=%v", card, err)
+	}
+	// item_id preferred; id is the fallback.
+	f.items = []map[string]any{{"producer_id": testSID, "id": "item-2"}}
+	if card, err := OpenCard(context.Background(), testSID8, server.URL); err != nil || card != "item-2" {
+		t.Fatalf("id fallback: card=%q err=%v", card, err)
+	}
+}
+
+func TestStoreURLAndTimeout(t *testing.T) {
+	t.Setenv("ATTENTION_STORE_URL", "http://env-store:1234/")
+	if got := StoreURL(""); got != "http://env-store:1234" {
+		t.Fatalf("StoreURL env = %q", got)
+	}
+	if got := StoreURL("http://override:9/"); got != "http://override:9" {
+		t.Fatalf("StoreURL override = %q", got)
+	}
+	t.Setenv("ATTENTION_STORE_TIMEOUT", "7.5")
+	if got := StoreTimeout(); got != 7500*time.Millisecond {
+		t.Fatalf("StoreTimeout env = %v", got)
+	}
+	t.Setenv("ATTENTION_STORE_TIMEOUT", "")
+	if got := StoreTimeout(); got != 3*time.Second {
+		t.Fatalf("StoreTimeout default = %v", got)
 	}
 }
 

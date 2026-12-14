@@ -5,7 +5,7 @@ Which workers the fleet round keeps, and which fall to a goal manager's auto-res
 `docs/session-tiers.md` § Keep-alive. Before this script, `agents/fleet-drive.md` reported a
 worker whose session simply died to the operator and left it dead.
 
-⚠️ **This is not `scripts/stuck-heal.py`.** That ladder heals a *stuck* headless worker — one
+⚠️ **This is not `claude-wrapper stuck-heal`.** That ladder heals a *stuck* headless worker — one
 whose permission channel died while the session lives — and its two rungs (resume headless,
 then reopen as a tab) stay exactly as they are. This script covers the other shape: the
 session is **gone**. The two are disjoint populations and neither replaces the other.

@@ -145,7 +145,10 @@ func stringField(item notifygate.Item, key string) string {
 // headless). A resume keeps the same session id, so the chain is counted by
 // `resumed_from`, prefix-matched because a manager holds the 8-char handle.
 func DeathsFromLedger(sessionID, endpoint string) int {
-	ledger := pkg.ReadSpawnLedger(endpoint, 15*time.Second, io.Discard, nil)
+	// Resolve through StoreURL first: ReadSpawnLedger's own base ignores
+	// $ATTENTION_STORE_URL, so passing the raw endpoint would read localhost when
+	// the env var points elsewhere and under-count resumes.
+	ledger := pkg.ReadSpawnLedger(StoreURL(endpoint), 15*time.Second, io.Discard, nil)
 	count := 0
 	for _, record := range ledger {
 		rf := ""

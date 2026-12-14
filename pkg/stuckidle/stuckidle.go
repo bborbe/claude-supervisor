@@ -17,7 +17,7 @@
 // (3). Dropping either turns this into a restarter that kills working sessions.
 //
 // The package decides nothing about the remedy. It prints a verdict; the ladder is
-// `stuck-heal.py` and the caller is the fleet round.
+// `claude-wrapper stuck-heal` and the caller is the fleet round.
 package stuckidle
 
 import (
