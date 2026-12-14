@@ -1601,6 +1601,15 @@ def record_duration(s: str, d: dict) -> None:
 
     ⚠️ **One sample is not a series.** A ring with a single line must not be calibrated
     from; the budget's own change states the threshold it requires.
+
+    ⚠️ **Idempotent per round, and that is a measured fix, not a precaution.** This runs
+    from `record()` on EVERY call once all four steps are present, so any later
+    re-record of a step appended the round a second time with a newer `_round_end`.
+    Measured 2026-12-13 on the live ring: `1797196697 792` and `1797196734 829` —
+    37 s apart, both deriving the start `1797195905`, i.e. ONE round counted twice.
+    A p90 over that ring would weight the round twice. The dedupe key is the derived
+    start (`end - seconds`), which needs no format change and cannot collide across
+    rounds: two rounds cannot share a `round_started_at`, because `--start` overwrites it.
     """
     started = d.get("round_started_at")
     if isinstance(started, bool) or not isinstance(started, (int, float)):
@@ -1609,7 +1618,20 @@ def record_duration(s: str, d: dict) -> None:
     if end is None:
         return
     seconds = int(max(end - started, 0))
-    ring = (read_durations(s) + [(int(end), seconds)])[-DURATIONS_KEEP:]
+    ring = read_durations(s)
+    # `end - seconds` reconstructs this round's start; a ring that already carries it
+    # has recorded this round and must not record it again.
+    #
+    # ⚠️ **A tolerance, not an equality, and the equality was wrong.** `e` and `v` are
+    # both truncated ints, so `e - v` reproduces `started` only when
+    # `frac(end) >= frac(started)`: `started=100.7, end=200.3` gives `e-v = 101` against
+    # `int(started) = 100` and the duplicate slipped through — roughly half of real
+    # rounds, since timestamps carry fractions. One second is safe as a tolerance
+    # because two distinct rounds cannot start within a second of each other: a round
+    # lasts hundreds of seconds, so a 1 s window cannot span two `round_started_at`s.
+    if any(abs((e - v) - started) <= 1 for e, v in ring):
+        return
+    ring = (ring + [(int(end), seconds)])[-DURATIONS_KEEP:]
     write_atomic(durations_path(s), "".join(f"{e} {v}\n" for e, v in ring))
 
 
