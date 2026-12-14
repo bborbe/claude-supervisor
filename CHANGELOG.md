@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: add the `attention-ask post` subcommand's input and validation stage (slice 1 of 6), porting the argument-reading and refusal helpers off `python3`
+- fix: **`manager-receipt --check` gains a `NO-ARTIFACT ROUND` verdict for a round that ran past its duration budget and recorded no sweep artifact.** Exit **17**, distinct from `ROUND OVER BUDGET` (16 — the sweep landed, just slowly) and `INCOMPLETE ROUND` (11 — a round inside its budget that owes a step). The observable is the ABSENT `fields.sweep` (`record()` writes a field only when the leg records, so a sweep dispatched and killed with nothing produced leaves it out), the clock is `elapsed = now - round_started_at` — not the artifact span, which is zero at a hang — and the term runs BEFORE both `skipped` returns in `check()` so a long round with a missing sweep does not read as an ordinary skip. An entirely empty `fields` stays 11. Both `--check` consumers name the verdict; `commands/steps/round-tail.md` body-size baseline raised 13276 → 13699 for the line. Change set: `scripts/manager-receipt.py`, `scripts/tests/test_manager_receipt.py`, `commands/steps/round-tail.md`, `commands/steps/fleet-round-tail.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: b9d33aae-5d86-4633-ab05-8a53f23eda2d
 
 ## v0.495.3
 
