@@ -1615,8 +1615,8 @@ def read_durations(s: str) -> list:
     return out
 
 
-def deduped_durations(s: str) -> list:
-    """The ring's durations, ONE PER ROUND, oldest first.
+def deduped_rounds(s: str) -> list:
+    """`[(derived_start, seconds), …]` — the ring, ONE ENTRY PER ROUND, oldest first.
 
     ⚠️ **The dedupe key is the derived start, not the duration.** `record_duration()`
     writes `(end, seconds)`, and a round re-recorded before PR #1648 appended a second
@@ -1631,30 +1631,50 @@ def deduped_durations(s: str) -> list:
     the end's fraction is at least the start's. Two distinct rounds cannot start within
     a second of each other — a round lasts hundreds of seconds.
 
+    Of a duplicate pair the FIRST (shorter) duration is kept, and that direction is
+    deliberate: a second line for the same start means a step was re-recorded, which is
+    the absorption case — the later write sees an artifact a later round produced. Taking
+    the longer would let that pollution raise the subject's budget permanently. Measured
+    2026-12-14: keeping the longer took `trading-strategy-factory` to a 28 271 s budget
+    and `fleet--fleet-manager` to 11 212 s, both inert.
+
     ⚠️ **Dedupe is not a duration filter.** It removes a second copy of one round; it
     never removes a round. A 300 s floor was withdrawn precisely because the ring's
     80 s sample is a genuine completed round.
     """
-    seen = set()
-    out = []
+    rounds = []
     for end, seconds in read_durations(s):
         start = end - seconds
-        if any(abs(start - other) <= 1 for other in seen):
+        if any(abs(start - other) <= 1 for other, _ in rounds):
             continue
-        seen.add(start)
-        out.append(seconds)
-    return out
+        rounds.append((start, seconds))
+    return rounds
 
 
-def duration_budget(s: str) -> float:
+def deduped_durations(s: str) -> list:
+    """The ring's durations in seconds, one per round — `deduped_rounds` without the keys."""
+    return [seconds for _, seconds in deduped_rounds(s)]
+
+
+def duration_budget(s: str, started: float = None, slack: float = None) -> float:
     """The subject's own round-duration budget in seconds, or None below the threshold.
 
     The DURATION bound: how long a round may RUN. Deliberately not `window()`'s limit,
     which is the CADENCE bound — how recently a round must have STARTED — and is
     measured start-to-start, not start-to-end.
 
-    The rule is **the subject's longest recorded round, plus SLACK**: a round is STALLED
-    only when it runs longer than anything this subject has ever run.
+    The rule is **the subject's longest PREVIOUS round, plus SLACK**: a round is STALLED
+    only when it runs longer than anything this subject has run before it.
+
+    ⚠️ **The round being judged is excluded from its own calibration, and without that
+    the term is inert.** `record()` calls `record_duration()` the moment a round's last
+    step lands, so a COMPLETE round is already in the ring when `--check` reads it: its
+    own duration is then part of the maximum, the budget is `ran + SLACK`, and the
+    comparison can never fail. Measured on this change's first cut: every unit test
+    passed because the fixtures write the receipt directly and never drive `record()`,
+    while on the live path a completed round could never fire. Passing `started` drops
+    the sample whose derived start matches it (1 s tolerance, the same rule as the
+    dedupe).
 
     ⚠️ **Why the longest and not the p90.** `observedPeriod`'s p90 rule describes a
     cadence, where the statistic has to track a moving normal. A round's LENGTH does
@@ -1664,13 +1684,13 @@ def duration_budget(s: str) -> float:
     that fires on ordinary work is one readers learn to ignore, which is the same
     invisibility it exists to end.
 
-    ⚠️ **The rule alone was not enough — two other guards carry the blast radius**, and
-    both were added after the live measurement showed they were needed: the span stops
-    at the cadence limit (`_round_end_within`), and the verdict is only taken for a
-    round whose steps all resolved (`_over_budget`). With all three in place the
-    measured before/after over every existing ring is **0 verdict changes** at
-    2026-12-14T15:58 — the term is additive on the live fleet and still fires on a
-    round that runs past its own record, which the unit tests pin.
+    ⚠️ **Two further guards carry the blast radius**, both added after the live
+    measurement showed they were needed: the span stops at the cadence limit
+    (`_round_end_within`), and the verdict is only taken for a round whose steps all
+    resolved (`_over_budget`). Measured before and after over every existing ring at
+    2026-12-14T16:33: **3 of the 24 subjects change verdict**, each from green to
+    STALLED, and each a round that ran longer than any round the subject had run before
+    it — 308 s against a 278 s budget, and two more against 871 s and 1299 s.
 
     ⚠️ **One polluted sample raises a subject's budget for good**, because `max` is not
     robust to an outlier the way a percentile is. The ring's samples come from
@@ -1678,20 +1698,18 @@ def duration_budget(s: str) -> float:
     so a leg that records without a fresh `--start` extends the previous round's
     receipt, and that inflated span lands in the ring. `vault-ui-reads…` carries one:
     its deduped samples are `[432, 648, 714, 772, 835, 1192, 1261, 4218]` against a
-    median of 1013, so the 4218 s outlier sets its budget at 4398 s. The two largest
-    raw samples on the fleet (12 888 s and 28 091 s) happen to be dedupe duplicates and
-    so never reach a maximum — which is luck, not a guarantee. Named rather than fixed:
-    capping the maximum at `PERIOD_CAP` x the median would bound it, and that is a
-    follow-up, not a silent change to the rule this task specifies.
+    median of 1013, so the 4218 s outlier sets its budget at 4398 s. Named rather than
+    fixed: capping the maximum at a multiple of the median would bound it.
 
-    `None` below `MIN_DURATION_SAMPLES` deduped samples: a budget calibrated from one
-    or two rounds would flag ordinary work as a stall, so a subject with a short ring
-    must behave exactly as it did before this term existed.
+    `None` below `MIN_DURATION_SAMPLES` rounds, counted AFTER the exclusion: a budget
+    calibrated from one or two rounds would flag ordinary work as a stall, so a subject
+    with a short ring must behave exactly as it did before this term existed.
     """
-    samples = deduped_durations(s)
-    if len(samples) < MIN_DURATION_SAMPLES:
+    rounds = [seconds for start, seconds in deduped_rounds(s)
+              if started is None or abs(start - started) > 1]
+    if len(rounds) < MIN_DURATION_SAMPLES:
         return None
-    return float(max(samples)) + _slack(s)
+    return float(max(rounds)) + (_slack(s) if slack is None else slack)
 
 
 def _slack(s: str) -> float:
@@ -2273,6 +2291,24 @@ def _write_debt_for(s: str, branch: str, skipped: list) -> bool:
         return False
 
 
+def _latest_mtime(d: dict, ceiling: float = None):
+    """The latest artifact mtime recorded against the receipt, or None if there is none.
+
+    `ceiling` bounds it: an artifact written after it is not counted.
+    """
+    latest = None
+    for artifact in (d.get("fields") or {}).values():
+        try:
+            mtime = os.path.getmtime(artifact)
+        except OSError:
+            continue
+        if ceiling is not None and mtime > ceiling:
+            continue
+        if latest is None or mtime > latest:
+            latest = mtime
+    return latest
+
+
 def _round_end(d: dict, started: float):
     """The round's own end: the latest mtime among the artifacts it recorded.
 
@@ -2284,17 +2320,8 @@ def _round_end(d: dict, started: float):
     ⚠️ Never below `started`: an artifact dated before the round opened (a stale file
     re-recorded) must not make the round look negative-length.
     """
-    end = None
-    for artifact in (d.get("fields") or {}).values():
-        try:
-            mtime = os.path.getmtime(artifact)
-        except OSError:
-            continue
-        if end is None or mtime > end:
-            end = mtime
-    if end is None:
-        return None
-    return max(end, started)
+    latest = _latest_mtime(d)
+    return None if latest is None else max(latest, started)
 
 
 def _round_end_within(d: dict, started: float, ceiling: float):
@@ -2314,19 +2341,8 @@ def _round_end_within(d: dict, started: float, ceiling: float):
     `_round_end()` keeps its unbounded reading: the lapsed branch uses it to decide
     whether the round recorded ANY artifact, which absorption does not change.
     """
-    end = None
-    for artifact in (d.get("fields") or {}).values():
-        try:
-            mtime = os.path.getmtime(artifact)
-        except OSError:
-            continue
-        if mtime > ceiling:
-            continue
-        if end is None or mtime > end:
-            end = mtime
-    if end is None:
-        return None
-    return max(end, started)
+    latest = _latest_mtime(d, ceiling)
+    return None if latest is None else max(latest, started)
 
 
 def _over_budget(s: str, d: dict, started: float, limit: float) -> bool:
@@ -2351,19 +2367,20 @@ def _over_budget(s: str, d: dict, started: float, limit: float) -> bool:
     started), and an artifact a LATER round recorded into this receipt (see
     `_round_end_within`).
     """
-    budget_seconds = duration_budget(s)
+    slack = _slack(s)
+    budget_seconds = duration_budget(s, started, slack)
     if budget_seconds is None:
         return False
     duration_end = _round_end_within(d, started, started + limit)
     if duration_end is None:
         return False
-    ran = max(duration_end - started, 0.0)
+    ran = duration_end - started
     if ran <= budget_seconds:
         return False
+    earlier = sum(1 for start, _ in deduped_rounds(s) if abs(start - started) > 1)
     print(f"{OVER_BUDGET_SENTINEL} — ran {int(ran)}s, duration budget "
-          f"{math.ceil(budget_seconds)}s (longest of {len(deduped_durations(s))} "
-          f"recorded rounds + {int(_slack(s))}s); the round ran longer than this "
-          f"subject ever runs")
+          f"{math.ceil(budget_seconds)}s (longest of {earlier} earlier rounds + "
+          f"{int(slack)}s); the round ran longer than this subject ever runs")
     return True
 
 

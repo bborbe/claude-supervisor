@@ -2897,7 +2897,7 @@ if __name__ == "__main__":
 
 
 class RoundDurationBudget(unittest.TestCase):
-    """`--check`'s DURATION bound — the round's own p90, beside the cadence bound.
+    """`--check`'s DURATION bound — the longest previous round, beside the cadence bound.
 
     The cadence limit answers "how recently did this round start". It says nothing about
     how long the round ran, so a manager round that runs far past its own norm stayed
@@ -3017,7 +3017,7 @@ class RoundDurationBudget(unittest.TestCase):
         # A constant budget would tick every exit-code assertion above, so the
         # calibration itself needs a probe: two subjects whose longest rounds differ by
         # 300 s must produce budgets that differ by the same 300 s.
-        self.ring([100] * 5 + [100], slug="subject-a")
+        self.ring([100] * 6, slug="subject-a")
         self.ring([400] * 6, slug="subject-b")
         a = self.m.duration_budget("subject-a")
         b = self.m.duration_budget("subject-b")
@@ -3094,12 +3094,38 @@ class RoundDurationBudget(unittest.TestCase):
 
     def test_the_duplicate_round_is_counted_once(self):
         # Measured 2026-12-13 on the live ring: `1797196697 792` and `1797196734 829` both
-        # derive the start `1797195905` — one round counted twice. A p90 over that ring
-        # would weight the round twice, so the dedupe key is the derived start.
+        # derive the start `1797195905` — one round counted twice. The FIRST duration is
+        # kept: a second line means a step was re-recorded, which is the absorption case,
+        # and taking the longer would let that pollution raise the budget permanently.
         path = self.m.durations_path(self.slug)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("1797196697 792\n1797196734 829\n")
         self.assertEqual(self.m.deduped_durations(self.slug), [792])
+
+    def test_a_round_driven_through_record_still_fires(self):
+        # The defect the first cut shipped: `record()` appends the round to its ring the
+        # moment its last step lands, so a COMPLETE round is already in the ring when
+        # `--check` reads it — its own duration is part of the maximum, the budget becomes
+        # `ran + SLACK`, and the comparison can never fail. Every other test here writes
+        # the receipt directly and never drives `record()`, which is exactly why they all
+        # passed while the term was inert on the live path. This one drives it.
+        self.ring([100, 100, 100, 100, 100, 100])
+        started = time.time() - 600
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": {}}, fh)
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        for step, text in texts.items():
+            art = os.path.join(self.arts.name, f"{step}.txt")
+            with open(art, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.utime(art, (started + 600, started + 600))
+            self.cli("--record", "--topic", self.topic, "--step", step, "--path", art)
+        # The ring now carries the round under test — the state the bug relied on.
+        self.assertIn(600, self.m.deduped_durations(self.slug))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
 
     def test_below_the_threshold_the_budget_is_none(self):
         self.ring([100, 100, 100])
