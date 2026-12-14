@@ -160,3 +160,15 @@ func RegistryEntries(directory string) []RegistryEntry {
 	}
 	return out
 }
+
+// expandHome expands a leading ~ to the user's home directory.
+func expandHome(path string) string {
+	if !strings.HasPrefix(path, "~") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
+}
