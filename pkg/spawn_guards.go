@@ -43,7 +43,7 @@ func enforceSpawnCaps(
 	// charge the worker cap for a population the manager is not in.
 	reservation := ""
 	if manager == nil {
-		id, err := admitWorker(ctx, caps, workerMode, operatorNamed)
+		id, err := admitWorker(ctx, caps, workerMode, workerMode, operatorNamed)
 		if err != nil {
 			return "", err
 		}
@@ -93,15 +93,16 @@ func bindReservation(caps SpawnCaps, id, sessionID string) {
 func admitWorker(
 	ctx context.Context,
 	caps SpawnCaps,
-	mode string,
+	checkMode string,
+	reserveMode string,
 	operatorNamed bool,
 ) (string, error) {
 	if admitter, ok := caps.(interface {
-		admit(context.Context, string, bool) (string, error)
+		admit(context.Context, string, string, bool) (string, error)
 	}); ok {
-		return admitter.admit(ctx, mode, operatorNamed)
+		return admitter.admit(ctx, checkMode, reserveMode, operatorNamed)
 	}
-	return "", caps.CheckWorker(ctx, mode, operatorNamed)
+	return "", caps.CheckWorker(ctx, checkMode, operatorNamed)
 }
 
 // refuseTerminalTask refuses a resume of session whose task ref is finished.

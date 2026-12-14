@@ -1540,7 +1540,15 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	if s.Caps == nil {
 		return "", nil
 	}
-	reservation, err := admitWorker(ctx, s.Caps, mode, body.OperatorNamed)
+	// checkMode is the caller's resolved mode; reserveMode names the population the
+	// reservation belongs to. For the A2A path checkMode is "" (no mode sub-cap
+	// applies) but the reservation must still be charged to `a2a`, not to the
+	// interactive sub-cap it would otherwise fall into.
+	reserveMode := mode
+	if reserveMode == "" {
+		reserveMode = "a2a"
+	}
+	reservation, err := admitWorker(ctx, s.Caps, mode, reserveMode, body.OperatorNamed)
 	if err != nil {
 		return "", err
 	}

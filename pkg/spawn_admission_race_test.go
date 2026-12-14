@@ -237,6 +237,32 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		gomega.Expect(count).To(gomega.Equal(1),
 			"a live spawn is counted once, by its row — not twice by row and reservation")
 	})
+	// The A2A path checks with mode "" (a cluster worker answers to the worker
+	// total and the session backstop, not to a mode sub-cap) but the population it
+	// belongs to is `a2a`. Charging its reservation to the interactive sub-cap
+	// would let a burst of A2A spawns refuse legitimate interactive ones — so the
+	// bucket is asserted here, at the call site, not just the guard's own count.
+	ginkgo.It("charges an A2A admission to the a2a bucket, not interactive", func() {
+		ledger := &raceLedger{}
+		caps := testCaps(
+			ledger,
+			notYetLiveHeartbeats{},
+			writeSpawnConfig(raceConfig(4, 6)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		server := &RosterToolServer{Caps: caps}
+
+		_, err := server.enforceWorkerCaps(ctx, spawnAgentArgs{}, "")
+		gomega.Expect(err).To(gomega.BeNil())
+
+		counts, err := caps.countWorkersByMode(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(counts.A2A).To(gomega.Equal(1),
+			"an in-flight A2A spawn is charged to the a2a bucket")
+		gomega.Expect(counts.Interactive).To(gomega.Equal(0),
+			"and must NOT consume the interactive sub-cap")
+	})
+
 	// The window must outlast the pacer, or the reservation expires while the
 	// spawn is still waiting and the race reopens. MaxStartDelay is 5 min and the
 	// reservation is taken BEFORE ReserveStart runs, so a 60 s window was too short

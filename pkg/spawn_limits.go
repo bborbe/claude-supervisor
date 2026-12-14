@@ -289,20 +289,27 @@ func (r *admissionReservations) counts(now time.Time, live map[string]struct{}) 
 // the spawn countable happen under one lock, so a second check either sees the
 // reservation or waits for it. Serializing admissions is the intended cost —
 // spawns are rare, and the alternative is admitting over the cap.
+// reserveMode is the bucket the reservation is charged to. It is separate from
+// checkMode because the two legitimately differ on the A2A path: a cluster
+// worker answers to the worker total and the session backstop only (so
+// checkMode is "" and no mode sub-cap applies), but the population it belongs to
+// is `a2a`, not `interactive`. Charging its reservation to the interactive
+// sub-cap would let a burst of A2A spawns refuse legitimate interactive ones.
 func (c *spawnCaps) admit(
 	ctx context.Context,
-	mode string,
+	checkMode string,
+	reserveMode string,
 	operatorNamed bool,
 ) (string, error) {
 	c.admissionMu.Lock()
 	defer c.admissionMu.Unlock()
-	if err := c.CheckWorker(ctx, mode, operatorNamed); err != nil {
+	if err := c.CheckWorker(ctx, checkMode, operatorNamed); err != nil {
 		return "", err
 	}
 	if c.reservations == nil {
 		return "", nil
 	}
-	return c.reservations.take(c.currentTime(), mode), nil
+	return c.reservations.take(c.currentTime(), reserveMode), nil
 }
 
 // bindReservation ties an admission reservation to the session it spawned.
