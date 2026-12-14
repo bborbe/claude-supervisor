@@ -661,7 +661,7 @@ func RenderRanked(ranked []ScannedRow, cap int, label string, skipped []string, 
 		out.WriteString(fmt.Sprintf("   [%s] %s · %s · %s\n", row.Vault, row.Group, score, row.Why))
 	}
 	if rest := len(ranked) - len(shown); rest > 0 {
-		out.WriteString(fmt.Sprintf("\n%d more not shown — `inbox.py --all` renders every row\n", rest))
+		out.WriteString(fmt.Sprintf("\n%d more not shown — `claude-wrapper inbox --all` renders every row\n", rest))
 	}
 	if len(skipped) > 0 {
 		out.WriteString(fmt.Sprintf("\n⚠️ skipped %d: %s\n", len(skipped), strings.Join(skipped, "; ")))

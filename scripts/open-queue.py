@@ -226,7 +226,7 @@ def _stopped(subject, branch):
 #: The vault's link graph — a task's `goals:` / `managed_by:` and a topic's body
 #: `## Goals` section. The SAME reader `fleet-board.py` and `flagged-rows.py` use, so the
 #: population this guard suppresses is the population the fleet's own tiers resolve. The
-#: `topics:` task frontmatter `inbox.py` reads is deliberately NOT an input.
+#: `topics:` task frontmatter the inbox view reads is deliberately NOT an input.
 fleet_board = _load("fleet_board", "fleet-board.py")
 
 #: Where the Stop hook appends each session's `<sid>.events.jsonl`.

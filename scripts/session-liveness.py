@@ -181,7 +181,7 @@ LIVE, ABSENT, UNKNOWN, AMBIGUOUS = 0, 1, 2, 3
 # ⚠️ **Deliberately not 2.** argparse already exits 2 for its own usage errors (`--check` with
 # no value at all), and `_check` returns UNKNOWN (2) for a zero-length argument. Three facts,
 # three codes — reusing 2 would make a malformed VALUE indistinguishable from a missing one.
-# `scripts/inbox.py` returns 4 for its own refusal, so the code is precedented in this tree.
+# the inbox view returns 4 for its own refusal, so the code is precedented in this tree.
 MALFORMED = 4
 
 # Why a registry-live session has no LIVE row at the endpoint — a CLOSED set, because a
