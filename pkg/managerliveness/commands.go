@@ -280,11 +280,17 @@ func (r *Runner) arm(
 	if hasReset {
 		_ = os.Remove(resetPath)
 	}
+	var resumeReasons []string
 	if resume {
 		stopPath, _ := r.resolve(s, "stopped")
 		if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
 			return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
 		}
+		// The marker is only HALF a stand-down: the page's `running: false` /
+		// `stopped: true` / `stop_date` outrank it for every running-preferring
+		// reader, so a resume that cleared only the file left the subject stopped,
+		// reading its own page. Clear the fields too and report a refusal.
+		resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
 	}
 	// An arm ENDS a sleep: the marker that suppressed the STALE report must not
 	// outlive the state it described.
@@ -296,6 +302,13 @@ func (r *Runner) arm(
 		suffix = " resumed"
 	}
 	fmt.Fprintf(r.Out, "armed %s interval=%ds%s\n", s, interval, suffix)
+	// A resume whose page clear was refused leaves the subject stopped whatever
+	// the marker says, so it is reported as UNARMED (exit 1) — after the arm line,
+	// so the marker half's success stays visible.
+	if len(resumeReasons) > 0 {
+		fmt.Fprintf(r.Err, "resume: page not cleared: %s\n", strings.Join(resumeReasons, "; "))
+		return 1, nil
+	}
 	// The arm's own write landed, so the cadence is fresh. The wrapper reach is a
 	// SEPARATE write, and a caller checking status must not read success while it
 	// is stale: on 2026-12-13 a reach that never landed went unnoticed for ~5 h
@@ -376,7 +389,11 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 // clearStanddown clears a stand-down marker WITHOUT arming anything: no cadence,
 // no arms, no session, no reset epoch. Every twin goes — the prefixed record and
 // its pre-split twin — and a subject with no marker is a success.
-func (r *Runner) clearStanddown(ctx context.Context, subject, branch string) (int, error) {
+//
+// It also clears the page's stand-down fields. A marker-only clear leaves the page
+// saying stopped, which every running-preferring reader honours — the same defect
+// the resume path fixes — so both verbs clear both halves.
+func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault string) (int, error) {
 	s := slug(subject, branch)
 	candidates := []string{r.path(s, "stopped")}
 	if base := legacyBase(s); base != "" {
@@ -397,6 +414,10 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch string) (in
 		fmt.Fprintf(r.Out, "cleared %s\n", s)
 	} else {
 		fmt.Fprintf(r.Out, "not stopped %s\n", s)
+	}
+	if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+		fmt.Fprintf(r.Err, "clear-standdown: page not cleared: %s\n", strings.Join(reasons, "; "))
+		return 1, nil
 	}
 	return 0, nil
 }

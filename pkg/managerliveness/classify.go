@@ -393,6 +393,21 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 			"(a stand-down stays standing on a read error)\n", deferReason)
 	}
 	st, detail := r.classify(ctx, s, now, deferEpoch)
+	// A marker-only read calls a page-stopped subject OK: the `.stopped` marker is
+	// gone but the page still says `stopped: true`, and every running-preferring
+	// reader honours the page. Name the disagreement instead of reporting OK over it.
+	if branch != "fleet" {
+		if stoppedPath, _ := r.resolve(s, "stopped"); !exists(stoppedPath) {
+			if stopped, stopDate, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
+				detail = "page says stopped but no marker"
+				if stopDate != "" {
+					detail += " (stop_date " + stopDate + ")"
+				}
+				fmt.Fprintf(r.Out, "PAGE-STOPPED\t%s\t%s\n", s, detail)
+				return 1
+			}
+		}
+	}
 	if st == "UNARMED" && branch != "fleet" {
 		kinds := pageKinds(subject, vault)
 		var elsewhere []string
