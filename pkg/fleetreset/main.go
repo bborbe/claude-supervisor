@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 )
 
 // ConfirmToken is the value `--confirm` must carry before anything is cleared.
@@ -108,12 +109,21 @@ func Main(args Args, deps MainDeps) int {
 			"3. task-link strip — NOT requested (state-only run; task files untouched)")
 	}
 
-	// ⚠️ **A survivor exits non-zero.** The Python returns the survivor list and `sys.exit`
-	// turns a non-empty list into exit 1; a port that returned 0 would report a clean reset
-	// over a process that is still running.
+	// ⚠️ **A survivor exits 3, not 1.** The Python prints a warning naming each survivor and
+	// returns 3; the released CHANGELOG records the same contract. A port returning 0 would
+	// report a clean reset over a process that is still running, and returning 1 would
+	// collide with the store-failure code the callers already branch on.
 	if len(survivors) > 0 {
-		return 1
+		labels := make([]string, 0, len(survivors))
+		for _, survivor := range survivors {
+			labels = append(labels, fmt.Sprintf("%s (pid %d)", survivor.Label, survivor.PID))
+		}
+		_, _ = fmt.Fprintf(deps.Out, "⚠️ %d session(s) survived the stop and kept their registry "+
+			"entry: %s\n", len(survivors), strings.Join(labels, ", "))
+		return 3
 	}
+	_, _ = fmt.Fprintf(deps.Out, "✅ fleet-reset complete%s\n",
+		flagLabel(args.DryRun, " (dry-run — nothing changed)"))
 	return 0
 }
 

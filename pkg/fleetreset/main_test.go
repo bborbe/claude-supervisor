@@ -65,12 +65,12 @@ var _ = Describe("fleet-reset main", func() {
 		Expect(out.String()).To(ContainSubstring("no task directory"))
 	})
 
-	It("exits 1 when a pid survived, and 0 when none did", func() {
+	It("exits 3 when a pid survived, and 0 when none did", func() {
 		Expect(fleetreset.Main(fleetreset.Args{Root: "/r", Confirm: fleetreset.ConfirmToken},
 			deps(nil, nil))).To(Equal(0))
 		Expect(fleetreset.Main(fleetreset.Args{Root: "/r", Confirm: fleetreset.ConfirmToken},
-			deps([]fleetreset.Survivor{{Path: "/p", PID: 42, Label: "x"}}, nil))).To(Equal(1),
-			"a survivor must not read as a clean reset")
+			deps([]fleetreset.Survivor{{Path: "/p", PID: 42, Label: "x"}}, nil))).To(Equal(3),
+			"a survivor must not read as a clean reset, and 1 is the store-failure code")
 	})
 
 	It("prints the state-only note when the strip was not requested", func() {
