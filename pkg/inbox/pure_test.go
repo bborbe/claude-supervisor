@@ -313,3 +313,31 @@ var _ = Describe("the clause-7 view", func() {
 		Expect(err).NotTo(BeNil(), "a silent default cap would diverge from the runbook")
 	})
 })
+
+var _ = Describe("SessionSubject and LiveSlugs", func() {
+	It("reads the manager record's subject, or empty", func() {
+		read := func(sid string) (map[string]any, bool) {
+			return map[string]any{"subject": "Fleet Manager"}, true
+		}
+		Expect(inbox.SessionSubject("s1", read)).To(Equal("Fleet Manager"))
+		Expect(inbox.SessionSubject("", read)).To(BeEmpty())
+		Expect(inbox.SessionSubject("s1", func(string) (map[string]any, bool) {
+			return nil, false
+		})).To(BeEmpty())
+	})
+
+	It("counts WORKING and IDLE as live owners, not only OK", func() {
+		// ⚠️ Counting only OK would hand a live manager's rows to the residual bucket
+		// and report them as unowned.
+		liveness := func(slug string) (map[string]any, bool) {
+			states := map[string]string{"a": "OK", "b": "WORKING", "c": "IDLE", "d": "STALLED"}
+			state, ok := states[slug]
+			return map[string]any{"state": state}, ok
+		}
+		live := inbox.LiveSlugs([]string{"a", "b", "c", "d"}, liveness)
+		Expect(live).To(HaveKey("a"))
+		Expect(live).To(HaveKey("b"))
+		Expect(live).To(HaveKey("c"))
+		Expect(live).NotTo(HaveKey("d"), "a stalled loop is not a live owner")
+	})
+})

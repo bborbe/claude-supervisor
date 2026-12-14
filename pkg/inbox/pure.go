@@ -643,3 +643,42 @@ func RenderRanked(ranked []ScannedRow, cap int, label string, skipped []string, 
 func itoa(value int) string {
 	return strconv.Itoa(value)
 }
+
+// SessionSubject is the manager record's subject for a session, or "" (→ residual).
+func SessionSubject(sessionID string, readRecord func(sid string) (map[string]any, bool)) string {
+	if sessionID == "" {
+		return ""
+	}
+	record, ok := readRecord(sessionID)
+	if !ok {
+		return ""
+	}
+	return rawText(record["subject"])
+}
+
+// liveStates are the liveness states that count as a live owner.
+//
+// ⚠️ **`WORKING` and `IDLE` are live owners (`owner.py` step 9): their subject's rows are
+// theirs, never the residual's.** Counting only `OK` would hand a live manager's rows to
+// the residual bucket and report them as unowned.
+var liveStates = map[string]bool{"OK": true, "WORKING": true, "IDLE": true}
+
+// LiveSlugs is the slugs whose manager loop is live.
+//
+// ⚠️ **Shelled out, never imported:** `--check` writes `liveness-notified.json`, and this
+// view writes nothing. Importing would give a read-only report a write side effect.
+func LiveSlugs(
+	cadences []string, liveness func(slug string) (map[string]any, bool),
+) map[string]bool {
+	live := map[string]bool{}
+	for _, slug := range cadences {
+		view, ok := liveness(slug)
+		if !ok {
+			continue
+		}
+		if liveStates[rawText(view["state"])] {
+			live[slug] = true
+		}
+	}
+	return live
+}
