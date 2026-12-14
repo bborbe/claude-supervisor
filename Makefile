@@ -293,15 +293,13 @@ precommit: check-versions check-changelog check-changelog-size check-cask-instal
 # folded into `precommit` so a Go toolchain problem cannot block the plugin checks.
 
 SERVICE = bborbe/claude-supervisor
-# ⚠️ NOT on PATH, deliberately. `~/.local/bin` sits ahead of /opt/homebrew/bin in
-# several environments, so a hand-built copy there silently shadows the Homebrew
-# cask — and on 2026-12-13 one did: a stale `~/.local/bin/claude-wrapper` exec'd
-# scripts/answer-reach.py after commit 491d0b2ce had deleted it, failed silently,
-# and every headless spawn was refused with `reason: answer-path` until the binary
-# was removed. `claude-wrapper` is a command the plugin's Stop hooks call BY NAME,
-# so the cask must be the one that answers; this target is for a deliberate local
-# build, never a shadow.
-INSTALL_BIN ?= $(HOME)/.local/libexec/claude-wrapper
+# `make install` is a plain `go install` into $GOPATH/bin (…/workspaces/go/bin),
+# which sits AFTER /opt/homebrew/bin on PATH in every environment (the
+# interactive .zshrc and the daemon's launchd plist), so a local build never
+# shadows the Homebrew cask. The cask is the binary that runs; the launchd shim
+# ~/.local/bin/claude-wrapper.sh signs it with the stable identity before exec —
+# Homebrew's cask post-install hook runs sandboxed and cannot reach the login
+# keychain. This target is for a deliberate local build only.
 CODESIGN_IDENTITY ?= bborbe local codesign
 
 GOIMPORTS_REVISER_VERSION ?= v3.12.6
@@ -328,7 +326,7 @@ go-test:
 	go test -mod=mod -count=1 ./...
 
 build:
-	go build -o "$(INSTALL_BIN).new" .
+	go build -o /tmp/claude-wrapper .
 
 # A built binary must answer --version. This is a regression net, NOT the
 # quarantine fix: a CI artifact is never quarantined, so it stays green on a
@@ -340,17 +338,11 @@ version-smoke:
 	go build -o "$(VERSION_SMOKE_BIN)" .
 	bash scripts/check-version-answers.sh "$(VERSION_SMOKE_BIN)"
 
-# The binary is signed before it is moved into place, so a rebuild never leaves
-# an ad-hoc-signed file that TCC treats as a different app on the next start.
+# Local build only — not part of the signing path. The cask binary that runs is
+# signed by ~/.local/bin/claude-wrapper.sh before exec.
 .PHONY: install
 install:
-	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
-		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
-	mkdir -p "$(dir $(INSTALL_BIN))"
-	go build -o "$(INSTALL_BIN).new" .
-	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.claude-wrapper "$(INSTALL_BIN).new"
-	codesign --verify --strict "$(INSTALL_BIN).new"
-	mv -f "$(INSTALL_BIN).new" "$(INSTALL_BIN)"
+	go install .
 
 # install-hook builds cmd/hook, smoke-tests it, and swaps it into
 # ~/.claude/hooks/hook — the PreToolUse hook every session runs on every tool call.
@@ -363,8 +355,8 @@ install:
 # `/supervisor:close` calls the binary and would run the OLD one until this ran.
 # ⚠️ KEEP ON PATH. `close-worker` is invoked by bare name, and no cask provides it,
 # so moving it off PATH would break `/supervisor:close`. Unlike `claude-wrapper`
-# above it shadows nothing — there is no cask to shadow — which is why only
-# INSTALL_BIN moved.
+# above (a `go install` into $GOPATH/bin, shadowed by the cask on PATH) it has
+# no cask to shadow, which is why only it and `park-event` stay signed here.
 CLOSE_WORKER_BIN ?= $(HOME)/.local/bin/close-worker
 
 .PHONY: install-close-worker
