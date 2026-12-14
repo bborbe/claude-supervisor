@@ -143,11 +143,16 @@ type statsJSON struct {
 }
 
 // resultJSON is the whole `--json` object.
+//
+// ⚠️ The stats fields are EMBEDDED, not nested under a `stats` key: the reference
+// prints `dict(threshold_min=…, nudges=…, summary=…, **stats)`, which flattens
+// every stat to the top level. A nested `"stats"` object is a shape no consumer
+// of the reference's output expects.
 type resultJSON struct {
 	ThresholdMin int         `json:"threshold_min"`
 	Nudges       []nudgeJSON `json:"nudges"`
 	Summary      string      `json:"summary"`
-	Stats        statsJSON   `json:"stats"`
+	statsJSON
 }
 
 // RenderJSON writes the `--json` object.
@@ -156,7 +161,7 @@ func RenderJSON(ctx context.Context, w io.Writer, res Result) error {
 		ThresholdMin: res.LimitMin,
 		Nudges:       []nudgeJSON{},
 		Summary:      SummaryLine(res),
-		Stats: statsJSON{
+		statsJSON: statsJSON{
 			Watching:      res.Stats.Watching,
 			Over:          res.Stats.Over,
 			Suppressed:    res.Stats.Suppressed,
@@ -170,11 +175,11 @@ func RenderJSON(ctx context.Context, w io.Writer, res Result) error {
 			ParkEventRows: res.Stats.ParkEventRows,
 		},
 	}
-	if body.Stats.ManagerRows == nil {
-		body.Stats.ManagerRows = []ManagerRow{}
+	if body.ManagerRows == nil {
+		body.ManagerRows = []ManagerRow{}
 	}
-	if body.Stats.ParkEventRows == nil {
-		body.Stats.ParkEventRows = []ParkEventRow{}
+	if body.ParkEventRows == nil {
+		body.ParkEventRows = []ParkEventRow{}
 	}
 	for _, n := range res.Nudges {
 		body.Nudges = append(body.Nudges, nudgeJSON{

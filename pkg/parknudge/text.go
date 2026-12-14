@@ -29,7 +29,7 @@ func NudgeText(row Row, minutes, limitMin int, exitScript, parkEventPath, taskNa
 	var b strings.Builder
 	fmt.Fprintf(&b, "PARK NOW: you have sat `watching` %d min (limit %d min) on: %s. ", minutes, limitMin, waits)
 	fmt.Fprintf(&b, "A machine wait over %d min parks and exits; it never holds a slot. ", limitMin)
-	fmt.Fprintf(&b, "(a) Register the wait: `python3 %s register --task %s ", parkEventPath, task)
+	fmt.Fprintf(&b, "(a) Register the wait: `%s register --task %s ", parkEventPath, task)
 	b.WriteString(`--event "<the event you wait on>" --recheck "<re-check TIME, ISO-8601 with offset, `)
 	b.WriteString(`e.g. 2026-11-04T23:45:00+01:00>"` + "`" + ". ")
 	b.WriteString("(b) Set `defer_date` to that re-check TIME with its offset: register writes it; confirm with ")

@@ -16,8 +16,18 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// DefaultLedgerPath is where the suppression ledger lives when no path is given.
-const DefaultLedgerPath = ".claude/state/park-nudge/ledger.json"
+// DefaultLedgerPath is where the suppression ledger lives when no path is given:
+// `~/.claude/state/park-nudge/ledger.json`, matching the reference's
+// `Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"`. An empty
+// string means the home directory could not be resolved; callers must treat that
+// as an error rather than writing a relative path into the cwd.
+var DefaultLedgerPath = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "park-nudge", "ledger.json")
+}()
 
 // ReadLedger reads the suppression ledger.
 //
@@ -34,7 +44,10 @@ func ReadLedger(ctx context.Context, path string) (Ledger, error) {
 		return nil, errors.Wrapf(ctx, err, "read ledger %q failed", path)
 	}
 	if len(data) == 0 {
-		return Ledger{}, nil
+		// An empty file is not "nothing was nudged": a zero-byte ledger cannot be
+		// parsed as an object, and reading it as empty would re-nudge every session
+		// in its current episode. The reference raises here and exits 2.
+		return nil, errors.Errorf(ctx, "ledger %q is not an object", path)
 	}
 	ledger := Ledger{}
 	if unmarshalErr := json.Unmarshal(data, &ledger); unmarshalErr != nil {
