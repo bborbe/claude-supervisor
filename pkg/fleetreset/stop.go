@@ -68,7 +68,17 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 		record := entry.Record
 		sid := strField(record, "sessionId", "session_id")
 		name := strField(record, "name")
-		label := sid + " " + name
+		// ⚠️ **Eight characters, not the whole id.** The Python truncates (`sid[:8] or "?"`)
+		// so a report line stays readable and greppable; printing the full UUID changes
+		// every line of the dry run the operator is asked to approve.
+		short := sid
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		if short == "" {
+			short = "?"
+		}
+		label := short + " " + name
 		if sid != "" && deps.SelfSessionID != "" && sid == deps.SelfSessionID {
 			kept++
 			lines = append(lines, fmt.Sprintf("   keep    %s — this session", label))

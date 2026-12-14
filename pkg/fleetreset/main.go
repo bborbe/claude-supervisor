@@ -68,9 +68,12 @@ func Main(args Args, deps MainDeps) int {
 		state = deps.Snapshot(AllSessionIDs(dirs))
 	}
 
-	_, _ = fmt.Fprintf(deps.Out, "fleet-reset: root %s%s%s\n", stores.Root,
-		flagLabel(args.DryRun, " · dry-run"),
-		flagLabel(args.StripTaskLinks, " · strip-task-links"))
+	mode := " · state-only"
+	if args.StripTaskLinks {
+		mode = " · strip-task-links"
+	}
+	_, _ = fmt.Fprintf(deps.Out, "🧨 FLEET RESET · root %s%s%s\n", stores.Root,
+		flagLabel(args.DryRun, " · dry-run"), mode)
 
 	_, _ = fmt.Fprintln(deps.Out, "1. sessions — stop before the registry is cleared")
 	lines, survivors, kept := deps.Stop(stores, args.DryRun, args.Grace)
