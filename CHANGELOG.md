@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`job=vault-probe` no longer reports `result=error` for a vault whose tasks directory does not exist.** A resolved-but-absent directory is a configuration, not a read fault, so it is now a skip: the vault is named on its own `result=skipped vaults=<names>` line while the clean `result=none vaults=<n>` line is still emitted — the line a fleet's own evidence is worded on. `fs.ErrPermission` still cards and every other read error still reports, so a blanket suppression of the error branch does not pass. `VaultReadProbe.ProbeResult` carries the skip set; `Probe` keeps its signature and returns the failures. Change set: `pkg/vault_probe.go`, `pkg/vault_probe_test.go`, `CHANGELOG.md`.
+
 ## v0.486.0
 
 - fix: **the liveness oracle answers LIVE for a session held by both its launcher and its child, so the topic takeover gate stops withholding every goal as `cannot-tell`.** `HolderIndex.byTarget` mapped each `--resume` target to a **slice of pids** and `holderVerdictFor` answered `Ambiguous` on `len(pids) > 1`; a cc-* launcher is the parent of the claude process it starts and both carry the identical `--resume <id>`, so every resumed tab session read as two holders. `HolderFromTable` already keyed by target and answered `Held` for the same table, which is why the two disagreed on the same rows. The index now stores one pid per target and `Lookup` counts distinct **targets** for ambiguity — several pids on one target are one holder, while several targets under one prefix stay `Ambiguous`. Change set: `pkg/liveness_sources.go`, `pkg/liveness_holder_index_test.go`, `CHANGELOG.md`. Task: 5c2724e9-4b67-421e-8b71-831684eba2ea
