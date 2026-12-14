@@ -26,17 +26,15 @@ type attentionAskCase struct {
 }
 
 // attentionAskExitCodeOnlyCases are the argument-parser rows. Go's `flag` package
-// cannot reproduce Python argparse's usage text, so parity for these is the exit code
-// alone — see `testdata/attentionaskpost/inputs/README.md`.
+// cannot reproduce Python argparse's usage text, so parity here is the exit code alone.
 var attentionAskExitCodeOnlyCases = map[string]bool{
 	"no-args":              true,
 	"missing-payload":      true,
 	"mechanism-permission": true,
 }
 
-// attentionAskSliceTwoCases are captured here but owned by a later slice.
-// `no-producer-no-session` is emitted by `_producer_or_refuse`, which lives in the
-// guard chain (slice 2), so slice 1 cannot replay it.
+// attentionAskSliceTwoCases are captured here but owned by a later slice:
+// `no-producer-no-session` is emitted by `_producer_or_refuse` (slice 2).
 var attentionAskSliceTwoCases = map[string]bool{
 	"no-producer-no-session": true,
 }
@@ -93,8 +91,7 @@ var _ = ginkgo.Describe("attention-ask subcommand", func() {
 	})
 
 	// The registry boundary: a rename here would orphan the subcommand silently.
-	// `dispatchSubcommand` indexes argv[1] of the FULL argv, where argv[0] is the
-	// binary name — pass the real shape, not the verb alone.
+	// ⚠️ `dispatchSubcommand` indexes argv[1] of the FULL argv (argv[0] is the binary).
 	ginkgo.It("dispatches through dispatchSubcommand", func() {
 		code, handled := dispatchSubcommand([]string{"claude-wrapper", "attention-ask", "post"})
 		gomega.Expect(handled).To(gomega.BeTrue())
@@ -109,7 +106,7 @@ var _ = ginkgo.Describe("attention-ask subcommand", func() {
 				continue
 			}
 			// Apply the case's own environment: `ttl-env-unparseable` only refuses
-			// because the variable is set, and that is part of the captured case.
+			// because the variable is set.
 			for key, value := range test.Env {
 				gomega.Expect(os.Setenv(key, value)).To(gomega.Succeed())
 			}

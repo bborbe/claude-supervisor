@@ -15,9 +15,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpost"
 )
 
-// The expected messages below are the exact stdout the Python printed for the
-// captured cases in `testdata/attentionaskpost/inputs/fixtures.json`. They are
-// compared byte-for-byte because callers parse these lines.
+// The expected messages below are the exact stdout the Python printed for the captured
+// cases in `testdata/attentionaskpost/inputs/fixtures.json`, compared byte-for-byte.
 const (
 	msgTTLUnparseable = "ATTENTION_ASK_TTL_HOURS='abc' is not a number in (0, 8760]. " +
 		"Unset it to use the default (24), or give a value in that range."
@@ -41,8 +40,7 @@ var _ = ginkgo.Describe("PositiveFloatEnv", func() {
 
 	// ⚠️ Empty is the case the helper exists for: `VAR= cmd` is what an unset shell
 	// variable expands to, and it must not be an error.
-	ginkgo.It("returns the default when the variable is present but empty", func() {
-		gomega.Expect(os.Setenv("ATTENTION_ASK_TTL_HOURS", "")).To(gomega.Succeed())
+	ginkgo.It("returns the default when the variable is present but empty", func() {		gomega.Expect(os.Setenv("ATTENTION_ASK_TTL_HOURS", "")).To(gomega.Succeed())
 		value, err := attentionaskpost.PositiveFloatEnv("ATTENTION_ASK_TTL_HOURS", 24, 8760)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(value).To(gomega.Equal(24.0))
