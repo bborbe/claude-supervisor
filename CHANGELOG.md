@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.486.1
+## Unreleased
 
 - fix: **a completed round is recorded in `<slug>.durations` exactly once, not once per later `--record`.** `record_duration()` runs from `record()` on every call once all four owed steps are present, so any later re-record of a step appended the round again with a newer `_round_end`. Measured 2026-12-13 on the live ring: `1797196697 792` and `1797196734 829` — 37 s apart, and both derive the **same start** `1797195905`, i.e. one round counted twice. That matters because the duration budget is calibrated from this ring: a p90 over a duplicated round weights it twice. The write is now idempotent per round, keyed on the derived start (`end − seconds`) **within a one-second tolerance** — no format change, and the window cannot span two rounds because a round lasts hundreds of seconds and `--start` overwrites `round_started_at`. ⚠️ **The first form of that key was an equality and it was wrong** (caught in review): `e` and `v` are both truncated ints, so `e − v == int(started)` holds only when `frac(end) ≥ frac(started)` — `started=100.7, end=200.3` gives `e−v = 101` against `int(started) = 100`, so roughly half of real rounds would still duplicate. A second test pins that exact shape, and it fails with `2 != 1` under the equality form. ⚠️ **The regression test is a measured one:** it re-records a step on a complete round and asserts the ring still holds one line, and it fails with `2 != 1` when the dedupe is removed. Change set: `scripts/manager-receipt.py`, `scripts/tests/test_manager_receipt.py`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
+
+## v0.486.1
 
 - perf: **`goal-resolve.md` step G reads the goal page's frontmatter and `# Tasks` section instead of the whole page, cutting the round's single largest Read.** A whole-page read cost **61.4 KB over 10 artifact-free goal-drive rounds — 28.9% of the round's entire Read volume**, with one page alone at 52.2 KB (measured `2026-12-14`). `vault-cli goal show --vault` serves the frontmatter and a heading-located `Read` serves `# Tasks`; the `# Tasks` cross-check is unchanged, so no rule is dropped. Task: 816a17c0-6f19-42e6-8354-df6c5b6daa74
 
