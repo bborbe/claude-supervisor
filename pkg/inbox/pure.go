@@ -1,0 +1,128 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package inbox scans a vault's inbox pages.
+package inbox
+
+import (
+	"regexp"
+	"strings"
+)
+
+// WhyWidth is the truncation width of the one-line impact summary.
+const WhyWidth = 96
+
+var (
+	fmRe       = regexp.MustCompile(`(?s)\A---\n(.*?)\n---`)
+	keyRe      = regexp.MustCompile(`^([a-z_]+):\s*(.*)$`)
+	listItemRe = regexp.MustCompile(`^\s+-\s*(.*)$`)
+	wikiRe     = regexp.MustCompile(`\[\[([^\]|]+)`)
+	cadenceRe  = regexp.MustCompile(`\d{4}W\d{2}`)
+	topicRe    = regexp.MustCompile(`(?m)^Topic:\s*\[\[([^\]|]+)`)
+	// ⚠️ Two patterns rather than one with a lookahead: RE2 has none.
+	impactHeading = regexp.MustCompile(`(?m)^# Impact\s*$`)
+	nextHeading   = regexp.MustCompile(`(?m)^# `)
+)
+
+// Parse splits a page into its frontmatter and body, values kept as RAW strings.
+//
+// ⚠️ **A YAML block list (`topics:` then `  - '[[X]]'`) is folded into the same
+// comma-joined string an inline list yields**, so readers see ONE shape. Two shapes for the
+// same declaration is how a reader silently handles one and drops the other.
+func Parse(text string) (map[string]string, string) {
+	match := fmRe.FindStringSubmatch(text)
+	if match == nil {
+		return map[string]string{}, text
+	}
+	fm := map[string]string{}
+	key := ""
+	for _, line := range strings.Split(match[1], "\n") {
+		if km := keyRe.FindStringSubmatch(line); km != nil {
+			key = km[1]
+			fm[key] = strings.Trim(strings.TrimSpace(km[2]), "'\"")
+			continue
+		}
+		// ⚠️ A block list item is folded into the key's existing value, so an inline
+		// list and a block list produce the same string.
+		if li := listItemRe.FindStringSubmatch(line); li != nil && key != "" {
+			item := strings.Trim(strings.TrimSpace(li[1]), "'\"")
+			if fm[key] == "" {
+				fm[key] = item
+			} else {
+				fm[key] = fm[key] + ", " + item
+			}
+		}
+	}
+	return fm, text[len(match[0]):]
+}
+
+// Names are wikilink targets (or bare items) from a raw frontmatter list value.
+func Names(raw string) []string {
+	if raw == "" || raw == "[]" {
+		// ⚠️ An EMPTY slice, never nil: the two marshal to `[]` and `null`.
+		return []string{}
+	}
+	if hits := wikiRe.FindAllStringSubmatch(raw, -1); len(hits) > 0 {
+		out := make([]string, 0, len(hits))
+		for _, hit := range hits {
+			out = append(out, strings.TrimSpace(hit[1]))
+		}
+		return out
+	}
+	out := []string{}
+	for _, item := range strings.Split(strings.Trim(raw, "[]"), ",") {
+		if trimmed := strings.Trim(strings.TrimSpace(item), "'\""); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// IsRecurring reports whether the page declares a cadence.
+func IsRecurring(fm map[string]string, title string) bool {
+	if _, ok := fm["recurring"]; ok {
+		return true
+	}
+	return cadenceRe.MatchString(title)
+}
+
+// WhyItMatters is the `# Impact` first paragraph, else the first paragraph — one line.
+func WhyItMatters(body string) string {
+	para := body
+	// ⚠️ RE2 has NO lookahead, so `(?=\n# |\z)` panics at MustCompile. The section is
+	// found by slicing between the heading and the next `^# ` instead.
+	if at := impactHeading.FindStringIndex(body); at != nil {
+		rest := body[at[1]:]
+		if next := nextHeading.FindStringIndex(rest); next != nil {
+			rest = rest[:next[0]]
+		}
+		para = rest
+	}
+	for _, chunk := range regexp.MustCompile(`\n\s*\n`).Split(para, -1) {
+		line := strings.Join(strings.Fields(chunk), " ")
+		if line == "" {
+			continue
+		}
+		runes := []rune(line)
+		if len(runes) > WhyWidth {
+			return string(runes[:WhyWidth]) + "…"
+		}
+		return line
+	}
+	return ""
+}
+
+// TopicOf is the row's group: a topic when the vault has one, else "".
+func TopicOf(fm map[string]string, body string, vaultHasTopics bool) string {
+	if !vaultHasTopics {
+		return ""
+	}
+	if topics := Names(fm["topics"]); len(topics) > 0 {
+		return topics[0]
+	}
+	if match := topicRe.FindStringSubmatch(body); match != nil {
+		return strings.TrimSpace(match[1])
+	}
+	return ""
+}
