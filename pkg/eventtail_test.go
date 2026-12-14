@@ -91,6 +91,7 @@ var _ = ginkgo.Describe("replaying a large event file", func() {
 					emitted++
 				},
 				func() bool { return true },
+				false,
 			)
 		}()
 		<-done
@@ -108,5 +109,86 @@ var _ = ginkgo.Describe("replaying a large event file", func() {
 		gomega.Expect(firstSeq).To(gomega.Equal(index))
 		gomega.Expect(index).To(gomega.BeNumerically(">", 0))
 		gomega.Expect(emitted).To(gomega.Equal(lines - index))
+	})
+})
+
+// A fresh spawn's event file is created EMPTY by startChild, so nothing in it is
+// history — however late the tailer goroutine is scheduled.
+//
+// This is the hang of 2026-12-13: `startChild` starts the tailer after cmd.Start
+// and a store write, and tailFile took its replay boundary from the file's size
+// when the tailer first ran. Under CI load the child answered before that Stat,
+// the `result` was classified as a replay, applyResult returned early, and the
+// turn's terminal verdict was never filed — leaving the spec waiting on
+// `ledger.signal` for the full five-minute guard with only `[running]` written.
+var _ = ginkgo.Describe("a fresh session's event file", func() {
+	ginkgo.It("reports a line the child wrote before the tailer started as live", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, sessionEventsName)
+		gomega.Expect(os.WriteFile(path, []byte(`{"type":"result"}`+"\n"), 0o600)).To(gomega.Succeed())
+
+		var (
+			mu       sync.Mutex
+			replayed []bool
+		)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tailFile(
+				ctx,
+				path,
+				func(_ int, _ []byte, wasReplay bool) {
+					mu.Lock()
+					defer mu.Unlock()
+					replayed = append(replayed, wasReplay)
+				},
+				func() bool { return true },
+				true,
+			)
+		}()
+		<-done
+
+		mu.Lock()
+		defer mu.Unlock()
+		gomega.Expect(replayed).To(gomega.Equal([]bool{false}),
+			"a fresh spawn has no history to replay")
+	})
+
+	ginkgo.It("classifies a resumed session's existing lines as a replay", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, sessionEventsName)
+		gomega.Expect(os.WriteFile(path, []byte(`{"type":"result"}`+"\n"), 0o600)).To(gomega.Succeed())
+
+		var (
+			mu       sync.Mutex
+			replayed []bool
+		)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tailFile(
+				ctx,
+				path,
+				func(_ int, _ []byte, wasReplay bool) {
+					mu.Lock()
+					defer mu.Unlock()
+					replayed = append(replayed, wasReplay)
+				},
+				func() bool { return true },
+				false,
+			)
+		}()
+		<-done
+
+		mu.Lock()
+		defer mu.Unlock()
+		gomega.Expect(replayed).To(gomega.Equal([]bool{true}),
+			"a resumed session appends to an existing file: its history must replay as history, or its closed turns are re-filed")
 	})
 })

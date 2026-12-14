@@ -174,7 +174,7 @@ var _ = ginkgo.Describe("the subject tree", func() {
 	}
 
 	ginkgo.It("walks the topic tree and dedupes by session", func() {
-		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage)
+		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, nil)
 		// t1, g1, g2, s1 — Only1 is completed and s2 never enters.
 		gomega.Expect(got).To(gomega.HaveLen(4))
 		seen := map[string]string{}
@@ -188,7 +188,7 @@ var _ = ginkgo.Describe("the subject tree", func() {
 	})
 
 	ginkgo.It("gives a shared task BOTH parents", func() {
-		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage)
+		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, nil)
 		for _, node := range got {
 			if node.SessionID != "s1" {
 				continue
@@ -199,6 +199,63 @@ var _ = ginkgo.Describe("the subject tree", func() {
 			return
 		}
 		ginkgo.Fail("the shared task is missing from the tree")
+	})
+})
+
+var _ = ginkgo.Describe("the frontmatter topic membership", func() {
+	pages := map[string]string{
+		"topic:T": "---\nstatus: in_progress\nclaude_session_id: t1\n---\n## Goals\n- [[G2]]\n",
+		"goal:G1": "---\nstatus: in_progress\nclaude_session_id: g1\ntopics:\n    - '[[T]]'\n---\n# Tasks\n- [[T1]]\n",
+		"goal:G2": "---\nstatus: in_progress\nclaude_session_id: g2\ntopics:\n    - '[[T]]'\n---\n# Tasks\n",
+		"goal:G3": "---\nstatus: in_progress\nclaude_session_id: g3\ntopics:\n    - '[[Other]]'\n---\n# Tasks\n",
+		"task:T1": "---\nstatus: in_progress\nclaude_session_id: s1\n---\nbody\n",
+	}
+	find := func(kind, name string) string {
+		if _, ok := pages[kind+":"+name]; ok {
+			return kind + ":" + name
+		}
+		return ""
+	}
+	readPage := func(path string) (map[string]string, string) {
+		return deferteardown.Frontmatter(pages[path])
+	}
+	listPages := func(kind string) []string {
+		if kind != "goal" {
+			return nil
+		}
+		return []string{"G1", "G2", "G3"}
+	}
+
+	ginkgo.It("finds a goal tagged only through frontmatter topics:", func() {
+		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, listPages)
+		seen := map[string]string{}
+		for _, node := range got {
+			seen[node.SessionID] = node.Tier
+		}
+		gomega.Expect(seen).To(gomega.HaveKey("g1"),
+			"a goal whose frontmatter topics: names the topic is a member, even when ## Goals omits it")
+		gomega.Expect(seen).To(gomega.HaveKey("s1"), "and its tasks come with it")
+		gomega.Expect(seen).NotTo(gomega.HaveKey("g3"), "a goal tagged to another topic is not a member")
+	})
+
+	ginkgo.It("lists a goal found both ways exactly once", func() {
+		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, listPages)
+		count := 0
+		for _, node := range got {
+			if node.SessionID == "g2" {
+				count++
+			}
+		}
+		gomega.Expect(count).To(gomega.Equal(1),
+			"a goal listed under ## Goals and tagged in frontmatter is one node")
+	})
+
+	ginkgo.It("reads a frontmatter list key as its items", func() {
+		fm, _ := deferteardown.Frontmatter(pages["goal:G1"])
+		gomega.Expect(fm["topics"]).To(gomega.Equal("[[T]]"),
+			"a list value must fold into its key, or the topics: match never fires")
+		gomega.Expect(deferteardown.NamesTopic(fm["topics"], "T")).To(gomega.BeTrue())
+		gomega.Expect(deferteardown.NamesTopic(fm["topics"], "Other")).To(gomega.BeFalse())
 	})
 })
 
@@ -217,7 +274,7 @@ var _ = ginkgo.Describe("the teardown", func() {
 			}
 			return "closed", "ok"
 		}
-		got := deferteardown.Teardown(rows, live, "", false, closer)
+		got := deferteardown.Teardown(rows, live, "", nil, false, closer)
 		bySID := map[string]deferteardown.Result{}
 		for _, r := range got {
 			bySID[r.SessionID] = r
@@ -232,7 +289,7 @@ var _ = ginkgo.Describe("the teardown", func() {
 	ginkgo.It("never closes on unknown liveness", func() {
 		called := false
 		closer := func(string, bool) (string, string) { called = true; return "closed", "ok" }
-		got := deferteardown.Teardown(rows, map[string]bool{}, "", false, closer)
+		got := deferteardown.Teardown(rows, map[string]bool{}, "", nil, false, closer)
 		gomega.Expect(called).To(gomega.BeFalse(), "an unanswered oracle must not trigger a close")
 		for _, r := range got {
 			// The WORKER is liveness-unknown; the managers above it are blocked-below, because
@@ -248,10 +305,39 @@ var _ = ginkgo.Describe("the teardown", func() {
 	ginkgo.It("closes the whole tree when every close succeeds", func() {
 		live := map[string]bool{"t1": true, "g1": true, "w1": true}
 		closer := func(string, bool) (string, string) { return "closed", "ok" }
-		got := deferteardown.Teardown(rows, live, "", false, closer)
+		got := deferteardown.Teardown(rows, live, "", nil, false, closer)
 		for _, r := range got {
 			gomega.Expect(r.Verdict).To(gomega.Equal("closed"), "%s", r.SessionID)
 		}
+	})
+
+	ginkgo.It("closes workers before managers, managers before the topic", func() {
+		live := map[string]bool{"t1": true, "g1": true, "w1": true}
+		var order []string
+		closer := func(sid string, _ bool) (string, string) {
+			order = append(order, sid)
+			return "closed", "ok"
+		}
+		_ = deferteardown.Teardown(rows, live, "", nil, false, closer)
+		gomega.Expect(order).To(gomega.Equal([]string{"w1", "g1", "t1"}),
+			"closing a manager before its workers would strand them")
+	})
+
+	ginkgo.It("keeps a shared row up and still closes the managers above it", func() {
+		live := map[string]bool{"t1": true, "g1": true, "w1": true}
+		closer := func(string, bool) (string, string) { return "closed", "ok" }
+		got := deferteardown.Teardown(rows, live, "", map[string]bool{"W": true}, false, closer)
+		bySID := map[string]deferteardown.Result{}
+		for _, r := range got {
+			bySID[r.SessionID] = r
+		}
+		gomega.Expect(bySID["w1"].Verdict).To(gomega.Equal(string(deferteardown.KeptVerdict)),
+			"a row shared with an active parent outside this park stays up")
+		gomega.Expect(bySID["g1"].Verdict).To(gomega.Equal("closed"),
+			"a kept worker must not block the manager above it")
+		gomega.Expect(bySID["t1"].Verdict).To(gomega.Equal("closed"))
+		gomega.Expect(deferteardown.Settled(string(deferteardown.KeptVerdict))).To(gomega.BeTrue(),
+			"a deliberate keep is not a blocking result")
 	})
 })
 
