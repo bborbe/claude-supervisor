@@ -181,7 +181,8 @@ func (o *openTabOpener) Open(
 	if err := o.runTopicCeiling(ctx, request); err != nil {
 		return nil, err
 	}
-	if err := o.enforceCaps(ctx, request); err != nil {
+	reservation, err := o.enforceCaps(ctx, request)
+	if err != nil {
 		return nil, err
 	}
 	tabName := openTabName(request)
@@ -193,11 +194,17 @@ func (o *openTabOpener) Open(
 	}
 	paneID, err := o.spawnTab(ctx, request, launcher, tabName)
 	if err != nil {
+		// The spawn never produced a session, so nothing will ever release the
+		// admission reservation.
+		releaseReservation(o.caps, reservation)
 		return nil, err
 	}
 	tailCtx := context.WithoutCancel(ctx)
 	result := &OpenTabResult{PaneID: paneID, TabName: tabName, Launcher: launcher}
 	result.SessionID = o.resolveSessionID(tailCtx, request, tabName, preexisting)
+	// Bound before the ledger post so the census releases the reservation on the
+	// first pass that sees the session live, rather than counting it twice.
+	bindReservation(o.caps, reservation, result.SessionID)
 	o.postLedger(tailCtx, request, result)
 	// ⚠️ BEFORE sendStartCommands: by the time the start commands return, the
 	// child's own work-on-goal turn may already have stamped the page, and a bind
@@ -424,7 +431,10 @@ func topicPageExists(
 }
 
 // enforceCaps runs the shared caps guard for the row's role.
-func (o *openTabOpener) enforceCaps(ctx context.Context, request OpenTabRequest) error {
+//
+// It returns the admission reservation id; the caller binds it to the session the
+// tab registers under, so the census releases it once that session is live.
+func (o *openTabOpener) enforceCaps(ctx context.Context, request OpenTabRequest) (string, error) {
 	if strings.TrimSpace(request.Role) != RoleManager {
 		return enforceSpawnCaps(ctx, o.caps, SpawnModeInteractive, nil, request.OperatorNamed)
 	}
