@@ -104,6 +104,9 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		ginkgo.Entry("offset without a colon", "2026-12-15T00:00:00+0000"),
 		ginkgo.Entry("space separator", "2026-12-15 00:00:00+00:00"),
 		ginkgo.Entry("fractional seconds", "2026-12-15T00:00:00.5Z"),
+		ginkgo.Entry("offset without minutes", "2026-12-15T00:00:00+00"),
+		ginkgo.Entry("basic format with offset", "20261215T000000+0000"),
+		ginkgo.Entry("comma decimal mark", "2026-12-15T00:00:00,5Z"),
 	)
 
 	ginkgo.It("refuses an unparseable value with the captured message", func() {
@@ -119,6 +122,19 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).NotTo(gomega.ContainSubstring("\n"))
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`\n`))
+	})
+
+	ginkgo.It("escapes a non-ASCII control character", func() {
+		_, err := attentionaskpost.ValidatedExpiresAt("bad\u0085x", now)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).NotTo(gomega.ContainSubstring("\u0085"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`\x85`))
+	})
+
+	ginkgo.It("treats an ISO week date as naive", func() {
+		_, err := attentionaskpost.ValidatedExpiresAt("2026-W51-2", now)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("carries no timezone offset"))
 	})
 
 	ginkgo.It("refuses a past deadline with the captured message", func() {

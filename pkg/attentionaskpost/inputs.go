@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -151,32 +152,25 @@ func isHexFloat(raw string) bool {
 // past is removed by the store on the first read, so the card vanishes after a `201`.
 func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 	// ⚠️ Python's `fromisoformat` is broader than RFC3339: it accepts a space
-	// separator and an offset without a colon (`+0000`, what `date -u +%Y-%m-%dT%H:%M:%S%z`
-	// emits). A bare RFC3339 parse would refuse those as "not an RFC3339 timestamp"
-	// where Python accepted and posted them.
+	// separator, a comma decimal mark, an offset without minutes (`+00`), an offset
+	// without a colon (`+0000`, what `date -u +%Y-%m-%dT%H:%M:%S%z` emits), the basic
+	// `20261215T120000` form and ISO week dates. A bare RFC3339 parse would refuse
+	// those as "not an RFC3339 timestamp" where Python accepted and posted them.
 	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "Z", "+00:00"), " ", "T")
-	parsed, err := time.Parse(time.RFC3339Nano, normalized)
-	if err != nil {
-		parsed, err = time.Parse("2006-01-02T15:04:05.999999999-0700", normalized)
-	}
-	if err != nil {
+	normalized = strings.ReplaceAll(normalized, ",", ".")
+
+	parsed, ok := parseISOWithOffset(normalized)
+	if !ok {
 		// ⚠️ Python's `fromisoformat` accepts a naive timestamp, so the "no timezone
 		// offset" refusal is reachable there and must stay reachable here. Go's
 		// offset-bearing layouts reject it outright, so the naive forms are probed
 		// separately before the value is called unparseable — otherwise one Python
 		// refusal class disappears.
-		for _, layout := range []string{
-			"2006-01-02T15:04:05.999999999",
-			"2006-01-02T15:04",
-			"2006-01-02T15",
-			"2006-01-02",
-		} {
-			if _, naiveErr := time.Parse(layout, normalized); naiveErr == nil {
-				return "", ConfigRefusedError{Message: fmt.Sprintf(
-					"--expires-at %s carries no timezone offset, so it cannot be compared "+
-						"against the store's clock.", pythonRepr(raw),
-				)}
-			}
+		if isNaiveISO(normalized) {
+			return "", ConfigRefusedError{Message: fmt.Sprintf(
+				"--expires-at %s carries no timezone offset, so it cannot be compared "+
+					"against the store's clock.", pythonRepr(raw),
+			)}
 		}
 		return "", ConfigRefusedError{Message: fmt.Sprintf(
 			"--expires-at %s is not an RFC3339 timestamp.", pythonRepr(raw),
@@ -189,6 +183,51 @@ func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 		)}
 	}
 	return raw, nil
+}
+
+// parseISOWithOffset tries every offset-bearing layout `fromisoformat` accepts.
+func parseISOWithOffset(normalized string) (time.Time, bool) {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05.999999999-0700",
+		"2006-01-02T15:04:05.999999999-07",
+		"20060102T150405.999999999-0700",
+		"20060102T150405.999999999-07",
+	} {
+		if parsed, err := time.Parse(layout, normalized); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// isNaiveISO reports whether the value is a timestamp `fromisoformat` parses but
+// which carries no offset — the "carries no timezone offset" refusal class.
+func isNaiveISO(normalized string) bool {
+	for _, layout := range []string{
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04",
+		"2006-01-02T15",
+		"2006-01-02",
+		"20060102T150405.999999999",
+		"20060102",
+	} {
+		if _, err := time.Parse(layout, normalized); err == nil {
+			return true
+		}
+	}
+	// ISO week date, e.g. 2026-W51-2. Go has no layout for it.
+	if len(normalized) == 10 && normalized[4] == '-' && normalized[5] == 'W' &&
+		normalized[8] == '-' {
+		if _, err := strconv.Atoi(normalized[0:4]); err == nil {
+			if _, err := strconv.Atoi(normalized[6:8]); err == nil {
+				if _, err := strconv.Atoi(normalized[9:10]); err == nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // OptionLabels extracts the labels from a decoded options list.
@@ -237,7 +276,7 @@ func SubjectOf(value string) (*Subject, error) {
 	parts := strings.SplitN(raw, ":", 3)
 	if len(parts) != 3 || !allNonEmpty(parts) {
 		return nil, SubjectPageError{Message: fmt.Sprintf(
-			`REFUSED: --subject-page "%s" is not kind:vault:name`, raw,
+			`REFUSED: --subject-page "%s" is not kind:vault:name`, escapeControl(raw),
 		)}
 	}
 	return &Subject{
@@ -271,6 +310,22 @@ func ResolvedSessionID(environ map[string]string) string {
 //
 // ⚠️ This exists because the refusal text is compared byte-for-byte against the
 // captured Python output. `%q` would emit double quotes and diverge on every case.
+// escapeControl escapes the characters that would break the line-oriented refusal
+// output. Python inserts the value raw into the subject-page message, but a newline
+// there would emit a second stdout line that a line-grepping caller could read as a
+// token, so control characters are escaped here.
+func escapeControl(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			fmt.Fprintf(&b, `\x%02x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func pythonRepr(value string) string {
 	quote := "'"
 	if strings.Contains(value, "'") && !strings.Contains(value, `"`) {
@@ -291,8 +346,16 @@ func pythonRepr(value string) string {
 			b.WriteString(`\r`)
 		case r == '\t':
 			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
+		case !unicode.IsPrint(r):
+			// CPython escapes every non-printable rune, not only ASCII control codes.
+			switch {
+			case r <= 0xFF:
+				fmt.Fprintf(&b, `\x%02x`, r)
+			case r <= 0xFFFF:
+				fmt.Fprintf(&b, `\u%04x`, r)
+			default:
+				fmt.Fprintf(&b, `\U%08x`, r)
+			}
 		default:
 			b.WriteRune(r)
 		}
