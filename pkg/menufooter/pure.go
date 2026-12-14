@@ -43,3 +43,66 @@ func FooterInLines(lines []string) bool {
 	}
 	return false
 }
+
+// Verdict is a pane's footer state — THREE answers, not two.
+//
+// ⚠️ **Unreadable is not "no footer".** A pane whose screen cannot be read has not been
+// proven footer-free, and rendering it as `false` would turn a broken mux socket into a
+// clean bill.
+type Verdict int
+
+const (
+	// NoFooter means the screen was read and carries no footer line.
+	NoFooter Verdict = iota
+	// HasFooter means a line begins with a strict footer token.
+	HasFooter
+	// Unreadable means the screen could not be read at all.
+	Unreadable
+)
+
+// ScanPane is a pane's footer verdict from its screen lines.
+//
+// ⚠️ `nil` lines mean UNREADABLE, never "empty screen" — the three-answer contract the
+// caller depends on.
+func ScanPane(lines []string, readable bool) Verdict {
+	if !readable {
+		return Unreadable
+	}
+	if FooterInLines(lines) {
+		return HasFooter
+	}
+	return NoFooter
+}
+
+// SweepRow is one manager pane's result.
+type SweepRow struct {
+	SessionID string
+	Name      string
+	PaneID    string
+	Footer    Verdict
+}
+
+// Sweep is one row per manager pane, plus the count of unreadable ones.
+//
+// ⚠️ **A nil pane list means REFUSE, not an empty sweep.** An empty sweep and a broken mux
+// socket render identically, and only one of them is a clean bill — so the caller must be
+// able to tell them apart.
+func Sweep(panes []SweepRow, read func(paneID string) ([]string, bool)) ([]SweepRow, int, bool) {
+	if panes == nil {
+		return nil, 0, false
+	}
+	rows := make([]SweepRow, 0, len(panes))
+	unreadable := 0
+	for _, pane := range panes {
+		lines, ok := read(pane.PaneID)
+		verdict := ScanPane(lines, ok)
+		if verdict == Unreadable {
+			unreadable++
+		}
+		rows = append(rows, SweepRow{
+			SessionID: pane.SessionID, Name: pane.Name,
+			PaneID: pane.PaneID, Footer: verdict,
+		})
+	}
+	return rows, unreadable, true
+}

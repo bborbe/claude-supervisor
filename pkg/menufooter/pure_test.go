@@ -63,3 +63,38 @@ var _ = Describe("menu footer", func() {
 		Expect(menufooter.FooterInLines([]string{"Enter to select"})).To(BeTrue())
 	})
 })
+
+var _ = Describe("ScanPane and Sweep", func() {
+	It("gives THREE answers, never two", func() {
+		Expect(menufooter.ScanPane([]string{"Enter to select"}, true)).To(Equal(menufooter.HasFooter))
+		Expect(menufooter.ScanPane([]string{"nothing"}, true)).To(Equal(menufooter.NoFooter))
+		Expect(menufooter.ScanPane(nil, false)).To(Equal(menufooter.Unreadable),
+			"an unreadable screen is not proven footer-free")
+	})
+
+	It("refuses a nil pane list rather than sweeping nothing", func() {
+		rows, unreadable, ok := menufooter.Sweep(nil, func(string) ([]string, bool) {
+			return nil, false
+		})
+		Expect(ok).To(BeFalse(), "an empty sweep and a broken mux socket render identically")
+		Expect(rows).To(BeNil())
+		Expect(unreadable).To(Equal(0))
+	})
+
+	It("counts unreadable panes separately from footer-free ones", func() {
+		panes := []menufooter.SweepRow{
+			{SessionID: "a", PaneID: "1"}, {SessionID: "b", PaneID: "2"},
+		}
+		rows, unreadable, ok := menufooter.Sweep(panes, func(id string) ([]string, bool) {
+			if id == "2" {
+				return nil, false
+			}
+			return []string{"nothing"}, true
+		})
+		Expect(ok).To(BeTrue())
+		Expect(rows).To(HaveLen(2))
+		Expect(unreadable).To(Equal(1))
+		Expect(rows[0].Footer).To(Equal(menufooter.NoFooter))
+		Expect(rows[1].Footer).To(Equal(menufooter.Unreadable))
+	})
+})
