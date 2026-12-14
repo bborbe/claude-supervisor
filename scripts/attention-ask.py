@@ -1610,6 +1610,44 @@ def fetch_item(item_id):
         return json.load(resp)
 
 
+def fetch_board_ids():
+    """The ids the board's own read renders, or None when it could not be read.
+
+    ⚠️ **`None` and an empty set are different facts and must never render the
+    same.** Only a 200 carrying a JSON list is a reading. Every other outcome —
+    refused, timed out, unparseable, a non-list body, or a 404 — is `None`, and
+    a caller that reported `None` as "absent" would call every card on the
+    machine missing.
+
+    The 404 is the ordinary case on a remote store, not an error: the board
+    route is mounted on the host-local board router only (`board_routes.go`),
+    so an `ATTENTION_STORE_URL` pointing anywhere but this host answers 404 for
+    a path that exists. `attention-controller`'s `docs/attention-board.md` owns
+    the population; this reads it and decides nothing.
+    """
+    req = urllib.request.Request(
+        f"{STORE}/api/1.0/attention/board", headers=_headers()
+    )
+    try:
+        with urllib.request.urlopen(
+            req, timeout=STORE_TIMEOUT, context=_ssl_context()
+        ) as resp:
+            items = json.load(resp)
+    except (
+        urllib.error.HTTPError,
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ):
+        return None
+    if not isinstance(items, list):
+        return None
+    return {
+        row.get("item_id") for row in items if isinstance(row, dict) and row.get("item_id")
+    }
+
+
 def describe_one(answer):
     """Render one `answer` / `answers` entry, or None when it carries no kind.
 
@@ -2379,6 +2417,29 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
         # card it is looking at, so the flag covers this terminal too.
         if target:
             print(f"CARD_TARGET: {describe_target(item)}", file=out)
+        # `OPEN` is true of the item and silent about whether the operator can
+        # SEE it. The board is the operator's surface, and it withholds an
+        # operator-targeted open row in four documented cases —
+        # `attention-controller`'s `docs/attention-board.md` § Why they differ.
+        # The answered twin is the one that withholds a row indefinitely: the
+        # suppression is keyed on dedup key + payload against a DURABLE index,
+        # so it outlives the twin's own record and refuses every later re-raise.
+        # A manager polling such a re-raise read `OPEN` on every tick and waited
+        # on a card that was never rendered. Measured 2026-12-13: 4 of 108
+        # operator-targeted open items were withheld this way, all still
+        # `state: open`.
+        #
+        # ⚠️ Scoped to `target == operator`: a `goal:`/`topic:` card is withheld
+        # BY DESIGN, and reporting that as absent would fire on every manager
+        # card. ⚠️ Printed only when the board read SUCCEEDED — `None` is "could
+        # not read", never "absent" (see `fetch_board_ids`). A flag line rather
+        # than a sixth terminal, following `CARD_TARGET:`: `OPEN` stays the one
+        # word that means "still unanswered", and every existing consumer's
+        # output is byte-identical when the board cannot be read.
+        if describe_target(item) == "operator":
+            board_ids = fetch_board_ids()
+            if board_ids is not None and item_id not in board_ids:
+                print("ON_BOARD: no", file=out)
         return 0
     answered_by = item.get("answered_by") or ""
     # The client evidence rides with the actor on every terminal that names an

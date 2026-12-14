@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Print the attention STORE's open-item count and its per-producer split.
 
-This is the companion reading to `attention-board.py`, and the pair exists because
-the two numbers are different questions with different answers:
+This is the companion reading to `attention-controller-board-count`, and the pair
+exists because the two numbers are different questions with different answers:
 
-  attention-board.py   how many cards the BOARD RENDERED (undimmed `<li>` rows)
-  attention-store.py   how many items the STORE holds open (`GET /api/1.0/attention`)
+  attention-controller-board-count   how many cards the BOARD RENDERED
+                                     (undimmed `data-item-id` rows in the served page)
+  attention-store.py                 how many items the STORE holds open
+                                     (`GET /api/1.0/attention`)
 
 They disagree by construction, not by race: measured 2026-10-01 back to back
 against a live store, the API returned 4 open items while the board rendered 2
@@ -13,6 +15,12 @@ undimmed cards, and the two API-only ids stayed API-only across repeated fetches
 minutes apart. So a round that prints only the board line has no reading of how
 much the fleet is actually carrying — and `Board page: 0 undimmed cards` beside a
 store of 52 reads as an empty board, which is the misreading this line removes.
+
+⚠️ **The board half of that pair is currently blind, and this line is why it
+still works.** The board is a client-rendered SPA, so the served markup carries no
+cards at all and `attention-controller-board-count` reports `0` on every read while
+reporting itself available. The store reading below is unaffected — it asks the API,
+not the page — which is what makes it the load gauge until the counter is fixed.
 
 The split is what makes a flood attributable. Measured 2026-11-16 19:41, the store
 held 52 open cards: `sweep-gate` 24, `attention-unforwarded-closers` 10, everything
@@ -29,8 +37,9 @@ hardcoded pair of ids.
 
 ⚠️ **`store unavailable` is a branch, not an error message.** Refused, timed out,
 non-200 and unparseable all take that same branch — one exit code and one literal
-on stdout — mirroring `attention-board.py`'s `board unavailable`. The caller prints
-that literal in place of the line; the reason goes to stderr for diagnostics only.
+on stdout — mirroring `attention-controller-board-count`'s `board unavailable`. The
+caller prints that literal in place of the line; the reason goes to stderr for
+diagnostics only.
 
 ⚠️ **The limit is a bound, not a paging cursor.** `--limit` defaults to 500 and a
 page that comes back exactly full is reported `(truncated at <limit>)` rather than
@@ -149,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         items = fetch_items(store, args.timeout, args.limit)
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        # One branch for every failure, as `attention-board.py` does for the board.
+        # One branch for every failure, as `attention-controller-board-count` does
+        # for the board.
         print(UNAVAILABLE)
         print(f"({type(exc).__name__}: {exc})", file=sys.stderr)
         return EXIT_UNAVAILABLE
