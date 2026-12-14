@@ -2090,7 +2090,7 @@ class PaneTablePlausibilityTest(unittest.TestCase):
     (pid 27401) no longer exists, so the fixture stubs it.
 
     The matching key is the tty, resolved from each live registered session's `pid`
-    through `fleet-colours.py:pid_ttys()` — the repo's one pid->tty reader, which
+    through `claude-wrapper fleet-colours --pid-ttys` — the repo's one pid->tty reader, which
     already drops `??` and returns `None` on a failed `ps`.
 
     ⚠️ The control is not decoration. A check that refused on "fewer than half" over

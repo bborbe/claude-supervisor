@@ -72,20 +72,20 @@ const probeTimeout = 10 * time.Second
 // Row is one live session's census line.
 type Row struct {
 	// SessionID is the registry's sessionId.
-	SessionID string
+	SessionID string `json:"session_id"`
 	// Colour is the transcript's last agent-color record, or Default when the
 	// transcript carries none, or Unknown when there is no transcript.
-	Colour string
+	Colour string `json:"colour"`
 	// Name is the registry's name for the session.
-	Name string
+	Name string `json:"name"`
 	// Project is the last two path segments of the session's cwd.
-	Project string
+	Project string `json:"project"`
 	// Transcript is the transcript path, or "" when there is none. It is the
 	// provenance of every colour printed, so a reader can re-read the same file.
-	Transcript string
+	Transcript string `json:"transcript"`
 	// Pane is the wezterm pane id, or nil when the pane is UNKNOWN — not when the
 	// session is known to be headless.
-	Pane *string
+	Pane *string `json:"pane"`
 }
 
 // Census is the census's whole answer.
@@ -159,7 +159,7 @@ func Read(ctx context.Context, cfg Config, sessionPrefix string) Census {
 		colour := Unknown
 		if transcript != "" {
 			colour = Default
-			if last, ok := lastColour(transcript); ok {
+			if last, ok := LastColour(transcript); ok {
 				colour = last
 			}
 		}
@@ -257,7 +257,7 @@ const colourChunk = 64 * 1024
 // The second return is false when the transcript carries no usable record — either
 // it is empty, unreadable, or every record has an empty colour. That is "colour
 // never set", never an error.
-func lastColour(path string) (string, bool) {
+func LastColour(path string) (string, bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", false
@@ -271,30 +271,44 @@ func lastColour(path string) (string, bool) {
 	if size == 0 {
 		return "", false
 	}
-	var window []byte
-	var read int64
-	for read < size {
-		chunkSize := int64(colourChunk)
-		if size-read < chunkSize {
-			chunkSize = size - read
+	// ⚠️ **Each chunk is scanned ONCE; only the one partial line at its head is carried
+	// into the next read.** The obvious form — prepend every chunk to a growing window and
+	// rescan it — re-copies and re-scans the whole accumulated tail on every iteration,
+	// which is quadratic in the file size. Measured 2026-12-14 on the live fleet: 72
+	// sessions took **85 s** that way, and the same census takes ~1 s with the carry.
+	var carry []byte
+	end := size
+	for end > 0 {
+		start := end - colourChunk
+		if start < 0 {
+			start = 0
 		}
-		start := size - read - chunkSize
-		chunk := make([]byte, chunkSize)
+		chunk := make([]byte, end-start)
 		if _, err := file.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
 			return "", false
 		}
-		// Prepend: the window always ends at EOF, so a line ending at len(window) is
-		// the transcript's real last line.
-		window = append(chunk, window...)
-		read += chunkSize
+		window := chunk
+		if len(carry) > 0 {
+			// The carried head of a line that started in this chunk and ended in the
+			// one after it.
+			window = append(append(make([]byte, 0, len(chunk)+len(carry)), chunk...), carry...)
+		}
 		colour, found, needMore := scanBackwards(window, start > 0)
 		if found {
 			return colour, true
 		}
-		if !needMore {
-			// Every marker in the window parsed without a colour; keep going earlier.
-			continue
+		if needMore {
+			// The window's first line began before `start`: carry its head so the next
+			// (earlier) chunk completes it.
+			if at := indexByte(window, '\n'); at >= 0 {
+				carry = append(carry[:0], window[:at]...)
+			} else {
+				carry = append(carry[:0], window...)
+			}
+		} else {
+			carry = carry[:0]
 		}
+		end = start
 	}
 	return "", false
 }

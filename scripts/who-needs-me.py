@@ -636,8 +636,8 @@ _FLEET_SESSIONS = None
 def _pid_ttys():
     """pid → tty for every live `claude` process, or `None` when the query failed.
 
-    ⚠️ The Go subcommand, not a Python module import: `fleet-colours.py`'s `pid_ttys()`
-    was this file's last use of it. A failed query exits 1 and yields `None`, which the
+    ⚠️ The Go subcommand, not a Python module import: `claude-wrapper fleet-colours
+    --pid-ttys` (`pkg/fleetcolours.PIDTTYsOf`) was this file's last use of the script. A failed query exits 1 and yields `None`, which the
     caller already treats as "cannot prove" rather than "nothing attached" — the two
     must never collapse, or a broken transport reads as an empty machine.
     """
@@ -2816,7 +2816,7 @@ def pane_table_implausible(pmap, registry):
 
     Rule: take the live registered sessions (from the same single `session-liveness`
     read the rest of the feed uses), resolve each one's tty through
-    `fleet-colours.py:pid_ttys()`, and ask how many of those ttys the pane table
+    `claude-wrapper fleet-colours --pid-ttys`, and ask how many of those ttys the pane table
     carries as `tty_name`. Refuse when at least one is missing AND fewer than half are
     accounted for.
 

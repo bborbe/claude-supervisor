@@ -46,8 +46,40 @@ var _ = Describe("fleet colours", func() {
 		}
 		Expect(json.Unmarshal(raw, &cases)).To(BeNil())
 		for _, c := range cases {
-			Expect(fleetcolours.CountsOf(c.Rows)).To(Equal(c.Expected), c.Label)
+			// The fixture is captured from the Python's `counts_of`, which took the row
+			// dicts; `Counts` takes the Go rows, so the fixture's colour field is the
+			// only part that carries over. Counting semantics are what it pins.
+			rows := make([]fleetcolours.Row, 0, len(c.Rows))
+			for _, r := range c.Rows {
+				colour, _ := r["colour"].(string)
+				rows = append(rows, fleetcolours.Row{Colour: colour})
+			}
+			Expect(fleetcolours.Counts(rows)).To(Equal(c.Expected), c.Label)
 		}
+	})
+
+	It("emits the snake_case JSON row shape fleet-board.py indexes", func() {
+		// ⚠️ `scripts/fleet-board.py` reads `r["session_id"]` and `r.get("colour")`, and a
+		// `KeyError` there is NOT in its caught tuple — so a tagless `Row` crashes every
+		// board render that has one live session. This pins the wire shape, not the struct.
+		pane := "7"
+		census := fleetcolours.Census{
+			Rows: []fleetcolours.Row{{
+				SessionID: "abc", Colour: "cyan", Name: "n", Project: "p/x",
+				Transcript: "/t", Pane: &pane,
+			}},
+			PanesRead: true,
+		}
+		encoded, err := json.Marshal(census.Rows)
+		Expect(err).To(BeNil())
+		var decoded []map[string]any
+		Expect(json.Unmarshal(encoded, &decoded)).To(Succeed())
+		Expect(decoded).To(HaveLen(1))
+		for _, key := range []string{"session_id", "colour", "name", "project", "transcript", "pane"} {
+			Expect(decoded[0]).To(HaveKey(key), "the JSON row must carry %q", key)
+		}
+		Expect(decoded[0]["session_id"]).To(Equal("abc"))
+		Expect(decoded[0]["colour"]).To(Equal("cyan"))
 	})
 
 	It("reads the LAST agent-colour record, scanning backwards", func() {
@@ -58,16 +90,17 @@ var _ = Describe("fleet colours", func() {
 			`{"type":"agent-color","agentColor":"blue"}` + "\n" +
 			`{"type":"other","note":"trailing"}` + "\n"
 		Expect(os.WriteFile(path, []byte(body), 0o644)).To(BeNil())
-		colour := fleetcolours.LastColour(path)
-		Expect(colour).NotTo(BeNil())
-		Expect(*colour).To(Equal("blue"), "the LAST record wins, not the first")
+		colour, ok := fleetcolours.LastColour(path)
+		Expect(ok).To(BeTrue())
+		Expect(colour).To(Equal("blue"), "the LAST record wins, not the first")
 	})
 
 	It("returns nil when the transcript carries no colour", func() {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, "t.jsonl")
 		Expect(os.WriteFile(path, []byte(`{"type":"other"}`+"\n"), 0o644)).To(BeNil())
-		Expect(fleetcolours.LastColour(path)).To(BeNil(), "no record is not the same as default")
+		_, ok := fleetcolours.LastColour(path)
+		Expect(ok).To(BeFalse(), "no record is not the same as default")
 	})
 })
 

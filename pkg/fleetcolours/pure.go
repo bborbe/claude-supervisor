@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 )
@@ -37,58 +36,6 @@ func ProjectLabel(cwd string) string {
 		return parts[0]
 	}
 	return "—"
-}
-
-// CountsOf counts rows by colour.
-func CountsOf(rows []map[string]any) map[string]int {
-	counts := map[string]int{}
-	for _, row := range rows {
-		if colour, ok := row["colour"].(string); ok {
-			counts[colour]++
-		}
-	}
-	return counts
-}
-
-// LastColour is the last agent-colour record in a transcript — the live colour.
-//
-// ⚠️ **Scan BACKWARDS and stop at the first line that parses with a colour.** That is
-// exactly the line a forward pass would have kept last, and the forward loop cost 3.2 s of a
-// fleet-board render over 45 live transcripts.
-//
-// ⚠️ **Match the quoted type VALUE, not `"type":"agent-color"`** — the latter assumes
-// compact separators, so a serialization change upstream would silently report every session
-// as `default`.
-//
-// A nil return means the transcript exists but carries no record: colour never set.
-func LastColour(path string) *string {
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) == 0 {
-		return nil
-	}
-	text := string(raw)
-	marker := `"agent-color"`
-	end := len(text)
-	for {
-		at := strings.LastIndex(text[:end], marker)
-		if at < 0 {
-			return nil
-		}
-		start := strings.LastIndex(text[:at], "\n") + 1
-		stop := strings.Index(text[at:], "\n")
-		if stop < 0 {
-			stop = len(text)
-		} else {
-			stop += at
-		}
-		var record map[string]any
-		if json.Unmarshal([]byte(text[start:stop]), &record) == nil {
-			if colour, ok := record["agentColor"].(string); ok && colour != "" {
-				return &colour
-			}
-		}
-		end = start
-	}
 }
 
 // Render is the colour table and its counts.
@@ -248,7 +195,7 @@ func Main(argv []string, deps MainDeps) int {
 	if asJSON {
 		doc := map[string]any{"sessions": census.Rows, "panes_read": census.PanesRead}
 		if session == "" {
-			counts := CountsOf(rowsAsMaps(census.Rows))
+			counts := Counts(census.Rows)
 			doc["counts"] = counts
 			doc["backlog"] = backlogTotal(counts)
 			// ⚠️ nil, never 0: a failed read cannot count panes.
@@ -281,15 +228,6 @@ type MainDeps struct {
 	Read          func(prefix string) Census
 	// TTys is pid → tty, and false when the query failed.
 	TTys func() (map[int]string, bool)
-}
-
-// rowsAsMaps adapts rows for CountsOf.
-func rowsAsMaps(rows []Row) []map[string]any {
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, map[string]any{"colour": row.Colour})
-	}
-	return out
 }
 
 // backlogTotal sums the backlog colours.
