@@ -650,6 +650,14 @@ type FlaggedTick struct {
 	openableMu   sync.Mutex
 	openableRows []FlaggedRow
 	openableAt   time.Time
+	// openableEntries caches the COMPUTED verdict set, not just the rows. Serving
+	// the rows cheaply was not enough: Openable() still ran the ledger read, the
+	// child/task liveness probes and gateRow's per-row page read on every request,
+	// which kept the endpoint at 0.5–10 s (measured 2026-12-14). The tick
+	// refreshes this cache right after it publishes its rows, so a board poll
+	// returns a verdict that is never older than one tick and costs no I/O.
+	openableEntries   []OpenableEntry
+	openableEntriesAt time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
