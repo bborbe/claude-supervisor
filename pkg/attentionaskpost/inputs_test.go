@@ -92,6 +92,19 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		gomega.Expect(value).To(gomega.Equal("2026-12-15T00:00:00Z"))
 	})
 
+	// ⚠️ Python's fromisoformat accepts these forms and posts them; a bare RFC3339
+	// parse refuses them, diverging on inputs the caller can actually type.
+	ginkgo.DescribeTable("accepts the ISO forms Python accepts",
+		func(raw string) {
+			value, err := attentionaskpost.ValidatedExpiresAt(raw, now)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(value).To(gomega.Equal(raw))
+		},
+		ginkgo.Entry("offset without a colon", "2026-12-15T00:00:00+0000"),
+		ginkgo.Entry("space separator", "2026-12-15 00:00:00+00:00"),
+		ginkgo.Entry("fractional seconds", "2026-12-15T00:00:00.5Z"),
+	)
+
 	ginkgo.It("refuses an unparseable value with the captured message", func() {
 		_, err := attentionaskpost.ValidatedExpiresAt("not-a-date", now)
 		gomega.Expect(err).To(gomega.HaveOccurred())

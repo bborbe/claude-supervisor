@@ -60,7 +60,7 @@ Read `testdata/attentionaskpost/inputs/README.md` and `testdata/attentionaskpost
 
 6. Add `main_subcmd_attention_ask_test.go` that:
    - asserts `subcommandNames()` contains `"attention-ask"`;
-   - asserts `dispatchSubcommand([]string{"attention-ask", "post"})` returns `(2, true)` — the registry boundary, so a rename cannot silently orphan the subcommand;
+   - asserts `dispatchSubcommand([]string{"claude-wrapper", "attention-ask", "post"})` returns `(2, true)` — the registry boundary, so a rename cannot silently orphan the subcommand. ⚠️ Pass the FULL argv, where `argv[0]` is the binary name: `dispatchSubcommand` indexes `argv[1]`, so `[]string{"attention-ask", "post"}` looks up `"post"` and returns `(0, false)`;
    - loads `testdata/attentionaskpost/inputs/fixtures.json` and replays every case through `runAttentionAsk`, comparing the exit code and the stream each case records;
    - treats the three argument-parser cases (`no-args`, `missing-payload`, `mechanism-permission`) as **exit-code-only**: Go's `flag` package cannot reproduce Python argparse's usage text, so assert the exit code and skip the stream comparison for those three, with a comment naming why;
    - **skips `no-producer-no-session`** with a comment naming it as a guard-chain (slice 2) case owned by `_producer_or_refuse`.

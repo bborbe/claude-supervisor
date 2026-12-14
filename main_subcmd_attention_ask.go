@@ -108,7 +108,6 @@ func newAttentionAskPostFlagSet() (*flag.FlagSet, *attentionAskPostFlags) {
 	}
 	flags.Func("option", "an option label; repeatable", func(value string) error {
 		options = append(options, value)
-		*values.options = options
 		return nil
 	})
 	return flags, values
@@ -133,13 +132,17 @@ func runAttentionAskPost(argv []string) int {
 		return attentionAskPostExitRefused
 	}
 
-	if _, err := attentionaskpost.SubjectOf(*values.subjectPage); err != nil {
+	// Validation order matches the Python's: options, then expires-at, then
+	// subject-page. With more than one invalid input the order decides WHICH refusal
+	// is printed — and the two refusal classes differ in stream and exit code, so a
+	// reordering flips the observable result.
+	if _, err := attentionaskpost.BuildOptions(*values.options, *values.recommend); err != nil {
 		return reportAttentionAskRefusal(err)
 	}
 	if _, err := attentionaskpost.ExpiresAtOrDefault(*values.expiresAt, time.Now().UTC()); err != nil {
 		return reportAttentionAskRefusal(err)
 	}
-	if _, err := attentionaskpost.BuildOptions(*values.options, *values.recommend); err != nil {
+	if _, err := attentionaskpost.SubjectOf(*values.subjectPage); err != nil {
 		return reportAttentionAskRefusal(err)
 	}
 

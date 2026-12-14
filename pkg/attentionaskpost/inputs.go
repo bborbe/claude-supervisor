@@ -132,18 +132,32 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 // the other is the asymmetry rather than a scoping decision. A deadline already in the
 // past is removed by the store on the first read, so the card vanishes after a `201`.
 func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
-	normalized := strings.ReplaceAll(raw, "Z", "+00:00")
-	parsed, err := time.Parse(time.RFC3339, normalized)
+	// ⚠️ Python's `fromisoformat` is broader than RFC3339: it accepts a space
+	// separator and an offset without a colon (`+0000`, what `date -u +%Y-%m-%dT%H:%M:%S%z`
+	// emits). A bare RFC3339 parse would refuse those as "not an RFC3339 timestamp"
+	// where Python accepted and posted them.
+	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "Z", "+00:00"), " ", "T")
+	parsed, err := time.Parse(time.RFC3339Nano, normalized)
+	if err != nil {
+		parsed, err = time.Parse("2006-01-02T15:04:05.999999999-0700", normalized)
+	}
 	if err != nil {
 		// ⚠️ Python's `fromisoformat` accepts a naive timestamp, so the "no timezone
-		// offset" refusal is reachable there and must stay reachable here. Go's RFC3339
-		// layout rejects it outright, so the naive form is probed separately before the
-		// value is called unparseable — otherwise one Python refusal class disappears.
-		if _, naiveErr := time.Parse("2006-01-02T15:04:05.999999999", raw); naiveErr == nil {
-			return "", ConfigRefusedError{Message: fmt.Sprintf(
-				"--expires-at %s carries no timezone offset, so it cannot be compared "+
-					"against the store's clock.", pythonRepr(raw),
-			)}
+		// offset" refusal is reachable there and must stay reachable here. Go's
+		// offset-bearing layouts reject it outright, so the naive forms are probed
+		// separately before the value is called unparseable — otherwise one Python
+		// refusal class disappears.
+		for _, layout := range []string{
+			"2006-01-02T15:04:05.999999999",
+			"2006-01-02T15:04",
+			"2006-01-02",
+		} {
+			if _, naiveErr := time.Parse(layout, normalized); naiveErr == nil {
+				return "", ConfigRefusedError{Message: fmt.Sprintf(
+					"--expires-at %s carries no timezone offset, so it cannot be compared "+
+						"against the store's clock.", pythonRepr(raw),
+				)}
+			}
 		}
 		return "", ConfigRefusedError{Message: fmt.Sprintf(
 			"--expires-at %s is not an RFC3339 timestamp.", pythonRepr(raw),
