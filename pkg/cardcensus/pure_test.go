@@ -300,3 +300,38 @@ var _ = Describe("Aggregate", func() {
 		}
 	})
 })
+
+var _ = Describe("RenderMarkdown", func() {
+	It("is byte-identical to the Python's report", func() {
+		want, err := os.ReadFile("testdata/render_markdown.txt")
+		Expect(err).To(BeNil())
+
+		items := []map[string]any{
+			{"interrupt_class": "approve", "payload": "fine",
+				"options":     []any{map[string]any{"value": "a"}},
+				"asked_at":    "2026-12-13T20:00:00Z",
+				"answered_at": "2026-12-13T20:00:30Z", "answered_by": "operator"},
+			{"payload": "nothing", "options": []any{}},
+		}
+		rows := cardcensus.Aggregate(items, cardcensus.AggregateDeps{
+			Exists:     func(string) bool { return false },
+			ReadRecord: func(string) (map[string]any, bool) { return nil, false },
+		})
+		got := cardcensus.RenderMarkdown(rows, cardcensus.Meta{
+			Since: "2026-12-13T00:00:00Z", Until: "2026-12-13T23:59:59Z",
+			Total: 2, Pages: 1,
+		})
+		Expect(got).To(Equal(string(want)))
+	})
+
+	It("renders an unanswered wait as a dash, never 0s", func() {
+		rows := cardcensus.Aggregate([]map[string]any{{"payload": "x", "options": []any{}}},
+			cardcensus.AggregateDeps{
+				Exists:     func(string) bool { return false },
+				ReadRecord: func(string) (map[string]any, bool) { return nil, false },
+			})
+		got := cardcensus.RenderMarkdown(rows, cardcensus.Meta{Total: 1})
+		Expect(got).To(ContainSubstring("| - |"),
+			"0s would read as 'answered instantly', which is the collapse of no-data into a measurement")
+	})
+})
