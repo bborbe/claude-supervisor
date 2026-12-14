@@ -1,0 +1,303 @@
+{
+  "decisions": [
+    "allow",
+    "deny"
+  ],
+  "describe_one": [
+    {
+      "label": "none",
+      "answer": null,
+      "expected": null
+    },
+    {
+      "label": "empty-object",
+      "answer": {},
+      "expected": null
+    },
+    {
+      "label": "empty-kind",
+      "answer": {
+        "kind": ""
+      },
+      "expected": null
+    },
+    {
+      "label": "kind-only",
+      "answer": {
+        "kind": "allow"
+      },
+      "expected": "allow"
+    },
+    {
+      "label": "value",
+      "answer": {
+        "kind": "allow",
+        "value": "yes"
+      },
+      "expected": "allow: yes"
+    },
+    {
+      "label": "empty-value",
+      "answer": {
+        "kind": "allow",
+        "value": ""
+      },
+      "expected": "allow"
+    },
+    {
+      "label": "values",
+      "answer": {
+        "kind": "allow",
+        "values": [
+          "a",
+          "b"
+        ]
+      },
+      "expected": "allow: a, b"
+    },
+    {
+      "label": "values-int",
+      "answer": {
+        "kind": "deny",
+        "values": [
+          1,
+          2
+        ]
+      },
+      "expected": "deny: 1, 2"
+    },
+    {
+      "label": "values-empty",
+      "answer": {
+        "kind": "deny",
+        "values": []
+      },
+      "expected": "deny"
+    },
+    {
+      "label": "values-beat-value",
+      "answer": {
+        "kind": "deny",
+        "values": [
+          "x"
+        ],
+        "value": "ignored"
+      },
+      "expected": "deny: x"
+    }
+  ],
+  "describe_answer": [
+    {
+      "label": "nothing",
+      "item": {},
+      "expected": null
+    },
+    {
+      "label": "single",
+      "item": {
+        "answer": {
+          "kind": "allow",
+          "value": "ok"
+        }
+      },
+      "expected": "allow: ok"
+    },
+    {
+      "label": "multi",
+      "item": {
+        "answers": [
+          {
+            "question": "Q1",
+            "kind": "allow"
+          }
+        ]
+      },
+      "expected": "Q1: allow"
+    },
+    {
+      "label": "multi-kindless-skipped",
+      "item": {
+        "answers": [
+          {
+            "question": "Q1",
+            "kind": "allow"
+          },
+          {
+            "question": "Q2"
+          }
+        ]
+      },
+      "expected": "Q1: allow"
+    },
+    {
+      "label": "multi-all-kindless",
+      "item": {
+        "answers": [
+          {
+            "question": "Q1"
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "label": "multi-empty",
+      "item": {
+        "answers": []
+      },
+      "expected": null
+    },
+    {
+      "label": "decision-not-read",
+      "item": {
+        "decision": "allow"
+      },
+      "expected": null
+    },
+    {
+      "label": "multi-wins",
+      "item": {
+        "answers": [
+          {
+            "question": "Q",
+            "kind": "deny"
+          }
+        ],
+        "answer": {
+          "kind": "allow"
+        }
+      },
+      "expected": "Q: deny"
+    }
+  ],
+  "verdict": [
+    {
+      "label": "not-a-dict",
+      "item": [],
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "the store returned no item object"
+      }
+    },
+    {
+      "label": "empty",
+      "item": {},
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "state is None, not 'answered'"
+      }
+    },
+    {
+      "label": "open",
+      "item": {
+        "state": "open"
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "state is 'open', not 'answered'"
+      }
+    },
+    {
+      "label": "answered-no-decision",
+      "item": {
+        "state": "answered"
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "the item carries no decision, so there is nothing to settle"
+      }
+    },
+    {
+      "label": "answered-empty-decision",
+      "item": {
+        "state": "answered",
+        "decision": ""
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "the item carries no decision, so there is nothing to settle"
+      }
+    },
+    {
+      "label": "answered-unknown-decision",
+      "item": {
+        "state": "answered",
+        "decision": "maybe"
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "decision 'maybe' is not one of allow/deny"
+      }
+    },
+    {
+      "label": "answered-no-resolved-by",
+      "item": {
+        "state": "answered",
+        "decision": "allow"
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "the item carries no resolved_by, so no arm delivered this answer, and a permission gate releases only on an arm answer"
+      }
+    },
+    {
+      "label": "answered-empty-resolved-by",
+      "item": {
+        "state": "answered",
+        "decision": "allow",
+        "resolved_by": ""
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "the item carries no resolved_by, so no arm delivered this answer, and a permission gate releases only on an arm answer"
+      }
+    },
+    {
+      "label": "answered-nonstr-resolved-by",
+      "item": {
+        "state": "answered",
+        "decision": "allow",
+        "resolved_by": 7
+      },
+      "expected": {
+        "ok": false,
+        "decision": null,
+        "reason": "the item carries no resolved_by, so no arm delivered this answer, and a permission gate releases only on an arm answer"
+      }
+    },
+    {
+      "label": "allow",
+      "item": {
+        "state": "answered",
+        "decision": "allow",
+        "resolved_by": "arm-1"
+      },
+      "expected": {
+        "ok": true,
+        "decision": "allow",
+        "reason": "answered by arm 'arm-1'"
+      }
+    },
+    {
+      "label": "deny",
+      "item": {
+        "state": "answered",
+        "decision": "deny",
+        "resolved_by": "arm-2"
+      },
+      "expected": {
+        "ok": true,
+        "decision": "deny",
+        "reason": "answered by arm 'arm-2'"
+      }
+    }
+  ]
+}
