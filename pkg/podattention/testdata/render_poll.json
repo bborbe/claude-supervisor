@@ -1,0 +1,105 @@
+[
+  {
+    "label": "perm-allow",
+    "item": {
+      "answer_mechanism": "permission",
+      "state": "answered",
+      "decision": "allow",
+      "resolved_by": "arm-1"
+    },
+    "code": 0,
+    "out": "ANSWERED: allow -- answered by arm 'arm-1'\n"
+  },
+  {
+    "label": "perm-open",
+    "item": {
+      "answer_mechanism": "permission",
+      "state": "open"
+    },
+    "code": 0,
+    "out": "OPEN\n"
+  },
+  {
+    "label": "perm-closed-no-arm",
+    "item": {
+      "answer_mechanism": "permission",
+      "state": "closed"
+    },
+    "code": 0,
+    "out": "NOT_OPERATOR_ANSWERED: state is 'closed', not 'answered'\n"
+  },
+  {
+    "label": "message-open",
+    "item": {
+      "answer_mechanism": "message",
+      "state": "open"
+    },
+    "code": 0,
+    "out": "OPEN\n"
+  },
+  {
+    "label": "message-attributed",
+    "item": {
+      "state": "answered",
+      "answered_at": "2026-12-14T10:00:00Z",
+      "answer_mechanism": "message",
+      "answer": {
+        "kind": "allow"
+      },
+      "answered_client": {
+        "session_id": "s"
+      }
+    },
+    "code": 0,
+    "out": "ANSWERED: allow\n"
+  },
+  {
+    "label": "message-reaped",
+    "item": {
+      "answer_mechanism": "message",
+      "state": "closed"
+    },
+    "code": 0,
+    "out": "NOT_OPERATOR_ANSWERED: (no answer content recorded; item is closed)\n"
+  },
+  {
+    "label": "message-unattributed",
+    "item": {
+      "state": "answered",
+      "answered_at": "2026-12-14T10:00:00Z",
+      "answer_mechanism": "message",
+      "answer": {
+        "kind": "allow"
+      }
+    },
+    "code": 0,
+    "out": "NOT_OPERATOR_ANSWERED: allow\n"
+  },
+  {
+    "label": "no-state",
+    "item": {
+      "answer_mechanism": "message"
+    },
+    "code": 0,
+    "out": "NOT_OPERATOR_ANSWERED: (no answer content recorded; item is None)\n"
+  },
+  {
+    "label": "multi-answers",
+    "item": {
+      "state": "answered",
+      "answered_at": "2026-12-14T10:00:00Z",
+      "answer_mechanism": "message",
+      "answers": [
+        {
+          "question": "Q1",
+          "kind": "allow"
+        }
+      ],
+      "answered_client": {
+        "session_id": "s"
+      }
+    },
+    "code": 0,
+    "out": "ANSWERED: Q1: allow\n"
+  }
+]

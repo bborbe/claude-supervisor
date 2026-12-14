@@ -1,0 +1,166 @@
+{
+  "constants": {
+    "producer_kind": "session",
+    "liveness_model": "owner",
+    "local_hosts": [
+      "localhost",
+      "127.0.0.1",
+      "::1"
+    ],
+    "store_timeout": 3.0
+  },
+  "is_local": [
+    {
+      "label": "loopback-ip",
+      "store": "http://127.0.0.1:8080",
+      "expected": true
+    },
+    {
+      "label": "localhost",
+      "store": "http://localhost:8080",
+      "expected": true
+    },
+    {
+      "label": "ipv6",
+      "store": "http://[::1]:8080",
+      "expected": true
+    },
+    {
+      "label": "remote",
+      "store": "https://store.example.com",
+      "expected": false
+    },
+    {
+      "label": "empty",
+      "store": "",
+      "expected": false
+    },
+    {
+      "label": "garbage",
+      "store": "http://[bad",
+      "expected": false
+    }
+  ],
+  "auth_refusal": [
+    {
+      "label": "local-no-token",
+      "store": "http://127.0.0.1:8080",
+      "token": "",
+      "expected": null
+    },
+    {
+      "label": "remote-no-token",
+      "store": "https://store.example.com",
+      "token": "",
+      "expected": "REFUSED: store https://store.example.com is not loopback and no POD_ATTENTION_TOKEN is set. An unauthenticated remote store lets anything that can reach the port read every card and release every gate. Inject the token as a runtime-only secret."
+    },
+    {
+      "label": "remote-token",
+      "store": "https://store.example.com",
+      "token": "t",
+      "expected": null
+    },
+    {
+      "label": "local-token",
+      "store": "http://localhost:1",
+      "token": "t",
+      "expected": null
+    }
+  ],
+  "headers": [
+    {
+      "label": "no-token",
+      "token": "",
+      "expected": {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      }
+    },
+    {
+      "label": "token",
+      "token": "abc",
+      "expected": {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Authorization": "Bearer abc"
+      }
+    }
+  ],
+  "post_item": [
+    {
+      "label": "minimal",
+      "url": "http://127.0.0.1:8080/api/1.0/attention",
+      "method": "POST",
+      "headers": {
+        "Content-type": "application/json",
+        "Accept": "application/json"
+      },
+      "body": {
+        "producer_id": "p1",
+        "producer_kind": "session",
+        "liveness_ref": "owner:p1",
+        "dedup_key": "k1",
+        "interrupt_class": "pick",
+        "payload": "hello",
+        "answer_mechanism": "pick"
+      },
+      "timeout": 3.0
+    },
+    {
+      "label": "full",
+      "url": "http://127.0.0.1:8080/api/1.0/attention",
+      "method": "POST",
+      "headers": {
+        "Content-type": "application/json",
+        "Accept": "application/json",
+        "Authorization": "Bearer tok"
+      },
+      "body": {
+        "producer_id": "p2",
+        "producer_kind": "session",
+        "liveness_ref": "owner:custom",
+        "dedup_key": "k2",
+        "interrupt_class": "gate",
+        "payload": "x",
+        "answer_mechanism": "permission",
+        "expires_at": "2026-12-15T00:00:00Z",
+        "options": [
+          {
+            "label": "a",
+            "recommended": true
+          }
+        ]
+      },
+      "timeout": 3.0
+    },
+    {
+      "label": "empty-options",
+      "url": "http://127.0.0.1:8080/api/1.0/attention",
+      "method": "POST",
+      "headers": {
+        "Content-type": "application/json",
+        "Accept": "application/json"
+      },
+      "body": {
+        "producer_id": "p3",
+        "producer_kind": "session",
+        "liveness_ref": "owner:p3",
+        "dedup_key": "k3",
+        "interrupt_class": "pick",
+        "payload": "y",
+        "answer_mechanism": "pick"
+      },
+      "timeout": 3.0
+    }
+  ],
+  "fetch_item": {
+    "url": "http://127.0.0.1:8080/api/1.0/attention/item-9",
+    "method": "GET",
+    "headers": {
+      "Content-type": "application/json",
+      "Accept": "application/json",
+      "Authorization": "Bearer tok"
+    },
+    "timeout": 3.0
+  }
+}
