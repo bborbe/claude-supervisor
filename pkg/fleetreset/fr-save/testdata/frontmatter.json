@@ -1,0 +1,113 @@
+{
+  "link_keys": [
+    "claude_session_id",
+    "metrics_sessions"
+  ],
+  "split_frontmatter": [
+    {
+      "label": "plain",
+      "text": "---\nstatus: next\ntags: x\n---\nbody\n",
+      "frontmatter": "\nstatus: next\ntags: x",
+      "rest": "\n---\nbody\n"
+    },
+    {
+      "label": "no-frontmatter",
+      "text": "just body\n",
+      "frontmatter": null,
+      "rest": "just body\n"
+    },
+    {
+      "label": "unterminated",
+      "text": "---\nstatus: next\n",
+      "frontmatter": null,
+      "rest": "---\nstatus: next\n"
+    },
+    {
+      "label": "empty",
+      "text": "",
+      "frontmatter": null,
+      "rest": ""
+    },
+    {
+      "label": "no-trailing-body",
+      "text": "---\nstatus: next\n---",
+      "frontmatter": "\nstatus: next",
+      "rest": "\n---"
+    }
+  ],
+  "frontmatter_status": [
+    {
+      "label": "plain",
+      "fm": "\nstatus: next\n",
+      "expected": "next"
+    },
+    {
+      "label": "quoted",
+      "fm": "\nstatus: 'next'\n",
+      "expected": "next"
+    },
+    {
+      "label": "double",
+      "fm": "\nstatus: \"completed\"\n",
+      "expected": "completed"
+    },
+    {
+      "label": "absent",
+      "fm": "\ntags: x\n",
+      "expected": ""
+    },
+    {
+      "label": "indented",
+      "fm": "\n  status: next\n",
+      "expected": ""
+    },
+    {
+      "label": "no-space",
+      "fm": "\nstatus:next\n",
+      "expected": "next"
+    }
+  ],
+  "has_links": [
+    {
+      "label": "none",
+      "fm": "\nstatus: next\n",
+      "expected": false
+    },
+    {
+      "label": "goals",
+      "fm": "\ngoals:\n    - '[[G]]'\n",
+      "expected": false
+    },
+    {
+      "label": "blocked_by",
+      "fm": "\nblocked_by: ['[[B]]']\n",
+      "expected": false
+    }
+  ],
+  "strip_key": [
+    {
+      "label": "simple",
+      "fm": "\nstatus: next\ntags: x\n",
+      "key": "status",
+      "expected": "\ntags: x\n"
+    },
+    {
+      "label": "block",
+      "fm": "\ngoals:\n    - '[[A]]'\n    - '[[B]]'\nstatus: next\n",
+      "key": "goals",
+      "expected": "\nstatus: next\n"
+    },
+    {
+      "label": "absent",
+      "fm": "\nstatus: next\n",
+      "key": "goals",
+      "expected": "\nstatus: next\n"
+    },
+    {
+      "label": "tabs",
+      "fm": "\ngoals:\n\t- x\nstatus: next\n",
+      "key": "goals",
+      "expected": "\nstatus: next\n"
+    }
+  ]
+}
