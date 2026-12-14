@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fleetreset_test
+
+import (
+	"errors"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
+)
+
+var _ = Describe("fleet-reset verdicts", func() {
+	It("maps every exit code the instrument defines", func() {
+		Expect(fleetreset.SessionVerdicts).To(Equal(map[int]string{
+			0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED",
+		}))
+	})
+
+	It("refuses ABSENT from an exit 1 that does not name it on stderr", func() {
+		// ⚠️ The single most consequential rule in the file: exit 1 is BOTH the
+		// instrument's ABSENT and Python's uncaught-exception code, and ABSENT is the one
+		// verdict that authorises the destructive unlink.
+		Expect(fleetreset.VerdictFrom(1, "")).To(Equal("UNKNOWN"))
+		Expect(fleetreset.VerdictFrom(1, "Traceback (most recent call last)")).To(Equal("UNKNOWN"))
+		Expect(fleetreset.VerdictFrom(1, "ABSENT")).To(Equal("ABSENT"))
+	})
+
+	It("passes the other codes through, and an unknown code as UNKNOWN", func() {
+		Expect(fleetreset.VerdictFrom(0, "")).To(Equal("LIVE"))
+		Expect(fleetreset.VerdictFrom(2, "")).To(Equal("UNKNOWN"))
+		Expect(fleetreset.VerdictFrom(3, "")).To(Equal("AMBIGUOUS"))
+		Expect(fleetreset.VerdictFrom(4, "")).To(Equal("MALFORMED"))
+		Expect(fleetreset.VerdictFrom(9, "")).To(Equal("UNKNOWN"))
+	})
+
+	It("memoizes per id and answers UNKNOWN when the probe fails", func() {
+		calls := 0
+		deps := fleetreset.VerdictDeps{
+			Probe: func(sid string) (string, string, int, error) {
+				calls++
+				return "LIVE", "", 0, nil
+			},
+			Memo: map[string]string{},
+		}
+		Expect(fleetreset.SessionVerdict(deps, "s1")).To(Equal("LIVE"))
+		Expect(fleetreset.SessionVerdict(deps, "s1")).To(Equal("LIVE"))
+		Expect(calls).To(Equal(1), "one probe per id per run")
+
+		failing := fleetreset.VerdictDeps{
+			Probe: func(string) (string, string, int, error) {
+				return "", "", 0, errors.New("probe failed")
+			},
+			Memo: map[string]string{},
+		}
+		Expect(fleetreset.SessionVerdict(failing, "s2")).To(Equal("UNKNOWN"),
+			"an unreadable probe is not a verdict about the session")
+	})
+
+	It("keeps the link for a pid that is not an integer", func() {
+		// ⚠️ ps -p 1234.0 exits non-zero, which would read as dead and open the strip.
+		deps := fleetreset.ProcDeps{
+			Run:   func([]string) (string, int, error) { return "", 1, nil },
+			Kill0: func(int) (bool, error) { return false, nil },
+		}
+		Expect(fleetreset.PidAliveGuarded(deps, 12.5)).To(BeTrue())
+		Expect(fleetreset.PidAliveGuarded(deps, true)).To(BeTrue())
+		Expect(fleetreset.PidAliveGuarded(deps, nil)).To(BeTrue())
+		Expect(fleetreset.PidAliveGuarded(deps, float64(42))).To(BeFalse(), "an integer pid is judged")
+	})
+})
