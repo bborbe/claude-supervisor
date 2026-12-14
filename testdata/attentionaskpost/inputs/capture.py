@@ -95,6 +95,7 @@ def main():
         )
         out.append({
             "argv": argv,
+            "env": extra_env,
             "exit": proc.returncode,
             "items": {},
             "name": name,

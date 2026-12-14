@@ -1,0 +1,256 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package attentionaskpost ports the dependency-free input and validation half of
+// `scripts/attention-ask.py`'s `post` verb.
+//
+// It is slice 1 of six. The helpers that call into the guard chain, the transport
+// or the sibling bridge are deliberately absent — porting them here would pull most
+// of the remaining port into one change. See `testdata/attentionaskpost/inputs/`.
+package attentionaskpost
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	// MaxAskTTLHours bounds the TTL. The Python's `MAX_ASK_TTL_HOURS`.
+	MaxAskTTLHours = 24 * 365
+
+	// DefaultAskTTLHours is the TTL when the environment does not set one.
+	DefaultAskTTLHours = 24
+
+	// askTTLEnv is the environment variable read on the posting path.
+	askTTLEnv = "ATTENTION_ASK_TTL_HOURS"
+
+	// sessionIDEnv is what Claude Code exports into any Bash a session runs.
+	sessionIDEnv = "CLAUDE_CODE_SESSION_ID"
+)
+
+// ConfigRefusedError is the `_ConfigRefused` class: a refusal whose message carries
+// no `REFUSED:` prefix. The runner prints `REFUSED: <message>` to STDOUT and exits 2.
+//
+// ⚠️ It is a distinct type from SubjectPageError on purpose. The two classes differ in
+// both stream and exit code, and a caller that conflates them reproduces the defect the
+// Python's own docstring records: a refusal written to the wrong stream reads to a
+// caller as a dead store rather than a bad argument.
+type ConfigRefusedError struct {
+	Message string
+}
+
+func (e ConfigRefusedError) Error() string { return e.Message }
+
+// SubjectPageError is the `subject_of` `SystemExit` class: its message ALREADY carries
+// the `REFUSED: ` prefix, and the runner prints it to STDERR and exits 1.
+//
+// ⚠️ The prefix lives in the message here and not in the runner, because the Python
+// raises SystemExit with the whole line. Sharing one printer between the two classes
+// would double the prefix on this one.
+type SubjectPageError struct {
+	Message string
+}
+
+func (e SubjectPageError) Error() string { return e.Message }
+
+// Option is one entry of the store's `options` list.
+type Option struct {
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended"`
+}
+
+// Subject is the store's `subject` object, parsed from `--subject-page`.
+type Subject struct {
+	Kind  string `json:"kind"`
+	Vault string `json:"vault"`
+	Name  string `json:"name"`
+}
+
+// PositiveFloatEnv reads a positive, finite float from the environment. Unset OR empty
+// means def.
+//
+// ⚠️ Empty is not hypothetical: `VAR= cmd` is what an unset shell variable expands to,
+// and a bare `ATTENTION_ASK_TTL_HOURS=` must not be an error — `poll` never reads the
+// TTL and would otherwise be taken down by an unrelated variable.
+//
+// ⚠️ A value that is present but unusable is refused by name rather than silently
+// defaulted: a typo'd bound is a real misconfiguration, and this is where it can be
+// named. `nan`, `inf` and `<= 0` are refused alongside the unparseable — `nan` and
+// `inf` PARSE, so a bare parse-error check lets them through to fail elsewhere, and a
+// non-positive TTL yields an `expires_at` of now, which the store removes on its first
+// read.
+func PositiveFloatEnv(name string, def, max float64) (float64, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def, nil
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > max {
+		return 0, ConfigRefusedError{Message: fmt.Sprintf(
+			"%s=%s is not a number in (0, %v]. Unset it to use the default (%v), "+
+				"or give a value in that range.",
+			name, pythonRepr(raw), max, def,
+		)}
+	}
+	return value, nil
+}
+
+// AskTTLHours is the TTL to apply: the environment when set, else the default.
+//
+// Kept a function so the environment is read on the posting path rather than at
+// import — a bad value must not take down a verb that never reads it.
+func AskTTLHours() (float64, error) {
+	return PositiveFloatEnv(askTTLEnv, DefaultAskTTLHours, MaxAskTTLHours)
+}
+
+// ExpiresAtOrDefault is the `expires_at` to send: the caller's, or now + the TTL.
+//
+// ⚠️ A DEFAULT rather than an absent field, and that is load-bearing: the schema reads
+// an absent `expires_at` as "no bound", so every card would go out unbounded. `""` is
+// not the answer either — that is a present field holding nothing.
+func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
+	if raw != "" {
+		return ValidatedExpiresAt(raw, now)
+	}
+	ttl, err := AskTTLHours()
+	if err != nil {
+		return "", err
+	}
+	return now.Add(time.Duration(ttl * float64(time.Hour))).Format("2006-01-02T15:04:05.000000-07:00"), nil
+}
+
+// ValidatedExpiresAt is the caller's `--expires-at`, refused when it cannot be a usable
+// deadline.
+//
+// ⚠️ The FLAG path needs the same guard as the environment path, and for the same
+// reason — the two differ only in where the value comes from, so bounding one and not
+// the other is the asymmetry rather than a scoping decision. A deadline already in the
+// past is removed by the store on the first read, so the card vanishes after a `201`.
+func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
+	normalized := strings.ReplaceAll(raw, "Z", "+00:00")
+	parsed, err := time.Parse(time.RFC3339, normalized)
+	if err != nil {
+		// ⚠️ Python's `fromisoformat` accepts a naive timestamp, so the "no timezone
+		// offset" refusal is reachable there and must stay reachable here. Go's RFC3339
+		// layout rejects it outright, so the naive form is probed separately before the
+		// value is called unparseable — otherwise one Python refusal class disappears.
+		if _, naiveErr := time.Parse("2006-01-02T15:04:05.999999999", raw); naiveErr == nil {
+			return "", ConfigRefusedError{Message: fmt.Sprintf(
+				"--expires-at %s carries no timezone offset, so it cannot be compared "+
+					"against the store's clock.", pythonRepr(raw),
+			)}
+		}
+		return "", ConfigRefusedError{Message: fmt.Sprintf(
+			"--expires-at %s is not an RFC3339 timestamp.", pythonRepr(raw),
+		)}
+	}
+	if !parsed.After(now) {
+		return "", ConfigRefusedError{Message: fmt.Sprintf(
+			"--expires-at %s is already in the past, so the store would remove the "+
+				"card on its first read.", pythonRepr(raw),
+		)}
+	}
+	return raw, nil
+}
+
+// OptionLabels extracts the labels from a decoded options list.
+func OptionLabels(options []Option) []string {
+	labels := make([]string, 0, len(options))
+	for _, option := range options {
+		labels = append(labels, option.Label)
+	}
+	return labels
+}
+
+// BuildOptions returns the `options` list, or refuses naming the bad input.
+//
+// The store enforces the same two rules, but checking here costs no round trip and
+// lets the error name the fix rather than quoting a store payload.
+func BuildOptions(labels []string, recommended string) ([]Option, error) {
+	options := make([]Option, 0, len(labels))
+	for _, label := range labels {
+		if strings.TrimSpace(label) == "" {
+			return nil, ConfigRefusedError{Message: "--option must not be empty"}
+		}
+		options = append(options, Option{Label: label, Recommended: label == recommended})
+	}
+	if recommended != "" {
+		found := false
+		for _, label := range labels {
+			if label == recommended {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, ConfigRefusedError{Message: fmt.Sprintf(
+				"--recommend %s is not one of the --option labels", pythonRepr(recommended),
+			)}
+		}
+	}
+	return options, nil
+}
+
+// SubjectOf parses `--subject-page kind:vault:name` into the store's `subject` object.
+//
+// ⚠️ Split from the LEFT with a limit of 3, which keeps a page title's own colons
+// intact ("Re: the 2026-12-09 probe"). A vault name carries no colon but a title
+// routinely does, so a plain split would truncate the name the store then fails to
+// find. An empty value means the card is about itself — the ordinary case — and sends
+// no field at all.
+func SubjectOf(value string) (*Subject, error) {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.SplitN(raw, ":", 3)
+	if len(parts) != 3 || !allNonEmpty(parts) {
+		return nil, SubjectPageError{Message: fmt.Sprintf(
+			`REFUSED: --subject-page "%s" is not kind:vault:name`, raw,
+		)}
+	}
+	return &Subject{
+		Kind:  strings.TrimSpace(parts[0]),
+		Vault: strings.TrimSpace(parts[1]),
+		Name:  strings.TrimSpace(parts[2]),
+	}, nil
+}
+
+// allNonEmpty reports whether every part has content once trimmed.
+func allNonEmpty(parts []string) bool {
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolvedSessionID is the session id of whoever is running this arm, or "".
+//
+// "" is a real case — a spawned child is deliberately stripped of the variable — and
+// is refused by the caller rather than papered over.
+func ResolvedSessionID(environ map[string]string) string {
+	return environ[sessionIDEnv]
+}
+
+// pythonRepr renders a string the way CPython's `repr` does for the values these
+// refusals carry: single-quoted, switching to double quotes only when the value itself
+// contains a single quote and no double quote.
+//
+// ⚠️ This exists because the refusal text is compared byte-for-byte against the
+// captured Python output. `%q` would emit double quotes and diverge on every case.
+func pythonRepr(value string) string {
+	quote := "'"
+	if strings.Contains(value, "'") && !strings.Contains(value, `"`) {
+		quote = `"`
+	}
+	escaped := strings.ReplaceAll(value, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, quote, `\`+quote)
+	return quote + escaped + quote
+}

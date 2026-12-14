@@ -3,6 +3,7 @@
     "argv": [
       "post"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "no-args",
@@ -15,6 +16,7 @@
       "--dedup-key",
       "fx-k"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "missing-payload",
@@ -33,6 +35,7 @@
       "--expires-at",
       "not-a-date"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "expires-at-unparseable",
@@ -51,6 +54,7 @@
       "--expires-at",
       "2020-01-01T00:00:00Z"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "expires-at-in-past",
@@ -69,6 +73,7 @@
       "--subject-page",
       "badformat"
     ],
+    "env": {},
     "exit": 1,
     "items": {},
     "name": "subject-page-malformed",
@@ -85,6 +90,7 @@
       "--mechanism",
       "permission"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "mechanism-permission",
@@ -101,6 +107,9 @@
       "--producer-id",
       "fx-producer"
     ],
+    "env": {
+      "ATTENTION_ASK_TTL_HOURS": "abc"
+    },
     "exit": 2,
     "items": {},
     "name": "ttl-env-unparseable",
@@ -123,6 +132,7 @@
       "--recommend",
       "z"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "recommend-not-an-option",
@@ -137,6 +147,7 @@
       "--payload",
       "p"
     ],
+    "env": {},
     "exit": 2,
     "items": {},
     "name": "no-producer-no-session",
