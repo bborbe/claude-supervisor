@@ -34,8 +34,39 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 	return f.rows[kind], nil
 }
 
-func (f fakeVault) ListFields(_ context.Context, kind string, _ []string) ([]pkg.VaultAPIRow, error) {
-	return f.ListAll(context.Background(), kind)
+// ListFields serves the projection the way the server does — blanking every
+// field the request did not name. The anchor reads only a few fields of a row;
+// a field dropped from its projection list must fail here rather than arrive
+// empty in production and answer a terminal status, a stop or a defer wrongly.
+func (f fakeVault) ListFields(_ context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := wanted["id"]; !ok {
+			row.ID = ""
+		}
+		if _, ok := wanted["status"]; !ok {
+			row.Status = ""
+		}
+		if _, ok := wanted["claude_session_id"]; !ok {
+			row.SessionID = ""
+		}
+		if _, ok := wanted["defer_date"]; !ok {
+			row.DeferDate = ""
+		}
+		if _, ok := wanted["stopped"]; !ok {
+			row.Stopped = false
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {

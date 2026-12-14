@@ -301,6 +301,24 @@ func (c *eventLogCache) refresh(path string, info os.FileInfo) {
 // foldLines folds complete event-log lines into opened and closed. A blank or
 // malformed line, or one with no item id, is skipped.
 func foldLines(raw []byte, opened map[string]FeedRecord, closed map[string]bool) {
+	// Repeated values — a file's session id on every record, the handful of kinds
+	// and events — are decoded fresh per line by json.Unmarshal, so the fold
+	// retained a copy per record. Measured 2026-12-14 on the live feed (3 498
+	// files, 71 250 open records): SessionID 2.56 MB for 2 080 distinct values,
+	// Kind/Event/Pane ~1 MB for under 400 distinct. Interning each repeated field
+	// against one copy per fold drops the duplicates; ItemID and Detail are unique
+	// per record and stay as decoded.
+	interned := map[string]string{}
+	intern := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		if existing, ok := interned[s]; ok {
+			return existing
+		}
+		interned[s] = s
+		return s
+	}
 	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
@@ -315,13 +333,13 @@ func foldLines(raw []byte, opened map[string]FeedRecord, closed map[string]bool)
 		}
 		if event.Type == "open" {
 			opened[event.ItemID] = FeedRecord{
-				SessionID: event.SessionID,
+				SessionID: intern(event.SessionID),
 				ItemID:    event.ItemID,
-				Kind:      event.Kind,
-				Event:     event.Event,
+				Kind:      intern(event.Kind),
+				Event:     intern(event.Event),
 				Detail:    event.Detail,
 				TS:        event.TS,
-				Pane:      string(event.Pane),
+				Pane:      intern(string(event.Pane)),
 			}
 			continue
 		}

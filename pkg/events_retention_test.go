@@ -60,18 +60,39 @@ var _ = ginkgo.Describe("child event retention", func() {
 		// Literal sizes, not maxRetainedEventBytes/4: a spec that derives its input
 		// from the constant it is testing scales with it and passes for any value —
 		// it would report green on an unbounded budget, which is the defect.
-		const size = 64 << 10
+		// 16 KiB lines are charged at the 4× decoded-memory factor = 64 KiB each, so
+		// six of them against the 256 KiB budget must retain the newest four.
+		const size = 16 << 10
 		for i := 0; i < 6; i++ {
 			c.publishSized(i, Event{"seq": float64(i)}, size)
 		}
 
 		gomega.Expect(c.eventBytes).To(gomega.BeNumerically("<=", 256<<10))
 		gomega.Expect(c.events).To(gomega.HaveLen(4),
-			"six 64 KiB lines against a 256 KiB budget must retain the newest four")
+			"six 16 KiB lines (charged 64 KiB each) against a 256 KiB budget must retain the newest four")
 		gomega.Expect(c.events[0].event["seq"]).To(gomega.Equal(float64(2)),
 			"the oldest retained event must be the newest one that still fits")
 		gomega.Expect(c.firstSeq).To(gomega.Equal(2),
 			"the byte trim must advance firstSeq exactly as the count trim does")
+	})
+
+	// The budget bounds the decoded maps, not the wire bytes. Measured 2026-12-14
+	// on v0.493.0 (profile 18:17:22, pid 39899): 35 live children retained 28.58
+	// MiB of decoded `Event` maps under at most 8.75 MiB of line bytes (~3.3×).
+	// Charging only the line length let a 256 KiB budget hold ~0.82 MiB of maps
+	// per child, so the same retainer the byte bound exists to cap was back above
+	// 10 MiB. A 64 KiB line must therefore consume the whole 256 KiB budget.
+	ginkgo.It("charges a line at the decoded-memory factor, not its wire length", func() {
+		c := &child{}
+		const size = 64 << 10
+		for i := 0; i < 6; i++ {
+			c.publishSized(i, Event{"seq": float64(i)}, size)
+		}
+
+		gomega.Expect(c.eventBytes).To(gomega.BeNumerically("<=", 256<<10))
+		gomega.Expect(c.events).To(gomega.HaveLen(1),
+			"six 64 KiB lines charged at 4× each must retain only the newest one")
+		gomega.Expect(c.events[0].event["seq"]).To(gomega.Equal(float64(5)))
 	})
 
 	ginkgo.It("retains the newest event even when it alone exceeds the byte budget", func() {
