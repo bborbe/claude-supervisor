@@ -76,24 +76,57 @@ type VaultReadProbe struct {
 	ReadDir func(path string) ([]os.DirEntry, error)
 }
 
+// VaultProbeResult is one tick's reading: the vaults that could not be read, and
+// the vaults skipped because their configured tasks directory simply does not
+// exist.
+//
+// The two are separate because they mean different things. A failure is the
+// signal this probe exists to raise; a skipped vault is a legitimate
+// configuration — a vault that holds no tasks directory — and reporting it as a
+// failure made every tick log `result=error`, the shape a real fault owns.
+type VaultProbeResult struct {
+	// Failures are the vaults whose directory could not be read.
+	Failures []VaultProbeFailure
+	// Skipped are the vaults whose resolved tasks directory does not exist.
+	Skipped []string
+}
+
 // Probe reads every vault once and returns the failures, in vault-name order.
 //
 // It never returns a top-level error: one vault failing to read is the data this
 // type exists to produce, and a caller that had to distinguish "the probe broke"
 // from "a vault is unreadable" would lose the signal it wants.
-func (p *VaultReadProbe) Probe(_ context.Context) []VaultProbeFailure {
+func (p *VaultReadProbe) Probe(ctx context.Context) []VaultProbeFailure {
+	return p.ProbeResult(ctx).Failures
+}
+
+// ProbeResult reads every vault once, reporting failures and skips separately.
+//
+// A missing tasks directory (`fs.ErrNotExist`) is a skip, never a failure: the
+// vault resolves to a directory that does not exist, which is exactly what a
+// vault holding no tasks directory looks like from here. Every other error —
+// `fs.ErrPermission` above all — stays a failure, so suppressing the error
+// branch wholesale is not a way to pass this.
+func (p *VaultReadProbe) ProbeResult(_ context.Context) VaultProbeResult {
 	readDir := p.ReadDir
 	if readDir == nil {
 		readDir = os.ReadDir
 	}
-	failures := make([]VaultProbeFailure, 0)
+	result := VaultProbeResult{
+		Failures: make([]VaultProbeFailure, 0),
+		Skipped:  make([]string, 0),
+	}
 	for _, vault := range p.Vaults {
 		path := vaultProbePath(vault)
 		if path == "" {
 			continue
 		}
 		if _, err := readDir(path); err != nil {
-			failures = append(failures, VaultProbeFailure{
+			if errors.Is(err, fs.ErrNotExist) {
+				result.Skipped = append(result.Skipped, vault.Name)
+				continue
+			}
+			result.Failures = append(result.Failures, VaultProbeFailure{
 				Vault:            vault.Name,
 				Path:             path,
 				Err:              err,
@@ -101,8 +134,11 @@ func (p *VaultReadProbe) Probe(_ context.Context) []VaultProbeFailure {
 			})
 		}
 	}
-	sort.Slice(failures, func(i, j int) bool { return failures[i].Vault < failures[j].Vault })
-	return failures
+	sort.Slice(result.Failures, func(i, j int) bool {
+		return result.Failures[i].Vault < result.Failures[j].Vault
+	})
+	sort.Strings(result.Skipped)
+	return result
 }
 
 // vaultProbePath is the directory the probe reads for one vault.
@@ -179,10 +215,11 @@ func (j *VaultProbeJob) TickAndLog(ctx context.Context) {
 		return
 	}
 	probe := &VaultReadProbe{Vaults: vaults, ReadDir: j.ReadDir}
-	failures := probe.Probe(ctx)
-	denied := permissionDeniedFailures(failures)
+	result := probe.ProbeResult(ctx)
+	j.logSkipped(result.Skipped)
+	denied := permissionDeniedFailures(result.Failures)
 	if len(denied) == 0 {
-		j.logRecoveredOrQuiet(failures, len(vaults))
+		j.logRecoveredOrQuiet(result.Failures, len(vaults))
 		return
 	}
 	j.logf(JobLine(VaultProbeJobName, "probe",
@@ -226,6 +263,23 @@ func (j *VaultProbeJob) logRecoveredOrQuiet(failures []VaultProbeFailure, probed
 	}
 	j.logf(JobLine(VaultProbeJobName, "probe",
 		"result", "none", "vaults", strconv.Itoa(probed)))
+}
+
+// logSkipped names the vaults whose configured tasks directory does not exist.
+//
+// It is a separate line rather than a change to the clean one: `result=none
+// vaults=<n>` is the shape the fleet's own evidence is worded on, so the skip is
+// reported alongside it and never replaces it. A vault that holds no tasks
+// directory is a configuration, not a fault, and it stays visible here so the
+// skip is never mistaken for a read that succeeded.
+func (j *VaultProbeJob) logSkipped(skipped []string) {
+	if len(skipped) == 0 {
+		return
+	}
+	j.logf(JobLine(VaultProbeJobName, "probe",
+		"result", "skipped",
+		"vaults", strings.Join(skipped, ","),
+	))
 }
 
 // escalate posts one card for an outage episode.
