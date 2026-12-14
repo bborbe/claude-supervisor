@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.485.5
 
 - fix: **a fresh spawn's `result` is no longer classified as history when the tailer starts late, so the turn's terminal verdict is always filed.** `startChild` starts the tailer after `cmd.Start` and a store write, and `tailFile` took its replay boundary from the file's size when the tailer first ran: under load the child answered before that `Stat`, every line was marked `replayed`, `applyResult` returned early on it, and the ledger row kept only the `running` re-open — the spec then waited on `ledger.signal` for its full five-minute hang guard. `tailFile` now takes the boundary from its caller: a `fresh` file (created empty by this daemon, so nothing in it is history) passes zero, while adoption keeps the size-at-open replay. Proven by a new `pkg/eventtail_test.go` spec that fails on the old boundary (`[true]` for a line the child wrote before the tailer started) and passes on the fix, and by re-running the delayed-tailer perturbation that used to hang `terminal ledger verdicts`. Change set: `pkg/eventtail.go`, `pkg/supervisor.go`, `pkg/adopt.go`, `pkg/eventtail_test.go`, `CHANGELOG.md`. Task: 4cc9072b-915a-482b-868f-c8a7dc1a75fa
 
