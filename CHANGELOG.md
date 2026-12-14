@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.495.5
 
 - fix: **A vault-api timeout is reported as `vault-api timed out after <bound> for <path>` instead of `vault-api unavailable`, so a manager stops reading a slow service as a dead one.** `HTTPVaultAPIClient.get()` and `getOptional()` wrapped `ErrVaultAPIUnavailable` on any `client.Do` failure and discarded the transport error, so a timeout, a connection refusal and a DNS failure all rendered `call vault-api: vault-api unavailable`. The transport failure is now classified as one of `ErrVaultAPITimeout`, `ErrVaultAPIConnectionRefused` or `ErrVaultAPIUnreachable`; the timeout message carries the configured bound (5 s) and the request path, and `isVaultAPIOutage` keeps callers that test `ErrVaultAPIUnavailable` behaving as before. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `pkg/flagged_tick_stale.go`, `CHANGELOG.md`. Task: 5ecc59b1-2997-4f7f-88f4-f7076864e619
 
