@@ -71,17 +71,7 @@ func (s *RosterToolServer) startHeadless(
 			vaultName = vault.Name
 		}
 	}
-	session, err := s.Supervisor.Spawn(ctx, SpawnOptions{
-		Cwd:            cwd,
-		Model:          s.headlessModel(ctx, body, cwd),
-		PermissionMode: mode,
-		Label:          body.Label,
-		Role:           body.Role,
-		Vault:          vaultName,
-		Policy:         body.Policy,
-		Resume:         body.Resume,
-		MCPConfigs:     s.headlessMCPConfigs(ctx, body, cwd),
-	})
+	session, err := s.Supervisor.Spawn(ctx, s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName))
 	if err != nil {
 		// The spawn produced no session, so nothing will ever release the admission
 		// reservation.
@@ -130,6 +120,39 @@ func (s *RosterToolServer) startHeadless(
 	bindReservation(s.Caps, reservation, session.ID)
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
+}
+
+// headlessSpawnOptions builds the options a headless child is started with.
+//
+// With a resolved launcher the child is exec'd THROUGH that script: the model is
+// only the caller's explicit `model` (the launcher picks its own otherwise) and
+// no launcher MCP config is passed, because the script brings its own. Without
+// one, the options are exactly what they were before the launcher branch
+// existed — the parsed model and MCP configs on a bare `claude`.
+func (s *RosterToolServer) headlessSpawnOptions(
+	ctx context.Context,
+	body spawnAgentArgs,
+	cwd string,
+	mode string,
+	vaultName string,
+) SpawnOptions {
+	options := SpawnOptions{
+		Cwd:            cwd,
+		PermissionMode: mode,
+		Label:          body.Label,
+		Role:           body.Role,
+		Vault:          vaultName,
+		Policy:         body.Policy,
+		Resume:         body.Resume,
+	}
+	if launcher := s.headlessLauncher(ctx, body, cwd); launcher != "" {
+		options.Launcher = launcher
+		options.Model = strings.TrimSpace(body.Model)
+		return options
+	}
+	options.Model = s.headlessModel(ctx, body, cwd)
+	options.MCPConfigs = s.headlessMCPConfigs(ctx, body, cwd)
+	return options
 }
 
 // resumeOpeningTurnBound bounds how long a resume waits for its child's first
