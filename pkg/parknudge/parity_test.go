@@ -21,11 +21,32 @@ import (
 // one pass.
 func fixtureRows() []parknudge.Row {
 	return []parknudge.Row{
-		{Bucket: "watching", SID: "s1", Name: "W One", Status: "idle", WatchingMin: intPtr(15), WatchingSince: strPtr("2026-12-13T10:00:00+01:00")},
-		{Bucket: "watching", SID: "s2", Name: "W Two", Status: "idle", WatchingMin: intPtr(20), WatchingSince: strPtr("2026-12-13T10:00:00+01:00")},
-		{Bucket: "idle", SID: "s3", Name: "Pusher", Status: "busy", WatchingMin: intPtr(40), WatchingSince: strPtr("2026-12-13T10:00:00+01:00")},
-		{Bucket: "working", SID: "s4", Name: "Busy", Status: "busy", WatchingMin: intPtr(40), WatchingSince: strPtr("2026-12-13T10:00:00+01:00")},
+		{Bucket: "watching", SID: "s1", Name: "W One", Status: "idle", WatchingMin: intPtr(15), WatchingSince: strPtr("2026-12-14T10:00:00+01:00")},
+		{Bucket: "watching", SID: "s2", Name: "W Two", Status: "idle", WatchingMin: intPtr(20), WatchingSince: strPtr("2026-12-14T10:00:00+01:00")},
+		{Bucket: "idle", SID: "s3", Name: "Pusher", Status: "busy", WatchingMin: intPtr(40), WatchingSince: strPtr("2026-12-14T10:00:00+01:00")},
+		{Bucket: "working", SID: "s4", Name: "Busy", Status: "busy", WatchingMin: intPtr(40), WatchingSince: strPtr("2026-12-14T10:00:00+01:00")},
+		{Bucket: "watching", SID: "s5", Name: "Some Subject Goal Manager", Status: "idle", WatchingMin: intPtr(40), WatchingSince: strPtr("2026-12-14T10:00:00+01:00")},
+		{Bucket: "watching", SID: "s6", Name: "Parked", Status: "idle", WatchingMin: intPtr(40), WatchingSince: strPtr("2026-12-14T10:00:00+01:00")},
 	}
+}
+
+// fixtureOpts is the reference's inputs for the same six rows: s5 is a manager by
+// its armed session id, s6 carries a future park event, s2 is unanchored.
+func fixtureOpts() parknudge.Options {
+	opts := baseOpts()
+	opts.Tier = &parknudge.Tier{
+		Sessions: map[string]string{"s5": "goal--some-subject"},
+		Slugs:    map[string]struct{}{},
+	}
+	opts.Parks = map[string]string{"s6": "2026-12-14T23:00:00+01:00"}
+	opts.Anchor = func(ctx context.Context, sid string) (*string, error) {
+		if sid == "s2" {
+			return nil, nil
+		}
+		task := "Task " + sid
+		return &task, nil
+	}
+	return opts
 }
 
 var _ = Describe("Parity with scripts/park-nudge.py", func() {
@@ -41,15 +62,13 @@ var _ = Describe("Parity with scripts/park-nudge.py", func() {
 	// s2 is over the threshold but unanchored, so the reference withheld it and
 	// counted it apart. The anchor here returns (nil, nil) to reproduce that.
 	It("renders the reference's summary line byte for byte", func() {
-		opts := baseOpts()
-		opts.Anchor = func(ctx context.Context, sid string) (*string, error) { return nil, nil }
-		_, _, stats, err := parknudge.Evaluate(ctx, fixtureRows(), parknudge.Ledger{}, opts)
+		_, _, stats, err := parknudge.Evaluate(ctx, fixtureRows(), parknudge.Ledger{}, fixtureOpts())
 		Expect(err).NotTo(HaveOccurred())
 
-		res := parknudge.Result{Nudges: nil, Stats: stats, Live: 4, LimitMin: 15}
+		res := parknudge.Result{Nudges: nil, Stats: stats, Live: 6, LimitMin: 15}
 		Expect(parknudge.SummaryLine(res)).To(Equal(
-			"park-nudge: 0 nudged · 0 suppressed · 1 within 15m · 2 watching · 4 live · " +
-				"0 manager-skipped · 0 park-event-skipped · 1 status-skipped · " +
+			"park-nudge: 0 nudged · 0 suppressed · 1 within 15m · 4 watching · 6 live · " +
+				"1 manager-skipped · 1 park-event-skipped · 1 status-skipped · " +
 				"1 unanchored-skipped · 0 anchor-unknown"))
 	})
 
@@ -88,13 +107,11 @@ var _ = Describe("Parity with scripts/park-nudge.py", func() {
 	})
 
 	It("renders the --json object with the reference's key names", func() {
-		opts := baseOpts()
-		opts.Anchor = func(ctx context.Context, sid string) (*string, error) { return nil, nil }
-		_, _, stats, err := parknudge.Evaluate(ctx, fixtureRows(), parknudge.Ledger{}, opts)
+		_, _, stats, err := parknudge.Evaluate(ctx, fixtureRows(), parknudge.Ledger{}, fixtureOpts())
 		Expect(err).NotTo(HaveOccurred())
 
 		var buf bytes.Buffer
-		Expect(parknudge.RenderJSON(ctx, &buf, parknudge.Result{Stats: stats, Live: 4, LimitMin: 15})).To(Succeed())
+		Expect(parknudge.RenderJSON(ctx, &buf, parknudge.Result{Stats: stats, Live: 6, LimitMin: 15})).To(Succeed())
 		out := buf.String()
 		for _, key := range []string{
 			`"threshold_min"`, `"nudges"`, `"summary"`, `"watching"`, `"over"`,
