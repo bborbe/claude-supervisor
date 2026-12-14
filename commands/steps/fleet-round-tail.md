@@ -26,7 +26,7 @@ It prints `INCOMPLETE ROUND — skipped: <step> — <why>` for every field that 
 
 The fleet round's keep-alive acting leg was RETIRED in v0.367.0 (`0bfff171`): the wrapper's
 keeper is the sole keep-alive authority. There is no `LEGS` section in the digest and this tail
-no longer runs `scripts/fleet-legs.py --status` / `--check`. The receipt check above and the debt
+no longer runs `claude-wrapper fleet-legs --status` / `--check`. The receipt check above and the debt
 below are unchanged.
 
 ## The debt — what makes the verdict outlive its round

@@ -108,32 +108,32 @@ func StalledTabEffect(row StalledTab) KeepaliveEffect {
 	return effect
 }
 
-// ParseStalledTabRows reads the step's per-row output: `<sid8>\t<verdict>[\t<token>]`.
+// ParseStalledTabRows reads the step's own stdout, which is the plain
+// `<verdict>\n<reason>` shape both the Python and the Go port print
+// (`print("carded")`, then the reason line) — NOT a tab-separated row.
 //
-// ⚠️ The session id printed is TRUNCATED to 8 characters by the step's own driver,
-// so this parser keeps it as printed — a caller that needs the full id must take it
-// from the snapshot row, not from this output.
+// ⚠️ It returns at most one row: one invocation of the step decides one tab. The
+// caller owns the session id and the task name, and stamps them onto the row.
+// An unrecognised first line yields no rows, which the caller reads as
+// `cannot-tell` — the same answer the step itself gives for an unknown state.
 func ParseStalledTabRows(ctx context.Context, output string) ([]StalledTab, error) {
-	rows := []StalledTab{}
+	lines := []string{}
 	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			lines = append(lines, trimmed)
 		}
-		fields := strings.Split(strings.TrimSpace(line), "\t")
-		if len(fields) < 2 {
-			continue
-		}
-		verdict := fields[1]
-		if !isStalledVerdict(verdict) {
-			continue
-		}
-		row := StalledTab{SessionID: fields[0], Verdict: verdict}
-		if len(fields) > 2 {
-			row.Token = fields[2]
-		}
-		rows = append(rows, row)
 	}
-	return rows, nil
+	if len(lines) == 0 {
+		return []StalledTab{}, nil
+	}
+	if !isStalledVerdict(lines[0]) {
+		return []StalledTab{}, nil
+	}
+	row := StalledTab{Verdict: lines[0]}
+	if len(lines) > 1 {
+		row.Token = lines[1]
+	}
+	return []StalledTab{row}, nil
 }
 
 // isStalledVerdict reports whether word is one of the script's six verdicts.

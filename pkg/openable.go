@@ -81,6 +81,11 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 // read, two liveness probes and gateRow's per-row page read — so Openable serves
 // the tick-refreshed cache instead of calling it per request.
 func (t *FlaggedTick) computeOpenable(ctx context.Context) ([]OpenableEntry, error) {
+	// The tick already decided every row this cycle; rebuilding the answer from
+	// those verdicts is what makes a board poll cheap.
+	if entries, ok := t.entriesFromPublishedGates(); ok {
+		return entries, nil
+	}
 	rows, err := t.openableRowsCached(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read flagged rows failed")
@@ -226,6 +231,69 @@ func (t *FlaggedTick) publishOpenableRows(rows []FlaggedRow, at time.Time) {
 		t.openableEntries, t.openableEntriesAt = nil, time.Time{}
 	}
 	t.openableRows, t.openableAt = rows, at
+}
+
+// openableGate is one row's verdict as the tick itself reached it. Published with
+// the row set so the route can answer without re-running gateRow.
+type openableGate struct {
+	Reason    string
+	Action    rowAction
+	Halt      string
+	WaitingOn *OpenableWaitingOn
+}
+
+// publishOpenableGates records the verdicts the tick's decision pass produced and
+// drops the cached entries, so the next request rebuilds them from these instead
+// of re-running the gate.
+func (t *FlaggedTick) publishOpenableGates(gates map[string]openableGate) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	t.openableGates, t.openableGatesAt = gates, t.now()
+	t.openableEntries, t.openableEntriesAt = nil, time.Time{}
+}
+
+// entriesFromPublishedGates builds the route's answer from the tick's own verdicts.
+// It reads no ledger, probes no liveness and calls no gate — that is the whole
+// point, and it is why the endpoint costs microseconds when the tick has run.
+func (t *FlaggedTick) entriesFromPublishedGates() ([]OpenableEntry, bool) {
+	t.openableMu.Lock()
+	rows := t.openableRows
+	gates := t.openableGates
+	at := t.openableGatesAt
+	t.openableMu.Unlock()
+	// Same bound the row set and the computed entries obey: a tick that stopped
+	// landing reads must not leave the route answering from its last verdict
+	// forever. Past the bound the caller falls back to the full pass.
+	if len(gates) == 0 || at.IsZero() || t.now().Sub(at) >= t.openableServeBound() {
+		return nil, false
+	}
+	ordered := orderFlaggedRows(rows)
+	out := make([]OpenableEntry, 0, len(ordered))
+	for _, row := range ordered {
+		gate, ok := gates[row.Key()]
+		if !ok {
+			// A row the tick never gated (it appeared after the decision pass, or
+			// its own page could not be read). Fall back rather than invent a verdict.
+			return nil, false
+		}
+		decision := OpenableDecisionOpen
+		if gate.Action != rowEligible {
+			decision = OpenableDecisionHeld
+		}
+		out = append(out, OpenableEntry{
+			Vault:     row.Vault,
+			Kind:      row.Kind,
+			Name:      row.Name,
+			SessionID: row.SessionID,
+			Decision:  decision,
+			Reason:    gate.Reason,
+			Phase:     row.Phase,
+			FlagSetBy: row.FlagSetBy,
+			DeadPark:  row.DeadPark,
+			WaitingOn: gate.WaitingOn,
+		})
+	}
+	return out, true
 }
 
 // cachedOpenableEntries returns the last computed verdict set when it is still
