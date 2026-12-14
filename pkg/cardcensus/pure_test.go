@@ -181,3 +181,44 @@ var _ = Describe("producer classification", func() {
 			To(Equal("manager-produced"))
 	})
 })
+
+var _ = Describe("Classify", func() {
+	noFiles := func(string) bool { return false }
+
+	It("agrees with the Python on every captured case", func() {
+		cases := load[struct {
+			Label    string         `json:"label"`
+			Item     map[string]any `json:"item"`
+			Expected string         `json:"expected"`
+		}]("testdata/classify.json")
+		Expect(len(cases)).To(BeNumerically(">=", 12))
+
+		// ⚠️ Assert the fixture covers many classes before trusting the loop.
+		distinct := map[string]bool{}
+		for _, c := range cases {
+			distinct[c.Expected] = true
+		}
+		Expect(len(distinct)).To(BeNumerically(">=", 7), "the fixture must discriminate")
+
+		for _, c := range cases {
+			Expect(cardcensus.Classify(c.Item, noFiles)).To(Equal(c.Expected), c.Label)
+		}
+	})
+
+	It("checks the tool-permission prefix BEFORE the irreversible verb", func() {
+		// ⚠️ The verb inside a permission prompt describes the COMMAND, not the
+		// decision's owner. If step 3 ran first this card would be operator-only.
+		got := cardcensus.Classify(map[string]any{
+			"payload": "Bash: rm -rf /tmp/x", "options": []any{},
+		}, noFiles)
+		Expect(got).To(Equal("routine-permission"))
+	})
+
+	It("puts a producer above a hook mirror", func() {
+		// ⚠️ Producer first, so a card that is both lands in the producer class.
+		got := cardcensus.Classify(map[string]any{
+			"producer_kind": "cron", "provenance_class": "hook", "payload": "x",
+		}, noFiles)
+		Expect(got).To(Equal("cron-produced"))
+	})
+})
