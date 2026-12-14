@@ -6,7 +6,9 @@
 package inbox
 
 import (
+	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -145,4 +147,60 @@ func SubjectsOf(group string, goals []string) map[string]bool {
 		out[Slug(goal)] = true
 	}
 	return out
+}
+
+// Row is one unapproved inbox row.
+type Row struct {
+	Group string
+	Title string
+	Vault string
+	Why   string
+}
+
+// Render is the inbox report.
+//
+// ⚠️ **Groups are ordered by DESCENDING size, then by name** — the biggest group is the one
+// worth looking at first, and a plain alphabetical list buries it under one-row groups.
+//
+// ⚠️ **"nothing written" is stated in the header, not implied.** The report is read by an
+// operator deciding whether to act, and a tool that might have written something must say
+// that it did not.
+func Render(rows []Row, skipped []string) string {
+	var out strings.Builder
+	if len(rows) == 0 {
+		out.WriteString("✅ Inbox empty — no live row sits at `phase: todo`.\n")
+	}
+	groups := map[string][]Row{}
+	for _, row := range rows {
+		groups[row.Group] = append(groups[row.Group], row)
+	}
+	out.WriteString(fmt.Sprintf("⌛ %d unapproved · %d group(s) · read-only, nothing written\n",
+		len(rows), len(groups)))
+
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.SliceStable(names, func(a, b int) bool {
+		if len(groups[names[a]]) != len(groups[names[b]]) {
+			return len(groups[names[a]]) > len(groups[names[b]])
+		}
+		return names[a] < names[b]
+	})
+	for _, name := range names {
+		members := append([]Row{}, groups[name]...)
+		sort.SliceStable(members, func(a, b int) bool {
+			return members[a].Title < members[b].Title
+		})
+		out.WriteString(fmt.Sprintf("\n▸ %s (%d)\n", name, len(members)))
+		for _, row := range members {
+			out.WriteString("  • " + row.Title + "\n")
+			out.WriteString("    [" + row.Vault + "] " + row.Why + "\n")
+		}
+	}
+	if len(skipped) > 0 {
+		out.WriteString(fmt.Sprintf("\n⚠️ skipped %d: %s\n",
+			len(skipped), strings.Join(skipped, "; ")))
+	}
+	return out.String()
 }

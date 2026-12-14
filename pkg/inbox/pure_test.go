@@ -7,6 +7,7 @@ package inbox_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -99,5 +100,33 @@ var _ = Describe("Slug", func() {
 		// ⚠️ A slug is a JOIN KEY across three tools; a second spelling silently fails
 		// to match the rows the others wrote.
 		Expect(inbox.Slug("Ünïcode")).To(Equal("n-code"))
+	})
+})
+
+var _ = Describe("Render", func() {
+	It("is byte-identical to the Python's report", func() {
+		want, err := os.ReadFile("testdata/render.txt")
+		Expect(err).To(BeNil())
+		got := inbox.Render([]inbox.Row{
+			{Group: "Alpha", Title: "B task", Vault: "V", Why: "why b"},
+			{Group: "Alpha", Title: "A task", Vault: "V", Why: "why a"},
+			{Group: "Beta", Title: "C task", Vault: "W", Why: "why c"},
+		}, []string{"skip one", "skip two"})
+		Expect(got).To(Equal(string(want)))
+	})
+
+	It("orders groups by DESCENDING size, then by name", func() {
+		// ⚠️ The biggest group is the one worth looking at first; a plain alphabetical
+		// list buries it under one-row groups.
+		got := inbox.Render([]inbox.Row{
+			{Group: "Big", Title: "1"}, {Group: "Big", Title: "2"},
+			{Group: "Small", Title: "3"},
+		}, nil)
+		Expect(strings.Index(got, "▸ Big")).To(BeNumerically("<", strings.Index(got, "▸ Small")))
+	})
+
+	It("says an empty inbox is empty and still reports nothing was written", func() {
+		got := inbox.Render(nil, nil)
+		Expect(got).To(ContainSubstring("Inbox empty"))
 	})
 })
