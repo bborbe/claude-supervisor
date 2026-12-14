@@ -627,30 +627,30 @@ def _session_identity():
     return _IDENTITY
 
 
-_FLEET_COLOURS = None
-
-
-def _fleet_colours():
-    """Import fleet-colours.py (hyphenated filename -> importlib) — the one pid->tty reader.
-
-    `pid_ttys()` there is the repo's only resolver from a registry pid to its tty, and
-    it already carries the two rules this check needs: `None` on a failed `ps`, and
-    `??` dropped rather than returned as a tty. A second `ps` parser here would be a
-    second instrument over one transport — the drift `read_registry()` above exists to
-    prevent, one transport over.
-    """
-    global _FLEET_COLOURS
-    if _FLEET_COLOURS is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleet-colours.py")
-        spec = importlib.util.spec_from_file_location("fleet_colours", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _FLEET_COLOURS = mod
-    return _FLEET_COLOURS
 
 
 _FLEET_SESSIONS = None
 
+
+
+def _pid_ttys():
+    """pid → tty for every live `claude` process, or `None` when the query failed.
+
+    ⚠️ The Go subcommand, not a Python module import: `fleet-colours.py`'s `pid_ttys()`
+    was this file's last use of it. A failed query exits 1 and yields `None`, which the
+    caller already treats as "cannot prove" rather than "nothing attached" — the two
+    must never collapse, or a broken transport reads as an empty machine.
+    """
+    try:
+        proc = subprocess.run(
+            ["claude-wrapper", "fleet-colours", "--pid-ttys"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if proc.returncode != 0:
+            return None
+        return {int(k): v for k, v in json.loads(proc.stdout).items()}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 def _fleet_sessions():
     """Import fleet-sessions.py (hyphenated filename -> importlib) — the one age formatter.
@@ -2845,7 +2845,7 @@ def pane_table_implausible(pmap, registry):
     live = [rec for rec in registry.values() if rec.get("alive") is True]
     if not live:
         return False
-    ttys = _fleet_colours().pid_ttys()
+    ttys = _pid_ttys()
     if ttys is None:
         return False
     resolvable = matched = 0

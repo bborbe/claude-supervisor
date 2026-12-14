@@ -112,7 +112,6 @@ def declared_wait_ids(state_dir):
 
 wnm = _load("who_needs_me", "who-needs-me.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
-fc = _load("fleet_colours", "fleet-colours.py")
 dd = _load("defer_date", "defer-date.py")
 erc = _load("exit_record_coverage", "exit-record-coverage.py")
 
@@ -1096,9 +1095,19 @@ def colour_census():
     half of that rule and leaves the page half — it never costs the board. An
     empty map is "not recorded", which is why it must not be read as "no managers".
     """
+    # ⚠️ The Go subcommand, not the Python module: `fc.census(None)[0]` was the last
+    # import of `fleet-colours.py`, and the port exists so that import can go. A failed
+    # call returns {} — "not recorded" — which must never be read as "no managers".
     try:
-        return {r["session_id"]: (r.get("colour") or "") for r in fc.census(None)[0]}
-    except Exception:
+        proc = subprocess.run(
+            ["claude-wrapper", "fleet-colours", "--json"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if proc.returncode != 0:
+            return {}
+        doc = json.loads(proc.stdout)
+        return {r["session_id"]: (r.get("colour") or "") for r in doc.get("sessions", [])}
+    except (OSError, ValueError, subprocess.SubprocessError):
         return {}
 
 
