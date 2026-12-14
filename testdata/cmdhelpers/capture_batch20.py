@@ -161,11 +161,13 @@ def main():
 
     one("a short id in the log matches the full id (json)", short_id_log, lambda root: base_args(root))
 
-    # Full id in the log, short id from the caller.
+    # Full id in the log, short id from the caller. The session directory is named by the
+    # caller's short id (the resolver joins sessions_root / sid), so this is the only shape
+    # that exercises `_sid_matches(candidate=full, target=short)`.
     def full_id_log(root):
         write_events(
             root,
-            TARGET,
+            TARGET[:8],
             ['{"message": "job=idle-reaper action=closed sid=%s idle=15m"}' % TARGET],
         )
 
