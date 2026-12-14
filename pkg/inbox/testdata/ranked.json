@@ -6,5 +6,5 @@
     "Blocked",
     "Unscored"
   ],
-  "render": "\u231b subject: X \u00b7 5 unapproved \u00b7 showing next 3 (clause (7) order) \u00b7 read-only, nothing written\n1. GoalRow\n   [V] G \u00b7 2.0/10 \u00b7 w3\n2. Blocker\n   [V] G \u00b7 unscored \u00b7 w4\n3. Scored\n   [V] G \u00b7 7.0/10 \u00b7 w1\n\n2 more not shown \u2014 `inbox.py --all` renders every row\n\n\u26a0\ufe0f skipped 1: skip\n"
+  "render": "\u231b subject: X \u00b7 5 unapproved \u00b7 showing next 3 (clause (7) order) \u00b7 read-only, nothing written\n1. GoalRow\n   [V] G \u00b7 2.0/10 \u00b7 w3\n2. Blocker\n   [V] G \u00b7 unscored \u00b7 w4\n3. Scored\n   [V] G \u00b7 7.0/10 \u00b7 w1\n\n2 more not shown \u2014 `claude-wrapper inbox --all` renders every row\n\n\u26a0\ufe0f skipped 1: skip\n"
 }

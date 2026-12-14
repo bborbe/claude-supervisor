@@ -104,6 +104,6 @@ and the row can be approved later. Setting the phase instead would read as an ap
 
 ## After any verb
 
-Re-render (`inbox.py`, no arguments) and show the new count, so the operator sees the row
+Re-render (`claude-wrapper inbox`, no arguments) and show the new count, so the operator sees the row
 leave the queue. If the count did not move, the verb did not land — say so rather than
 reporting success.
