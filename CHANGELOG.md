@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.495.1
 
 - fix: **`manager-predispatch.py` reads the WezTerm pane listing once per run, so the pre-dispatch gate stops scaling with the mux's latency.** `is_held` asks `panes()` for every tracked row and `panes()` spawned a fresh `wezterm cli list` per ask, each with its own 10 s ceiling. Counted on the live `private-personal` subject with a PATH shim: **112 spawns per `--print`, 224 per `--save`** — a multiplication, not one blocking call. Against today's mux (~24 ms/call) the baselines were 9.3–12.6 s and 29.0 s; slowing the same call to 0.5 s took `--print` to **101.1 s** at 10 % CPU, and at the ceiling the 112 spawns are 1 120 s — the reported >180 s `--print` and the >10 min `--save`. `panes_cached()` now caches `panes()`'s listing for the process, a failed `None` included (the raw `panes()` stays the transport site `transport-read-check.py` probes): a mux that is DOWN must cost its ceiling once, not once per row, and a run's digest is decided from one listing so a second read could only mix two. Measured with the cache: **101.1 s → 10.9 s** under the same 0.5 s shim, **12.6 s → 7.1 s** on the real mux. `PaneReadIsOncePerRun` counts the subprocess rather than an internal seam, so its red state reads `5 != 1` on the unfixed build rather than proving a helper absent. Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `CHANGELOG.md`. Task: 0de93868-09c9-4c2c-9470-413fdabf887e
 
