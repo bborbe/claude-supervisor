@@ -34,6 +34,9 @@ func fleetColoursDeps() fleetcolours.MainDeps {
 			info, err := os.Stat(sessionsDir())
 			return err == nil && info.IsDir()
 		},
+		TTys: func() (map[int]string, bool) {
+			return fleetcolours.PIDTTYsOf(context.Background(), fleetcolours.Config{})
+		},
 		Read: func(prefix string) fleetcolours.Census {
 			// A zero Config reads the operator's own machine, which is what the
 			// command does — the package's own contract.
