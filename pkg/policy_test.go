@@ -141,6 +141,14 @@ var _ = ginkgo.Describe("policy", func() {
 			ginkgo.Entry("a GIT_CONFIG assignment ahead of an allowed command", "GIT_CONFIG_COUNT=1; ls"),
 			ginkgo.Entry("a quoted regex carrying a metacharacter",
 				"git -C %s show HEAD:f.py | grep -n \"int(started) <= v\""),
+			// The shape guard inspects raw tokens: quoting, a backslash or a
+			// variable would reach git as a different option than it saw.
+			ginkgo.Entry("a quoted option", "git -C %s show \"--output=/tmp/x\" HEAD"),
+			ginkgo.Entry("a backslash-escaped option", "git -C %s show --out\\put=/tmp/x HEAD"),
+			ginkgo.Entry("a variable option", "git -C %s show $ARGS HEAD"),
+			// Without -C the guard would trust the session cwd, which a preceding
+			// `cd` has already moved.
+			ginkgo.Entry("a preceding cd with no -C", "cd /tmp && git grep -n x"),
 		)
 
 		// A rule the owner wrote naming a read-only git shape still decides: the

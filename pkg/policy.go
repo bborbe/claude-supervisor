@@ -190,14 +190,28 @@ var dangerousAssignmentVars = map[string]bool{
 
 // gitShapeAllows reports whether a segment is a read-only git call under roots.
 //
+// The shape guard inspects raw tokens, so a token the shell would rewrite is
+// refused here: `git -C <root> show "--output=/tmp/x"` and the backslash and
+// `$var` spellings reach git as `--output=...` while looking like plain words to
+// the blocklist.
+//
+// `-C` is required. Without it the guard trusts the cwd, and a preceding `cd`
+// in the same command moves the shell's cwd without changing the cwd this
+// function is handed.
+//
 // `status` is refused here even though hook.gitReadOnlySubcommands lists it:
 // `git status` runs `core.fsmonitor` from the repository's own config, which a
 // worker able to write .git/config controls. The hook keeps its own behaviour;
 // this exclusion belongs to the policy engine alone.
 func gitShapeAllows(segment string, cwd string, roots []string) bool {
 	tokens := CommandTokens(segment)
-	if len(tokens) < 2 || tokens[0] != "git" {
+	if len(tokens) < 3 || tokens[0] != "git" || tokens[1] != "-C" {
 		return false
+	}
+	for _, token := range tokens {
+		if strings.ContainsAny(token, "$`\"'\\") {
+			return false
+		}
 	}
 	if sub, _, ok := permissiontier.GitSub(tokens); ok && sub == "status" {
 		return false
