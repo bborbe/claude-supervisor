@@ -288,7 +288,12 @@ func (r *Runner) arm(
 		// reports failure and cannot be retried from the same state. The clear runs
 		// only when the page actually reads as stood down (value check): an active
 		// page carrying `running: true` must never have `running` cleared off it.
-		if stopped, _, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
+		if stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch); readErr != nil {
+			// An unreadable page is NOT a missing one: fail closed and keep the marker.
+			resumeReasons = []string{"page unreadable: " + readErr.Error()}
+			fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
+				strings.Join(resumeReasons, "; "))
+		} else if ok && stopped {
 			resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
 			if len(resumeReasons) > 0 {
 				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
@@ -409,7 +414,14 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 	// failure and cannot be retried from the same state. The clear runs only when the
 	// page actually reads as stood down (value check): an active page carrying
 	// `running: true` must never have `running` cleared off it.
-	if stopped, _, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
+	stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch)
+	if readErr != nil {
+		// An unreadable page is NOT a missing one: fail closed and keep the marker.
+		fmt.Fprintf(r.Err, "page not cleared (page unreadable: %s) — the subject still reads stopped\n",
+			readErr.Error())
+		return 1, nil
+	}
+	if ok && stopped {
 		if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
 			fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
 				strings.Join(reasons, "; "))

@@ -404,7 +404,7 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 	// rest already answer a real state and must not be rewritten to STOPPED.
 	if branch != "fleet" && st == "OK" {
 		if stoppedPath, _ := r.resolve(s, "stopped"); !exists(stoppedPath) {
-			if stopped, stopDate, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
+			if stopped, stopDate, ok, readErr := subjectPageStopped(subject, vault, branch); readErr == nil && ok && stopped {
 				st = "STOPPED"
 				detail = "page says stopped (no marker)"
 				if stopDate != "" {

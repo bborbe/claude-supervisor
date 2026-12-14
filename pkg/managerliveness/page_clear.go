@@ -63,6 +63,10 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 	if strings.TrimSpace(subject) == "" {
 		return []string{"empty subject"}
 	}
+	if strings.HasPrefix(subject, "-") {
+		// A leading dash would be parsed as an option by vault-cli's flag parser.
+		return []string{"subject must not start with '-'"}
+	}
 	binary := c.Binary
 	if binary == "" {
 		binary = "vault-cli"
@@ -110,14 +114,15 @@ func (c VaultCLIPageClearer) ClearStanddownFields(
 	return reasons
 }
 
-// pageAbsent reports whether a `vault-cli` failure means "there is no such page",
-// rather than "the write failed". Only vault-cli's own page-absence messages count:
-// a bare "not found" would also match `exec`'s missing-binary error, which must fail
-// loudly instead — it means the clear never ran.
+// pageAbsent reports whether a `vault-cli` failure means "there is no such page".
+// Only vault-cli's own no-page-for-branch message counts: a "not found in any
+// vault" resolution error is a FAILURE here, because the caller already found the
+// page on disk and read it as stood down — vault-cli failing to resolve it means
+// the clear did not run, and treating it as absent would drop the marker while the
+// page still says stopped.
 func pageAbsent(reason string) bool {
 	lower := strings.ToLower(reason)
-	return strings.Contains(lower, "not found in any vault") ||
-		strings.Contains(lower, "no page for branch")
+	return strings.Contains(lower, "no page for branch")
 }
 
 // subjectPageStopped reports whether the subject's own-tier page reads as stood
@@ -125,16 +130,17 @@ func pageAbsent(reason string) bool {
 // `running: false` is the Go stop path's mark (`pkg/managerfleet/stop.go`), which
 // writes no `stopped`/`stop_date`; the fleet reads `running` ahead of everything,
 // so a `running: false` page with no marker IS the stopped state a re-arm must
-// clear. ok is false when there is no page, no stand-down field, or it is
-// unreadable — a subject with no page has no disagreement to name.
-func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate string, ok bool) {
+// clear. ok is false when there is no page or no stand-down field. err is non-nil
+// when the page exists but cannot be read — callers must fail closed, never treat
+// an unreadable page as a missing one.
+func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate string, ok bool, err error) {
 	page, found := pagePath(subject, vault, kind)
 	if !found {
-		return false, "", false
+		return false, "", false, nil
 	}
-	raw, err := os.ReadFile(page)
-	if err != nil {
-		return false, "", false
+	raw, readErr := os.ReadFile(page)
+	if readErr != nil {
+		return false, "", false, readErr
 	}
 	text := string(raw)
 	stoppedField, hasStopped := frontmatterValue(text, "stopped")
@@ -142,10 +148,10 @@ func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate str
 	pageStopped := (hasStopped && strings.EqualFold(strings.TrimSpace(stoppedField), "true")) ||
 		(hasRunning && strings.EqualFold(strings.TrimSpace(runningField), "false"))
 	if !pageStopped {
-		return false, "", false
+		return false, "", false, nil
 	}
 	stopDate, _ = frontmatterValue(text, "stop_date")
-	return true, stopDate, true
+	return true, stopDate, true, nil
 }
 
 // noopPageClearer is the default when no clearer was injected: a unit test that

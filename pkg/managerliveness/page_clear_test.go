@@ -259,7 +259,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(reasons).To(gomega.ContainElement("vault-cli not found on PATH"))
 	})
 
-	ginkgo.It("treats a page that does not exist as absent, not a failed write", func() {
+	ginkgo.It("reports vault-cli's 'not found in any vault' as a failure, not an absent page", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		script := filepath.Join(dir, "vault-cli-missing-page")
 		gomega.Expect(os.WriteFile(script, []byte(
@@ -267,7 +267,28 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 			0o755)).To(gomega.Succeed())
 		reasons := managerliveness.VaultCLIPageClearer{Binary: script}.
 			ClearStanddownFields(ctx, "goal", "/some/vault/root", "Missing Goal")
-		gomega.Expect(reasons).To(gomega.BeEmpty())
+		gomega.Expect(reasons).ToNot(gomega.BeEmpty())
+		gomega.Expect(reasons[0]).To(gomega.ContainSubstring("not found in any vault"))
+	})
+
+	ginkgo.It("rejects a subject that starts with a dash", func() {
+		reasons := managerliveness.VaultCLIPageClearer{Binary: "/nonexistent/vault-cli"}.
+			ClearStanddownFields(ctx, "goal", "/some/vault/root", "--flag")
+		gomega.Expect(reasons).To(gomega.ContainElement("subject must not start with '-'"))
+	})
+
+	ginkgo.It("fails closed when the page cannot be read, keeping the marker", func() {
+		page := writePage(vault, "My Goal", "---\nstopped: true\n---\n")
+		gomega.Expect(os.Chmod(page, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(page, 0o644) }()
+		marker := filepath.Join(state, "goal--my-goal.stopped")
+		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("page unreadable"))
+		gomega.Expect(marker).To(gomega.BeAnExistingFile())
 	})
 
 	ginkgo.It("does not rewrite SLEEPING to STOPPED when the page says stopped", func() {
