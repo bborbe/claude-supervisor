@@ -129,20 +129,52 @@ var _ = ginkgo.Describe("vault read probe", func() {
 		gomega.Expect(failures).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("classifies a missing directory as non-permission", func() {
+	ginkgo.It("skips a vault whose tasks directory does not exist", func() {
 		vault := Vault{
 			Name:     "private-personal",
 			Path:     filepath.Join(ginkgo.GinkgoT().TempDir(), "gone"),
 			TasksDir: "25 Tasks",
 		}
 
-		failures := (&VaultReadProbe{Vaults: []Vault{vault}}).Probe(ctx)
+		// Asserted on Probe, not ProbeResult, so the same spec is meaningful
+		// against the old implementation: there it returned one failure, which is
+		// the behaviour this change reverses.
+		gomega.Expect((&VaultReadProbe{Vaults: []Vault{vault}}).Probe(ctx)).To(gomega.BeEmpty())
+		gomega.Expect((&VaultReadProbe{Vaults: []Vault{vault}}).ProbeResult(ctx).Skipped).
+			To(gomega.Equal([]string{"private-personal"}))
+	})
 
-		gomega.Expect(failures).To(gomega.HaveLen(1))
-		gomega.Expect(failures[0].Vault).To(gomega.Equal("private-personal"))
-		gomega.Expect(failures[0].Err).NotTo(gomega.BeNil())
-		gomega.Expect(errors.Is(failures[0].Err, fs.ErrNotExist)).To(gomega.BeTrue())
-		gomega.Expect(failures[0].PermissionDenied).To(gomega.BeFalse())
+	ginkgo.It("skips exactly the absent vaults and still reads the others", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		readable := filepath.Join(root, "personal")
+		gomega.Expect(os.MkdirAll(filepath.Join(readable, "25 Tasks"), 0o755)).To(gomega.Succeed())
+
+		vaults := []Vault{
+			{Name: "assistant-brogrammers", Path: filepath.Join(root, "brogrammers"), TasksDir: "Tasks"},
+			{Name: "assistant-personal", Path: filepath.Join(root, "assistant"), TasksDir: "Tasks"},
+			{Name: "private-gaming", Path: filepath.Join(root, "gaming"), TasksDir: "Tasks"},
+			{Name: "private-trading", Path: filepath.Join(root, "trading"), TasksDir: "Tasks"},
+			{Name: "private-personal", Path: readable, TasksDir: "25 Tasks"},
+		}
+		read := make([]string, 0)
+		probe := &VaultReadProbe{
+			Vaults: vaults,
+			ReadDir: func(path string) ([]os.DirEntry, error) {
+				read = append(read, path)
+				return os.ReadDir(path)
+			},
+		}
+
+		result := probe.ProbeResult(ctx)
+
+		gomega.Expect(result.Failures).To(gomega.BeEmpty())
+		gomega.Expect(result.Skipped).To(gomega.Equal([]string{
+			"assistant-brogrammers",
+			"assistant-personal",
+			"private-gaming",
+			"private-trading",
+		}))
+		gomega.Expect(read).To(gomega.ContainElement(filepath.Join(readable, "25 Tasks")))
 	})
 
 	ginkgo.It("reads the vault root when no TasksDir is configured, and skips an empty Path", func() {
