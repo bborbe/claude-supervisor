@@ -98,3 +98,26 @@ var _ = Describe("ScanPane and Sweep", func() {
 		Expect(rows[1].Footer).To(Equal(menufooter.Unreadable))
 	})
 })
+
+var _ = Describe("SelfTest", func() {
+	It("passes all four controls", func() {
+		ok, lines := menufooter.SelfTest()
+		Expect(ok).To(BeTrue())
+		Expect(lines).To(HaveLen(4))
+		Expect(lines[0]).To(ContainSubstring("(must be True)"))
+		Expect(lines[1]).To(ContainSubstring("(must be False)"))
+		Expect(lines[2]).To(ContainSubstring("mid-line token"))
+		Expect(lines[3]).To(ContainSubstring("empty screen"))
+	})
+
+	It("agrees with the Python's verdict on the same controls", func() {
+		// The four lines are byte-comparable to the Python's own output, so a port that
+		// inverted one control would show up here rather than passing silently.
+		ok, lines := menufooter.SelfTest()
+		Expect(ok).To(BeTrue())
+		Expect(lines[0]).To(ContainSubstring("-> True"))
+		Expect(lines[1]).To(ContainSubstring("-> False"))
+		Expect(lines[2]).To(ContainSubstring("-> False"))
+		Expect(lines[3]).To(ContainSubstring("-> False"))
+	})
+})
