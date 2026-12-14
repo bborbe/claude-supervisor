@@ -75,10 +75,14 @@ func runExpiredDeferMode(ctx context.Context) int {
 	if len(roots) == 0 {
 		roots = expiredDeferDefaultRoots()
 	}
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	vaultLister := pkg.NewCachingVaultLister(pkg.NewVaultAPILister(client), pkg.VaultListCacheTTL)
 	return pkg.RunExpiredDefer(ctx, pkg.ExpiredDeferConfig{
-		Roots: roots,
-		Today: *expiredDeferToday,
-		JSON:  mode == "json",
-		Check: mode == "check",
+		Roots:       roots,
+		Lister:      client,
+		VaultLister: vaultLister,
+		Today:       *expiredDeferToday,
+		JSON:        mode == "json",
+		Check:       mode == "check",
 	}, os.Stdout, os.Stderr)
 }
