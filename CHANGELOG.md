@@ -8,7 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.486.0
+
+- fix: **the liveness oracle answers LIVE for a session held by both its launcher and its child, so the topic takeover gate stops withholding every goal as `cannot-tell`.** `HolderIndex.byTarget` mapped each `--resume` target to a **slice of pids** and `holderVerdictFor` answered `Ambiguous` on `len(pids) > 1`; a cc-* launcher is the parent of the claude process it starts and both carry the identical `--resume <id>`, so every resumed tab session read as two holders. `HolderFromTable` already keyed by target and answered `Held` for the same table, which is why the two disagreed on the same rows. The index now stores one pid per target and `Lookup` counts distinct **targets** for ambiguity — several pids on one target are one holder, while several targets under one prefix stay `Ambiguous`. Change set: `pkg/liveness_sources.go`, `pkg/liveness_holder_index_test.go`, `CHANGELOG.md`. Task: 5c2724e9-4b67-421e-8b71-831684eba2ea
 
 - feat: **the worker keep-alive decides in Go, and its Python is deleted.** `pkg.WorkerKeepaliveDecider` ports `scripts/worker-keepalive.py`'s ladder rung for rung — terminal / operator-stop / parked / defer / no-open-boxes / goal-or-topic owner / no-recorded-id / liveness / progress-capped resume — and `newWorkerDecisions` calls it instead of execing the script. The record half was already native (`pkg/worker_keepalive_record.go`) and keeps writing the Python's ledger shape, so the cap counts across the cutover. Parity is pinned by `pkg/worker_keepalive_parity_test.go`, which replays 12 fixtures through both implementations and goes red when the Go predicate is broken. `scripts/worker-keepalive.py` and `scripts/tests/test_worker_keepalive.py` are deleted; `keeper-census.py` reports the worker leg as compiled-in, and `test_standdown_order.py` / `test_defer_date.py` drop their now-Go coverage. Task: 363d206c-f21c-414c-bd63-08d228b84491
 
