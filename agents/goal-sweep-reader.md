@@ -247,7 +247,7 @@ Per `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md` — **that file is the single s
 Render with:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/box-table.py
+claude-wrapper box-table
 ```
 
 stdin is `{"header": [...], "rows": [[...]], "widths": [...]}`. The column widths are in `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`, and they are load-bearing — the status column in particular is wider than the label it holds, because one of the status labels renders double-width. Hand-counting that column is the miscount that spec documents, and it truncates the longest label in the set.

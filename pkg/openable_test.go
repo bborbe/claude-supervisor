@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -200,5 +201,71 @@ var _ = ginkgo.Describe("Openable gate parity", func() {
 		gomega.Expect(got[0].Decision).To(gomega.Equal(OpenableDecisionHeld))
 		gomega.Expect(got[0].Reason).To(gomega.Equal("parked-until"))
 		gomega.Expect(parked.writes).To(gomega.Equal(0))
+	})
+})
+
+// publishingSource answers a fixed row set and counts its reads, so a spec can
+// assert the route served the published set instead of reading the source.
+type publishingSource struct {
+	mutex sync.Mutex
+	rows  []FlaggedRow
+	calls int
+}
+
+func (s *publishingSource) Rows(context.Context) ([]FlaggedRow, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.calls++
+	return s.rows, nil
+}
+
+func (s *publishingSource) count() int {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.calls
+}
+
+// The route must serve the tick's own result: no vault read per request, and a
+// change the next tick sees must reach the route without one. This is the
+// freshness half of SC1 — a cache that is fast but never refreshes would show a
+// deferred row as deferred forever.
+var _ = ginkgo.Describe("openable route: serves the tick's published set", func() {
+	ginkgo.It("reflects a change published by a later tick without reading the source", func() {
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		row := FlaggedRow{
+			Kind: "task", Vault: "private-personal", Name: "probe-row",
+			Branch: "create", Liveness: "none", Phase: "planning", FlagSetBy: "operator",
+			RunningSet: true, Running: false, Deferred: true,
+		}
+		source := &publishingSource{rows: []FlaggedRow{row}}
+		tick := newTick(source, nil, nil)
+		tick.Now = fixedNow(now)
+		tick.publishOpenableRows(source.rows, now)
+
+		held, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(held).To(gomega.HaveLen(1))
+		gomega.Expect(held[0].Decision).To(gomega.Equal(OpenableDecisionHeld))
+		// `deferred`, not `stopped`: `decision` no longer produces `reasonStopped`
+		// (v0.484.2 removed that rung — a Stop is re-marked by `ensureRunning`
+		// rather than held). A future `defer_date` is the hold this path still
+		// yields, and it is the one whose disappearance the route must reflect.
+		gomega.Expect(held[0].Reason).To(gomega.Equal("deferred"))
+		gomega.Expect(source.count()).To(gomega.Equal(0),
+			"a published set must be served without reading the source")
+
+		// The defer date passes and the operator resumes; the next tick publishes it.
+		resumed := row
+		resumed.Deferred = false
+		resumed.Running = true
+		tick.publishOpenableRows([]FlaggedRow{resumed}, now.Add(time.Minute))
+
+		open, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(open).To(gomega.HaveLen(1))
+		gomega.Expect(open[0].Decision).To(gomega.Equal(OpenableDecisionOpen))
+		gomega.Expect(open[0].Reason).To(gomega.BeEmpty())
+		gomega.Expect(source.count()).To(gomega.Equal(0),
+			"the resumed verdict must arrive from the published set, not a re-read")
 	})
 })
