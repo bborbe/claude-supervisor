@@ -97,20 +97,24 @@ var _ = ginkgo.Describe("StalledTabsProcedure", func() {
 var _ = ginkgo.Describe("ParseStalledTabRows", func() {
 	ctx := context.Background()
 
-	ginkgo.It("reads one row per verdict line and ignores the summary", func() {
-		output := "deadbeef\tcarded\ncafebabe\tskipped\tbusy-target\n" +
-			"stalled-tabs: 2 seen · 0 restarted · 1 carded · 0 capped · 0 held · 1 skipped · 0 cannot-tell\n"
-
-		rows, err := ParseStalledTabRows(ctx, output)
+	ginkgo.It("reads the verdict from the first line and the reason from the second", func() {
+		// ⚠️ The step prints `print("carded")` then its reason line — the plain
+		// shape, captured from `scripts/stalled-tab-restart.py` before deletion.
+		// A tab-separated fixture here would pin a format NOTHING produces, which
+		// is how the original parser came to read every real row as zero.
+		rows, err := ParseStalledTabRows(ctx, "carded\n")
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(rows).To(gomega.Equal([]StalledTab{
-			{SessionID: "deadbeef", Verdict: "carded"},
-			{SessionID: "cafebabe", Verdict: "skipped", Token: "busy-target"},
-		}))
+		gomega.Expect(rows).To(gomega.Equal([]StalledTab{{Verdict: "carded"}}))
+
+		rows, _ = ParseStalledTabRows(ctx, "skipped\nnot-busy (the dry run would have restarted it)\n")
+		gomega.Expect(rows).To(gomega.Equal([]StalledTab{{
+			Verdict: "skipped",
+			Token:   "not-busy (the dry run would have restarted it)",
+		}}))
 	})
 
-	ginkgo.It("ignores a line whose second field is not a verdict", func() {
+	ginkgo.It("returns no row when the first line is not a verdict", func() {
 		rows, _ := ParseStalledTabRows(ctx, "deadbeef\tnot-a-verdict\n")
 
 		gomega.Expect(rows).To(gomega.BeEmpty())

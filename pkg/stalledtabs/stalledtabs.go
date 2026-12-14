@@ -539,7 +539,15 @@ func writeState(deps Deps, options Options, entry state) bool {
 
 // taskProgressStamp is the task page's mtime — the reset signal.
 func taskProgressStamp(options Options) *float64 {
-	directory := filepath.Join(options.Vault, options.Dir)
+	// ⚠️ `os.path.join` lets an ABSOLUTE second component win, and the tick passes
+	// `--dir <absolute page dir>` (`filepath.Dir(pagePath)` in the caller). A plain
+	// `filepath.Join` would instead concatenate the vault NAME with that path
+	// (`private-personal//Users/...`), the read would fail, and the cap reset would
+	// never fire — a behaviour change from the Python this port replaces.
+	directory := options.Dir
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(options.Vault, options.Dir)
+	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil
