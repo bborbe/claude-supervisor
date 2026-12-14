@@ -148,10 +148,22 @@ func (s *RosterToolServer) restartSession(
 	// would drop the reservation immediately and leave the restart unprotected.
 	// From here until the resumed session is live, the reservation is what counts it.
 	bindReservation(s.Caps, reservation, sessionID)
+	// A resume that fails leaves a reservation bound to a session that will never be
+	// live, so it would hold a cap slot for the whole window. Release it here.
 	if plan.mode == SpawnModeInteractive {
-		return s.resumeTabRestart(ctx, body, sessionID, plan, callerSessionID)
+		out, err := s.resumeTabRestart(ctx, body, sessionID, plan, callerSessionID)
+		if err != nil {
+			releaseReservation(s.Caps, reservation)
+			return "", err
+		}
+		return out, nil
 	}
-	return s.resumeHeadlessRestart(ctx, body, sessionID, plan, callerSessionID)
+	out, err := s.resumeHeadlessRestart(ctx, body, sessionID, plan, callerSessionID)
+	if err != nil {
+		releaseReservation(s.Caps, reservation)
+		return "", err
+	}
+	return out, nil
 }
 
 // restartPlan is everything the refusals resolved, before any side effect.
@@ -473,11 +485,15 @@ func (s *RosterToolServer) restartPreflight(
 		if err != nil {
 			return "", err
 		}
-		// The tab opener that performs the resume takes its own reservation and
-		// binds it to the session it registers, so holding this one too would charge
-		// the cap twice for one restart.
-		releaseReservation(s.Caps, reservation)
-		return "", s.refuseUnresolvableTabTarget(ctx, plan.cwd)
+		// ⚠️ NOT released here. `RosterToolServer.Spawner` is a `tabSpawner`, which
+		// runs no caps guard of its own, so releasing this reservation leaves the
+		// interactive restart window completely uncounted. The caller binds it after
+		// the kill, exactly as it does for the headless branch.
+		if err := s.refuseUnresolvableTabTarget(ctx, plan.cwd); err != nil {
+			releaseReservation(s.Caps, reservation)
+			return "", err
+		}
+		return reservation, nil
 	}
 	reservation, err := s.headlessPreflight(ctx, spawnAgentArgs{
 		Resume:             sessionID,
