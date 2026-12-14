@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: `pkg/wnmsurface` gains the two `is_live` cases the first review named. `live-vouched-paneless-empty-map-survives` pins the edge the store-vouched exemption exists for: with an **empty** pane map a vouched pane-less row still survives, because the exemption is checked before the empty-map drop. `live-fractional-ts-keeps` carries `"ts": 1.5`, so the record decoder's `float64` timestamp is guarded by a case — an `int64` field would fail to unmarshal it. Both goldens were produced by the Python reference (`scripts/who-needs-me.py`), not by the Go port. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
+
 ## v0.495.6
 
 - fix: **`manager-predispatch.py` admits tracked tasks from a frontmatter-only `goals:` prefilter, so `--print` no longer fully parses every task file in `25 Tasks/`.** Measured 2026-12-14 on `c02b9d613`: `--print` spent 7.4 s of 13.2 s in `resolve_tracked` → `resolve_tracked_by_member` → `read_task`, called 15 980 times — once per `.md` in `25 Tasks/` — to admit ~115 goal-linked tasks; per-path memoisation would have been a no-op. `read_task_goals` reads the frontmatter declaration alone for admission, and `read_task` now runs once per admitted file and zero times for the rest. Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `CHANGELOG.md`. Task: 69bda234-9089-44a8-b0b4-83eaf0acd59d
