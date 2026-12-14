@@ -101,6 +101,8 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		ginkgo.Entry("space separator", "2026-12-15 00:00:00+00:00"),
 		ginkgo.Entry("fractional seconds", "2026-12-15T00:00:00.5Z"),
 		ginkgo.Entry("offset without minutes", "2026-12-15T00:00:00+00"),
+		ginkgo.Entry("reduced precision with offset", "2026-12-15T12+00:00"),
+		ginkgo.Entry("hour-minute with offset", "2026-12-15T12:04+00:00"),
 		ginkgo.Entry("basic format with offset", "20261215T000000+0000"),
 		ginkgo.Entry("comma decimal mark", "2026-12-15T00:00:00,5Z"),
 	)
@@ -132,6 +134,19 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("carries no timezone offset"))
 	})
+
+	// ⚠️ Python rejects week 54/00 and day 8/0, so these are unparseable, not naive.
+	ginkgo.DescribeTable("rejects an out-of-range ISO week date",
+		func(raw string) {
+			_, err := attentionaskpost.ValidatedExpiresAt(raw, now)
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("is not an RFC3339 timestamp"))
+		},
+		ginkgo.Entry("week 54", "2026-W54-1"),
+		ginkgo.Entry("week 00", "2026-W00-1"),
+		ginkgo.Entry("day 8", "2026-W51-8"),
+		ginkgo.Entry("day 0", "2026-W51-0"),
+	)
 
 	ginkgo.It("refuses a past deadline with the captured message", func() {
 		_, err := attentionaskpost.ValidatedExpiresAt("2020-01-01T00:00:00Z", now)

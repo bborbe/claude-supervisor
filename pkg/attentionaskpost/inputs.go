@@ -172,6 +172,12 @@ func parseISOWithOffset(normalized string) (time.Time, bool) {
 		time.RFC3339Nano,
 		"2006-01-02T15:04:05.999999999-0700",
 		"2006-01-02T15:04:05.999999999-07",
+		"2006-01-02T15:04-07:00",
+		"2006-01-02T15:04-0700",
+		"2006-01-02T15:04-07",
+		"2006-01-02T15-07:00",
+		"2006-01-02T15-0700",
+		"2006-01-02T15-07",
 		"20060102T150405.999999999-0700",
 		"20060102T150405.999999999-07",
 	} {
@@ -198,14 +204,16 @@ func isNaiveISO(normalized string) bool {
 		}
 	}
 	// ISO week date, e.g. 2026-W51-2. Go has no layout for it.
+	// ⚠️ Range-checked: Python rejects week 54/00 and day 8/0, so a digit-only probe
+	// would call an invalid week date a valid naive timestamp.
 	if len(normalized) == 10 && normalized[4] == '-' && normalized[5] == 'W' &&
 		normalized[8] == '-' {
-		if _, err := strconv.Atoi(normalized[0:4]); err == nil {
-			if _, err := strconv.Atoi(normalized[6:8]); err == nil {
-				if _, err := strconv.Atoi(normalized[9:10]); err == nil {
-					return true
-				}
-			}
+		week, weekErr := strconv.Atoi(normalized[6:8])
+		day, dayErr := strconv.Atoi(normalized[9:10])
+		if _, err := strconv.Atoi(normalized[0:4]); err == nil &&
+			weekErr == nil && dayErr == nil &&
+			week >= 1 && week <= 53 && day >= 1 && day <= 7 {
+			return true
 		}
 	}
 	return false
