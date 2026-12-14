@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/operatorwords"
 )
 
 // ParseTS reads a store RFC3339 stamp, or nil when unparseable.
@@ -253,4 +255,105 @@ func ProducerClass(item map[string]any, exists func(path string) bool) string {
 		}
 	}
 	return ""
+}
+
+// Classes are the census's classification buckets.
+var Classes = []string{
+	"manager-produced", "cron-produced", "hook-mirror", "operator-only",
+	"scope", "routine-permission", "manager-answerable", "noise", "unclear",
+}
+
+// irreversible is a verb that makes a card operator-only regardless of interrupt class.
+var irreversible = regexp.MustCompile(`(?i)(\bnukeprod\b|\bprod\b|\bproduction\b|--admin|` +
+	`docker\s+push|docker\.io|\bregistry\b|\bsecret\b|\bcredential\b|\btrade\b|` +
+	`force[- ]push|\bdelete\b|rm\s+-|\bwipe\b|\bdestroy\b|\blaunchd\b|\breboot\b|` +
+	`make\s+apply|restart\s+(the\s+)?(live\s+)?(controller|board))`)
+
+// scopeWords is a genuine scope or plan choice.
+//
+// ⚠️ Deliberately NOT `plan`/`spec` alone — every "add it to the plan" card carries those
+// words and is a routine yes/no.
+var scopeWords = regexp.MustCompile(`(?i)\b(scope|re-scope|approach|proposal|` +
+	`which\s+(option|one|of)|proceed\s+with)\b`)
+
+// toolPrefixes marks a tool-permission prompt.
+var toolPrefixes = []string{
+	"Bash:", "Write(", "Edit(", "MultiEdit(", "WebFetch", "NotebookEdit(", "Monitor:",
+}
+
+// pickish is a payload that itself lists a choice even with no `options`.
+var pickish = regexp.MustCompile(`(?i)^(pick\s*[—-]|approve\s*[:—]|review\s*[:—])`)
+
+// Classify is one of Classes: content, producer and provenance — never `answered_by`.
+//
+// ⚠️ **The order is the instrument, and three steps depend on it:**
+//   - Producer and provenance come BEFORE any content rule, because a card its own manager
+//     raised has no manager above it, and a Stop-hook mirror is a copy nobody could answer —
+//     counting either measured a bar the routing can never reach.
+//   - The tool-permission check comes BEFORE the irreversible-verb rule, because the verb
+//     inside a permission prompt describes the COMMAND, not the decision's owner.
+//   - The operator-word check comes at step 6, not step 3, for the same reason: a `run it`
+//     card describes a command too.
+func Classify(item map[string]any, exists func(path string) bool) string {
+	options, _ := item["options"].([]any)
+	interrupt := strings.ToLower(rawText(item["interrupt_class"]))
+	stripped := strings.TrimLeft(PayloadText(item), " \t\n\r\f\v")
+	text := ClassifyText(item)
+
+	// 0. Producer, then provenance.
+	if produced := ProducerClass(item, exists); produced != "" {
+		return produced
+	}
+	if strings.ToLower(strings.TrimSpace(rawText(item["provenance_class"]))) == "hook" {
+		return "hook-mirror"
+	}
+
+	// 1. A `decision` card or an explicit `you run:` hand-over is the operator's.
+	if interrupt == "decision" {
+		return "operator-only"
+	}
+	if strings.HasPrefix(strings.ToLower(stripped), "you run:") {
+		return "operator-only"
+	}
+	// 2. A tool-permission prompt is a routine permission even with no options, and is
+	//    checked BEFORE the irreversible-verb rule.
+	for _, prefix := range toolPrefixes {
+		if strings.HasPrefix(stripped, prefix) {
+			return "routine-permission"
+		}
+	}
+	// 3. Production / registry / secrets / live restarts are the operator's.
+	if irreversible.MatchString(text) {
+		return "operator-only"
+	}
+	if interrupt == "approve" {
+		for _, raw := range options {
+			if option, ok := raw.(map[string]any); ok {
+				if strings.ToLower(strings.TrimSpace(rawText(option["value"]))) == "run it" {
+					return "routine-permission"
+				}
+			}
+		}
+	}
+	// 4. Nothing to answer and no choice listed -> noise.
+	if len(options) == 0 && !pickish.MatchString(stripped) {
+		return "noise"
+	}
+	// 5. A genuine scope/plan choice.
+	if scopeWords.MatchString(text) {
+		return "scope"
+	}
+	// 6. An answerable card asking for an operator-only decision.
+	if operatorwords.Matches(text) {
+		return "operator-only"
+	}
+	// 7. Everything else answerable is a manager's routine call.
+	switch interrupt {
+	case "approve", "pick", "routine", "ack":
+		return "manager-answerable"
+	}
+	if len(options) > 0 {
+		return "manager-answerable"
+	}
+	return "unclear"
 }
