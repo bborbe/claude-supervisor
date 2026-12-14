@@ -490,3 +490,156 @@ func toRows(rows []ScannedRow) []Row {
 	}
 	return out
 }
+
+// Scope is the rows for `subject`, or — subject "" — the residual no live manager owns.
+func Scope(rows []ScannedRow, subject string, live map[string]bool) []ScannedRow {
+	var out []ScannedRow
+	if subject != "" {
+		want := Slug(subject)
+		for _, row := range rows {
+			if SubjectsOf(row.Group, row.Goals)[want] {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	for _, row := range rows {
+		subjects := SubjectsOf(row.Group, row.Goals)
+		owned := false
+		for subject := range subjects {
+			if live[subject] {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// capPattern reads the recommendation cap out of clause (7).
+var capPattern = regexp.MustCompile(`recommend \*\*at most (\d+)\*\*`)
+
+// Clause7Cap is the cap clause (7) recommends, or an error when the clause is unreadable.
+//
+// ⚠️ **It RAISES rather than defaulting.** A silent default cap would render a different
+// number of rows than the runbook says, with nothing to show the two had diverged.
+func Clause7Cap(read func() (string, error)) (int, error) {
+	text, err := read()
+	if err != nil {
+		return 0, err
+	}
+	match := capPattern.FindStringSubmatch(text)
+	if match == nil {
+		return 0, fmt.Errorf("no cap found in clause (7)")
+	}
+	return strconv.Atoi(match[1])
+}
+
+// CachedScores is `{title: score}` from every verdicts cache; read-only.
+//
+// ⚠️ **The MAX across caches wins** — a title scored in two caches keeps the higher, so a
+// stale low score cannot demote a row another run ranked higher.
+func CachedScores(files map[string]string) map[string]float64 {
+	scores := map[string]float64{}
+	for _, body := range files {
+		var data map[string]any
+		if json.Unmarshal([]byte(body), &data) != nil {
+			continue
+		}
+		for title, raw := range data {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			score, ok := entry["score"].(float64)
+			if !ok {
+				continue
+			}
+			if existing, seen := scores[title]; !seen || score > existing {
+				scores[title] = score
+			}
+		}
+	}
+	return scores
+}
+
+// Rank is clause (7)'s order: goal-serving, then unblockers, then score; stable by name.
+//
+// ⚠️ **A scored row sorts before an unscored one at the same tier** (`score is None` is a
+// sort key), and the score is NEGATED so higher scores come first. Getting either backwards
+// silently inverts the recommendation order.
+func Rank(rows []ScannedRow, scores map[string]float64) []ScannedRow {
+	blockers := map[string]bool{}
+	for _, row := range rows {
+		for _, blocker := range row.BlockedBy {
+			blockers[blocker] = true
+		}
+	}
+	ranked := append([]ScannedRow{}, rows...)
+	sort.SliceStable(ranked, func(a, b int) bool {
+		ra, rb := ranked[a], ranked[b]
+		tier := func(row ScannedRow) int {
+			if len(row.Goals) > 0 {
+				return 0
+			}
+			if blockers[row.Title] {
+				return 1
+			}
+			return 2
+		}
+		if tier(ra) != tier(rb) {
+			return tier(ra) < tier(rb)
+		}
+		sa, aSeen := scores[ra.Title]
+		sb, bSeen := scores[rb.Title]
+		if aSeen != bSeen {
+			return aSeen
+		}
+		if aSeen && sa != sb {
+			return sa > sb
+		}
+		if ra.Title != rb.Title {
+			return ra.Title < rb.Title
+		}
+		return ra.Vault < rb.Vault
+	})
+	return ranked
+}
+
+// RenderRanked is the clause-7 view.
+func RenderRanked(ranked []ScannedRow, cap int, label string, skipped []string, scores map[string]float64) string {
+	shown := ranked
+	if cap < len(shown) {
+		shown = shown[:cap]
+	}
+	var out strings.Builder
+	out.WriteString(fmt.Sprintf("⌛ %s · %d unapproved · showing next %d "+
+		"(clause (7) order) · read-only, nothing written\n", label, len(ranked), len(shown)))
+	if len(ranked) == 0 {
+		out.WriteString("✅ Nothing in this scope sits at `phase: todo`.\n")
+	}
+	for index, row := range shown {
+		score := "unscored"
+		if value, ok := scores[row.Title]; ok {
+			// ⚠️ Python's f-string renders a float with its decimal: `2.0/10`, not `2/10`.
+			score = strconv.FormatFloat(value, 'f', 1, 64) + "/10"
+		}
+		out.WriteString(fmt.Sprintf("%d. %s\n", index+1, row.Title))
+		out.WriteString(fmt.Sprintf("   [%s] %s · %s · %s\n", row.Vault, row.Group, score, row.Why))
+	}
+	if rest := len(ranked) - len(shown); rest > 0 {
+		out.WriteString(fmt.Sprintf("\n%d more not shown — `inbox.py --all` renders every row\n", rest))
+	}
+	if len(skipped) > 0 {
+		out.WriteString(fmt.Sprintf("\n⚠️ skipped %d: %s\n", len(skipped), strings.Join(skipped, "; ")))
+	}
+	return out.String()
+}
+
+// itoa is strconv.Itoa without the import churn.
+func itoa(value int) string {
+	return strconv.Itoa(value)
+}
