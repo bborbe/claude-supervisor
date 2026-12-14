@@ -1,0 +1,60 @@
+name: Release
+
+# Triggered when a GitHub Release is PUBLISHED — deliberately not on tag push.
+#
+# This repo auto-releases on every merge (`.maintainer.yaml`: release.autoRelease),
+# so the release watcher cuts the tag and publishes the Release itself. This
+# workflow then attaches the Go binaries to that existing Release and pushes the
+# Homebrew cask. A tag-triggered build would race the watcher and could publish a
+# cask for a Release that does not exist yet.
+#
+# `workflow_dispatch` is the manual, non-publishing run: it builds and archives
+# every target and stops before upload.
+#
+# ⚠️ NO SIGNING KEY IS IMPORTED HERE, and that is deliberate. The operator's rule
+# (2026-12-13, card d17454b3) is that the release identity never leaves the login
+# keychain on their Mac, and this repository is public. So CI builds ad-hoc-signed
+# binaries and the Homebrew cask signs the installed binary on the Mac — see
+# `.goreleaser.yaml`'s `homebrew_casks[0].hooks.post.install_steps`. An earlier
+# revision of this workflow imported a `RELEASE_SIGN_P12_BASE64` secret and failed
+# closed without it; with no such secret the build aborted, which is how releases
+# came to publish with zero assets (measured 2026-12-14, v0.485.0–v0.486.1).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    # macOS, not ubuntu: goreleaser's `homebrew_casks` step and the archive tooling
+    # are exercised on the same platform the cask targets. The repo is public, so
+    # macOS runner minutes are free.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # goreleaser needs full history + tags to resolve {{ .Tag }}.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: 'v2.20.1'
+          args: ${{ github.event_name == 'workflow_dispatch' && 'release --snapshot --clean' || 'release --clean' }}
+        env:
+          # Attaches archives to the already-published Release on this repo.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pushes the generated Homebrew cask to bborbe/homebrew-tap (cross-repo).
+          # SECURITY: fine-grained PAT scoped to ONLY the homebrew-tap repo with
+          # Contents: Read and write (nothing else). This limits blast radius if the
+          # secret leaks — a compromised token can only touch the tap, not this repo.
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

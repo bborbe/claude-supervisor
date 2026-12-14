@@ -52,6 +52,7 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolFleetSetGoal           ToolName = "fleet_set_goal"
 	ToolManagerCensus          ToolName = "manager_census"
 	ToolManagerDrive           ToolName = "manager_drive"
 	ToolManagerPark            ToolName = "manager_park"
@@ -81,6 +82,7 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolFleetSetGoal,
 		ToolManagerCensus,
 		ToolManagerDrive,
 		ToolManagerPark,
@@ -432,6 +434,8 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolFleetSetGoal:
+		return s.fleetSetGoal(ctx, args)
 	case ToolManagerCensus:
 		return s.managerCensus(ctx)
 	case ToolManagerDrive:
@@ -1302,7 +1306,8 @@ func (s *RosterToolServer) spawnAgent(
 	// The node's `spawnA2AWorker` checks the worker cap and the start rate too: a
 	// cluster worker is a different SHAPE of worker, not a different population.
 	// The manager cap stays local-only, as it is there.
-	if err := s.enforceWorkerCaps(ctx, body, ""); err != nil {
+	reservation, err := s.enforceWorkerCaps(ctx, body, "")
+	if err != nil {
 		return "", err
 	}
 	agent, err := s.A2A.Spawn(ctx, a2a.SpawnArgs{
@@ -1319,9 +1324,17 @@ func (s *RosterToolServer) spawnAgent(
 		Shipping:    body.Shipping,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
-	return marshalJSON(ctx, agent.View(s.A2A.Registry))
+	view := agent.View(s.A2A.Registry)
+	// ⚠️ Deliberately NOT bound. `agent_id`/`worker_id` are the A2A controller's
+	// own handles; the census's live set is keyed on the session id from the
+	// registry and heartbeat store, so binding to either would never match and the
+	// reservation would sit until expiry while looking released. The A2A path also
+	// writes no local ledger row, so this reservation is its ONLY accounting —
+	// leaving it unbound is what counts the worker, and the window is its bound.
+	return marshalJSON(ctx, view)
 }
 
 // sendAgentMessage sends one further turn to an existing A2A worker.
@@ -1461,7 +1474,8 @@ func (s *RosterToolServer) spawnTabAgent(
 	if err != nil {
 		return "", err
 	}
-	if err := s.enforceCaps(ctx, body, SpawnModeInteractive); err != nil {
+	reservation, err := s.enforceCaps(ctx, body, SpawnModeInteractive)
+	if err != nil {
 		return "", err
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
@@ -1476,8 +1490,11 @@ func (s *RosterToolServer) spawnTabAgent(
 		ModeSource:       resolution.Source,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
+	// Bound so the census releases the reservation once the tab's session is live.
+	bindReservation(s.Caps, reservation, result.SessionID)
 	return marshalJSON(ctx, result)
 }
 
@@ -1500,7 +1517,7 @@ func (s *RosterToolServer) enforceCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	var manager func(ctx context.Context) (kind string, roots []string)
 	if strings.TrimSpace(body.Role) == RoleManager {
 		manager = func(ctx context.Context) (string, []string) {
@@ -1512,7 +1529,6 @@ func (s *RosterToolServer) enforceCaps(
 	}
 	return enforceSpawnCaps(ctx, s.Caps, mode, manager, body.OperatorNamed)
 }
-
 // enforceWorkerCaps runs the worker cap and reserves a start slot.
 //
 // Shared with the A2A path, which the node holds to these two and not to the
@@ -1523,14 +1539,27 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	if s.Caps == nil {
-		return nil
+		return "", nil
 	}
-	if err := s.Caps.CheckWorker(ctx, mode, body.OperatorNamed); err != nil {
-		return err
+	// checkMode is the caller's resolved mode; reserveMode names the population the
+	// reservation belongs to. For the A2A path checkMode is "" (no mode sub-cap
+	// applies) but the reservation must still be charged to `a2a`, not to the
+	// interactive sub-cap it would otherwise fall into.
+	reserveMode := mode
+	if reserveMode == "" {
+		reserveMode = "a2a"
 	}
-	return s.Caps.ReserveStart(ctx)
+	reservation, err := admitWorker(ctx, s.Caps, mode, reserveMode, body.OperatorNamed)
+	if err != nil {
+		return "", err
+	}
+	if err := s.Caps.ReserveStart(ctx); err != nil {
+		releaseReservation(s.Caps, reservation)
+		return "", err
+	}
+	return reservation, nil
 }
 
 // vaultRoots returns the configured vault directories, or nil when the list
@@ -1800,6 +1829,7 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, setGoalToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, fleetSetGoalToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, managerDriveToolDefinition())
 	definitions = append(definitions, managerParkToolDefinition())
