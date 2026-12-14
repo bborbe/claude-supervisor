@@ -91,4 +91,59 @@ var _ = Describe("context-usage report parity", func() {
 			Expect(out.String()).To(Equal(c.Out), c.Label)
 		}
 	})
+
+	It("prints this session's own fill level from the self_pct fixture", func() {
+		raw, err := os.ReadFile("testdata/self_pct.json")
+		Expect(err).To(BeNil())
+		var cases []struct {
+			Label string                    `json:"label"`
+			Ctx   map[string]map[string]any `json:"ctx"`
+			SID   string                    `json:"sid"`
+			Out   string                    `json:"out"`
+			Code  int                       `json:"code"`
+		}
+		Expect(json.Unmarshal(raw, &cases)).To(BeNil())
+		Expect(cases).NotTo(BeEmpty())
+		for _, c := range cases {
+			var out bytes.Buffer
+			Expect(contextusage.SelfPct(&out, c.Ctx, c.SID)).To(Equal(c.Code), c.Label)
+			Expect(out.String()).To(Equal(c.Out), c.Label)
+		}
+	})
+
+	It("marks the busy, blocked and self rows and lists an idle candidate", func() {
+		ctx := map[string]map[string]any{
+			"aaaa0001-0000-0000-0000-000000000001": {"used_percentage": 80.0, "pane": "7", "session_name": "Busy", "ts": fixedNow - 60, "context_window_size": 1000000},
+			"aaaa0002-0000-0000-0000-000000000002": {"used_percentage": 80.0, "pane": "8", "session_name": "Blocked", "ts": fixedNow - 60, "context_window_size": 1000000},
+			"aaaa0003-0000-0000-0000-000000000003": {"used_percentage": 80.0, "pane": "9", "session_name": "Me", "ts": fixedNow - 60, "context_window_size": 1000000},
+			"aaaa0004-0000-0000-0000-000000000004": {"used_percentage": 80.0, "pane": "10", "session_name": "Idle", "ts": fixedNow - 60, "context_window_size": 1000000},
+		}
+		needs := map[string]map[string]any{
+			"aaaa0002-0000-0000-0000-000000000002": {"kind": "permission"},
+		}
+		tools := map[string]map[string]any{
+			"aaaa0001-0000-0000-0000-000000000001": {"pane": "7"},
+		}
+		live := toSet([]string{"7", "8", "9", "10"})
+		sessions := toSet([]string{
+			"aaaa0001-0000-0000-0000-000000000001",
+			"aaaa0002-0000-0000-0000-000000000002",
+			"aaaa0003-0000-0000-0000-000000000003",
+			"aaaa0004-0000-0000-0000-000000000004",
+		})
+		rows := contextusage.BuildRows(contextusage.RowDeps{
+			Context: ctx, Needs: needs, Tools: tools,
+			Live: live, Sessions: sessions,
+			Self: "aaaa0003-0000-0000-0000-000000000003",
+		})
+		var out bytes.Buffer
+		Expect(contextusage.Render(&out, rows, contextusage.Options{Threshold: 70}, live, sessions, fixedNow)).
+			To(Equal(0))
+		text := out.String()
+		Expect(text).To(ContainSubstring("⚙"))
+		Expect(text).To(ContainSubstring("⌛"))
+		Expect(text).To(ContainSubstring("this session — never a candidate"))
+		Expect(text).To(ContainSubstring("♻️  Compaction candidates (1)"))
+		Expect(text).To(ContainSubstring("Idle"))
+	})
 })

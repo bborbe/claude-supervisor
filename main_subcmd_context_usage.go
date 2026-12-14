@@ -18,6 +18,12 @@ import (
 
 // `claude-wrapper context-usage` — the fleet's context-window report.
 
+// paneListTimeout bounds the wezterm pane query. The Python delegated to
+// who-needs-me.py's wezterm_panes(), which ran `wezterm cli list` with a 120 s budget
+// (then a 30 s retry); the Go form runs one attempt and must not inherit an unbounded
+// context.Background().
+const paneListTimeout = 120 * time.Second
+
 func init() {
 	registerSubcommand("context-usage", func(argv []string) int {
 		return runContextUsage(context.Background(), argv)
@@ -65,7 +71,9 @@ func runContextUsage(ctx context.Context, argv []string) int {
 	// probes twice lets the row build and the render see DIFFERENT snapshots — a session
 	// that dies between the two calls renders with the old pane and the new liveness, and
 	// the report contradicts itself.
-	live := contextusage.LivePanes(ctx)
+	liveCtx, cancelLive := context.WithTimeout(ctx, paneListTimeout)
+	live := contextusage.LivePanes(liveCtx)
+	cancelLive()
 	sessions := contextusage.LiveSessions(expandHome("~/.claude/sessions"))
 	rows := contextusage.BuildRows(contextusage.RowDeps{
 		Context:  store,

@@ -2,16 +2,15 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package contextusage renders the fleet's context-window report.
-//
-// This is the pure core of `scripts/context-usage.py`: the bar, the age, the pane
-// resolution, the candidate rule and the two bounds. The report's main loop and its
-// two delegated live reads (`who-needs-me`'s pane and session ids) follow in their own
-// slice, so the `.py` stays until they land.
+// Package contextusage renders the fleet's context-window report, the Go port of the
+// retired `scripts/context-usage.py` (reachable as `claude-wrapper context-usage`):
+// the bar, the age, the pane resolution, the candidate rule, the two bounds and the
+// report loop with its two delegated live reads.
 package contextusage
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -35,7 +34,9 @@ func Bar(pct float64, width int) string {
 func Age(ts float64, now float64) string {
 	minutes := 0
 	if ts != 0 {
-		minutes = int((now - ts) / 60)
+		// Python's `(time.time() - ts) // 60` floors; Go's int conversion truncates
+		// toward zero, which differs for a future timestamp (-0.5 -> 0 vs -1).
+		minutes = int(math.Floor((now - ts) / 60))
 	}
 	if minutes < 60 {
 		return fmt.Sprintf("%dm", minutes)
@@ -57,10 +58,10 @@ func PaneState(pane any, live map[string]bool) (display string, addressable, pha
 	if live == nil {
 		return "?", false, false
 	}
-	text := ""
-	if pane != nil {
-		text = fmt.Sprint(pane)
+	if !truthy(pane) {
+		return "—", false, false
 	}
+	text := fmt.Sprint(pane)
 	if text == "" || text == "?" {
 		return "—", false, false
 	}
@@ -138,6 +139,10 @@ func truthy(value any) bool {
 	case nil:
 		return false
 	case float64:
+		return typed != 0
+	case int:
+		return typed != 0
+	case int64:
 		return typed != 0
 	case string:
 		return typed != ""

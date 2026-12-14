@@ -52,13 +52,9 @@ func BuildRows(deps RowDeps) []Row {
 		kind, _ := need["kind"].(string)
 		blocked := kind == "permission" || kind == "question"
 		busy := len(tool) > 0
-		pane := record["pane"]
-		if pane == nil {
-			pane = need["pane"]
-		}
-		if pane == nil {
-			pane = tool["pane"]
-		}
+		// Python's `d.get("pane") or n.get("pane") or t.get("pane")` falls through on any
+		// falsy value (None, "", 0, False), not only None.
+		pane := firstTruthy(record["pane"], need["pane"], tool["pane"])
 		display, addressable, phantom := PaneState(pane, deps.Live)
 		// A pane id outlives its session and is reused by a later one, so a record whose
 		// session is no longer registered must not carry a pane address. UNKNOWN keeps the
@@ -231,11 +227,30 @@ func rowMap(row Row) map[string]any {
 	}
 }
 
+// firstTruthy returns the first truthy value, mirroring Python's `a or b or c`.
+func firstTruthy(values ...any) any {
+	for _, value := range values {
+		if truthy(value) {
+			return value
+		}
+	}
+	return nil
+}
+
+// sidPrefix is Python's `sid[:8]` — never panics on a short session id.
+func sidPrefix(sid string) string {
+	runes := []rune(sid)
+	if len(runes) <= 8 {
+		return sid
+	}
+	return string(runes[:8])
+}
+
 // sessionName is the row's display name, truncated to 34.
 func sessionName(row Row) string {
 	name, _ := row.Rec["session_name"].(string)
 	if name == "" {
-		name = row.SID[:8]
+		name = sidPrefix(row.SID)
 	}
 	return truncate(name, 34)
 }
@@ -244,7 +259,7 @@ func sessionName(row Row) string {
 func sessionName40(row Row) string {
 	name, _ := row.Rec["session_name"].(string)
 	if name == "" {
-		name = row.SID[:8]
+		name = sidPrefix(row.SID)
 	}
 	return truncate(name, 40)
 }
@@ -253,7 +268,7 @@ func sessionName40(row Row) string {
 func sessionName50(row Row) string {
 	name, _ := row.Rec["session_name"].(string)
 	if name == "" {
-		name = row.SID[:8]
+		name = sidPrefix(row.SID)
 	}
 	return truncate(name, 50)
 }
