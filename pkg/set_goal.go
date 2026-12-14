@@ -73,25 +73,9 @@ func (s *RosterToolServer) setGoal(
 	if body.AgentID == "" {
 		return "", errors.Errorf(ctx, "agent_id is required")
 	}
-	if strings.ContainsAny(body.Condition, "\r\n") {
-		return "", errors.Errorf(
-			ctx,
-			"condition contains a line break — one message is one command, and a "+
-				"second line would submit a second turn",
-		)
-	}
-	condition := strings.TrimSpace(body.Condition)
-	if condition == "" {
-		return "", errors.Errorf(ctx, "condition is required")
-	}
-	if length := utf8.RuneCountInString(condition); length > MaxGoalConditionLength {
-		return "", errors.Errorf(
-			ctx,
-			"condition is %d characters, over the %d-character cap — a longer one is "+
-				"truncated by the command, which would arm a condition nobody wrote",
-			length,
-			MaxGoalConditionLength,
-		)
+	condition, err := ValidateGoalCondition(ctx, body.Condition)
+	if err != nil {
+		return "", err
 	}
 	command := "/goal " + condition
 	if handled, response, err := s.runSlashCommandOnStdin(ctx, body.AgentID, command); handled {
@@ -106,4 +90,35 @@ func (s *RosterToolServer) setGoal(
 			"reaches only those; an A2A or cluster worker has no stdin or pane here",
 		body.AgentID,
 	)
+}
+
+// ValidateGoalCondition trims and validates one `/goal` condition, returning the
+// trimmed text.
+//
+// Exported because the fleet verb arms the same condition in many sessions: it
+// has to refuse with these three messages rather than growing a second copy of
+// them, and one invalid condition must refuse the whole run before anything is
+// delivered.
+func ValidateGoalCondition(ctx context.Context, raw string) (string, error) {
+	if strings.ContainsAny(raw, "\r\n") {
+		return "", errors.Errorf(
+			ctx,
+			"condition contains a line break — one message is one command, and a "+
+				"second line would submit a second turn",
+		)
+	}
+	condition := strings.TrimSpace(raw)
+	if condition == "" {
+		return "", errors.Errorf(ctx, "condition is required")
+	}
+	if length := utf8.RuneCountInString(condition); length > MaxGoalConditionLength {
+		return "", errors.Errorf(
+			ctx,
+			"condition is %d characters, over the %d-character cap — a longer one is "+
+				"truncated by the command, which would arm a condition nobody wrote",
+			length,
+			MaxGoalConditionLength,
+		)
+	}
+	return condition, nil
 }

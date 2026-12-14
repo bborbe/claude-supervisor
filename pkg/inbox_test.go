@@ -298,6 +298,29 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 		gomega.Expect(f.written()).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("accepts a /goal condition, so a busy child's goal can be queued", func() {
+		item := f.enqueue(ctx, "/goal every Success Criteria box is ticked")
+
+		gomega.Expect(item.Kind).To(gomega.Equal(SlashCommandInboxItemKind))
+		gomega.Expect(item.Text).To(gomega.Equal("/goal every Success Criteria box is ticked"))
+	})
+
+	ginkgo.DescribeTable("refuses a malformed /goal line and records nothing",
+		func(text string) {
+			_, _, err := f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{Text: text})
+
+			gomega.Expect(stderrors.Is(err, ErrSlashCommandNotAllowed)).To(gomega.BeTrue())
+			items, inboxErr := f.sup.Inbox(ctx, inboxSessionID)
+			gomega.Expect(inboxErr).NotTo(gomega.HaveOccurred())
+			gomega.Expect(items).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("no condition", "/goal"),
+		ginkgo.Entry("only whitespace", "/goal   "),
+		ginkgo.Entry("a second line", "/goal first\n/exit"),
+		ginkgo.Entry("a carriage return", "/goal first\rsecond"),
+		ginkgo.Entry("over the rune cap", "/goal "+strings.Repeat("x", MaxGoalConditionLength+1)),
+	)
+
 	ginkgo.It("refuses an empty text and a negative expiry", func() {
 		_, _, err := f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{Text: "  "})
 		gomega.Expect(stderrors.Is(err, ErrInvalidInboxRequest)).To(gomega.BeTrue())

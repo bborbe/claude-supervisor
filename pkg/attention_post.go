@@ -283,7 +283,45 @@ type boardOpenCards struct {
 	store BoardStore
 }
 
-// OpenSessionIDs reads the open items and keeps their producer ids.
+// excludedOpenCardDedupPrefixes names the card classes that carry no operator
+// decision and must not be presented as open.
+//
+// ⚠️ This is a reader-side STOPGAP, not the structural fix. The cards are
+// posted by a producer that should not post them at all; that half is owned by
+// the vault row "Stop the Other Manager-Kind Producers Posting Ack-Only
+// Cards". Until it lands, a card whose dedup key names one of these classes is
+// dropped from the open set so `pending_permissions`, the parked probe, the
+// terminal-task read and the fleet pusher do not report a decision that does
+// not exist.
+//
+// Every entry is a dedup-key PREFIX. A report card — `broken-rows`,
+// `stalled-row`, `github-actions-usage-meter`, `vault-probe|`,
+// `keeper-census-*`, `exit-observer-silent-*` — matches none of them and is
+// kept. Under-showing a real report is the failure this list exists to
+// prevent, so the list stays explicit and a new producer is kept by default.
+//
+// ⚠️ `park:` is deliberately ABSENT. A `park:<sid8>` card exists only for a
+// session with no other open card, so dropping it would flip `CardProbe` to
+// "answered" for a session that is still parked and remove the branch-session
+// row `pending_permissions` exists to surface. Its lifecycle is the
+// re-registration's own retract/close leg.
+var excludedOpenCardDedupPrefixes = []string{
+	"topic-rung-probe-",
+}
+
+// excludedOpenCard reports whether a card's dedup key names a no-decision
+// class. An empty dedup key matches nothing and is kept.
+func excludedOpenCard(item BoardItem) bool {
+	for _, prefix := range excludedOpenCardDedupPrefixes {
+		if strings.HasPrefix(item.DedupKey, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenSessionIDs reads the open items and keeps their producer ids, dropping
+// the classes excludedOpenCardDedupPrefixes names.
 func (b *boardOpenCards) OpenSessionIDs(ctx context.Context) (map[string]struct{}, error) {
 	items, err := b.store.Open(ctx)
 	if err != nil {
@@ -292,6 +330,9 @@ func (b *boardOpenCards) OpenSessionIDs(ctx context.Context) (map[string]struct{
 	ids := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		if item.ProducerID == "" {
+			continue
+		}
+		if excludedOpenCard(item) {
 			continue
 		}
 		ids[item.ProducerID] = struct{}{}
