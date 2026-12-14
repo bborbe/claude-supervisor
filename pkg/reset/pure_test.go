@@ -189,3 +189,48 @@ var _ = ginkgo.Describe("VaultConfigByName", func() {
 		})).To(gomega.BeNil())
 	})
 })
+
+var _ = ginkgo.Describe("Revalidate", func() {
+	deps := func(items []any, dirs []string, exists func(string) bool, saved *bool) reset.RevalidateDeps {
+		return reset.RevalidateDeps{
+			Load: func(string) (map[string]any, error) {
+				return map[string]any{"session_id": "s", "items": items}, nil
+			},
+			Save:     func(map[string]any) error { *saved = true; return nil },
+			TaskDirs: func() []string { return dirs },
+			Exists:   exists,
+			Now:      func() string { return "T" },
+		}
+	}
+
+	ginkgo.It("closes an open entry whose task reads completed", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "Done.md")
+		gomega.Expect(os.WriteFile(path, []byte("---\nstatus: completed\n---\n"), 0o644)).To(gomega.BeNil())
+		items := []any{map[string]any{"id": "a", "kind": "asked-of-me", "state": "open", "task": "Done"}}
+		saved := false
+		lines, err := reset.Revalidate("s", false, deps(items, []string{dir}, func(string) bool { return true }, &saved))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(saved).To(gomega.BeTrue())
+		gomega.Expect(lines[1]).To(gomega.ContainSubstring("CLOSED"))
+	})
+
+	ginkgo.It("says dirs-not-searchable, never file-not-found, for unknown", func() {
+		items := []any{map[string]any{"id": "a", "kind": "asked-of-me", "state": "open", "task": "X"}}
+		saved := false
+		lines, err := reset.Revalidate("s", false, deps(items, nil, func(string) bool { return false }, &saved))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(lines[1]).To(gomega.ContainSubstring("task dirs not searchable"),
+			"unknown and unresolvable send the operator to different places")
+		gomega.Expect(lines[1]).NotTo(gomega.ContainSubstring("not found"))
+	})
+
+	ginkgo.It("does not write on a dry run", func() {
+		items := []any{map[string]any{"id": "a", "kind": "asked-of-me", "state": "open", "task": "X"}}
+		saved := false
+		lines, err := reset.Revalidate("s", true, deps(items, nil, func(string) bool { return false }, &saved))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(saved).To(gomega.BeFalse(), "dry-run must not write")
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("dry-run, not written"))
+	})
+})
