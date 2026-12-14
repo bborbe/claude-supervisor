@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a permission park answered through `mcp__supervisor__answer_permission` now records its answer in the attention store instead of closing with no answer record.** `closeSettledCard` did POST the answer, but `boardStore.Answer` treated every 409 as "already terminal" and returned nil, so a claim-mismatch 409 (`answer resolver does not match the live claim`) was swallowed: the wrapper logged `closed by answer_permission`, the card was later closed by the watcher with `decision`/`answered_by`/`answered_at` all null, and `poll` printed `NOT_OPERATOR_ANSWERED` for a gate answered `allow` (measured 2026-12-14 on card `e6cdda604fe3b9e0e0000450033f82c3`, request `dnkbluwl93rk`). `boardStore.Answer` now returns the claim-mismatch 409 as a typed error (only `ALREADY_ANSWERED` stays terminal), carries `can_release`/`invocation_id` on `BoardItem`, sends `invocation_id` instead of `resolved_by` when releasing a claim, and `closeSettledCard` applies the CLI path's bounded repair — re-read the item and repost once with its `invocation_id`, logging a warning on a second refusal rather than reporting success. Change set: `pkg/board.go`, `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 23b86435-9908-403f-85be-d9df9b294dfd
+
 ## v0.486.3
 
 - fix: **a card answered on the board is closed by the delivery arm.** `BoardDelivery.settle` answered the supervisor park and recorded a `delivered` attempt but never closed the attention card, so a manager-tier park answered on the board stayed open — the stale-mirror defect `answer_permission`'s `closeSettledCard` already covered on its own path. `settle` now posts the card's close after a successful answer, for a permission card only, so the store stops serving a gate whose park is gone. Change set: `pkg/board.go`, `pkg/board_close_exited_test.go`, `CHANGELOG.md`. Task: d0b161b1-4377-4be8-bf8e-79068db28fab
