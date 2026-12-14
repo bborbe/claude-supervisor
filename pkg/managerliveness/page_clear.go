@@ -148,28 +148,6 @@ func subjectPageStopped(subject, vault, kind string) (stopped bool, stopDate str
 	return true, stopDate, true
 }
 
-// subjectPageHasStanddownField reports whether the subject's page carries any of
-// the stand-down fields. The clear is skipped when it does not: a clear that would
-// write nothing must leave the page byte-identical, and the loop-start clear runs
-// on the hot path.
-func subjectPageHasStanddownField(subject, vault, kind string) bool {
-	page, found := pagePath(subject, vault, kind)
-	if !found {
-		return false
-	}
-	raw, err := os.ReadFile(page)
-	if err != nil {
-		return false
-	}
-	text := string(raw)
-	for _, key := range standdownPageFields {
-		if _, present := frontmatterValue(text, key); present {
-			return true
-		}
-	}
-	return false
-}
-
 // noopPageClearer is the default when no clearer was injected: a unit test that
 // builds a Runner literal must not shell out to the host's `vault-cli`.
 type noopPageClearer struct{}

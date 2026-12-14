@@ -285,9 +285,10 @@ func (r *Runner) arm(
 		// ⚠️ The PAGE goes first. The marker is the legacy half and every current
 		// reader prefers `running`, so removing the marker before a failed page clear
 		// would leave the subject stopped with its marker already gone — an arm that
-		// reports failure and cannot be retried from the same state. A page with no
-		// stand-down fields is left untouched (byte-identical) — nothing to clear.
-		if subjectPageHasStanddownField(subject, vault, branch) {
+		// reports failure and cannot be retried from the same state. The clear runs
+		// only when the page actually reads as stood down (value check): an active
+		// page carrying `running: true` must never have `running` cleared off it.
+		if stopped, _, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
 			resumeReasons = r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject)
 			if len(resumeReasons) > 0 {
 				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
@@ -301,6 +302,12 @@ func (r *Runner) arm(
 			}
 		}
 	}
+	// A refused page clear leaves the subject stopped whatever the marker says, so it
+	// is reported as UNARMED (exit 1) BEFORE any armed output — the line must not read
+	// armed while the exit says otherwise.
+	if len(resumeReasons) > 0 {
+		return 1, nil
+	}
 	// An arm ENDS a sleep: the marker that suppressed the STALE report must not
 	// outlive the state it described.
 	if err := os.Remove(r.path(s, "sleeping")); err != nil && !os.IsNotExist(err) {
@@ -311,12 +318,6 @@ func (r *Runner) arm(
 		suffix = " resumed"
 	}
 	fmt.Fprintf(r.Out, "armed %s interval=%ds%s\n", s, interval, suffix)
-	// A refused page clear leaves the subject stopped whatever the marker says, so it
-	// is reported as UNARMED (exit 1) — after the arm line, so the reading half's
-	// success stays visible.
-	if len(resumeReasons) > 0 {
-		return 1, nil
-	}
 	// The arm's own write landed, so the cadence is fresh. The wrapper reach is a
 	// SEPARATE write, and a caller checking status must not read success while it
 	// is stale: on 2026-12-13 a reach that never landed went unnoticed for ~5 h
@@ -405,9 +406,10 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 	s := slug(subject, branch)
 	// ⚠️ The PAGE goes first. Removing the marker before a failed page clear would
 	// leave the subject stopped with its marker already gone — a reopen that reports
-	// failure and cannot be retried from the same state. A page with no stand-down
-	// fields is left untouched (byte-identical) — nothing to clear.
-	if subjectPageHasStanddownField(subject, vault, branch) {
+	// failure and cannot be retried from the same state. The clear runs only when the
+	// page actually reads as stood down (value check): an active page carrying
+	// `running: true` must never have `running` cleared off it.
+	if stopped, _, ok := subjectPageStopped(subject, vault, branch); ok && stopped {
 		if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
 			fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
 				strings.Join(reasons, "; "))

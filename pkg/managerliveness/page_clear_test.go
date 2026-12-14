@@ -103,11 +103,40 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 			"--interval", "900", "--vault", vault,
 		})
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stdout.String()).To(gomega.Equal("armed goal--my-goal interval=900s resumed\n"))
+		gomega.Expect(stdout.String()).To(gomega.BeEmpty())
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(
 			"refused: page not cleared (running: write refused) — the subject would still read stopped"))
 		// The page goes first, so a refused clear must leave the marker for a retry.
 		gomega.Expect(marker).To(gomega.BeAnExistingFile())
+	})
+
+	ginkgo.It("leaves an active page (running: true) untouched on --clear-standdown", func() {
+		body := "---\nrunning: true\n---\n"
+		page := writePage(vault, "My Goal", body)
+		marker := filepath.Join(state, "goal--my-goal.stopped")
+		gomega.Expect(os.WriteFile(marker, []byte("x"), 0o644)).To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--clear-standdown", "--subject", "My Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(pages.calls).To(gomega.BeEmpty())
+		after, err := os.ReadFile(page)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(string(after)).To(gomega.Equal(body))
+	})
+
+	ginkgo.It("leaves an active page (running: true) untouched on --arm --resume", func() {
+		body := "---\nrunning: true\n---\n"
+		page := writePage(vault, "My Goal", body)
+		code := runner.Run(ctx, []string{
+			"--arm", "--resume", "--subject", "My Goal", "--branch", "goal",
+			"--interval", "900", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(pages.calls).To(gomega.BeEmpty())
+		after, err := os.ReadFile(page)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(string(after)).To(gomega.Equal(body))
 	})
 
 	ginkgo.It("writes no page field on a plain --arm", func() {
