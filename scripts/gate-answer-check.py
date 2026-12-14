@@ -93,8 +93,11 @@ already judged — or already left for the operator. Every item that reached `an
 
 **`--answer`** re-checks ONE item and answers it only when (a) this manager checked it first,
 (b) the re-check still reads `answerable`, and (c) the question hashes to the `--expect` the
-check printed — `sha256(request_id + tool + input)`. Then it runs `attention-answer.py answer
-<id> --decision allow`.
+check printed — `sha256(request_id + tool + input)`. Then it runs the Go arm's verb
+(`claude-wrapper attention-answer answer <id> …`, argv built by `answer_argv`), and records
+the ledger state its exit code implies: `answered` on 0, `answered` (delivery unconfirmed) on
+3, and `failed` — still answerable — on any other non-zero, because those are the exits where
+the store never took the write.
 
 ⚠️ **(c) binds the JUDGMENT to the re-check, not the answer to the park.** The store answer carries
 no `request_id` that its carrier honours: claude-wrapper's `BoardDelivery.answerFor`
@@ -543,7 +546,13 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
 
     entry = seen.get(item_id)
     if answering:
-        if not entry or entry.get("state") != "checked" or entry.get("verdict") != ANSWERABLE:
+        # `failed` is answerable again: the arm ran and the STORE refused (or the arm could not
+        # reach it), so the card is still open and this manager still owes it an answer.
+        # Recording it as `answered` (as this did before 2026-12-13) made a refused write read
+        # as a settled gate on the very next run — the ledger/store disagreement this exists to
+        # stop.
+        if not entry or entry.get("state") not in ("checked", "failed") \
+                or entry.get("verdict") != ANSWERABLE:
             return done(SKIP, "not checked answerable by this manager first (ledger: %s)"
                         % ((entry or {}).get("state") or "no entry"))
     elif entry:
@@ -988,6 +997,26 @@ def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_m
                 % (own_why, tier))
 
 
+def ledger_state_for_exit(rc):
+    """The ledger state one arm exit code implies, as `(state, delivery)`.
+
+    ⚠️ Zero-or-not is the wrong test, and using it was a review finding on this change
+    (2026-12-13). The arm's three outcomes are distinct:
+
+      0  ANSWERED — the store took the write and a carrier reported delivery
+      3  RECORDED — `ExitNotDelivered`: the store TOOK THE WRITE, only delivery is
+         unconfirmed. Recording `failed` reported a settled card as still open and left
+         it re-answerable, which the store then refuses `ALREADY_ANSWERED`.
+      1/2/4 FAILED — the store refused the write, the arm refused, or nothing was
+         answered: the card is still open and this manager still owes it an answer.
+    """
+    if rc == 0:
+        return "answered", "delivered"
+    if rc == 3:
+        return "answered", "unconfirmed"
+    return "failed", ""
+
+
 def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
     """`claude-wrapper attention-answer` argv for an `answerable` verdict, or None otherwise."""
     if verdict.get("verdict") != ANSWERABLE:
@@ -1310,7 +1339,15 @@ def main(argv=None):
             book.save()
             sys.stdout.flush()
             rc = subprocess.run(argv_).returncode
-            book.record(item_id, state="answered", verdict=ANSWERABLE, expect=verdict["expect"], rc=rc)
+            state, delivery = ledger_state_for_exit(rc)
+            book.record(item_id, state=state, verdict=ANSWERABLE, expect=verdict["expect"],
+                        rc=rc, delivery=delivery)
+            if state == "failed":
+                print("ARM_FAILED: exit %d — the card is still open; the ledger records "
+                      "`failed` so this item stays answerable" % rc)
+            elif delivery == "unconfirmed":
+                print("ARM_RECORDED: exit 3 — the store accepted the answer; delivery is "
+                      "unconfirmed, so the ledger records `answered` (delivery unconfirmed)")
             return rc
     return 0
 
