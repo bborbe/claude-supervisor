@@ -3132,6 +3132,129 @@ class RoundDurationBudget(unittest.TestCase):
         self.assertIsNone(self.m.duration_budget(self.slug))
 
 
+class NoArtifactVerdict(unittest.TestCase):
+    """`NO-ARTIFACT ROUND` — a round past its budget that recorded no sweep artifact.
+
+    The observable is the ABSENT `fields.sweep` (the receipt writes a field only when
+    the leg records), the clock is `elapsed = now - round_started_at` (not the artifact
+    span — a hung leg has no artifact at the hang), and the verdict is evaluated BEFORE
+    both `skipped` returns in `check()` so a long round with a missing sweep does not
+    read only `INCOMPLETE ROUND` (11). A round with entirely empty `fields` stays 11.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.arts = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+        self.topic = "Recurring Operator Gates"
+        self.slug = self.m.slug(self.topic)
+
+    def tearDown(self):
+        for t in (self.tmp, self.live, self.arts):
+            t.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        os.environ.pop("MANAGER_HANDBACK_STATE_DIR", None)
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue()
+
+    def ring(self, samples, slug=None):
+        slug = slug or self.slug
+        path = self.m.durations_path(slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{1700000000 + i * 10000} {v}\n" for i, v in enumerate(samples)))
+        return path
+
+    def seed(self, started_ago, ran, steps):
+        """A round that started `started_ago` s ago, ran `ran` s, with `steps` recorded.
+
+        `steps` names the fields written into the receipt — omit `sweep` for the
+        no-artifact case, pass `()` for an entirely empty `fields`.
+        """
+        started = time.time() - started_ago
+        ended = started + ran
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        fields = {}
+        for step in steps:
+            p = os.path.join(self.arts.name, f"{step}.txt")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(texts[step])
+            os.utime(p, (ended, ended))
+            fields[step] = p
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": fields}, fh)
+
+    def check(self):
+        return self.cli("--check", "--topic", self.topic)
+
+    def test_no_sweep_past_budget_is_no_artifact(self):
+        # The motivating shape: the round recorded readings/needs-you, ran 600 s against
+        # a 280 s budget, and its sweep produced nothing. Must be 17, not 11 and not 16.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_NO_ARTIFACT, out)
+        self.assertIn(self.m.NO_ARTIFACT_SENTINEL, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_no_sweep_in_the_lapsed_branch_is_no_artifact(self):
+        # Both `skipped` returns must be preceded by the term — the lapsed branch
+        # (now - started > cadence limit) is the one a hung round lands in.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=2000, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_NO_ARTIFACT, out)
+        self.assertIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_slow_but_productive_is_over_budget_not_no_artifact(self):
+        # The contrast: the sweep landed, just after a long run — that is 16, not 17.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=600,
+                  steps=("needs-you", "readings", "sweep", "drive"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+        self.assertNotIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_short_round_with_no_sweep_stays_incomplete(self):
+        # Below the budget a missing sweep is the ordinary `skipped: sweep` case (11).
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=120, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertIn("skipped: sweep", out)
+
+    def test_empty_fields_past_budget_stays_incomplete(self):
+        # An entirely empty `fields` keeps the existing `skipped: receipt` verdict (11).
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=0, steps=())
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertNotIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_a_fleet_round_is_never_no_artifact(self):
+        # `FLEET_STEPS` is ("re-arm", "digest") — no `sweep` at all, so a fleet round
+        # would otherwise read as no-artifact on every over-budget tick. The term is
+        # gated on the round actually owing a sweep.
+        self.ring([100, 100, 100, 100, 100, 100])
+        started = time.time() - 600
+        d = {"topic": self.topic, "round_started_at": started,
+             "fields": {"re-arm": "/tmp/x", "digest": "/tmp/y"}}
+        self.assertFalse(self.m._no_artifact(self.slug, d, started, time.time(),
+                                             "fleet", "goal"))
+
+
 class RoundBudget(unittest.TestCase):
     """The delegate's brake — exit 14 once the round's own bound is spent.
 
