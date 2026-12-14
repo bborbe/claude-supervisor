@@ -72,6 +72,9 @@ func fleetResetDeps() fleetreset.MainDeps {
 	}
 	return fleetreset.MainDeps{
 		Stores: fleetreset.NewStores,
+		Lock: func(stores fleetreset.Stores, dryRun bool) (func(), error) {
+			return fleetreset.Lock(fleetreset.LockDeps{Acquire: acquireLock}, stores.Lock, dryRun)
+		},
 		TaskDirs: func(explicit []string) []string {
 			return fleetreset.TaskDirs(explicit, fleetreset.TaskDirDeps{
 				Override: os.Getenv("SUPERVISOR_VAULT_CONFIG"),
@@ -106,17 +109,20 @@ func fleetResetDeps() fleetreset.MainDeps {
 		FileCount:  fleetreset.FileCount,
 		Registry:   fleetreset.RegistryEntries,
 		Snapshot: func(ids []string) *fleetreset.LinkState {
-			return &fleetreset.LinkState{
+			memo := map[string]string{}
+			state := &fleetreset.LinkState{
 				Verdict: func(sid string) string {
 					return fleetreset.SessionVerdict(fleetreset.VerdictDeps{
 						Probe: probeLiveness,
-						Memo:  map[string]string{},
+						Memo:  memo,
 					}, sid)
 				},
 				Alive: func(sid string) bool {
 					return fleetreset.IdentityAlive(proc, sid, "")
 				},
 			}
+			state.Snapshot(ids)
+			return state
 		},
 		Strip: func(dirs []string, dryRun bool, state *fleetreset.LinkState) (int, int, int) {
 			return fleetreset.StripTaskLinks(dirs, dryRun, state)

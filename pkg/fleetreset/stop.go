@@ -51,6 +51,9 @@ var (
 // SIGTERM is the signal this arm sends first.
 const SIGTERM = 15
 
+// SIGKILL is the escalation after the grace window.
+const SIGKILL = 9
+
 // StopSessions stops every live session, then removes its registry file.
 //
 // ⚠️ **Ordering is the contract: a registry entry is removed only AFTER its pid is proven
@@ -141,10 +144,19 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 			_ = deps.Unlink(entry.Path)
 			continue
 		}
+		// SIGKILL escalation after the grace window.
+		if err := deps.Kill(pid, SIGKILL); err == nil || errors.Is(err, ErrProcessVanished) {
+			if deps.WaitGone(pid, deps.Grace) {
+				lines = append(lines, fmt.Sprintf("   stopped %s — pid %d (SIGKILL after grace)",
+					label, pid))
+				_ = deps.Unlink(entry.Path)
+				continue
+			}
+		}
 		survivors = append(survivors, Survivor{entry.Path, pid, label})
 		kept++
-		lines = append(lines, fmt.Sprintf("   SURVIVED %s — pid %d did not exit within %.0fs",
-			label, pid, deps.Grace))
+		lines = append(lines, fmt.Sprintf("   SURVIVED %s — pid %d is still alive; its entry is kept",
+			label, pid))
 	}
 	return lines, survivors, kept
 }

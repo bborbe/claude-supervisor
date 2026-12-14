@@ -27,6 +27,7 @@ type Args struct {
 // MainDeps are the entry point's seams.
 type MainDeps struct {
 	Stores     func(root string) Stores
+	Lock       func(stores Stores, dryRun bool) (func(), error)
 	TaskDirs   func(explicit []string) []string
 	Stop       func(stores Stores, dryRun bool, grace float64) ([]string, []Survivor, int)
 	ClearDir   func(dir string, dryRun bool) (int, int)
@@ -49,6 +50,15 @@ func Main(args Args, deps MainDeps) int {
 		_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: refusing to act without --confirm %s. "+
 			"Nothing was read and nothing was changed.\n", ConfirmToken)
 		return 2
+	}
+	if deps.Lock != nil {
+		stores := deps.Stores(args.Root)
+		release, err := deps.Lock(stores, args.DryRun)
+		if err != nil {
+			_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: lock failed: %v\n", err)
+			return 1
+		}
+		defer release()
 	}
 	dirs := []string{}
 	if args.StripTaskLinks {
@@ -76,6 +86,7 @@ func Main(args Args, deps MainDeps) int {
 		flagLabel(args.DryRun, " · dry-run"), mode)
 
 	_, _ = fmt.Fprintln(deps.Out, "1. sessions — stop before the registry is cleared")
+	sessionsBefore := len(deps.Registry(stores.Sessions))
 	lines, survivors, kept := deps.Stop(stores, args.DryRun, args.Grace)
 	for _, line := range lines {
 		_, _ = fmt.Fprintln(deps.Out, line)
@@ -84,8 +95,7 @@ func Main(args Args, deps MainDeps) int {
 	if !args.DryRun {
 		after = len(deps.Registry(stores.Sessions))
 	}
-	_, _ = fmt.Fprintf(deps.Out, "   sessions         %d → %d\n",
-		len(deps.Registry(stores.Sessions)), after)
+	_, _ = fmt.Fprintf(deps.Out, "   sessions         %d → %d\n", sessionsBefore, after)
 
 	_, _ = fmt.Fprintln(deps.Out, "2. five stores")
 	wmBefore, wmAfter := deps.ClearDir(stores.WorkerManager, args.DryRun)
@@ -96,6 +106,10 @@ func Main(args Args, deps MainDeps) int {
 	_, _ = fmt.Fprintf(deps.Out, "   open-items       %d → %d\n", oiBefore, oiAfter)
 	_, _ = fmt.Fprintf(deps.Out, "   session-holds    %d → %d\n", hBefore, hAfter)
 	_, _ = fmt.Fprintf(deps.Out, "   fleet-snapshot   %d → %d\n", sBefore, sAfter)
+	if wmAfter > 0 || oiAfter > 0 || hAfter > 0 || sAfter > 0 {
+		_, _ = fmt.Fprintln(deps.Out, "❌ fleet-reset: a store could not be cleared; see counts above")
+		return 1
+	}
 
 	if args.StripTaskLinks {
 		_, _ = fmt.Fprintln(deps.Out, "3. task-link strip (separate opt-in)")

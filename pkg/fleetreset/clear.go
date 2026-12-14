@@ -178,4 +178,5 @@ func SessionIDOf(frontmatter string) string {
 }
 
 // sessionIDPattern matches a top-level `claude_session_id:` value.
-var sessionIDPattern = regexp.MustCompile(`(?m)^claude_session_id:\s*(\S+)`)
+// ⚠️ Horizontal whitespace only: `\s*` can cross a newline and capture the next line's token.
+var sessionIDPattern = regexp.MustCompile(`(?m)^claude_session_id:[ \t]*(\S+)`)

@@ -82,7 +82,9 @@ func StripTaskLinks(dirs []string, dryRun bool, state *LinkState) (candidates, s
 		for _, key := range LinkKeys {
 			newFrontmatter = StripKey(newFrontmatter, key)
 		}
-		_ = WriteAtomic(row.Path, "---"+newFrontmatter+row.Rest)
+		if err := WriteAtomic(row.Path, "---"+newFrontmatter+row.Rest); err != nil {
+			continue
+		}
 		stripped++
 	}
 	return len(strippable), stripped, keptLive

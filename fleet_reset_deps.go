@@ -5,6 +5,7 @@
 package main
 
 import (
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
 	"os"
 	"os/exec"
@@ -13,6 +14,22 @@ import (
 	"syscall"
 	"time"
 )
+
+// acquireLock takes an exclusive sidecar flock on path.
+func acquireLock(path string) (func(), error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = file.Close()
+	}, nil
+}
 
 // The process primitives `claude-wrapper fleet-reset` wires into pkg/fleetreset.
 
@@ -91,7 +108,7 @@ func runVaultCLI(args []string) (string, int, error) {
 func probeLiveness(sid string) (string, string, int, error) {
 	script := os.Getenv("FLEET_RESET_LIVENESS_ORACLE")
 	if script == "" {
-		return "", "", 2, nil
+		script = expandHome(pkg.SupervisorScriptsDir + "/liveness-oracle.py")
 	}
 	cmd := exec.Command("python3", script, "--check", sid)
 	var stderr strings.Builder

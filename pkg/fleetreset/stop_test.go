@@ -120,7 +120,7 @@ var _ = Describe("fleet-reset stop path", func() {
 			return "S+", 0, nil
 		}
 		_, survivors, kept := fleetreset.StopSessions(deps)
-		Expect(killed).To(Equal([]int{42}))
+		Expect(killed).To(Equal([]int{42, 42}), "SIGTERM then SIGKILL after the grace window")
 		Expect(survivors).To(HaveLen(1))
 		Expect(kept).To(Equal(1))
 		Expect(unlinked).To(BeEmpty(), "ordering: the entry goes only after the pid is gone")
