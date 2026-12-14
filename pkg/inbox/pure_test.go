@@ -77,3 +77,27 @@ var _ = Describe("inbox", func() {
 		}
 	})
 })
+
+var _ = Describe("Slug", func() {
+	It("agrees with the Python on every case", func() {
+		cases := load[struct {
+			In  string `json:"in"`
+			Out string `json:"out"`
+		}]("testdata/slug.json")
+		Expect(len(cases)).To(BeNumerically(">=", 8))
+		distinct := map[string]bool{}
+		for _, c := range cases {
+			distinct[c.Out] = true
+		}
+		Expect(len(distinct)).To(BeNumerically(">=", 7), "the fixture must discriminate")
+		for _, c := range cases {
+			Expect(inbox.Slug(c.In)).To(Equal(c.Out), c.In)
+		}
+	})
+
+	It("strips non-ASCII, matching the Python's [^a-z0-9] class", func() {
+		// ⚠️ A slug is a JOIN KEY across three tools; a second spelling silently fails
+		// to match the rows the others wrote.
+		Expect(inbox.Slug("Ünïcode")).To(Equal("n-code"))
+	})
+})
