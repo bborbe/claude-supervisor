@@ -444,6 +444,43 @@ var _ = ginkgo.Describe("ValidateTabEnv", func() {
 	})
 })
 
+var _ = ginkgo.Describe("ValidateHeadlessEnv", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() { ctx = context.Background() })
+
+	// The headless effort override: spawn_agent has no effort argument, so a
+	// caller's CC_EFFORT is the only way to set the launcher's ${CC_EFFORT:-high}.
+	ginkgo.It("accepts CC_EFFORT", func() {
+		gomega.Expect(ValidateHeadlessEnv(ctx, map[string]string{"CC_EFFORT": "low"})).
+			To(gomega.BeNil())
+	})
+
+	ginkgo.It("refuses CC_MODEL, which would override the model the reply reports", func() {
+		err := ValidateHeadlessEnv(ctx, map[string]string{"CC_MODEL": "x"})
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("env cannot set CC_MODEL"))
+	})
+
+	ginkgo.DescribeTable("refuses the other reserved carriers",
+		func(name string) {
+			err := ValidateHeadlessEnv(ctx, map[string]string{name: "x"})
+			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("env cannot set " + name))
+		},
+		ginkgo.Entry("permission mode", "CC_PERMISSION_MODE"),
+		ginkgo.Entry("legacy permission mode", "PERMISSION_MODE"),
+		ginkgo.Entry("worker mode", "SUPERVISOR_WORKER_MODE"),
+		ginkgo.Entry("worker mode source", "SUPERVISOR_WORKER_MODE_SOURCE"),
+	)
+
+	ginkgo.It("refuses a name that is not a shell variable", func() {
+		err := ValidateHeadlessEnv(ctx, map[string]string{"X=1; rm -rf / #": "x"})
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("not a legal shell variable name"))
+	})
+})
+
 // fakeSpawner records spawn requests.
 type fakeSpawner struct {
 	requests []TabSpawnRequest
