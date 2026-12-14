@@ -2896,6 +2896,242 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RoundDurationBudget(unittest.TestCase):
+    """`--check`'s DURATION bound — the longest previous round, beside the cadence bound.
+
+    The cadence limit answers "how recently did this round start". It says nothing about
+    how long the round ran, so a manager round that runs far past its own norm stayed
+    green as long as it started on time — an over-loaded manager invisible to the
+    instrument built to show it. These tests pin the new term in both directions, and
+    pin the three properties that keep it from doing harm: it is calibrated per subject
+    (not a constant), it is inert below the history threshold, and it never filters a
+    duration out of its own calibration.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.arts = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+        self.topic = "Recurring Operator Gates"
+        self.slug = self.m.slug(self.topic)
+
+    def tearDown(self):
+        for t in (self.tmp, self.live, self.arts):
+            t.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        os.environ.pop("MANAGER_HANDBACK_STATE_DIR", None)
+
+    # --- helpers ---------------------------------------------------------------
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue()
+
+    def ring(self, samples, slug=None):
+        """Write a `.durations` ring of `samples` seconds, one round each."""
+        slug = slug or self.slug
+        path = self.m.durations_path(slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            # Distinct derived starts, one per sample, so the dedupe keeps every line.
+            fh.write("".join(f"{1700000000 + i * 10000} {v}\n" for i, v in enumerate(samples)))
+        return path
+
+    def seed_round(self, started_ago, ran):
+        """A COMPLETE round that started `started_ago` s ago and ran `ran` s.
+
+        Every step carries the producer's real shape, so the only thing that can make
+        `--check` non-zero is the duration term — which is what makes a non-zero result
+        evidence that the term fired rather than that some step was missing.
+        """
+        now = time.time()
+        started = now - started_ago
+        ended = started + ran
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        fields = {}
+        for step, text in texts.items():
+            p = os.path.join(self.arts.name, f"{step}.txt")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.utime(p, (ended, ended))
+            fields[step] = p
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": fields}, fh)
+
+    def check(self):
+        return self.cli("--check", "--topic", self.topic)
+
+    # --- the two directions ----------------------------------------------------
+
+    def test_an_over_budget_round_fails_even_while_the_cadence_bound_passes(self):
+        # The gap this closes: the round STARTED recently enough (600 s < 900 + 180), so
+        # the staleness bound alone would pass it green — but it ran 600 s against a
+        # budget of 100 + 180 = 280 s, i.e. twice the longest round this subject ever
+        # recorded. That is a stall, and it must be RED.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=600, ran=600)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+        # Not a skip and not the false-INCOMPLETE class: the round wrote every step.
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_a_normal_round_stays_green(self):
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=120, ran=120)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_round_inside_its_own_recorded_range_stays_green(self):
+        # The blast-radius guard. A p90+slack bar is crossed by the top decile by
+        # construction, so it flagged two live subjects whose current round was still
+        # inside their own history (one ran 514 s against a recorded 664 s). The budget
+        # is the LONGEST recorded round, so that round must stay green.
+        self.ring([100, 100, 100, 100, 100, 664])
+        self.seed_round(started_ago=514, ran=514)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_lapsed_round_with_a_normal_span_is_still_complete(self):
+        # The regression the lapsed branch was repaired for (measured 2026-12-12: a round
+        # that finished its work in a normal span read INCOMPLETE purely because its start
+        # was 11 439 s old). The duration term measures the round's OWN span, so it must
+        # not re-open that: a lapsed round that ran its usual 120 s stays ROUND COMPLETE.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=100000, ran=120)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ROUND COMPLETE", out)
+
+    def test_the_budget_is_calibrated_per_subject_not_a_constant(self):
+        # A constant budget would tick every exit-code assertion above, so the
+        # calibration itself needs a probe: two subjects whose longest rounds differ by
+        # 300 s must produce budgets that differ by the same 300 s.
+        self.ring([100] * 6, slug="subject-a")
+        self.ring([400] * 6, slug="subject-b")
+        a = self.m.duration_budget("subject-a")
+        b = self.m.duration_budget("subject-b")
+        self.assertIsNotNone(a)
+        self.assertIsNotNone(b)
+        self.assertEqual(b - a, 300)
+
+    def test_a_skipped_round_reads_incomplete_not_over_budget(self):
+        # Ordering guard. A round that owes a step is INCOMPLETE, and that is the more
+        # actionable finding — relabelling it STALLED would hide which step is missing
+        # behind a duration number. The duration term is taken only for a round whose
+        # steps all resolved.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=600, ran=600)
+        p = self.m.path(self.slug)
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        rec["fields"].pop("drive")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertIn("skipped: drive", out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_an_artifact_from_a_later_round_does_not_inflate_the_span(self):
+        # `record()` refuses without a `round_started_at` but does not require a fresh
+        # `--start`, so a leg that runs after the next round opened writes into the
+        # previous round's receipt. Measured on two live subjects: spans of 27 138 s and
+        # 54 217 s purely from that, both flipping while `--check` called the same round
+        # ROUND COMPLETE. The span stops at the cadence limit, so this round stays green.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=6000, ran=120)
+        p = self.m.path(self.slug)
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        started = rec["round_started_at"]
+        # The absorbed artifact: recorded 5000 s after the round opened, i.e. well past
+        # the 1080 s cadence limit this fixture resolves to.
+        absorbed = started + 5000
+        os.utime(rec["fields"]["drive"], (absorbed, absorbed))
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    # --- inert below the threshold ---------------------------------------------
+
+    def test_a_short_ring_leaves_the_verdict_untouched(self):
+        # Three samples are not a series. A missing or mis-set threshold would compute
+        # p90(10) + 180 = 190 s and fail this 300 s round; the pre-change verdict is 0.
+        self.ring([10, 10, 10])
+        self.seed_round(started_ago=300, ran=300)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "")
+
+    def test_the_threshold_is_the_go_reader_s(self):
+        # `MIN_DURATION_SAMPLES` mirrors `observedPeriod`'s `len(heads) < 4`. Pinned by
+        # hand so the copy cannot drift into a second, quieter threshold.
+        self.assertEqual(self.m.MIN_DURATION_SAMPLES, 4)
+
+    # --- never a duration filter ----------------------------------------------
+
+    def test_the_genuine_80s_round_is_in_the_calibration(self):
+        # A 300 s duration floor was WITHDRAWN: the ring's 80 s sample is a real completed
+        # round, and filtering it would delete telemetry. So the deduped set must carry
+        # every round the ring holds, the shortest included — a filter anywhere in the
+        # reader fails this.
+        samples = [80, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190]
+        self.ring(samples)
+        self.assertEqual(len(self.m.deduped_durations(self.slug)), 11)
+        self.assertIn(80, self.m.deduped_durations(self.slug))
+        self.assertIsNotNone(self.m.duration_budget(self.slug))
+
+    def test_the_duplicate_round_is_counted_once(self):
+        # Measured 2026-12-13 on the live ring: `1797196697 792` and `1797196734 829` both
+        # derive the start `1797195905` — one round counted twice. The FIRST duration is
+        # kept: a second line means a step was re-recorded, which is the absorption case,
+        # and taking the longer would let that pollution raise the budget permanently.
+        path = self.m.durations_path(self.slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("1797196697 792\n1797196734 829\n")
+        self.assertEqual(self.m.deduped_durations(self.slug), [792])
+
+    def test_a_round_driven_through_record_still_fires(self):
+        # The defect the first cut shipped: `record()` appends the round to its ring the
+        # moment its last step lands, so a COMPLETE round is already in the ring when
+        # `--check` reads it — its own duration is part of the maximum, the budget becomes
+        # `ran + SLACK`, and the comparison can never fail. Every other test here writes
+        # the receipt directly and never drives `record()`, which is exactly why they all
+        # passed while the term was inert on the live path. This one drives it.
+        self.ring([100, 100, 100, 100, 100, 100])
+        started = time.time() - 600
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": {}}, fh)
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        for step, text in texts.items():
+            art = os.path.join(self.arts.name, f"{step}.txt")
+            with open(art, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.utime(art, (started + 600, started + 600))
+            self.cli("--record", "--topic", self.topic, "--step", step, "--path", art)
+        # The ring now carries the round under test — the state the bug relied on.
+        self.assertIn(600, self.m.deduped_durations(self.slug))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_below_the_threshold_the_budget_is_none(self):
+        self.ring([100, 100, 100])
+        self.assertIsNone(self.m.duration_budget(self.slug))
+
+
 class RoundBudget(unittest.TestCase):
     """The delegate's brake — exit 14 once the round's own bound is spent.
 
