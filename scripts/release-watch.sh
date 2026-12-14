@@ -53,6 +53,15 @@ mkdir -p "$STATE_DIR/attempts" "$STATE_DIR/done" "$STATE_DIR/reported" "$STATE_D
 
 # One tick at a time. A goreleaser run takes minutes, so two overlapping ticks
 # would build the same tag twice and race on the same assets and the same cask.
+#
+# ⚠️ A `kill -9` mid-build leaves the lock directory behind, and without a stale
+# check the job would then skip every tick forever — a watcher that reports
+# "another run holds the lock" until somebody reads the log. A goreleaser run is
+# minutes, so an hour-old lock is dead by construction.
+if [ -d "$STATE_DIR/lock" ] && [ -n "$(find "$STATE_DIR/lock" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
+	log "removing a stale lock older than 60 minutes"
+	rmdir "$STATE_DIR/lock" 2>/dev/null || true
+fi
 if ! mkdir "$STATE_DIR/lock" 2>/dev/null; then
 	log "another run holds $STATE_DIR/lock — skipping this tick"
 	exit 0
