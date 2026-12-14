@@ -1121,6 +1121,67 @@ class TestFrozenSettle(Base):
         self.assertEqual(len(reads), 1, reads)
 
 
+class TestAdmissionPrefilter(Base):
+    """SC2 / DoD1: `resolve_tracked_by_member` admits on the frontmatter `goals:` read alone,
+    so a non-admitted task file is never passed through the full `read_task` parse."""
+
+    def _resolve_counting_reads(self, members):
+        calls = []
+        real = self.m.read_task
+
+        def counting(path):
+            calls.append(os.path.basename(path))
+            return real(path)
+
+        self.m.read_task = counting
+        try:
+            rows, matched = self.m.resolve_tracked_by_member(self.vault, members)
+        finally:
+            self.m.read_task = real
+        return rows, matched, calls
+
+    def test_read_task_runs_once_per_admitted_file_and_zero_times_for_the_rest(self):
+        for i in range(10):
+            self.task("Unrelated%d" % i, sid="", goals="SomeOtherGoal")
+        rows, matched, calls = self._resolve_counting_reads(["AGoal"])
+        self.assertEqual([r["name"] for r in rows], ["AGoalTask", "ATask"])
+        self.assertEqual(matched, ["AGoal"])
+        self.assertEqual(calls, ["AGoalTask.md", "ATask.md"])
+
+    def test_frontmatter_larger_than_the_read_bound_is_admitted(self):
+        pad = "\n".join("    - session_id: %032d" % i for i in range(200))
+        self.write(
+            "25 Tasks/BigFrontmatter.md",
+            "---\nstatus: in_progress\ngoals:\n    - '[[AGoal]]'\nmetrics_sessions:\n"
+            "%s\n---\n# Tasks\n\n- [ ] one\n" % pad,
+        )
+        rows, _, _ = self._resolve_counting_reads(["AGoal"])
+        self.assertIn("BigFrontmatter", [r["name"] for r in rows])
+
+    def test_admission_and_digest_match_a_full_parse_of_every_task_file(self):
+        """Equivalence: the prefiltered admission resolves the same rows, with the same
+        digest, as reading and admitting every task file the pre-change way."""
+        self.write(
+            "25 Tasks/BareGoal.md",
+            "---\nstatus: in_progress\ngoals:\n    - AGoal\n---\n# Tasks\n\n- [ ] one\n",
+        )
+        self.write("25 Tasks/NoFrontmatter.md", "just a body\n")
+        rows, matched, _ = self._resolve_counting_reads(["AGoal", "ATask"])
+        baseline = []
+        for entry in sorted(os.listdir(os.path.join(self.vault, "25 Tasks"))):
+            if not entry.endswith(".md"):
+                continue
+            task = self.m.read_task(os.path.join(self.vault, "25 Tasks", entry))
+            if task is None:
+                continue
+            if "AGoal" in task["goals"] or task["name"] in ("AGoal", "ATask"):
+                baseline.append(task)
+        baseline.sort(key=lambda t: t["name"])
+        self.assertEqual([r["name"] for r in rows], [t["name"] for t in baseline])
+        self.assertEqual(self.m.digest_of(rows), self.m.digest_of(baseline))
+        self.assertEqual(matched, ["AGoal", "ATask"])
+
+
 class TestLiveness(Base):
     """Property 2 and its negative control — the pair SC3 is graded on."""
 
