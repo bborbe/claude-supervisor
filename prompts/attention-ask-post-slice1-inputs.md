@@ -32,7 +32,7 @@ Read `testdata/attentionaskpost/inputs/README.md` and `testdata/attentionaskpost
 </context>
 
 <requirements>
-1. Create `main_subcmd_attention_ask.go`. In `init()`, call `registerSubcommand("attention-ask", runAttentionAsk)`. `runAttentionAsk(argv []string) int` dispatches on `argv[0]`: `"post"` runs the ported path; anything else prints `attention-ask: unknown verb` to stderr and returns 2.
+1. Create `main_subcmd_attention_ask.go`. In `init()`, call `registerSubcommand("attention-ask", runAttentionAsk)`. `runAttentionAsk(argv []string) int` dispatches on `argv[0]`: `"post"` runs the ported path; anything else prints `attention-ask: unknown verb` to stderr and returns 2. `post-batch` and `decline` are later slices — the unknown-verb branch is a placeholder for them, not final dispatch.
 
 2. Create `pkg/attentionaskpost/inputs.go` porting exactly these eight functions, keeping the Python names' intent and reading each docstring's `⚠️` notes — every one records a real defect the code exists to prevent:
 
@@ -53,10 +53,10 @@ Read `testdata/attentionaskpost/inputs/README.md` and `testdata/attentionaskpost
 
 4. Reproduce the refusal contract exactly, and put the mapping in `runAttentionAsk`. There are **two distinct error classes**, not one:
    - `SubjectOf` failure (`--subject-page`) → write `REFUSED: …` to **stderr**, return **1**. The Python raises `SystemExit` here.
-   - Every other refusal in this slice → write `REFUSED: …` to **stdout**, return **2**. The Python raises `_ConfigRefused`, which a later slice's `_post_and_report` catches; because that catcher does not exist yet, `runAttentionAsk` must do the mapping itself.
+   - Every other **`_ConfigRefused`-class** refusal in this slice → write `REFUSED: …` to **stdout**, return **2**. (The three argument-parser cases are a third class and are covered by requirement 6.) The Python raises `_ConfigRefused`, which a later slice's `_post_and_report` catches; because that catcher does not exist yet, `runAttentionAsk` must do the mapping itself.
    Model these as two distinct Go error types so a caller cannot conflate them. Do not unify the streams or the codes — `testdata/attentionaskpost/inputs/fixtures.json` records both, and a port returning 2/stdout for every refusal fails two of its cases.
 
-5. Register the **complete** `post` flag set — every flag on the `post` subparser in `scripts/attention-ask.py` (roughly `:2468-2530`): `--dedup-key`, `--payload`, `--context`, `--vault`, `--mechanism`, `--option`, `--recommend`, `--force`, `--producer-id`, `--producer-kind`, `--liveness-ref`, `--subject-page`, `--interrupt-class`, `--risk`, `--expires-at`, `--closer`, `--subject`, `--manager-declined`. Registering the whole set now means later slices do not re-touch this block. Validate `--mechanism` against `{message, ack}` and reject `permission`, matching the Python's `choices`.
+5. Register the **complete** `post` flag set — every flag on the `post` subparser in `scripts/attention-ask.py` (`~2470-2561`): `--dedup-key`, `--payload`, `--context`, `--vault`, `--mechanism`, `--option`, `--recommend`, `--force`, `--producer-id`, `--producer-kind`, `--liveness-ref`, `--subject-page`, `--interrupt-class`, `--risk`, `--expires-at`, `--closer`, `--subject`, `--manager-declined`. Registering the whole set now means later slices do not re-touch this block; the flags this slice has no reader for (`--force`, `--subject`, `--manager-declined`, `--closer`, `--risk`, `--interrupt-class`, `--liveness-ref`, `--producer-kind`, `--context`, `--vault`) are **accepted and ignored** until their slice — register them, do not act on them. Validate `--mechanism` against `{message, ack}` and reject `permission`, matching the Python's `choices`.
 
 6. Add `main_subcmd_attention_ask_test.go` that:
    - asserts `subcommandNames()` contains `"attention-ask"`;
@@ -67,7 +67,7 @@ Read `testdata/attentionaskpost/inputs/README.md` and `testdata/attentionaskpost
 
 7. Add unit tests for `pkg/attentionaskpost` reaching **≥80% statement coverage**. Cover the boundary cases the docstrings call out: empty env value vs unset, `nan`/`inf`/`0`/over-max TTL, a `--subject-page` whose name contains colons (must split from the right), and an `--expires-at` with no timezone.
 
-8. Add a `## Unreleased` bullet to `CHANGELOG.md` describing the new subcommand.
+8. Add a `## Unreleased` section to `CHANGELOG.md` — none exists today; the file starts at `## v0.490.0`, so place the new section above it — containing one entry beginning `- feat: ` that describes the new subcommand. `scripts/check-changelog.py` rejects entries that do not start with `- feat:` / `- fix:` / the other accepted prefixes.
 
 9. Before finishing, re-run `<verification>` and confirm it passes. Then walk each requirement above against the change and confirm it is met.
 </requirements>
@@ -82,6 +82,8 @@ Read `testdata/attentionaskpost/inputs/README.md` and `testdata/attentionaskpost
 </constraints>
 
 <verification>
-Run `make precommit-go` -- must pass. This is the target that runs `go test ./...`; `make precommit` does NOT run the Go tests, so it cannot see a broken port.
-Then run `make precommit` -- must pass, for the non-Go checks.
+Run `make precommit-go` -- must pass. This is the target that runs `go test -mod=mod -count=1 ./...`; `make precommit` does NOT run the Go tests, so it cannot see a broken port.
+Run `go test -cover ./pkg/attentionaskpost/` -- must report statement coverage of at least 80.0%.
+Run `make check-changelog` -- must pass.
+Do NOT run `make precommit`: it depends on `test`, which needs `server/node_modules`, and it fails on a fresh worktree for reasons unrelated to this change.
 </verification>
