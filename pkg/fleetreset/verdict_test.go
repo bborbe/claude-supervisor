@@ -6,6 +6,8 @@ package fleetreset_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -70,5 +72,58 @@ var _ = Describe("fleet-reset verdicts", func() {
 		Expect(fleetreset.PidAliveGuarded(deps, true)).To(BeTrue())
 		Expect(fleetreset.PidAliveGuarded(deps, nil)).To(BeTrue())
 		Expect(fleetreset.PidAliveGuarded(deps, float64(42))).To(BeFalse(), "an integer pid is judged")
+	})
+})
+
+var _ = Describe("fleet-reset identity registry", func() {
+	var dir string
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+	})
+
+	It("answers nil for a MISSING directory, which is not the same as an empty one", func() {
+		// ⚠️ Glob on a missing directory returns no paths rather than an error, so without
+		// the IsDir guard an absent registry would read as "no session is live" — the one
+		// reading that permits the destructive strip.
+		Expect(fleetreset.IdentityRows(filepath.Join(dir, "missing"))).To(BeNil())
+		Expect(fleetreset.IdentityRows(dir)).NotTo(BeNil(), "an existing empty dir is a real empty answer")
+		Expect(fleetreset.IdentityRows(dir)).To(BeEmpty())
+	})
+
+	It("maps sessionId to pid and skips a record that is not an object", func() {
+		Expect(os.WriteFile(filepath.Join(dir, "a.json"), []byte(`{"sessionId":"s1","pid":42}`), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "b.json"), []byte(`[]`), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "c.json"), []byte(`{"sessionId":"s3"}`), 0o644)).To(Succeed())
+		rows := fleetreset.IdentityRows(dir)
+		Expect(rows).To(HaveLen(1), "a list decodes to no map and is skipped")
+		Expect(rows["s1"]).To(Equal(float64(42)))
+	})
+
+	It("answers ALIVE when the registry cannot be read, keeping the link", func() {
+		deps := fleetreset.ProcDeps{
+			Run:   func([]string) (string, int, error) { return "", 1, nil },
+			Kill0: func(int) (bool, error) { return false, nil },
+		}
+		Expect(fleetreset.IdentityAlive(deps, "s1", filepath.Join(dir, "missing"))).To(BeTrue(),
+			"keeping a link is always the safe move")
+	})
+
+	It("corroborates ABSENT against the registry's own pid", func() {
+		Expect(os.WriteFile(filepath.Join(dir, "a.json"), []byte(`{"sessionId":"s1","pid":42}`), 0o644)).To(Succeed())
+		alive := fleetreset.ProcDeps{
+			Run: func(args []string) (string, int, error) {
+				if args[1] == "stat=" {
+					return "S+", 0, nil
+				}
+				return "", 1, nil
+			},
+			Kill0: func(int) (bool, error) { return true, nil },
+		}
+		Expect(fleetreset.IdentityAlive(alive, "s1", dir)).To(BeTrue(),
+			"a running pid beats an ABSENT verdict — the endpoint's coverage gap")
+
+		Expect(fleetreset.IdentityAlive(alive, "unknown-sid", dir)).To(BeFalse(),
+			"no entry is no running pid")
 	})
 })
