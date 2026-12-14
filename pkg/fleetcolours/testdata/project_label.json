@@ -1,0 +1,26 @@
+[
+  {
+    "cwd": "",
+    "expected": "—"
+  },
+  {
+    "cwd": "/Users/bborbe/Documents/workspaces/x",
+    "expected": "workspaces/x"
+  },
+  {
+    "cwd": "/Users/bborbe/x",
+    "expected": "bborbe/x"
+  },
+  {
+    "cwd": "/a/b/c/d",
+    "expected": "c/d"
+  },
+  {
+    "cwd": "/Users",
+    "expected": "—"
+  },
+  {
+    "cwd": "/Users/bborbe",
+    "expected": "bborbe"
+  }
+]
