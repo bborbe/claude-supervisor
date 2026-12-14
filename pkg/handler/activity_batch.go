@@ -6,6 +6,8 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -15,13 +17,30 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// maxActivityBatchSessions bounds one batched read.
+// maxActivityBatchSessions bounds one GET batch.
 //
-// The board asks for the sessions it renders — tens. A request naming more is
-// either a caller that meant the unfiltered list, which /api/1.0/liveness
-// already serves, or a loop bug. Refusing is honest where truncating is not:
-// a truncated answer would publish "no activity" for every id past the cut.
+// GET ids ride in a URL, so this is a length ceiling as much as a sanity one.
+// A board rendering 526 sessions cannot express that set as a query string at
+// all — measured 2026-12-13: a 19 470-character URL, refused before it reached
+// this handler. Such a caller uses the POST form below.
 const maxActivityBatchSessions = 500
+
+// maxActivityPostSessions bounds one POST batch.
+//
+// The body removes the URL-length limit, so the ceiling is only a guard against
+// a runaway caller: it comfortably covers a board's whole session set (526
+// measured) with room to grow.
+const maxActivityPostSessions = 5000
+
+// maxActivityPostBytes bounds the request body read, so a malformed or hostile
+// caller cannot make this handler allocate without limit. 5 000 UUIDs are about
+// 200 KB; 4 MB leaves an order of magnitude of headroom.
+const maxActivityPostBytes = 4 << 20
+
+// activityPostRequest is the body of POST /api/1.0/activity.
+type activityPostRequest struct {
+	Sessions []string `json:"sessions"`
+}
 
 // activityBatchResponse is the body of GET /api/1.0/activity.
 type activityBatchResponse struct {
@@ -58,34 +77,41 @@ type sessionActivity struct {
 func ActivityBatch(extras SessionExtras) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
-		if req.Method != http.MethodGet {
-			writeError(resp, http.StatusMethodNotAllowed,
-				errors.Errorf(ctx, "method %q not allowed", req.Method))
-			return
-		}
 		if extras.Registry == nil || extras.Transcripts == nil {
 			writeError(resp, http.StatusServiceUnavailable,
 				errors.Errorf(ctx, "activity route is not configured"))
 			return
 		}
-		ids := requestedSessionIDs(req)
-		if len(ids) == 0 {
-			writeError(resp, http.StatusBadRequest,
-				errors.Errorf(ctx, "at least one session= parameter is required"))
+		// Method first: an unsupported verb is a 405, while a served verb with a
+		// malformed body is a 400. Folding both into one branch made a PUT read as
+		// a bad request.
+		if req.Method != http.MethodGet && req.Method != http.MethodPost {
+			writeError(resp, http.StatusMethodNotAllowed,
+				errors.Errorf(ctx, "method %q not allowed", req.Method))
 			return
 		}
-		if len(ids) > maxActivityBatchSessions {
+		ids, limit, err := batchSessionIDs(ctx, req)
+		if err != nil {
+			writeError(resp, http.StatusBadRequest, err)
+			return
+		}
+		if len(ids) == 0 {
+			writeError(resp, http.StatusBadRequest,
+				errors.Errorf(ctx, "at least one session id is required"))
+			return
+		}
+		if len(ids) > limit {
 			writeError(resp, http.StatusBadRequest,
 				errors.Errorf(ctx, "%d sessions requested, at most %d allowed",
-					len(ids), maxActivityBatchSessions))
+					len(ids), limit))
 			return
 		}
 
 		activities := make([]sessionActivity, 0, len(ids))
 		for _, id := range ids {
-			// Up to maxActivityBatchSessions registry resolutions and transcript
-			// stats, so a caller that has gone away must stop the walk rather than
-			// be answered into a closed connection.
+			// Up to the batch limit of registry resolutions and transcript stats,
+			// so a caller that has gone away must stop the walk rather than be
+			// answered into a closed connection.
 			if err := ctx.Err(); err != nil {
 				writeError(resp, http.StatusRequestTimeout,
 					errors.Wrapf(ctx, err, "activity batch cancelled after %d of %d sessions",
@@ -111,13 +137,49 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 	})
 }
 
+// batchSessionIDs reads the requested ids for the method, and the ceiling that
+// method may use.
+//
+// GET takes repeated `session=` parameters and keeps the lower ceiling, because
+// its ids ride in a URL. POST takes the ids in a JSON body, where the URL length
+// stops being the limit — a board rendering 526 sessions cannot express that set
+// as a query string at all (measured: a 19 470-character URL, refused).
+func batchSessionIDs(
+	ctx context.Context,
+	req *http.Request,
+) ([]string, int, error) {
+	switch req.Method {
+	case http.MethodGet:
+		return requestedSessionIDs(req), maxActivityBatchSessions, nil
+	case http.MethodPost:
+		ids, err := postedSessionIDs(ctx, req)
+		return ids, maxActivityPostSessions, err
+	default:
+		return nil, 0, errors.Errorf(ctx, "method %q not allowed", req.Method)
+	}
+}
+
+// postedSessionIDs decodes the JSON body's id list, in request order.
+func postedSessionIDs(ctx context.Context, req *http.Request) ([]string, error) {
+	var body activityPostRequest
+	if err := json.NewDecoder(io.LimitReader(req.Body, maxActivityPostBytes)).Decode(&body); err != nil {
+		return nil, errors.Wrapf(ctx, err, "decode activity request body")
+	}
+	return dedupeIDs(body.Sessions), nil
+}
+
 // requestedSessionIDs returns the distinct, non-empty `session=` values in
 // request order.
 //
 // Order is preserved so a caller can pair the answer with its own list, and
 // duplicates collapse so a caller that repeats an id is charged for it once.
 func requestedSessionIDs(req *http.Request) []string {
-	raw := req.URL.Query()["session"]
+	return dedupeIDs(req.URL.Query()["session"])
+}
+
+// dedupeIDs drops empty ids and collapses duplicates, preserving order so a
+// caller can pair the answer with its own list.
+func dedupeIDs(raw []string) []string {
 	ids := make([]string, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
 	for _, id := range raw {

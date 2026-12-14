@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"reflect"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -65,6 +66,26 @@ type OpenableEntry struct {
 // the endpoint's budget counter is lower than the tick's, and it can report `open`
 // for a row the tick would refuse with `row budget`. Every other gate is shared.
 func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
+	if cached, ok := t.cachedOpenableEntries(); ok {
+		return cached, nil
+	}
+	out, err := t.computeOpenable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t.storeOpenableEntries(out)
+	return out, nil
+}
+
+// computeOpenable runs the read-only verdict pass. It is expensive — a ledger
+// read, two liveness probes and gateRow's per-row page read — so Openable serves
+// the tick-refreshed cache instead of calling it per request.
+func (t *FlaggedTick) computeOpenable(ctx context.Context) ([]OpenableEntry, error) {
+	// The tick already decided every row this cycle; rebuilding the answer from
+	// those verdicts is what makes a board poll cheap.
+	if entries, ok := t.entriesFromPublishedGates(); ok {
+		return entries, nil
+	}
 	rows, err := t.openableRowsCached(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read flagged rows failed")
@@ -197,5 +218,101 @@ func (t *FlaggedTick) openableServeBound() time.Duration {
 func (t *FlaggedTick) publishOpenableRows(rows []FlaggedRow, at time.Time) {
 	t.openableMu.Lock()
 	defer t.openableMu.Unlock()
+	// Invalidate the computed verdict set only when the row set actually moved.
+	// Invalidating on every tick made one request per tick pay the whole gate
+	// pass — measured 2026-12-14 as a single 1.97 s call in an otherwise 0.45 s
+	// sample, which is what kept SC1 at 18/20 instead of 19/20. A tick that
+	// publishes an identical set has decided nothing new, so its verdict stands.
+	//
+	// The refresh itself is NOT run here: gateRow charges the worker caps, and a
+	// second pass inside the tick double-charged them (flagged_tick_test.go
+	// "passes the row mode to the caps").
+	if !reflect.DeepEqual(t.openableRows, rows) {
+		t.openableEntries, t.openableEntriesAt = nil, time.Time{}
+	}
 	t.openableRows, t.openableAt = rows, at
+}
+
+// openableGate is one row's verdict as the tick itself reached it. Published with
+// the row set so the route can answer without re-running gateRow.
+type openableGate struct {
+	Reason    string
+	Action    rowAction
+	Halt      string
+	WaitingOn *OpenableWaitingOn
+}
+
+// publishOpenableGates records the verdicts the tick's decision pass produced and
+// drops the cached entries, so the next request rebuilds them from these instead
+// of re-running the gate.
+func (t *FlaggedTick) publishOpenableGates(gates map[string]openableGate) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	t.openableGates, t.openableGatesAt = gates, t.now()
+	t.openableEntries, t.openableEntriesAt = nil, time.Time{}
+}
+
+// entriesFromPublishedGates builds the route's answer from the tick's own verdicts.
+// It reads no ledger, probes no liveness and calls no gate — that is the whole
+// point, and it is why the endpoint costs microseconds when the tick has run.
+func (t *FlaggedTick) entriesFromPublishedGates() ([]OpenableEntry, bool) {
+	t.openableMu.Lock()
+	rows := t.openableRows
+	gates := t.openableGates
+	at := t.openableGatesAt
+	t.openableMu.Unlock()
+	// Same bound the row set and the computed entries obey: a tick that stopped
+	// landing reads must not leave the route answering from its last verdict
+	// forever. Past the bound the caller falls back to the full pass.
+	if len(gates) == 0 || at.IsZero() || t.now().Sub(at) >= t.openableServeBound() {
+		return nil, false
+	}
+	ordered := orderFlaggedRows(rows)
+	out := make([]OpenableEntry, 0, len(ordered))
+	for _, row := range ordered {
+		gate, ok := gates[row.Key()]
+		if !ok {
+			// A row the tick never gated (it appeared after the decision pass, or
+			// its own page could not be read). Fall back rather than invent a verdict.
+			return nil, false
+		}
+		decision := OpenableDecisionOpen
+		if gate.Action != rowEligible {
+			decision = OpenableDecisionHeld
+		}
+		out = append(out, OpenableEntry{
+			Vault:     row.Vault,
+			Kind:      row.Kind,
+			Name:      row.Name,
+			SessionID: row.SessionID,
+			Decision:  decision,
+			Reason:    gate.Reason,
+			Phase:     row.Phase,
+			FlagSetBy: row.FlagSetBy,
+			DeadPark:  row.DeadPark,
+			WaitingOn: gate.WaitingOn,
+		})
+	}
+	return out, true
+}
+
+// cachedOpenableEntries returns the last computed verdict set when it is still
+// within the serve bound. The bound is the row set's own: one slow or skipped
+// tick must not empty the board.
+func (t *FlaggedTick) cachedOpenableEntries() ([]OpenableEntry, bool) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	if t.openableEntries == nil || t.openableEntriesAt.IsZero() {
+		return nil, false
+	}
+	if t.now().Sub(t.openableEntriesAt) >= t.openableServeBound() {
+		return nil, false
+	}
+	return t.openableEntries, true
+}
+
+func (t *FlaggedTick) storeOpenableEntries(entries []OpenableEntry) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	t.openableEntries, t.openableEntriesAt = entries, t.now()
 }

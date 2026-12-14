@@ -46,20 +46,31 @@ type SubjectSource interface {
 	// wrong cause.
 	ListSubjects(ctx context.Context, vaultPath, kind string) ([]string, error)
 
-	// Page returns one page's raw markdown by its vault-relative path (for
-	// example `23 Topics/Echo Sky Run.md`). found is false when the vault has no
-	// such page.
+	// Page returns one goal or topic page as the typed document the index serves.
+	// found is false when the vault has no such page.
 	//
-	// It exists because the sweep reads three things off a goal or topic page that
-	// are BODY content — a `# Success Criteria` tally, a `# Completion Gate`
-	// tally, and a topic's `## Goals` section — and the index serves the whole
-	// file. That is a disk read removed, not a parse removed: the caller still
-	// splits the frontmatter fence itself, which is why this does not by itself
-	// satisfy a "zero direct frontmatter parsing" criterion.
+	// It carries `frontmatter`, `body` and — for a topic — the `members` its
+	// `## Goals` section declares, parsed by the index. That is a parse removed as
+	// well as a disk read removed: the caller no longer splits the fence, and the
+	// three shapes the vault writes (a wikilink bullet, a plain scalar, a nested
+	// item that declares a task directly) are normalised in one place rather than
+	// re-parsed here.
 	//
 	// ⚠️ A page that does not exist is found=false, NOT an error. A missing page is
 	// a legitimate answer for a goal that no longer exists; an outage must stay
 	// distinguishable, because reading one as the other is how a subject silently
 	// loses its rows.
-	Page(ctx context.Context, vaultPath, relPath string) (content string, found bool, err error)
+	Page(ctx context.Context, vaultPath, relPath string) (PageDocument, bool, error)
+}
+
+// PageDocument is one goal or topic page as the index serves it.
+type PageDocument struct {
+	// Frontmatter is the page's own parsed keys.
+	Frontmatter map[string]any
+	// Body is the markdown after the closing `---` fence, starting at the page's
+	// first non-frontmatter line — the shape `taskBody` gives a task.
+	Body string
+	// Members is a topic's declared `## Goals` members, parsed server-side. Empty
+	// for a goal.
+	Members []string
 }
