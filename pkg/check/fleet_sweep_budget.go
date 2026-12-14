@@ -108,6 +108,10 @@ func runFleetSweepBudget(root string, _ []string, stdout, stderr io.Writer) int 
 	// (e) the value is not restated. The constant's NAME may appear; its number may not.
 	// Fails CLOSED: a script whose constant cannot be read is a broken single-home rule,
 	// not a free pass -- otherwise a reformatted constant silently disables this assertion.
+	//
+	// ⚠️ **Matched as a standalone number, never a bare substring.** `strings.Contains`
+	// on the value alone fires on `160` when the constant is `60`, which is a false red on
+	// a prose line that never restated the bound.
 	value := ""
 	if scriptExists {
 		if raw, readErr := os.ReadFile(script); readErr == nil {
@@ -121,12 +125,15 @@ func runFleetSweepBudget(root string, _ []string, stdout, stderr io.Writer) int 
 			"scripts/%s exists but no `DEFAULT_SWEEP_SHARE_PERCENT = <n>` line could be "+
 				"read -- assertion (e) fails closed rather than passing with nothing to compare",
 			fleetSweepBudgetScript))
-	} else if value != "" && strings.Contains(body, value) {
-		failures = append(failures, fmt.Sprintf(
-			"the share's value `%s` appears in %s -- it has one home, the "+
-				"`DEFAULT_SWEEP_SHARE_PERCENT` constant in scripts/%s, and a second copy is "+
-				"one a `grep` cannot tell from a real one",
-			value, fleetSweepBudgetReader, fleetSweepBudgetScript))
+	} else if value != "" {
+		token := regexp.MustCompile(`(^|[^0-9])` + regexp.QuoteMeta(value) + `([^0-9]|$)`)
+		if token.MatchString(body) {
+			failures = append(failures, fmt.Sprintf(
+				"the share's value `%s` appears in %s -- it has one home, the "+
+					"`DEFAULT_SWEEP_SHARE_PERCENT` constant in scripts/%s, and a second copy is "+
+					"one a `grep` cannot tell from a real one",
+				value, fleetSweepBudgetReader, fleetSweepBudgetScript))
+		}
 	}
 
 	if len(failures) > 0 {

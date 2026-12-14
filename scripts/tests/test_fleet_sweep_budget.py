@@ -177,6 +177,16 @@ class FleetSweepBudget(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("REFUSED", err)
 
+    def test_an_unknown_branch_refuses_instead_of_tracebacking(self):
+        # `slug()` raises ValueError for a branch outside the known set; uncaught it would
+        # exit 1 -- a code the caller reads as neither CONTINUE nor TERMINAL nor REFUSED,
+        # which breaks the three-state contract this script exists to keep.
+        self.receipt()
+        rc, out, err = self.check(100, "--branch", "fleet/../../etc")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("REFUSED", err)
+        self.assertNotIn("Traceback", err)
+
 
 if __name__ == "__main__":
     unittest.main()

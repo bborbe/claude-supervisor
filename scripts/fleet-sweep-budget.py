@@ -129,10 +129,21 @@ def round_limit(subject, branch, now):
 
     Refuses rather than guessing: no receipt, or a receipt with no open round, means the
     share has no denominator, and an invented one is a bound on nothing.
+
+    ⚠️ **Every failure here is `REFUSED`, never a traceback.** An unknown `--branch`
+    (`slug()` raises `ValueError`) or a receipt module that cannot be loaded would
+    otherwise escape the `Refused` handler as an uncaught exception and exit 1 — a code
+    the caller reads as neither `CONTINUE` nor `TERMINAL` nor `REFUSED`, which is the
+    three-state contract this script exists to keep.
     """
-    receipt = _receipt_module()
-    slug = receipt.slug(subject, branch)
-    started, limit, basis = receipt.window(slug, now)
+    try:
+        receipt = _receipt_module()
+        slug = receipt.slug(subject, branch)
+        started, limit, basis = receipt.window(slug, now)
+    except Refused:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- every failure is REFUSED, never exit 1
+        raise Refused("cannot resolve the round's limit (%s: %s)" % (type(exc).__name__, exc))
     if started is None or not limit:
         raise Refused(
             "no open round for %s (%s) -- the sweep's share has no round to take a share "
