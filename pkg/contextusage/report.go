@@ -75,7 +75,17 @@ func BuildRows(deps RowDeps) []Row {
 			Self: deps.Self != "" && sid == deps.Self, Detail: detail,
 		})
 	}
-	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Pct > rows[b].Pct })
+	// ⚠️ **Ties break on the session id, so the report is REPRODUCIBLE.** Sorting on the
+	// percentage alone leaves equal rows in Go map-iteration order, which is randomised —
+	// two runs of the same census print different orders, and every diff and every eyeball
+	// comparison becomes noise. The Python's tie order came from `glob` and was stable on a
+	// given machine; this is stable on every machine.
+	sort.SliceStable(rows, func(a, b int) bool {
+		if rows[a].Pct != rows[b].Pct {
+			return rows[a].Pct > rows[b].Pct
+		}
+		return rows[a].SID < rows[b].SID
+	})
 	return rows
 }
 

@@ -61,18 +61,21 @@ func runContextUsage(ctx context.Context, argv []string) int {
 	if selfPct {
 		return contextusage.SelfPct(os.Stdout, store, self)
 	}
+	// ⚠️ **Read ONCE and reuse.** The Python reads each live set a single time; calling the
+	// probes twice lets the row build and the render see DIFFERENT snapshots — a session
+	// that dies between the two calls renders with the old pane and the new liveness, and
+	// the report contradicts itself.
+	live := contextusage.LivePanes(ctx)
+	sessions := contextusage.LiveSessions(expandHome("~/.claude/sessions"))
 	rows := contextusage.BuildRows(contextusage.RowDeps{
 		Context:  store,
 		Needs:    loadAttentionStore(filepath.Join(state, "attention"), "needs"),
 		Tools:    loadAttentionStore(filepath.Join(state, "attention"), "tool"),
-		Live:     contextusage.LivePanes(ctx),
-		Sessions: contextusage.LiveSessions(expandHome("~/.claude/sessions")),
+		Live:     live,
+		Sessions: sessions,
 		Self:     self,
 	})
-	return contextusage.Render(os.Stdout, rows, opts,
-		contextusage.LivePanes(ctx),
-		contextusage.LiveSessions(expandHome("~/.claude/sessions")),
-		float64(time.Now().Unix()))
+	return contextusage.Render(os.Stdout, rows, opts, live, sessions, float64(time.Now().Unix()))
 }
 
 // loadContextStore reads `<sid>.json` records, keyed by session id.
