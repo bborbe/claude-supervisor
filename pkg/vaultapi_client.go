@@ -127,6 +127,10 @@ type VaultAPIRow struct {
 	// A consumer reading it as "when was this page last touched" is reading what
 	// the index recorded at its last build, so a stale index reports an older
 	// instant. That direction makes a page look stuck for longer, never shorter.
+	// ⚠️ Measured 2026-12-14 against the live API: every row of one vault carried a
+	// stamp from the same few seconds while the pages' own mtimes spanned days, so
+	// it is NOT usable as the page mtime — the round-readings idle clock stats the
+	// file instead.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
 	// headless spawn honours, since its child is a bare `claude --print` and the
@@ -140,6 +144,19 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
+	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
+	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
+	// since v0.73.0. CreatedDate/JobStartedAt are pointers because the page may
+	// carry neither, and their first ten characters are the window date the
+	// unclaimable scan reads.
+	TargetVault  string  `json:"target_vault"`
+	CreatedBy    string  `json:"created_by"`
+	Recurring    string  `json:"recurring"`
+	CreatedDate  *string `json:"created_date,omitempty"`
+	JobStartedAt *string `json:"job_started_at,omitempty"`
+	// TaskType is the page's `task_type:` — the marker that says a record was
+	// agent-minted, which the unclaimable scan requires before it counts a row.
+	TaskType string `json:"task_type"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -152,6 +169,13 @@ type VaultAPIRow struct {
 type VaultAPIPage struct {
 	Frontmatter map[string]any `json:"frontmatter"`
 	Body        string         `json:"body"`
+	// Members is a topic's declared `## Goals` section, parsed by vault-api.
+	//
+	// Empty for goals and tasks, whose content routes do not serve it. A caller
+	// that needs a topic's membership must read it here rather than parsing the
+	// body: the list projection's `goals` field is populated for 1 of 37 topics,
+	// while every topic declares its membership in the body.
+	Members []string `json:"members"`
 }
 
 // VaultAPIClient answers the flagged tick's two questions: which rows are
@@ -456,14 +480,20 @@ func (c HTTPVaultAPIClient) ListVault(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
-	// `/topics` serves no `vault` filter: it answers 400 unknown_filter, which the
-	// flagged tick logged as `spawn-refused: resolve the topic page` and then opened
-	// no session. Read the unfiltered list and scope it here. The filter must stay
-	// inside this method rather than move to the caller: the keepalive topic lister
-	// takes this same call and stamps the vault it is iterating onto every row it
-	// receives, so an unscoped list would label one vault's topics as another's.
-	// Every row carries its own `vault`, so the scoping is exact.
-	if kind == "topic" {
+	// `/topics` and `/goals` serve no `vault` filter: both are answered by
+	// vault-api's `goalTopicQuery`, which refuses any parameter other than `flag`
+	// and `status` with 400 unknown_filter. On `/topics` the flagged tick logged
+	// that as `spawn-refused: resolve the topic page` and opened no session; on
+	// `/goals` it reached `phase-precondition --branch goal`, where the 400 became
+	// a nil row and every goal manager loop arm read `refuse phase=none` for a goal
+	// that was in `execution`.
+	//
+	// Read the unfiltered list and scope it here. The filter must stay inside this
+	// method rather than move to the caller: the keepalive listers take this same
+	// call and stamp the vault they are iterating onto every row they receive, so
+	// an unscoped list would label one vault's rows as another's. Every row
+	// carries its own `vault`, so the scoping is exact.
+	if kind == "topic" || kind == "goal" {
 		if err := c.get(ctx, segment, &payload); err != nil {
 			return nil, err
 		}
@@ -541,6 +571,11 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 }
 
 // Page returns one record's frontmatter and body.
+//
+// A task is served by its record endpoint, which already carries the typed
+// `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
+// route, which serves the same two fields plus `members` for a topic; the record
+// endpoint answers the list projection, which has neither.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
 	kind, id string,
@@ -549,19 +584,12 @@ func (c HTTPVaultAPIClient) Page(
 	if !ok {
 		return VaultAPIPage{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	// Only the task endpoint serves frontmatter; a goal or topic record is its
-	// list projection, which the caller already has. Refusing here is better than
-	// returning an empty map that reads as "no fields set".
+	path := segment + "/" + url.PathEscape(id)
 	if kind != "task" {
-		return VaultAPIPage{}, errors.Wrapf(
-			ctx,
-			ErrVaultAPIUnavailable,
-			"no frontmatter endpoint for kind %q",
-			kind,
-		)
+		path += "/content"
 	}
 	var page VaultAPIPage
-	if err := c.get(ctx, segment+"/"+url.PathEscape(id), &page); err != nil {
+	if err := c.get(ctx, path, &page); err != nil {
 		return VaultAPIPage{}, err
 	}
 	return page, nil

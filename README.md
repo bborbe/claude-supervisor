@@ -370,6 +370,24 @@ Non-HTTP channels are listed below. They are not part of the route contract; the
 | subprocess exec | none | No exec of one binary by the other, either direction |
 <!-- interaction-channels:end -->
 
+## The vault-api read surface
+
+The sweep gate reads goal and topic pages through vault-api rather than opening
+them from disk. Two routes carry what it needs:
+
+| Route | Response |
+|---|---|
+| `GET /api/v1/goals/{id}/content` | `{frontmatter, body}` — the parsed frontmatter keys and the body after the closing `---` fence |
+| `GET /api/v1/topics/{id}/content` | `{frontmatter, body, members}` — as above, plus the topic's declared `## Goals` members parsed server-side |
+
+`members` is what makes the topic route worth its own shape: the list
+projection's `goals` field is a different thing and is populated for a handful of
+topics, while every topic declares its membership in the body. Parsing that body
+here would be the client-side frontmatter parse the typed surface exists to
+remove.
+
+The routes are additive — the list projections are unchanged.
+
 ## License
 
 BSD-2-Clause — see [LICENSE](LICENSE).

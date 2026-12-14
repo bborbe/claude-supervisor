@@ -269,3 +269,71 @@ var _ = ginkgo.Describe("openable route: serves the tick's published set", func(
 			"the resumed verdict must arrive from the published set, not a re-read")
 	})
 })
+
+// The rows were only half the cost: Openable() also ran the ledger read and the
+// liveness probes per request, which kept the endpoint at 0.5–10 s (measured
+// 2026-12-14 on v0.485.5). The verdict set itself is cached, so a board poll
+// between ticks costs no I/O.
+var _ = ginkgo.Describe("openable route: caches the computed verdict", func() {
+	ginkgo.It("serves a second request from the cache without recomputing", func() {
+		now := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+		row := FlaggedRow{
+			Kind: "task", Vault: "private-personal", Name: "probe-row",
+			Branch: "create", Liveness: "none", Phase: "planning", FlagSetBy: "operator",
+			RunningSet: true, Running: false, Deferred: true,
+		}
+		source := &publishingSource{rows: []FlaggedRow{row}}
+		ledger := &countingLedger{}
+		tick := newTick(source, nil, nil)
+		tick.SnapshotLedger = ledger
+		tick.Now = fixedNow(now)
+		tick.publishOpenableRows(source.rows, now)
+
+		first, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first).To(gomega.HaveLen(1))
+
+		afterFirst := ledger.reads
+		second, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(second).To(gomega.HaveLen(1))
+		gomega.Expect(ledger.reads).To(gomega.Equal(afterFirst),
+			"a second request inside the tick must serve the cached verdict, not re-read the ledger")
+	})
+})
+
+// The route answers from the verdicts the tick already reached, so a board poll
+// runs no gate. That shortcut must obey the same serve bound as every other
+// cache: a tick that stopped publishing must not pin the answer forever.
+var _ = ginkgo.Describe("openable route: serves the tick's own verdicts", func() {
+	ginkgo.It("answers from the published gates, and falls back once they age out", func() {
+		now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+		row := FlaggedRow{
+			Kind: "task", Vault: "private-personal", Name: "probe-row",
+			Branch: "create", Liveness: "none", Phase: "planning", FlagSetBy: "operator",
+			RunningSet: true, Running: false, Deferred: true,
+		}
+		source := &publishingSource{rows: []FlaggedRow{row}}
+		tick := newTick(source, nil, nil)
+		tick.Now = fixedNow(now)
+		tick.publishOpenableRows(source.rows, now)
+		tick.publishOpenableGates(map[string]openableGate{
+			row.Key(): {Reason: "deferred", Action: rowSkipped},
+		})
+
+		got, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(got).To(gomega.HaveLen(1))
+		gomega.Expect(got[0].Decision).To(gomega.Equal(OpenableDecisionHeld))
+		gomega.Expect(got[0].Reason).To(gomega.Equal("deferred"))
+		gomega.Expect(source.count()).To(gomega.Equal(0),
+			"a published verdict must answer the request without a source read")
+
+		// Past the bound the shortcut is refused and the full pass runs.
+		tick.Now = fixedNow(now.Add(tick.openableServeBound() + time.Minute))
+		_, err = tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(source.count()).To(gomega.BeNumerically(">", 0),
+			"an aged-out verdict set must fall back to the full pass")
+	})
+})

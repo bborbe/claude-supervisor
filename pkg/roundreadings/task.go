@@ -5,10 +5,9 @@
 package roundreadings
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -19,16 +18,39 @@ import (
 const TasksDirname = "25 Tasks"
 
 var (
-	frontmatterBlock = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
 	// The section boundaries are scanned line by line, not by regex: Go's RE2 has
 	// no lookahead, and a hand-rolled scan is also the only way to keep the
 	// delimiter newline OUT of the body the way the Python's lookahead did.
-	checkboxLine     = regexp.MustCompile(`(?m)^\s*-\s*\[([ xX/])\]`)
-	struckRow        = regexp.MustCompile(`^\s*-\s*\[ \]\s*~~\[\[[^\]]+\]\]~~`)
-	metricsSessionID = regexp.MustCompile(`(?m)^\s*-\s*session_id:\s*(\S+)`)
+	checkboxLine = regexp.MustCompile(`(?m)^\s*-\s*\[([ xX/])\]`)
+	struckRow    = regexp.MustCompile(`^\s*-\s*\[ \]\s*~~\[\[[^\]]+\]\]~~`)
 )
 
-// Task is one task file's reading.
+// SourceRow is the typed projection a reading needs — the fields vault-api serves
+// on its task list, so the reader never opens a page's frontmatter. `MTime` is the
+// page's FILE mtime, stat-ed by the caller: vault-api's `updated_at` is the
+// index-build stamp, not the page mtime (measured 2026-12-14).
+type SourceRow struct {
+	Name      string
+	Status    string
+	Phase     string
+	DeferDate string
+	Session   string
+	Sessions  []string
+	Goals     []string
+	BlockedBy []string
+	Path      string
+	MTime     float64
+}
+
+// Reader answers a reading's two questions: which rows a vault holds, and one row's
+// markdown body. An interface rather than a concrete client so the reading is
+// testable against a stub that returns rows and bodies without a server.
+type Reader interface {
+	ListRows(ctx context.Context) ([]SourceRow, error)
+	Body(ctx context.Context, name string) (string, error)
+}
+
+// Task is one task's reading.
 type Task struct {
 	Name         string
 	Status       string
@@ -43,53 +65,26 @@ type Task struct {
 	MTime        float64
 }
 
-// ReadTask reads one task file, or reports false when it cannot be read or carries
-// no frontmatter.
+// ReadTask reads one row plus its markdown body.
 //
-// `goalNames` is injected rather than re-derived: the shared `goals:` reader lives in
-// `goals-declaration.py`, which has its own port owner, and a second copy here would
-// be a second place for the admission rule to drift.
-func ReadTask(path string, goalNames func(string) []string) (Task, bool) {
-	file, err := os.Open(path)
-	if err != nil {
-		return Task{}, false
+// The frontmatter fields arrive typed on the row; only the body is read as text,
+// and only to hash its `# Progress` section and count its boxes. `mtime` is passed
+// in because vault-api's `updated_at` is the index-build stamp, not the page's file
+// mtime, so the caller stats the file.
+func ReadTask(row SourceRow, body string, mtime float64) Task {
+	return Task{
+		Name:         row.Name,
+		Status:       row.Status,
+		Phase:        row.Phase,
+		DeferDate:    row.DeferDate,
+		Session:      row.Session,
+		Sessions:     row.Sessions,
+		Goals:        row.Goals,
+		ProgressHash: progressHash(body),
+		BlockedBy:    strings.Join(row.BlockedBy, "\n"),
+		Met:          checkboxCount(body, ""),
+		MTime:        mtime,
 	}
-	defer func() { _ = file.Close() }()
-
-	// fstat on the descriptor we just read, never a second stat(path): the path could
-	// be replaced between the two calls, and the idle clock has to describe the file
-	// whose contents we actually hashed.
-	info, err := file.Stat()
-	if err != nil {
-		return Task{}, false
-	}
-	body := make([]byte, info.Size())
-	if _, err := file.Read(body); err != nil {
-		return Task{}, false
-	}
-	text := string(body)
-
-	frontmatter, ok := splitFrontmatter(text)
-	if !ok {
-		return Task{}, false
-	}
-
-	task := Task{
-		Name:         strings.TrimSuffix(filepath.Base(path), ".md"),
-		Status:       fmScalar(frontmatter, "status"),
-		Phase:        fmScalar(frontmatter, "phase"),
-		DeferDate:    fmScalar(frontmatter, "defer_date"),
-		Session:      strings.Trim(fmScalar(frontmatter, "claude_session_id"), `'"`),
-		Sessions:     sessionIDSet(frontmatter),
-		ProgressHash: progressHash(text),
-		BlockedBy:    fmListBody(frontmatter, "blocked_by"),
-		Met:          checkboxCount(text, ""),
-		MTime:        float64(info.ModTime().UnixNano()) / 1e9,
-	}
-	if goalNames != nil {
-		task.Goals = goalNames(frontmatter)
-	}
-	return task, true
 }
 
 // ResolveTrackedByMember returns the tracked tasks and the members that admitted at
@@ -103,12 +98,11 @@ func ReadTask(path string, goalNames func(string) []string) (Task, bool) {
 //
 // Vault-only and pure: it never touches the registry.
 func ResolveTrackedByMember(
-	vault string,
+	ctx context.Context,
+	reader Reader,
 	members []string,
-	goalNames func(string) []string,
 ) ([]Task, []string) {
-	tasksDir := filepath.Join(vault, TasksDirname)
-	entries, err := os.ReadDir(tasksDir)
+	rows, err := reader.ListRows(ctx)
 	if err != nil {
 		return nil, nil
 	}
@@ -118,33 +112,31 @@ func ResolveTrackedByMember(
 		memberSet[member] = true
 	}
 
-	tracked := make([]Task, 0, len(entries))
+	tracked := make([]Task, 0, len(rows))
 	matched := make(map[string]bool, len(members))
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		task, ok := ReadTask(filepath.Join(tasksDir, entry.Name()), goalNames)
-		if !ok {
-			continue
-		}
-		// Every member that admitted this task, not just the first: one task may name
-		// two tracked goals, and both are resolved.
+	for _, row := range rows {
 		admitted := false
-		for _, goal := range task.Goals {
+		for _, goal := range row.Goals {
 			if memberSet[goal] {
 				matched[goal] = true
 				admitted = true
 			}
 		}
-		if memberSet[task.Name] { // declared directly as a task entry
-			matched[task.Name] = true
+		if memberSet[row.Name] { // declared directly as a task entry
+			matched[row.Name] = true
 			admitted = true
 		}
 		if !admitted {
 			continue
 		}
-		tracked = append(tracked, task)
+		body, bodyErr := reader.Body(ctx, row.Name)
+		if bodyErr != nil {
+			// A row whose body cannot be read is still a match; it reads as no
+			// progress, which the caller treats as "unchanged" rather than as a
+			// verdict. Dropping it would change the match count.
+			body = ""
+		}
+		tracked = append(tracked, ReadTask(row, body, row.MTime))
 	}
 
 	sort.Slice(tracked, func(left, right int) bool {
@@ -156,48 +148,6 @@ func ResolveTrackedByMember(
 	}
 	sort.Strings(names)
 	return tracked, names
-}
-
-// splitFrontmatter returns the first `---` block, or false when there is none.
-func splitFrontmatter(text string) (string, bool) {
-	match := frontmatterBlock.FindStringSubmatch(text)
-	if match == nil {
-		return "", false
-	}
-	return match[1], true
-}
-
-// fmScalar reads one frontmatter scalar, trimmed.
-func fmScalar(frontmatter, key string) string {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(.*)$`)
-	match := pattern.FindStringSubmatch(frontmatter)
-	if match == nil {
-		return ""
-	}
-	return strings.TrimSpace(match[1])
-}
-
-// sessionIDSet returns the row's WHOLE id set: `claude_session_id` plus every
-// `metrics_sessions` id.
-//
-// ⚠️ Extracted unanchored, deliberately. `metrics_sessions` entries are indented, so a
-// line-anchored `^session_id:` match collects only the frontmatter id and silently
-// reproduces the bug this exists to fix. Measured 2026-10-01: 64 of the 124 tasks
-// carrying a `metrics_sessions` block carried no `claude_session_id` at all, so the
-// single-field read left every one reading `none` while a live id sat in the next key.
-func sessionIDSet(frontmatter string) []string {
-	ids := make([]string, 0, 4)
-	if primary := strings.Trim(fmScalar(frontmatter, "claude_session_id"), `'"`); primary != "" {
-		ids = append(ids, primary)
-	}
-	for _, match := range metricsSessionID.FindAllStringSubmatch(frontmatter, -1) {
-		sessionID := strings.Trim(match[1], `'"`)
-		if sessionID == "" || containsString(ids, sessionID) {
-			continue
-		}
-		ids = append(ids, sessionID)
-	}
-	return ids
 }
 
 // progressHash hashes the task's `# Progress` section — the sweep's change signal.
@@ -243,43 +193,6 @@ func sectionBody(text, heading string) (string, bool) {
 		body = append(body, line)
 	}
 	return strings.Join(body, "\n"), true
-}
-
-// fmListBody returns the text `key:` declares its items in — inline or block — or "".
-func fmListBody(frontmatter, key string) string {
-	// ⚠️ `[ \t]*`, never `\s*`: `\s` matches a newline, so `^key:\s*(.*)$` consumed the
-	// line break and captured the BLOCK's first item as though it were an inline value —
-	// which then read as "an inline list" and lost the block's own indentation.
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(.*)$`)
-	match := pattern.FindStringSubmatch(frontmatter)
-	if match == nil {
-		return ""
-	}
-	inline := strings.TrimSpace(match[1])
-	if inline != "" {
-		return inline
-	}
-	// A block form: the indented `- ` items that follow.
-	lines := strings.Split(frontmatter, "\n")
-	start := -1
-	for index, line := range lines {
-		if strings.HasPrefix(line, key+":") {
-			start = index
-			break
-		}
-	}
-	if start < 0 {
-		return ""
-	}
-	block := make([]string, 0, 4)
-	for _, line := range lines[start+1:] {
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			block = append(block, line)
-			continue
-		}
-		break
-	}
-	return strings.Join(block, "\n")
 }
 
 // checkboxCount renders the section's met/total box count, or "—" when it has none.
