@@ -274,6 +274,18 @@ var _ = ginkgo.Describe("headless launcher exec", func() {
 			gomega.Expect(options.Launcher).To(gomega.Equal(taskLauncher))
 		})
 
+		// spawn_agent env: was silently dropped on this path — the tab and A2A
+		// paths carried it, the headless one did not, so a caller's CC_EFFORT
+		// override never reached the launcher's `${CC_EFFORT:-high}`.
+		ginkgo.It("carries the caller's env to the child", func() {
+			server = serverWith(writeLauncher("cc-test", 0o700))
+			options := server.headlessSpawnOptions(ctx, spawnAgentArgs{
+				Vault: "test-vault", Env: map[string]string{"CC_EFFORT": "low"},
+			}, dir, "auto", "test-vault")
+			gomega.Expect(options.Env).To(gomega.Equal(map[string]string{"CC_EFFORT": "low"}))
+			gomega.Expect(launcherEnv(options)).To(gomega.HaveKeyWithValue("CC_EFFORT", "low"))
+		})
+
 		// A launcher that never reads CC_PERMISSION_MODE would start its worker in
 		// its own default while the reply reports the wrapper's mode.
 		ginkgo.It("falls back to bare claude when the launcher does not read CC_PERMISSION_MODE", func() {
