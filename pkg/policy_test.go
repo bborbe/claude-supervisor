@@ -101,8 +101,6 @@ var _ = ginkgo.Describe("policy", func() {
 			},
 			ginkgo.Entry("git -C grep",
 				"git -C %s grep -n actionable_signature origin/master -- scripts/manager-predispatch.py"),
-			ginkgo.Entry("git -C show piped to grep",
-				"git -C %s show 242b415be:scripts/manager-receipt.py | grep -n started"),
 			ginkgo.Entry("git -C ls-tree piped to grep and echo",
 				"git -C %s ls-tree -d --name-only origin/master:pkg | grep -i liveness; echo observed"),
 			ginkgo.Entry("a segment of bare variable assignments",
@@ -111,8 +109,8 @@ var _ = ginkgo.Describe("policy", func() {
 				"a=1 b=2; ls -la"),
 			// Not drawn from the parked log: a literal allowlist of the quoted
 			// strings must not be able to pass the fixture set.
-			ginkgo.Entry("git -C show --stat",
-				"git -C %s show --stat HEAD"),
+			ginkgo.Entry("git -C cat-file",
+				"git -C %s cat-file -p HEAD"),
 		)
 
 		ginkgo.DescribeTable("still refuses a shape that is not read-only",
@@ -125,6 +123,12 @@ var _ = ginkgo.Describe("policy", func() {
 			ginkgo.Entry("git status", "git status"),
 			ginkgo.Entry("git -C add", "git -C %s add foo"),
 			ginkgo.Entry("git -C show with --output", "git -C %s show --output=/tmp/x HEAD"),
+			// The diff/pager family runs diff.external, textconv and core.pager
+			// from the repository's own .git/config.
+			ginkgo.Entry("git -C show", "git -C %s show HEAD"),
+			ginkgo.Entry("git -C log", "git -C %s log --oneline -5"),
+			ginkgo.Entry("git -C diff", "git -C %s diff HEAD"),
+			ginkgo.Entry("git -C blame", "git -C %s blame HEAD"),
 			ginkgo.Entry("git -C outside the roots", "git -C /tmp grep -n x HEAD"),
 			ginkgo.Entry("sysctl -w", "sysctl -w kern.maxproc=1"),
 			ginkgo.Entry("launchctl", "launchctl kickstart -k gui/501/x"),

@@ -188,6 +188,16 @@ var dangerousAssignmentVars = map[string]bool{
 	"EDITOR": true, "VISUAL": true, "HOME": true,
 }
 
+// engineRefusedGitSubcommands are read-only by git's own definition but refused
+// by the policy engine. `status` runs `core.fsmonitor` from the repository's own
+// config, and the diff/pager family (log, show, diff, blame) runs
+// `diff.external`, `textconv` and `core.pager` from it — config a worker able to
+// write .git/config controls. The hook keeps its own behaviour; this set belongs
+// to the policy engine alone.
+var engineRefusedGitSubcommands = map[string]bool{
+	"status": true, "log": true, "show": true, "diff": true, "blame": true,
+}
+
 // gitShapeAllows reports whether a segment is a read-only git call under roots.
 //
 // The shape guard inspects raw tokens, so a token the shell would rewrite is
@@ -198,11 +208,6 @@ var dangerousAssignmentVars = map[string]bool{
 // `-C` is required. Without it the guard trusts the cwd, and a preceding `cd`
 // in the same command moves the shell's cwd without changing the cwd this
 // function is handed.
-//
-// `status` is refused here even though hook.gitReadOnlySubcommands lists it:
-// `git status` runs `core.fsmonitor` from the repository's own config, which a
-// worker able to write .git/config controls. The hook keeps its own behaviour;
-// this exclusion belongs to the policy engine alone.
 func gitShapeAllows(segment string, cwd string, roots []string) bool {
 	tokens := CommandTokens(segment)
 	if len(tokens) < 3 || tokens[0] != "git" || tokens[1] != "-C" {
@@ -213,7 +218,7 @@ func gitShapeAllows(segment string, cwd string, roots []string) bool {
 			return false
 		}
 	}
-	if sub, _, ok := permissiontier.GitSub(tokens); ok && sub == "status" {
+	if sub, _, ok := permissiontier.GitSub(tokens); !ok || engineRefusedGitSubcommands[sub] {
 		return false
 	}
 	return hook.GitShapeAllows(tokens[1:], cwd, roots)
