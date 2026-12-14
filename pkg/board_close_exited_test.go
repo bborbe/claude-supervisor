@@ -94,3 +94,32 @@ var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
 		gomega.Expect(closer.closed).To(gomega.Equal([]string{"relayed-card"}))
 	})
 })
+
+// settleAnsweringSupervisor is rosterSupervisor with Answer wired, so a settle
+// spec does not hit the roster fake's "not used by the roster" panic.
+type settleAnsweringSupervisor struct {
+	rosterSupervisor
+}
+
+func (s *settleAnsweringSupervisor) Answer(context.Context, string, string, Answer) error {
+	return nil
+}
+
+var _ = ginkgo.Describe("BoardDelivery.settle", func() {
+	ginkgo.It("closes the card it settled, so the store stops serving a gate whose park is gone", func() {
+		store := &fakeBoardStore{}
+		delivery := &BoardDelivery{Supervisor: &settleAnsweringSupervisor{}, Store: store}
+		item := BoardItem{
+			ItemID: "card-1", State: "open", AnswerMechanism: "permission",
+			ProducerID: "11111111-1111-4111-8111-111111111111",
+			Decision:   "allow", ResolvedBy: "operator",
+		}
+		session := &Session{ID: item.ProducerID, Mode: "headless"}
+		question := Question{RequestID: "req-1", Kind: AnswerKindPermission, ToolName: "Bash"}
+
+		gomega.Expect(delivery.settle(context.Background(), item, session, question, "permission")).
+			To(gomega.Succeed())
+		gomega.Expect(store.answers).To(gomega.ContainElement("card-1=supervisor:allow"))
+		gomega.Expect(store.answerRequestIDs).To(gomega.ContainElement("req-1"))
+	})
+})
