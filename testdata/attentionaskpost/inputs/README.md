@@ -1,11 +1,9 @@
 # attention-ask `post` parity fixtures — slice 1 of 6 (`inputs + validation`)
 
 Captured from `scripts/attention-ask.py` before its `post` half is ported to Go.
-
-## Slice 1 only
-
-`cmd_post` reaches **58 of the script's 68 functions**. Sliced by posting flow rather
-than by the guard chain, the six sets are an exact partition of that closure:
+Slice 1 ports 8 of the 11 functions in its table row: `manager_first_inputs`,
+`producer_kind_for` and the refusal in `_producer_or_refuse` call into slices 2/3/6
+and land there. Flow order is not build order.
 
 | # | slice | functions |
 |---|---|---|
@@ -16,20 +14,10 @@ than by the guard chain, the six sets are an exact partition of that closure:
 | 5 | orchestration | 3 |
 | 6 | sibling bridge | 5 |
 
-The other five slices get their own directories beside this one. A slice is not
-shipped as part of the 58-function unit; one PR per slice.
-
-**Slice 1's prompt ports 8 of these 11.** `manager_first_inputs`, `producer_kind_for`
-and the producer refusal inside `_producer_or_refuse` call into functions owned by
-slices 2, 3 and 6, so porting them here would pull most of the remaining port into
-this slice. Flow order is not build order: the slice table partitions the closure, it
-does not order the work.
-
 ## Cases (9)
 
 Every case is refused **before** transport, so `items` is always `{}` and the capture
-cannot mint a real card. `ATTENTION_STORE_URL` is still pointed at a dead address as a
-second guard.
+cannot mint a real card. `ATTENTION_STORE_URL` points at a dead address as a second guard.
 
 | case | exit | stream | first line |
 |---|---|---|---|
@@ -43,35 +31,19 @@ second guard.
 | `recommend-not-an-option` | 2 | stdout | `REFUSED: --recommend 'z' is not one of the --option labels` |
 | `no-producer-no-session` | 2 | stdout | `REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset …` |
 
-`no-producer-no-session` is emitted by `_producer_or_refuse`, which belongs to the
-guard chain (slice 2). It is captured here for completeness but **not replayed by
-slice 1's test** — slice 2 owns it.
-
-The three argument-parser cases (`no-args`, `missing-payload`, `mechanism-permission`)
-are **exit-code-only** for parity: Go's `flag` package cannot reproduce Python
-argparse's usage text, so a port matches their exit code and not their stderr.
+`no-producer-no-session` is emitted by `_producer_or_refuse` (slice 2) and is **not
+replayed by slice 1's test**. The three argparse cases are **exit-code-only**: Go's
+`flag` package cannot reproduce Python argparse's usage text.
 
 ## The two facts this slice exists to pin
 
-1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; every other
-   case exits **2**. A Go port returning 2 for every refusal diverges on one case.
-2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to
-   **stderr**; `expires-at-*`, `ttl-env-unparseable`, `recommend-not-an-option` and
-   `no-producer-no-session` write it to **stdout**. Callers parse these lines.
-
-Both are easy to miss: the obvious implementation is `exit 2` and `fmt.Println` for
-every refusal, which fails on `subject-page-malformed` twice over.
+1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; every other case exits **2**.
+2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to **stderr**; the rest write it to **stdout**.
 
 ## Ordering note
 
 `manager_guard()` loads `manager-menu-guard.py` **before** `--subject-page` is
-validated. With the guard module absent, its fail-open warning
-(`attention-ask: manager guard unavailable …`) is prepended to that case's stderr. The
-fixtures were captured from a full `scripts/` tree, so the warning is absent here; the
-port must preserve the ordering even though this slice's fixtures do not show it.
+validated, so a missing guard module prepends its fail-open warning to that case's
+stderr. Captured from a full `scripts/` tree, so it is absent here.
 
-## Regenerate
-
-`python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json`
-
-The store-unreachable case belongs to slice 3 and is not in this set.
+Regenerate: `python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json`
