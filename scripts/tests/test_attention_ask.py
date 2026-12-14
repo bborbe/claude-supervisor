@@ -903,6 +903,38 @@ class PollTest(unittest.TestCase):
         self.assertIn("OPEN", text)
         self.assertIn("CARD_TARGET: goal:Some Goal", text)
 
+    def test_poll_renders_a_permission_decision_as_the_answer(self):
+        # A permission card's answer IS its verdict: the store records `decision`
+        # and no `answer` text. Rendering nothing made an answered permission card
+        # print the same line a failed delivery produces, which reads as the bug.
+        _, text = self.poll(
+            {
+                "item_id": STORE_ITEM_ID,
+                "state": "answered",
+                "decision": "allow",
+                "answered_by": "supervisor:gate-answerer",
+            }
+        )
+        self.assertIn("ANSWERED: decision: allow", text)
+        self.assertNotIn("no answer content recorded", text)
+
+    def test_poll_prefers_the_answer_text_over_the_decision(self):
+        # An item carrying both is refused by the store, so this only pins the
+        # precedence should one ever arrive: the answer is the operator's words.
+        item = dict(ANSWERED_ITEM)
+        item["decision"] = "allow"
+        _, text = self.poll(item)
+        self.assertIn("ANSWERED: option: the board", text)
+        self.assertNotIn("decision: allow", text)
+
+    def test_poll_still_reports_nothing_when_neither_is_recorded(self):
+        # The honest terminal for an attributed item that carries no content at
+        # all — the decision fallback must not turn this into a fake answer.
+        _, text = self.poll(
+            {"item_id": STORE_ITEM_ID, "state": "answered", "answered_by": "attention-board"}
+        )
+        self.assertIn("ANSWERED: (no answer content recorded; item is answered)", text)
+
     def test_open_item_reads_as_open(self):
         rc, text = self.poll({"item_id": STORE_ITEM_ID, "state": "open"})
         self.assertEqual(rc, 0)
@@ -1089,6 +1121,10 @@ class PollTest(unittest.TestCase):
         # schema keeps the two apart on purpose — so `describe_answer` reads
         # neither for it. It must still not read OPEN: the item DID move, and
         # `OPEN` would invite a caller to keep polling a settled gate.
+        # ⚠️ The decision is now rendered at the poll site, so this card no
+        # longer prints the contentless line a failed delivery produces — the
+        # two used to be indistinguishable, which is what made a settled gate
+        # read as an unanswered one.
         _, text = self.poll(
             {
                 "item_id": STORE_ITEM_ID,
@@ -1099,9 +1135,9 @@ class PollTest(unittest.TestCase):
                 "decision": "allow",
             }
         )
-        self.assertIn("ANSWERED:", text)
+        self.assertIn("ANSWERED: decision: allow", text)
         self.assertNotIn("\nOPEN", text)
-        self.assertIn("item is answered", text)
+        self.assertNotIn("no answer content recorded", text)
 
     def test_attributed_item_with_no_content_names_its_state_not_closed(self):
         # `closed` is a different transition. Saying it here would misdescribe
