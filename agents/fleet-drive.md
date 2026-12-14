@@ -135,7 +135,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
    | **finished** | from step 1, disk facts hold (1b) | reap message drafted |
    | **closed** | a `revive` row whose previous ledger entry carries `nudge: drafted` and whose bucket, open-box count and blocker state are all unchanged this round, and `close-idle-tab.py` exited 0 (5b) | pane closed — render a `CLOSED` line |
    | **wrote-nothing** | from step 1a — ledger row records `ended_at`, task page not modified since `spawned_at`, past the 15-minute grace window, task `execution` with open boxes | report as a failure; draft no nudge |
-   | **stuck** | a `revive` row whose 5c probe returned `stuck` — transcript unchanged two rounds, no tool in flight, no declared wait | render a `RESUMES` line from `stuck-heal.py`'s action; draft no nudge |
+   | **stuck** | a `revive` row whose 5c probe returned `stuck` — transcript unchanged two rounds, no tool in flight, no declared wait | render a `RESUMES` line from `claude-wrapper stuck-heal`'s action; draft no nudge |
 
 5b. **Close a nudged row still idle — the second round.** Run this **before** drafting any nudge, for every candidate step 5 marked `revive`. Read its previous-round ledger entry (loaded in step 3): when it carries `nudge: drafted` **and** this round's bucket, open-box count and blocker state are all unchanged — the same comparison step 3 suppresses on — the nudge was ignored, and the row is closed instead of nudged again.
 
@@ -157,10 +157,10 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
    ```
 
    The three conjuncts are the script's — transcript unchanged for two rounds, no tool in flight, no declared wait — and it prints `-> stuck | not-stuck | unverifiable`. ⚠️ **Never re-derive a conjunct here.** `pkg/stuckidle` pins each one; a second reading written in prose drifts from it, and the drift is silent because both readings look authoritative.
-   - `-> stuck` → run `python3 $P/stuck-heal.py --session "<full session id>" --task "<task name>" --kind idle-no-wait` and copy its `-> <action>` verbatim into a `RESUMES` line. Verdict **`stuck`**.
+   - `-> stuck` → run `claude-wrapper stuck-heal --session "<full session id>" --task "<task name>" --kind idle-no-wait` and copy its `-> <action>` verbatim into a `RESUMES` line. Verdict **`stuck`**.
    - `-> not-stuck` → the row keeps its `revive` verdict; fall through to step 6 and draft the nudge.
    - `-> unverifiable` → verdict **`unverifiable`** (no transcript, or the ledger carried no reading), never a resume. A probe that could not run is not a worker that is fine.
-   ⚠️ **The ladder is not re-run here.** `stuck-heal.py` decides `resume-headless` / `reopen-interactive` / `report-only` and bounds the whole thing to one resume; a leg that picked an action itself would be a second ladder, which is exactly what that script's docstring exists to prevent. ⚠️ **A `report-only` action renders no `RESUMES` line** — the ladder has already spent its rung, so the row is `blocked` and its evidence is the card, not another resume.
+   ⚠️ **The ladder is not re-run here.** `claude-wrapper stuck-heal` decides `resume-headless` / `reopen-interactive` / `report-only` and bounds the whole thing to one resume; a leg that picked an action itself would be a second ladder, which is exactly what that script's docstring exists to prevent. ⚠️ **A `report-only` action renders no `RESUMES` line** — the ladder has already spent its rung, so the row is `blocked` and its evidence is the card, not another resume.
 
 6. **Draft nudges** for `revive` only — the rows 5b did not close and 5c did not restart. Read-only context: name the peer's next unchecked subtask, state that nothing was authorised and nothing was done on its behalf, and that this is not a green light past any gate. For a revive, quote the closer and what earned it — the `routine` class, or the table rows it passed. Never a course correction ("stop that", "work on X instead").
 
