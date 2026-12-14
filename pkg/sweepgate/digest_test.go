@@ -94,20 +94,23 @@ var _ = ginkgo.Describe("computes the digest from the classification, not the pa
 		gomega.Expect(Digest(changed)).To(gomega.Equal(Digest(base())))
 	})
 
-	ginkgo.It("does NOT move on liveness churn between live and parked", func() {
-		live := base()
-		live[0].Liveness = "live"
-		parked := base()
-		parked[0].Liveness = "parked"
-		gomega.Expect(Digest(live)).To(gomega.Equal(Digest(parked)))
+	// ⚠️ Measurement probe (task a867ceb9-76c3-403b-aada-44108dddc246): the
+	// `liveness_dead` term is removed, so NO liveness value moves the digest.
+	// This test is the positive proof the input left the digest.
+	ginkgo.It("does NOT move on any liveness value", func() {
+		for _, liveness := range []string{"", "live", "parked", "none"} {
+			changed := base()
+			changed[0].Liveness = liveness
+			gomega.Expect(Digest(changed)).To(gomega.Equal(Digest(base())))
+		}
 	})
 
-	ginkgo.It("moves when a live owner goes absent", func() {
+	ginkgo.It("does NOT move when a live owner goes absent", func() {
 		live := base()
 		live[0].Liveness = "live"
 		dead := base()
 		dead[0].Liveness = "none"
-		gomega.Expect(Digest(dead)).NotTo(gomega.Equal(Digest(live)))
+		gomega.Expect(Digest(dead)).To(gomega.Equal(Digest(live)))
 	})
 
 	ginkgo.It("moves when a row goes stuck", func() {
@@ -174,10 +177,9 @@ var _ = ginkgo.Describe("computes the digest from the classification, not the pa
 		gomega.Expect(Digest(reversed)).To(gomega.Equal(Digest(base())))
 	})
 
-	ginkgo.It("defaults liveness to none and stuck to false", func() {
+	ginkgo.It("defaults stuck to false", func() {
 		enriched := base()
 		for i := range enriched {
-			enriched[i].Liveness = "none"
 			enriched[i].Stuck = false
 		}
 		gomega.Expect(Digest(enriched)).To(gomega.Equal(Digest(base())))
