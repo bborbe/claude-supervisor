@@ -3531,6 +3531,13 @@ class SweepSeconds(unittest.TestCase):
                      "--step", "sweep_seconds", "--path", "/tmp/whatever")
         self.assertEqual(caught.exception.code, 2)
 
+    def test_it_is_fleet_only(self):
+        # The sweep leg is the fleet round's; a goal/topic receipt has no sweep to measure.
+        self.cli("--start", "--topic", "Recurring Operator Gates")
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--sweep-seconds", "120", "--topic", "Recurring Operator Gates")
+        self.assertEqual(caught.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

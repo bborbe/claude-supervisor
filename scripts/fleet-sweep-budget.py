@@ -165,7 +165,7 @@ def render_terminal(elapsed, share, completed, total, remaining):
     a reader must be able to tell a bounded sweep from a complete one without
     re-deriving anything.
     """
-    left = max(total - completed, 0) if total else 0
+    left = max(total - completed, 0) if total else len(remaining)
     named = ", ".join(remaining) if remaining else "none named"
     return (
         "TERMINAL: fleet sweep share exhausted -- elapsed %ds >= share %ds; "
@@ -259,9 +259,14 @@ def main():
         return REFUSED
 
     share = limit * args.share_percent / 100.0
+    # ⚠️ Validated on EVERY branch, never only on TERMINAL. A mismatched remainder is a
+    # refused read whatever the clock says: checking it only when the share is spent let a
+    # CONTINUE answer a report whose count and names disagree, and the reader would then
+    # carry that malformed pair into the next pass.
+    if refuse_remainder(total, completed, args.remaining):
+        return REFUSED
+
     if elapsed >= share:
-        if refuse_remainder(total, completed, args.remaining):
-            return REFUSED
         print(render_terminal(elapsed, share, completed, total, args.remaining))
         return TERMINAL
 

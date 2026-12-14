@@ -171,6 +171,23 @@ class FleetSweepBudget(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertIn("REFUSED", err)
 
+    def test_a_remainder_that_does_not_match_refuses_before_the_bound_is_spent(self):
+        # The mismatch is a refused READ, not a verdict about the clock: it must be
+        # refused on the CONTINUE path too, or a malformed pair rides into the next pass.
+        self.receipt()
+        rc, out, err = self.check(100, "--completed", "2", "--total", "4",
+                                  "--remaining", "CLASSIFICATION")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("REFUSED", err)
+
+    def test_terminal_without_a_total_counts_the_named_remainder(self):
+        # With --total omitted the line still names the sections, so it must not report
+        # `0 left unread` beside a list of names.
+        self.receipt()
+        rc, out, _ = self.check(700, "--completed", "2", "--remaining", "A", "--remaining", "B")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("2 left unread: A, B", out)
+
     def test_a_share_percent_outside_the_range_refuses(self):
         self.receipt()
         rc, _out, err = self.check(100, "--share-percent", "0")

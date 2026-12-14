@@ -123,11 +123,13 @@ it and carry it on the hand-back:
 python3 "$P/manager-receipt.py" --sweep-seconds <n> --subject "Fleet Manager" --branch fleet
 ```
 
-⚠️ **Never a single pass's duration, and never `0` when the dispatch failed** — omit the call
-rather than recording a guess, and put the reason on the payload. A small number from the
-wrong interval satisfies a cap on a sweep that still overran. The share itself is enforced
-by the sweep leg (`agents/fleet-sweep-reader.md` step 0, `docs/fleet-sweep-budget.md`); this
-round's job is to measure and report it, so a bound hit names the leg that spent it.
+⚠️ **Never a single pass's duration, and never `0` when the dispatch failed** — omit the
+`--sweep-seconds` call rather than recording a guess, put the reason on the payload, and
+emit `sweep_seconds=not-run` on the hand-back (the field is always present; it is a required
+key). A small number from the wrong interval satisfies a cap on a sweep that still overran.
+The share itself is enforced by the sweep leg (`agents/fleet-sweep-reader.md` step 0,
+`docs/fleet-sweep-budget.md`); this round's job is to measure and report it, so a bound hit
+names the leg that spent it.
 
 ⚠️ **The budget is a CALL, not a rule you remember.** Before dispatching each leg, and again
 before waiting on one that has not returned, run:
@@ -247,7 +249,7 @@ is the verdict's business. Its body is a one-line summary; nothing reads it.
 including the zeros:
 
 ```text
-round=<id> · digest=<path> · parks=<path> · sweep_seconds=<n>
+round=<id> · digest=<path> · parks=<path> · sweep_seconds=<n|not-run>
 progressing=<n> · stalled=<n> · parked=<n> · finished=<n> · held=<n> · orphan=<n> · collision=<n> · unmanaged=<n>
 revived=<n> · blocked=<n> · reaped=<n>
 legs=<n> · restarted=<n> · resumed=<n> · parked-due=<n> · nudged=<n> · undelivered=<n>
@@ -255,9 +257,11 @@ managers-reaped=<n> · parks-answered=<n> · parks-routed=<n> · parks-escalated
 ```
 
 ⚠️ **`sweep_seconds` is the sweep leg's dispatch-to-return wall clock**, in whole seconds —
-never a single pass, and never `0` for a dispatch that failed (omit the field and name the
-reason on the payload). It is what makes a bound hit attributable: without it, `revived=not-run`
-names no cause, and the manager cannot tell a slow sweep from a dead fleet. The share that
+never a single pass, and never `0` for a dispatch that failed: the field is **always**
+emitted (it is a required hand-back key), with `sweep_seconds=not-run` and the reason on
+the payload when the sweep did not return. It is what makes a bound hit attributable:
+without it, `revived=not-run` names no cause, and the manager cannot tell a slow sweep from
+a dead fleet. The share that
 bounds it is `agents/fleet-sweep-reader.md` step 0.
 
 ⚠️ **`parks=` is the own-parks report, and it is row 7's input.** Write the

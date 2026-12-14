@@ -2824,6 +2824,9 @@ def main() -> int:
     if a.sweep_seconds is not None:
         # Fleet-tier measurement: the sweep leg's own wall clock. Not a step artifact, so
         # it never reaches `--record`/`fields`; the receipt's top level is its home.
+        if a.branch != "fleet":
+            ap.error("--sweep-seconds is fleet-only: the sweep leg is the fleet round's, "
+                     "and a goal/topic receipt has no sweep to measure. Pass --branch fleet.")
         return record_sweep_seconds(subject, a.branch, a.sweep_seconds)
     if a.record_verdict or a.record_outcome:
         # Goal verdicts ride the goal/topic receipt only; the fleet tier owes none.
