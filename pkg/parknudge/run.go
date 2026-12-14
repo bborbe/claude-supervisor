@@ -109,10 +109,10 @@ func NudgeLine(n Nudge) string {
 }
 
 // RenderText writes one NUDGE line per nudge, then exactly one summary line.
-func RenderText(w io.Writer, res Result) error {
+func RenderText(ctx context.Context, w io.Writer, res Result) error {
 	for _, n := range res.Nudges {
 		if _, err := fmt.Fprintln(w, NudgeLine(n)); err != nil {
-			return errors.Wrapf(context.Background(), err, "write nudge line failed")
+			return errors.Wrapf(ctx, err, "write nudge line failed")
 		}
 	}
 	_, err := fmt.Fprintln(w, SummaryLine(res))
@@ -151,7 +151,7 @@ type resultJSON struct {
 }
 
 // RenderJSON writes the `--json` object.
-func RenderJSON(w io.Writer, res Result) error {
+func RenderJSON(ctx context.Context, w io.Writer, res Result) error {
 	body := resultJSON{
 		ThresholdMin: res.LimitMin,
 		Nudges:       []nudgeJSON{},
@@ -184,7 +184,7 @@ func RenderJSON(w io.Writer, res Result) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", " ")
 	if err := enc.Encode(body); err != nil {
-		return errors.Wrapf(context.Background(), err, "write json failed")
+		return errors.Wrapf(ctx, err, "write json failed")
 	}
 	return nil
 }

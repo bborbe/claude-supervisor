@@ -53,7 +53,7 @@ func ReadLedger(ctx context.Context, path string) (Ledger, error) {
 // previous one intact.
 func WriteLedger(ctx context.Context, path string, ledger Ledger) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return errors.Wrapf(ctx, err, "create ledger dir %q failed", dir)
 	}
 	if ledger == nil {
@@ -90,7 +90,7 @@ func WriteLedger(ctx context.Context, path string, ledger Ledger) error {
 // cannot both read the same "not yet nudged" ledger and both send.
 func WithLedgerLock(ctx context.Context, path string, fn func(ctx context.Context) error) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return errors.Wrapf(ctx, err, "create ledger dir %q failed", dir)
 	}
 	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)

@@ -94,7 +94,7 @@ var _ = Describe("Parity with scripts/park-nudge.py", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		var buf bytes.Buffer
-		Expect(parknudge.RenderJSON(&buf, parknudge.Result{Stats: stats, Live: 4, LimitMin: 15})).To(Succeed())
+		Expect(parknudge.RenderJSON(ctx, &buf, parknudge.Result{Stats: stats, Live: 4, LimitMin: 15})).To(Succeed())
 		out := buf.String()
 		for _, key := range []string{
 			`"threshold_min"`, `"nudges"`, `"summary"`, `"watching"`, `"over"`,
