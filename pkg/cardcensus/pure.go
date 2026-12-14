@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -215,4 +216,41 @@ func WaitSeconds(item map[string]any) *float64 {
 func rawText(value any) string {
 	text, _ := value.(string)
 	return text
+}
+
+// uuidPattern is the shape a session id must have to be looked up at all.
+var uuidPattern = regexp.MustCompile(
+	`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// IsManagerSession reports whether `sid` is a registered manager session.
+//
+// ⚠️ **Absence is the signal: a session with no file is a WORKER, and a read failure must
+// never promote a worker into the producer class.** The uuid gate runs first so a malformed
+// id cannot probe the filesystem at all.
+func IsManagerSession(sid string, exists func(path string) bool) bool {
+	if !uuidPattern.MatchString(sid) {
+		return false
+	}
+	return exists(sid + ".json")
+}
+
+// ProducerClass is `manager-produced` / `cron-produced`, or "" for a worker's card.
+//
+// ⚠️ **`producer_kind` names `manager` and `cron` directly; a manager SESSION is filed as
+// `session`**, so it is resolved through the worker-manager registry by its `producer_id`.
+// Never resolve by `target` or by the anchor page — the census's ledger carries no tier, and
+// keying role on the anchor **exported the fleet manager as a worker** (measured 2026-11-11).
+func ProducerClass(item map[string]any, exists func(path string) bool) string {
+	kind := strings.ToLower(strings.TrimSpace(rawText(item["producer_kind"])))
+	switch kind {
+	case "cron":
+		return "cron-produced"
+	case "manager":
+		return "manager-produced"
+	case "session":
+		if IsManagerSession(rawText(item["producer_id"]), exists) {
+			return "manager-produced"
+		}
+	}
+	return ""
 }

@@ -145,3 +145,39 @@ var _ = Describe("the remaining pure readers", func() {
 			"a negative wait would drag an average down and hide a real slow card")
 	})
 })
+
+var _ = Describe("producer classification", func() {
+	manager := "12345678-1234-1234-1234-123456789abc"
+	existsOnly := func(path string) bool { return path == manager+".json" }
+
+	It("treats a session with no registry file as a WORKER", func() {
+		Expect(cardcensus.IsManagerSession("aaaaaaaa-1234-1234-1234-123456789abc", existsOnly)).
+			To(BeFalse(), "absence is the signal")
+		Expect(cardcensus.IsManagerSession(manager, existsOnly)).To(BeTrue())
+	})
+
+	It("refuses to probe the filesystem for a malformed id", func() {
+		called := false
+		cardcensus.IsManagerSession("not-a-uuid", func(string) bool { called = true; return true })
+		Expect(called).To(BeFalse(), "the uuid gate runs before any filesystem probe")
+	})
+
+	It("resolves a manager SESSION through the registry, never by the anchor", func() {
+		// ⚠️ A session filed as `session` whose id is a registered manager is
+		// manager-produced; keying role on the anchor exported the fleet manager as a
+		// worker (measured 2026-11-11).
+		Expect(cardcensus.ProducerClass(
+			map[string]any{"producer_kind": "session", "producer_id": manager}, existsOnly)).
+			To(Equal("manager-produced"))
+		Expect(cardcensus.ProducerClass(
+			map[string]any{"producer_kind": "session", "producer_id": "not-a-manager"}, existsOnly)).
+			To(BeEmpty())
+	})
+
+	It("reads cron and manager directly", func() {
+		Expect(cardcensus.ProducerClass(map[string]any{"producer_kind": "cron"}, existsOnly)).
+			To(Equal("cron-produced"))
+		Expect(cardcensus.ProducerClass(map[string]any{"producer_kind": "MANAGER"}, existsOnly)).
+			To(Equal("manager-produced"))
+	})
+})
