@@ -651,6 +651,11 @@ class Scope:
         Admit only when the session resolves to exactly one page whose title is in this
         manager's own scope. Everything else refuses: unresolved scope, no page, two pages, a
         foreign goal, a page declaring none.
+
+        ⚠️ **One rung admits on the routing instead of the page.** The registered Fleet Manager
+        (`is_fleet_manager`) admits a card whose stored `target` is `fleet` — the escalation
+        ladder's own decision — and refuses every other target explicitly, because its scope is
+        every goal and the page checks below would otherwise admit any card at all.
         """
         if not self.resolved:
             return False, "scope unresolved: %s" % (self.reason or "no page for this manager")

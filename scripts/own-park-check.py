@@ -61,6 +61,10 @@ def verdict(self_id, worker_sid, ledger, scope=None, target=""):
     ⚠️ **`scope` is optional and its absence is not a refusal.** A caller with no vault walk
     keeps exactly the pre-existing spawn-edge behaviour; the widening is opt-in at the call
     site, never a hidden default.
+
+    `target` is the card's stored routing target, forwarded to `scope.admission()` — the fleet
+    tier is admitted on it (`target: fleet`), so a caller that omits it can never answer a
+    fleet-routed card. It never widens the spawn edge.
     """
     if not self_id:
         return False, "no --self session id"
