@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.495.5
+## Unreleased
 
 - fix: **A vault-api timeout is reported as `vault-api timed out after <bound> for <path>` instead of `vault-api unavailable`, so a manager stops reading a slow service as a dead one.** `HTTPVaultAPIClient.get()` and `getOptional()` wrapped `ErrVaultAPIUnavailable` on any `client.Do` failure and discarded the transport error, so a timeout, a connection refusal and a DNS failure all rendered `call vault-api: vault-api unavailable`. The transport failure is now classified as one of `ErrVaultAPITimeout`, `ErrVaultAPIConnectionRefused` or `ErrVaultAPIUnreachable`; the timeout message carries the configured bound (5 s) and the request path, and `isVaultAPIOutage` keeps callers that test `ErrVaultAPIUnavailable` behaving as before. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `pkg/flagged_tick_stale.go`, `CHANGELOG.md`. Task: 5ecc59b1-2997-4f7f-88f4-f7076864e619
+
+## v0.495.5
 
 - fix: **the claude-wrapper cask no longer runs a `--version` probe in its post-install hook, so `brew upgrade --cask claude-wrapper` stops reverting.** The probe executed the staged binary under a 10 s bound, but Homebrew runs the hook sandboxed where the signing step cannot reach the login keychain: the staged copy is still ad-hoc signed (`Identifier=a.out`), Gatekeeper blocks the exec, the bound SIGKILLs it (exit 137) and brew purges the new version and relinks the old one — measured 2026-12-14 on `0.493.0 -> 0.495.1` at 19:28 (Gatekeeper prompt, `AMFI: … has no CMS blob?`, `amfid -423`, `ASP: Security policy would not allow process`) and on `0.495.1 -> 0.495.2` at 19:59 (probe `exited with 137`, revert). Signing happens after the install — the local-autosign watcher and the launchd shim's sign-local-binary before exec — so the probe only ever ran on unsigned bytes. `scripts/check-cask-install-guard.sh` now asserts the probe stays gone (`sleep 10` absent) and counts 2 mandatory hook steps; `make version-smoke` in CI covers a binary that blocks before `main`. Change set: `.goreleaser.yaml`, `scripts/check-cask-install-guard.sh`, `CHANGELOG.md`. Task: fe783a25-709b-41e2-98fd-edc4edbadc74
 
