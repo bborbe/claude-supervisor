@@ -109,6 +109,10 @@ var _ = ginkgo.Describe("policy", func() {
 				"f=/tmp/x; head -1 \"$f\""),
 			ginkgo.Entry("assignments ahead of an allowed command",
 				"a=1 b=2; ls -la"),
+			// Not drawn from the parked log: a literal allowlist of the quoted
+			// strings must not be able to pass the fixture set.
+			ginkgo.Entry("git -C show --stat",
+				"git -C %s show --stat HEAD"),
 		)
 
 		ginkgo.DescribeTable("still refuses a shape that is not read-only",
