@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bborbe/claude-supervisor/pkg/goalsdecl"
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 )
 
 // goalsHeading is the section heading the member list lives under.
@@ -121,7 +121,7 @@ func GoalsOf(text string) map[string]bool {
 		}
 	}
 	out := map[string]bool{}
-	for _, name := range goalsdecl.GoalNames(frontmatter) {
+	for _, name := range goalsdeclaration.GoalNames(frontmatter) {
 		out[name] = true
 	}
 	return out
