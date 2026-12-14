@@ -67,7 +67,8 @@ func isVaultAPIOutage(err error) bool {
 	return stderrors.Is(err, ErrVaultAPIUnavailable) ||
 		stderrors.Is(err, ErrVaultAPITimeout) ||
 		stderrors.Is(err, ErrVaultAPIConnectionRefused) ||
-		stderrors.Is(err, ErrVaultAPIUnreachable)
+		stderrors.Is(err, ErrVaultAPIUnreachable) ||
+		stderrors.Is(err, ErrVaultAPIFilterUnsupported)
 }
 
 // vaultAPITransportError classifies a failed HTTP round trip into one of the

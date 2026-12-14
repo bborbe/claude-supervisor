@@ -48,6 +48,7 @@ var _ = ginkgo.Describe("ListRunning fallback policy", func() {
 		// A timeout is an outage (classified as ErrVaultAPITimeout on master), never
 		// the filter-unsupported sentinel that triggers the fallback.
 		gomega.Expect(isVaultAPIOutage(err)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPITimeout)).To(gomega.BeTrue())
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIFilterUnsupported)).To(gomega.BeFalse())
 		// One request: the filtered read. A second would be the 54.6 MB full list.
 		gomega.Expect(calls.Load()).To(gomega.BeEquivalentTo(1))
