@@ -166,6 +166,11 @@ EXIT_REFUSED = 15
 # brake, measured from the live clock, not a retrospective verdict on a finished round).
 # The round is STALLED: it ran longer than this subject ever runs.
 EXIT_OVER_BUDGET = 16
+# The round ran past its duration budget AND recorded no sweep artifact. A fourth
+# state: distinct from `EXIT_OVER_BUDGET` (16 — the round produced its sweep, just
+# slowly) and from `EXIT_SKIPPED` (11 — a round that owes a step inside its budget).
+# The round was over budget and its sweep produced nothing at all.
+EXIT_NO_ARTIFACT = 17
 
 # The positive marker a skipped round prints.
 #
@@ -189,6 +194,13 @@ REFUSED_SENTINEL = "REFUSED LEG"
 # 11 439 s old). This marker makes the opposite claim — the round's own span was too
 # long — so reusing `SENTINEL` would re-open exactly the conflation that repair closed.
 OVER_BUDGET_SENTINEL = "ROUND OVER BUDGET"
+
+# The positive marker a round prints when it ran past its budget and recorded no sweep
+# artifact at all. Deliberately NOT `SENTINEL` and NOT `OVER_BUDGET_SENTINEL`: the round
+# is not merely incomplete (a short round with no sweep is `INCOMPLETE ROUND`) and not
+# merely slow (a sweep that landed after a long run is `ROUND OVER BUDGET`) — it ran
+# long and its sweep produced nothing.
+NO_ARTIFACT_SENTINEL = "NO-ARTIFACT ROUND"
 
 # The refusal a producer emits instead of its normal payload: `<TOOL>-REFUSED: <why>`.
 # `who-needs-me.py` documents exactly this prefix (`WHO-NEEDS-ME-REFUSED:`), and the
@@ -2384,6 +2396,48 @@ def _over_budget(s: str, d: dict, started: float, limit: float) -> bool:
     return True
 
 
+def _no_artifact(s: str, d: dict, started: float, now: float,
+                 branch: str = "", tier: str = "goal") -> bool:
+    """True (and prints the verdict) when a round ran past its budget and recorded no sweep.
+
+    ⚠️ **The observable is the ABSENT `fields.sweep`** — `record()` writes a field only
+    when the leg records it, so a sweep that was dispatched and died without producing
+    leaves the field out. This is NOT a payload-mtime-vs-`recorded_at` check:
+    `recorded_at` in the predispatch store is an identity ("when the digest last
+    changed"), not a freshness value, and a quiet tick writes nothing — that probe would
+    fire on healthy rounds.
+
+    ⚠️ **The clock is `elapsed = now - started`, not the artifact span.** `_over_budget`
+    measures `_round_end_within(d, started, started + limit) - started`; a leg that hangs
+    after the earlier artifacts landed has no artifact at the hang, so a span-based check
+    would read `INCOMPLETE ROUND` on the motivating sample (round `1797259267`: sweep
+    dispatched over 155 rows, 17 min, nothing produced).
+
+    ⚠️ **An entirely empty `fields` stays `EXIT_SKIPPED`** — the existing
+    `skipped: receipt — … recorded no artifact` verdict. This term fires only when the
+    round recorded SOME artifact and `sweep` is the missing one, and only above the
+    duration budget: below it, a missing sweep is the ordinary `skipped: sweep` case.
+    """
+    # Only a round that OWES a sweep can lack one: the fleet tier's steps are
+    # (`re-arm`, `digest`) — `sweep` is not among them, so a fleet round would read as
+    # no-artifact on every over-budget tick.
+    if "sweep" not in steps_for(branch, tier):
+        return False
+    budget_seconds = duration_budget(s, started)
+    if budget_seconds is None:
+        return False
+    fields = d.get("fields") or {}
+    if not fields or fields.get("sweep"):
+        return False
+    elapsed = max(now - started, 0.0)
+    if elapsed <= budget_seconds:
+        return False
+    print(f"{NO_ARTIFACT_SENTINEL} — ran {int(elapsed)}s, duration budget "
+          f"{math.ceil(budget_seconds)}s; no sweep artifact recorded — the round ran past "
+          f"its budget and produced nothing")
+    return True
+
+
 def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -> int:
     now = time.time() if now is None else now
     s = slug(topic, branch)
@@ -2416,6 +2470,11 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         span = max(round_end - started, 0.0)
         skipped, refused = _skips(s, branch, d, started, span, round_end, tier)
         _write_debt_for(s, branch, skipped)
+        # ⚠️ BEFORE the `skipped` print loop and return: a round that ran past its budget
+        # with no sweep artifact is NO-ARTIFACT ROUND (17), not merely INCOMPLETE ROUND
+        # (11) — printing both sentinels would contradict itself.
+        if _no_artifact(s, d, started, now, branch, tier):
+            return EXIT_NO_ARTIFACT
         for step, why in skipped:
             print(f"{SENTINEL} — skipped: {step} — {why}")
         for step, why in refused:
@@ -2434,6 +2493,11 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
     skipped, refused = _skips(s, branch, d, started, limit, now, tier)
     _write_debt_for(s, branch, skipped)
 
+    # ⚠️ BEFORE the `skipped` print loop and return, same as the lapsed branch: a round
+    # past its budget with no sweep artifact is NO-ARTIFACT ROUND (17), not merely
+    # INCOMPLETE ROUND (11) — printing both sentinels would contradict itself.
+    if _no_artifact(s, d, started, now, branch, tier):
+        return EXIT_NO_ARTIFACT
     for step, why in skipped:
         print(f"{SENTINEL} — skipped: {step} — {why}")
     for step, why in refused:
