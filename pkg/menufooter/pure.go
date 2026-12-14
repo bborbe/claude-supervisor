@@ -106,3 +106,54 @@ func Sweep(panes []SweepRow, read func(paneID string) ([]string, bool)) ([]Sweep
 	}
 	return rows, unreadable, true
 }
+
+// SelfTest runs both controls and returns whether they all hold, plus the report lines.
+//
+// ⚠️ **A probe that has never been red is not known to be capable of red**, so the
+// positive control is asserted FIRST and the negative one is not optional: it pins the
+// exact string that produced the 2026-10-16 false report. A test that used a synthetic
+// negative would not have caught the real one.
+func SelfTest() (bool, []string) {
+	var out []string
+	ok := true
+
+	positive := []string{
+		"some ordinary pane text",
+		"Enter to select · ↑/↓ to navigate · Esc to cancel",
+	}
+	got := FooterInLines(positive)
+	out = append(out, "  positive control (a rendered footer)      -> "+
+		boolText(got)+"  (must be True)")
+	ok = ok && got
+
+	negative := []string{
+		NeverAToken,
+		"⏵⏵ auto mode on · " + NeverAToken + " · esc to interrupt",
+	}
+	got = FooterInLines(negative)
+	out = append(out, "  negative control (bare tool name only)    -> "+
+		boolText(got)+"  (must be False)")
+	ok = ok && !got
+
+	// ⚠️ The containment trap, pinned directly: the token present MID-line is content,
+	// not a render. This is the 2026-10-03 measurement, in one line.
+	midLine := []string{"the runbook says Enter to select is the question-modal anchor"}
+	got = FooterInLines(midLine)
+	out = append(out, "  mid-line token (prose about a modal)      -> "+
+		boolText(got)+"  (must be False)")
+	ok = ok && !got
+
+	empty := FooterInLines(nil)
+	out = append(out, "  empty screen                              -> "+
+		boolText(empty)+"  (must be False)")
+	ok = ok && !empty
+	return ok, out
+}
+
+// boolText renders a bool the way Python's f-string does.
+func boolText(value bool) string {
+	if value {
+		return "True"
+	}
+	return "False"
+}
