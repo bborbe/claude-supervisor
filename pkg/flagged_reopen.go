@@ -203,7 +203,7 @@ func (r *flaggedReopener) reopenHeadless(
 	// Exec'd through the launcher when it resolves, so the child carries the
 	// script's model exports and effort; otherwise the bare-`claude` options it
 	// always had.
-	if launcher := ResolveLauncherPath(target.Launcher); launcher != "" {
+	if launcher := ExecLauncherPath(target.Launcher); launcher != "" {
 		options.Launcher = launcher
 	} else {
 		options.Model = LauncherModel(target.Launcher)

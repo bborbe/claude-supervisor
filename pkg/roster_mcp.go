@@ -661,7 +661,7 @@ func (s *RosterToolServer) headlessLauncher(
 	if launcher, _ := TaskLauncher(ctx, s.VaultAPI, vault.Name, body.Task); launcher != "" {
 		// Validated like a vault launcher: the value is now EXECUTED, not only read.
 		if err := validateLauncher(ctx, launcher, "launcher", vault.Name); err == nil {
-			if resolved := ResolveLauncherPath(launcher); resolved != "" {
+			if resolved := ExecLauncherPath(launcher); resolved != "" {
 				return resolved
 			}
 		}
@@ -672,11 +672,7 @@ func (s *RosterToolServer) headlessLauncher(
 		glog.V(2).Infof("headless launcher: vault %q has none: %v", vault.Name, err)
 		return ""
 	}
-	resolved := ResolveLauncherPath(launcher)
-	if resolved == "" {
-		glog.V(2).Infof("headless launcher: vault %q launcher %q not found on PATH", vault.Name, launcher)
-	}
-	return resolved
+	return ExecLauncherPath(launcher)
 }
 
 // headlessMCPConfigs returns the MCP config files a headless spawn must hand its

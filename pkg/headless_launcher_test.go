@@ -215,12 +215,18 @@ var _ = ginkgo.Describe("headless launcher exec", func() {
 			server *RosterToolServer
 		)
 
-		writeLauncher := func(name string, mode os.FileMode) string {
+		writeScript := func(name string, mode os.FileMode, modeFlag string) string {
 			path := filepath.Join(dir, name)
 			gomega.Expect(os.WriteFile(path, []byte(
-				"#!/bin/sh\nexec claude --model \""+deepseek+"\" --mcp-config="+dir+"/mcp.json \"$@\"\n"), mode)).
+				"#!/bin/sh\nexec claude --model \""+deepseek+"\""+modeFlag+" --mcp-config="+dir+"/mcp.json \"$@\"\n"), mode)).
 				To(gomega.Succeed())
 			return path
+		}
+
+		// writeLauncher writes a launcher that reads CC_PERMISSION_MODE, as every
+		// cc-* launcher does since bborbe/scripts v0.23.0.
+		writeLauncher := func(name string, mode os.FileMode) string {
+			return writeScript(name, mode, ` --permission-mode "${CC_PERMISSION_MODE:-auto}"`)
 		}
 
 		serverWith := func(launcher string) *RosterToolServer {
@@ -266,6 +272,24 @@ var _ = ginkgo.Describe("headless launcher exec", func() {
 				Vault: "test-vault", Task: taskTitle,
 			}, dir, "auto", "test-vault")
 			gomega.Expect(options.Launcher).To(gomega.Equal(taskLauncher))
+		})
+
+		// A launcher that never reads CC_PERMISSION_MODE would start its worker in
+		// its own default while the reply reports the wrapper's mode.
+		ginkgo.It("falls back to bare claude when the launcher does not read CC_PERMISSION_MODE", func() {
+			gomega.Expect(os.WriteFile(filepath.Join(dir, "mcp.json"), []byte("{}"), 0o600)).To(gomega.Succeed())
+			server = serverWith(writeScript("cc-old", 0o700, ` --permission-mode "${PERMISSION_MODE:-auto}"`))
+			options := server.headlessSpawnOptions(ctx, spawnAgentArgs{Vault: "test-vault"}, dir, "acceptEdits", "test-vault")
+			gomega.Expect(options.Launcher).To(gomega.BeEmpty())
+			gomega.Expect(options.Model).To(gomega.Equal(deepseek))
+			gomega.Expect(options.MCPConfigs).To(gomega.Equal([]string{dir + "/mcp.json"}))
+			gomega.Expect(options.PermissionMode).To(gomega.Equal("acceptEdits"))
+		})
+
+		ginkgo.It("ExecLauncherPath refuses a launcher without CC_PERMISSION_MODE and takes one with it", func() {
+			gomega.Expect(ExecLauncherPath(writeScript("cc-old", 0o700, ""))).To(gomega.BeEmpty())
+			with := writeLauncher("cc-new", 0o700)
+			gomega.Expect(ExecLauncherPath(with)).To(gomega.Equal(with))
 		})
 
 		ginkgo.It("falls back to the parsed model and mcp configs when the launcher cannot be exec'd", func() {

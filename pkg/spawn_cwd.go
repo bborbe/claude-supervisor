@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 // Vault is one entry of `vault-cli config list --output json`.
@@ -431,6 +432,43 @@ func ResolveLauncherPath(launcher string) string {
 		return ""
 	}
 	return absolute
+}
+
+// launcherPermissionModeCarrier is the variable a cc-* launcher reads as its
+// --permission-mode override (bborbe/scripts v0.23.0 and later).
+const launcherPermissionModeCarrier = "CC_PERMISSION_MODE"
+
+// ExecLauncherPath returns the launcher a headless child may be exec'd through,
+// or "" when the child must keep the bare-`claude` path.
+//
+// On top of ResolveLauncherPath, the script text must mention
+// CC_PERMISSION_MODE. A launcher that ignores it starts its worker in its own
+// default (`auto`) while the wrapper reports the mode it resolved — the
+// accepted-and-quietly-ignored class this repo refuses — so such a launcher is
+// not exec'd. Each fallback is logged as a warning: it is a degraded worker the
+// operator should see, not routine noise.
+func ExecLauncherPath(launcher string) string {
+	resolved := ResolveLauncherPath(launcher)
+	if resolved == "" {
+		if strings.TrimSpace(launcher) != "" {
+			glog.Warningf("launcher %q is not an executable on PATH; headless child falls back to bare claude", launcher)
+		}
+		return ""
+	}
+	// #nosec G304 -- the path is the operator's own launcher, resolved from vault-cli config.
+	raw, err := os.ReadFile(resolved)
+	if err != nil {
+		glog.Warningf("launcher %q cannot be read (%v); headless child falls back to bare claude", resolved, err)
+		return ""
+	}
+	if !strings.Contains(string(raw), launcherPermissionModeCarrier) {
+		glog.Warningf(
+			"launcher %q does not read %s, so it would ignore the wrapper's permission mode; headless child falls back to bare claude",
+			resolved, launcherPermissionModeCarrier,
+		)
+		return ""
+	}
+	return resolved
 }
 
 // LauncherModel reads a launcher script and returns its model, or "".
