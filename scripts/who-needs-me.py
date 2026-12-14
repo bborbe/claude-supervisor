@@ -643,7 +643,7 @@ def _pid_ttys():
     """
     try:
         proc = subprocess.run(
-            ["claude-wrapper", "fleet-colours", "--pid-ttys"],
+            [CLAUDE_WRAPPER, "fleet-colours", "--pid-ttys"],
             capture_output=True, text=True, timeout=30,
         )
         if proc.returncode != 0:

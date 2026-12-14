@@ -63,7 +63,7 @@ var _ = Describe("fleet colours", func() {
 		// ⚠️ `scripts/fleet-board.py` reads `r["session_id"]` and `r.get("colour")`, and a
 		// `KeyError` there is NOT in its caught tuple — so a tagless `Row` crashes every
 		// board render that has one live session. This pins the wire shape, not the struct.
-		pane := "7"
+		pane := 7
 		census := fleetcolours.Census{
 			Rows: []fleetcolours.Row{{
 				SessionID: "abc", Colour: "cyan", Name: "n", Project: "p/x",
@@ -132,7 +132,7 @@ var _ = Describe("fleet colours", func() {
 })
 
 var _ = Describe("Render", func() {
-	row := func(colour, sid, project string, pane *string) fleetcolours.Row {
+	row := func(colour, sid, project string, pane *int) fleetcolours.Row {
 		return fleetcolours.Row{Colour: colour, SessionID: sid, Project: project, Pane: pane}
 	}
 
@@ -147,7 +147,7 @@ var _ = Describe("Render", func() {
 	})
 
 	It("prints the pane split when the query succeeded", func() {
-		pane := "1"
+		pane := 1
 		out := fleetcolours.Render([]fleetcolours.Row{row("green", "abcdef123456", "p/x", &pane)}, true)
 		Expect(out).To(ContainSubstring("1 in a wezterm pane"))
 		Expect(out).To(ContainSubstring("0 headless"))

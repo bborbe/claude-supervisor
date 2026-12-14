@@ -1100,7 +1100,7 @@ def colour_census():
     # call returns {} — "not recorded" — which must never be read as "no managers".
     try:
         proc = subprocess.run(
-            ["claude-wrapper", "fleet-colours", "--json"],
+            [CLAUDE_WRAPPER, "fleet-colours", "--json"],
             capture_output=True, text=True, timeout=30,
         )
         if proc.returncode != 0:

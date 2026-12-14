@@ -4,12 +4,12 @@
     "expected": "—"
   },
   {
-    "cwd": "/Users/bborbe/Documents/workspaces/x",
+    "cwd": "/Users/alice/Documents/workspaces/x",
     "expected": "workspaces/x"
   },
   {
-    "cwd": "/Users/bborbe/x",
-    "expected": "bborbe/x"
+    "cwd": "/Users/alice/x",
+    "expected": "alice/x"
   },
   {
     "cwd": "/a/b/c/d",
@@ -20,7 +20,7 @@
     "expected": "—"
   },
   {
-    "cwd": "/Users/bborbe",
-    "expected": "bborbe"
+    "cwd": "/Users/alice",
+    "expected": "alice"
   }
 ]

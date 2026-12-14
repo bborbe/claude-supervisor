@@ -84,8 +84,8 @@ type Row struct {
 	// provenance of every colour printed, so a reader can re-read the same file.
 	Transcript string `json:"transcript"`
 	// Pane is the wezterm pane id, or nil when the pane is UNKNOWN — not when the
-	// session is known to be headless.
-	Pane *string `json:"pane"`
+	// session is known to be headless. It is an int like the Python's `pane_id`.
+	Pane *int `json:"pane"`
 }
 
 // Census is the census's whole answer.
@@ -108,7 +108,7 @@ type Config struct {
 	// PIDTTYs overrides the `ps` probe, for tests.
 	PIDTTYs func(ctx context.Context) (map[int]string, bool)
 	// PaneTitles overrides the `wezterm cli list` probe, for tests.
-	PaneTitles func(ctx context.Context) (map[string]string, bool)
+	PaneTitles func(ctx context.Context) (map[string]int, bool)
 }
 
 // Counts returns the colour histogram over rows.
@@ -293,8 +293,14 @@ func LastColour(path string) (string, bool) {
 			// continues into the one after it.
 			window = append(append(make([]byte, 0, len(chunk)+len(carry)), chunk...), carry...)
 		}
-		if colour, found, _ := scanBackwards(window, start > 0); found {
+		if colour, found, needMore := scanBackwards(window, start > 0); found {
 			return colour, true
+		} else if needMore {
+			// The window's first line starts before this chunk — a line longer than
+			// colourChunk. Keep the whole window so the next earlier chunk completes it.
+			carry = append(carry[:0], window...)
+			end = start
+			continue
 		}
 		// ⚠️ Carry the chunk's LEADING partial line unconditionally, never only when the
 		// scan asked for it. A record straddling the boundary whose marker falls in the
@@ -404,7 +410,7 @@ func parsePSTtys(out []byte) map[int]string {
 // caller may read it as "the fleet is headless". An empty map is reserved for a
 // WezTerm that answered with zero panes — a real empty answer that must keep
 // working.
-func probePaneTitles(ctx context.Context, cfg Config) (map[string]string, bool) {
+func probePaneTitles(ctx context.Context, cfg Config) (map[string]int, bool) {
 	if cfg.PaneTitles != nil {
 		return cfg.PaneTitles(ctx)
 	}
@@ -423,12 +429,12 @@ func probePaneTitles(ctx context.Context, cfg Config) (map[string]string, bool) 
 	if err := json.Unmarshal(out, &panes); err != nil {
 		return nil, false
 	}
-	byTTY := make(map[string]string, len(panes))
+	byTTY := make(map[string]int, len(panes))
 	for _, pane := range panes {
 		if pane.TTYName == "" {
 			continue
 		}
-		byTTY[pane.TTYName] = strconv.Itoa(pane.PaneID)
+		byTTY[pane.TTYName] = pane.PaneID
 	}
 	return byTTY, true
 }

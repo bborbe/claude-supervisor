@@ -7,13 +7,16 @@ package main
 import (
 	"context"
 	"os"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetcolours"
 )
 
 // `claude-wrapper fleet-colours` — each session's live agent colour.
-//
-// ⚠️ The `.py` stays until the SC2 diff and the three SC3 probes are quoted.
+
+// fleetColoursTimeout bounds each probe from the subcommand wiring; the package also
+// bounds its own external queries, but the wiring must not hand it an unbounded context.
+const fleetColoursTimeout = 15 * time.Second
 
 func init() {
 	registerSubcommand("fleet-colours", func(argv []string) int {
@@ -35,12 +38,16 @@ func fleetColoursDeps() fleetcolours.MainDeps {
 			return err == nil && info.IsDir()
 		},
 		TTys: func() (map[int]string, bool) {
-			return fleetcolours.PIDTTYsOf(context.Background(), fleetcolours.Config{})
+			ctx, cancel := context.WithTimeout(context.Background(), fleetColoursTimeout)
+			defer cancel()
+			return fleetcolours.PIDTTYsOf(ctx, fleetcolours.Config{})
 		},
 		Read: func(prefix string) fleetcolours.Census {
 			// A zero Config reads the operator's own machine, which is what the
 			// command does — the package's own contract.
-			return fleetcolours.Read(context.Background(), fleetcolours.Config{}, prefix)
+			ctx, cancel := context.WithTimeout(context.Background(), fleetColoursTimeout)
+			defer cancel()
+			return fleetcolours.Read(ctx, fleetcolours.Config{}, prefix)
 		},
 	}
 }
