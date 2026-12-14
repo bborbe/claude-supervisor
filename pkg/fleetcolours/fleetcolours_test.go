@@ -151,7 +151,7 @@ var _ = ginkgo.Describe("Read", func() {
 
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
-			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{11: "/dev/ttys001"}, true },
+			PIDTTYs: func(context.Context) (map[int]string, bool) { return map[int]string{11: "/dev/ttys001"}, true },
 			// A failed wezterm query: false, never an empty map.
 			PaneTitles: func(context.Context) (map[string]string, bool) { return nil, false },
 		}, "")
