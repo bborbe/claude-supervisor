@@ -1,18 +1,24 @@
 name: release-asset-guard
 
 # The release watcher cuts the tag and creates the GitHub Release from a
-# keychain-less Job, so it cannot attach the goreleaser assets. Those are
-# attached only by a manual `scripts/release.sh` run on the tagged commit. A
-# tag nobody ran that on publishes with zero assets, and the gap is otherwise
-# invisible until a `brew install` fails. This guard fails the run when a
-# published release carries no assets, so the gap surfaces at publish time.
+# keychain-less Job, so it cannot attach the assets. `.github/workflows/release.yml`
+# does that, on the same `release: published` event — which means the two run
+# CONCURRENTLY and a guard that fires on the publish event would read `assets=0`
+# while the Release workflow is still building. That is why this guard runs on the
+# Release workflow's COMPLETION rather than on the publish event: by then the
+# assets are uploaded, or the upload failed and the zero is real.
+#
+# A zero-asset release is otherwise invisible until a `brew install` fails, and it
+# is how `v0.485.0`–`v0.486.1` shipped (measured 2026-12-14).
 #
 # It is also runnable on demand against a named tag (`workflow_dispatch` with
-# `tag`), which is how it is re-checked after `scripts/release.sh` uploads the
-# assets — a publish that failed the guard turns green once the assets land.
+# `tag`), which is how it is re-checked by hand after a fallback upload.
 on:
-  release:
-    types: [published]
+  workflow_run:
+    # The `name:` of .github/workflows/release.yml. Renaming that workflow
+    # silently disables this guard, so keep the two in step.
+    workflows: ["Release"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
@@ -21,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   guard:
@@ -31,10 +38,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT_TAG: ${{ github.event.release.tag_name }}
+          # A release-triggered workflow run carries the tag in `head_branch`.
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          tag="${INPUT_TAG:-$EVENT_TAG}"
+          tag="${INPUT_TAG:-$RUN_TAG}"
           if [ -z "$tag" ]; then
             tag=$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')
           fi
@@ -46,10 +54,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ steps.tag.outputs.tag }}
+          # The build's own verdict. A failed Release run with zero assets is the
+          # case this guard exists for, so it must be named in the error rather
+          # than left for the reader to infer from the Actions tab.
+          BUILD_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           count=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets | length')
           echo "release $TAG carries $count asset(s)"
           if [ "$count" -eq 0 ]; then
-            echo "::error::release $TAG was published with 0 assets. The release watcher cuts the tag and the Release from a keychain-less Job, so it cannot attach the goreleaser assets — run scripts/release.sh on the tagged commit to build, sign and upload them, then re-run this guard."
+            echo "::error::release $TAG carries 0 assets (the Release build finished '${BUILD_CONCLUSION:-unknown}'). The release watcher cuts the tag and the Release from a keychain-less Job, so the assets come only from .github/workflows/release.yml — read that run's log first, and use scripts/release.sh on the tagged commit as the fallback."
             exit 1
           fi
