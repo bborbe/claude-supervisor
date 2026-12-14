@@ -550,3 +550,74 @@ func CSVRows(items []map[string]any, deps AggregateDeps) [][]string {
 	}
 	return rows
 }
+
+// FetchMeta is what a paginated read reports about itself.
+type FetchMeta struct {
+	Pages    int
+	Complete bool
+	Shifted  int
+	Refused  string
+}
+
+// FetchUntil is cards down to `stopBefore`, or a REFUSAL in Refused.
+//
+// ⚠️ **Pages NEWEST-FIRST and stops once a page's oldest card predates `stopBefore`**, so
+// the window is fully covered without walking the whole history.
+//
+// ⚠️ **Refuses rather than returning a partial read when `maxPages` is hit.** *"A truncated
+// history renders as a smaller, plausible census and is indistinguishable from a quiet
+// window"* — the census would report a quiet fleet when it had simply stopped reading.
+//
+// ⚠️ **A repeated `item_id` is counted in `Shifted` and de-duplicated, never refused** — a
+// live store's index moves under a pager, and that is a normal condition, not a failure.
+func FetchUntil(
+	stopBefore *time.Time, pageSize, maxPages int,
+	fetch func(limit, offset int) []map[string]any,
+) ([]map[string]any, FetchMeta) {
+	var items []map[string]any
+	seen := map[string]bool{}
+	offset, shifted := 0, 0
+	for pageNo := 0; pageNo < maxPages; pageNo++ {
+		page := fetch(pageSize, offset)
+		if len(page) == 0 {
+			return items, FetchMeta{Pages: pageNo + 1, Complete: true, Shifted: shifted}
+		}
+		for _, item := range page {
+			id := rawText(item["item_id"])
+			if id != "" {
+				if seen[id] {
+					shifted++
+					continue
+				}
+				seen[id] = true
+			}
+			items = append(items, item)
+		}
+		oldest := oldestTS(page)
+		if len(page) < pageSize || (oldest != nil && stopBefore != nil && oldest.Before(*stopBefore)) {
+			return items, FetchMeta{Pages: pageNo + 1, Complete: true, Shifted: shifted}
+		}
+		offset += len(page)
+	}
+	return items, FetchMeta{
+		Pages:   maxPages,
+		Shifted: shifted,
+		Refused: "hit --max-pages " + itoa(maxPages) + " at offset " + itoa(offset) +
+			" — the read is truncated",
+	}
+}
+
+// oldestTS is the earliest timestamp on a page, or nil when none parses.
+func oldestTS(page []map[string]any) *time.Time {
+	var oldest *time.Time
+	for _, item := range page {
+		ts := TSOf(item)
+		if ts == nil {
+			continue
+		}
+		if oldest == nil || ts.Before(*oldest) {
+			oldest = ts
+		}
+	}
+	return oldest
+}

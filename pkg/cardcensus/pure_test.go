@@ -7,6 +7,7 @@ package cardcensus_test
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -375,5 +376,67 @@ var _ = Describe("CSVRows", func() {
 		})
 		joined := strings.Join(rows[0], ",")
 		Expect(joined).NotTo(ContainSubstring("SECRET"))
+	})
+})
+
+var _ = Describe("FetchUntil", func() {
+	stop := func(s string) *time.Time {
+		ts, err := time.Parse(time.RFC3339, s)
+		Expect(err).To(BeNil())
+		return &ts
+	}
+
+	It("stops once a page's oldest card predates the window", func() {
+		page := []map[string]any{
+			{"item_id": "a", "asked_at": "2026-12-13T20:00:00Z"},
+			{"item_id": "b", "asked_at": "2026-12-01T00:00:00Z"},
+		}
+		items, meta := cardcensus.FetchUntil(stop("2026-12-10T00:00:00Z"), 10, 5,
+			func(limit, offset int) []map[string]any {
+				if offset == 0 {
+					return page
+				}
+				return nil
+			})
+		Expect(items).To(HaveLen(2))
+		Expect(meta.Complete).To(BeTrue())
+		Expect(meta.Pages).To(Equal(1), "one page covered the window")
+	})
+
+	It("REFUSES a truncated read rather than returning a partial census", func() {
+		// ⚠️ A truncated history renders as a smaller, plausible census and is
+		// indistinguishable from a quiet window.
+		_, meta := cardcensus.FetchUntil(stop("2026-01-01T00:00:00Z"), 2, 2,
+			func(limit, offset int) []map[string]any {
+				return []map[string]any{
+					{"item_id": "x" + strconv.Itoa(offset), "asked_at": "2026-12-13T20:00:00Z"},
+					{"item_id": "y" + strconv.Itoa(offset), "asked_at": "2026-12-13T20:00:00Z"},
+				}
+			})
+		Expect(meta.Refused).NotTo(BeEmpty())
+		Expect(meta.Complete).To(BeFalse())
+	})
+
+	It("de-duplicates a repeated id and counts it as shifted, never refusing", func() {
+		calls := 0
+		_, meta := cardcensus.FetchUntil(stop("2026-01-01T00:00:00Z"), 2, 3,
+			func(limit, offset int) []map[string]any {
+				calls++
+				if calls == 1 {
+					return []map[string]any{
+						{"item_id": "same", "asked_at": "2026-12-13T20:00:00Z"},
+						{"item_id": "b", "asked_at": "2026-12-13T20:00:00Z"},
+					}
+				}
+				if calls == 2 {
+					return []map[string]any{
+						{"item_id": "same", "asked_at": "2026-12-13T20:00:00Z"},
+						{"item_id": "c", "asked_at": "2026-12-13T20:00:00Z"},
+					}
+				}
+				return nil
+			})
+		Expect(meta.Shifted).To(Equal(1), "a live store's index moves under a pager")
+		Expect(meta.Refused).To(BeEmpty())
 	})
 })
