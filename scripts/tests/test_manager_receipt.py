@@ -3441,5 +3441,103 @@ class StartPrintsRoundId(unittest.TestCase):
         self.assertEqual(out.split("round=", 1)[1].strip(), self.m.handback_stem(started))
 
 
+class SweepSeconds(unittest.TestCase):
+    """`--sweep-seconds` — the sweep leg's own wall clock, persisted for the round.
+
+    SC2's evidence is that two consecutive hand-backs carry `sweep_seconds`, and the
+    hand-back is a message that dies with its session. This field is what survives it:
+    the receipt carries the reading to the tail and to any later reader.
+
+    ⚠️ It is a MEASUREMENT, not a step artifact. Putting it in `fields` would make it a
+    key `--check` never looks at — the dead-field defect `--record` refuses — so it sits
+    at the receipt's top level and `--start` clears it with the rest of the round.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        self.live.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue(), err.getvalue()
+
+    def receipt(self):
+        return self.m.read_receipt(self.m.slug(FLEET_SUBJECT, "fleet"))
+
+    def test_it_lands_on_the_receipt(self):
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        rc, out, _ = self.cli("--sweep-seconds", "412", "--subject", FLEET_SUBJECT,
+                              "--branch", "fleet")
+        self.assertEqual(rc, 0)
+        self.assertIn("sweep_seconds=412", out)
+        self.assertEqual(self.receipt().get("sweep_seconds"), 412.0)
+
+    def test_it_sits_outside_fields(self):
+        # A `fields` key outside the tier's step tuple is one `--check` never reads.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.cli("--sweep-seconds", "120", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.assertNotIn("sweep_seconds", self.receipt().get("fields") or {})
+
+    def test_start_clears_it(self):
+        # A round is judged only on what IT measured; a carried reading would let a
+        # fresh round inherit the previous one's sweep cost.
+        #
+        # ⚠️ The round must be CLOSED first. A second `--start` over an open round with
+        # no hand-back is an ABSORBED firing (exit 13) and writes nothing — so a test
+        # that simply calls `--start` twice asserts against a receipt the second call
+        # never touched, and would pass on a `--start` that clears nothing.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.cli("--sweep-seconds", "500", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        round_id = repr(self.receipt()["round_started_at"])
+        self.cli("--handback", "--subject", FLEET_SUBJECT, "--branch", "fleet",
+                 "--round", round_id, "--text", "test round")
+        self.cli("--finish", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        rc, _out, _err = self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.assertEqual(rc, 0, "the round must be closable before the next opens")
+        self.assertIsNone(self.receipt().get("sweep_seconds"))
+
+    def test_it_refuses_without_a_round(self):
+        rc, _out, err = self.cli("--sweep-seconds", "100", "--subject", FLEET_SUBJECT,
+                                 "--branch", "fleet")
+        self.assertEqual(rc, 2)
+        self.assertIn("no round in progress", err)
+
+    def test_a_guessed_value_is_refused_not_defaulted(self):
+        # A `0` would read as a fast sweep and let a bound hit look healthy.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        for bad in ("-5", "nan", "inf", "fast"):
+            rc, _out, err = self.cli("--sweep-seconds", bad, "--subject", FLEET_SUBJECT,
+                                     "--branch", "fleet")
+            self.assertEqual(rc, 2, bad)
+            self.assertIsNone(self.receipt().get("sweep_seconds"), bad)
+
+    def test_a_fleet_reading_is_not_recorded_as_a_goal_step(self):
+        # The flag is a mode, not a step: `--step sweep_seconds` must stay impossible.
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--record", "--subject", FLEET_SUBJECT, "--branch", "fleet",
+                     "--step", "sweep_seconds", "--path", "/tmp/whatever")
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_it_is_fleet_only(self):
+        # The sweep leg is the fleet round's; a goal/topic receipt has no sweep to measure.
+        self.cli("--start", "--topic", "Recurring Operator Gates")
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--sweep-seconds", "120", "--topic", "Recurring Operator Gates")
+        self.assertEqual(caught.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
