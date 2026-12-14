@@ -6,6 +6,7 @@ package reset_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -165,5 +166,26 @@ var _ = ginkgo.Describe("the digest reset", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(lines[1]).To(gomega.ContainSubstring("dry-run, not written"))
 		gomega.Expect(reset.ReadJSON(path)["digest"]).To(gomega.Equal("old"), "a dry run must not write")
+	})
+})
+
+var _ = ginkgo.Describe("VaultConfigByName", func() {
+	ginkgo.It("matches the name case-insensitively", func() {
+		out := `[{"name":"Personal","path":"/v/p"},{"name":"Work","path":"/v/w"}]`
+		cfg := reset.VaultConfigByName("personal", func() (string, error) { return out, nil })
+		gomega.Expect(cfg).NotTo(gomega.BeNil())
+		gomega.Expect(cfg.Path).To(gomega.Equal("/v/p"))
+	})
+
+	ginkgo.It("returns nil on failure, never an empty config", func() {
+		gomega.Expect(reset.VaultConfigByName("x", func() (string, error) {
+			return "", errors.New("vault-cli absent")
+		})).To(gomega.BeNil(), "a failed lookup must not read as 'no such vault'")
+		gomega.Expect(reset.VaultConfigByName("x", func() (string, error) {
+			return "not json", nil
+		})).To(gomega.BeNil())
+		gomega.Expect(reset.VaultConfigByName("missing", func() (string, error) {
+			return `[{"name":"Other"}]`, nil
+		})).To(gomega.BeNil())
 	})
 })
