@@ -5,7 +5,9 @@
 package pkg
 
 import (
+	"bytes"
 	"context"
+	"log"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -19,6 +21,19 @@ import (
 type fakeRecordStore struct {
 	SessionStore
 	updated map[string]SessionRecord
+	// loaded is what Load answers, so postExitedRecord's supersession check can be
+	// driven without a real store on disk.
+	loaded map[string]SessionRecord
+}
+
+// Load answers from loaded, and reports an absent id as no record rather than an
+// error — the same shape a store with no file for that id returns.
+func (f *fakeRecordStore) Load(_ context.Context, id string) (*SessionRecord, error) {
+	record, ok := f.loaded[id]
+	if !ok {
+		return nil, nil
+	}
+	return &record, nil
 }
 
 func (f *fakeRecordStore) Update(
@@ -108,5 +123,45 @@ var _ = ginkgo.Describe("postExitedRecord", func() {
 
 		// No panic, no write: the unchanged path for a daemon without the feature.
 		s.postExitedRecord(ctx, SessionRecord{ID: "abc", RecordToken: "tok"})
+	})
+
+	// ⚠️ `Register` REPLACES a session's binding, so a resume mints a fresh token
+	// and the previous one stops verifying. A writer holding the superseded token
+	// must not post at all: the attempt is answered 403, and that refusal is
+	// indistinguishable from a broken writer — which is exactly what made this
+	// look like a store defect instead of an ownership question.
+	ginkgo.It("does not post when a resume has superseded the token", func() {
+		writer := &recordingSessionRecordWriter{}
+		store := &fakeRecordStore{loaded: map[string]SessionRecord{
+			"abc": {ID: "abc", RecordToken: "tok-new"},
+		}}
+		s := &supervisor{recordWriter: writer, store: store}
+
+		var buf bytes.Buffer
+		previous := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(previous)
+
+		s.postExitedRecord(ctx, SessionRecord{ID: "abc", RecordToken: "tok-old"})
+
+		gomega.Expect(writer.snapshot()).To(gomega.BeEmpty())
+		gomega.Expect(buf.String()).To(
+			gomega.ContainSubstring("exited record superseded: session abc holds a newer token"),
+		)
+	})
+
+	// The unchanged path: the token the record was listed with is still the one
+	// stored, so this daemon is the session's writer and the write belongs to it.
+	ginkgo.It("posts when the stored record still holds the same token", func() {
+		writer := &recordingSessionRecordWriter{}
+		store := &fakeRecordStore{loaded: map[string]SessionRecord{
+			"abc": {ID: "abc", RecordToken: "tok"},
+		}}
+		s := &supervisor{recordWriter: writer, store: store}
+
+		s.postExitedRecord(ctx, SessionRecord{ID: "abc", RecordToken: "tok"})
+
+		gomega.Expect(writer.snapshot()).To(gomega.HaveLen(1))
+		gomega.Expect(writer.snapshot()[0].Activity).To(gomega.Equal(ObservedActivityExited))
 	})
 })
