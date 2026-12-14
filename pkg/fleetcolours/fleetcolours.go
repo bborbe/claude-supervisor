@@ -5,7 +5,7 @@
 // Package fleetcolours is the session-colour census: what each live session is
 // coloured.
 //
-// Ported from `scripts/fleet-colours.py`. Colour is the operator's attention-cost
+// Ported from the Python `fleet-colours` script. Colour is the operator's attention-cost
 // ranking, and it is persisted in exactly one place: the session transcript. Every
 // turn re-emits `{"type":"agent-color","agentColor":"<colour>"}` carrying the
 // CURRENT colour, so the LAST such record in a transcript is the live value.
