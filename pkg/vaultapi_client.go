@@ -514,6 +514,66 @@ func (c HTTPVaultAPIClient) ListVault(
 	return payload.Items, nil
 }
 
+// ListVaultFields returns every row of one kind for a SINGLE vault, narrowed to
+// the named JSON fields — the vault-scoped sibling of ListFields.
+//
+// ListVault answers with the whole row: measured 2026-12-14, private-personal's
+// task list is 13.98 MB of JSON, and a caller that reads six fields pays the
+// decode of all of them. vault-api accepts `vault` and `fields` together on the
+// tasks route (measured 2026-12-14: the same list projected to
+// `id,title,status,vault,claude_session_id,launcher` is 3.55 MB).
+//
+// `/topics` and `/goals` serve neither a `vault` filter nor a projection — their
+// goalTopicQuery refuses any parameter other than `flag` and `status` — so for
+// those two kinds this falls back to ListVault, which reads the unfiltered list
+// and scopes it in Go. The row set is identical either way.
+//
+// An empty field list falls back to ListVault rather than asking for nothing.
+// A vault-api that predates the projection answers 400 unknown_filter, which
+// falls back to ListVault for the same rollout reason ListFields falls back to
+// ListAll: the cost is the whole-row decode, never a dead read.
+func (c HTTPVaultAPIClient) ListVaultFields(
+	ctx context.Context,
+	kind string,
+	vault string,
+	fields []string,
+) ([]VaultAPIRow, error) {
+	if len(fields) == 0 {
+		return c.ListVault(ctx, kind, vault)
+	}
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	// An empty vault would send `?vault=`, which the server reads as "the
+	// default vault" rather than "no vault" — the same refusal ListVault makes.
+	if vault == "" {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "vault name is empty")
+	}
+	if kind == "topic" || kind == "goal" {
+		return c.ListVault(ctx, kind, vault)
+	}
+	if c.listVaultCalls != nil {
+		c.listVaultCalls.Add(1)
+	}
+	var payload struct {
+		Items []VaultAPIRow `json:"items"`
+	}
+	path := segment + "?vault=" + url.QueryEscape(vault) + "&fields=" + strings.Join(fields, ",")
+	if err := c.get(ctx, path, &payload); err != nil {
+		glog.V(2).Infof(
+			"vault-api vault projection unsupported for %s, falling back to the full vault list: %v",
+			kind,
+			err,
+		)
+		return c.ListVault(ctx, kind, vault)
+	}
+	if payload.Items == nil {
+		return []VaultAPIRow{}, nil
+	}
+	return payload.Items, nil
+}
+
 // List returns the eligible rows of one kind.
 //
 // For a goal or topic the eligibility filter is `status=in_progress`, not
