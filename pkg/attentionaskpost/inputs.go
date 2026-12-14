@@ -34,7 +34,6 @@ const (
 
 // ConfigRefusedError is the `_ConfigRefused` class: the runner prints
 // `REFUSED: <message>` to STDOUT and exits 2.
-//
 // ⚠️ Distinct from SubjectPageError on purpose: the two differ in stream and exit
 // code, and conflating them makes a bad argument read as a dead store.
 type ConfigRefusedError struct {
@@ -68,7 +67,6 @@ type Subject struct {
 
 // PositiveFloatEnv reads a positive, finite float from the environment; unset OR
 // empty means def.
-//
 // ⚠️ Empty is not hypothetical — `VAR= cmd` is what an unset shell variable expands
 // to, and a bare `ATTENTION_ASK_TTL_HOURS=` must not be an error.
 // ⚠️ A present-but-unusable value is refused by name rather than defaulted: `nan`,
@@ -79,8 +77,7 @@ func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 		return def, nil
 	}
 	// ⚠️ Go's ParseFloat accepts hex-float syntax ("0x1p-2") that Python's float()
-	// refuses. Without this guard a value Python rejects would be accepted here and
-	// change the refusal into a silent post.
+	// refuses — without this guard a value Python rejects would be accepted here.
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil || isHexFloat(raw) || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > max {
 		return 0, ConfigRefusedError{Message: fmt.Sprintf(
@@ -92,10 +89,8 @@ func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	return value, nil
 }
 
-// AskTTLHours is the TTL to apply: the environment when set, else the default.
-//
-// Kept a function so the environment is read on the posting path rather than at
-// import — a bad value must not take down a verb that never reads it.
+// AskTTLHours is the TTL to apply: the environment when set, else the default. Kept a
+// function so the environment is read on the posting path rather than at import.
 func AskTTLHours() (float64, error) {
 	return PositiveFloatEnv(askTTLEnv, DefaultAskTTLHours, MaxAskTTLHours)
 }
