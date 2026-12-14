@@ -358,14 +358,6 @@ func unclaimableWindowDate(row VaultAPIRow) string {
 	return ""
 }
 
-// derefString returns a *string's value, or "" when nil.
-func derefString(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}
-
 // unclaimableOrDash renders an absent field as the em dash the section uses.
 func unclaimableOrDash(value string) string {
 	if value == "" {

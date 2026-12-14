@@ -127,6 +127,10 @@ type VaultAPIRow struct {
 	// A consumer reading it as "when was this page last touched" is reading what
 	// the index recorded at its last build, so a stale index reports an older
 	// instant. That direction makes a page look stuck for longer, never shorter.
+	// ⚠️ Measured 2026-12-14 against the live API: every row of one vault carried a
+	// stamp from the same few seconds while the pages' own mtimes spanned days, so
+	// it is NOT usable as the page mtime — the round-readings idle clock stats the
+	// file instead.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
 	// headless spawn honours, since its child is a bare `claude --print` and the
@@ -140,12 +144,6 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
-	// UpdatedAt is the time the index last built this row — measured 2026-12-14,
-	// every row of one vault carries a stamp from the same few seconds while the
-	// pages' own file mtimes span days. It is NOT the page's mtime, so a consumer
-	// that needs the mtime (the round-readings idle clock) must stat the file;
-	// `updated_since` is what this field actually serves.
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
 	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
 	// since v0.73.0. CreatedDate/JobStartedAt are pointers because the page may
