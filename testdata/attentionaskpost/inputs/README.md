@@ -1,9 +1,8 @@
 # attention-ask `post` parity fixtures — slice 1 of 6 (`inputs + validation`)
 
-Captured from `scripts/attention-ask.py` before its `post` half is ported to Go.
-Slice 1 ports 8 of the 11 functions in its table row: `manager_first_inputs`,
-`producer_kind_for` and the refusal in `_producer_or_refuse` call into slices 2/3/6
-and land there. Flow order is not build order.
+Captured from `scripts/attention-ask.py`. Slice 1 ports 8 of the 11 functions in its
+row: `manager_first_inputs`, `producer_kind_for` and the refusal in
+`_producer_or_refuse` land in slices 2/3/6.
 
 | # | slice | functions |
 |---|---|---|
@@ -14,10 +13,7 @@ and land there. Flow order is not build order.
 | 5 | orchestration | 3 |
 | 6 | sibling bridge | 5 |
 
-## Cases (9)
-
-Every case is refused **before** transport, so `items` is always `{}` and the capture
-cannot mint a real card. `ATTENTION_STORE_URL` points at a dead address as a second guard.
+## Cases (9) — all refused before transport, so `items` is `{}`
 
 | case | exit | stream | first line |
 |---|---|---|---|
@@ -31,19 +27,15 @@ cannot mint a real card. `ATTENTION_STORE_URL` points at a dead address as a sec
 | `recommend-not-an-option` | 2 | stdout | `REFUSED: --recommend 'z' is not one of the --option labels` |
 | `no-producer-no-session` | 2 | stdout | `REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset …` |
 
-`no-producer-no-session` is emitted by `_producer_or_refuse` (slice 2) and is **not
-replayed by slice 1's test**. The three argparse cases are **exit-code-only**: Go's
-`flag` package cannot reproduce Python argparse's usage text.
+`no-producer-no-session` is slice 2's and is not replayed here. The three argparse
+cases are **exit-code-only**: Go's `flag` package cannot reproduce argparse's usage text.
 
 ## The two facts this slice exists to pin
 
-1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; every other case exits **2**.
-2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to **stderr**; the rest write it to **stdout**.
+1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; the rest **2**.
+2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to **stderr**; the rest to **stdout**.
 
-## Ordering note
-
-`manager_guard()` loads `manager-menu-guard.py` **before** `--subject-page` is
-validated, so a missing guard module prepends its fail-open warning to that case's
-stderr. Captured from a full `scripts/` tree, so it is absent here.
+`manager_guard()` loads `manager-menu-guard.py` **before** `--subject-page` is validated,
+so a missing guard module prepends its fail-open warning to that case's stderr.
 
 Regenerate: `python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json`

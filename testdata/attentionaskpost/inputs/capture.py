@@ -1,32 +1,10 @@
 #!/usr/bin/env python3
 """Capture `attention-ask.py post`'s INPUTS + VALIDATION slice into `fixtures.json`.
 
-Run before the Python is ported.
-
-This file pins **slice 1 only** (inputs + validation + payload). Slices 2-6 get their
-own directories beside this one; the slice table is in README.md.
-
-## Every case here is refused before transport
-
-Each case exits during argument parsing or validation, so `items` is always `{}` and
-the capture cannot mint a real card. `ATTENTION_STORE_URL` still points at a dead
-address as a second guard: if a case ever reached transport it would fail loudly
-rather than write to the live store.
-
-The store-unreachable case (`FAILED: attention store unreachable …`) is deliberately
-**not** here — it is slice 3's transport behaviour, not slice 1's.
-
-## Two facts these fixtures exist to pin
-
-1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; every other
-   case exits **2**. A port that returns 2 for every refusal diverges.
-2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to
-   **stderr**; `expires-at-*`, `ttl-env-unparseable`, `recommend-not-an-option` and
-   `no-producer-no-session` write it to **stdout**.
-
-Ordering note: `manager_guard()` loads `manager-menu-guard.py` before `--subject-page`
-is validated, so a missing guard module prepends its fail-open warning to that case's
-stderr. Run this from a full `scripts/` tree and the warning is absent.
+Slice 1 of six; slices 2-6 get their own directories. Every case is refused before
+transport, so `items` is `{}` and no card can be minted; ATTENTION_STORE_URL points at
+a dead address as a second guard. The two facts these fixtures pin (non-uniform exit
+code, non-uniform refusal stream) and the guard-load ordering note are in README.md.
 
 Usage:
     python3 testdata/attentionaskpost/inputs/capture.py

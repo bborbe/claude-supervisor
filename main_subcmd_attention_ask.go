@@ -15,19 +15,16 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpost"
 )
 
-// attentionAskPostExitRefused is the exit code for a `_ConfigRefused`-class refusal:
-// 2, the shell's "misuse" convention, and the value every script-level `REFUSED` case
-// in the captured fixtures returns.
+// attentionAskPostExitRefused is the exit code for a `_ConfigRefused`-class refusal: 2,
+// the shell's "misuse" convention, and what every script-level `REFUSED` case returns.
 const attentionAskPostExitRefused = 2
 
 // attentionAskPostExitSubjectPage is the exit code for a `--subject-page` refusal: 1,
-// NOT 2. The Python raises SystemExit there, and the captured fixtures record the
-// difference — a port that returns 2 for every refusal diverges on that case.
+// NOT 2 — the Python raises SystemExit there, and the captured fixtures record it.
 const attentionAskPostExitSubjectPage = 1
 
 // attentionAskMechanisms is the accepted `--mechanism` set. `permission` is deliberately
-// absent: a permission gate is released only by an arm answer carrying `resolved_by`,
-// which the board never sends, so a card minted here could not release one.
+// absent: a permission gate is released only by an arm answer carrying `resolved_by`.
 var attentionAskMechanisms = map[string]bool{"message": true, "ack": true}
 
 func init() {
@@ -36,8 +33,7 @@ func init() {
 
 // runAttentionAsk is the Go home of `scripts/attention-ask.py`. Slice 1 ports the
 // `post` verb's input and validation stage; `post-batch` and `decline` are later
-// slices, so the unknown-verb branch is a placeholder for them rather than final
-// dispatch.
+// slices, so the unknown-verb branch is a placeholder for them.
 func runAttentionAsk(argv []string) int {
 	if len(argv) == 0 {
 		fmt.Fprintln(os.Stderr, "attention-ask: a verb is required (post)")
@@ -52,11 +48,9 @@ func runAttentionAsk(argv []string) int {
 	}
 }
 
-// attentionAskPostFlags is the `post` verb's flag surface.
-//
-// The WHOLE set is registered, not only the flags slice 1 reads: later slices then do
-// not re-touch this block. Flags with no reader yet are accepted and ignored, and the
-// struct field that will consume each is named in the comment beside it.
+// attentionAskPostFlags is the `post` verb's flag surface. The WHOLE set is registered,
+// not only the flags slice 1 reads, so later slices do not re-touch this block; flags
+// with no reader yet are accepted and ignored.
 type attentionAskPostFlags struct {
 	dedupKey        *string
 	payload         *string
@@ -114,10 +108,8 @@ func newAttentionAskPostFlagSet() (*flag.FlagSet, *attentionAskPostFlags) {
 }
 
 // runAttentionAskPost parses and validates, then reports that the stages beyond input
-// validation are not yet ported.
-//
-// Every refusal in slice 1 happens BEFORE transport, so this returns without touching
-// the store — which is what makes the captured fixtures safe to replay.
+// validation are not yet ported. Every refusal happens BEFORE transport, so this never
+// touches the store — which is what makes the captured fixtures safe to replay.
 func runAttentionAskPost(argv []string) int {
 	flags, values := newAttentionAskPostFlagSet()
 	if err := flags.Parse(argv); err != nil {

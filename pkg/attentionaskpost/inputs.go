@@ -3,11 +3,8 @@
 // license that can be found in the LICENSE file.
 
 // Package attentionaskpost ports the dependency-free input and validation half of
-// `scripts/attention-ask.py`'s `post` verb.
-//
-// It is slice 1 of six. The helpers that call into the guard chain, the transport
-// or the sibling bridge are deliberately absent — porting them here would pull most
-// of the remaining port into one change. See `testdata/attentionaskpost/inputs/`.
+// `scripts/attention-ask.py`'s `post` verb. Slice 1 of six; helpers that call into
+// the guard chain, transport or sibling bridge are deliberately absent.
 package attentionaskpost
 
 import (
@@ -35,25 +32,21 @@ const (
 	sessionIDEnv = "CLAUDE_CODE_SESSION_ID"
 )
 
-// ConfigRefusedError is the `_ConfigRefused` class: a refusal whose message carries
-// no `REFUSED:` prefix. The runner prints `REFUSED: <message>` to STDOUT and exits 2.
+// ConfigRefusedError is the `_ConfigRefused` class: the runner prints
+// `REFUSED: <message>` to STDOUT and exits 2.
 //
-// ⚠️ It is a distinct type from SubjectPageError on purpose. The two classes differ in
-// both stream and exit code, and a caller that conflates them reproduces the defect the
-// Python's own docstring records: a refusal written to the wrong stream reads to a
-// caller as a dead store rather than a bad argument.
+// ⚠️ Distinct from SubjectPageError on purpose: the two differ in stream and exit
+// code, and conflating them makes a bad argument read as a dead store.
 type ConfigRefusedError struct {
 	Message string
 }
 
 func (e ConfigRefusedError) Error() string { return e.Message }
 
-// SubjectPageError is the `subject_of` `SystemExit` class: its message ALREADY carries
-// the `REFUSED: ` prefix, and the runner prints it to STDERR and exits 1.
-//
-// ⚠️ The prefix lives in the message here and not in the runner, because the Python
-// raises SystemExit with the whole line. Sharing one printer between the two classes
-// would double the prefix on this one.
+// SubjectPageError is the `subject_of` `SystemExit` class: its message ALREADY
+// carries the `REFUSED: ` prefix; the runner prints it to STDERR and exits 1.
+// ⚠️ The prefix lives in the message, not the runner — one shared printer would
+// double it here.
 type SubjectPageError struct {
 	Message string
 }
@@ -73,19 +66,13 @@ type Subject struct {
 	Name  string `json:"name"`
 }
 
-// PositiveFloatEnv reads a positive, finite float from the environment. Unset OR empty
-// means def.
+// PositiveFloatEnv reads a positive, finite float from the environment; unset OR
+// empty means def.
 //
-// ⚠️ Empty is not hypothetical: `VAR= cmd` is what an unset shell variable expands to,
-// and a bare `ATTENTION_ASK_TTL_HOURS=` must not be an error — `poll` never reads the
-// TTL and would otherwise be taken down by an unrelated variable.
-//
-// ⚠️ A value that is present but unusable is refused by name rather than silently
-// defaulted: a typo'd bound is a real misconfiguration, and this is where it can be
-// named. `nan`, `inf` and `<= 0` are refused alongside the unparseable — `nan` and
-// `inf` PARSE, so a bare parse-error check lets them through to fail elsewhere, and a
-// non-positive TTL yields an `expires_at` of now, which the store removes on its first
-// read.
+// ⚠️ Empty is not hypothetical — `VAR= cmd` is what an unset shell variable expands
+// to, and a bare `ATTENTION_ASK_TTL_HOURS=` must not be an error.
+// ⚠️ A present-but-unusable value is refused by name rather than defaulted: `nan`,
+// `inf` and `<= 0` PARSE, and a non-positive TTL yields an `expires_at` of now.
 func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
@@ -145,11 +132,9 @@ func isHexFloat(raw string) bool {
 
 // ValidatedExpiresAt is the caller's `--expires-at`, refused when it cannot be a usable
 // deadline.
-//
-// ⚠️ The FLAG path needs the same guard as the environment path, and for the same
-// reason — the two differ only in where the value comes from, so bounding one and not
-// the other is the asymmetry rather than a scoping decision. A deadline already in the
-// past is removed by the store on the first read, so the card vanishes after a `201`.
+// ⚠️ The FLAG path needs the same guard as the environment path: bounding one and not
+// the other is the asymmetry. A deadline in the past is removed by the store on the
+// first read, so the card vanishes after a `201`.
 func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 	// ⚠️ Python's `fromisoformat` is broader than RFC3339: it accepts a space
 	// separator, a comma decimal mark, an offset without minutes (`+00`), an offset
@@ -239,10 +224,8 @@ func OptionLabels(options []Option) []string {
 	return labels
 }
 
-// BuildOptions returns the `options` list, or refuses naming the bad input.
-//
-// The store enforces the same two rules, but checking here costs no round trip and
-// lets the error name the fix rather than quoting a store payload.
+// BuildOptions returns the `options` list, or refuses naming the bad input. The store
+// enforces the same rules, but checking here costs no round trip.
 func BuildOptions(labels []string, recommended string) ([]Option, error) {
 	options := make([]Option, 0, len(labels))
 	for _, label := range labels {
@@ -262,12 +245,8 @@ func BuildOptions(labels []string, recommended string) ([]Option, error) {
 }
 
 // SubjectOf parses `--subject-page kind:vault:name` into the store's `subject` object.
-//
-// ⚠️ Split from the LEFT with a limit of 3, which keeps a page title's own colons
-// intact ("Re: the 2026-12-09 probe"). A vault name carries no colon but a title
-// routinely does, so a plain split would truncate the name the store then fails to
-// find. An empty value means the card is about itself — the ordinary case — and sends
-// no field at all.
+// ⚠️ Split from the LEFT with a limit of 3, so a page title's own colons stay intact
+// ("Re: the 2026-12-09 probe"). An empty value means the card is about itself.
 func SubjectOf(value string) (*Subject, error) {
 	raw := strings.TrimSpace(value)
 	if raw == "" {
@@ -296,24 +275,19 @@ func allNonEmpty(parts []string) bool {
 	return true
 }
 
-// ResolvedSessionID is the session id of whoever is running this arm, or "".
-//
-// "" is a real case — a spawned child is deliberately stripped of the variable — and
-// is refused by the caller rather than papered over.
+// ResolvedSessionID is the session id of whoever is running this arm, or "". "" is a
+// real case — a spawned child is deliberately stripped of the variable.
 func ResolvedSessionID(environ map[string]string) string {
 	return environ[sessionIDEnv]
 }
 
-// pythonRepr renders a string the way CPython's `repr` does for the values these
-// refusals carry: single-quoted, switching to double quotes only when the value itself
-// contains a single quote and no double quote.
-//
-// ⚠️ This exists because the refusal text is compared byte-for-byte against the
-// captured Python output. `%q` would emit double quotes and diverge on every case.
-// escapeControl escapes the characters that would break the line-oriented refusal
-// output. Python inserts the value raw into the subject-page message, but a newline
-// there would emit a second stdout line that a line-grepping caller could read as a
-// token, so control characters are escaped here.
+// pythonRepr renders a string the way CPython's `repr` does: single-quoted, switching
+// to double quotes when the value contains a single quote and no double quote.
+// ⚠️ The refusal text is compared byte-for-byte against captured Python output;
+// `%q` would emit double quotes and diverge.
+// escapeControl escapes characters that would break the line-oriented refusal output.
+// Python inserts the value raw, but a newline would emit a second stdout line that a
+// line-grepping caller could read as a token.
 func escapeControl(value string) string {
 	var b strings.Builder
 	for _, r := range value {
