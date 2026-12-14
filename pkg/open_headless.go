@@ -37,11 +37,26 @@ func (s *RosterToolServer) startHeadless(
 	if s.Supervisor == nil {
 		return nil, "", "", errors.Errorf(ctx, "spawn_agent is not wired")
 	}
+	reservation := ""
 	if !body.PreflightDone {
-		if err := s.headlessPreflight(ctx, body, sessionID, probeAnswerPath); err != nil {
-			return nil, "", "", err
+		preflightReservation, preflightErr := s.headlessPreflight(
+			ctx, body, sessionID, probeAnswerPath,
+		)
+		if preflightErr != nil {
+			return nil, "", "", preflightErr
 		}
+		reservation = preflightReservation
 	}
+	// Released on EVERY path out of this function that does not produce a session —
+	// the cwd resolution below, the spawn, the opening turn, the resume wait. An
+	// explicit release on the spawn error alone left the other three leaking a cap
+	// slot for the whole window, which is the failure this defer exists to close.
+	spawned := false
+	defer func() {
+		if !spawned {
+			releaseReservation(s.Caps, reservation)
+		}
+	}()
 	cwd, err := s.headlessCwd(ctx, body)
 	if err != nil {
 		return nil, "", "", err
@@ -56,18 +71,11 @@ func (s *RosterToolServer) startHeadless(
 			vaultName = vault.Name
 		}
 	}
-	session, err := s.Supervisor.Spawn(ctx, SpawnOptions{
-		Cwd:            cwd,
-		Model:          s.headlessModel(ctx, body, cwd),
-		PermissionMode: mode,
-		Label:          body.Label,
-		Role:           body.Role,
-		Vault:          vaultName,
-		Policy:         body.Policy,
-		Resume:         body.Resume,
-		MCPConfigs:     s.headlessMCPConfigs(ctx, body, cwd),
-	})
+	session, err := s.Supervisor.Spawn(ctx, s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName))
 	if err != nil {
+		// The spawn produced no session, so nothing will ever release the admission
+		// reservation.
+		releaseReservation(s.Caps, reservation)
 		// A resume that fails HERE reached the row and could not start it — the row
 		// itself is unreachable, not the guard. Code it so the caller can tell this
 		// apart from ResumeCodePathBroken, which never touches the row.
@@ -103,8 +111,48 @@ func (s *RosterToolServer) startHeadless(
 			return nil, "", "", err
 		}
 	}
+	// Bound before the ledger row is filed, so the census releases the reservation
+	// on the first pass that sees this session live instead of counting it twice.
+	// ⚠️ `spawned` must be set BEFORE this point: the deferred release above fires
+	// on every return, and without this line it would delete the reservation on the
+	// success path too — silently disabling the admission protection this row adds.
+	spawned = true
+	bindReservation(s.Caps, reservation, session.ID)
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
+}
+
+// headlessSpawnOptions builds the options a headless child is started with.
+//
+// With a resolved launcher the child is exec'd THROUGH that script: the model is
+// only the caller's explicit `model` (the launcher picks its own otherwise) and
+// no launcher MCP config is passed, because the script brings its own. Without
+// one, the options are exactly what they were before the launcher branch
+// existed — the parsed model and MCP configs on a bare `claude`.
+func (s *RosterToolServer) headlessSpawnOptions(
+	ctx context.Context,
+	body spawnAgentArgs,
+	cwd string,
+	mode string,
+	vaultName string,
+) SpawnOptions {
+	options := SpawnOptions{
+		Cwd:            cwd,
+		PermissionMode: mode,
+		Label:          body.Label,
+		Role:           body.Role,
+		Vault:          vaultName,
+		Policy:         body.Policy,
+		Resume:         body.Resume,
+	}
+	if launcher := s.headlessLauncher(ctx, body, cwd); launcher != "" {
+		options.Launcher = launcher
+		options.Model = strings.TrimSpace(body.Model)
+		return options
+	}
+	options.Model = s.headlessModel(ctx, body, cwd)
+	options.MCPConfigs = s.headlessMCPConfigs(ctx, body, cwd)
+	return options
 }
 
 // resumeOpeningTurnBound bounds how long a resume waits for its child's first
@@ -216,13 +264,13 @@ func notificationClause(seen bool) string {
 		"first (reason unfinished_at_resume) and the process did not survive it."
 }
 
-// headlessPreflight runs every guard of a headless spawn, in the order a refusal
-// must fire, and reserves the start slot.
+// headlessPreflightGuards runs every guard of a headless spawn, in the order a
+// refusal must fire. The caps are asked by headlessPreflight, after these.
 //
 // It is separate from startHeadless so a restart can run it BEFORE killing the
 // target: a refused resume must not leave a dead session behind. startHeadless
 // skips it when spawnAgentArgs.PreflightDone is set, so the slot is reserved once.
-func (s *RosterToolServer) headlessPreflight(
+func (s *RosterToolServer) headlessPreflightGuards(
 	ctx context.Context,
 	body spawnAgentArgs,
 	sessionID string,
@@ -275,10 +323,24 @@ func (s *RosterToolServer) headlessPreflight(
 			return refuseUnansweredSpawn(ctx, refusal)
 		}
 	}
-	if err := s.enforceCaps(ctx, body, SpawnModeHeadless); err != nil {
-		return err
-	}
 	return nil
+}
+
+// headlessPreflight runs the guards and then the caps, returning the admission
+// reservation the caller binds to the session it spawns.
+//
+// Split this way because the caps are the only part that returns a reservation,
+// and every refusal above them must keep its plain error shape.
+func (s *RosterToolServer) headlessPreflight(
+	ctx context.Context,
+	body spawnAgentArgs,
+	sessionID string,
+	probeAnswerPath bool,
+) (string, error) {
+	if err := s.headlessPreflightGuards(ctx, body, sessionID, probeAnswerPath); err != nil {
+		return "", err
+	}
+	return s.enforceCaps(ctx, body, SpawnModeHeadless)
 }
 
 // refuseForeignVault refuses a headless spawn or resume whose vault is outside

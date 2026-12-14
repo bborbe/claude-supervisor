@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -280,10 +281,15 @@ var shellEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // reservedEnvNames are the variables the server owns and a caller may not set.
 //
-// `PERMISSION_MODE` is the shipping carrier: the launchers read
-// `${PERMISSION_MODE:-auto}` and pass it to `--permission-mode`, so a caller
-// setting `bypassPermissions` starts a tab worker with every approval gate
-// disabled — and the export outlives the pane for anything launched from it.
+// `CC_PERMISSION_MODE`, `CC_MODEL` and `CC_EFFORT` are the launcher's override
+// carriers: since bborbe/scripts v0.23.0 the cc-* launchers read
+// `${CC_PERMISSION_MODE:-auto}`, `${CC_MODEL:-…}` and `${CC_EFFORT:-high}` and
+// pass them to `--permission-mode`, `--model` and `--effort`, so a caller
+// setting `CC_PERMISSION_MODE=bypassPermissions` starts a tab worker with every
+// approval gate disabled — and the export outlives the pane for anything
+// launched from it. The headless path sets them itself (launcherEnv).
+// `PERMISSION_MODE` stays reserved: the launchers no longer read it but still
+// scrub it, and an older launcher reads it in the same role.
 // The two mode variables decide whether the worker's own attention relay runs,
 // so a caller setting them can silence a worker's relay by telling it it is
 // headless.
@@ -292,6 +298,16 @@ var reservedEnvNames = map[string]string{
 		"it could widen the worker past the launcher's own default — " +
 		"`bypassPermissions` starts it with every approval gate disabled, and the " +
 		"export outlives the pane",
+	"CC_PERMISSION_MODE": "the server owns a worker's permission mode, and the cc-* " +
+		"launchers read it as their --permission-mode. A caller setting it could " +
+		"widen the worker past the launcher's own default — `bypassPermissions` " +
+		"starts it with every approval gate disabled",
+	"CC_MODEL": "the server owns a worker's model choice, and the cc-* launchers " +
+		"read it as their --model. A caller setting it would silently move the " +
+		"worker off the launcher's model",
+	"CC_EFFORT": "the server owns a worker's launch flags, and the cc-* launchers " +
+		"read it as their --effort. A caller setting it would silently change " +
+		"the worker's effort",
 	"SUPERVISOR_WORKER_MODE": "the server owns a worker's spawn mode and hands it to " +
 		"the worker itself. A caller setting it would tell a tab worker it is " +
 		"headless, which silences its attention-store relay",
@@ -547,13 +563,14 @@ func sendWhenReady(
 		}
 		sends++
 	}
-	return errors.Errorf(
-		ctx,
-		"pane %s never showed the message as submitted after %d send attempts — the keystrokes "+
-			"reached the pty but the message did not run, so it must not be reported as delivered",
-		paneID,
-		sends,
-	)
+	return &ComposerBusyError{
+		Detail: fmt.Sprintf(
+			"pane %s never showed the message as submitted after %d send attempts — the keystrokes "+
+				"reached the pty but the message did not run, so it must not be reported as delivered",
+			paneID,
+			sends,
+		),
+	}
 }
 
 // waitComposerWith polls a pane until ready reports its composer accepting input.
@@ -579,13 +596,14 @@ func waitComposerWith(
 					ctx, lastErr, "pane %s could not be read within %s", paneID, timeout,
 				)
 			}
-			return errors.Errorf(
-				ctx,
-				"pane %s showed no empty composer within %s, so nothing was typed — a "+
-					"message into a composer that is still booting is swallowed",
-				paneID,
-				timeout,
-			)
+			return &ComposerBusyError{
+				Detail: fmt.Sprintf(
+					"pane %s showed no empty composer within %s, so nothing was typed — a "+
+						"message into a composer that is still booting is swallowed",
+					paneID,
+					timeout,
+				),
+			}
 		}
 		select {
 		case <-ctx.Done():

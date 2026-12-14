@@ -84,6 +84,12 @@ func claimedAtFromLedger(ledgerAfter json.RawMessage) string {
 
 var _ = ginkgo.Describe("task-claim parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
+		// ⚠️ The capture ran with both session-id variables unset (its harness pops
+		// them), and the port's `sessionID` falls back to them. Without clearing them
+		// here the replay inherits THIS session's id and the "no --manager-session-id"
+		// case records a value where the fixture records null.
+		ginkgo.GinkgoT().Setenv("CLAUDE_CODE_SESSION_ID", "")
+		ginkgo.GinkgoT().Setenv("CLAUDE_SESSION_ID", "")
 		replayed := 0
 		for _, test := range loadTaskClaimCases() {
 			if test.HeldOut {

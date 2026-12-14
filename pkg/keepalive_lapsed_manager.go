@@ -154,6 +154,30 @@ func (p *LapsedManagerProcedure) performAct(
 		actVerdict = "resume"
 	}
 	if actErr := p.Act(ctx, actVerdict, decision); actErr != nil {
+		// A busy composer is a WAIT, not a failure: the keystrokes never landed, so
+		// enqueue a store-side record a later tick re-attempts, and report `deferred`
+		// rather than the terminal `error` this branch used to produce. A log-only
+		// stub cannot satisfy SC2 because the drain emits its own `drain-pending` line.
+		if AsComposerBusy(actErr) {
+			if p.Pending != nil {
+				record := PendingRecord{
+					SessionID: decision.SessionID,
+					Vault:     decision.VaultPath,
+					Task:      decision.Name,
+					Branch:    decision.Branch,
+					Kind:      PendingKindRestartDeferral,
+					CreatedAt: p.now(),
+				}
+				if addErr := p.Pending.Add(ctx, record); addErr != nil {
+					return KeepaliveEffect{}, errors.Wrapf(ctx, addErr, "enqueue restart deferral %s failed", decision.SessionID)
+				}
+			}
+			return KeepaliveEffect{
+				Result:    KeepaliveResultDeferred,
+				SessionID: decision.SessionID,
+				Reason:    "composer-busy",
+			}, nil
+		}
 		// A refused open is a decision, not a failure: report it as a skip with the
 		// refusal's reason rather than a `resumed` line the surface never earned.
 		if reason, refused := AsOpenRefused(actErr); refused {

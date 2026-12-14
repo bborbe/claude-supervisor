@@ -206,9 +206,11 @@ const (
 	// the race to every tick and the row was never opened by the daemon that
 	// could serve it.
 	reasonForeignVault = ReasonForeignVault
-	// reasonStopped marks a row the operator deliberately stood down: the page
-	// carries an explicit `running: false`. It is the only stand-down now that the
-	// stop mark is gone, and it outranks every derived state.
+	// reasonStopped names a deliberate stand-down. `decision` no longer produces it:
+	// a stopped row is either refused (its flag is not the operator's) or reopened
+	// (the tick re-marks it running), and the holds are `status: hold` and a future
+	// `defer_date`. The token stays because `flagged_row_state.go` maps it for a
+	// reason that arrives from a source other than this tick.
 	reasonStopped = "stopped"
 	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
 	// marker names a FUTURE instant. The by-name open has always honoured that
@@ -306,6 +308,16 @@ type FlaggedTickResult struct {
 	// RowsSource names where this tick's eligible rows came from — `vault-api`
 	// since the source swap. A tick that scans pages cannot emit it.
 	RowsSource string
+	// Family names the vault family this tick serves — `private`, `seibert`.
+	//
+	// A consolidated daemon runs one tick per family, and every tick writes into
+	// ONE log with the same line shape, so without this field two ticks are
+	// indistinguishable: measured 2026-12-13, a `foreign-vault:174` line was read
+	// as the private tick's own count when it belonged to the seibert tick, whose
+	// 174 foreign rows are the private vault's — and the private tick's correct
+	// 15 sat in a line that looked identical. It is empty on a single-family
+	// daemon (no vault named), which keeps the pre-family line unchanged.
+	Family string
 	// ProvenanceCounts counts this tick's considered rows by provenance class —
 	// `operator`, `agent`, `unrecorded`. It is what makes the three states
 	// distinguishable in ONE line: a refusal token marks only the refused rows, and
@@ -353,10 +365,17 @@ type liveCountSourceReporter interface {
 // what a tick logs.
 func (r FlaggedTickResult) Line() string {
 	line := fmt.Sprintf(
-		"flagged-tick opened=%d refused=%d skipped=%d considered=%d rows=%s",
+		"flagged-tick opened=%d refused=%d skipped=%d considered=%d",
 		len(r.Opened), len(r.Refused), len(r.Skipped), r.Considered,
-		strings.Join(r.Opened, ","),
 	)
+	// `family=` sits between the counts and `rows=` rather than at the head: the
+	// `flagged-tick opened=` prefix is the documented evidence shape other tools
+	// and task criteria grep for, so the label must not displace it — and a
+	// reader scanning the first few fields must still see which tick this is.
+	if r.Family != "" {
+		line += " family=" + r.Family
+	}
+	line += " rows=" + strings.Join(r.Opened, ",")
 	if len(r.Nudged) > 0 {
 		line += fmt.Sprintf(" nudged=%d nudged_rows=%s", len(r.Nudged), strings.Join(r.Nudged, ","))
 	}
@@ -422,9 +441,18 @@ func (r FlaggedTickResult) Detail() string {
 	if len(r.Refused) == 0 && len(r.Skipped) == 0 {
 		return ""
 	}
+	head := "flagged-tick detail"
+	// `family=` goes on the detail line too, because this is the line that names
+	// rows: a row reading `foreign-vault` here means "not this family's" only if
+	// the family is on the same line. Measured 2026-12-13 — a private-personal
+	// fixture's `foreign-vault` entry was read as the private tick's own verdict
+	// when the line was the seibert tick's, and nothing on it said so.
+	if r.Family != "" {
+		head += " family=" + r.Family
+	}
 	return fmt.Sprintf(
-		"flagged-tick detail refused=%s skipped=%s",
-		strings.Join(r.Refused, "; "), strings.Join(r.Skipped, "; "),
+		"%s refused=%s skipped=%s",
+		head, strings.Join(r.Refused, "; "), strings.Join(r.Skipped, "; "),
 	)
 }
 
@@ -612,15 +640,30 @@ type FlaggedTick struct {
 	// abstention rather than leaving it to be read forever.
 	abstained   string
 	abstainedAt time.Time
-	// openableMu guards the openable route's row-set cache below. GET
-	// /api/1.0/openable is polled per request by the fleet's managers, and each
-	// request used to run the tick's whole read — one ListAll per kind — so a
-	// single manager polling once a minute re-downloaded the vault every minute.
-	// The cache bounds that to one read per openableCacheTTL and is held across the
-	// read, so concurrent requests share one download rather than racing.
+	// openableMu guards the openable route's row set below. GET /api/1.0/openable
+	// is polled per board request, and each request used to run the tick's whole
+	// read — one ListAll per kind — so every poll re-downloaded the vault.
+	// publishOpenableRows stores the set each tick decided on, and the route serves
+	// that; only a set older than two tick intervals falls back to a read. The
+	// mutex is held across that fallback, so concurrent requests share one
+	// download rather than racing.
 	openableMu   sync.Mutex
 	openableRows []FlaggedRow
 	openableAt   time.Time
+	// openableEntries caches the COMPUTED verdict set, not just the rows. Serving
+	// the rows cheaply was not enough: Openable() still ran the ledger read, the
+	// child/task liveness probes and gateRow's per-row page read on every request,
+	// which kept the endpoint at 0.5–10 s (measured 2026-12-14). The tick
+	// refreshes this cache right after it publishes its rows, so a board poll
+	// returns a verdict that is never older than one tick and costs no I/O.
+	openableEntries   []OpenableEntry
+	openableEntriesAt time.Time
+	// openableGates holds the per-row verdict the tick itself reached, keyed by
+	// row.Key(). It is what lets the route answer WITHOUT calling gateRow: the
+	// read-only pass was the remaining cost after the rows were cached, and it is
+	// the same decision the tick already made one moment earlier.
+	openableGates   map[string]openableGate
+	openableGatesAt time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
@@ -1193,6 +1236,15 @@ func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
 	}
 }
 
+// familyLabel names the vault family this tick serves, for the tick lines.
+//
+// It reads the same OwnVault the foreign-vault gate reads, so "which vault is
+// mine" has one source on both the decision and the log. Empty when the daemon
+// named no vault — the single-family deployment, whose line stays as it was.
+func (t *FlaggedTick) familyLabel() string {
+	return strings.Join(t.OwnVault.Families(), ",")
+}
+
 func (t *FlaggedTick) logf(format string, args ...any) {
 	if t.Logf != nil {
 		t.Logf(format, args...)
@@ -1532,6 +1584,7 @@ func (t *FlaggedTick) tickFromRowsWith(
 		result.LiveCountSource = reporter.LiveCountSource(ctx)
 	}
 	result.RowsSource = t.RowsSource
+	result.Family = t.familyLabel()
 	// One ledger read serves both the recently-spawned guard and the resume-delay
 	// measurement: two reads of the same store in one tick could disagree, and the
 	// measurement would then describe a fleet state the decision never saw.
@@ -1552,6 +1605,11 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// recently-spawned guard end instead of holding the row for its full window.
 	taskLive := t.taskSessionLiveness(ctx)
 	now := t.now()
+	// The read-only Openable route serves THIS tick's row set, so a board poll
+	// costs no vault read and is never staler than one tick. Publishing before
+	// the decision pass is deliberate: the route reports the rows the tick was
+	// handed, and its own per-row gate decides what it would do with them.
+	t.publishOpenableRows(snap.Rows, now)
 	// halted is the fleet-level refusal that ended this tick's opening pass. It
 	// is a reason string, not a bool, because the rows it leaves behind are still
 	// recorded — as unconsidered — so the buckets add up to Considered.
@@ -1562,6 +1620,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// POST /api/1.0/open.
 	var pending []FlaggedRow
 	var pendingRetry []bool
+	// gates records what this pass decided per row, so the read-only route can
+	// answer without running gateRow a second time.
+	gates := make(map[string]openableGate, len(ordered))
 	for _, row := range ordered {
 		reason, action, halt, retryNotLanded := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted,
@@ -1570,6 +1631,11 @@ func (t *FlaggedTick) tickFromRowsWith(
 		if halt != "" {
 			halted = halt
 		}
+		gate := openableGate{Reason: reason, Action: action, Halt: halt}
+		if action != rowEligible {
+			gate.WaitingOn = t.waitingOn(ctx, row, reason, recent, now)
+		}
+		gates[row.Key()] = gate
 		switch action {
 		case rowSkipped:
 			result.Skipped = append(result.Skipped, row.Key()+": "+reason)
@@ -1599,6 +1665,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 		pendingRetry = append(pendingRetry, retryNotLanded)
 	}
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+	// Publish the per-row verdicts now that the whole pass has run, so the
+	// read-only route answers from them instead of re-running the gate.
+	t.publishOpenableGates(gates)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
 	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates)
@@ -1665,10 +1734,16 @@ func (t *FlaggedTick) openPending(
 // refused before the open batch, and an unflagged row is never here unless it
 // already carries `running`. Best-effort — a failure is logged and the open
 // proceeds.
+//
+// ⚠️ An explicit `running: false` is NOT skipped. Both stand-down writers set
+// that value (`scripts/task-standdown.py`, `scripts/goal-standdown.py`), so
+// reading it as "leave alone" made a stopped flagged row permanently
+// unreopenable: the one form Stop writes was the one form this reader ignored.
+// The operator's flag is the durable statement of intent, and it outlives the
+// stop click — the holds that outlast a Stop are `status: hold` and a future
+// `defer_date`, both applied by `decision`'s later rungs.
 func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
-	// An explicit `running: false` is the operator's stand-down and is left alone;
-	// only an ABSENT field is set, so the tick does not overwrite a stop.
-	if row.Running || (row.RunningSet && !row.Running) || t.Running == nil || !row.OperatorNamed() {
+	if row.Running || t.Running == nil || !row.OperatorNamed() {
 		return
 	}
 	if err := t.Running.SetRunning(ctx, row.Kind, row.Vault, row.Name); err != nil {
@@ -1857,13 +1932,19 @@ func decision(
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
 	}
-	// The operator's stand-down: an explicit `running: false`. It outranks every
-	// derived state, exactly as `Park` orders it — running, then sleeping, then
-	// defer. Only an explicit false holds: an absent `running` reports
-	// `RunningSet == false`, which is what keeps a newly flagged row openable.
-	if row.RunningSet && !row.Running {
-		return reasonStopped, false, true
-	}
+	// There is deliberately NO `running: false` rung. A Stop is not a hold on this
+	// path: both stop writers set `running: false` and leave the flag alone, so the
+	// flag still says the row should be alive and `ensureRunning` re-marks it before
+	// the open. The holds that outrank the flag are `status: hold` (excluded by
+	// `reportable` before this function) and a future `defer_date` (the `held` rung
+	// below).
+	//
+	// The rung that used to sit here returned `reasonStopped` for every
+	// `RunningSet && !Running` row, which could only ever be an operator-flagged
+	// row: an unflagged or agent-set-flagged row carrying `running: false` is
+	// already refused at the rung above, because the source applies `refusalsFor`
+	// whenever the row is not running. So the rung held exactly the rows it was
+	// meant to reopen — measured 2026-12-13, a stopped flagged row never came back.
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
 	// sleeping, then defer. A past instant falls through and the row is opened,
 	// which is what "a wait whose date has passed is not a wait" means.
