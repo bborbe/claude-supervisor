@@ -3,8 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Package attentionaskpost ports the dependency-free input and validation half of
-// `scripts/attention-ask.py`'s `post` verb. Slice 1 of six; helpers that call into
-// the guard chain, transport or sibling bridge are deliberately absent.
+// `scripts/attention-ask.py`'s `post` verb (slice 1 of six).
 package attentionaskpost
 
 import (
@@ -66,8 +65,7 @@ type Subject struct {
 
 // PositiveFloatEnv reads a positive, finite float from the environment; unset OR
 // empty means def.
-// ⚠️ Empty is not hypothetical — `VAR= cmd` is what an unset shell variable expands
-// to, and a bare `ATTENTION_ASK_TTL_HOURS=` must not be an error.
+// ⚠️ Empty is not hypothetical — `VAR= cmd` expands to an empty value that must not error.
 // ⚠️ A present-but-unusable value is refused by name: `nan`, `inf` and `<= 0` PARSE.
 func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	raw := strings.TrimSpace(os.Getenv(name))
@@ -86,8 +84,8 @@ func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	return value, nil
 }
 
-// AskTTLHours is the TTL to apply: the environment when set, else the default. Kept a
-// function so the environment is read on the posting path rather than at import.
+// AskTTLHours is the TTL to apply: the environment when set, else the default.
+// Kept a function so the environment is read on the posting path, not at import.
 func AskTTLHours() (float64, error) {
 	return PositiveFloatEnv(askTTLEnv, DefaultAskTTLHours, MaxAskTTLHours)
 }
@@ -118,10 +116,8 @@ func isHexFloat(raw string) bool {
 }
 
 // ValidatedExpiresAt is the caller's `--expires-at`, refused when it cannot be a usable
-// deadline.
-// ⚠️ The FLAG path needs the same guard as the environment path: bounding one and not
-// the other is the asymmetry. A deadline in the past is removed by the store on the
-// first read, so the card vanishes after a `201`.
+// deadline. ⚠️ The FLAG path needs the same guard as the environment path; a deadline
+// in the past is removed by the store on the first read, so the card vanishes after 201.
 func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 	// ⚠️ Python's `fromisoformat` is broader than RFC3339: space separator, comma
 	// decimal mark, offset without minutes (`+00`) or colon (`+0000`), the basic
