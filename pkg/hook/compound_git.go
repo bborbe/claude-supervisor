@@ -95,8 +95,8 @@ func GitShapeAllows(values []string, cwd string, roots []string) bool {
 // gitShapeIndex resolves where the subcommand starts, after an optional `-C`.
 //
 // The `-C` operand must resolve under roots, and without one the cwd must. dir is
-// the `-C` operand when present, and empty when no `-C` was given — a relative
-// operand has no directory to resolve against without it.
+// the `-C` operand when present, and the validated cwd otherwise — git resolves a
+// relative operand against it either way.
 func gitShapeIndex(values []string, cwd string, roots []string) (int, string, bool) {
 	if len(values) > 0 && values[0] == "-C" {
 		if len(values) < 2 || !UnderRoots(values[1], roots) {
@@ -107,7 +107,7 @@ func gitShapeIndex(values []string, cwd string, roots []string) (int, string, bo
 	if !UnderRoots(cwd, roots) {
 		return 0, "", false
 	}
-	return 0, "", true
+	return 0, cwd, true
 }
 
 // gitDiffFamily are the subcommands where `-o <file>` is the short `--output`.
@@ -238,8 +238,8 @@ func hasDotDot(path string) bool {
 // into `--no-index` for a path outside the work tree, `grep -f` and `blame -S`
 // read a pattern or revs file. A short option carrying a path, and any `..`, is
 // refused; a long `--opt=<path>` value and an absolute operand must be under roots.
-// A relative operand is resolved against dir — the `-C` operand — before the
-// check, and refused when no `-C` directory was given or the resolved path
+// A relative operand is resolved against dir — the `-C` operand, or the validated
+// cwd when no `-C` is given — before the check, and refused when the resolved path
 // escapes the roots.
 func gitOperandsInRoots(args []string, dir string, roots []string) bool {
 	for _, value := range args {
@@ -276,8 +276,8 @@ func gitOperandInRoots(value string, dir string, roots []string) bool {
 
 // operandInRoots reports whether an operand resolves under one of roots: an
 // absolute or `~` operand directly, and a relative operand joined with dir — the
-// `-C` operand. Without a `-C` directory there is no base to resolve against, so
-// a relative operand is refused.
+// `-C` operand, or the validated cwd when no `-C` is given. Without a base
+// directory there is nothing to resolve against, so a relative operand is refused.
 func operandInRoots(value string, dir string, roots []string) bool {
 	if pathShaped(value) {
 		return UnderRoots(value, roots)
