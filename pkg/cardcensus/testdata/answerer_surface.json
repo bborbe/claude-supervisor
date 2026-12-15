@@ -1,0 +1,34 @@
+[
+  {
+    "in": "",
+    "out": "<unanswered>"
+  },
+  {
+    "in": null,
+    "out": "<unanswered>"
+  },
+  {
+    "in": "operator",
+    "out": "operator"
+  },
+  {
+    "in": "OPERATOR",
+    "out": "operator"
+  },
+  {
+    "in": "goal-manager:abc",
+    "out": "goal-manager"
+  },
+  {
+    "in": "goal-manager x",
+    "out": "goal-manager"
+  },
+  {
+    "in": "unknown-thing",
+    "out": "other"
+  },
+  {
+    "in": " attention-board ",
+    "out": "attention-board"
+  }
+]

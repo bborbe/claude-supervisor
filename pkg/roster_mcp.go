@@ -179,6 +179,10 @@ type RosterToolServer struct {
 	// Now bounds the pane-send readiness and confirmation polls. Nil falls back to
 	// the system clock, which is what a test wants to override.
 	Now libtime.CurrentDateTimeGetter
+	// Sleep waits d or until ctx is done, reporting false when the context ended
+	// first. Nil uses a real timer; a test injects a fake so the 120 s
+	// manager-tier grace wait runs on a fake clock without sleeping.
+	Sleep func(ctx context.Context, d time.Duration) bool
 	// Caps enforces the fleet-wide worker cap, manager cap and start rate before
 	// a local spawn — tab or headless — creates anything. Nil disables
 	// enforcement, which is correct only for a unit test; the daemon always wires

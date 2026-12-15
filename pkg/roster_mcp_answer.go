@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -215,7 +214,7 @@ func (s *RosterToolServer) closeSettledCardAsync(
 		settled = &copied
 	}
 	go func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeSettledCardTimeout)
 		defer cancel()
 		s.closeSettledCard(closeCtx, session.ID, settled, behavior, sessionID)
 	}()
