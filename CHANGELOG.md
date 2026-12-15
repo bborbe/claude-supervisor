@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.499.2
+## Unreleased
 
 - fix: **the headless spawn path's task lookup and the session census read the vault index projected instead of whole.** `HTTPVaultAPIClient.ListVaultFields` adds the vault-scoped field projection (`?vault=<vault>&fields=…`), and `taskRowByTitle` — the title join behind `TaskRefFromPage` and `TaskLauncher` — uses it when the rows implement the optional `VaultTaskRowsProjected` interface, falling back to `ListVault` otherwise (and for goal/topic kinds, which serve no vault filter). `sessioncensus.Source.readIndex` switches from `ListAll` to `ListFields` over the six fields its anchors read. Measured on the live index 2026-12-14: private-personal's task list is 13.98 MB full against 3.55 MB projected, and the unfiltered task list 55 MB against 12.4 MB. An `alloc_space` profile of the daemon (150 s, pid 39899, v0.493.0) put `taskRowByTitle` → `ListVault` → `get` at 1348.54 MB (26.45 %) and `sessioncensus.Source.readIndex` → `ListAll` at 845.88 MB (16.59 %). Change set: `pkg/vaultapi_client.go`, `pkg/spawn_cwd.go`, `pkg/sessioncensus/source.go`, their tests and benchmarks, `CHANGELOG.md`. Task: 8092c4c6-51cf-4060-b57d-04dfc8bad2bb
+
+## v0.499.2
+
 - fix: **A fleet-rung attention refusal now delivers to the operator-kept Fleet Manager through its WezTerm pane when the daemon's `send_agent_message` refuses it.** `deliver-message.py` gains a local-pane fallback: a live local tab the daemon holds no spawn-ledger row for — the Fleet Manager is one (`list_agents` marks it `unlisted`) — is resolved session → registry pid → tty → WezTerm pane and typed into with `wezterm cli send-text --no-paste`, the same join and long-idle send the manager wake uses. Delivery is reported only when the pane confirms it — the echoed message followed by a prompt glyph, never the send's exit code; a composer holding typed text is refused, and a transport-unknown MCP outcome is never retried through the pane (no double delivery). `--answer` and `--nudge` keep no fallback. Change set: `scripts/deliver-message.py`, `scripts/tests/test_deliver_message.py`, `scripts/transport-read-check.py`, `CHANGELOG.md`. Task: c1213e47-0537-44f1-b779-c4a2ed965871
 
 ## v0.499.1
