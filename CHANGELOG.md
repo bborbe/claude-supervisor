@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`restart-precheck`'s report and CLI half lands in `pkg/managerfleet`** — `Refuse`, `PidForSession`, `CwdFromTranscript`, `UnregisteredReport`, `RenderReport` and `RunPrecheck`, beside the eight functions that already shipped there. The 22-case capture in `testdata/restartprecheck/` now replays field by field, which is what caught the one real divergence: the answered-without-delivery error carried the bare sentinel where the Python names the item. Change set: `pkg/managerfleet/restart_precheck.go`, `pkg/managerfleet/restart_precheck_run.go`, `pkg/managerfleet/restart_precheck_test.go`, `pkg/managerfleet/restart_precheck_parity_test.go`, `pkg/managerfleet/restart_precheck_cli_parity_test.go`, `pkg/managerfleet/restart_precheck_sibling_parity_test.go`, `pkg/managerfleet/gate_answerable.go`, `CHANGELOG.md`.
+
+## v0.501.2
 ## v0.502.0
 
 - fix: **the MCP answer path retries the manager-tier grace window on the claim-mismatch repost too.** Measured live 2026-12-15 on v0.501.1: the first `answer_permission` POST got a claim-mismatch 409 (a claim held the card) and the claim-retry POST carrying the item's `invocation_id` got `MANAGER_TIER_ANSWER_GRACE` — the grace retry added in v0.501.1 handled only the first POST, so the answer was dropped with a WARNING. `closeSettledCard` now routes both the first POST and the claim retry through `answerAfterGrace`, which waits the remaining grace window and reposts the same body once. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
