@@ -446,7 +446,7 @@ func Aggregate(items []map[string]any, deps AggregateDeps) []ClassRow {
 		rows = append(rows, ClassRow{
 			Class:      class,
 			Count:      len(group),
-			Percent:    math.RoundToEven(100.0*float64(len(group))/float64(total)*10) / 10,
+			Percent:    round1(100.0 * float64(len(group)) / float64(total)),
 			Answered:   len(waits),
 			MedianWait: Percentile(waits, 0.50),
 			P90Wait:    Percentile(waits, 0.90),
@@ -524,6 +524,16 @@ func itoa(value int) string {
 	return strconv.Itoa(value)
 }
 
+// round1 reproduces Python's round(value, 1): round the decimal representation
+// (ties-to-even) rather than scaling by 10, which diverges on half-tenth inputs.
+func round1(value float64) float64 {
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(value, 'f', 1, 64), 64)
+	if err != nil {
+		return value
+	}
+	return rounded
+}
+
 // CSVHeader is the CSV's column order.
 var CSVHeader = []string{
 	"item_id", "class", "asked_at", "answered_at", "wait_seconds",
@@ -542,8 +552,7 @@ func CSVRows(items []map[string]any, deps AggregateDeps) [][]string {
 		if seconds := WaitSeconds(item); seconds != nil {
 			// ⚠️ At least one decimal: Python's `round(30.0, 1)` renders `30.0` in the
 			// CSV, and a bare `30` would not match a column the Python wrote.
-			rounded := math.RoundToEven(*seconds*10) / 10
-			wait = strconv.FormatFloat(rounded, 'f', 1, 64)
+			wait = strconv.FormatFloat(round1(*seconds), 'f', 1, 64)
 		}
 		rows = append(rows, []string{
 			rawText(item["item_id"]),
@@ -720,7 +729,7 @@ func Main(argv []string, deps MainDeps) int {
 
 	rows := Aggregate(window, AggregateDeps{Exists: deps.Exists, ReadRecord: deps.ReadRecord})
 	reportMeta := Meta{
-		Since: since.Format(time.RFC3339), Until: until.Format(time.RFC3339),
+		Since: since.Format("2006-01-02T15:04:05-07:00"), Until: until.Format("2006-01-02T15:04:05-07:00"),
 		Total: len(window), Pages: meta.Pages, Shifted: meta.Shifted,
 	}
 	stem := "census-" + since.Format("2006-01-02") + "-" + itoa(*days) + "d"

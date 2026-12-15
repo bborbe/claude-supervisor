@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg/cardcensus"
 )
@@ -91,7 +94,7 @@ func cardCensusDeps() cardcensus.MainDeps {
 			}
 			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+				return nil, errors.Errorf(context.Background(), "HTTP %d", resp.StatusCode)
 			}
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
@@ -107,10 +110,11 @@ func cardCensusDeps() cardcensus.MainDeps {
 			if dir == "" {
 				dir = outDir
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return err
 			}
-			handle, err := os.Create(filepath.Join(dir, name))
+			handle, err := os.OpenFile(filepath.Join(dir, name),
+				os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
@@ -126,11 +130,11 @@ func cardCensusDeps() cardcensus.MainDeps {
 			if dir == "" {
 				dir = outDir
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return err
 			}
 			return os.WriteFile(filepath.Join(dir, name),
-				[]byte(strings.TrimSuffix(body, "\n")+"\n"), 0o644)
+				[]byte(strings.TrimSuffix(body, "\n")+"\n"), 0o600)
 		},
 		Store:    store,
 		Out:      outDir,
