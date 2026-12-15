@@ -7,6 +7,9 @@ package pkg
 import (
 	"strings"
 	"unicode"
+
+	"github.com/bborbe/claude-supervisor/pkg/hook"
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 // Action is a policy rule's verdict.
@@ -119,6 +122,11 @@ func isEnvAssignment(token string) bool {
 	if index <= 0 {
 		return false
 	}
+	// A variable name cannot start with a digit: bash reads `1=x` as a command
+	// word, not an assignment, so it is not inert.
+	if !isLetterOrUnderscore(rune(token[0])) {
+		return false
+	}
 	for position, r := range token {
 		if position == index {
 			return true
@@ -132,6 +140,99 @@ func isEnvAssignment(token string) bool {
 
 func isLetterOrUnderscore(r rune) bool {
 	return r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+// isAssignmentSegment reports whether a segment is nothing but variable
+// assignments, which run no program on their own.
+//
+// It is deliberately NOT "the segment starts with an assignment". `PATH=/tmp/evil ls`
+// sets the environment of the program it runs, so it stays refused — only a
+// segment whose every token is an assignment is inert.
+//
+// A segment carrying a shell metacharacter is refused even when it parses as an
+// assignment, because `F=$(date)` runs `date` while looking like a variable set.
+//
+// ⚠️ An assignment still poisons the shell for the segments AFTER it in the same
+// command: `PATH=/tmp/evil; ls` runs /tmp/evil/ls through an allowed `ls`. So a
+// variable that steers program resolution or shell behaviour is refused here,
+// however inert the assignment looks on its own.
+func isAssignmentSegment(segment string) bool {
+	if hasShellMetacharacter(segment) {
+		return false
+	}
+	tokens := strings.FieldsFunc(segment, func(r rune) bool {
+		return r == ' ' || r == '\t'
+	})
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, token := range tokens {
+		if !isEnvAssignment(token) {
+			return false
+		}
+		name := token[:strings.IndexByte(token, '=')]
+		if dangerousAssignmentVars[name] || strings.HasPrefix(name, "GIT_CONFIG_") {
+			return false
+		}
+	}
+	return true
+}
+
+// dangerousAssignmentVars are the variables a later segment's program
+// resolution or shell behaviour reads. Setting one can turn an allowed command
+// into a different program, so the assignment is not inert.
+var dangerousAssignmentVars = map[string]bool{
+	"PATH": true, "IFS": true, "BASH_ENV": true, "ENV": true,
+	"SHELLOPTS": true, "BASHOPTS": true, "PS4": true, "PROMPT_COMMAND": true,
+	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "GCONV_PATH": true,
+	"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true,
+	"GIT_EXEC_PATH": true, "GIT_CONFIG": true, "GIT_CONFIG_GLOBAL": true,
+	"GIT_CONFIG_SYSTEM": true, "GIT_CONFIG_COUNT": true,
+	"GIT_DIR": true, "GIT_WORK_TREE": true,
+	"GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_ASKPASS": true,
+	"GIT_EXTERNAL_DIFF": true, "GIT_PAGER": true, "PAGER": true,
+	"EDITOR": true, "VISUAL": true, "HOME": true, "XDG_CONFIG_HOME": true,
+}
+
+// engineRefusedGitSubcommands are read-only by git's own definition but refused
+// by the policy engine. `status` runs `core.fsmonitor` from the repository's own
+// config, and the diff/pager family (log, show, diff, blame) runs
+// `diff.external`, `textconv` and `core.pager` from it — config a worker able to
+// write .git/config controls. The hook keeps its own behaviour; this set belongs
+// to the policy engine alone.
+var engineRefusedGitSubcommands = map[string]bool{
+	"status": true, "log": true, "show": true, "diff": true, "blame": true,
+	// ls-remote resolves a remote from the repository's own config, which can
+	// name a helper or an ext:: transport.
+	"ls-remote": true,
+}
+
+// gitShapeAllows reports whether a segment is a read-only git call under roots.
+//
+// The shape guard inspects raw tokens, so a token the shell would rewrite is
+// refused here: `git -C <root> show "--output=/tmp/x"` and the backslash and
+// `$var` spellings reach git as `--output=...` while looking like plain words to
+// the blocklist.
+//
+// `-C` is required. Without it the guard trusts the cwd, and a preceding `cd`
+// in the same command moves the shell's cwd without changing the cwd this
+// function is handed.
+func gitShapeAllows(segment string, cwd string, roots []string) bool {
+	tokens := CommandTokens(segment)
+	if len(tokens) < 3 || tokens[0] != "git" || tokens[1] != "-C" {
+		return false
+	}
+	for _, token := range tokens {
+		// A glob expands at run time, so a `-C` operand or argument that looks
+		// bounded here can resolve elsewhere when the shell expands it.
+		if strings.ContainsAny(token, "$`\"'\\*?[]") {
+			return false
+		}
+	}
+	if sub, _, ok := permissiontier.GitSub(tokens); !ok || engineRefusedGitSubcommands[sub] {
+		return false
+	}
+	return hook.GitShapeAllows(tokens[1:], cwd, roots)
 }
 
 // isIdentifierRune is the character class an environment variable name may use
@@ -293,19 +394,33 @@ func isCatchAll(rule *Rule) bool {
 //
 // Substring allows never count here: they are the rules composition smuggles
 // past, which is why the anchored mode exists.
-func allSegmentsAnchoredAllow(rules []Rule, toolName string, key string, cwd string) bool {
+func allSegmentsAnchoredAllow(rules []Rule, toolName string, key string, cwd string, roots []string) bool {
 	segments := CommandSegments(key)
 	if segments == nil {
 		return false
 	}
 	for _, segment := range segments {
+		// A segment that is nothing but variable assignments runs no program.
+		if isAssignmentSegment(segment) {
+			continue
+		}
 		verdict := decideWhole(rules, toolName, segment, cwd)
-		if verdict.Action != ActionAllow {
+		if verdict.Action == ActionAllow && verdict.Rule != nil && verdict.Rule.MatchType == "command" {
+			continue
+		}
+		// Only the generic catch-all escalation may be revisited by the shape
+		// path. An explicit deny, or an escalate the owner wrote on purpose,
+		// stands — otherwise a rule naming a read-only git subcommand would be
+		// silently overridden by the shape fallback.
+		if !isCatchAll(verdict.Rule) {
 			return false
 		}
-		if verdict.Rule == nil || verdict.Rule.MatchType != "command" {
-			return false
+		// A read-only git shape no prefix rule can express: `git -C <dir> grep`
+		// has its subcommand three tokens in, past the anchored matcher's reach.
+		if gitShapeAllows(segment, cwd, roots) {
+			continue
 		}
+		return false
 	}
 	return true
 }
@@ -324,13 +439,36 @@ func decideWhole(rules []Rule, toolName string, key string, cwd string) Verdict 
 //
 // First match wins; the caller orders per-spawn rules before the user overlay
 // before the bundled defaults, so the overlay semantics live at the call site. A
-// Bash command that only the catch-all escalated gets a second look segment by
-// segment.
+// Bash command that only the catch-all escalated gets a second look: as a
+// read-only git shape, and then segment by segment.
 func Decide(rules []Rule, toolName string, input map[string]any, cwd string) Verdict {
+	return DecideUnder(rules, toolName, input, cwd, hook.DefaultGitRoots())
+}
+
+// DecideUnder is Decide with an explicit read-only git root set.
+//
+// Roots bound where a `git -C <dir>` may point: a shape is read-only only when
+// the directory it reads resolves under one of them.
+func DecideUnder(
+	rules []Rule,
+	toolName string,
+	input map[string]any,
+	cwd string,
+	roots []string,
+) Verdict {
 	key := InputKey(input)
 	whole := decideWhole(rules, toolName, key, cwd)
-	if toolName == "Bash" && whole.Action == ActionEscalate && isCatchAll(whole.Rule) &&
-		allSegmentsAnchoredAllow(rules, toolName, key, cwd) {
+	if toolName != "Bash" || whole.Action != ActionEscalate || !isCatchAll(whole.Rule) {
+		return whole
+	}
+	if gitShapeAllows(key, cwd, roots) {
+		return Verdict{
+			Action: ActionAllow,
+			Key:    key,
+			Rule:   &Rule{Tool: "Bash", Match: "git-shape", MatchType: "git-shape", Action: ActionAllow},
+		}
+	}
+	if allSegmentsAnchoredAllow(rules, toolName, key, cwd, roots) {
 		return Verdict{
 			Action: ActionAllow,
 			Key:    key,
