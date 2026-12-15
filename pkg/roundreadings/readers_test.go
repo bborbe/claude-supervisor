@@ -1335,3 +1335,45 @@ var _ = ginkgo.Describe("round-readings", func() {
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue(), "no .tmp left behind")
 	})
 })
+
+var _ = ginkgo.Describe("RoundHeadOpen", func() {
+	writeReceipt := func(directory, subject, body string) {
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+		gomega.Expect(os.WriteFile(filepath.Join(directory, Slug(subject)+".json"),
+			[]byte(body), 0o600)).To(gomega.Succeed())
+	}
+
+	// The defect this guard had: `fields` is where every SUBSEQUENT step records itself,
+	// so a round that records `needs-you` before the readings leg is dispatched carries a
+	// non-empty `fields` while its head HAS run. The round id (`round_started_at`) is the
+	// discriminator, not `fields`.
+	ginkgo.It("accepts a receipt whose round already recorded a step before the readings leg", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		writeReceipt(directory, "sub",
+			`{"round_started_at": 1797104722.43, "fields": {"needs-you": "/tmp/x.needs-you"}}`)
+		started, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeTrue())
+		gomega.Expect(started).To(gomega.Equal(1797104722.43))
+	})
+
+	ginkgo.It("refuses a receipt carrying no round_started_at", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		writeReceipt(directory, "sub", `{"fields": {"needs-you": "/tmp/x.needs-you"}}`)
+		_, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a receipt with a non-positive round_started_at", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		writeReceipt(directory, "sub", `{"round_started_at": 0}`)
+		_, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses when no receipt exists", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+		_, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeFalse())
+	})
+})
