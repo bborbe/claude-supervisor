@@ -379,9 +379,19 @@ func newKeepaliveProcedures(
 	// parkNudgeAnchor is the `sid → anchored task` join the park-nudge anchor gate
 	// needs: without it the nudge text carries the `<your anchored task>`
 	// placeholder and a session no task claims would still be nudged.
+	// The names are deduped and normalised the same way the reaper does: two
+	// families may serve the same vault, and a repeated or empty name would make
+	// the resolver list the same vault twice per tick or fail outright — which
+	// silently suppresses every park nudge for those sessions.
 	vaultNames := make([]string, 0, len(filtered))
+	seenVault := map[string]bool{}
 	for _, v := range filtered {
-		vaultNames = append(vaultNames, v.Name)
+		name := vaultNameOf(v.Name, v.Path)
+		if name == "" || seenVault[name] {
+			continue
+		}
+		seenVault[name] = true
+		vaultNames = append(vaultNames, name)
 	}
 	parkNudgeAnchor := pkg.NewVaultAPIAnchoredTaskResolver(keepaliveVaultAPI, vaultNames)
 	return []pkg.KeepaliveProcedure{
