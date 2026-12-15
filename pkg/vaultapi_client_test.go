@@ -7,13 +7,23 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
+
+// errorTransport returns a fixed error from every round trip, so the transport
+// classifier can be exercised without a network.
+type errorTransport struct{ err error }
+
+func (t errorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
+}
 
 var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	var (
@@ -349,7 +359,9 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		client = HTTPVaultAPIClient{BaseURL: base + "/api/v1"}
 
 		_, err := client.List(ctx, "task")
-		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(isVaultAPIOutage(err)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIConnectionRefused)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("treats an undecodable body as an outage", func() {
@@ -448,5 +460,74 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(os.Unsetenv(GatewaySecretEnv)).To(gomega.Succeed())
 		gomega.Expect(VaultAPIClientFromEnv("http://localhost:9091/api/v1").GatewaySecret).
 			To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("reports a timeout as ErrVaultAPITimeout with the bound and path, never as unavailable", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(200 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+		}))
+		ginkgo.DeferCleanup(server.Close)
+
+		client := HTTPVaultAPIClient{
+			BaseURL: server.URL + "/api/v1",
+			Timeout: 50 * time.Millisecond,
+		}
+		_, err := client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPITimeout)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("50ms"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
+		gomega.Expect(err.Error()).ToNot(gomega.ContainSubstring("vault-api unavailable"))
+	})
+
+	ginkgo.It("reports a refused connection as ErrVaultAPIConnectionRefused", func() {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		gomega.Expect(err).To(gomega.BeNil())
+		addr := listener.Addr().String()
+		gomega.Expect(listener.Close()).To(gomega.Succeed())
+
+		client := HTTPVaultAPIClient{
+			BaseURL: "http://" + addr + "/api/v1",
+			Timeout: 2 * time.Second,
+		}
+		_, err = client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIConnectionRefused)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
+	})
+
+	ginkgo.It("reports a DNS failure as ErrVaultAPIUnreachable", func() {
+		client := HTTPVaultAPIClient{
+			BaseURL: "http://vault-api.invalid/api/v1",
+			HTTPClient: &http.Client{Transport: errorTransport{err: &net.DNSError{
+				Err: "no such host", Name: "vault-api.invalid", IsNotFound: true,
+			}}},
+		}
+		_, err := client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnreachable)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("names the default 5s bound and the path in a timeout error", func() {
+		gomega.Expect(DefaultVaultAPITimeout).To(gomega.Equal(5 * time.Second))
+		err := vaultAPITransportError(
+			ctx, "tasks?vault=private-personal", DefaultVaultAPITimeout, context.DeadlineExceeded,
+		)
+		gomega.Expect(stderrors.Is(err, ErrVaultAPITimeout)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("5s"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
 	})
 })

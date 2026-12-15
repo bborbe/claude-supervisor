@@ -42,6 +42,16 @@ topic round, `fleet` is the fleet round, whose slug carries the branch exactly a
                                 `manager-liveness --arm` appends to) and `digest` (the
                                 sweep reader's rendered payload under
                                 `~/.claude/state/fleet-handback/`).
+  --sweep-seconds N --subject T --branch fleet
+                                the sweep leg's own dispatch-to-return wall clock, in
+                                seconds, recorded at the receipt's top level (a
+                                MEASUREMENT, not a step artifact: it never reaches
+                                `fields`, and `--start` clears it with the round). Refused
+                                when no round is open or N is not finite and
+                                non-negative -- a guessed `0` would read as a fast sweep.
+                                The fleet round measures it and carries `sweep_seconds=`
+                                on its hand-back; `scripts/fleet-sweep-budget.py` bounds the
+                                sweep's share of the round's limit.
   --check  --topic T            validate against the round window. Prints
                                 `INCOMPLETE ROUND — skipped: <step> — <why>` per
                                 unresolved field and exits 11 if any; prints nothing
@@ -1809,6 +1819,44 @@ def record(topic: str, branch: str, step: str, artifact: str) -> int:
     return 0
 
 
+def record_sweep_seconds(topic: str, branch: str, seconds: str) -> int:
+    """Record the sweep leg's own dispatch-to-return wall clock on this round's receipt.
+
+    ⚠️ **Top-level, never in `fields`.** `fields` is keyed by the step tuples
+    (`steps_for()`), and a key outside them is a field `--check` never looks at — the
+    dead-field defect `--record` refuses outright. `sweep_seconds` is a MEASUREMENT of a
+    leg, not an artifact a step produced, so it sits beside `round_started_at` and is
+    cleared by `--start`'s fresh dict exactly as the round's other bookkeeping is.
+
+    ⚠️ **Refused, not defaulted.** A sweep that could not measure itself must leave the
+    field ABSENT: a `0` would read as a fast sweep and would let a bound hit look like a
+    healthy round. The caller omits the call rather than passing a guess.
+
+    This is what makes SC2's evidence survive the round. The hand-back carries
+    `sweep_seconds` to the manager; the receipt carries it to the tail, the next round's
+    `--start` window, and any later reader — `docs/handback-contract.md` § Which readings
+    survive the round is the rule this satisfies.
+    """
+    s = slug(topic, branch)
+    d = read_receipt(s)
+    if not d.get("round_started_at"):
+        print(f"no round in progress for {s} — run --start first", file=sys.stderr)
+        return 2
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError):
+        print(f"--sweep-seconds must be a number, got {seconds!r}", file=sys.stderr)
+        return 2
+    if not math.isfinite(value) or value < 0:
+        print(f"--sweep-seconds must be a finite non-negative number, got {seconds!r}",
+              file=sys.stderr)
+        return 2
+    d["sweep_seconds"] = value
+    write_atomic(path(s), json.dumps(d) + "\n")
+    print(f"sweep_seconds={int(value)} {s}")
+    return 0
+
+
 def record_verdict(topic: str, goal: str, vault: str, verdict: str, session: str) -> int:
     """Append one keep-alive verdict the round now owes an outcome for.
 
@@ -2627,6 +2675,11 @@ def main() -> int:
                            "refuses with exit 13 while the round is in flight (no "
                            "<round>.round hand-back)")
     mode.add_argument("--record", action="store_true", help="record a step's artifact")
+    mode.add_argument("--sweep-seconds", metavar="N",
+                      help="record the sweep leg's own dispatch-to-return wall clock, in "
+                           "seconds, on this round's receipt (a measurement, not an "
+                           "artifact: it sits at the receipt's top level and --start clears "
+                           "it with the rest of the round's bookkeeping)")
     mode.add_argument("--handback", action="store_true",
                       help="fleet only: write a round's `<round>.round` hand-back file "
                            "(the delegate's completion signal) and print its path; needs "
@@ -2768,6 +2821,13 @@ def main() -> int:
         if not a.step:
             ap.error("--gate needs --step")
         return gate(subject, a.branch, a.step)
+    if a.sweep_seconds is not None:
+        # Fleet-tier measurement: the sweep leg's own wall clock. Not a step artifact, so
+        # it never reaches `--record`/`fields`; the receipt's top level is its home.
+        if a.branch != "fleet":
+            ap.error("--sweep-seconds is fleet-only: the sweep leg is the fleet round's, "
+                     "and a goal/topic receipt has no sweep to measure. Pass --branch fleet.")
+        return record_sweep_seconds(subject, a.branch, a.sweep_seconds)
     if a.record_verdict or a.record_outcome:
         # Goal verdicts ride the goal/topic receipt only; the fleet tier owes none.
         if a.branch:
