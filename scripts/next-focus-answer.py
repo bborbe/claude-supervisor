@@ -17,12 +17,12 @@ reader stays a reader.
 
 Two records, two readers
 ------------------------
-  dismissal   ~/.claude/state/next-focus-dismissed/<digest>.json
+  dismissal   $XDG_STATE_HOME/claude-supervisor/next-focus-dismissed/<digest>.json
               written here, READ by `next-focus.py` (a read, so its read-only
               contract survives). One file per card key, because the store's
               suppression is per key.
 
-  consumption ~/.claude/state/next-focus-consumed/<vault-slug>.jsonl
+  consumption $XDG_STATE_HOME/claude-supervisor/next-focus-consumed/<vault-slug>.jsonl
               append-only, written here, read by the round's render. A
               per-key state file cannot answer "what did THIS round consume".
 
@@ -79,7 +79,15 @@ PROPOSAL_PREFIX = "next-focus:"
 ADD = "add it to the plan"
 LEAVE = "leave it out"
 
-CONSUMED_DIR = os.path.expanduser("~/.claude/state/next-focus-consumed")
+CONSUMED_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "next-focus-consumed",
+))
+#: Where consumption logs lived before the move off `~/.claude/state`. Read as a fallback
+#: so an item consumed before the move is not consumed a second time; new entries are
+#: appended to the current directory only.
+LEGACY_CONSUMED_DIR = os.path.expanduser("~/.claude/state/next-focus-consumed")
 
 BLOCK_RE = re.compile(r"^###\s+(\d+)\.\s")
 PICKED_RE = re.compile(r"^##\s+✅\s+Picked\s+\((\d+)\)")
@@ -465,6 +473,10 @@ def consume_items(items, vault, tasks_dir, dismissed_dir, consumed_dir, now):
 
     log_path = consumed_path(consumed_dir, vault)
     done, notes = load_consumed(log_path)
+    if consumed_dir == CONSUMED_DIR:
+        legacy_done, legacy_notes = load_consumed(consumed_path(LEGACY_CONSUMED_DIR, vault))
+        done = done | legacy_done
+        notes += legacy_notes
     consumed = []
 
     for card_key in sorted(by_key):
