@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.504.1
 
 - fix: **the park-nudge tick reads the installed `session-activity.py` probe, not `filtered[0].Path`.** The vault-api list's first entry is `private-boss`, which carries no `.claude/scripts/session-activity.py`, so the script exited non-zero with empty stdout and every tick on v0.502.0 logged `result=error reason=read park nudges failed: activity reading unreadable: unexpected end of JSON input`. The leg now resolves `~/.local/bin/session-activity.py`, the installed copy `pkg/sessioncensus` reads. Change set: `main_keepalive.go`, `main_keepalive_park_nudge_test.go`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
 
