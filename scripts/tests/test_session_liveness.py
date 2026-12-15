@@ -1075,6 +1075,12 @@ class SessionLiveness(unittest.TestCase):
             text = src.read()
         with open(os.path.join(alone, "session-identity.py"), "w", encoding="utf-8") as out:
             out.write(text)
+        # `store-tls.py` is the second sibling every store read now needs; copy it too so
+        # the failure under test is specifically the ledger sibling.
+        with open(os.path.join(os.path.dirname(_HERE), "store-tls.py"), encoding="utf-8") as src:
+            text = src.read()
+        with open(os.path.join(alone, "store-tls.py"), "w", encoding="utf-8") as out:
+            out.write(text)
         mod = load_from(alone)
         self.plant("aaaa1111-1111-2222-3333-444455556666")
         with self.fixture([row("aaaa1111-1111-2222-3333-444455556666")]) as fx:
