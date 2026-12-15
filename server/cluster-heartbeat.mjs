@@ -138,7 +138,7 @@ export async function pollCluster({
   now = Date.now(),
   fs = { mkdirSync, writeFileSync, renameSync },
 } = {}) {
-  const proc = await run([reader, '--list', '--json'])
+  const proc = await run([reader, 'cluster-heartbeat', '--list', '--json'])
   if (!proc || proc.status !== 0) {
     return { ok: false, reason: 'cluster store unreadable', stamped: [] }
   }

@@ -182,6 +182,10 @@ func ReadStore(cmd, namespace, configmap string, ttl int, now time.Time, runner 
 			Refreshed:  refreshed,
 		})
 	}
+	// ⚠️ Sorted, because Go's map iteration is randomized while Python's dict keeps the
+	// JSON document's order. `--json` and the ambiguous-match message would otherwise
+	// change between runs, and the parity fixture pins both.
+	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
 	return out, true
 }
 

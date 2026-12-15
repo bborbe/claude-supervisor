@@ -56,10 +56,10 @@ sys.exit(code)
 `
 
 var (
-	clusterAgeText  = regexp.MustCompile(`age [0-9.]+s`)
-	clusterAgeJSON  = regexp.MustCompile(`"age_seconds": [0-9.]+`)
+	clusterAgeText   = regexp.MustCompile(`age [0-9.]+s`)
+	clusterAgeJSON   = regexp.MustCompile(`"age_seconds": [0-9.]+`)
 	clusterRefreshed = regexp.MustCompile(`"refreshed_at": "[^"]*"`)
-	clusterArgparse = regexp.MustCompile(`(?s)^usage:.*?error:.*\n`)
+	clusterArgparse  = regexp.MustCompile(`(?s)^usage:.*?error:.*\n`)
 )
 
 func scrubCluster(text string) string {
@@ -86,12 +86,31 @@ var _ = ginkgo.Describe("cluster-heartbeat parity", func() {
 			fake := filepath.Join(dir, "fake-kubectl")
 			gomega.Expect(os.WriteFile(fake, []byte(fakeKubectl), 0o755)).To(gomega.Succeed())
 
-			for _, key := range []string{
+			// Save and restore the env around each case: a case must not leak into the
+			// next, and an unset FAKE_BODY is not the same as an empty one.
+			keys := []string{
 				"FAKE_STAMPS", "FAKE_BODY", "FAKE_EXIT",
 				"SUPERVISOR_CLUSTER_CMD", "SUPERVISOR_CLUSTER_NAMESPACE", "SUPERVISOR_CLUSTER_CONFIGMAP",
-			} {
+			}
+			saved := map[string]*string{}
+			for _, key := range keys {
+				if value, ok := os.LookupEnv(key); ok {
+					copied := value
+					saved[key] = &copied
+				} else {
+					saved[key] = nil
+				}
 				gomega.Expect(os.Unsetenv(key)).To(gomega.Succeed())
 			}
+			defer func() {
+				for key, value := range saved {
+					if value == nil {
+						_ = os.Unsetenv(key)
+					} else {
+						_ = os.Setenv(key, *value)
+					}
+				}
+			}()
 			for key, value := range test.Env {
 				gomega.Expect(os.Setenv(key, strings.ReplaceAll(value, "<ROOT>", dir))).To(gomega.Succeed())
 			}
