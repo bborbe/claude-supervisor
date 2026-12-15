@@ -2167,17 +2167,21 @@ class RenderCached(unittest.TestCase):
         with open(os.path.join(self.tmp, "t.tracked.txt"), "w", encoding="utf-8") as fh:
             fh.write("\n".join(names) + "\n")
 
-    def render(self, tier="topic"):
+    def render(self, tier="topic", now=None):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = self.m.render_cached("T", tier=tier)
+            rc = self.m.render_cached("T", tier=tier, now=now)
         return rc, buf.getvalue()
 
     def test_the_stale_marker_is_replaced(self):
+        # Pin `now` so the fresh stamp is deterministic: a hardcoded "22:12" stale
+        # marker collided with the fresh stamp whenever the suite ran at 22:12 local
+        # (seen in CI on 2026-12-14). 03:04 local cannot equal 22:12.
         self.payload("22:12 ✓ T — 53 goals\n┌────┐\n│ row│\n└────┘\n")
-        rc, out = self.render()
+        rc, out = self.render(now=time.mktime((2000, 1, 1, 3, 4, 0, 0, 0, -1)))
         self.assertEqual(rc, 0)
         self.assertNotIn("22:12", out)
+        self.assertIn("03:04", out)
         self.assertIn("sweep gated this tick", out)
 
     def test_the_box_survives(self):
