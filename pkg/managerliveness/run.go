@@ -257,7 +257,7 @@ func (r *Runner) dispatch(ctx context.Context, opts *options) (int, error) {
 		return r.arm(ctx, subject, branch, opts.interval, opts.resume, opts.beat, opts.vault)
 	}
 	if opts.has("--clear-standdown") {
-		return r.clearStanddown(ctx, subject, branch)
+		return r.clearStanddown(ctx, subject, branch, opts.vault)
 	}
 	if opts.resume {
 		// Resuming is an ARM, never a stop: silently ignoring it on `--stop` would
