@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """Capture `attention-ask.py post`'s INPUTS + VALIDATION slice into `fixtures.json`.
 
-Slice 1 of six; slices 2-6 get their own directories. Every case is refused before
-transport, so `items` is `{}` and no card can be minted; ATTENTION_STORE_URL points at
-a dead address as a second guard. The two facts these fixtures pin (non-uniform exit
-code, non-uniform refusal stream) and the guard-load ordering note are in README.md.
-
-Usage:
-    python3 testdata/attentionaskpost/inputs/capture.py
+Slice 1 of six; every case is refused before transport, so `items` is `{}` and no card
+can be minted. Usage: python3 testdata/attentionaskpost/inputs/capture.py
 """
 
 import json

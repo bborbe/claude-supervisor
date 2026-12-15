@@ -1,8 +1,7 @@
 # attention-ask `post` parity fixtures — slice 1 of 6 (`inputs + validation`)
 
-Captured from `scripts/attention-ask.py`. Slice 1 ports 8 of the 11 functions in its
-row: `manager_first_inputs`, `producer_kind_for` and the refusal in
-`_producer_or_refuse` land in slices 2/3/6.
+Captured from `scripts/attention-ask.py`; slice 1 ports 8 of the 11 functions in its
+row (`manager_first_inputs`, `producer_kind_for`, `_producer_or_refuse` land later).
 
 ## Cases (9) — all refused before transport, so `items` is `{}`
 
@@ -20,8 +19,6 @@ row: `manager_first_inputs`, `producer_kind_for` and the refusal in
 
 `no-producer-no-session` is slice 2's and is not replayed here. The three argparse
 cases are **exit-code-only**: Go's `flag` package cannot reproduce argparse's usage text.
-
-## The two facts this slice exists to pin
 
 1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; the rest **2**.
 2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to **stderr**; the rest to **stdout**.
