@@ -857,17 +857,26 @@ func newDueParkResume(
 	act func(context.Context, string, pkg.LapsedManagerDecision) error,
 ) func(context.Context, string) error {
 	return func(ctx context.Context, task string) error {
+		var lookupErr error
 		for _, vault := range filtered {
 			if ctx.Err() != nil {
 				break
 			}
 			_, found, err := pkg.RowByTitle(ctx, pages, "task", vault.Name, task)
 			if err != nil {
+				// An index outage is not "the task is in no vault": remember it and
+				// report it rather than silently no-oping the resume.
+				if lookupErr == nil {
+					lookupErr = err
+				}
 				continue
 			}
 			if found {
 				return act(ctx, "resume", pkg.LapsedManagerDecision{Verdict: "resume", Vault: vault.Name, Name: task})
 			}
+		}
+		if lookupErr != nil {
+			return errors.Wrapf(ctx, lookupErr, "due-park task %q could not be looked up", task)
 		}
 		return errors.Errorf(ctx, "due-park task %q found in no vault", task)
 	}
@@ -1192,6 +1201,12 @@ func resolveStalledPage(
 				continue
 			}
 			if found {
+				// vault-api serves the path RELATIVE to the vault root. The caller
+				// hands `filepath.Dir` to a script, so a relative path would resolve
+				// against the daemon's cwd — join it onto the configured vault path.
+				if !filepath.IsAbs(row.Path) && strings.TrimSpace(vault.Path) != "" {
+					row.Path = filepath.Join(vault.Path, row.Path)
+				}
 				return row, kind, vault.Name, true
 			}
 		}

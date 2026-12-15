@@ -98,7 +98,9 @@ var _ = ginkgo.Describe("stalledRowsForSession", func() {
 			"task": {{
 				ID:    "client-id",
 				Title: "Index Task",
-				Path:  "/vault/25 Tasks/Index Task.md",
+				// vault-api serves the path RELATIVE to the vault root; the leg must
+				// join it onto the configured vault path before passing --dir.
+				Path: "25 Tasks/Index Task.md",
 			}},
 		}}
 		rows := stalledRowsForSession(
