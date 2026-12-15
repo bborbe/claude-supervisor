@@ -35,6 +35,16 @@ func (r *Runner) path(name, ext string) string {
 	return filepath.Join(r.Config.StateDir, name+"."+ext)
 }
 
+// StanddownMarkerPath is where this subject's deliberate-end marker lives.
+//
+// Exported so a caller that only REPORTS the path — `claude-wrapper
+// task-standdown --dry-run` — derives it the same way the write does. A second
+// copy of the slug rule is how a dry-run starts naming a file the real write
+// never touches, which would make the dry-run evidence worth nothing.
+func StanddownMarkerPath(stateDir, subject, branch string) string {
+	return filepath.Join(stateDir, slug(subject, branch)+".stopped")
+}
+
 // legacyBase is the unprefixed base of a branch-prefixed slug, or "" with none.
 func legacyBase(s string) string {
 	if _, base, ok := strings.Cut(s, "--"); ok {
