@@ -44,8 +44,7 @@ func (e ConfigRefusedError) Error() string { return e.Message }
 
 // SubjectPageError is the `subject_of` `SystemExit` class: its message ALREADY
 // carries the `REFUSED: ` prefix; the runner prints it to STDERR and exits 1.
-// ⚠️ The prefix lives in the message, not the runner — one shared printer would
-// double it here.
+// ⚠️ The prefix lives in the message, not the runner — one printer would double it.
 type SubjectPageError struct {
 	Message string
 }
@@ -69,8 +68,7 @@ type Subject struct {
 // empty means def.
 // ⚠️ Empty is not hypothetical — `VAR= cmd` is what an unset shell variable expands
 // to, and a bare `ATTENTION_ASK_TTL_HOURS=` must not be an error.
-// ⚠️ A present-but-unusable value is refused by name rather than defaulted: `nan`,
-// `inf` and `<= 0` PARSE, and a non-positive TTL yields an `expires_at` of now.
+// ⚠️ A present-but-unusable value is refused by name: `nan`, `inf` and `<= 0` PARSE.
 func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
