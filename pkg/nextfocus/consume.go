@@ -376,9 +376,10 @@ func rsplit(text, sep string, count int) []string {
 	if len(parts) <= count {
 		return parts
 	}
+	splitAt := len(parts) - count
 	out := make([]string, 0, count+1)
-	out = append(out, strings.Join(parts[:len(parts)-count+1], sep))
-	out = append(out, parts[len(parts)-count+1:]...)
+	out = append(out, strings.Join(parts[:splitAt], sep))
+	out = append(out, parts[splitAt:]...)
 	return out
 }
 

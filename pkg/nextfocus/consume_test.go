@@ -88,6 +88,20 @@ var _ = Describe("next-focus-answer consume", func() {
 		Expect(strings.Count(weekly(), "| 2 | 📌 My Task |")).To(Equal(1))
 	})
 
+	It("resolves a task name containing the em-dash separator from the payload path", func() {
+		Expect(os.WriteFile(filepath.Join(tasks, "My — Task.md"),
+			[]byte("---\nstatus: next\n---\n\nbody\n"), 0o644)).To(Succeed())
+		items := []nextfocus.HistoryItem{
+			card("next-focus:testvault:task:my-dash-task-1", strings.Repeat("e", 32),
+				"answered", "2026-11-09T11:00:00Z", "add it to the plan",
+				"My — Task — why — 25 Tasks/My — Task.md:1"),
+		}
+		results, _, _, err := nextfocus.ConsumeItems(items, vault, "25 Tasks", dismissed, consumed, now)
+		Expect(err).To(BeNil())
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].Name).To(Equal("My — Task"))
+	})
+
 	It("writes a durable dismissal for leave it out", func() {
 		items := []nextfocus.HistoryItem{
 			card("next-focus:testvault:task:other-task-11111111", strings.Repeat("b", 32),
@@ -135,6 +149,7 @@ var _ = Describe("next-focus-answer consume", func() {
 		Expect(err).To(BeNil())
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Action).To(Equal("added"))
+		Expect(results[0].Name).To(Equal("High CPU"), "alert name is the first segment")
 		Expect(results[0].Block).To(BeNil())
 		Expect(results[0].Row).To(BeNil())
 		Expect(notes).To(ContainElement(ContainSubstring("alert row")))
