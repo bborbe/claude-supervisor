@@ -160,7 +160,7 @@ function scanForLastAssistantText(body) {
   for (const line of body.split('\n')) {
     // Match the quoted type VALUE rather than a whole serialized pair, so a separator
     // change upstream cannot silently turn every worker into "said nothing" — the trap
-    // `fleet-colours.py` guards the same way when it matches `"agent-color"`.
+    // `claude-wrapper fleet-colours` guards the same way when it matches `"agent-color"`.
     if (!line.includes('"assistant"')) continue
     let record
     try {
@@ -311,7 +311,7 @@ export function sessionStatusFor(sessionId, { registry = readRegistry } = {}) {
  *
  * Three-way on purpose: null means the registry does not list the session — not that it
  * is not waiting. Collapsing the two would report a guess as a measurement, the failure
- * `fleet-colours.py` splits `unknown` from `default` to avoid.
+ * `claude-wrapper fleet-colours` splits `unknown` from `default` to avoid.
  *
  * ⚠️ This means "blocked on input", which is a superset of "a permission gate is open".
  * Name it for what is verified until an end-to-end run pins the narrower claim.
