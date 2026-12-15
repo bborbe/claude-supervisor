@@ -190,7 +190,7 @@ on a healthy pane and on a parked one alike. Test each line for a **marker that 
 scan per idle headless row (3.2d) and three script calls per manager (3.6) is 50+ `Bash`
 invocations on a 28-session fleet — the price of a one-pass command that must classify every live
 session, not a defect. Each read targets a different pane, transcript or subject, `wezterm`
-exposes no bulk `get-text`, and the board read is already one `fleet-board.py --json`. If it ever
+exposes no bulk `get-text`, and the board read is already one `fleet-board --json`. If it ever
 needs to shrink, batch the pane reads into a single `python3` loop over the collected pane ids —
 never drop a read the classification depends on.
 
