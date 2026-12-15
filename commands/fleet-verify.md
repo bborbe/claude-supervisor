@@ -59,7 +59,7 @@ render the same.
    | board | `python3 "$S/fleet-board.py" --json` | exit 0 **and** stdout parses as JSON |
    | panes | `wezterm cli list --format json` | exit 0 and the array is non-empty |
    | context | `python3 "$S/context-usage.py"` | exit 0 (text only — there is no `--json`) |
-   | colours | `python3 "$S/fleet-colours.py" --json` | exit 0 **and** stdout parses as JSON |
+   | colours | `claude-wrapper fleet-colours --json` | exit 0 **and** stdout parses as JSON |
 
    ⚠️ **`--fixture` mode swaps the source for the synthetic one named in check 2's control** — the
    fixture is fed in **as the check's own input source**, so the same predicate runs over it. A
@@ -83,7 +83,7 @@ render the same.
    exits 0 while doing so, which is why it cannot self-report this. Extract the `pane N` column
    from its text output and intersect against the live pane ids; **name every id that does not
    exist**, with the session name and usage next to it. Take the live id set from
-   `wezterm cli list --format json` (`pane_id`). `fleet-colours.py --json` carries a real `pane`
+   `wezterm cli list --format json` (`pane_id`). `claude-wrapper fleet-colours --json` carries a real `pane`
    int or `null` per session and is the cleanest join for attributing an id back to a session —
    but read its `panes_read` flag first: when that is `false` the pane read itself failed, so
    every `null` means UNKNOWN rather than "headless" and the join proves nothing.
@@ -178,7 +178,7 @@ which fixture was used and the artifact the FAIL quoted.
 - **Read-only.** No task re-homed, no file authored, nothing spawned, no vault state written. Every
   finding is a report; every remedy is a suggestion for `/supervisor:fleet-loop`, `/supervisor:fleet-drive`, or the
   operator.
-- **Reuse, never reimplement.** Consume `fleet-board.py --json`, `fleet-colours.py`,
+- **Reuse, never reimplement.** Consume `fleet-board.py --json`, `claude-wrapper fleet-colours`,
   `context-usage.py` and `wezterm cli list` as they are. This command defines **no second
   classification** — the bucket rule lives in `fleet-board.py`, and a second predicate here would
   drift from it silently. `context-usage.py` has no JSON mode: parse its text, do not fork it.
