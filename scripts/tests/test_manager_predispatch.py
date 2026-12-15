@@ -53,6 +53,24 @@ os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "manager-predispatch.py")
 
+
+# The cross-language oracle for the `goals:` read and the `## Goals` boundary.
+#
+# `reset.py` was deleted and its scan is Go now (`claude-wrapper reset`). These two
+# assertions used to import the Python by path, which is the shape that turns a real
+# cross-implementation check into a FileNotFoundError once the script goes. The fixture is
+# PRODUCED by the Go implementation and pinned by `pkg/reset`'s own spec, so the comparison
+# still crosses languages — drift on either side fails.
+_GO_FIXTURE = os.path.join(
+    os.path.dirname(os.path.dirname(_HERE)),
+    "pkg", "reset", "testdata", "parity_manager_predispatch.json",
+)
+
+
+def go_reset_fixture():
+    with open(_GO_FIXTURE, encoding="utf-8") as fh:
+        return json.load(fh)
+
 # The fixture vault's bucket declaration, shaped like the real runbook's § Step 4: a
 # parenthesised `/`-separated run on the marker line, then a dispositions clause. The
 # prose note deliberately names two SUPERSEDED spellings (`problem`, `orphan`) that appear
@@ -4067,25 +4085,34 @@ class GoalsDeclarationShapes(Base):
             "Bare Item", names, "a bare `- Name` goals item left the task untracked"
         )
 
-    def test_the_reader_and_reset_py_agree_on_every_shape(self):
+    def test_the_reader_agrees_with_the_go_reset_on_every_shape(self):
         """SC2: the gate's extractor and the caller's scan are ONE implementation.
 
-        `reset.py` re-discovers the tracked set from disk — the caller's side of the
+        `reset` re-discovers the tracked set from disk — the caller's side of the
         `--compare-tracked` comparison. Before this fix it handled all four shapes while
         the gate handled two, and each looked self-consistent on its own.
+
+        ⚠️ The oracle is the Go implementation, through the fixture `pkg/reset` produces
+        and pins. `reset.py` no longer exists; comparing `read_task` against the shared
+        Python module it now delegates to would assert a function against itself.
         """
-        spec = importlib.util.spec_from_file_location(
-            "reset_under_test", os.path.join(os.path.dirname(_HERE), "reset.py")
+        cases = go_reset_fixture()["goals_of"]
+        self.assertTrue(cases, "the Go fixture must carry the four shapes")
+        self.assertEqual(
+            sorted(c["label"] for c in cases),
+            sorted(self.SHAPES),
+            "the fixture and this class must describe the same shape set",
         )
-        reset = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(reset)
-        for label, goals_fm in self.SHAPES.items():
-            with self.subTest(shape=label):
-                page = "---\n%s---\nTags: [[Task]]\n" % goals_fm
+        for case in cases:
+            with self.subTest(shape=case["label"]):
+                self.write("25 Tasks/Shape Task.md", case["page"])
+                parsed = self.m.read_task(
+                    os.path.join(self.vault, "25 Tasks", "Shape Task.md")
+                )
                 self.assertEqual(
-                    set(self.page("Shape Task", goals_fm)["goals"]),
-                    reset.goals_of(page),
-                    "%s disagrees between read_task and reset.goals_of" % label,
+                    parsed["goals"],
+                    case["names"],
+                    "%s disagrees between read_task and the Go reset" % case["label"],
                 )
 
     def test_a_comma_inside_a_quoted_flow_item_is_not_a_separator(self):
@@ -4240,7 +4267,8 @@ class DeclaredMembersBoundary(unittest.TestCase):
     the end" edit would break. (Reviewer's correction, 2026-10-06: an earlier draft
     of this paragraph claimed the first test would pass under such a widening. It
     would not.)
-    ⚠️ `reset.py:members_of` carries the same lookahead and has no other coverage.
+    ⚠️ `claude-wrapper reset` (`pkg/reset.MembersOfText`) carries the same lookahead;
+    `test_reset_members_of_shares_the_boundary` is the assertion that the two agree.
     """
 
     PAGE = """---
@@ -4278,15 +4306,16 @@ page_type: topic
         self.assertNotIn("NotAMember", m.declared_members(path))
 
     def test_reset_members_of_shares_the_boundary(self):
-        # reset.py carries the same lookahead and had no coverage at all; if the two
-        # ever diverge, the gate and `reset` disagree about the tracked set silently.
-        tmp, path = self.page()
-        spec = importlib.util.spec_from_file_location(
-            "reset", os.path.join(os.path.dirname(_SCRIPT), "reset.py")
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        self.assertEqual(mod.members_of(path), ["BeforeTheNote", "AfterTheNote"])
+        # `reset` is Go now and carries the same lookahead; if the two ever diverge, the
+        # gate and `reset` disagree about the tracked set silently. The oracle is the
+        # fixture `pkg/reset` produces and pins, so this still crosses languages.
+        case = go_reset_fixture()["members_of"]
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "Topic.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(case["page"])
+        m = load(os.path.join(tmp, "state"))
+        self.assertEqual(m.declared_members(path), case["members"])
 
 
 class TestRosterOwnerTruncation(Base):

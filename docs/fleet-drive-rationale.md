@@ -42,7 +42,7 @@ The digest row's count is the one authority for the round. A second count from a
 
 ## The ledger's one writer
 
-`scripts/drive-ledger.py` owns both the read and the merge, and the body forbids reading or writing the file by hand.
+`claude-wrapper drive-ledger` owns both the read and the merge, and the body forbids reading or writing the file by hand.
 
 **Why the merge is a script.** It starts from disk, updates or adds this round's entries, keeps an absent session **as-is**, takes a `.bak`, and replaces the ledger atomically — so the written file never has fewer sessions than the one read, and a round cannot shrink it by omission.
 
@@ -87,7 +87,7 @@ Measured 2026-10-19, round 55: `Start Day - 2026-10-19 · Start Day - 2026-10-19
 
 **Why the dedup key is the `(ts, ends)` pair and not the timestamp alone.** `ts` moves only when the session declares a *different* observable — a new run starts — or when a run is broken by a closer that declares no wait. Either is a different wait and must be cardable again. A same-observable re-park keeps both halves, so the card neither resets nor re-fires.
 
-**Why the state is not in the drive ledger.** `drive-ledger.py merge` replaces a session's **whole** entry through `canonical()`. A row that is `waiting` this round and a `parked` candidate the next is written by two callers, and the second one's entry carries no wait fields — the card dedup would be silently dropped and the same stall re-carded every time the row changed class. `~/.claude/state/fleet-drive/waits.json` has one writer.
+**Why the state is not in the drive ledger.** `claude-wrapper drive-ledger merge` replaces a session's **whole** entry through `canonical()`. A row that is `waiting` this round and a `parked` candidate the next is written by two callers, and the second one's entry carries no wait fields — the card dedup would be silently dropped and the same stall re-carded every time the row changed class. `~/.claude/state/fleet-drive/waits.json` has one writer.
 
 **Why the liveness guard is load-bearing.** Measured 2026-11-10 against the operator's real attention store: **317** sessions carry a newest `Stop` record declaring a wait older than 24 h, and the overwhelming majority exited days ago — the logs are append-only and outlive the process. Without a filter the first round posts 317 cards for waits nobody holds, a worse failure than the silence this step exists to end. `session-liveness.py --list` narrows the population in **one** call; probing per session (`--check`, as step 0 does for a handful of retained rows) took **3 m 40 s** for the same 317, a third of the round's budget. After the guard: 290 stale declarations, **0 of them live**.
 
