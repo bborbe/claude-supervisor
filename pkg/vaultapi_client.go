@@ -34,6 +34,17 @@ import (
 // skip the tick) rather than acting on an empty slice.
 var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
 
+// ErrVaultAPIFilterUnsupported reports that vault-api refused a list filter it
+// does not implement (`400 unknown_filter`).
+//
+// It is the ONLY condition that may trigger a full-list fallback. A timeout, a
+// 5xx or a transport error is a fault, not a missing feature: falling back on
+// those turns a transient blip into a second full download — measured
+// 2026-12-14, the filtered read's 5 s timeout plus the fallback's 5 s timeout
+// read as one 10 s ceiling and cost 54.6 MB. The caller retries on the next
+// tick instead.
+var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
+
 // ErrVaultAPITimeout reports that a vault-api request did not answer within the
 // client's timeout. It is deliberately NOT ErrVaultAPIUnavailable: a timeout
 // says the service is up and slow, while "unavailable" says it could not be
@@ -56,7 +67,8 @@ func isVaultAPIOutage(err error) bool {
 	return stderrors.Is(err, ErrVaultAPIUnavailable) ||
 		stderrors.Is(err, ErrVaultAPITimeout) ||
 		stderrors.Is(err, ErrVaultAPIConnectionRefused) ||
-		stderrors.Is(err, ErrVaultAPIUnreachable)
+		stderrors.Is(err, ErrVaultAPIUnreachable) ||
+		stderrors.Is(err, ErrVaultAPIFilterUnsupported)
 }
 
 // vaultAPITransportError classifies a failed HTTP round trip into one of the
@@ -476,8 +488,14 @@ func (c HTTPVaultAPIClient) ListRunning(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
-		// Same rollout guard as ListFields: an older vault-api refuses the
-		// parameter, so filter the full list here instead of losing the union.
+		// Fall back ONLY when vault-api says the filter is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api running filter unsupported for %s, falling back to a full scan: %v",
 			kind,
@@ -690,8 +708,11 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if c.GatewaySecret != "" {
 		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
 	}
+	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
+		// The transport classifier names the bound and the path, so a reader
+		// sees each leg's own failure rather than one inferred 10 s ceiling.
 		return vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
@@ -700,14 +721,31 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 		// ({"status":"starting"}, {"error":"index_not_fresh"},
 		// {"error":"vault_list_unavailable"}), and without it every failure
 		// reads as an opaque "answered 503" that cannot be traced to a source.
+		// Read ONCE: the 400 branch shares this body, and a second read would
+		// find the stream drained and lose the detail for a non-unknown_filter
+		// 400.
 		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		text := strings.TrimSpace(string(detail))
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_filter") {
+			// The only status that means "this filter is not implemented". A 400
+			// without that token is some other refusal and stays an outage.
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIFilterUnsupported,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				text,
+			)
+		}
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s: %s",
+			"vault-api answered %d for %s after %s: %s",
 			response.StatusCode,
 			path,
-			strings.TrimSpace(string(detail)),
+			time.Since(started).Round(time.Millisecond),
+			text,
 		)
 	}
 	body, err := io.ReadAll(response.Body)

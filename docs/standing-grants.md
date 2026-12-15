@@ -16,12 +16,18 @@ write. This repo owns only the read.
 ## Where a grant lives
 
 ```
-~/.claude/state/standing-permissions/<key>.json
+$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json
 ```
 
 `<key>` is the permission key the asking half was given (`execute-goal`,
 `plan-goal`, …). `STANDING_PERMISSION_DIR` overrides the directory; both halves
 read the same variable, so a relocated store points them at one path.
+
+A grant written before the move off `~/.claude/state` — at
+`~/.claude/state/standing-permissions/<key>.json` — is still read when the
+current directory has none for that key, so an existing grant keeps releasing
+its call. Nothing is written to the legacy directory any more, and an explicit
+`STANDING_PERMISSION_DIR` gets no legacy fallback.
 
 One file, one grant:
 

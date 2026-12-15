@@ -387,3 +387,68 @@ class DeferTermTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyDigestFallback(unittest.TestCase):
+    """The digest store moved off ~/.claude/state; a manager's first round after
+    the move still compares against its own previous digest."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tasks = os.path.join(self.tmp.name, "25 Tasks")
+        self.attention = os.path.join(self.tmp.name, "attention")
+        os.makedirs(self.tasks)
+        os.makedirs(self.attention)
+        write_task(self.tasks, "A Row")
+        self.mod = load_module()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reads_the_legacy_digest_when_the_default_store_has_none(self):
+        from unittest import mock
+        legacy_dir = os.path.join(self.tmp.name, "legacy-readings")
+        current_dir = os.path.join(self.tmp.name, "current-readings")
+        os.makedirs(legacy_dir)
+        session = "fleet-session-1"
+        legacy_path = os.path.join(legacy_dir, f"fleet-{session}.json")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc = self.mod.main([
+                "--tasks-dir", self.tasks, "--state", legacy_path,
+                "--attention-dir", self.attention, "--save",
+            ])
+        self.assertEqual(self.mod.EXIT_CHANGE, rc)
+
+        out = io.StringIO()
+        with mock.patch.object(self.mod, "DEFAULT_STATE_DIR", current_dir), \
+             mock.patch.object(self.mod, "LEGACY_STATE_DIR", legacy_dir), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = self.mod.main([
+                "--tasks-dir", self.tasks, "--session", session,
+                "--attention-dir", self.attention,
+            ])
+        self.assertEqual(self.mod.EXIT_NOCHANGE, rc)
+        self.assertEqual("NOCHANGE", out.getvalue().strip())
+
+    def test_an_explicit_state_path_does_not_read_the_legacy_digest(self):
+        from unittest import mock
+        legacy_dir = os.path.join(self.tmp.name, "legacy-readings")
+        current_dir = os.path.join(self.tmp.name, "current-readings")
+        os.makedirs(legacy_dir)
+        session = "fleet-session-2"
+        legacy_path = os.path.join(legacy_dir, f"fleet-{session}.json")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.mod.main([
+                "--tasks-dir", self.tasks, "--state", legacy_path,
+                "--attention-dir", self.attention, "--save",
+            ])
+        out = io.StringIO()
+        with mock.patch.object(self.mod, "DEFAULT_STATE_DIR", current_dir), \
+             mock.patch.object(self.mod, "LEGACY_STATE_DIR", legacy_dir), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = self.mod.main([
+                "--tasks-dir", self.tasks, "--session", session,
+                "--state", os.path.join(current_dir, "explicit.json"),
+                "--attention-dir", self.attention,
+            ])
+        self.assertEqual(self.mod.EXIT_CHANGE, rc)
