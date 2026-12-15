@@ -18,6 +18,18 @@ import (
 // standdownTruthy is the truthy set both Python readers have always used.
 var standdownTruthy = map[string]bool{"true": true, "yes": true, "on": true}
 
+// StanddownTruthy is that set, for a caller that needs the VOCABULARY rather than a
+// verdict — `close-worker.py` applies the rule to its own flat dict and reads
+// `order.TRUTHY` to do it. A caller carrying its own copy is the drift this set
+// exists to prevent.
+func StanddownTruthy() map[string]bool {
+	out := make(map[string]bool, len(standdownTruthy))
+	for word, ok := range standdownTruthy {
+		out[word] = ok
+	}
+	return out
+}
+
 // ParseInstant returns the instant a frontmatter timestamp names.
 //
 // ok is false for an empty or unreadable value — never "now", which would let a
