@@ -33,8 +33,7 @@ const (
 
 // ConfigRefusedError is the `_ConfigRefused` class: the runner prints
 // `REFUSED: <message>` to STDOUT and exits 2.
-// ⚠️ Distinct from SubjectPageError on purpose: the two differ in stream and exit
-// code, and conflating them makes a bad argument read as a dead store.
+// ⚠️ Distinct from SubjectPageError: the two differ in stream and exit code.
 type ConfigRefusedError struct {
 	Message string
 }
