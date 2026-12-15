@@ -74,8 +74,7 @@ func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 	if raw == "" {
 		return def, nil
 	}
-	// ⚠️ Go's ParseFloat accepts hex-float syntax ("0x1p-2") that Python's float()
-	// refuses — without this guard a value Python rejects would be accepted here.
+	// ⚠️ Go's ParseFloat accepts hex-float syntax ("0x1p-2") that Python refuses.
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil || isHexFloat(raw) || math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > max {
 		return 0, ConfigRefusedError{Message: fmt.Sprintf(
@@ -104,8 +103,8 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 		return "", err
 	}
 	deadline := now.Add(time.Duration(ttl * float64(time.Hour)))
-	// ⚠️ Python's isoformat() omits the fraction at zero microseconds and prints six
-	// digits otherwise; Go's ".999999" would trim trailing zeros and diverge.
+	// ⚠️ Python's isoformat() omits the fraction at zero microseconds; Go's ".999999"
+	// would trim trailing zeros and diverge.
 	if deadline.Nanosecond()/1000 == 0 {
 		return deadline.Format("2006-01-02T15:04:05-07:00"), nil
 	}
