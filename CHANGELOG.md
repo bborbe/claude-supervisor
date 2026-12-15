@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.499.1
+## Unreleased
 
 - fix: **A fleet-rung attention refusal now delivers to the operator-kept Fleet Manager through its WezTerm pane when the daemon's `send_agent_message` refuses it.** `deliver-message.py` gains a local-pane fallback: a live local tab the daemon holds no spawn-ledger row for — the Fleet Manager is one (`list_agents` marks it `unlisted`) — is resolved session → registry pid → tty → WezTerm pane and typed into with `wezterm cli send-text --no-paste`, the same join and long-idle send the manager wake uses. Delivery is reported only when the pane confirms it — the echoed message followed by a prompt glyph, never the send's exit code; a composer holding typed text is refused, and a transport-unknown MCP outcome is never retried through the pane (no double delivery). `--answer` and `--nudge` keep no fallback. Change set: `scripts/deliver-message.py`, `scripts/tests/test_deliver_message.py`, `scripts/transport-read-check.py`, `CHANGELOG.md`. Task: c1213e47-0537-44f1-b779-c4a2ed965871
+
+## v0.499.1
 
 - fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
