@@ -53,8 +53,9 @@ def _load(name, filename):
     return module
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = _load("defer_date", "defer-date.py")
+#: `defer_date` is an instant, not a date. It lives in Go now; this reaches it
+#: through `claude-wrapper defer-date`.
+leaf_port = _load("leaf_port", "leaf-port.py")
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
@@ -86,7 +87,7 @@ def is_parked(block, today):
     keeps its time of day, so a string comparison both mis-orders the shapes and
     truncates a defer to 02:00 back to midnight. `defer-date.py` is the one parser.
     """
-    state, reason = defer_date.defer_state(field(block, "defer_date"), today)
+    state, reason = leaf_port.defer_state(field(block, "defer_date"), today)
     if state == "invalid":
         # Unreadable is not "parked" and not "abandoned": the row is withheld from the
         # candidate list either way, and the reason is said rather than swallowed.
@@ -406,7 +407,7 @@ def main():
 
     # The CURRENT INSTANT, not today's date: a date reads as local midnight, which would
     # park a defer that already came due today for another full day.
-    today = defer_date.as_now()
+    today = leaf_port.as_now()
     found = list(candidates(args.tasks_dir, today, args.max_age_days, live))
 
     if args.json:

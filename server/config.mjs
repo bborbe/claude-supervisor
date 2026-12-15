@@ -241,6 +241,10 @@ export const config = Object.freeze({
   // `permissionTierCommand`, read here for the same reason: the whole configuration
   // surface stays enumerable, and no other module reads the environment.
   answerPathCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
+  // The binary the cluster heartbeat reader spawns. Same resolution as `permissionTierCommand`
+  // and `answerPathCommand`, read here for the same reason: the whole configuration surface
+  // stays enumerable, and no other module reads the environment.
+  clusterHeartbeatCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
 
   // Where the spawn default comes from. Three fields rather than one resolved answer:
   // the PATH is what a refusal message has to name so the operator knows which file to
