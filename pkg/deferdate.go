@@ -67,6 +67,11 @@ func ParseDeferDate(ctx context.Context, value string) (time.Time, bool, error) 
 	if strings.HasSuffix(iso, "Z") || strings.HasSuffix(iso, "z") {
 		iso = iso[:len(iso)-1] + "+00:00"
 	}
+	// Python's `fromisoformat` accepts a lowercase `t` as the separator, and the vault's
+	// hand-written frontmatter uses it. Go's layouts are case-sensitive on the literal.
+	if len(iso) > 10 && iso[10] == 't' {
+		iso = iso[:10] + "T" + iso[11:]
+	}
 	zoned := []string{
 		time.RFC3339Nano,
 		"2006-01-02T15:04:05.999999999-0700",
@@ -90,6 +95,16 @@ func ParseDeferDate(ctx context.Context, value string) (time.Time, bool, error) 
 		"2006-01-02 15:04:05",
 		"2006-01-02T15:04",
 		"2006-01-02 15:04",
+		// An hour-only value is a valid `fromisoformat` shape too — `2026-11-09T15`
+		// parses in the Python, so it must parse here or the port is stricter.
+		"2006-01-02T15",
+		"2006-01-02 15",
+		// Python 3.11's `fromisoformat` takes ANY single separator character before the
+		// time, so `2026-11-09-15:30` parses there. A hyphen is the one that shows up in
+		// the vault's hand-written frontmatter.
+		"2006-01-02-15:04:05.999999999",
+		"2006-01-02-15:04:05",
+		"2006-01-02-15:04",
 	}
 	for _, layout := range local {
 		if parsed, err := time.ParseInLocation(layout, iso, time.Local); err == nil {

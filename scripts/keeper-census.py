@@ -108,7 +108,7 @@ def _fleet_session():
 #: gate) and `flag_provenance.py`'s `flag_admits()` (the one rule for whether a SET flag opens
 #: anything). A second copy of either drifts the moment the tick's own gate changes.
 FLAGGED = _load("flagged_rows", "flagged-rows.py")
-FLAG = _load("flag_provenance", "flag_provenance.py")
+FLAG = _load("leaf_port", "leaf-port.py")
 
 PROBE_TIMEOUT = 30  # seconds; a hung probe must not wedge the round
 
@@ -420,7 +420,7 @@ def flagged_tick_keeps(page, world):
     now = datetime.datetime.now().astimezone()
     if FLAGGED.eligible(block, "goal", now) is not None:
         return False
-    return FLAG.flag_admits(block, "goal")
+    return FLAG.flag_admits(block, "goal")  # claude-wrapper flag-provenance
 
 
 def keepers_of(page, world):

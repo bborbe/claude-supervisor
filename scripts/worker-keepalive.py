@@ -70,8 +70,9 @@ def _load(name, filename):
     return module
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = _load("defer_date", "defer-date.py")
+#: `defer_date` is an instant, not a date, and the stand-down verdict is the shared
+#: ordering rule. Both live in Go now; this reaches them through `claude-wrapper`.
+leaf_port = _load("leaf_port", "leaf-port.py")
 
 TASKS_DIR = "25 Tasks"
 RESUME_CAP = 3
@@ -89,15 +90,14 @@ PARKED_PHASE = {"human_review", "todo", "done"}
 #: distinction, and without it the marker only closed the *reopen* path.** Before this read
 #: existed, a worker the operator stopped and whose process then died was resumed on the
 #: next keepalive sweep — the marker was on the page and nothing here looked at it.
-#: The verdict is `scripts/standdown-order.py`'s, shared with `open-queue.is_stopped()`
+#: The verdict is `claude-wrapper standdown-order`'s, shared with `open-queue.is_stopped()`
 #: so the two readers cannot drift: a row the operator re-flagged after its stop is NOT
 #: stopped, and this leg may resume it.
-standdown_order = _load("standdown_order", "standdown-order.py")
 
 
 def is_stopped(fm: str) -> bool:
-    """The stand-down marker's ordering verdict for this page — see `standdown-order.py`."""
-    return standdown_order.is_stopped(fm, _keepalive().scalar)
+    """The stand-down marker's ordering verdict for this page."""
+    return leaf_port.is_stopped(fm)
 
 
 _KEEPALIVE = None
@@ -421,7 +421,7 @@ def main(argv: list[str]) -> int:
         return 0
     # The same instant the resume window is measured at, so an injected `--now`
     # (the suite's clock) moves the defer guard with it.
-    state, reason = defer_date.defer_state(
+    state, reason = leaf_port.defer_state(
         k.scalar(fm, "defer_date"), datetime.fromtimestamp(now).astimezone()
     )
     if state == "invalid":
@@ -431,7 +431,7 @@ def main(argv: list[str]) -> int:
         return 0
     if state == "deferred":
         print("jump")
-        print(f"task is deferred to {defer_date.display(k.scalar(fm, 'defer_date'))}; "
+        print(f"task is deferred to {leaf_port.display(k.scalar(fm, 'defer_date'))}; "
               "a snooze is not a death")
         return 0
     if open_boxes(text) == 0:
