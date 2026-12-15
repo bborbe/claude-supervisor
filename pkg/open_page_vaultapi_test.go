@@ -63,7 +63,7 @@ var _ = ginkgo.Describe("readOpenPage", func() {
 		page := readOpenPage(ctx, index, vault, OpenKindTask, "Index Task")
 
 		gomega.Expect(page.Found).To(gomega.BeTrue())
-		gomega.Expect(page.Path).To(gomega.Equal("25 Tasks/Index Task.md"))
+		gomega.Expect(page.Path).To(gomega.Equal(filepath.Join(dir, "25 Tasks", "Index Task.md")))
 		gomega.Expect(page.Fields["role"]).To(gomega.Equal("agent"))
 		gomega.Expect(page.Fields["mode"]).To(gomega.Equal("headless"))
 		gomega.Expect(page.Fields["shipping"]).To(gomega.Equal("true"))
@@ -103,6 +103,7 @@ var _ = ginkgo.Describe("readOpenPage", func() {
 					FlagSetBy:  "operator",
 					Running:    true,
 					RunningSet: true,
+					DeferDate:  "2099-01-01",
 				}},
 			},
 		}
@@ -115,6 +116,7 @@ var _ = ginkgo.Describe("readOpenPage", func() {
 		gomega.Expect(page.Fields["flag"]).To(gomega.Equal("true"))
 		gomega.Expect(page.Fields["flag_set_by"]).To(gomega.Equal("operator"))
 		gomega.Expect(page.Fields["running"]).To(gomega.Equal("true"))
+		gomega.Expect(page.Fields["defer_date"]).To(gomega.Equal("2099-01-01"))
 	})
 
 	ginkgo.It("leaves running absent when the page never carried the key", func() {

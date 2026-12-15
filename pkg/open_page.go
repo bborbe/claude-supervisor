@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -71,16 +72,17 @@ func readOpenPage(
 	if !found {
 		return OpenPage{}
 	}
+	pagePath := openPagePath(vault, row.Path)
 	if kind != OpenKindTask {
-		return OpenPage{Found: true, Path: row.Path, Fields: openPageFieldsFromRow(row)}
+		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(row)}
 	}
 	page, err := pages.Page(ctx, "task", row.ID)
 	if err != nil {
-		return OpenPage{Found: true, Path: row.Path, ReadErr: err}
+		return OpenPage{Found: true, Path: pagePath, ReadErr: err}
 	}
 	return OpenPage{
 		Found:  true,
-		Path:   row.Path,
+		Path:   pagePath,
 		Fields: openPageFieldsFromFrontmatter(page.Frontmatter),
 	}
 }
@@ -143,6 +145,9 @@ func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
 	setFieldIfPresent(fields, "claude_session_id", row.SessionID)
 	setFieldIfPresent(fields, "role", row.Role)
 	setFieldIfPresent(fields, "mode", row.Mode)
+	// `defer_date` is read by the park reader: without it a deferred goal or topic
+	// no longer parks and opens early.
+	setFieldIfPresent(fields, "defer_date", row.DeferDate)
 	if row.RunningSet {
 		fields["running"] = strconv.FormatBool(row.Running)
 	}
@@ -191,7 +196,9 @@ func RowByTitle(
 	}
 	list, err := rows.ListVault(ctx, kind, trimmedVault)
 	if err != nil {
-		return VaultAPIRow{}, false, err
+		return VaultAPIRow{}, false, errors.Wrapf(
+			ctx, err, "list %s rows of vault %q", kind, trimmedVault,
+		)
 	}
 	for _, row := range list {
 		if strings.TrimSpace(row.Title) == trimmedTitle {
@@ -199,6 +206,19 @@ func RowByTitle(
 		}
 	}
 	return VaultAPIRow{}, false, nil
+}
+
+// openPagePath turns the vault-relative path vault-api serves into the absolute
+// path callers open.
+//
+// ⚠️ The record's `path` is relative to the vault root, and downstream readers hand
+// it to a script that opens it — a relative path resolves against the daemon's cwd
+// and the read silently fails. An already-absolute path is kept as-is.
+func openPagePath(vault Vault, relative string) string {
+	if relative == "" || filepath.IsAbs(relative) || strings.TrimSpace(vault.Path) == "" {
+		return relative
+	}
+	return filepath.Join(vault.Path, relative)
 }
 
 // validOpenPageName reports whether a title may be used as a lookup key.

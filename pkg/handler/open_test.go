@@ -348,7 +348,10 @@ func (p *openFakePages) ListVault(
 	}
 	entries, readErr := os.ReadDir(filepath.Join(p.dir, dir))
 	if readErr != nil {
-		return nil, nil
+		if os.IsNotExist(readErr) {
+			return nil, nil
+		}
+		return nil, readErr
 	}
 	rows := make([]pkg.VaultAPIRow, 0, len(entries))
 	for _, entry := range entries {
@@ -356,9 +359,45 @@ func (p *openFakePages) ListVault(
 		if title == entry.Name() {
 			continue
 		}
-		rows = append(rows, pkg.VaultAPIRow{ID: title, Title: title, Vault: "v1", Path: entry.Name()})
+		raw, entryErr := os.ReadFile(filepath.Join(p.dir, dir, entry.Name()))
+		if entryErr != nil {
+			if os.IsNotExist(entryErr) {
+				continue
+			}
+			return nil, entryErr
+		}
+		rows = append(rows, openTestRowFromPage(title, dir+"/"+entry.Name(), string(raw)))
 	}
 	return rows, nil
+}
+
+// openTestRowFromPage builds the row vault-api would serve for a fixture page, so
+// a spec exercises the goal and topic projection fields the reader actually reads.
+func openTestRowFromPage(title, relativePath, raw string) pkg.VaultAPIRow {
+	fields := openTestFrontmatter(raw)
+	running, runningSet := fields["running"]
+	return pkg.VaultAPIRow{
+		ID:         title,
+		Title:      title,
+		Vault:      "v1",
+		Path:       relativePath,
+		Status:     openTestString(fields["status"]),
+		DeferDate:  openTestString(fields["defer_date"]),
+		Flag:       fields["flag"] == true,
+		FlagSetBy:  openTestString(fields["flag_set_by"]),
+		Running:    running == true,
+		RunningSet: runningSet,
+		Stopped:    fields["stopped"] == true,
+		Role:       openTestString(fields["role"]),
+		Mode:       openTestString(fields["mode"]),
+	}
+}
+
+func openTestString(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return ""
 }
 
 func (p *openFakePages) Page(

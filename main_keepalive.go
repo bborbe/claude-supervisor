@@ -839,6 +839,9 @@ func newDueParkResume(
 ) func(context.Context, string) error {
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
+			if ctx.Err() != nil {
+				break
+			}
 			_, found, err := pkg.RowByTitle(ctx, pages, "task", vault.Name, task)
 			if err != nil {
 				continue
@@ -1060,6 +1063,9 @@ func resolveStalledPage(
 ) (pkg.VaultAPIRow, string, string, bool) {
 	for _, kind := range []string{"task", "goal", "topic"} {
 		for _, vault := range vaults {
+			if ctx.Err() != nil {
+				return pkg.VaultAPIRow{}, "", "", false
+			}
 			row, found, err := pkg.RowByTitle(ctx, pages, kind, vault.Name, name)
 			if err != nil {
 				// An outage is "cannot tell", not "no page": the caller skips the row
