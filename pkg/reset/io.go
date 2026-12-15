@@ -54,7 +54,9 @@ func WriteJSON(path string, data map[string]any) error {
 
 // VaultConfig is the slice of a vault's config the reset reads.
 type VaultConfig struct {
+	Name      string `json:"name"`
 	Path      string `json:"path"`
+	TasksDir  string `json:"tasks_dir"`
 	TopicsDir string `json:"topics_dir"`
 	GoalsDir  string `json:"goals_dir"`
 }
@@ -113,4 +115,26 @@ func TaskStatus(path string) string {
 		return ""
 	}
 	return strings.Trim(match[1], `'"`)
+}
+
+// VaultConfigByName is the vault-cli config entry for `name` (case-insensitive), or nil.
+//
+// ⚠️ **A failed lookup returns an ERROR, not nil** — a missing vault-cli, a non-zero
+// exit and unparseable JSON are distinct from "the vault is not in the config". The
+// caller must keep unknown and absent apart.
+func VaultConfigByName(name string, run func() (string, error)) (*VaultConfig, error) {
+	out, err := run()
+	if err != nil {
+		return nil, err
+	}
+	var vaults []VaultConfig
+	if err := json.Unmarshal([]byte(out), &vaults); err != nil {
+		return nil, err
+	}
+	for index := range vaults {
+		if strings.EqualFold(vaults[index].Name, name) {
+			return &vaults[index], nil
+		}
+	}
+	return nil, nil
 }
