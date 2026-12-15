@@ -473,22 +473,31 @@ func IsOpenGate(ctx context.Context, rec FeedRecord, gc GateContext) bool {
 }
 
 // wnmRecord converts a feed record to the wnmsurface record shape.
-//
-// The detail is reduced to its closer line first: sweepgate reads the hook's
-// rendered panel text where the reference reads the transcript's closer line, and
-// wnmsurface classifies the closer verb it is handed.
 func wnmRecord(rec FeedRecord) wnmsurface.Record {
 	return wnmsurface.Record{
 		SessionID: rec.SessionID,
 		Pane:      rec.Pane,
 		Kind:      rec.Kind,
 		State:     rec.State,
-		Detail:    closerLine(rec.Detail),
+		Detail:    wnmDetail(rec.Detail),
 		Event:     rec.Event,
 		ItemID:    rec.ItemID,
 		Replayed:  rec.Replayed,
 		TS:        rec.TS,
 	}
+}
+
+// wnmDetail converts a feed record's Detail to the wnmsurface record's Detail.
+//
+// A one-line `👤 You:` detail carries nothing but the closer verb, so it is
+// reduced the way the reference reduces a transcript closer line. A multi-line
+// detail is kept whole: the parked-verb and peer-pane predicates read the record's
+// detail in full, as the reference does.
+func wnmDetail(detail string) string {
+	if strings.Contains(detail, "\n") {
+		return detail
+	}
+	return closerLine(detail)
 }
 
 // closerLine mirrors the reference's `_closer_line` over a record's Detail.
