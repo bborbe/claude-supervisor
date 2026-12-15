@@ -1,0 +1,11 @@
+[
+  {
+    "detail": "approve: x",
+    "item_id": "i1",
+    "kind": "question",
+    "replayed": true,
+    "session_id": "s1",
+    "state": "open",
+    "type": "open"
+  }
+]
