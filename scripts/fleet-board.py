@@ -112,7 +112,6 @@ def declared_wait_ids(state_dir):
 
 wnm = _load("who_needs_me", "who-needs-me.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
-fc = _load("fleet_colours", "fleet-colours.py")
 dd = _load("leaf_port", "leaf-port.py")
 erc = _load("exit_record_coverage", "exit-record-coverage.py")
 
@@ -1090,15 +1089,27 @@ def tree_errors(ordered_ids, row_ids):
 
 
 def colour_census():
-    """`session id -> colour` from `fleet-colours.py`; `{}` when it cannot be read.
+    """`session id -> colour` from `claude-wrapper fleet-colours --json`; `{}` when it cannot be read.
 
     Orange is the manager signal in rule 1, so a failed census costs the colour
     half of that rule and leaves the page half — it never costs the board. An
     empty map is "not recorded", which is why it must not be read as "no managers".
     """
+    # ⚠️ The Go subcommand, not the Python module: `fc.census(None)[0]` was the last
+    # import of `fleet-colours.py` (since deleted), and the port exists so that import could go. A failed
+    # call returns {} — "not recorded" — which must never be read as "no managers".
     try:
-        return {r["session_id"]: (r.get("colour") or "") for r in fc.census(None)[0]}
-    except Exception:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "fleet-colours", "--json"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if proc.returncode != 0:
+            return {}
+        doc = json.loads(proc.stdout)
+        # `or []` is load-bearing: a producer that emits `"sessions": null` would
+        # otherwise raise a TypeError this except tuple does not catch, crashing the board.
+        return {r["session_id"]: (r.get("colour") or "") for r in (doc.get("sessions") or [])}
+    except (OSError, ValueError, subprocess.SubprocessError):
         return {}
 
 
