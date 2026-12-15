@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.499.1
+## Unreleased
 
 - refactor: **the last three path-keyed vault readers in claude-supervisor answer from vault-api, so no reader holds a second definition of a vault page.** `pkg/open_page.go` resolved a name by `os.Stat` across folder candidates and parsed the page with `readFrontmatter`; it now resolves the row through `ListVault(kind, vault)` and takes a task's fields from `Page("task", id)` and a goal's or topic's from the list projection — the two routes differ because only the task record endpoint serves a frontmatter map. `pkg/managerfleet/census.go` read its subject page with `os.ReadFile` + `sweepgate.ParseTask` and stat'd the vault root; the subject's `status`, `defer_date` and operator flag now come from the row, and the vault-root stat is gone (whether this host can read the tree is no longer a fact the census stands on). `main_keepalive.go` read `page_type` by opening each page and stat'd candidate paths; kind is now taken from the row that matched, so `pageTypeOf`/`isManagerPage` are deleted and `resolveStalledPagePath` becomes `resolveStalledPage`, returning the row's own path and vault. SC1 probe at the final commit: `git grep -n 'os\.ReadFile\|os\.OpenFile\|os\.Open\|os\.Stat\|os\.ReadDir\|os\.DirFS\|fs\.ReadFile\|ioutil\.ReadFile\|filepath\.Glob\|filepath\.Walk\|bufio\.NewScanner' -- pkg/open_page.go pkg/managerfleet/census.go main_keepalive.go` returns exactly one hit, the `~/.claude/state/fleet-snapshot.json` read, which is wrapper state rather than a vault page. Change set: `pkg/open_page.go`, `pkg/spawn_cwd.go`, `pkg/subject_state.go`, `pkg/open_executor.go`, `pkg/managerfleet/census.go`, `main_keepalive.go`, `main_reaper.go`, `main_jobs.go`, `main.go`, their tests, `CHANGELOG.md`. Task: 143ee691-3189-4611-b684-5de921b4e0fa
+
+## v0.499.1
 
 - fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
