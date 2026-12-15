@@ -242,18 +242,17 @@ def live_manager_name(names, subject: str):
     return None
 
 
-#: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path because this
-#: script runs standalone out of the plugin cache, where `scripts/` is not on `sys.path`.
-_FLAG_SPEC = importlib.util.spec_from_file_location(
-    "flag_provenance", os.path.join(HERE, "flag_provenance.py"))
-flag_provenance = importlib.util.module_from_spec(_FLAG_SPEC)
-_FLAG_SPEC.loader.exec_module(flag_provenance)
-
-FLAG_TRUTHY = flag_provenance.FLAG_TRUTHY
+#: The one flag predicate — see `claude-wrapper flag-provenance`. Loaded by path because
+#: this script runs standalone out of the plugin cache, where `scripts/` is not on
+#: `sys.path`.
+_LEAF_SPEC = importlib.util.spec_from_file_location(
+    "leaf_port", os.path.join(HERE, "leaf-port.py"))
+leaf_port = importlib.util.module_from_spec(_LEAF_SPEC)
+_LEAF_SPEC.loader.exec_module(leaf_port)
 
 
 def flagged(fm: str, kind: str = "goal") -> bool:
-    """Delegates to `flag_provenance.flag_admits()` — the same predicate topic-spawn uses.
+    """Delegates to `claude-wrapper flag-provenance` — the same predicate every open path uses.
 
     ⚠️ **Provenance is read.** Until the operator's 2026-11-10 ruling (attention card
     `f8cd8b41…`) this read the flag and ignored `flag_set_by`, so a keep-alive would
@@ -261,7 +260,7 @@ def flagged(fm: str, kind: str = "goal") -> bool:
     shared predicate, so a split verdict is structurally impossible rather than merely
     asserted by a test.
     """
-    return flag_provenance.flag_admits(fm, kind)
+    return leaf_port.flag_admits(fm, kind)
 
 
 def base_slug(text: str) -> str:
