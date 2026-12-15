@@ -192,8 +192,7 @@ func isNaiveISO(normalized string) bool {
 		}
 	}
 	// ISO week date, e.g. 2026-W51-2. Go has no layout for it.
-	// ⚠️ Range-checked: Python rejects week 54/00 and day 8/0, so a digit-only probe
-	// would call an invalid week date a valid naive timestamp.
+	// ⚠️ Range-checked: Python rejects week 54/00 and day 8/0.
 	if len(normalized) == 10 && normalized[4] == '-' && normalized[5] == 'W' &&
 		normalized[8] == '-' {
 		week, weekErr := strconv.Atoi(normalized[6:8])
@@ -275,8 +274,7 @@ func ResolvedSessionID(environ map[string]string) string {
 
 // pythonRepr renders a string the way CPython's `repr` does: single-quoted, switching
 // to double quotes when the value contains a single quote and no double quote.
-// ⚠️ The refusal text is compared byte-for-byte against captured Python output;
-// `%q` would emit double quotes and diverge.
+// ⚠️ The refusal text is compared byte-for-byte; `%q` would emit double quotes.
 // escapeControl escapes characters that would break the line-oriented refusal output.
 // Python inserts the value raw, but a newline would emit a second stdout line that a
 // line-grepping caller could read as a token.
