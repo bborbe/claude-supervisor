@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`ProgressTail` clones the tail line out of the page body, so the flagged-tick row snapshot stops pinning whole task page bodies.** The snapshot retained the task record pages read by `taskFields` (`HTTPVaultAPIClient.Page`); `sweepgate.ProgressTail` returned a `strings.TrimSpace` substring of `page.Body`, which shares the body's backing array, pinning every eligible task's full markdown for the life of the row cache. Measured 2026-12-15 on v0.499.0 (profile 11:52:25, pid 81363): 29.93 MiB of retained page bodies under `FlaggedTick` (total 124.07 MiB in-use). `strings.Clone` cuts the returned line free; a new spec asserts the returned string does not point into the body's backing array. Change set: `pkg/sweepgate/task.go`, `pkg/sweepgate/task_test.go`, `CHANGELOG.md`. Task: db27bf77-ced1-4e2d-96e3-ec251f85b2fd
+
 ## v0.499.1
 
 - fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
