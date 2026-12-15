@@ -75,7 +75,7 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The same override `inbox.py` honours, so a reader pointed at a fixture directory and the
+# The same override the inbox view honours, so a reader pointed at a fixture directory and the
 # writer that fills it cannot drift.
 SUBJECTS = os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR") or os.path.expanduser(
     "~/.claude/state/worker-manager"

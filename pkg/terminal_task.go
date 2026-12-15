@@ -38,32 +38,17 @@ type AnchoredTaskResolver interface {
 // NewDirAnchoredTaskResolver scans each directory (non-recursive, `*.md`) for a
 // file whose frontmatter names the session in `claude_session_id`.
 //
-// cache is shared with the keepalive page source (see NewKeepalivePageSource):
-// both walk the same task pages, and one instance means a page is parsed once
-// per change for the whole process rather than once per consumer. A nil cache
-// gets its own — correct, but it doubles the retained maps, so production
-// passes one instance.
-func NewDirAnchoredTaskResolver(dirs []string, cache *FrontmatterCache) AnchoredTaskResolver {
-	if cache == nil {
-		cache = NewFrontmatterCache(nil)
-	}
-	return newDirAnchoredTaskResolver(dirs, cache)
-}
-
-// newDirAnchoredTaskResolver is the constructor the tests use: it takes the
-// cache, so a spec can count the reads a scan actually performs. Production
-// goes through NewDirAnchoredTaskResolver, which builds the default cache.
-func newDirAnchoredTaskResolver(dirs []string, cache *FrontmatterCache) AnchoredTaskResolver {
-	return &dirAnchoredTaskResolver{dirs: dirs, cache: cache}
+// It has no production construction: production resolves through
+// NewVaultAPIAnchoredTaskResolver, which answers every session from one vault
+// listing. This scan stays because it is what the resolver's behaviour specs
+// exercise — the glob shape, the subdirectory exclusion and the configured-set
+// boundary are asserted against it, not against the vault-api path.
+func NewDirAnchoredTaskResolver(dirs []string) AnchoredTaskResolver {
+	return &dirAnchoredTaskResolver{dirs: dirs}
 }
 
 type dirAnchoredTaskResolver struct {
 	dirs []string
-	// cache serves a page's frontmatter from memory while its (mtime, size) pair
-	// is unchanged. Resolve runs once per live session per reaper tick over every
-	// configured task directory, so without it the same pages are parsed N times
-	// per tick — the defect this field exists to remove.
-	cache *FrontmatterCache
 }
 
 func (r *dirAnchoredTaskResolver) Resolve(
@@ -76,12 +61,8 @@ func (r *dirAnchoredTaskResolver) Resolve(
 		if err != nil {
 			return AnchoredTask{}, errors.Wrapf(ctx, err, "glob task dir %q failed", dir)
 		}
-		// Drop entries for pages this listing no longer carries, so a renamed or
-		// deleted page cannot leave a dead entry behind and the cache stays
-		// bounded by the pages actually on disk.
-		r.cache.retain(ctx, dir, paths)
 		for _, path := range paths {
-			fields, err := r.cache.fields(ctx, path)
+			fields, err := readFrontmatter(ctx, path)
 			if err != nil {
 				// A file renamed or deleted between the glob and the open (Obsidian
 				// renames) must not abort the scan for every other task.
