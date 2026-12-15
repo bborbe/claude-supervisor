@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.501.2
 
 - refactor: **`pkg/frontmatter_cache.go` is deleted — the last hand-rolled frontmatter read cache in the daemon is gone.** Its only remaining consumer, `NewDirAnchoredTaskResolver`, has no production construction (production resolves through `NewVaultAPIAnchoredTaskResolver` at `main.go:838` and `main_reaper.go:80`), and the package var in `main_reaper.go` (`frontmatterCache`) was read by nothing but its own comment. The directory resolver now calls `readFrontmatter` directly, takes no cache parameter, and loses the `retain`/`fields` calls the cache required; its eight behaviour specs in `pkg/terminal_task_test.go` keep every assertion and only drop the `nil` argument, so the subdirectory-exclusion and configured-set boundaries stay asserted. ⚠️ The `FrontmatterCache` mention in `pkg/terminal_task_vaultapi.go`'s doc comment is reworded in the same change: SC1's probe is a line-based `git grep`, which cannot tell a comment from a call, so leaving it would keep "the type is gone" red after a complete deletion. Change set: `pkg/frontmatter_cache.go` (deleted), `pkg/frontmatter_cache_test.go` (deleted), `pkg/terminal_task.go`, `pkg/terminal_task_test.go`, `pkg/terminal_task_vaultapi.go`, `main_reaper.go`, `CHANGELOG.md`. Task: B11274CA-A050-441B-9981-2BE41F0D423B
 ## v0.501.1
