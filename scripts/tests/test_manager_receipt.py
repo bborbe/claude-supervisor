@@ -2167,17 +2167,21 @@ class RenderCached(unittest.TestCase):
         with open(os.path.join(self.tmp, "t.tracked.txt"), "w", encoding="utf-8") as fh:
             fh.write("\n".join(names) + "\n")
 
-    def render(self, tier="topic"):
+    def render(self, tier="topic", now=None):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = self.m.render_cached("T", tier=tier)
+            rc = self.m.render_cached("T", tier=tier, now=now)
         return rc, buf.getvalue()
 
     def test_the_stale_marker_is_replaced(self):
+        # Pin `now` so the fresh stamp is deterministic: a hardcoded "22:12" stale
+        # marker collided with the fresh stamp whenever the suite ran at 22:12 local
+        # (seen in CI on 2026-12-14). 03:04 local cannot equal 22:12.
         self.payload("22:12 ✓ T — 53 goals\n┌────┐\n│ row│\n└────┘\n")
-        rc, out = self.render()
+        rc, out = self.render(now=time.mktime((2000, 1, 1, 3, 4, 0, 0, 0, -1)))
         self.assertEqual(rc, 0)
         self.assertNotIn("22:12", out)
+        self.assertIn("03:04", out)
         self.assertIn("sweep gated this tick", out)
 
     def test_the_box_survives(self):
@@ -3132,6 +3136,129 @@ class RoundDurationBudget(unittest.TestCase):
         self.assertIsNone(self.m.duration_budget(self.slug))
 
 
+class NoArtifactVerdict(unittest.TestCase):
+    """`NO-ARTIFACT ROUND` — a round past its budget that recorded no sweep artifact.
+
+    The observable is the ABSENT `fields.sweep` (the receipt writes a field only when
+    the leg records), the clock is `elapsed = now - round_started_at` (not the artifact
+    span — a hung leg has no artifact at the hang), and the verdict is evaluated BEFORE
+    both `skipped` returns in `check()` so a long round with a missing sweep does not
+    read only `INCOMPLETE ROUND` (11). A round with entirely empty `fields` stays 11.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.arts = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+        self.topic = "Recurring Operator Gates"
+        self.slug = self.m.slug(self.topic)
+
+    def tearDown(self):
+        for t in (self.tmp, self.live, self.arts):
+            t.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        os.environ.pop("MANAGER_HANDBACK_STATE_DIR", None)
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue()
+
+    def ring(self, samples, slug=None):
+        slug = slug or self.slug
+        path = self.m.durations_path(slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{1700000000 + i * 10000} {v}\n" for i, v in enumerate(samples)))
+        return path
+
+    def seed(self, started_ago, ran, steps):
+        """A round that started `started_ago` s ago, ran `ran` s, with `steps` recorded.
+
+        `steps` names the fields written into the receipt — omit `sweep` for the
+        no-artifact case, pass `()` for an entirely empty `fields`.
+        """
+        started = time.time() - started_ago
+        ended = started + ran
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        fields = {}
+        for step in steps:
+            p = os.path.join(self.arts.name, f"{step}.txt")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(texts[step])
+            os.utime(p, (ended, ended))
+            fields[step] = p
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": fields}, fh)
+
+    def check(self):
+        return self.cli("--check", "--topic", self.topic)
+
+    def test_no_sweep_past_budget_is_no_artifact(self):
+        # The motivating shape: the round recorded readings/needs-you, ran 600 s against
+        # a 280 s budget, and its sweep produced nothing. Must be 17, not 11 and not 16.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_NO_ARTIFACT, out)
+        self.assertIn(self.m.NO_ARTIFACT_SENTINEL, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_no_sweep_in_the_lapsed_branch_is_no_artifact(self):
+        # Both `skipped` returns must be preceded by the term — the lapsed branch
+        # (now - started > cadence limit) is the one a hung round lands in.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=2000, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_NO_ARTIFACT, out)
+        self.assertIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_slow_but_productive_is_over_budget_not_no_artifact(self):
+        # The contrast: the sweep landed, just after a long run — that is 16, not 17.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=600,
+                  steps=("needs-you", "readings", "sweep", "drive"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+        self.assertNotIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_short_round_with_no_sweep_stays_incomplete(self):
+        # Below the budget a missing sweep is the ordinary `skipped: sweep` case (11).
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=120, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertIn("skipped: sweep", out)
+
+    def test_empty_fields_past_budget_stays_incomplete(self):
+        # An entirely empty `fields` keeps the existing `skipped: receipt` verdict (11).
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=0, steps=())
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertNotIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_a_fleet_round_is_never_no_artifact(self):
+        # `FLEET_STEPS` is ("re-arm", "digest") — no `sweep` at all, so a fleet round
+        # would otherwise read as no-artifact on every over-budget tick. The term is
+        # gated on the round actually owing a sweep.
+        self.ring([100, 100, 100, 100, 100, 100])
+        started = time.time() - 600
+        d = {"topic": self.topic, "round_started_at": started,
+             "fields": {"re-arm": "/tmp/x", "digest": "/tmp/y"}}
+        self.assertFalse(self.m._no_artifact(self.slug, d, started, time.time(),
+                                             "fleet", "goal"))
+
+
 class RoundBudget(unittest.TestCase):
     """The delegate's brake — exit 14 once the round's own bound is spent.
 
@@ -3316,6 +3443,104 @@ class StartPrintsRoundId(unittest.TestCase):
         self.assertIn("round=1795255389.102768", out)
         self.assertNotIn("round=1795255389.1027682", out)
         self.assertEqual(out.split("round=", 1)[1].strip(), self.m.handback_stem(started))
+
+
+class SweepSeconds(unittest.TestCase):
+    """`--sweep-seconds` — the sweep leg's own wall clock, persisted for the round.
+
+    SC2's evidence is that two consecutive hand-backs carry `sweep_seconds`, and the
+    hand-back is a message that dies with its session. This field is what survives it:
+    the receipt carries the reading to the tail and to any later reader.
+
+    ⚠️ It is a MEASUREMENT, not a step artifact. Putting it in `fields` would make it a
+    key `--check` never looks at — the dead-field defect `--record` refuses — so it sits
+    at the receipt's top level and `--start` clears it with the rest of the round.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        self.live.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue(), err.getvalue()
+
+    def receipt(self):
+        return self.m.read_receipt(self.m.slug(FLEET_SUBJECT, "fleet"))
+
+    def test_it_lands_on_the_receipt(self):
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        rc, out, _ = self.cli("--sweep-seconds", "412", "--subject", FLEET_SUBJECT,
+                              "--branch", "fleet")
+        self.assertEqual(rc, 0)
+        self.assertIn("sweep_seconds=412", out)
+        self.assertEqual(self.receipt().get("sweep_seconds"), 412.0)
+
+    def test_it_sits_outside_fields(self):
+        # A `fields` key outside the tier's step tuple is one `--check` never reads.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.cli("--sweep-seconds", "120", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.assertNotIn("sweep_seconds", self.receipt().get("fields") or {})
+
+    def test_start_clears_it(self):
+        # A round is judged only on what IT measured; a carried reading would let a
+        # fresh round inherit the previous one's sweep cost.
+        #
+        # ⚠️ The round must be CLOSED first. A second `--start` over an open round with
+        # no hand-back is an ABSORBED firing (exit 13) and writes nothing — so a test
+        # that simply calls `--start` twice asserts against a receipt the second call
+        # never touched, and would pass on a `--start` that clears nothing.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.cli("--sweep-seconds", "500", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        round_id = repr(self.receipt()["round_started_at"])
+        self.cli("--handback", "--subject", FLEET_SUBJECT, "--branch", "fleet",
+                 "--round", round_id, "--text", "test round")
+        self.cli("--finish", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        rc, _out, _err = self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.assertEqual(rc, 0, "the round must be closable before the next opens")
+        self.assertIsNone(self.receipt().get("sweep_seconds"))
+
+    def test_it_refuses_without_a_round(self):
+        rc, _out, err = self.cli("--sweep-seconds", "100", "--subject", FLEET_SUBJECT,
+                                 "--branch", "fleet")
+        self.assertEqual(rc, 2)
+        self.assertIn("no round in progress", err)
+
+    def test_a_guessed_value_is_refused_not_defaulted(self):
+        # A `0` would read as a fast sweep and let a bound hit look healthy.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        for bad in ("-5", "nan", "inf", "fast"):
+            rc, _out, err = self.cli("--sweep-seconds", bad, "--subject", FLEET_SUBJECT,
+                                     "--branch", "fleet")
+            self.assertEqual(rc, 2, bad)
+            self.assertIsNone(self.receipt().get("sweep_seconds"), bad)
+
+    def test_a_fleet_reading_is_not_recorded_as_a_goal_step(self):
+        # The flag is a mode, not a step: `--step sweep_seconds` must stay impossible.
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--record", "--subject", FLEET_SUBJECT, "--branch", "fleet",
+                     "--step", "sweep_seconds", "--path", "/tmp/whatever")
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_it_is_fleet_only(self):
+        # The sweep leg is the fleet round's; a goal/topic receipt has no sweep to measure.
+        self.cli("--start", "--topic", "Recurring Operator Gates")
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--sweep-seconds", "120", "--topic", "Recurring Operator Gates")
+        self.assertEqual(caught.exception.code, 2)
 
 
 if __name__ == "__main__":
