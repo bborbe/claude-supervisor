@@ -77,7 +77,7 @@ var _ = ginkgo.Describe("Read", func() {
 			SessionsDir: sessionsDir,
 			ProjectsDir: projectsDir,
 			PIDTTYs:     func(context.Context) (map[int]string, bool) { return map[int]string{11: "/dev/ttys001"}, true },
-			PaneTitles:  func(context.Context) (map[string]string, bool) { return map[string]string{"/dev/ttys001": "7"}, true },
+			PaneTitles:  func(context.Context) (map[string]int, bool) { return map[string]int{"/dev/ttys001": 7}, true },
 		}, "")
 
 		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
@@ -85,7 +85,7 @@ var _ = ginkgo.Describe("Read", func() {
 		gomega.Expect(census.Rows[0].Name).To(gomega.Equal("alpha"))
 		gomega.Expect(census.Rows[0].Project).To(gomega.Equal("Obsidian/private-personal"))
 		gomega.Expect(census.Rows[0].Pane).NotTo(gomega.BeNil())
-		gomega.Expect(*census.Rows[0].Pane).To(gomega.Equal("7"))
+		gomega.Expect(*census.Rows[0].Pane).To(gomega.Equal(7))
 		gomega.Expect(census.PanesRead).To(gomega.BeTrue())
 	})
 
@@ -101,7 +101,7 @@ var _ = ginkgo.Describe("Read", func() {
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
 			PIDTTYs:    func(context.Context) (map[int]string, bool) { return nil, false },
-			PaneTitles: func(context.Context) (map[string]string, bool) { return nil, false },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return nil, false },
 		}, "")
 
 		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
@@ -120,7 +120,7 @@ var _ = ginkgo.Describe("Read", func() {
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
 			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{}, true },
-			PaneTitles: func(context.Context) (map[string]string, bool) { return map[string]string{}, true },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return map[string]int{}, true },
 		}, "")
 
 		gomega.Expect(census.Rows).To(gomega.HaveLen(2))
@@ -137,7 +137,7 @@ var _ = ginkgo.Describe("Read", func() {
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
 			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{}, true },
-			PaneTitles: func(context.Context) (map[string]string, bool) { return map[string]string{}, true },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return map[string]int{}, true },
 		}, "aaaa")
 
 		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
@@ -151,9 +151,9 @@ var _ = ginkgo.Describe("Read", func() {
 
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
-			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{11: "/dev/ttys001"}, true },
+			PIDTTYs: func(context.Context) (map[int]string, bool) { return map[int]string{11: "/dev/ttys001"}, true },
 			// A failed wezterm query: false, never an empty map.
-			PaneTitles: func(context.Context) (map[string]string, bool) { return nil, false },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return nil, false },
 		}, "")
 
 		gomega.Expect(census.PanesRead).To(gomega.BeFalse())
@@ -168,7 +168,7 @@ var _ = ginkgo.Describe("Read", func() {
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
 			PIDTTYs:    func(context.Context) (map[int]string, bool) { return nil, false },
-			PaneTitles: func(context.Context) (map[string]string, bool) { return map[string]string{"/dev/ttys001": "7"}, true },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return map[string]int{"/dev/ttys001": 7}, true },
 		}, "")
 
 		gomega.Expect(census.PanesRead).To(gomega.BeFalse())
@@ -180,7 +180,7 @@ var _ = ginkgo.Describe("Read", func() {
 			SessionsDir: filepath.Join(sessionsDir, "absent"),
 			ProjectsDir: projectsDir,
 			PIDTTYs:     func(context.Context) (map[int]string, bool) { return nil, false },
-			PaneTitles:  func(context.Context) (map[string]string, bool) { return nil, false },
+			PaneTitles:  func(context.Context) (map[string]int, bool) { return nil, false },
 		}, "")
 		gomega.Expect(census.Rows).To(gomega.BeEmpty())
 	})
@@ -197,7 +197,7 @@ var _ = ginkgo.Describe("Read", func() {
 		census := fleetcolours.Read(ctx, fleetcolours.Config{
 			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
 			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{}, true },
-			PaneTitles: func(context.Context) (map[string]string, bool) { return map[string]string{}, true },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return map[string]int{}, true },
 		}, "")
 
 		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
@@ -217,7 +217,7 @@ var _ = ginkgo.Describe("Counts", func() {
 	})
 
 	ginkgo.It("counts only known panes", func() {
-		pane := "7"
+		pane := 7
 		rows := []fleetcolours.Row{{Pane: &pane}, {}, {}}
 		gomega.Expect(fleetcolours.PanedCount(rows)).To(gomega.Equal(1))
 	})
