@@ -1,0 +1,129 @@
+{
+  "items": [
+    {
+      "interrupt_class": "approve",
+      "payload": "fine",
+      "options": [
+        {
+          "value": "a"
+        }
+      ],
+      "asked_at": "2026-12-13T20:00:00Z",
+      "answered_at": "2026-12-13T20:00:30Z",
+      "answered_by": "operator"
+    },
+    {
+      "payload": "nothing",
+      "options": []
+    },
+    {
+      "producer_kind": "cron",
+      "payload": "x",
+      "options": []
+    }
+  ],
+  "expected": [
+    {
+      "class": "manager-produced",
+      "count": 0,
+      "percent": 0.0,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {},
+      "tiers": {}
+    },
+    {
+      "class": "cron-produced",
+      "count": 1,
+      "percent": 33.3,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {
+        "<unanswered>": 1
+      },
+      "tiers": {
+        "unknown": 1
+      }
+    },
+    {
+      "class": "hook-mirror",
+      "count": 0,
+      "percent": 0.0,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {},
+      "tiers": {}
+    },
+    {
+      "class": "operator-only",
+      "count": 0,
+      "percent": 0.0,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {},
+      "tiers": {}
+    },
+    {
+      "class": "scope",
+      "count": 0,
+      "percent": 0.0,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {},
+      "tiers": {}
+    },
+    {
+      "class": "routine-permission",
+      "count": 0,
+      "percent": 0.0,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {},
+      "tiers": {}
+    },
+    {
+      "class": "manager-answerable",
+      "count": 1,
+      "percent": 33.3,
+      "answered": 1,
+      "median": 30.0,
+      "p90": 30.0,
+      "answerers": {
+        "operator": 1
+      },
+      "tiers": {
+        "unknown": 1
+      }
+    },
+    {
+      "class": "noise",
+      "count": 1,
+      "percent": 33.3,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {
+        "<unanswered>": 1
+      },
+      "tiers": {
+        "unknown": 1
+      }
+    },
+    {
+      "class": "unclear",
+      "count": 0,
+      "percent": 0.0,
+      "answered": 0,
+      "median": null,
+      "p90": null,
+      "answerers": {},
+      "tiers": {}
+    }
+  ]
+}
