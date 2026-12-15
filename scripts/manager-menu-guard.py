@@ -74,7 +74,7 @@ the fleet's managers, so the colour arm is implemented rather than noted as a ga
 
 ⚠️ **The colour is read from the session's OWN transcript, bounded, because the
 registry does not carry one.** Neither `~/.claude/sessions/<pid>.json` nor
-`wezterm cli list` has a colour key (`fleet-colours.py`'s own header says so): it
+`wezterm cli list` has a colour key (`claude-wrapper fleet-colours`'s own header says so): it
 is persisted only as the last `{"type":"agent-color","agentColor":…}` record in
 the transcript. Transcripts reach **500 MB** (median 3 MB, measured over 5,753
 files), so a full read is not affordable here — the read is a **backwards chunk
@@ -708,7 +708,7 @@ def transcript_path(entry):
 def last_colour(path, window=COLOUR_WINDOW, cap=COLOUR_CAP):
     """The last `agent-color` record in `path`, read backwards from the tail, or `None`.
 
-    Mirrors `fleet-colours.py`'s `last_colour` for what counts as a record — the quoted
+    Mirrors `pkg/fleetcolours`'s `LastColour` for what counts as a record — the quoted
     type **value**, never `"type":"agent-color"`, because the latter assumes compact
     separators and a serialization change upstream would silently report every session
     as uncoloured. The difference is the read: this scans bounded chunks from the end
