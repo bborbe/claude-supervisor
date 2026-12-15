@@ -20,7 +20,7 @@ So the accessor's contract:
 
 | the caller… | response | precedent |
 |---|---|---|
-| only renders the value | **degrade loudly** — name the failure, continue | `context-usage.py:155` — `⚠️ \`wezterm cli list\` unreadable — pane ids withheld` |
+| only renders the value | **degrade loudly** — name the failure, continue | `pkg/contextusage/report.go` — `⚠️ \`wezterm cli list\` unreadable — pane ids withheld` |
 | decides liveness or identity from it | **preserve `None`** and refuse to draw the conclusion | `jump-link.py:71` — returns `None`, docstring: *"a label is a nicety, not a gate"* |
 | already exits non-zero on failure | **refuse non-zero**, naming the transport | `who-needs-me.py:1291` — `if pmap is None: … sys.exit(1)` |
 

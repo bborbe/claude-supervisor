@@ -1,0 +1,62 @@
+[
+  {
+    "label": "has-value",
+    "ctx": {
+      "sid-1": {
+        "used_percentage": 42.4
+      }
+    },
+    "sid": "sid-1",
+    "out": "42\n",
+    "code": 0
+  },
+  {
+    "label": "rounds-up",
+    "ctx": {
+      "sid-1": {
+        "used_percentage": 42.6
+      }
+    },
+    "sid": "sid-1",
+    "out": "43\n",
+    "code": 0
+  },
+  {
+    "label": "zero",
+    "ctx": {
+      "sid-1": {
+        "used_percentage": 0
+      }
+    },
+    "sid": "sid-1",
+    "out": "0\n",
+    "code": 0
+  },
+  {
+    "label": "no-pct",
+    "ctx": {
+      "sid-1": {}
+    },
+    "sid": "sid-1",
+    "out": "UNKNOWN\n",
+    "code": 0
+  },
+  {
+    "label": "absent-session",
+    "ctx": {
+      "other": {
+        "used_percentage": 90
+      }
+    },
+    "sid": "sid-1",
+    "out": "UNKNOWN\n",
+    "code": 0
+  },
+  {
+    "label": "empty-store",
+    "ctx": {},
+    "sid": "sid-1",
+    "out": "UNKNOWN\n",
+    "code": 0
+  }
+]

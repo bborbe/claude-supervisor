@@ -1,0 +1,36 @@
+[
+  {
+    "label": "plain",
+    "text": "---\nstatus: next\ntopics: '[[A]]'\n---\n\nBody here.\n",
+    "fm": {
+      "_approved": false,
+      "status": "next",
+      "topics": "[[A]]"
+    },
+    "body": "\n\nBody here.\n"
+  },
+  {
+    "label": "block",
+    "text": "---\ntopics:\n  - '[[A]]'\n  - '[[B]]'\n---\nBody\n",
+    "fm": {
+      "_approved": false,
+      "topics": "[[A]], [[B]]"
+    },
+    "body": "\nBody\n"
+  },
+  {
+    "label": "flag",
+    "text": "---\nflag: \"true\"\n---\nBody\n",
+    "fm": {
+      "_approved": false,
+      "flag": "true"
+    },
+    "body": "\nBody\n"
+  },
+  {
+    "label": "no-fm",
+    "text": "Just a body\n",
+    "fm": {},
+    "body": "Just a body\n"
+  }
+]

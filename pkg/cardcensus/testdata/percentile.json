@@ -1,0 +1,65 @@
+[
+  {
+    "label": "empty",
+    "values": [],
+    "fraction": 0.5,
+    "out": null
+  },
+  {
+    "label": "one",
+    "values": [
+      5
+    ],
+    "fraction": 0.5,
+    "out": 5
+  },
+  {
+    "label": "odd",
+    "values": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "fraction": 0.5,
+    "out": 3
+  },
+  {
+    "label": "p90",
+    "values": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "fraction": 0.9,
+    "out": 9
+  },
+  {
+    "label": "p0",
+    "values": [
+      3,
+      1,
+      2
+    ],
+    "fraction": 0.0,
+    "out": 1
+  },
+  {
+    "label": "p100",
+    "values": [
+      3,
+      1,
+      2
+    ],
+    "fraction": 1.0,
+    "out": 3
+  }
+]
