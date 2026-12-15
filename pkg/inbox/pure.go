@@ -6,6 +6,7 @@
 package inbox
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -464,7 +467,7 @@ func Main(argv []string, deps MainDeps) int {
 		return 2
 	}
 	subject := deps.SessionSubject(*session)
-	scoped := Scope(rows, subject, deps.LiveSlugs(subject != ""))
+	scoped := Scope(rows, subject, deps.LiveSlugs(subject == ""))
 	scores := deps.CachedScores()
 	ranked := Rank(scoped, scores)
 	label := "residual (no live manager)"
@@ -631,7 +634,7 @@ func Clause7Cap(read func() (string, error)) (int, error) {
 	}
 	match := capPattern.FindStringSubmatch(text)
 	if match == nil {
-		return 0, fmt.Errorf("no cap found in clause (7)")
+		return 0, errors.Errorf(context.Background(), "no cap found in clause (7)")
 	}
 	return strconv.Atoi(match[1])
 }

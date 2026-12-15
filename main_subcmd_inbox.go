@@ -69,10 +69,16 @@ func inboxDeps() inbox.MainDeps {
 			})
 		},
 		SessionSubject: func(sessionID string) string {
+			if strings.ContainsAny(sessionID, `/\`) || strings.Contains(sessionID, "..") {
+				return ""
+			}
 			managerDir := envOr("SUPERVISOR_WORKER_MANAGER_DIR",
 				filepath.Join(homeDir(), ".claude", "state", "worker-manager"))
 			return inbox.SessionSubject(sessionID,
 				func(sid string) (map[string]any, bool) {
+					if strings.ContainsAny(sid, `/\`) || strings.Contains(sid, "..") {
+						return nil, false
+					}
 					raw, err := os.ReadFile(filepath.Join(managerDir, sid+".json"))
 					if err != nil {
 						return nil, false
