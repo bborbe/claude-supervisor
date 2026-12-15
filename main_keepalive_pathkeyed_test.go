@@ -92,7 +92,7 @@ var _ = ginkgo.Describe("stalledRowsForSession", func() {
 		var gotArgs []string
 		run := func(_ context.Context, args ...string) (string, int, error) {
 			gotArgs = args
-			return "abcd1234\trestart", 0, nil
+			return "restart\n", 0, nil
 		}
 		index := stalledRowsIndex{byKind: map[string][]pkg.VaultAPIRow{
 			"task": {{
@@ -121,7 +121,7 @@ var _ = ginkgo.Describe("stalledRowsForSession", func() {
 		ran := false
 		run := func(_ context.Context, _ ...string) (string, int, error) {
 			ran = true
-			return "abcd1234\trestart", 0, nil
+			return "restart\n", 0, nil
 		}
 		index := stalledRowsIndex{byKind: map[string][]pkg.VaultAPIRow{
 			"goal": {{ID: "g1", Title: "Ship It", Path: "/vault/24 Goals/Ship It.md"}},
