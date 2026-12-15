@@ -342,7 +342,18 @@ class TaskStanddownTest(unittest.TestCase):
             marker = os.path.join(tmp, "task--a-task.stopped")
             with open(marker, "w", encoding="utf-8") as handle:
                 handle.write("2026-11-30T12:08:21+0100")
-            with mock.patch.dict(os.environ, {"MANAGER_LIVENESS_STATE_DIR": tmp}):
+            # The Go clear shells `vault-cli <kind> clear`; CI has no vault-cli on
+            # PATH, and a missing binary is a reported failure by design — so stand a
+            # no-op stub in for it.
+            stub = os.path.join(tmp, "vault-cli")
+            with open(stub, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\nexit 0\n")
+            os.chmod(stub, 0o755)
+            env = {
+                "MANAGER_LIVENESS_STATE_DIR": tmp,
+                "PATH": tmp + os.pathsep + os.environ.get("PATH", ""),
+            }
+            with mock.patch.dict(os.environ, env):
                 reason = real("A Task")
             self.assertIsNone(reason)
             self.assertFalse(os.path.exists(marker))
