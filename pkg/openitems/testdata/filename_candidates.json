@@ -1,0 +1,30 @@
+[
+  {
+    "title": "Plain Title",
+    "expected": [
+      "Plain Title"
+    ]
+  },
+  {
+    "title": "~/.claude/commands/open.md",
+    "expected": [
+      "~/.claude/commands/open.md",
+      "~.claude.commands.open.md",
+      "~..claude.commands.open.md"
+    ]
+  },
+  {
+    "title": "a/b/c",
+    "expected": [
+      "a/b/c",
+      "a.b.c"
+    ]
+  },
+  {
+    "title": "with.dot.and/slash",
+    "expected": [
+      "with.dot.and/slash",
+      "with.dot.and.slash"
+    ]
+  }
+]
