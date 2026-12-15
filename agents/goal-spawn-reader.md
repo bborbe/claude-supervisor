@@ -70,7 +70,7 @@ not carry.
 
    frontmatter `status`, `phase`, `role`, `mode`, `target`, `shipping`, `claude_session_id`,
    `cwd`, and the `blocked_by` declaration when present. Then the session hold:
-   `~/.local/state/claude-supervisor/session-holds.json` (or `~/.claude/state/session-holds.json` when the moved store does not exist yet), keyed on the task's **`claude_session_id`** — the same
+   `$XDG_STATE_HOME/claude-supervisor/session-holds.json` (default `~/.local/state/claude-supervisor/session-holds.json`; or `~/.claude/state/session-holds.json` when the moved store does not exist yet), keyed on the task's **`claude_session_id`** — the same
    key and file the vault gate's `bucket()` reads, deliberately not the whole id set.
 
 4. **Apply the gates, in this order, and stop the row at the first that holds.** Each produces a
