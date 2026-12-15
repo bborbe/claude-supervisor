@@ -78,8 +78,10 @@ const (
 	ExitCoverage     = 4
 )
 
-// DefaultRoot is the hook's record directory when its own override is unset.
-const DefaultRoot = "~/.claude/state/closer-gate-lint"
+// DefaultRoot is the hook's record directory when its own override is unset and
+// XDG_STATE_HOME is unset: this service's own state root, the directory
+// `scripts/closer-gate-lint.py` writes after the move off `~/.claude/state`.
+const DefaultRoot = "~/.local/state/claude-supervisor/closer-gate-lint"
 
 // DefaultRootEnv is the hook's own override, honoured here too.
 //
@@ -115,6 +117,9 @@ func DefaultRootDir(getenv func(string) string) string {
 	}
 	if override := getenv(DefaultRootEnv); override != "" {
 		return override
+	}
+	if base := strings.TrimSpace(getenv("XDG_STATE_HOME")); base != "" {
+		return filepath.Join(base, "claude-supervisor", "closer-gate-lint")
 	}
 	return DefaultRoot
 }

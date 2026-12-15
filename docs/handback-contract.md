@@ -73,12 +73,12 @@ The paths are siblings under one directory, keyed by the subject slug — the su
 
 | Written by | Path | Holds |
 |---|---|---|
-| `manager-predispatch.py --write-payload` | `~/.claude/state/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
-| `manager-predispatch.py --save` | `~/.claude/state/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
-| the caller | `~/.claude/state/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
-| the caller, from the drive leg's `Audit` block | `~/.claude/state/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
+| `manager-predispatch.py --write-payload` | `~/.local/state/claude-supervisor/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
+| `manager-predispatch.py --save` | `~/.local/state/claude-supervisor/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
+| the caller | `~/.local/state/claude-supervisor/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
+| the caller, from the drive leg's `Audit` block | `~/.local/state/claude-supervisor/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
 | `claude-wrapper round-readings` | `~/.claude/state/manager-receipts/<slug>.readings` | the four verdict families, one record per tracked row — the document the sweep reader refuses to render without |
-| `agents/goal-spawn-reader.md` | `~/.claude/state/manager-predispatch/<slug>.spawn` | the per-row spawn decision — each gate it read, the reason it held, and the call shape the caller executes |
+| `agents/goal-spawn-reader.md` | `~/.local/state/claude-supervisor/manager-predispatch/<slug>.spawn` | the per-row spawn decision — each gate it read, the reason it held, and the call shape the caller executes |
 | `manager-receipt.py --handback --branch fleet` (run by `agents/fleet-round.md` § 5) | `~/.claude/state/fleet-handback/<round>.round` | **the round's completion signal, not a reading** — its PRESENCE says the delegate returned, and its absence while the receipt is open is what `--start` / `--finish` call *in flight*. Nothing reads the body. |
 | the round delegate, from router row 20 | `~/.claude/state/fleet-handback/<round>.render` | **the round's rendered output shape** — what the operator's main view shows, written by the delegate and printed verbatim by the manager **after** its row 19 tail |
 

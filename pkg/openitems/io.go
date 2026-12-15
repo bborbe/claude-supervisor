@@ -11,8 +11,20 @@ import (
 	"strings"
 )
 
-// Root is where session ledgers live.
-var Root = filepath.Join(homeDir(), ".claude", "state", "open-items")
+// Root is where session ledgers live: this service's own state root
+// (`$XDG_STATE_HOME/claude-supervisor/open-items`, else
+// `~/.local/state/claude-supervisor/open-items`) — the directory
+// `scripts/open-items.py` writes after the move off `~/.claude/state`.
+var Root = filepath.Join(serviceStateDir(), "open-items")
+
+// serviceStateDir is this service's own state root, honouring XDG_STATE_HOME as the
+// Python scripts do.
+func serviceStateDir() string {
+	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
+		return filepath.Join(base, "claude-supervisor")
+	}
+	return filepath.Join(homeDir(), ".local", "state", "claude-supervisor")
+}
 
 // PathFor is the ledger file for a session.
 func PathFor(sid string) string {

@@ -93,12 +93,12 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 
    ⚠️ **Without this call the topic tuple cannot honestly carry `sweep`.** The topic round sweeps every tick (router row 3), so dropping the step from the tuple would let a round that skipped its sweep report complete — the very defect the receipt exists to catch. The record call is what makes keeping it honest. ⚠️ **A delegation that failed leaves no payload** — record nothing and let the tail print `skipped: sweep`; a table rendered through the `box-table.py` fallback is still the leg's output and is recorded normally.
 
-7. **Persist the record — it is what makes the next tick free.** The topic tier renders into `~/.claude/state/manager-receipts/<slug>.sweep`, which is **not** the gate's own `<slug>.table`, so `--save` must be told where the payload is:
+7. **Persist the record — it is what makes the next tick free.** The topic tier renders into `~/.local/state/claude-supervisor/manager-receipts/<slug>.sweep`, which is **not** the gate's own `<slug>.table`, so `--save` must be told where the payload is:
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py \
      --vault "<vault root>" --subject "<subject>" --save \
-     --payload ~/.claude/state/manager-receipts/<slug>.sweep < /dev/null
+     --payload ~/.local/state/claude-supervisor/manager-receipts/<slug>.sweep < /dev/null
    echo "SAVE_EXIT=$?"
    ```
 

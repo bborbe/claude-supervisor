@@ -161,7 +161,7 @@ func resetDeps() reset.MainDeps {
 // (its notify job writes the folder), or MANAGER_GATE_LOOP_STATE_DIR when set.
 func gateLoopStateDir() string {
 	if dir := os.Getenv("MANAGER_GATE_LOOP_STATE_DIR"); dir != "" {
-		return dir
+		return expandHome(dir)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

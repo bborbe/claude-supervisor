@@ -133,7 +133,7 @@ All four of `build_grouping()` Rule 1's signals are honoured:
    in `23 Topics`/`24 Goals`, so no other signal catches it, and missing it would restart
    the root manager.
 2. **`manager_subject()` Source 1** — `slug(name)` is a member of `loop_slugs()`'s set
-   (from the `*.cadence` / `*.stopped` records in `~/.claude/state/sweep-gate/`) *and* a
+   (from the `*.cadence` / `*.stopped` records in `~/.local/state/claude-supervisor/sweep-gate/`) *and* a
    topic/goal title slugs to the same value.
 3. **`manager_subject()` Source 2** — the registry `name`, or the name with a
    `<X> Manager` suffix stripped, matches a topic/goal title exactly and case-insensitively.

@@ -88,9 +88,10 @@ type Config struct {
 // Python module does at import time. A set-but-empty variable is honoured as
 // empty, exactly like `os.environ.get(name, default)`.
 // serviceStateDir is this service's own state root for name, honouring
-// `XDG_STATE_HOME` as the Python side does, so the daemon and the scripts agree.
-func serviceStateDir(name string) string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+// `XDG_STATE_HOME` through the injected lookup as the Python side does, so the daemon
+// and the scripts agree and a test can point the environment at a fixture.
+func serviceStateDir(lookup func(string) (string, bool), name string) string {
+	if base, ok := lookup("XDG_STATE_HOME"); ok && base != "" {
 		return filepath.Join(base, "claude-supervisor", name)
 	}
 	home, err := os.UserHomeDir()
@@ -115,7 +116,7 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		}
 	}
 	return Config{
-		StateDir: pick("MANAGER_LIVENESS_STATE_DIR", serviceStateDir("sweep-gate")),
+		StateDir: pick("MANAGER_LIVENESS_STATE_DIR", serviceStateDir(lookup, "sweep-gate")),
 		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR",
 			"~/Library/Application Support/attention-controller/sweep-gate-loop"),
 		ProjectsDir:      pick("MANAGER_TRANSCRIPT_PROJECTS_DIR", "~/.claude/projects"),
