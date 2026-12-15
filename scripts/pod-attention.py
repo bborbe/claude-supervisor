@@ -88,6 +88,7 @@ def _load(name, filename):
 
 
 attribution = _load("answered_attribution", "answered-attribution.py")
+store_tls = _load("store_tls", "store-tls.py")
 
 STORE = (
     os.environ.get("POD_ATTENTION_STORE_URL")
@@ -324,13 +325,17 @@ def post_item(
         headers=headers(),
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=STORE_TIMEOUT) as resp:
+    with urllib.request.urlopen(
+        req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
+    ) as resp:
         return json.load(resp)
 
 
 def fetch_item(item_id):
     req = urllib.request.Request(f"{STORE}/api/1.0/attention/{item_id}", headers=headers())
-    with urllib.request.urlopen(req, timeout=STORE_TIMEOUT) as resp:
+    with urllib.request.urlopen(
+        req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
+    ) as resp:
         return json.load(resp)
 
 

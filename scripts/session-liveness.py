@@ -451,6 +451,21 @@ def _cluster_reachable():
         return None
 
 
+_STORE_TLS = None
+
+
+def _store_tls():
+    """Import `store-tls.py` once — the shared attention-store TLS resolver."""
+    global _STORE_TLS
+    if _STORE_TLS is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "store-tls.py")
+        spec = importlib.util.spec_from_file_location("store_tls", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _STORE_TLS = mod
+    return _STORE_TLS
+
+
 def _get_json(url, timeout=_HTTP_TIMEOUT):
     """`(status, payload)` for a GET. Raises `OSError`/`ValueError` when the read could not run.
 
@@ -462,7 +477,9 @@ def _get_json(url, timeout=_HTTP_TIMEOUT):
     """
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(
+            req, timeout=timeout, context=_store_tls()._ssl_context()
+        ) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw.strip() else None)
     except urllib.error.HTTPError as exc:
