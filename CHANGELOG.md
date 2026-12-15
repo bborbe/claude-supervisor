@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.497.0
 
 - fix: **the in-process liveness probe confirms a heartbeat-list miss against the per-id route, so a live process holding an id the store has no row for reads LIVE instead of UNKNOWN.** `claude-wrapper round-readings` reported `live=0 · absent=12 · unknown=28` over a 40-row tracked set while `session-liveness.py --check` read LIVE for ids the document recorded UNKNOWN. Cause: `NewInProcessSessionLivenessProbe` built `OracleInput` without `RowFound`/`RowMissing` and never called the per-id route, so `OracleVerdict` took its default UNKNOWN branch ("the per-id route did not answer") and never reached `absentLicensed`, whose holder scan licences LIVE. `HeartbeatRowReader.Row` reads the per-id route (404 → missing, other non-200 → error), the probe confirms a list miss with it (only when the list matches nothing), and two regression specs pin the live-holder-no-row path and the skip when the list already matches. Change set: `pkg/heartbeat.go`, `pkg/liveness_probe_inprocess.go`, `pkg/liveness_probe_inprocess_test.go`, `CHANGELOG.md`. Task: f7c13c8a-4957-4523-b86c-289dba74b5a5
 
