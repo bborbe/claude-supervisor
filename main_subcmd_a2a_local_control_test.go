@@ -22,8 +22,7 @@ import (
 )
 
 // Parity test for `a2a-local-control`, asserted against the fixture captured from the
-// Python (`testdata/cmdhelpers/capture_batch25.py`) before it was deleted.
-// ⚠️ The fixture is the oracle and is never regenerated from this code.
+// Python (`testdata/cmdhelpers/capture_batch25.py`) before deletion. Never regenerate it.
 
 type a2aLocalControlCase struct {
 	Name     string            `json:"name"`
@@ -45,8 +44,7 @@ var (
 	a2aEnvNames        = []string{"A2A_AUTH_TOKEN", "SUPERVISOR_A2A_URL_LOCAL", "SUPERVISOR_TEAMVAULT_CLI", "SUPERVISOR_TEAMVAULT_CONFIG", "TEAMVAULT_CONFIG", "HOME"}
 )
 
-// scrubA2ALocalControl removes interpreter-specific text: the argparse usage block, the
-// program-name suffix, and the OS-level reason text of an unreachable endpoint / missing binary.
+// scrubA2ALocalControl drops interpreter-specific text: usage block, program name, OS reason.
 func scrubA2ALocalControl(text string) string {
 	text = strings.ReplaceAll(text, "a2a-local-control.py", "a2a-local-control")
 	if strings.HasPrefix(text, "usage:") {

@@ -46,27 +46,18 @@ var _ = ginkgo.Describe("a2a-local-control argument handling", func() {
 		refuses("argument --task: expected one argument", "create", "--task")
 	})
 
-	ginkgo.It("accepts the --task=value form and the endpoint before the subcommand", func() {
+	ginkgo.It("accepts both endpoint spellings and the env fallback", func() {
 		ginkgo.GinkgoT().Setenv("A2A_AUTH_TOKEN", "t")
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_A2A_URL_LOCAL", "http://127.0.0.1:1/a2a")
-		exit, _, stderr := run("--endpoint", "http://127.0.0.1:1/a2a", "create", "--task=My Task", "--vault=v")
-		gomega.Expect(exit).To(gomega.Equal(a2alocalcontrol.TRANSPORT))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("the controller could not be reached"))
-	})
-
-	ginkgo.It("accepts --endpoint=value after the subcommand", func() {
-		ginkgo.GinkgoT().Setenv("A2A_AUTH_TOKEN", "t")
-		exit, _, stderr := run("list", "--endpoint=http://127.0.0.1:1/a2a")
-		gomega.Expect(exit).To(gomega.Equal(a2alocalcontrol.TRANSPORT))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("the controller could not be reached"))
-	})
-
-	ginkgo.It("reads the endpoint from SUPERVISOR_A2A_URL_LOCAL when no flag is given", func() {
-		ginkgo.GinkgoT().Setenv("A2A_AUTH_TOKEN", "t")
-		ginkgo.GinkgoT().Setenv("SUPERVISOR_A2A_URL_LOCAL", "http://127.0.0.1:1/a2a")
-		exit, _, stderr := run("list")
-		gomega.Expect(exit).To(gomega.Equal(a2alocalcontrol.TRANSPORT))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("the controller could not be reached"))
+		for _, argv := range [][]string{
+			{"--endpoint", "http://127.0.0.1:1/a2a", "create", "--task=My Task", "--vault=v"},
+			{"list", "--endpoint=http://127.0.0.1:1/a2a"},
+			{"list"},
+		} {
+			exit, _, stderr := run(argv...)
+			gomega.Expect(exit).To(gomega.Equal(a2alocalcontrol.TRANSPORT))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("the controller could not be reached"))
+		}
 	})
 
 	ginkgo.It("prints help and exits 0", func() {

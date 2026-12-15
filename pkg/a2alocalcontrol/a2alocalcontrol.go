@@ -3,12 +3,10 @@
 // license that can be found in the LICENSE file.
 
 // Package a2alocalcontrol drives the a2a-worker-controller's CONTROL call against the
-// LOCAL backend, from a slash command (`create`, `list`, `stop`). The wire shape mirrors
-// `server/a2a-client.mjs`: the part is `{"data": ...}`, the call is one-shot, and exactly
-// one operation-specific field is set. Exit codes: 0 OK, 1 TRANSPORT, 2 CONTROLLER_FAILED
-// (TASK_STATE_FAILED — outcome UNKNOWN, reconcile via `list`), 3 UNREADABLE, 4 NO_TOKEN.
-// ⚠️ THE TOKEN IS RESOLVED AT RUN TIME AND NEVER PRINTED — only the KEY NAME is named.
-// The `create` reply carries a per-worker token, so the printer redacts any token-shaped key.
+// LOCAL backend (`create`, `list`, `stop`), mirroring `server/a2a-client.mjs`: one-shot
+// `{"data": ...}` part, one operation field. Exit codes: 0 OK, 1 TRANSPORT, 2 CONTROLLER_FAILED
+// (TASK_STATE_FAILED — UNKNOWN, reconcile via `list`), 3 UNREADABLE, 4 NO_TOKEN.
+// ⚠️ THE TOKEN IS RESOLVED AT RUN TIME AND NEVER PRINTED; reply token keys are redacted.
 package a2alocalcontrol
 
 import (
@@ -30,12 +28,10 @@ import (
 )
 
 const (
-	// EndpointDefault is the local backend's endpoint.
+	// EndpointDefault, EndpointEnv and TokenEnv name the local backend's endpoint and token.
 	EndpointDefault = "http://localhost:8092/a2a"
-	// EndpointEnv names the local backend's endpoint variable.
-	EndpointEnv = "SUPERVISOR_A2A_URL_LOCAL"
-	// TokenEnv names the wrapper's own exported control-token variable.
-	TokenEnv = "A2A_AUTH_TOKEN"
+	EndpointEnv     = "SUPERVISOR_A2A_URL_LOCAL"
+	TokenEnv        = "A2A_AUTH_TOKEN" //nolint:gosec // an env var NAME, not a credential
 	// TokenKey is the TeamVault key the control token is resolved from. The VALUE is never logged.
 	TokenKey = "pLv8Mw"
 )
@@ -96,7 +92,7 @@ func teamvaultPassword(key string, errOut io.Writer) (string, bool) {
 		"--teamvault-config=" + teamvaultConfig(),
 		"--teamvault-key=" + key,
 	}
-	cmd := exec.Command(cli, argv...)
+	cmd := exec.Command(cli, argv...) //nolint:gosec // G702: cli is the operator's teamvault-cli path
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
@@ -216,38 +212,7 @@ func eventState(update any) string {
 
 func controlReply(text string) (any, []any, string) {
 	if sseFrame.MatchString(text) {
-		frames := []any{}
-		for _, line := range splitLines(text) {
-			if !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			raw := strings.TrimSpace(line[len("data:"):])
-			if raw == "" || raw == "[DONE]" {
-				continue
-			}
-			payload, ok := decodeJSON(raw)
-			if !ok {
-				return nil, nil, "an SSE frame is not JSON: " + truncateChars(raw, 200)
-			}
-			if refusal := refusalError(payload); refusal != "" {
-				return nil, nil, refusal
-			}
-			frames = append(frames, resultOf(payload))
-		}
-		var task any = &obj{vals: map[string]any{}}
-		for _, one := range frames {
-			candidate := one
-			if m, ok := one.(*obj); ok {
-				if t, exists := m.get("task"); exists {
-					candidate = t
-				}
-			}
-			if m, ok := candidate.(*obj); ok && truthy(m.value("id")) {
-				task = candidate
-				break
-			}
-		}
-		return task, frames, ""
+		return controlReplySSE(text)
 	}
 	payload, ok := decodeJSON(text)
 	if !ok {
@@ -268,6 +233,41 @@ func controlReply(text string) (any, []any, string) {
 	return task, []any{task}, ""
 }
 
+func controlReplySSE(text string) (any, []any, string) {
+	frames := []any{}
+	for _, line := range splitLines(text) {
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(line[len("data:"):])
+		if raw == "" || raw == "[DONE]" {
+			continue
+		}
+		payload, ok := decodeJSON(raw)
+		if !ok {
+			return nil, nil, "an SSE frame is not JSON: " + truncateChars(raw, 200)
+		}
+		if refusal := refusalError(payload); refusal != "" {
+			return nil, nil, refusal
+		}
+		frames = append(frames, resultOf(payload))
+	}
+	var task any = &obj{vals: map[string]any{}}
+	for _, one := range frames {
+		candidate := one
+		if m, ok := one.(*obj); ok {
+			if t, exists := m.get("task"); exists {
+				candidate = t
+			}
+		}
+		if m, ok := candidate.(*obj); ok && truthy(m.value("id")) {
+			task = candidate
+			break
+		}
+	}
+	return task, frames, ""
+}
+
 func refusalError(payload any) string {
 	if m, ok := payload.(*obj); ok && truthy(m.value("error")) {
 		return "the controller refused the control call: " + pyJSON(m.value("error"))
@@ -285,79 +285,14 @@ func resultOf(payload any) any {
 }
 
 func controlResponse(task any, frames []any, sentOperation string) (any, string, bool) {
-	states := []string{}
-	for _, one := range frames {
-		if m, ok := one.(*obj); ok {
-			if state := eventState(m.value("statusUpdate")); state != "" {
-				states = append(states, state)
-			}
-		}
-	}
-	var state string
-	if len(states) > 0 {
-		state = states[len(states)-1]
-	} else if taskMap, ok := task.(*obj); ok {
-		if taskStatus, ok := taskMap.value("status").(*obj); ok {
-			if s, ok := truthyString(taskStatus.value("state")); ok {
-				state = s
-			}
-		}
-	}
+	state := replyState(task, frames)
 	if state == stateFailed {
 		return nil, "the controller reported the control call FAILED and returns no detail on this path. " +
 			"⚠️ It does NOT mean the operation did not happen — the failure can land in the " +
 			"controller's task store AFTER the executor ran — so treat the outcome as UNKNOWN and " +
 			"reconcile against `list`.", true
 	}
-
-	parts := []any{}
-	if taskMap, ok := task.(*obj); ok {
-		if artifacts, ok := taskMap.value("artifacts").([]any); ok {
-			parts = append(parts, artifacts...)
-		}
-	}
-	for _, one := range frames {
-		m, ok := one.(*obj)
-		if !ok {
-			continue
-		}
-		var artifact any
-		if update, ok := m.value("artifactUpdate").(*obj); ok {
-			artifact = update.value("artifact")
-		}
-		if !truthy(artifact) {
-			artifact = m.value("artifact")
-		}
-		if _, ok := artifact.(*obj); ok {
-			parts = append(parts, artifact)
-		}
-	}
-	dataParts := []any{}
-	for _, artifact := range parts {
-		am, ok := artifact.(*obj)
-		if !ok {
-			continue
-		}
-		artifactParts, _ := am.value("parts").([]any)
-		for _, part := range artifactParts {
-			pm, ok := part.(*obj)
-			if !ok {
-				continue
-			}
-			if data, exists := pm.get("data"); exists {
-				dataParts = append(dataParts, data)
-			}
-		}
-	}
-	var response any
-	found := false
-	for _, one := range dataParts {
-		if one != nil {
-			response = one
-			found = true
-			break
-		}
-	}
+	response, found := pickDataPart(replyDataParts(task, frames))
 	if !found {
 		stateText := "with no status"
 		if state != "" {
@@ -374,6 +309,86 @@ func controlResponse(task any, frames []any, sentOperation string) (any, string,
 		}
 	}
 	return response, "", false
+}
+
+func replyState(task any, frames []any) string {
+	state := ""
+	for _, one := range frames {
+		if m, ok := one.(*obj); ok {
+			if update := eventState(m.value("statusUpdate")); update != "" {
+				state = update
+			}
+		}
+	}
+	if state != "" {
+		return state
+	}
+	if taskMap, ok := task.(*obj); ok {
+		if taskStatus, ok := taskMap.value("status").(*obj); ok {
+			if s, ok := truthyString(taskStatus.value("state")); ok {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func replyDataParts(task any, frames []any) []any {
+	parts := []any{}
+	if taskMap, ok := task.(*obj); ok {
+		if artifacts, ok := taskMap.value("artifacts").([]any); ok {
+			parts = append(parts, artifacts...)
+		}
+	}
+	for _, one := range frames {
+		if m, ok := one.(*obj); ok {
+			if artifact := frameArtifact(m); artifact != nil {
+				parts = append(parts, artifact)
+			}
+		}
+	}
+	return artifactDataParts(parts)
+}
+
+func frameArtifact(m *obj) any {
+	artifact := m.value("artifact")
+	if update, ok := m.value("artifactUpdate").(*obj); ok {
+		if updated := update.value("artifact"); truthy(updated) {
+			artifact = updated
+		}
+	}
+	if _, ok := artifact.(*obj); ok {
+		return artifact
+	}
+	return nil
+}
+
+func artifactDataParts(parts []any) []any {
+	dataParts := []any{}
+	for _, artifact := range parts {
+		am, ok := artifact.(*obj)
+		if !ok {
+			continue
+		}
+		artifactParts, _ := am.value("parts").([]any)
+		for _, part := range artifactParts {
+			if pm, ok := part.(*obj); ok {
+				if data, exists := pm.get("data"); exists {
+					dataParts = append(dataParts, data)
+				}
+			}
+		}
+	}
+	return dataParts
+}
+
+func pickDataPart(dataParts []any) (any, bool) {
+	for _, one := range dataParts {
+		if one != nil {
+			return one, true
+		}
+	}
+	return nil, false
 }
 
 func redact(value any) any {
@@ -483,76 +498,86 @@ func printWorkers(response any, out, errOut io.Writer) bool {
 	return true
 }
 
-func Run(argv []string, out, errOut io.Writer) int {
-	endpoint := ""
-	command := ""
+type options struct {
+	endpoint  string
+	command   string
+	task      string
+	vault     string
+	firstStep string
+	workerID  string
+}
 
-	// Root parser: options before the subcommand.
+func parseArgs(argv []string, out, errOut io.Writer) (options, int, bool) {
+	var opts options
 	index := 0
 	for index < len(argv) {
 		token := argv[index]
 		if token == "-h" || token == "--help" {
 			printHelp(out)
-			return OK
+			return opts, OK, false
 		}
 		if name, inline, inlineSet := strings.Cut(token, "="); name == "--endpoint" {
-			if inlineSet {
-				endpoint = inline
-			} else if index+1 < len(argv) && !strings.HasPrefix(argv[index+1], "-") {
-				index++
-				endpoint = argv[index]
-			} else {
-				return usageError(errOut, "", "argument --endpoint: expected one argument")
+			value, consumed, ok := endpointValue(argv, index, inline, inlineSet)
+			if !ok {
+				return opts, usageError(errOut, "", "argument --endpoint: expected one argument"), false
 			}
-			index++
+			opts.endpoint = value
+			index += consumed
 			continue
 		}
 		if strings.HasPrefix(token, "-") {
-			// Left for the root parser's unrecognized check below.
-			break
+			return opts, usageError(errOut, "", "unrecognized arguments: "+strings.Join(argv[index:], " ")), false
 		}
-		command = token
+		opts.command = token
 		index++
 		break
 	}
-	if command == "" {
-		if index < len(argv) && strings.HasPrefix(argv[index], "-") {
-			return usageError(errOut, "", "unrecognized arguments: "+strings.Join(argv[index:], " "))
-		}
-		return usageError(errOut, "", "the following arguments are required: command")
+	if opts.command == "" {
+		return opts, usageError(errOut, "", "the following arguments are required: command"), false
 	}
-	if command != "create" && command != "list" && command != "stop" {
-		return usageError(errOut, "", "argument command: invalid choice: '"+command+"' (choose from 'create', 'list', 'stop')")
+	if opts.command != "create" && opts.command != "list" && opts.command != "stop" {
+		return opts, usageError(errOut, "", "argument command: invalid choice: '"+opts.command+"' (choose from 'create', 'list', 'stop')"), false
 	}
-	rest := argv[index:]
+	return parseSubcommand(opts, argv[index:], out, errOut)
+}
 
-	task, vault, firstStep, workerID := "", "", "", ""
+func endpointValue(argv []string, index int, inline string, inlineSet bool) (string, int, bool) {
+	if inlineSet {
+		return inline, 1, true
+	}
+	if index+1 < len(argv) && !strings.HasPrefix(argv[index+1], "-") {
+		return argv[index+1], 2, true
+	}
+	return "", 0, false
+}
+
+func parseSubcommand(opts options, rest []string, out, errOut io.Writer) (options, int, bool) {
 	taskSet, workerIDSet := false, false
-	values := map[string]*string{"--endpoint": &endpoint}
+	values := map[string]*string{"--endpoint": &opts.endpoint}
 	sets := map[string]*bool{}
-	switch command {
+	switch opts.command {
 	case "create":
-		values["--task"], values["--vault"], values["--first-step"] = &task, &vault, &firstStep
+		values["--task"], values["--vault"], values["--first-step"] = &opts.task, &opts.vault, &opts.firstStep
 		sets["--task"] = &taskSet
 	case "stop":
-		values["--worker-id"] = &workerID
+		values["--worker-id"] = &opts.workerID
 		sets["--worker-id"] = &workerIDSet
 	}
 	for i := 0; i < len(rest); i++ {
 		token := rest[i]
 		if token == "-h" || token == "--help" {
 			printHelp(out)
-			return OK
+			return opts, OK, false
 		}
 		name, inline, inlineSet := strings.Cut(token, "=")
 		target, ok := values[name]
 		if !ok {
-			return usageError(errOut, "", "unrecognized arguments: "+strings.Join(rest[i:], " "))
+			return opts, usageError(errOut, "", "unrecognized arguments: "+strings.Join(rest[i:], " ")), false
 		}
 		if inlineSet {
 			*target = inline
 		} else if i+1 >= len(rest) || strings.HasPrefix(rest[i+1], "-") {
-			return usageError(errOut, command, "argument "+name+": expected one argument")
+			return opts, usageError(errOut, opts.command, "argument "+name+": expected one argument"), false
 		} else {
 			i++
 			*target = rest[i]
@@ -561,22 +586,28 @@ func Run(argv []string, out, errOut io.Writer) int {
 			*set = true
 		}
 	}
-	if command == "create" && !taskSet {
-		return usageError(errOut, command, "the following arguments are required: --task")
+	if opts.command == "create" && !taskSet {
+		return opts, usageError(errOut, opts.command, "the following arguments are required: --task"), false
 	}
-	if command == "stop" && !workerIDSet {
-		return usageError(errOut, command, "the following arguments are required: --worker-id")
+	if opts.command == "stop" && !workerIDSet {
+		return opts, usageError(errOut, opts.command, "the following arguments are required: --worker-id"), false
 	}
+	return opts, OK, true
+}
 
-	request := controlRequest(command, task, vault, firstStep, workerID)
+func Run(argv []string, out, errOut io.Writer) int {
+	opts, exit, ok := parseArgs(argv, out, errOut)
+	if !ok {
+		return exit
+	}
+	request := controlRequest(opts.command, opts.task, opts.vault, opts.firstStep, opts.workerID)
 	if request == nil {
 		required := "--task"
-		if command == "stop" {
+		if opts.command == "stop" {
 			required = "--worker-id"
 		}
-		return usageError(errOut, "", fmt.Sprintf("`%s` requires a non-empty %s", command, required))
+		return usageError(errOut, "", fmt.Sprintf("`%s` requires a non-empty %s", opts.command, required))
 	}
-
 	token, ok := resolveToken(errOut)
 	if !ok {
 		fmt.Fprintf(errOut,
@@ -584,8 +615,7 @@ func Run(argv []string, out, errOut io.Writer) int {
 			TokenEnv, TokenKey)
 		return NO_TOKEN
 	}
-
-	url, headers, body := sendRequestFor(endpointFor(endpoint), token, request)
+	url, headers, body := sendRequestFor(endpointFor(opts.endpoint), token, request)
 	result := post(url, headers, body)
 	if !result.reached {
 		fmt.Fprintf(errOut, "a2a-local-control: the controller could not be reached: %s\n", result.reason)
@@ -596,13 +626,12 @@ func Run(argv []string, out, errOut io.Writer) int {
 			result.status, truncateChars(result.text, 200))
 		return TRANSPORT
 	}
-
 	taskValue, frames, parseErr := controlReply(result.text)
 	if parseErr != "" {
 		fmt.Fprintf(errOut, "a2a-local-control: %s\n", parseErr)
 		return UNREADABLE
 	}
-	response, responseErr, controllerFailed := controlResponse(taskValue, frames, command)
+	response, responseErr, controllerFailed := controlResponse(taskValue, frames, opts.command)
 	if controllerFailed {
 		fmt.Fprintf(errOut, "a2a-local-control: %s\n", responseErr)
 		return CONTROLLER_FAILED
@@ -611,12 +640,11 @@ func Run(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "a2a-local-control: %s\n", responseErr)
 		return UNREADABLE
 	}
-
-	if command == "create" {
-		if !printCreated(response, out, errOut) {
-			return UNREADABLE
-		}
-	} else if !printWorkers(response, out, errOut) {
+	printer := printWorkers
+	if opts.command == "create" {
+		printer = printCreated
+	}
+	if !printer(response, out, errOut) {
 		return UNREADABLE
 	}
 	return OK
@@ -680,10 +708,7 @@ func truthy(value any) bool {
 
 func truthyString(value any) (string, bool) {
 	s, ok := value.(string)
-	if !ok || s == "" {
-		return "", false
-	}
-	return s, true
+	return s, ok && s != ""
 }
 
 func pyStr(value any) string {
@@ -754,79 +779,66 @@ func decodeValue(decoder *json.Decoder) (any, error) {
 	if !ok {
 		return token, nil
 	}
-	switch delim {
-	case '{':
-		object := &obj{vals: map[string]any{}}
-		for decoder.More() {
-			keyToken, err := decoder.Token()
-			if err != nil {
-				return nil, err
-			}
-			key, _ := keyToken.(string)
-			value, err := decodeValue(decoder)
-			if err != nil {
-				return nil, err
-			}
-			if _, exists := object.vals[key]; !exists {
-				object.keys = append(object.keys, key)
-			}
-			object.vals[key] = value
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, err
-		}
-		return object, nil
-	case '[':
-		list := []any{}
-		for decoder.More() {
-			value, err := decodeValue(decoder)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, value)
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, err
-		}
-		return list, nil
+	if delim == '{' {
+		return decodeObject(decoder)
+	}
+	if delim == '[' {
+		return decodeArray(decoder)
 	}
 	return nil, fmt.Errorf("unexpected delimiter %v", delim)
 }
 
-func pyString(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch r {
-		case '"':
-			b.WriteString(`\"`)
-		case '\\':
-			b.WriteString(`\\`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\f':
-			b.WriteString(`\f`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		default:
-			if r < 0x20 || r >= 0x80 {
-				if r < 0x10000 {
-					fmt.Fprintf(&b, `\u%04x`, r)
-				} else {
-					r -= 0x10000
-					fmt.Fprintf(&b, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
-				}
-			} else {
-				b.WriteRune(r)
-			}
+func decodeObject(decoder *json.Decoder) (any, error) {
+	object := &obj{vals: map[string]any{}}
+	for decoder.More() {
+		keyToken, err := decoder.Token()
+		if err != nil {
+			return nil, err
 		}
+		key, _ := keyToken.(string)
+		value, err := decodeValue(decoder)
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := object.vals[key]; !exists {
+			object.keys = append(object.keys, key)
+		}
+		object.vals[key] = value
 	}
-	b.WriteByte('"')
-	return b.String()
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	return object, nil
+}
+
+func decodeArray(decoder *json.Decoder) (any, error) {
+	list := []any{}
+	for decoder.More() {
+		value, err := decodeValue(decoder)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, value)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func pyString(s string) string {
+	quoted := strconv.QuoteToASCII(s)
+	quoted = strings.ReplaceAll(quoted, `\a`, `\u0007`)
+	quoted = strings.ReplaceAll(quoted, `\v`, `\u000b`)
+	quoted = regexp.MustCompile(`\\x([0-9a-f]{2})`).ReplaceAllString(quoted, `\u00$1`)
+	return regexp.MustCompile(`\\U([0-9a-f]{8})`).ReplaceAllStringFunc(quoted, func(match string) string {
+		value, err := strconv.ParseInt(match[2:], 16, 32)
+		if err != nil {
+			return match
+		}
+		value -= 0x10000
+		return fmt.Sprintf(`\u%04x\u%04x`, 0xd800+(value>>10), 0xdc00+(value&0x3ff))
+	})
 }
 
 func pyJSON(value any) string {
