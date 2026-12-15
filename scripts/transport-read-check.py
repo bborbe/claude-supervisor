@@ -39,7 +39,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # and the reason the enumeration is written as a search rather than a list.
 SITE_LIST = {
     # transport call sites — the walk's seeds
-    ("fleet-colours.py", "pane_titles"), ("fleet-colours.py", "pid_ttys"),
+    # removed 2026-12-14 — `fleet-colours.py` is ported to Go (`pkg/fleetcolours`):
+    # its `pane_titles` and `pid_ttys` reads are now the Go census and the
+    # `--pid-ttys` flag. There is no Python read left to enumerate and no
+    # replacement to point at — the deletion is the fix, exactly as with
+    # `manager-wake.py` above. ⚠️ A dead entry is not harmless in this list — it
+    # claims a mechanism exists that nothing can fail, which is the "enumerated but
+    # never driven" gap the list exists to catch.
     ("fleet-sessions.py", "live_processes"), ("jump-link.py", "pane_title"),
     ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
     ("jump.py", "current_window"), ("jump.py", "main"),
@@ -280,8 +286,6 @@ def _fixture_registry() -> str:
 POPULATED = {
     ("wnm", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("wnm", "live_pane_ids"): '[{"pane_id": "204", "title": "t"}]',
-    ("fc", "pane_titles"): '[{"pane_id": "204", "tty_name": "/dev/ttys001", "title": "t"}]',
-    ("fc", "pid_ttys"): "101 /dev/ttys001 claude",
     ("jmp", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("jmp", "pane_sessions"): "101 ttys001",
     ("fs", "live_processes"): "claude --settings {} --model m",
@@ -363,7 +367,6 @@ def main():
         n: load_module(os.path.join(scripts, f), f"chk_{n.replace('-', '_')}")
         for n, f in (
             ("wnm", "who-needs-me.py"),
-            ("fc", "fleet-colours.py"),
             ("jmp", "jump.py"),
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
@@ -399,7 +402,6 @@ def main():
     # --- the accessors: broken must be `None`, never an empty container ---------
     accessors = [
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
-        ("fc", "pane_titles", ()), ("fc", "pid_ttys", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
         ("oi", "live_panes", ()),
