@@ -179,7 +179,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 <output_format>
 **Two artifacts, two shapes.** The **payload** is the render below, written to disk; the **hand-back** is the ≤ 1 KB verdict summary the caller receives.
 
-**Payload** — write the fenced render below to `~/.local/state/claude-supervisor/fleet-handback/<round timestamp>.drive`, verbatim and byte-for-byte: `mkdir -p` the directory, write `<path>.tmp`, then `mv` it over. It sits beside the `.digest` the sweep reader wrote for this same round — **sanitize the round timestamp by the rule `agents/fleet-sweep-reader.md` § `<output_format>` states; that clause is its single home**, so the filenames cannot drift apart. The caller reads it for the `REAPS` / `NUDGES` text and the `Waiting on your keystroke` list.
+**Payload** — write the fenced render below to `$XDG_STATE_HOME/claude-supervisor/fleet-handback/<round timestamp>.drive` (default `~/.local/state/claude-supervisor/fleet-handback/`), verbatim and byte-for-byte: `mkdir -p` the directory, write `<path>.tmp`, then `mv` it over. It sits beside the `.digest` the sweep reader wrote for this same round — **sanitize the round timestamp by the rule `agents/fleet-sweep-reader.md` § `<output_format>` states; that clause is its single home**, so the filenames cannot drift apart. The caller reads it for the `REAPS` / `NUDGES` text and the `Waiting on your keystroke` list.
 
 Return exactly this in the payload, each section `(none)` rather than dropped:
 
@@ -229,7 +229,7 @@ Waiting on your keystroke — re-read <stamp|failed: <why> — rows unverified>
   (nothing waiting on you)   (only when there are no rows)
   re-read <stamp>: no open gate for <name> [pane <id>]   (one per BLOCKED row the probe omitted)
   unconfirmed: <name> [<sid8>] · <link|no pane — <reason>> — <why>   (only for unverifiable verdicts)
-LEDGER  ~/.local/state/claude-supervisor/fleet-drive/ledger.json · <n> entries · written <ts>
+LEDGER  $XDG_STATE_HOME/claude-supervisor/fleet-drive/ledger.json (default ~/.local/state/...) · <n> entries · written <ts>
 ```
 
 ⚠️ **`RETAINED`, `PARKED` and `REPROBED` are one line per row — a summary line is a failure, not a rendering choice** ([`fleet-drive-rationale.md`](../docs/fleet-drive-rationale.md) § Verbatim paste). `RETAINED` is the re-probe *evidence*, so render every row however long the list; `PARKED` names each changed row, or `(none)` when none changed. **The blocks are `python3 $P/drive-retained.py render` output, pasted verbatim** — prose-only prohibitions lose to an agent under load.
