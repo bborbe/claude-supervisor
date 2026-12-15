@@ -25,11 +25,24 @@ const (
 	PaneListTimeout = 120 * time.Second
 	// PaneListRetryTimeout is the shorter budget for the single retry.
 	PaneListRetryTimeout = 30 * time.Second
-	// PaneFailTimeout means the mux is alive and slow.
-	PaneFailTimeout = "timeout"
-	// PaneFailUnreadable means the socket is not answering.
-	PaneFailUnreadable = "unreadable"
 )
+
+// PaneFailure is why a `wezterm cli list` read failed. The empty value means the
+// read succeeded.
+type PaneFailure string
+
+const (
+	// PaneFailTimeout means the mux is alive and slow.
+	PaneFailTimeout PaneFailure = "timeout"
+	// PaneFailUnreadable means the socket is not answering.
+	PaneFailUnreadable PaneFailure = "unreadable"
+)
+
+// PaneFailures lists every failure value the reader can return.
+type PaneFailures []PaneFailure
+
+// AvailablePaneFailures is the closed set of PaneFailure values.
+var AvailablePaneFailures = PaneFailures{PaneFailTimeout, PaneFailUnreadable}
 
 // feedJSON is the on-disk / store shape, before reduction to FeedRecord. `pane` may
 // be a string or a number, so it is decoded loosely.
@@ -225,7 +238,7 @@ func loadSnapshots(stateDir, suffix, ownSession string, covered map[string]bool)
 // mux is alive and slow, an unreadable socket means it is not answering, and the two
 // want different words. The retry uses the shorter budget, because a read that has
 // already burned the full one is unlikely to need another.
-func WeztermPanes(ctx context.Context) (map[string]bool, string) {
+func WeztermPanes(ctx context.Context) (map[string]bool, PaneFailure) {
 	failure := PaneFailUnreadable
 	for _, budget := range []time.Duration{PaneListTimeout, PaneListRetryTimeout} {
 		panes, kind := weztermPanesOnce(ctx, budget)
@@ -255,7 +268,7 @@ func WeztermPanes(ctx context.Context) (map[string]bool, string) {
 // The check runs BEFORE the deferred cancel, so our own deadline is still the
 // context's cause; a cancelled parent is not the mux being slow, and reporting it
 // as such would send the operator to restart a healthy GUI.
-func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]bool, string) {
+func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]bool, PaneFailure) {
 	cctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
@@ -276,7 +289,7 @@ func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]boo
 // `*exec.ExitError` and the timeout branch never fires. Only our own deadline is a
 // timeout; everything else — a missing binary, a permission error, a cancelled
 // parent — is deterministic.
-func paneFailureFor(ctxErr error) string {
+func paneFailureFor(ctxErr error) PaneFailure {
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
 		return PaneFailTimeout
 	}

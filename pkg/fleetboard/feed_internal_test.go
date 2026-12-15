@@ -28,7 +28,7 @@ func TestPaneFailureFor(t *testing.T) {
 	cases := []struct {
 		name  string
 		ctxEr error
-		want  string
+		want  PaneFailure
 	}{
 		{"our own deadline is a timeout", context.DeadlineExceeded, PaneFailTimeout},
 		{"a missing binary is unreadable", errors.New("exec: \"wezterm\": executable file not found"), PaneFailUnreadable},

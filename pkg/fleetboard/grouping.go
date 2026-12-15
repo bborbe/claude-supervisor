@@ -21,13 +21,26 @@ const (
 // LoopExts are the sweep-gate file extensions that evidence a manager loop.
 var LoopExts = []string{"cadence", "stopped"}
 
-// Task-title absence reasons. Each distinct absence carries its own value, so a
-// manager and an unmanaged session are never collapsed into one unexplained null.
+// TaskTitleAbsence is why a row has no resolved task title.
+type TaskTitleAbsence string
+
+// Each distinct absence carries its own value, so a manager and an unmanaged
+// session are never collapsed into one unexplained null.
 const (
-	TaskTitleNoManager  = "manager — manages a subject page, not a task"
-	TaskTitleNoTaskFile = "unmanaged — no stamped title and no task file of that name"
-	TaskTitleNoBinding  = "worker — bound by neither a stamped title nor a task file"
+	TaskTitleNoManager  TaskTitleAbsence = "manager — manages a subject page, not a task"
+	TaskTitleNoTaskFile TaskTitleAbsence = "unmanaged — no stamped title and no task file of that name"
+	TaskTitleNoBinding  TaskTitleAbsence = "worker — bound by neither a stamped title nor a task file"
 )
+
+// TaskTitleAbsences lists every TaskTitleAbsence the resolver can return.
+type TaskTitleAbsences []TaskTitleAbsence
+
+// AvailableTaskTitleAbsences is the closed set of TaskTitleAbsence values.
+var AvailableTaskTitleAbsences = TaskTitleAbsences{
+	TaskTitleNoManager,
+	TaskTitleNoTaskFile,
+	TaskTitleNoBinding,
+}
 
 // RegistryEntry is one session's registry record.
 type RegistryEntry struct {
@@ -361,7 +374,7 @@ func sortedSubjectIDs(subjects map[string]Subject) []string {
 }
 
 // TaskTitleReason is why a row has no resolved task title — "" when it has one.
-func TaskTitleReason(role Role, titles []string) string {
+func TaskTitleReason(role Role, titles []string) TaskTitleAbsence {
 	if len(titles) > 0 {
 		return ""
 	}

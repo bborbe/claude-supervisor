@@ -88,7 +88,7 @@ func buildRow(ctx context.Context, sid string, rec RegistryEntry, in BuildRowsIn
 		Label:           label,
 		Role:            role,
 		TaskTitle:       taskTitle,
-		TaskTitleReason: TaskTitleReason(role, titles),
+		TaskTitleReason: string(TaskTitleReason(role, titles)),
 		Subject:         in.Grouping.SubjectTitleOf(sid),
 		Parent:          in.Grouping.ParentOf(sid),
 		Age:             age,
