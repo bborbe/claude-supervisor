@@ -5,7 +5,7 @@
 // Package fleetcolours is the session-colour census: what each live session is
 // coloured.
 //
-// Ported from `scripts/fleet-colours.py`. Colour is the operator's attention-cost
+// Ported from the Python `fleet-colours` script. Colour is the operator's attention-cost
 // ranking, and it is persisted in exactly one place: the session transcript. Every
 // turn re-emits `{"type":"agent-color","agentColor":"<colour>"}` carrying the
 // CURRENT colour, so the LAST such record in a transcript is the live value.
@@ -72,20 +72,20 @@ const probeTimeout = 10 * time.Second
 // Row is one live session's census line.
 type Row struct {
 	// SessionID is the registry's sessionId.
-	SessionID string
+	SessionID string `json:"session_id"`
 	// Colour is the transcript's last agent-color record, or Default when the
 	// transcript carries none, or Unknown when there is no transcript.
-	Colour string
+	Colour string `json:"colour"`
 	// Name is the registry's name for the session.
-	Name string
+	Name string `json:"name"`
 	// Project is the last two path segments of the session's cwd.
-	Project string
+	Project string `json:"project"`
 	// Transcript is the transcript path, or "" when there is none. It is the
 	// provenance of every colour printed, so a reader can re-read the same file.
-	Transcript string
+	Transcript string `json:"transcript"`
 	// Pane is the wezterm pane id, or nil when the pane is UNKNOWN — not when the
-	// session is known to be headless.
-	Pane *string
+	// session is known to be headless. It is an int like the Python's `pane_id`.
+	Pane *int `json:"pane"`
 }
 
 // Census is the census's whole answer.
@@ -108,7 +108,7 @@ type Config struct {
 	// PIDTTYs overrides the `ps` probe, for tests.
 	PIDTTYs func(ctx context.Context) (map[int]string, bool)
 	// PaneTitles overrides the `wezterm cli list` probe, for tests.
-	PaneTitles func(ctx context.Context) (map[string]string, bool)
+	PaneTitles func(ctx context.Context) (map[string]int, bool)
 }
 
 // Counts returns the colour histogram over rows.
@@ -159,7 +159,7 @@ func Read(ctx context.Context, cfg Config, sessionPrefix string) Census {
 		colour := Unknown
 		if transcript != "" {
 			colour = Default
-			if last, ok := lastColour(transcript); ok {
+			if last, ok := LastColour(transcript); ok {
 				colour = last
 			}
 		}
@@ -167,7 +167,7 @@ func Read(ctx context.Context, cfg Config, sessionPrefix string) Census {
 			SessionID:  rec.SessionID,
 			Colour:     colour,
 			Name:       rec.Name,
-			Project:    projectLabel(rec.CWD),
+			Project:    ProjectLabel(rec.CWD),
 			Transcript: transcript,
 		}
 		// pid → tty → pane. The registry carries the pid; wezterm exposes the tty.
@@ -257,7 +257,7 @@ const colourChunk = 64 * 1024
 // The second return is false when the transcript carries no usable record — either
 // it is empty, unreadable, or every record has an empty colour. That is "colour
 // never set", never an error.
-func lastColour(path string) (string, bool) {
+func LastColour(path string) (string, bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", false
@@ -271,30 +271,55 @@ func lastColour(path string) (string, bool) {
 	if size == 0 {
 		return "", false
 	}
-	var window []byte
-	var read int64
-	for read < size {
-		chunkSize := int64(colourChunk)
-		if size-read < chunkSize {
-			chunkSize = size - read
+	// ⚠️ **Each chunk is scanned ONCE; only the one partial line at its head is carried
+	// into the next read.** The obvious form — prepend every chunk to a growing window and
+	// rescan it — re-copies and re-scans the whole accumulated tail on every iteration,
+	// which is quadratic in the file size. Measured 2026-12-14 on the live fleet: 72
+	// sessions took **85 s** that way, and the same census takes ~1 s with the carry.
+	var carry []byte
+	end := size
+	for end > 0 {
+		start := end - colourChunk
+		if start < 0 {
+			start = 0
 		}
-		start := size - read - chunkSize
-		chunk := make([]byte, chunkSize)
+		chunk := make([]byte, end-start)
 		if _, err := file.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
 			return "", false
 		}
-		// Prepend: the window always ends at EOF, so a line ending at len(window) is
-		// the transcript's real last line.
-		window = append(chunk, window...)
-		read += chunkSize
-		colour, found, needMore := scanBackwards(window, start > 0)
-		if found {
-			return colour, true
+		window := chunk
+		if len(carry) > 0 {
+			// The carried TAIL of a line whose head is in this chunk and whose rest
+			// continues into the one after it.
+			window = append(append(make([]byte, 0, len(chunk)+len(carry)), chunk...), carry...)
 		}
-		if !needMore {
-			// Every marker in the window parsed without a colour; keep going earlier.
+		if colour, found, needMore := scanBackwards(window, start > 0); found {
+			return colour, true
+		} else if needMore {
+			// The window's first line starts before this chunk — a line longer than
+			// colourChunk. Keep the whole window so the next earlier chunk completes it.
+			carry = append(carry[:0], window...)
+			end = start
 			continue
 		}
+		// ⚠️ Carry the chunk's LEADING partial line unconditionally, never only when the
+		// scan asked for it. A record straddling the boundary whose marker falls in the
+		// EARLIER chunk carries no marker in this one, so `scanBackwards` cannot report it
+		// as incomplete — and a `needMore`-gated carry silently drops that record, which is
+		// a stale colour or `default`, never an error.
+		if start > 0 {
+			if at := indexByte(chunk, '\n'); at >= 0 {
+				carry = append(carry[:0], chunk[:at]...)
+			} else {
+				// No newline in this chunk: the line continues across it into the
+				// carried tail from the later chunks, so keep both (chunk precedes carry).
+				combined := make([]byte, 0, len(chunk)+len(carry))
+				combined = append(combined, chunk...)
+				combined = append(combined, carry...)
+				carry = combined
+			}
+		}
+		end = start
 	}
 	return "", false
 }
@@ -347,14 +372,22 @@ func probePIDTTYs(ctx context.Context, cfg Config) (map[int]string, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return parsePSTtys(out), true
+}
+
+// parsePSTtys reduces `ps -eo pid=,tty=,comm=` output to pid → tty.
+//
+// ⚠️ **A `??` tty is DROPPED, not carried as a path** — `??` is ps's "no controlling
+// terminal", and a `/dev/??` entry would make a headless process look attached to a
+// pane that does not exist. **`comm` is matched on the REMAINDER of the line**, because
+// a path with spaces would otherwise shift the columns.
+func parsePSTtys(out []byte) map[int]string {
 	ttys := map[int]string{}
 	for _, line := range strings.Split(string(out), "\n") {
 		parts := strings.Fields(line)
 		if len(parts) < 3 {
 			continue
 		}
-		// comm is the third field and may itself contain spaces, so it is matched on
-		// the remainder rather than on parts[2].
 		if strings.TrimSpace(strings.Join(parts[2:], " ")) != "claude" {
 			continue
 		}
@@ -371,7 +404,7 @@ func probePIDTTYs(ctx context.Context, cfg Config) (map[int]string, bool) {
 		}
 		ttys[pid] = tty
 	}
-	return ttys, true
+	return ttys
 }
 
 // probePaneTitles returns tty_name → pane id for every pane wezterm reports, and
@@ -382,7 +415,7 @@ func probePIDTTYs(ctx context.Context, cfg Config) (map[int]string, bool) {
 // caller may read it as "the fleet is headless". An empty map is reserved for a
 // WezTerm that answered with zero panes — a real empty answer that must keep
 // working.
-func probePaneTitles(ctx context.Context, cfg Config) (map[string]string, bool) {
+func probePaneTitles(ctx context.Context, cfg Config) (map[string]int, bool) {
 	if cfg.PaneTitles != nil {
 		return cfg.PaneTitles(ctx)
 	}
@@ -401,18 +434,18 @@ func probePaneTitles(ctx context.Context, cfg Config) (map[string]string, bool) 
 	if err := json.Unmarshal(out, &panes); err != nil {
 		return nil, false
 	}
-	byTTY := make(map[string]string, len(panes))
+	byTTY := make(map[string]int, len(panes))
 	for _, pane := range panes {
 		if pane.TTYName == "" {
 			continue
 		}
-		byTTY[pane.TTYName] = strconv.Itoa(pane.PaneID)
+		byTTY[pane.TTYName] = pane.PaneID
 	}
 	return byTTY, true
 }
 
 // projectLabel is the last two path segments of cwd, or "—" when there is none.
-func projectLabel(cwd string) string {
+func ProjectLabel(cwd string) string {
 	if cwd == "" {
 		return "—"
 	}
@@ -504,4 +537,17 @@ func lastIndexByte(haystack []byte, c byte) int {
 // indexByte is the index of the first byte c, or -1.
 func indexByte(haystack []byte, c byte) int {
 	return bytes.IndexByte(haystack, c)
+}
+
+// PIDTTYsOf is pid → tty for every live `claude` process, and whether the query could be
+// run at all.
+//
+// ⚠️ **Exported so a subprocess consumer can reach it.** `who-needs-me.py` needs exactly
+// this map and cannot import Go; without a surface it would keep its own `ps` parser, which
+// is the second-implementation drift this package exists to remove.
+//
+// ⚠️ **false, never an empty map, for a failed query** — a failed `ps` cannot prove a
+// session has no tty any more than it can prove one has.
+func PIDTTYsOf(ctx context.Context, cfg Config) (map[int]string, bool) {
+	return probePIDTTYs(ctx, cfg)
 }
