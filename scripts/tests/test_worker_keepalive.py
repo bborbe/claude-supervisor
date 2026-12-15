@@ -920,6 +920,28 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.assertEqual("jump", out[0])
         self.assertIn("stopped", out[1])
 
+    def test_a_reflagged_row_falls_through_the_stop(self):
+        """The OTHER half of the ordering, ported from `test_standdown_order.py`'s
+        `test_keepalive_skips_the_stop_and_falls_through_the_reflag`.
+
+        `test_a_stopped_task_is_not_resumed` above asserts only the skip. The rule is
+        ordering, not presence: a `flag_set_at` LATER than `stop_date` is the operator's
+        newest word and reopens the row, so the keepalive must resume it. Without this
+        case an implementation that skipped on `stopped: true` alone would pass the pair
+        above and still refuse a re-flagged task forever.
+        """
+        self.page(body=TASK_PAGE.format(sid="sid-1").replace(
+            "phase: execution",
+            "phase: execution\n"
+            "stopped: true\n"
+            "stop_date: 2026-11-24T18:05:33+01:00\n"
+            "flag: true\n"
+            "flag_set_by: operator\n"
+            "flag_set_at: 2026-11-24T19:36:58.408271+01:00"))
+        rc, out = self.run_it(live="ABSENT")
+        self.assertEqual(0, rc)
+        self.assertEqual("resume", out[0])
+
     def test_the_same_task_without_the_marker_resumes(self):
         """The control: one line removed, the verdict flips to `resume`."""
         self.page()
