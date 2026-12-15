@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.504.2
+## Unreleased
 
 - feat: **`scripts/fleet-board.py` runs as Go in `cmd/fleet-board`.** The whole board is ported — bucket classification, the manager tree, saturation, both coverage controls, the sessions projection, the `Unblocks` classification, the vault index, the grouping rules, the row builder, the attention-feed liveness rule and its gate predicate, and the document assembly — with the attention feed composed from the existing `sweepgate` and `pkg` primitives rather than a second pipeline. **A frozen fixture asserts parity:** `testdata/fleet-board/` pins a registry, an attention feed, a vault and an empty heartbeat store, and the Go board and the Python produce byte-identical header, widths and rows, all four buckets, the same refusals R1–R4 and the same document counts and saturation. `--manager-count` matches the Python exactly. **The ship path is `make install-fleet-board`** — the binary is built, signed and moved to `~/.local/bin/fleet-board`, the same shape `cmd/close-worker` uses, because the plugin ships scripts and not binaries. The Python stays until its callers are re-pointed — the six command callers (`fleet-status`, `fleet-verify`, `fleet-triage-sweep`, `fleet-triage-verify`, `output-shape`, `readings`) now invoke the Go binary `fleet-board` (installed by `make install-fleet-board`), and the nine Python library importers stay until the follow-up delete row.
+
+## v0.504.2
 
 - fix: **the MCP answer path's grace-window retry re-reads the card and reposts with the resolver it carries now.** Measured live 2026-12-15 on v0.504.1: a tier-manager park answered at card age 14 s got a claim-mismatch 409 on the first POST and `MANAGER_TIER_ANSWER_GRACE` on the claim-retry POST; after the 120 s wait the worker had resumed and released the hook's claim, so the retry carrying the old `invocation_id` was refused claim-mismatch and the answer was dropped. `answerAfterGrace` now re-reads the item after the wait and reposts with `invocation_id` while a claim is live, the session resolver otherwise. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
 
