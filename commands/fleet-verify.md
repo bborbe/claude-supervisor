@@ -58,7 +58,7 @@ render the same.
    |---|---|---|
    | board | `python3 "$S/fleet-board.py" --json` | exit 0 **and** stdout parses as JSON |
    | panes | `wezterm cli list --format json` | exit 0 and the array is non-empty |
-   | context | `python3 "$S/context-usage.py"` | exit 0 (text only — there is no `--json`) |
+   | context | `claude-wrapper context-usage` | exit 0 (text only — there is no `--json`) |
    | colours | `claude-wrapper fleet-colours --json` | exit 0 **and** stdout parses as JSON |
 
    ⚠️ **`--fixture` mode swaps the source for the synthetic one named in check 2's control** — the
@@ -78,7 +78,7 @@ render the same.
    box table — parse the JSON document.
 
 2. **PHANTOM PANES (read).** Every pane id a fleet script reports must exist in
-   `wezterm cli list`. `context-usage.py` reads `~/.claude/state/context/<sid>.json`, which
+   `wezterm cli list`. `claude-wrapper context-usage` reads `~/.claude/state/context/<sid>.json`, which
    **outlives the pane**, so a stale entry keeps reporting a tab that no longer exists — and it
    exits 0 while doing so, which is why it cannot self-report this. Extract the `pane N` column
    from its text output and intersect against the live pane ids; **name every id that does not
@@ -179,9 +179,9 @@ which fixture was used and the artifact the FAIL quoted.
   finding is a report; every remedy is a suggestion for `/supervisor:fleet-loop`, `/supervisor:fleet-drive`, or the
   operator.
 - **Reuse, never reimplement.** Consume `fleet-board.py --json`, `claude-wrapper fleet-colours`,
-  `context-usage.py` and `wezterm cli list` as they are. This command defines **no second
+  `claude-wrapper context-usage` and `wezterm cli list` as they are. This command defines **no second
   classification** — the bucket rule lives in `fleet-board.py`, and a second predicate here would
-  drift from it silently. `context-usage.py` has no JSON mode: parse its text, do not fork it.
+  drift from it silently. `claude-wrapper context-usage` has no JSON mode: parse its text, do not fork it.
 - **Sources are not executable** — always `python3 <path>`.
 - **The `needs-input` count is an upper bound, not a count.** Report it as a delta with a direction;
   never restate it as the fleet's state.
