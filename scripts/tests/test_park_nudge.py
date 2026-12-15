@@ -663,3 +663,34 @@ class ParkEventTest(_NudgeBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class LegacyLedgerFallbackTest(_NudgeBase):
+    """The ledger moved off ~/.claude/state; a ledger written before the move still
+    suppresses its nudges, and the next write lands at the new path."""
+
+    def test_reads_the_legacy_ledger_when_the_default_state_path_has_none(self):
+        home = self.tmp / "home"
+        legacy = home / ".claude" / "state" / "park-nudge" / "ledger.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(json.dumps({
+            OVER: {"nudged": True, "last_quiet": 31, "episode": "2026-12-13T10:00:00+01:00"},
+        }), encoding="utf-8")
+        env = dict(os.environ)
+        env.pop("PARK_NUDGE_STATE", None)
+        env.pop("XDG_STATE_HOME", None)
+        env["HOME"] = str(home)
+        env["MANAGER_LIVENESS_STATE_DIR"] = str(self.mgr_state)
+        env["SUPERVISOR_VAULTS_ROOT"] = str(self.vaults)
+        env["SUPERVISOR_VAULT_CONFIG"] = str(self.vault_config)
+        env["PARK_EVENT_STATE_DIR"] = str(self.park_events)
+        payload = json.dumps(reading([row(sid=OVER, quiet=31, since="2026-12-13T10:00:00+01:00")]))
+        p = subprocess.run(
+            [sys.executable, str(SCRIPT)], input=payload, capture_output=True, text=True,
+            env=env, check=False,
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.nudges(p), [])
+        self.assertIn("1 suppressed", p.stdout)
+        self.assertTrue(
+            (home / ".local" / "state" / "claude-supervisor" / "park-nudge" / "ledger.json").exists(),
+            "the next write must land at the new path")
