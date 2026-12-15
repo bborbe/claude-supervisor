@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/golang/glog"
 )
 
 const (
@@ -271,10 +273,16 @@ func WeztermPanes(ctx context.Context) (map[string]bool, PaneFailure) {
 func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]bool, PaneFailure) {
 	cctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	// One audit line per boundary call, success or failure — the rule
+	// go-logging/external-call-logs-response. glog writes to its own sink, not
+	// stderr, so this adds nothing to the board's byte-identical stderr.
+	start := time.Now()
 	out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
 	if err != nil {
+		glog.V(2).Infof("exec wezterm cli list elapsed_ms=%d err=%v", time.Since(start).Milliseconds(), err)
 		return nil, paneFailureFor(cctx.Err())
 	}
+	glog.V(2).Infof("exec wezterm cli list bytes=%d elapsed_ms=%d", len(out), time.Since(start).Milliseconds())
 	panes, ok := parsePaneList(out)
 	if !ok {
 		return nil, PaneFailUnreadable
