@@ -340,12 +340,6 @@ func claimMismatchBody(body []byte) bool {
 	return reason == ClaimMismatchReason
 }
 
-// ManagerTierAnswerGraceCode is the store's error code for the manager-tier answer
-// grace refusal (bborbe/attention-controller pkg/attention-error-codes.go
-// ErrorCodeManagerTierAnswerGrace). The CLI path names the same code as
-// attentionanswer.StoreCodeManagerTierAnswerGrace.
-const ManagerTierAnswerGraceCode = "MANAGER_TIER_ANSWER_GRACE"
-
 // managerTierAnswerGraceError reports that the store refused an answer with the
 // MANAGER_TIER_ANSWER_GRACE 409: the item is a manager-tier card answered inside
 // its grace window. It is a time-bounded refusal, not a terminal one, so the
@@ -357,8 +351,11 @@ func (e *managerTierAnswerGraceError) Error() string {
 }
 
 // managerTierAnswerGraceBody reports whether a 409 body carries the store's
-// MANAGER_TIER_ANSWER_GRACE code — the one 409 that is time-bounded rather than
-// terminal. Keyed on the code, so a VALIDATION_ERROR body never gets the retry.
+// MANAGER_TIER_ANSWER_GRACE code (bborbe/attention-controller
+// ErrorCodeManagerTierAnswerGrace; the CLI path names the same code as
+// attentionanswer.StoreCodeManagerTierAnswerGrace) — the one 409 that is
+// time-bounded rather than terminal. Keyed on the code, so a VALIDATION_ERROR
+// body never gets the retry.
 func managerTierAnswerGraceBody(body []byte) bool {
 	var parsed struct {
 		Error struct {
@@ -368,7 +365,7 @@ func managerTierAnswerGraceBody(body []byte) bool {
 	if json.Unmarshal(body, &parsed) != nil {
 		return false
 	}
-	return parsed.Error.Code == ManagerTierAnswerGraceCode
+	return parsed.Error.Code == "MANAGER_TIER_ANSWER_GRACE"
 }
 
 // alreadyAnsweredBody reports whether a 409 body carries the store's ALREADY_ANSWERED
