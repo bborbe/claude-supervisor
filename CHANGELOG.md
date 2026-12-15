@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- docs: **decision record — a tab session's PTY can be wrapper-owned, with the wrapper-owned spawn path unproven.** Records the 2026-12-15 prototypes: a WezTerm tab attaches to an interactive `claude` under a hand-run tmux session, a turn typed through the tab lands in the transcript, a message written while generating queues in the TUI and lands after the turn closes, and state can be derived from the transcript's last turn marker (the 256 KB tail read misses it when large attachment/blob entries push the `user` marker out). Names the three follow-ups: wrapper-owned multiplexer spawn, queued delivery with a delivery record, and the transcript watcher. Change set: `docs/decision-2026-12-15-tab-session-pty-ownership.md`, `CHANGELOG.md`.
+
 - feat: **`restart-precheck`'s report and CLI half lands in `pkg/managerfleet`** — `Refuse`, `PidForSession`, `CwdFromTranscript`, `UnregisteredReport`, `RenderReport` and `RunPrecheck`, beside the eight functions that already shipped there. The 22-case capture in `testdata/restartprecheck/` now replays field by field, which is what caught the one real divergence: the answered-without-delivery error carried the bare sentinel where the Python names the item. Change set: `pkg/managerfleet/restart_precheck.go`, `pkg/managerfleet/restart_precheck_run.go`, `pkg/managerfleet/restart_precheck_test.go`, `pkg/managerfleet/restart_precheck_parity_test.go`, `pkg/managerfleet/restart_precheck_cli_parity_test.go`, `pkg/managerfleet/restart_precheck_sibling_parity_test.go`, `pkg/managerfleet/gate_answerable.go`, `CHANGELOG.md`.
 
 ## v0.501.2
