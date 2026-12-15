@@ -166,14 +166,14 @@ The manager's own context percentage is the one reading it cannot get any other 
 is the round that must carry it back:
 
 ```bash
-python3 "$P/context-usage.py" --self-pct
+claude-wrapper context-usage --self-pct
 ```
 
 Prints this session's `used_percentage` (an integer) or `UNKNOWN`. ⚠️ **Never fold `UNKNOWN`
 to `0`** — a manager reading `0%` believes it has room it has not measured, which is the same
 inference error in the opposite direction. Put the value in `self-context=` verbatim.
 
-⚠️ **`--self-pct` exists because the other views hide this row.** `context-usage.py`'s
+⚠️ **`--self-pct` exists because the other views hide this row.** `claude-wrapper context-usage`'s
 `is_candidate` excludes a self row, so the `--compactable` view — the one the sweep's
 `context70` hand-back is built on — drops it from `shown` entirely. Measured 2026-11-17: a
 Fleet Manager self-declared "out of context" at 42% of a 967k window because it could read
@@ -308,7 +308,7 @@ when a count needs explaining, and it will not, on a healthy round.
 - Every row in § 1 ran once, in order, and each `When` was evaluated against the sweep
   hand-back rather than assumed.
 - No row in § 2 was run.
-- `context-usage.py --self-pct` ran, and `self-context=` carries its value verbatim.
+- `claude-wrapper context-usage --self-pct` ran, and `self-context=` carries its value verbatim.
 - Every count is measured: a failed script is `not-run` with its reason, an unreadable
   registry is `UNKNOWN`, and neither is reported as `0`.
 - The hand-back is ≤ 1 KB, every key above is present, and the payload holds the detail.

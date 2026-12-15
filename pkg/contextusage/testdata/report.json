@@ -1,0 +1,199 @@
+[
+  {
+    "label": "default",
+    "argv": [],
+    "ctx": {
+      "aaaa1111-0000-0000-0000-000000000001": {
+        "used_percentage": 82.0,
+        "context_window_size": 1000000,
+        "session_name": "Hot One",
+        "ts": 1799999700.0,
+        "pane": "7"
+      },
+      "aaaa2222-0000-0000-0000-000000000002": {
+        "used_percentage": 41.0,
+        "context_window_size": 200000,
+        "session_name": "Cool One",
+        "ts": 1799996340.0,
+        "pane": "8"
+      },
+      "aaaa3333-0000-0000-0000-000000000003": {
+        "used_percentage": 95.0,
+        "session_name": "No Window",
+        "ts": null,
+        "pane": null
+      }
+    },
+    "live": [
+      "7",
+      "8"
+    ],
+    "sessions": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "aaaa2222-0000-0000-0000-000000000002",
+      "aaaa3333-0000-0000-0000-000000000003"
+    ],
+    "out": "Context usage (3 of 3 sessions, highest first)\nBound in force: 70%\n      95%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591      ?k/   ?k  No Window                           pane    \u2014  0m\n \u231b    82%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591\u2591    820k/1000k  Hot One                             pane    7  5m\n      41%  \u2588\u2588\u2588\u2588\u2591\u2591\u2591\u2591\u2591\u2591     82k/200k  Cool One                            pane    8  1h01m\n\n\u26a0\ufe0f  Over 70%: 2\n      95%  No Window                                 pane    \u2014  pane unverified \u2014 not compactable\n      82%  Hot One                                   pane    7  blocked\n",
+    "code": 0
+  },
+  {
+    "label": "compactable",
+    "argv": [
+      "--compactable"
+    ],
+    "ctx": {
+      "aaaa1111-0000-0000-0000-000000000001": {
+        "used_percentage": 82.0,
+        "context_window_size": 1000000,
+        "session_name": "Hot One",
+        "ts": 1799999700.0,
+        "pane": "7"
+      },
+      "aaaa2222-0000-0000-0000-000000000002": {
+        "used_percentage": 41.0,
+        "context_window_size": 200000,
+        "session_name": "Cool One",
+        "ts": 1799996340.0,
+        "pane": "8"
+      },
+      "aaaa3333-0000-0000-0000-000000000003": {
+        "used_percentage": 95.0,
+        "session_name": "No Window",
+        "ts": null,
+        "pane": null
+      }
+    },
+    "live": [
+      "7",
+      "8"
+    ],
+    "sessions": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "aaaa2222-0000-0000-0000-000000000002",
+      "aaaa3333-0000-0000-0000-000000000003"
+    ],
+    "out": "Context usage (0 of 3 sessions, highest first)\nBound in force: 70%\n\n\u26a0\ufe0f  Over 70%: 2\n      95%  No Window                                 pane    \u2014  pane unverified \u2014 not compactable\n      82%  Hot One                                   pane    7  blocked\n",
+    "code": 0
+  },
+  {
+    "label": "tokens-bound",
+    "argv": [
+      "--threshold-tokens",
+      "500000"
+    ],
+    "ctx": {
+      "aaaa1111-0000-0000-0000-000000000001": {
+        "used_percentage": 82.0,
+        "context_window_size": 1000000,
+        "session_name": "Hot One",
+        "ts": 1799999700.0,
+        "pane": "7"
+      },
+      "aaaa2222-0000-0000-0000-000000000002": {
+        "used_percentage": 41.0,
+        "context_window_size": 200000,
+        "session_name": "Cool One",
+        "ts": 1799996340.0,
+        "pane": "8"
+      },
+      "aaaa3333-0000-0000-0000-000000000003": {
+        "used_percentage": 95.0,
+        "session_name": "No Window",
+        "ts": null,
+        "pane": null
+      }
+    },
+    "live": [
+      "7",
+      "8"
+    ],
+    "sessions": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "aaaa2222-0000-0000-0000-000000000002",
+      "aaaa3333-0000-0000-0000-000000000003"
+    ],
+    "out": "Context usage (2 of 3 sessions, highest first)\nBound in force: 500k tokens\n      95%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591      ?k/   ?k  No Window                           pane    \u2014  0m\n \u231b    82%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591\u2591    820k/1000k  Hot One                             pane    7  5m\n\n\u26a0\ufe0f  Over 500k tokens: 1\n      82%  Hot One                                   pane    7  blocked\n\n\u26a0\ufe0f  Window UNKNOWN \u2014 1 session(s) cannot be judged against the 500k tokens bound, so none is offered. UNKNOWN is not 'under': the record carries no context_window_size.\n      95%  No Window                                 pane    \u2014  window unknown\n",
+    "code": 0
+  },
+  {
+    "label": "over-only",
+    "argv": [
+      "--over",
+      "90"
+    ],
+    "ctx": {
+      "aaaa1111-0000-0000-0000-000000000001": {
+        "used_percentage": 82.0,
+        "context_window_size": 1000000,
+        "session_name": "Hot One",
+        "ts": 1799999700.0,
+        "pane": "7"
+      },
+      "aaaa2222-0000-0000-0000-000000000002": {
+        "used_percentage": 41.0,
+        "context_window_size": 200000,
+        "session_name": "Cool One",
+        "ts": 1799996340.0,
+        "pane": "8"
+      },
+      "aaaa3333-0000-0000-0000-000000000003": {
+        "used_percentage": 95.0,
+        "session_name": "No Window",
+        "ts": null,
+        "pane": null
+      }
+    },
+    "live": [
+      "7",
+      "8"
+    ],
+    "sessions": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "aaaa2222-0000-0000-0000-000000000002",
+      "aaaa3333-0000-0000-0000-000000000003"
+    ],
+    "out": "Context usage (1 of 3 sessions, highest first)\nBound in force: 70%\n      95%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591      ?k/   ?k  No Window                           pane    \u2014  0m\n\n\u26a0\ufe0f  Over 70%: 2\n      95%  No Window                                 pane    \u2014  pane unverified \u2014 not compactable\n      82%  Hot One                                   pane    7  blocked\n",
+    "code": 0
+  },
+  {
+    "label": "unreadable-live",
+    "argv": [],
+    "ctx": {
+      "aaaa1111-0000-0000-0000-000000000001": {
+        "used_percentage": 82.0,
+        "context_window_size": 1000000,
+        "session_name": "Hot One",
+        "ts": 1799999700.0,
+        "pane": "7"
+      },
+      "aaaa2222-0000-0000-0000-000000000002": {
+        "used_percentage": 41.0,
+        "context_window_size": 200000,
+        "session_name": "Cool One",
+        "ts": 1799996340.0,
+        "pane": "8"
+      },
+      "aaaa3333-0000-0000-0000-000000000003": {
+        "used_percentage": 95.0,
+        "session_name": "No Window",
+        "ts": null,
+        "pane": null
+      }
+    },
+    "live": null,
+    "sessions": null,
+    "out": "\u26a0\ufe0f  `wezterm cli list` unreadable \u2014 pane ids withheld. A pane that cannot be checked is UNKNOWN: not live, and not gone either.\n\u26a0\ufe0f  session registry unreadable \u2014 session liveness UNKNOWN. Every record is kept: a session that cannot be checked is not proven gone.\nContext usage (3 of 3 sessions, highest first)\nBound in force: 70%\n      95%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591      ?k/   ?k  No Window                           pane    ?  0m\n \u231b    82%  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2591\u2591    820k/1000k  Hot One                             pane    ?  5m\n      41%  \u2588\u2588\u2588\u2588\u2591\u2591\u2591\u2591\u2591\u2591     82k/200k  Cool One                            pane    ?  1h01m\n\n\u26a0\ufe0f  Over 70%: 2\n      95%  No Window                                 pane    ?  pane unverified \u2014 not compactable\n      82%  Hot One                                   pane    ?  blocked\n",
+    "code": 0
+  },
+  {
+    "label": "empty",
+    "argv": [],
+    "ctx": {},
+    "live": [
+      "7"
+    ],
+    "sessions": [],
+    "out": "No context data yet \u2014 the statusline publishes it on its next redraw.\n",
+    "code": 0
+  }
+]

@@ -1,0 +1,47 @@
+[
+  {
+    "label": "bare-list",
+    "payload": [
+      {
+        "id": 1
+      },
+      {
+        "id": 2
+      }
+    ],
+    "n": 2
+  },
+  {
+    "label": "wrapper",
+    "payload": {
+      "items": [
+        {
+          "id": 1
+        }
+      ]
+    },
+    "n": 1
+  },
+  {
+    "label": "wrapper-bad",
+    "payload": {
+      "items": "no"
+    },
+    "n": 0
+  },
+  {
+    "label": "dict-no-items",
+    "payload": {},
+    "n": 0
+  },
+  {
+    "label": "none",
+    "payload": null,
+    "n": 0
+  },
+  {
+    "label": "empty-list",
+    "payload": [],
+    "n": 0
+  }
+]
