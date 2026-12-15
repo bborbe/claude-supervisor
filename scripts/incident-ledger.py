@@ -483,17 +483,31 @@ def _refuse(reason):
     sys.exit(REFUSED)
 
 
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback so a
+#: ledger written before the move still answers; the next write lands at the new path.
+LEGACY_LEDGER = os.path.expanduser("~/.claude/state/incidents/ledger.json")
+
+
+def _read_ledger_path(path):
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict) or not isinstance(data.get("incidents"), list):
+        _refuse("%s is not an incident ledger (no `incidents` list)" % path)
+    return data
+
+
 def read_ledger():
     try:
-        with open(LEDGER, encoding="utf-8") as handle:
-            data = json.load(handle)
+        return _read_ledger_path(LEDGER)
     except FileNotFoundError:
-        return {"version": 1, "incidents": []}
+        if os.environ.get("SUPERVISOR_INCIDENTS_LEDGER") or not os.path.isfile(LEGACY_LEDGER):
+            return {"version": 1, "incidents": []}
+        try:
+            return _read_ledger_path(LEGACY_LEDGER)
+        except (OSError, ValueError) as err:
+            _refuse("%s is unreadable (%s); refusing to read it as empty" % (LEGACY_LEDGER, err))
     except (OSError, ValueError) as err:
         _refuse("%s is unreadable (%s); refusing to read it as empty" % (LEDGER, err))
-    if not isinstance(data, dict) or not isinstance(data.get("incidents"), list):
-        _refuse("%s is not an incident ledger (no `incidents` list)" % LEDGER)
-    return data
 
 
 def write_ledger(data):

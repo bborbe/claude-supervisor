@@ -71,8 +71,11 @@ class Base(unittest.TestCase):
         # LEDGER and LOCK are redirected so no test can touch the real ledger.
         # LOCK is derived from LEDGER at import, so both must move together.
         self._ledger, self._lock = il.LEDGER, il.LOCK
+        self._legacy_ledger = il.LEGACY_LEDGER
         il.LEDGER = os.path.join(self.tmp, "ledger.json")
         il.LOCK = il.LEDGER + ".lock"
+        # The legacy read fallback must not see the host's real pre-move ledger.
+        il.LEGACY_LEDGER = os.path.join(self.tmp, "no-legacy.json")
         self._env = dict(os.environ)
         os.environ.pop("SUPERVISOR_INCIDENT_DEADLINE_SECONDS", None)
         os.environ.pop("SUPERVISOR_INCIDENT_STALL_ROUNDS", None)
@@ -84,6 +87,7 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         il.LEDGER, il.LOCK = self._ledger, self._lock
+        il.LEGACY_LEDGER = self._legacy_ledger
         os.environ.clear()
         os.environ.update(self._env)
 
@@ -1602,6 +1606,37 @@ class TestResume(Base):
         self.answered_incident()
         out = self.resume(os.path.join(self.tmp, "no-such-root"))
         self.assertIn("no verified resumes", out)
+
+
+class LegacyLedgerFallbackTest(unittest.TestCase):
+    """The ledger moved off ~/.claude/state; a ledger written there before the move is
+    still read when the current path has none, and an explicit override reads neither."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self._ledger = il.LEDGER
+        self._legacy = il.LEGACY_LEDGER
+        il.LEDGER = os.path.join(self.tmp, "new", "ledger.json")
+        il.LEGACY_LEDGER = os.path.join(self.tmp, "legacy.json")
+
+    def tearDown(self):
+        il.LEDGER, il.LEGACY_LEDGER = self._ledger, self._legacy
+
+    def test_reads_the_legacy_ledger_when_the_current_one_is_absent(self):
+        with open(il.LEGACY_LEDGER, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "incidents": [{"id": "i1"}]}, fh)
+        data = il.read_ledger()
+        self.assertEqual(1, len(data["incidents"]))
+
+    def test_an_explicit_ledger_override_does_not_read_the_legacy_file(self):
+        with open(il.LEGACY_LEDGER, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "incidents": [{"id": "i1"}]}, fh)
+        os.environ["SUPERVISOR_INCIDENTS_LEDGER"] = il.LEDGER
+        try:
+            data = il.read_ledger()
+        finally:
+            os.environ.pop("SUPERVISOR_INCIDENTS_LEDGER", None)
+        self.assertEqual([], data["incidents"])
 
 
 if __name__ == "__main__":

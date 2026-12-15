@@ -469,5 +469,22 @@ class FleetResetTest(unittest.TestCase):
             child.wait()
 
 
+class ServiceRootTest(unittest.TestCase):
+    """open-items and session-holds live under the service root; a fixture root keeps
+    them under the fixture, and the CLI passes the real service root."""
+
+    def test_service_root_rehomes_open_items_and_holds_only(self):
+        s = fr.Stores("/tmp/root", service_root="/tmp/svc")
+        self.assertEqual(s.open_items, os.path.join("/tmp/svc", "open-items"))
+        self.assertEqual(s.holds, os.path.join("/tmp/svc", "session-holds.json"))
+        self.assertEqual(s.worker_manager, os.path.join("/tmp/root", "state", "worker-manager"))
+        self.assertEqual(s.snapshot, os.path.join("/tmp/root", "state", "fleet-snapshot.json"))
+
+    def test_without_a_service_root_the_stores_stay_under_the_root(self):
+        s = fr.Stores("/tmp/root")
+        self.assertEqual(s.open_items, os.path.join("/tmp/root", "state", "open-items"))
+        self.assertEqual(s.holds, os.path.join("/tmp/root", "state", "session-holds.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

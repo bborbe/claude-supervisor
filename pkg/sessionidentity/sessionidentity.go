@@ -32,6 +32,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -644,7 +645,28 @@ func stateRoot() string {
 	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
 		return filepath.Join(base, "claude-supervisor")
 	}
-	return filepath.Join(os.Getenv("HOME"), ".local", "state", "claude-supervisor")
+	home, err := sessionIdentityHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor")
+}
+
+// sessionIdentityHomeDir resolves the user's home the way Python's `os.path.expanduser`
+// does: $HOME first, then the password database (os.UserHomeDir reads only HOME on
+// Unix, so with HOME unset it would fail where Python still resolves).
+func sessionIdentityHomeDir() (string, error) {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home, nil
+	}
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	if u.HomeDir == "" {
+		return "", os.ErrNotExist
+	}
+	return u.HomeDir, nil
 }
 
 // startCachePath resolves the cache path per call rather than at import, so a

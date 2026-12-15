@@ -1,5 +1,5 @@
 ---
-description: Which Claude Code sessions need me right now — permission prompts, open questions, and sessions stuck in one tool call too long — each with a WezTerm pane jump. Read-only on the fleet; writes its own cause tally under ~/.claude/state/who-needs-me/.
+description: Which Claude Code sessions need me right now — permission prompts, open questions, and sessions stuck in one tool call too long — each with a WezTerm pane jump. Read-only on the fleet; writes its own cause tally under ~/.local/state/claude-supervisor/who-needs-me/.
 allowed-tools:
   - Bash(python3:*)
   - Bash(wezterm cli activate-pane:*)
@@ -30,4 +30,4 @@ A row carrying a pane that does not resolve to its session reads `unroutable —
 
 Data source: `~/.claude/state/attention/`, written by `~/.claude/hooks/attention-log.py` on `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `UserPromptSubmit`, `SessionEnd`. Sessions whose pane is gone are dropped. Sessions started before the hook was wired have no state until their next tool call.
 
-A recurring-cause tally is kept at `~/.claude/state/who-needs-me/causes.json` — one run is one invocation, deduped per calendar day — and a cause class seen on 3 or more days with no owning task is flagged at the foot of the output. `--resolve-owners` fills that file's `owners` map from `vault-cli task search`; it is slow (the search loads a model) and is never on the default path.
+A recurring-cause tally is kept at `~/.local/state/claude-supervisor/who-needs-me/causes.json` — one run is one invocation, deduped per calendar day — and a cause class seen on 3 or more days with no owning task is flagged at the foot of the output. `--resolve-owners` fills that file's `owners` map from `vault-cli task search`; it is slow (the search loads a model) and is never on the default path.

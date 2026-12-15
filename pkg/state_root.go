@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 )
 
@@ -15,15 +16,34 @@ import (
 // the daemon reading one directory while a script writes another.
 //
 // `HOME` is not read directly: with it unset the join would yield a relative path, and
-// every writer would then resolve its store against the caller's cwd. `os.UserHomeDir`
-// falls back to the password database, which is what Python's `expanduser` does.
+// every writer would then resolve its store against the caller's cwd. Python's
+// `expanduser` falls back to the password database when HOME is unset; `os.UserHomeDir`
+// reads only HOME on Unix, so `userHomeDir` adds the passwd lookup to match it.
 func defaultStateRoot() string {
 	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
 		return filepath.Join(base, "claude-supervisor")
 	}
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
-		return filepath.Join(".local", "state", "claude-supervisor")
+		return ""
 	}
 	return filepath.Join(home, ".local", "state", "claude-supervisor")
+}
+
+// userHomeDir resolves the user's home directory the way Python's `os.path.expanduser`
+// does: $HOME first, then the password database. With HOME unset, `os.UserHomeDir`
+// fails on Unix while Python still resolves — a divergence that would put the daemon
+// and the scripts on different state trees.
+func userHomeDir() (string, error) {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home, nil
+	}
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	if u.HomeDir == "" {
+		return "", os.ErrNotExist
+	}
+	return u.HomeDir, nil
 }
