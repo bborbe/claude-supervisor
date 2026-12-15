@@ -112,7 +112,7 @@ func (s *RosterToolServer) closeSettledCard(
 		return
 	}
 	if retryErr := s.answerAfterGrace(
-		ctx, cards[0], "supervisor", "", behavior, question.RequestID, fresh.InvocationID,
+		ctx, cards[0], "supervisor", resolvedBy, behavior, question.RequestID, fresh.InvocationID,
 	); retryErr != nil {
 		log.Printf("WARNING: attention card %q close failed after claim retry: %v", itemID, retryErr)
 		return
@@ -145,7 +145,20 @@ func (s *RosterToolServer) answerAfterGrace(
 		}
 		return errors.Errorf(ctx, "grace window wait cancelled")
 	}
-	if retryErr := s.Board.Answer(ctx, item.ItemID, answeredBy, resolvedBy, behavior, requestID, invocationID); retryErr != nil {
+	// Re-read the item after the wait: the claim that forced the invocation_id
+	// resolver can be released while the grace window runs — the worker resumes on
+	// the in-memory answer, releasing the hook's claim — so the retry picks the
+	// resolver the item carries NOW: invocation_id while a claim is live, the
+	// session resolver otherwise.
+	if fresh, getErr := s.Board.Get(ctx, item.ItemID); getErr == nil && fresh.CanRelease && fresh.InvocationID != "" {
+		if retryErr := s.Board.Answer(
+			ctx, item.ItemID, answeredBy, "", behavior, requestID, fresh.InvocationID,
+		); retryErr != nil {
+			return errors.Wrapf(ctx, retryErr, "grace-window retry failed")
+		}
+		return nil
+	}
+	if retryErr := s.Board.Answer(ctx, item.ItemID, answeredBy, resolvedBy, behavior, requestID, ""); retryErr != nil {
 		return errors.Wrapf(ctx, retryErr, "grace-window retry failed")
 	}
 	return nil
