@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.499.0
 
 - feat: **`inbox.py` deleted — the approval-queue view is Go, 20/20 functions.** All three SC3 probes pass: probe 1 has 0 references, probe 2 names the missing path, probe 3 has 0 dynamic importers. SC2 identical on three arms — the clause-7 default, `--all`, and `--locate` (both exit 3). ⚠️ **`Rank` orders goal-serving, then unblockers, then score, with a scored row ahead of an unscored one and the score NEGATED so higher comes first** — inverting either silently reverses the recommendation order. ⚠️ **`LiveSlugs` counts `WORKING` and `IDLE` as live owners, not only `OK`:** counting only `OK` hands a live manager's rows to the residual bucket and reports them unowned. ⚠️ **`LoadVaults` RAISES rather than returning an empty list** — an empty slice and a failed config read render identically, and only one is good news. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
