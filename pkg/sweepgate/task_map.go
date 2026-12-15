@@ -257,7 +257,18 @@ func mapEntries(value any) []map[string]any {
 }
 
 // mapWikilinks returns every entry under key reduced to the name it names.
+//
+// A scalar value is a shape the vault writes as well as a list: `goals:
+// '[[Name]]'` decodes to a plain string, and reading only []any/[]string drops
+// every goal on such a page — the map-side twin of FMWikilinks' quoted-scalar
+// branch.
 func mapWikilinks(frontmatter map[string]any, key string) []string {
+	if scalar, ok := frontmatter[key].(string); ok {
+		if found := wikilinkRe.FindAllStringSubmatch(scalar, -1); len(found) > 0 {
+			return collectGroups(found)
+		}
+		return splitScalarList(scalar)
+	}
 	entries := mapStrings(frontmatter[key])
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -272,8 +283,15 @@ func mapWikilinks(frontmatter map[string]any, key string) []string {
 //
 // It mirrors FMList, whose block-list branch strips the quotes and the wikilink
 // brackets and then unescapes apostrophes; the decoded map has already lost the
-// quotes, so only the bracket and escape handling remains.
+// quotes, so only the bracket and escape handling remains. A scalar value
+// (`blocked_by: '[[Name]]'`) is handled the same way FMWikilinks handles it.
 func mapList(frontmatter map[string]any, key string) []string {
+	if scalar, ok := frontmatter[key].(string); ok {
+		if found := wikilinkRe.FindAllStringSubmatch(scalar, -1); len(found) > 0 {
+			return collectGroups(found)
+		}
+		return splitScalarList(scalar)
+	}
 	entries := mapStrings(frontmatter[key])
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
