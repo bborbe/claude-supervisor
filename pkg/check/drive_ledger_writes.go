@@ -19,8 +19,12 @@ const (
 	// driveLedgerDrive is the one file allowed to name the script.
 	driveLedgerDrive = "agents/fleet-drive.md"
 
-	// driveLedgerScript is the script's name, as the agent must call it.
-	driveLedgerScript = "drive-ledger.py"
+	// driveLedgerCommand is the command, as the agent must call it — the Python
+	// `drive-ledger.py` was deleted when the port merged (2026-12-14).
+	driveLedgerCommand = "claude-wrapper drive-ledger"
+
+	// driveLedgerImplementation is the Go file that carries the command.
+	driveLedgerImplementation = "pkg/driveledger/driveledger.go"
 
 	// driveLedgerMinMentions is a read and a write.
 	driveLedgerMinMentions = 2
@@ -128,20 +132,20 @@ func runDriveLedgerWrites(root string, _ []string, stdout, stderr io.Writer) int
 
 	// (d) the callee exists. Checked BEFORE the mention count, because a name is exactly
 	// what the mention count cannot tell from a working call.
-	if _, statErr := os.Stat(filepath.Join(root, "scripts", driveLedgerScript)); statErr != nil {
+	if _, statErr := os.Stat(filepath.Join(root, driveLedgerImplementation)); statErr != nil {
 		failures = append(failures, fmt.Sprintf(
-			"%s names `%s` but scripts/%s does not exist -- the drive leg would run a "+
+			"%s names `%s` but %s does not exist -- the drive leg would run a "+
 				"command that is not there, and the mention count below would still be green",
-			driveLedgerDrive, driveLedgerScript, driveLedgerScript))
+			driveLedgerDrive, driveLedgerCommand, driveLedgerImplementation))
 	}
 
-	// (a) the script is actually wired in.
-	mentions := strings.Count(driveBody, driveLedgerScript)
+	// (a) the command is actually wired in.
+	mentions := strings.Count(driveBody, driveLedgerCommand)
 	if mentions < driveLedgerMinMentions {
 		failures = append(failures, fmt.Sprintf(
 			"%s names `%s` %d time(s), fewer than the %d a read and a write need -- the "+
 				"ledger is being written some other way",
-			driveLedgerDrive, driveLedgerScript, mentions, driveLedgerMinMentions))
+			driveLedgerDrive, driveLedgerCommand, mentions, driveLedgerMinMentions))
 	}
 
 	// (b) exactly one path literal, and it is the report line.
@@ -209,10 +213,10 @@ func runDriveLedgerWrites(root string, _ []string, stdout, stderr io.Writer) int
 	}
 
 	fmt.Fprintf(stdout,
-		"drive-ledger-writes ok: scripts/%s exists, %s names it %d time(s), `%s` appears "+
+		"drive-ledger-writes ok: %s exists, %s names it %d time(s), `%s` appears "+
 			"once (the report line), and no ledger line reaches an inline interpreter across "+
 			"%d file(s)\n",
-		driveLedgerScript, driveLedgerDrive, mentions, driveLedgerPathLiteral, len(files))
+		driveLedgerImplementation, driveLedgerDrive, mentions, driveLedgerPathLiteral, len(files))
 	return 0
 }
 

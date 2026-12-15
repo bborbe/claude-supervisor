@@ -160,6 +160,7 @@ Exit codes: 0 allow (including every fail-open path) · 2 deny.
 """
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -817,6 +818,19 @@ STORE_URL_DEFAULT = "http://localhost:18080"
 STORE_PROBE_PATH = "/healthz"
 STORE_PROBE_TIMEOUT = 1.0
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
 
 def _prompt_text(record):
     """The plain text of a turn-starting user record, or `None` when it is not one."""
@@ -897,7 +911,10 @@ def store_reachable(environ=None):
     import urllib.request
     env = environ if environ is not None else os.environ
     base = (env.get(STORE_URL_ENV) or STORE_URL_DEFAULT).rstrip("/")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=store_tls._ssl_context()),
+    )
     try:
         with opener.open(base + STORE_PROBE_PATH, timeout=STORE_PROBE_TIMEOUT) as resp:
             return 200 <= resp.status < 300
