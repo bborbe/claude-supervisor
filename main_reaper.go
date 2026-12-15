@@ -15,19 +15,6 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// frontmatterCache is the ONE frontmatter cache the process shares. Both readers
-// that walk the task pages — the anchored-task resolver here and the keepalive
-// page source in main_keepalive.go — take this instance, so a page is parsed once
-// per change for the whole process instead of once per consumer. Measured
-// 2026-12-11: with the resolver alone cached, `readFrontmatter` was still 8.06 %
-// of the daemon's CPU and 100 % of it came from the page source.
-//
-// A package var rather than a threaded parameter: the three assembly functions
-// that need it (taskResolverFromFlag, newReaperJob, newKeepaliveJob) are built
-// from unrelated call sites in main(), and the cache carries no configuration —
-// there is nothing for a caller to choose.
-var frontmatterCache = pkg.NewFrontmatterCache(nil)
-
 // newReaperJob builds the one ReaperJob that replaces IdleReaperJob: the four
 // reapers as five adapters (idle-close, terminal-task, stood-down-close,
 // manager-reap, drive-reap), each calling existing code unchanged.
