@@ -53,7 +53,7 @@ class Comparison(unittest.TestCase):
         return cc.find_candidates(sessions)
 
     def test_name_token_only_pair_is_not_a_candidate(self):
-        """SC2 false positive: two sessions matched only on a distinctive token."""
+        """False positive: two sessions matched only on a distinctive token."""
         found = self.pairs([
             ("Update-Go Alpha", "", "Bump the update-go module for alpha."),
             ("Update-Go Beta", "", "Bump the update-go module for beta."),
@@ -78,7 +78,7 @@ class Comparison(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_same_repo_same_pr_is_a_candidate(self):
-        """SC3 true positive: same repo + same PR number."""
+        """True positive: same repo + same PR number."""
         found = self.pairs([
             ("Alpha Task", "", "`bborbe/attention-controller` PR #588 changes pkg/attention-item.go."),
             ("Beta Task", "", "Follow-up on `bborbe/attention-controller` PR #588 in the board view."),
