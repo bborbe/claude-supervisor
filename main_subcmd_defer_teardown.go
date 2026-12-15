@@ -7,12 +7,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/deferteardown"
@@ -218,7 +219,7 @@ func (p *vaultAPIPages) vaultNameForRoot() (string, error) {
 			return p.vaultName, nil
 		}
 	}
-	p.vaultErr = fmt.Errorf("no configured vault is rooted at %q", p.vaultRoot)
+	p.vaultErr = errors.Errorf(p.ctx, "no configured vault is rooted at %q", p.vaultRoot)
 	return "", p.vaultErr
 }
 
