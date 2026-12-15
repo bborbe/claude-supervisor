@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.499.1
+## Unreleased
 
 - fix: **the fleet sweep's collision candidates are now produced by `scripts/collision-candidates.py` and require the same concrete artifact, so a shared subject alone no longer fires a collision.** `agents/fleet-sweep-reader.md` Step 2c built candidates from shared subjects — same repo, shared parent goal, overlapping distinctive name tokens — so two sessions touching different PRs or surfaces of one repo were reported as colliding. A pair is now a candidate only when both task bodies name the same `repo:`/`owner/repo` **and** the same PR number on that repo, or the same Deployment/StatefulSet/topic/queue being mutated; a shared repo with different PRs, a shared parent goal, or overlapping name tokens yields no row. Non-zero exit renders the section UNKNOWN, never clean. Change set: `scripts/collision-candidates.py`, `scripts/tests/test_collision_candidates.py`, `agents/fleet-sweep-reader.md`, `CHANGELOG.md`. Task: 7bbc7832-eb32-403b-bbd9-1b8d7ad5ae9d
+
+## v0.499.1
 
 - fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
