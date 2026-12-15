@@ -156,10 +156,11 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 	if dir == "" {
 		dir = "25 Tasks"
 	}
-	text, block, found := readWorkerTaskPageIn(d.VaultPath, d.Task, dir)
+	directory := workerTaskDirectory(d.VaultPath, dir)
+	text, block, found := readWorkerTaskPageIn(directory, d.Task)
 	if !found {
 		return workerDecision("cannot-tell", fmt.Sprintf(
-			"no task page at %s/%s.md", filepath.Join(d.VaultPath, dir), d.Task,
+			"no task page at %s/%s.md", directory, d.Task,
 		), ""), nil
 	}
 
@@ -338,9 +339,22 @@ func workerParkedPhase(phase string) bool {
 	return false
 }
 
-// readWorkerTaskPageIn is readWorkerTaskPage with a caller-supplied directory.
-func readWorkerTaskPageIn(vaultPath, task, dir string) (text, block string, found bool) {
-	directory := filepath.Join(vaultPath, dir)
+// workerTaskDirectory resolves the decider's task directory. `Dir` may be
+// ABSOLUTE: the keep-alive tick resolves a vault's folder through
+// `resolve-folders.py`, which prints `filepath.Join(vaultRoot, folder)`, and
+// hands that value straight through. Joining it again would nest it
+// (`/vault/vault/25 Tasks`), `os.ReadDir` would fail, and the verdict would be
+// `cannot-tell` for a page that exists. A relative value keeps the original
+// meaning, so both forms are accepted.
+func workerTaskDirectory(vaultPath, dir string) string {
+	if filepath.IsAbs(dir) {
+		return dir
+	}
+	return filepath.Join(vaultPath, dir)
+}
+
+// readWorkerTaskPageIn reads a task page from a resolved task directory.
+func readWorkerTaskPageIn(directory, task string) (text, block string, found bool) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return "", "", false

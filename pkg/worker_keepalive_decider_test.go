@@ -123,3 +123,41 @@ var _ = ginkgo.Describe("worker keep-alive unreadable topic map", func() {
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
 	})
 })
+
+var _ = ginkgo.Describe("worker keep-alive absolute tasks folder", func() {
+	ctx := context.Background()
+
+	// The keep-alive tick resolves a vault's folder through `resolve-folders.py`,
+	// which prints `filepath.Join(vaultRoot, folder)`, and hands that ABSOLUTE path
+	// straight through as Dir. Joining it onto VaultPath again nests it
+	// (`/vault/vault/25 Tasks`), os.ReadDir fails, and every production decision
+	// reads `cannot-tell` for a page that exists.
+	ginkgo.It("reads the page from an absolute Dir instead of nesting it under VaultPath", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(vault, "25 Tasks")
+		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "My Task.md"),
+			[]byte("---\nstatus: in_progress\nphase: execution\nclaude_session_id: s1\n---\n\n# Tasks\n\n- [ ] one open box\n"),
+			0o600,
+		)).To(gomega.Succeed())
+
+		decider := NewWorkerKeepaliveDecider(
+			vault, "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			OwnerContext{
+				TopicOf: map[string]string{},
+				SubjectLive: func(_, _ string) *bool {
+					value := false
+					return &value
+				},
+			},
+		)
+		decider.Dir = dir
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("resume"))
+	})
+})
