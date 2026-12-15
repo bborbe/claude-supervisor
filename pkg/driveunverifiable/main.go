@@ -44,7 +44,7 @@ func Main(argv []string, deps Deps) int {
 	fs.SetOutput(deps.Stderr)
 	entries := fs.String("entries", "", "this round's merge payload")
 	jsonOut := fs.String("json-out", "", "also write the entries back here")
-	ledgerScript := fs.String("ledger-script", "", "path to drive-ledger.py")
+	ledgerScript := fs.String("ledger-script", "", "path to a Python drive-ledger (test override); default runs claude-wrapper drive-ledger read")
 	digest := fs.String("digest", "", "also mirror the block into this round's .digest")
 	maxActions := fs.Int("max-actions", MaxActions, "rows acted on in one round")
 	if err := fs.Parse(argv); err != nil {
