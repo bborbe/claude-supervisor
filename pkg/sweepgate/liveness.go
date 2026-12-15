@@ -269,25 +269,25 @@ func ReadFeedRecords(
 				continue
 			}
 			all = append(all, rec)
-			keepRecord(out, rec)
+			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
 		for _, rec := range events {
 			if rec.Kind == "idle" {
 				all = append(all, rec)
-				keepRecord(out, rec)
+				keepRecord(ctx, out, rec)
 			}
 		}
 	} else {
 		for _, rec := range events {
 			rec.Replayed = true
 			all = append(all, rec)
-			keepRecord(out, rec)
+			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
 	}
 
-	all = append(all, mergeLegacyNeeds(cfg.FeedDir, out, covered)...)
+	all = append(all, mergeLegacyNeeds(ctx, cfg.FeedDir, out, covered)...)
 	return out, all, nil
 }
 
@@ -389,7 +389,12 @@ func foldEventLog(path string) []FeedRecord {
 
 // mergeLegacyNeeds folds `<sid>.needs.json` records the primary source did not
 // cover into out, and returns them so the caller's full-record list stays complete.
-func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) []FeedRecord {
+func mergeLegacyNeeds(
+	ctx context.Context,
+	feedDir string,
+	out map[string]FeedRecord,
+	covered map[string]bool,
+) []FeedRecord {
 	entries, err := os.ReadDir(feedDir)
 	if err != nil {
 		return nil
@@ -410,19 +415,19 @@ func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[str
 		if rec.SessionID == "" || covered[rec.SessionID] {
 			continue
 		}
-		keepRecord(out, rec)
+		keepRecord(ctx, out, rec)
 		merged = append(merged, rec)
 	}
 	return merged
 }
 
 // keepRecord keeps one record per session, preferring a raised gate.
-func keepRecord(out map[string]FeedRecord, rec FeedRecord) {
+func keepRecord(ctx context.Context, out map[string]FeedRecord, rec FeedRecord) {
 	if rec.SessionID == "" {
 		return
 	}
 	prev, ok := out[rec.SessionID]
-	if !ok || (!IsOpenGate(prev, GateContext{}) && IsOpenGate(rec, GateContext{})) {
+	if !ok || (!IsOpenGate(ctx, prev, GateContext{}) && IsOpenGate(ctx, rec, GateContext{})) {
 		out[rec.SessionID] = rec
 	}
 }
@@ -451,14 +456,14 @@ type GateContext struct {
 // The rule is `wnmsurface.IsOpenGate`; this converts the sweep record and its
 // context to the wnmsurface shapes and delegates. A case that disagrees with the
 // Python golden is this port's bug, never the golden's.
-func IsOpenGate(rec FeedRecord, gc GateContext) bool {
+func IsOpenGate(ctx context.Context, rec FeedRecord, gc GateContext) bool {
 	var taskStatus func(wnmsurface.Record) string
 	if gc.TaskStatus != nil {
 		status := gc.TaskStatus
 		taskStatus = func(wnmsurface.Record) string { return status(rec) }
 	}
 	return wnmsurface.IsOpenGate(
-		context.Background(),
+		ctx,
 		wnmsurface.Config{},
 		wnmRecord(rec),
 		gc.Panes,
@@ -503,14 +508,14 @@ func closerLine(detail string) string {
 // Computed from the text-only rule, the same first pass the Python makes: the
 // pane set is what the second pass suppresses against, so it cannot itself depend
 // on the suppression.
-func openPanes(records []FeedRecord, gc GateContext) map[string]struct{} {
+func openPanes(ctx context.Context, records []FeedRecord, gc GateContext) map[string]struct{} {
 	gc.IncludePanels = false
 	out := make(map[string]struct{})
 	for _, rec := range records {
 		if rec.Pane == "" {
 			continue
 		}
-		if IsOpenGate(rec, gc) {
+		if IsOpenGate(ctx, rec, gc) {
 			out[rec.Pane] = struct{}{}
 		}
 	}
@@ -539,6 +544,7 @@ type HeartbeatFunc func(sessionID string) (live bool, readable bool)
 // The registry answers for interactive sessions; the heartbeat answers for the
 // headless workers the registry cannot see.
 func LivenessOf(
+	ctx context.Context,
 	sid string,
 	registry map[string]RegistryRecord,
 	feed map[string]FeedRecord,
@@ -548,7 +554,7 @@ func LivenessOf(
 		return LivenessNone
 	}
 	if rec, ok := registry[sid]; ok && rec.Alive {
-		if IsOpenGate(feed[sid], GateContext{}) || rec.Status == "waiting" {
+		if IsOpenGate(ctx, feed[sid], GateContext{}) || rec.Status == "waiting" {
 			return LivenessParked
 		}
 		return LivenessLive
@@ -560,7 +566,7 @@ func LivenessOf(
 	if !live {
 		return LivenessNone
 	}
-	if IsOpenGate(feed[sid], GateContext{}) {
+	if IsOpenGate(ctx, feed[sid], GateContext{}) {
 		return LivenessParked
 	}
 	return LivenessLive
@@ -571,6 +577,7 @@ func LivenessOf(
 // Precedence is live > parked > none, so a dead `claude_session_id` cannot mask a
 // live `metrics_sessions` id.
 func LivenessOfSet(
+	ctx context.Context,
 	ids []string,
 	registry map[string]RegistryRecord,
 	feed map[string]FeedRecord,
@@ -578,7 +585,7 @@ func LivenessOfSet(
 ) string {
 	sawParked := false
 	for _, sid := range ids {
-		switch LivenessOf(sid, registry, feed, heartbeat) {
+		switch LivenessOf(ctx, sid, registry, feed, heartbeat) {
 		case LivenessLive:
 			return LivenessLive
 		case LivenessParked:
@@ -611,6 +618,6 @@ func EnrichLiveness(
 		if len(ids) == 0 && tasks[i].Session != "" {
 			ids = []string{tasks[i].Session}
 		}
-		tasks[i].Liveness = LivenessOfSet(ids, registry, feed, heartbeat)
+		tasks[i].Liveness = LivenessOfSet(ctx, ids, registry, feed, heartbeat)
 	}
 }
