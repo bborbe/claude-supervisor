@@ -58,12 +58,15 @@ const (
 	// That refusal used to be returned as nil, which left the token unbound for
 	// the session's whole life: every observed write for it was 403 and the
 	// exited write was refused with it.
-	childTokenRegistrationAttempts = 3
+	//
+	// 80 attempts with a 500 ms backoff keep the loop alive for 39.5 s when
+	// the controller's startup gate answers 503 immediately — more than twice
+	// the worst measured startup gate (18.253 s on 2026-12-14, controller
+	// pid 60069, 19:31:09.676 → 19:31:27.929 UTC). The per-attempt 3 s timeout
+	// is not part of that window: an immediate 503 spends no timeout budget.
+	childTokenRegistrationAttempts = 80
 
-	// childTokenRegistrationBackoff is the wait between attempts. Three 3 s
-	// attempts plus two backoffs is a 10 s ceiling — long enough to outlast a
-	// controller restart's init (the BoltDB open and the vault walk), short
-	// enough that the goroutine cannot linger.
+	// childTokenRegistrationBackoff is the wait between attempts.
 	childTokenRegistrationBackoff = 500 * time.Millisecond
 )
 
@@ -139,7 +142,9 @@ func registerChildToken(ctx context.Context, attentionURL, sessionID, token stri
 		status, err := postChildTokenRegistration(ctx, attentionURL, sessionID, token)
 		if err == nil && status == http.StatusOK {
 			if attempt > 1 {
-				glog.V(2).Infof(
+				// stdlib log, not glog: glog's default sink is os.TempDir(), so
+				// the retry success would not appear in the wrapper's stderr log.
+				log.Printf(
 					"child token registered on attempt %d: session=%s", attempt, sessionID,
 				)
 			}
