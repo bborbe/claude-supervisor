@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "item_id": "i1",
+      "interrupt_class": "approve",
+      "payload": "fine",
+      "options": [
+        {
+          "value": "a"
+        }
+      ],
+      "asked_at": "2026-12-13T20:00:00Z",
+      "answered_at": "2026-12-13T20:00:30Z",
+      "answered_by": "operator"
+    },
+    {
+      "item_id": "i2",
+      "payload": "nothing",
+      "options": []
+    }
+  ],
+  "csv": "item_id,class,asked_at,answered_at,wait_seconds,answerer,producer_tier,interrupt_class,provenance_class\ni1,manager-answerable,2026-12-13T20:00:00Z,2026-12-13T20:00:30Z,30.0,operator,unknown,approve,\ni2,noise,,,,<unanswered>,unknown,,\n"
+}
