@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -62,7 +63,7 @@ func Run(ctx context.Context, readingData []byte, opts Options, ledgerPath strin
 	}
 	res := Result{LimitMin: opts.LimitSeconds / 60, Live: len(rows)}
 	if lockErr := WithLedgerLock(ctx, ledgerPath, func(ctx context.Context) error {
-		ledger, readErr := ReadLedger(ctx, ledgerPath)
+		ledger, readErr := ReadLedger(ctx, readPathFor(ledgerPath))
 		if readErr != nil {
 			return readErr
 		}
@@ -82,6 +83,29 @@ func Run(ctx context.Context, readingData []byte, opts Options, ledgerPath strin
 		return Result{}, lockErr
 	}
 	return res, nil
+}
+
+// readPathFor returns the file a run reads its ledger from.
+//
+// It is ledgerPath itself, except when ledgerPath is the default and no ledger
+// exists there yet while the legacy `~/.claude/state` one does: a ledger written
+// before the move still suppresses its nudges. The write still goes to
+// ledgerPath, so the first tick after the move migrates the file.
+func readPathFor(ledgerPath string) string {
+	if ledgerPath == "" || ledgerPath != DefaultLedgerPath() {
+		return ledgerPath
+	}
+	if _, err := os.Stat(ledgerPath); !os.IsNotExist(err) {
+		return ledgerPath
+	}
+	legacy := LegacyLedgerPath()
+	if legacy == "" {
+		return ledgerPath
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		return ledgerPath
+	}
+	return legacy
 }
 
 // SummaryLine renders the one summary line the round's parser reads.
