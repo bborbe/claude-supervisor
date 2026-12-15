@@ -12,6 +12,9 @@ package fleetboard
 
 import (
 	"context"
+	"time"
+
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/errors"
 )
@@ -40,6 +43,10 @@ type Options struct {
 	// as stuck. The Python default is 20.
 	StuckMin int
 }
+
+// clock is the package's clock seam: the injected getter, never a direct time.Now()
+// (go-time/no-time-now-direct).
+var clock = func() time.Time { return libtime.NewCurrentDateTime().Now().Time() }
 
 // ErrNotPorted marks a mode whose behaviour has not been ported yet. It is an
 // explicit refusal, never a silent empty answer.

@@ -277,7 +277,7 @@ func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]str
 	// One audit line per boundary call, success or failure — the rule
 	// go-logging/external-call-logs-response. glog writes to its own sink, not
 	// stderr, so this adds nothing to the board's byte-identical stderr.
-	start := time.Now()
+	start := clock()
 	out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
 	if err != nil {
 		glog.V(2).Infof("exec wezterm cli list elapsed_ms=%d err=%v", time.Since(start).Milliseconds(), err)

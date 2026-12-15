@@ -72,7 +72,7 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		FromTranscript: fromTranscript,
 		Ages:           func(registry Registry) map[string]*float64 { return defaultAges(registry, ages) },
 		ExitRecord: func(managers map[string]string, panes map[string]string, panesRead bool) any {
-			return exitrecord.LiveCoverage(exitrecord.Config{}, managers, panes, panesRead, time.Now())
+			return exitrecord.LiveCoverage(exitrecord.Config{}, managers, panes, panesRead, clock())
 		},
 		// The transcript-fresh set is the INDEPENDENT half of the coverage assertion,
 		// so it is read from the transcript tree and never from the registry. It was a
@@ -139,7 +139,7 @@ func defaultNeedsSource(ctx context.Context, stateDir string) func() []FeedRecor
 		if err != nil {
 			return nil
 		}
-		_, all, err := sweepgate.ReadFeedRecords(ctx, cfg, time.Now())
+		_, all, err := sweepgate.ReadFeedRecords(ctx, cfg, clock())
 		if err != nil {
 			return nil
 		}
@@ -193,7 +193,7 @@ func defaultPostedCloser(stateDir string) func(string) string {
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			return ""
 		}
-		now := float64(time.Now().Unix())
+		now := float64(clock().Unix())
 		if math.IsNaN(rec.TS) || math.IsInf(rec.TS, 0) {
 			return ""
 		}
@@ -252,7 +252,7 @@ func defaultSignals(ctx context.Context,
 		Tool:           Load("tool", stateDir, own, nil),
 		WaitIDs:        waits,
 		StuckMin:       stuckMin,
-		Now:            time.Now(),
+		Now:            clock(),
 		TranscriptAge:  ages.Age,
 		FromTranscript: fromTranscript,
 		PostedCloser:   defaultPostedCloser(stateDir),
@@ -278,7 +278,7 @@ func defaultAges(registry Registry, ages *transcriptage.Reader) map[string]*floa
 func defaultHeartbeat() map[string]bool {
 	out := map[string]bool{}
 	workers, _ := liveworkers.ReadLive(
-		liveworkers.HeartbeatDir(), liveworkers.TTLSeconds*time.Second, time.Now())
+		liveworkers.HeartbeatDir(), liveworkers.TTLSeconds*time.Second, clock())
 	for _, w := range workers {
 		// A stamp in the `unknown` state is deliberately NOT a row: the cluster could
 		// not be read, so neither running nor idle is true of it.

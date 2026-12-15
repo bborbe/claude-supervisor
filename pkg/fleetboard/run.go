@@ -307,7 +307,7 @@ func printExitRecord(stderr io.Writer, record any) {
 	// stop and every pane above stays unrecorded. This board is what renders it, which
 	// is the whole reason the heartbeat is a file and not a probe. It was never emitted
 	// before 2026-12-13 — the port dropped the Python's `keeper_line(keeper_health())`.
-	state, age := exitrecord.KeeperHealth(exitrecord.Config{}, time.Now(), "")
+	state, age := exitrecord.KeeperHealth(exitrecord.Config{}, clock(), "")
 	if line, found := exitrecord.KeeperLine(state, age); found {
 		fmt.Fprintln(stderr, line)
 	}
