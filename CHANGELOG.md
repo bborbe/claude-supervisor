@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.498.0
 
 - fix: **`task-standdown --session` writes `running: false` again, and writes it FIRST — the port had dropped the key every current reader prefers.** The Python stamped `running: false`, then `stopped: true`, then `stop_date`, and the order is load-bearing: a `stopped: true` written before a FAILED `running` write sits beside a stale `running: true` that wins, so the stop reports success and reads as running. The Go port wrote only `stopped` and `stop_date` — the preferred signal was dead on write, and a stop could read as running. Restored, with the date kept informational (a lost `stop_date` is reported and does not undo the stop, because `stopped`/`running` are what every reader gates on). `leafTaskIndex` joins `leafFieldWriter` as a seam so the three cases assert verdicts instead of calling the real fleet. Task: 5c105193-fba3-43f0-bd78-353f526b4797
 
