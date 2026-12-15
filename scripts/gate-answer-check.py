@@ -28,7 +28,9 @@ Three card kinds, one verdict line each — `kind` says which:
   1. the key — `dedup_key` starts `command-approval:` (the class alone is self-report)
   2. the target — the stored `target` is `goal:<a goal this manager serves>` or
      `topic:<a topic this manager serves>` (`manager_subjects()`), derived from `--self`; a
-     card targeted at another subject, or `fleet`, is not this manager's
+     card targeted at another subject is not this manager's. `fleet` is a subject only for
+     the registered Fleet Manager (`Scope.is_fleet_manager`) — the escalation ladder put the
+     card there, so it is that manager's to answer and no other manager's.
   3. the command tier — the fenced command re-classifies `manager` or `allowlist` through
      the same `permission-tier.py` `tier_for("Bash", …)` the park path uses, and runs no
      script file; an operator verdict, a failed call or a timeout all fail closed to the
@@ -297,6 +299,9 @@ def _load(name, filename):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
 
 
 def stricter(a, b):
@@ -601,7 +606,8 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
     if producer in holds:
         return done(ESCALATE, "session carries an operator hold")
 
-    own, why = own_mod.verdict(self_id, producer, ledger, scope=scope)
+    own, why = own_mod.verdict(self_id, producer, ledger, scope=scope,
+                               target=item.get("target"))
     if not own:
         if (claims or {}).get(producer) == self_id and self_id:
             why = "adopted by this session (ownership claim)"
@@ -806,6 +812,13 @@ def manager_subjects(scope):
     the `## Goals` list on the page that stamps it, so a card for a goal its topic does not
     declare is still `target … is not this manager's subject`.
     """
+    # ⚠️ **The fleet tier's subject IS the routing decision, and ONLY that.** Its
+    # `self_goals` is every goal the vault walk saw — the scope branch needs a non-empty
+    # `own_titles` to resolve at all — so deriving subjects from it would hand a
+    # fleet-spawned worker's goal-targeted approve card to the fleet manager, the blanket
+    # widening `admission()` refuses. Return `{"fleet"}` and nothing else.
+    if getattr(scope, "is_fleet_manager", False):
+        return {"fleet"}
     subjects = {"goal:%s" % g for g in getattr(scope, "self_goals", None) or []}
     subjects |= {"topic:%s" % t for t in getattr(scope, "self_topics", None) or []}
     return subjects
@@ -1046,7 +1059,9 @@ def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
 def _get_json(url):
     """Parsed body, `{}` on a 404, `None` on any other failure."""
     try:
-        with urllib.request.urlopen(url, timeout=TIMEOUT) as resp:
+        with urllib.request.urlopen(
+            url, timeout=TIMEOUT, context=store_tls._ssl_context()
+        ) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as err:
         return {} if err.code == 404 else None
