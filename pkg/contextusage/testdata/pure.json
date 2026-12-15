@@ -1,0 +1,298 @@
+{
+  "bar": [
+    {
+      "pct": 0,
+      "width": 10,
+      "expected": "░░░░░░░░░░"
+    },
+    {
+      "pct": 5,
+      "width": 10,
+      "expected": "░░░░░░░░░░"
+    },
+    {
+      "pct": 33,
+      "width": 10,
+      "expected": "███░░░░░░░"
+    },
+    {
+      "pct": 50,
+      "width": 10,
+      "expected": "█████░░░░░"
+    },
+    {
+      "pct": 99,
+      "width": 10,
+      "expected": "█████████░"
+    },
+    {
+      "pct": 100,
+      "width": 10,
+      "expected": "██████████"
+    },
+    {
+      "pct": 150,
+      "width": 10,
+      "expected": "██████████"
+    },
+    {
+      "pct": 50,
+      "width": 4,
+      "expected": "██░░"
+    },
+    {
+      "pct": 50,
+      "width": 20,
+      "expected": "██████████░░░░░░░░░░"
+    }
+  ],
+  "age": [
+    {
+      "ts": null,
+      "expected": "0m"
+    },
+    {
+      "ts": 0,
+      "expected": "0m"
+    },
+    {
+      "ts": 1799999970.0,
+      "expected": "0m"
+    },
+    {
+      "ts": 1799996460.0,
+      "expected": "59m"
+    },
+    {
+      "ts": 1799996400.0,
+      "expected": "1h00m"
+    },
+    {
+      "ts": 1799996339.0,
+      "expected": "1h01m"
+    },
+    {
+      "ts": 1799913600.0,
+      "expected": "24h00m"
+    }
+  ],
+  "pane_state": [
+    {
+      "pane": "7",
+      "live": [
+        "7",
+        "8"
+      ],
+      "expected": [
+        "7",
+        true,
+        false
+      ]
+    },
+    {
+      "pane": "7",
+      "live": [
+        "8"
+      ],
+      "expected": [
+        "—",
+        false,
+        true
+      ]
+    },
+    {
+      "pane": null,
+      "live": [
+        "7"
+      ],
+      "expected": [
+        "—",
+        false,
+        false
+      ]
+    },
+    {
+      "pane": "?",
+      "live": [
+        "7"
+      ],
+      "expected": [
+        "—",
+        false,
+        false
+      ]
+    },
+    {
+      "pane": "7",
+      "live": null,
+      "expected": [
+        "?",
+        false,
+        false
+      ]
+    },
+    {
+      "pane": "7",
+      "live": [],
+      "expected": [
+        "—",
+        false,
+        true
+      ]
+    },
+    {
+      "pane": "",
+      "live": [
+        "7"
+      ],
+      "expected": [
+        "—",
+        false,
+        false
+      ]
+    }
+  ],
+  "is_candidate": [
+    {
+      "label": "idle-live",
+      "r": {
+        "blocked": false,
+        "busy": false,
+        "self": false,
+        "alive": true,
+        "addressable": true
+      },
+      "expected": true
+    },
+    {
+      "label": "busy",
+      "r": {
+        "blocked": false,
+        "busy": true,
+        "self": false,
+        "alive": true,
+        "addressable": true
+      },
+      "expected": false
+    },
+    {
+      "label": "blocked",
+      "r": {
+        "blocked": true,
+        "busy": false,
+        "self": false,
+        "alive": true,
+        "addressable": true
+      },
+      "expected": false
+    },
+    {
+      "label": "self",
+      "r": {
+        "blocked": false,
+        "busy": false,
+        "self": true,
+        "alive": true,
+        "addressable": true
+      },
+      "expected": false
+    },
+    {
+      "label": "dead",
+      "r": {
+        "blocked": false,
+        "busy": false,
+        "self": false,
+        "alive": false,
+        "addressable": true
+      },
+      "expected": false
+    },
+    {
+      "label": "unaddressable",
+      "r": {
+        "blocked": false,
+        "busy": false,
+        "self": false,
+        "alive": true,
+        "addressable": false
+      },
+      "expected": false
+    }
+  ],
+  "used_tokens": [
+    {
+      "label": "has-size",
+      "rec": {
+        "context_window_size": 200000
+      },
+      "pct": 50.0,
+      "expected": 100000
+    },
+    {
+      "label": "no-size",
+      "rec": {},
+      "pct": 50.0,
+      "expected": null
+    },
+    {
+      "label": "zero-size",
+      "rec": {
+        "context_window_size": 0
+      },
+      "pct": 50.0,
+      "expected": null
+    }
+  ],
+  "bound": [
+    {
+      "label": "pct-over",
+      "rec": {},
+      "pct": 80.0,
+      "threshold": 70.0,
+      "tokens": null,
+      "verdict": true,
+      "label_out": "70%"
+    },
+    {
+      "label": "pct-under",
+      "rec": {},
+      "pct": 50.0,
+      "threshold": 70.0,
+      "tokens": null,
+      "verdict": false,
+      "label_out": "70%"
+    },
+    {
+      "label": "tokens-over",
+      "rec": {
+        "context_window_size": 1000000
+      },
+      "pct": 60.0,
+      "threshold": 70.0,
+      "tokens": 500000,
+      "verdict": true,
+      "label_out": "500k tokens"
+    },
+    {
+      "label": "tokens-under",
+      "rec": {
+        "context_window_size": 1000000
+      },
+      "pct": 40.0,
+      "threshold": 70.0,
+      "tokens": 500000,
+      "verdict": false,
+      "label_out": "500k tokens"
+    },
+    {
+      "label": "tokens-unknown",
+      "rec": {},
+      "pct": 90.0,
+      "threshold": 70.0,
+      "tokens": 500000,
+      "verdict": null,
+      "label_out": "500k tokens"
+    }
+  ]
+}
