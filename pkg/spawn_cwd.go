@@ -519,6 +519,36 @@ type VaultTaskRows interface {
 	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
 }
 
+// VaultTaskRowsProjected is the optional narrow half of VaultTaskRows: a
+// vault-scoped list narrowed to the named JSON fields.
+//
+// It is an optional interface rather than a second method on VaultTaskRows
+// because every test fake in the tree implements VaultTaskRows, and a fake that
+// cannot project simply does not satisfy this one — taskRowByTitle then falls
+// back to ListVault. HTTPVaultAPIClient satisfies it.
+type VaultTaskRowsProjected interface {
+	ListVaultFields(
+		ctx context.Context,
+		kind string,
+		vault string,
+		fields []string,
+	) ([]VaultAPIRow, error)
+}
+
+// taskRowLookupFields are the row fields every taskRowByTitle caller reads: the
+// title the lookup matches, the status the resume guard checks, the session id
+// it compares, and the launcher the headless spawn resolves. Measured
+// 2026-12-14: private-personal's task list is 13.98 MB full and 3.55 MB
+// projected to these six fields.
+var taskRowLookupFields = []string{
+	"id",
+	"title",
+	"status",
+	"vault",
+	"claude_session_id",
+	"launcher",
+}
+
 // taskRowByTitle returns the row whose title matches task.
 //
 // The spawn body carries the task TITLE, never a path, so the title is the only
@@ -530,9 +560,32 @@ func taskRowByTitle(
 	rows VaultTaskRows,
 	vaultName, task string,
 ) (VaultAPIRow, bool, error) {
-	// Delegates to the kind-parameterised resolver so the open-page reader and the
-	// spawn readers cannot drift on what "matches a title" means.
-	return RowByTitle(ctx, rows, "task", vaultName, task)
+	title := strings.TrimSpace(task)
+	vault := strings.TrimSpace(vaultName)
+	if title == "" || vault == "" {
+		return VaultAPIRow{}, false, nil
+	}
+	// A nil client is an unreadable index, not "no rows": a daemon started without
+	// one must fail closed rather than report that no task claims a session.
+	if rows == nil {
+		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
+	}
+	var list []VaultAPIRow
+	var err error
+	if projected, ok := rows.(VaultTaskRowsProjected); ok {
+		list, err = projected.ListVaultFields(ctx, "task", vault, taskRowLookupFields)
+	} else {
+		list, err = rows.ListVault(ctx, "task", vault)
+	}
+	if err != nil {
+		return VaultAPIRow{}, false, err
+	}
+	for _, row := range list {
+		if strings.TrimSpace(row.Title) == title {
+			return row, true, nil
+		}
+	}
+	return VaultAPIRow{}, false, nil
 }
 
 // TaskLauncher returns the launcher a task names in its own `launcher:`

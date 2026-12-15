@@ -64,3 +64,100 @@ func vaultListFixture(n int) []byte {
 	sb.WriteString(`]}`)
 	return []byte(sb.String())
 }
+
+// BenchmarkListVaultProjectedDecode measures the vault-scoped list the spawn
+// path reads: the full row list against the field projection taskRowByTitle
+// asks for. Measured 2026-12-14 on the live index: the private-personal task
+// list is 15 989 rows, 15.04 MB full and 3.28 MB projected to the six lookup
+// fields.
+func BenchmarkListVaultProjectedDecode(b *testing.B) {
+	const rows = 16000
+	full := vaultLiveTaskListFixture(rows)
+	projected := vaultProjectedTaskListFixture(rows)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("fields") != "" {
+			_, _ = w.Write(projected)
+			return
+		}
+		_, _ = w.Write(full)
+	}))
+	defer server.Close()
+
+	client := HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+	ctx := context.Background()
+
+	b.Run("full", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			list, err := client.ListVault(ctx, "task", "private-personal")
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(list) != rows {
+				b.Fatalf("expected %d rows, got %d", rows, len(list))
+			}
+		}
+	})
+	b.Run("projected", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			list, err := client.ListVaultFields(ctx, "task", "private-personal", taskRowLookupFields)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(list) != rows {
+				b.Fatalf("expected %d rows, got %d", rows, len(list))
+			}
+		}
+	})
+}
+
+// vaultLiveTaskListFixture renders `n` task rows in the shape the live index
+// serves (measured 2026-12-14: 15 989 private-personal rows, 15.04 MB).
+func vaultLiveTaskListFixture(n int) []byte {
+	var sb strings.Builder
+	sb.WriteString(`{"items":[`)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb,
+			`{"id":"fe79e8f3-%04d","title":"A Closer Naming an Unanswerable Gate Freezes a Headless Worker With No Exit %d",`+
+				`"path":"25 Tasks/A Closer Naming an Unanswerable Gate Freezes a Headless Worker With No Exit %d.md",`+
+				`"status":"completed","phase":"done","task_type":"","stage":"","assignee":"bborbe",`+
+				`"goals":["[[No Session Sits Idle Unnoticed and a Lapsed Manager Is Detected]]"],`+
+				`"cluster":null,"flag":false,"running":false,"vault":"private-personal",`+
+				`"updated_at":"2026-12-14T16:48:01.540973553Z","completed_date":"2026-11-06T02:15:42.640356+01:00",`+
+				`"blocked_by":[],"priority":3,"due_date":null,"planned_date":null,`+
+				`"claude_session_id":"be26bd09-8487-403a-9de4-02947fa3f8e2",`+
+				`"jira":null,"mode":"headless","role":"agent","stopped":false,"flag_set_by":"",`+
+				`"open_questions":[],"metrics_sessions":["be26bd09-8487-403a-9de4-02947fa3f8e2",`+
+				`"c1d3a4e5-1111-4222-8333-944455556666"],"progress_hash":"5cb44052b622a1bf","met":"14/14",`+
+				`"target_vault":"","created_by":"","recurring":"","launcher":"","defer_date":""}`,
+			i, i, i)
+	}
+	sb.WriteString(`]}`)
+	return []byte(sb.String())
+}
+
+// vaultProjectedTaskListFixture renders `n` rows of the task lookup projection —
+// the six fields taskRowByTitle requests.
+func vaultProjectedTaskListFixture(n int) []byte {
+	var sb strings.Builder
+	sb.WriteString(`{"items":[`)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb,
+			`{"id":"fe79e8f3-%04d","title":"A Closer Naming an Unanswerable Gate Freezes a Headless Worker With No Exit %d",`+
+				`"status":"completed","vault":"private-personal",`+
+				`"claude_session_id":"be26bd09-8487-403a-9de4-02947fa3f8e2","launcher":""}`,
+			i, i)
+	}
+	sb.WriteString(`]}`)
+	return []byte(sb.String())
+}
