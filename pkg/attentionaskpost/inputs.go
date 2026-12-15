@@ -42,7 +42,6 @@ func (e ConfigRefusedError) Error() string { return e.Message }
 
 // SubjectPageError is the `subject_of` `SystemExit` class: its message ALREADY
 // carries the `REFUSED: ` prefix; the runner prints it to STDERR and exits 1.
-// ⚠️ The prefix lives in the message, not the runner — one printer would double it.
 type SubjectPageError struct {
 	Message string
 }
@@ -100,8 +99,7 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 		return "", err
 	}
 	deadline := now.Add(time.Duration(ttl * float64(time.Hour)))
-	// ⚠️ Python's isoformat() omits the fraction at zero microseconds; Go's ".999999"
-	// would trim trailing zeros and diverge.
+// ⚠️ Python's isoformat() omits the fraction at zero microseconds; Go's ".999999" diverges.
 	if deadline.Nanosecond()/1000 == 0 {
 		return deadline.Format("2006-01-02T15:04:05-07:00"), nil
 	}
@@ -120,16 +118,14 @@ func isHexFloat(raw string) bool {
 func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 	// ⚠️ Python's `fromisoformat` is broader than RFC3339: space separator, comma
 	// decimal mark, offset without minutes (`+00`) or colon (`+0000`), the basic
-	// `20261215T120000` form and ISO week dates. A bare RFC3339 parse would refuse
-	// those as "not an RFC3339 timestamp" where Python accepted and posted them.
+	// `20261215T120000` form and ISO week dates.
 	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "Z", "+00:00"), " ", "T")
 	normalized = strings.ReplaceAll(normalized, ",", ".")
 
 	parsed, ok := parseISOWithOffset(normalized)
 	if !ok {
-		// ⚠️ Python's `fromisoformat` accepts a naive timestamp, so the "no timezone
-		// offset" refusal is reachable there; Go's offset-bearing layouts reject it
-		// outright, so the naive forms are probed separately.
+		// ⚠️ Python's `fromisoformat` accepts a naive timestamp, so this refusal class
+		// is reachable there; Go's offset-bearing layouts reject it outright.
 		if isNaiveISO(normalized) {
 			return "", ConfigRefusedError{Message: fmt.Sprintf(
 				"--expires-at %s carries no timezone offset, so it cannot be compared "+
@@ -195,8 +191,8 @@ func isNaiveISO(normalized string) bool {
 			return true
 		}
 	}
-	// ISO week date, e.g. 2026-W51-2. Go has no layout for it.
-	// ⚠️ Range-checked: Python rejects week 54/00 and day 8/0.
+	// ISO week date, e.g. 2026-W51-2 (Go has no layout); range-checked: Python
+	// rejects week 54/00 and day 8/0.
 	if len(normalized) == 10 && normalized[4] == '-' && normalized[5] == 'W' &&
 		normalized[8] == '-' {
 		week, weekErr := strconv.Atoi(normalized[6:8])
@@ -240,8 +236,7 @@ func BuildOptions(labels []string, recommended string) ([]Option, error) {
 }
 
 // SubjectOf parses `--subject-page kind:vault:name` into the store's `subject` object.
-// ⚠️ Split from the LEFT with a limit of 3, so a page title's own colons stay intact
-// ("Re: the 2026-12-09 probe"). An empty value means the card is about itself.
+// ⚠️ Split from the LEFT with a limit of 3, so a page title's own colons stay intact.
 func SubjectOf(value string) (*Subject, error) {
 	raw := strings.TrimSpace(value)
 	if raw == "" {
@@ -270,8 +265,8 @@ func allNonEmpty(parts []string) bool {
 	return true
 }
 
-// ResolvedSessionID is the session id of whoever is running this arm, or "". "" is a
-// real case — a spawned child is deliberately stripped of the variable.
+// ResolvedSessionID is the session id of whoever is running this arm, or "" (a spawned
+// child is deliberately stripped of the variable).
 func ResolvedSessionID(environ map[string]string) string {
 	return environ[sessionIDEnv]
 }
