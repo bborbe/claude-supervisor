@@ -125,6 +125,37 @@ class Comparison(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0][2], ["bborbe/attention-controller#588"])
 
+    def test_same_topic_is_a_candidate(self):
+        found = self.pairs([
+            ("Alpha Task", "", "The Topic alerts-fire Queue carries the event."),
+            ("Beta Task", "", "The Topic alerts-fire Queue is backed up."),
+        ])
+        self.assertEqual(len(found), 1)
+        self.assertIn("Topic alerts-fire", found[0][2])
+
+    def test_same_queue_is_a_candidate(self):
+        found = self.pairs([
+            ("Alpha Task", "", "Drain Queue attention-events before restart."),
+            ("Beta Task", "", "Queue attention-events is growing."),
+        ])
+        self.assertEqual(len(found), 1)
+        self.assertIn("Queue attention-events", found[0][2])
+
+    def test_bare_pr_attaches_to_sole_repo(self):
+        found = self.pairs([
+            ("Alpha Task", "", "`bborbe/attention-controller` is the repo. PR #588 adds the view."),
+            ("Beta Task", "", "PR #588 in `bborbe/attention-controller` is reviewed."),
+        ])
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][2], ["bborbe/attention-controller#588"])
+
+    def test_bare_pr_does_not_attach_when_two_repos_are_named(self):
+        found = self.pairs([
+            ("Alpha Task", "", "`bborbe/vault-ui` and `bborbe/attention-controller`. PR #588."),
+            ("Beta Task", "", "PR #588."),
+        ])
+        self.assertEqual(found, [])
+
     def test_empty_input_yields_no_candidates(self):
         self.assertEqual(self.pairs([]), [])
 
@@ -219,6 +250,22 @@ class CommandLine(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("UNKNOWN", proc.stdout)
+
+    def test_malformed_stdin_line_fails_loud(self):
+        proc = self.run_script(stdin_text=f"Alpha Task {self.a}\n")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("UNKNOWN", proc.stdout)
+
+    def test_documented_printf_command_passes_real_tabs(self):
+        """The Step 2c command must emit a real tab, not the literal `\\t`."""
+        proc = subprocess.run(
+            ["bash", "-c", f"""printf '%s\\t%s\\n' "Alpha Task" "{self.a}" "Beta Task" "{self.b}" | python3 "{_SCRIPT}" --stdin"""],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Alpha Task ↔ Beta Task", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -85,7 +85,7 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
 
 6. **Collision candidates (Step 2c).** Pipe the step-4 session→task-file mapping to the script (one `<name>\t<path>` line per session with a resolved task file):
    ```bash
-   printf '%s\n' "<name>\t<path>" ... | python3 $P/collision-candidates.py --stdin || {
+   printf '%s\t%s\n' "<name>" "<path>" ... | python3 $P/collision-candidates.py --stdin || {
        echo "⚠️ COLLISION CHECK FAILED — the collision section of this sweep is UNKNOWN, not clean."
        exit 1
      }
