@@ -153,6 +153,8 @@ var _ = Describe("GitShapeAllows", func() {
 	root := tempRepo(map[string]string{})
 	roots := []string{root}
 	inside := root
+	outside := tempRepo(map[string]string{})
+	Expect(os.Symlink(outside, filepath.Join(root, "escape"))).To(Succeed())
 
 	DescribeTable("approves only read-only, static, under-root invocations",
 		func(values []string, cwd string, allowed bool) {
@@ -177,6 +179,33 @@ var _ = Describe("GitShapeAllows", func() {
 		Entry("ls-remote with a URL operand",
 			[]string{"ls-remote", "https://example.com/x"}, inside, false),
 		Entry("a pathspec after --", []string{"diff", "--", "a:b"}, inside, true),
+		Entry("an absolute operand under the root",
+			[]string{"-C", inside, "diff", "--", filepath.Join(inside, "a.go")}, inside, true),
+		Entry("an absolute operand outside the root",
+			[]string{"-C", inside, "diff", "--", "/etc/passwd"}, inside, false),
+		Entry("the relative pathspec fixture",
+			[]string{"-C", inside, "grep", "-n", "actionable_signature", "origin/master", "--", "scripts/manager-predispatch.py"},
+			inside, true),
+		Entry("a relative operand with no -C resolves against the cwd",
+			[]string{"grep", "-n", "actionable_signature", "--", "scripts/manager-predispatch.py"},
+			inside, true),
+		Entry("show HEAD with no -C",
+			[]string{"show", "HEAD"}, inside, true),
+		Entry("grep with no -C",
+			[]string{"grep", "foo"}, inside, true),
+		Entry("a relative operand with a cwd outside the root",
+			[]string{"grep", "-n", "actionable_signature", "--", "scripts/manager-predispatch.py"},
+			"/tmp", false),
+		Entry("a relative operand escaping through a symlink",
+			[]string{"-C", inside, "grep", "-f", "escape/passwd"}, inside, false),
+		Entry("a relative operand escaping through a cwd symlink",
+			[]string{"grep", "-f", "escape/passwd"}, inside, false),
+		Entry("a relative long-option value escaping through a symlink",
+			[]string{"-C", inside, "grep", "--pathspec-from-file=escape/list"}, inside, false),
+		Entry("a relative long-option value escaping through a cwd symlink",
+			[]string{"grep", "--pathspec-from-file=escape/list"}, inside, false),
+		Entry("a relative operand inside the root",
+			[]string{"-C", inside, "grep", "-f", "notes.txt"}, inside, true),
 	)
 })
 
