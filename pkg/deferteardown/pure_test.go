@@ -156,25 +156,16 @@ func toRows(rows []rebaseRow) []deferteardown.Row { return rows }
 
 var _ = ginkgo.Describe("the subject tree", func() {
 	// A topic with two goals; one task belongs to BOTH, so it has two parents.
-	pages := map[string]string{
-		"topic:T":     "---\nstatus: in_progress\nclaude_session_id: t1\n---\n## Goals\n- [[G1]]\n- [[G2]]\n",
-		"goal:G1":     "---\nstatus: in_progress\nclaude_session_id: g1\n---\n# Tasks\n- [[Shared]]\n- [[Only1]]\n",
-		"goal:G2":     "---\nstatus: in_progress\nclaude_session_id: g2\n---\n# Tasks\n- [[Shared]]\n",
-		"task:Shared": "---\nstatus: in_progress\nclaude_session_id: s1\n---\nbody\n",
-		"task:Only1":  "---\nstatus: completed\nclaude_session_id: s2\n---\nbody\n",
-	}
-	find := func(kind, name string) string {
-		if _, ok := pages[kind+":"+name]; ok {
-			return kind + ":" + name
-		}
-		return ""
-	}
-	readPage := func(path string) (map[string]string, string) {
-		return deferteardown.Frontmatter(pages[path])
-	}
+	pages := fakePages{docs: map[string]fakeDoc{
+		"topic:T":     {sessionID: "t1", status: "in_progress", body: "## Goals\n- [[G1]]\n- [[G2]]\n"},
+		"goal:G1":     {sessionID: "g1", status: "in_progress", body: "# Tasks\n- [[Shared]]\n- [[Only1]]\n"},
+		"goal:G2":     {sessionID: "g2", status: "in_progress", body: "# Tasks\n- [[Shared]]\n"},
+		"task:Shared": {sessionID: "s1", status: "in_progress", body: "body\n"},
+		"task:Only1":  {sessionID: "s2", status: "completed", body: "body\n"},
+	}}
 
 	ginkgo.It("walks the topic tree and dedupes by session", func() {
-		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, nil)
+		got := deferteardown.BuildTree("topic", "T", pages)
 		// t1, g1, g2, s1 — Only1 is completed and s2 never enters.
 		gomega.Expect(got).To(gomega.HaveLen(4))
 		seen := map[string]string{}
@@ -188,7 +179,7 @@ var _ = ginkgo.Describe("the subject tree", func() {
 	})
 
 	ginkgo.It("gives a shared task BOTH parents", func() {
-		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, nil)
+		got := deferteardown.BuildTree("topic", "T", pages)
 		for _, node := range got {
 			if node.SessionID != "s1" {
 				continue
@@ -203,31 +194,19 @@ var _ = ginkgo.Describe("the subject tree", func() {
 })
 
 var _ = ginkgo.Describe("the frontmatter topic membership", func() {
-	pages := map[string]string{
-		"topic:T": "---\nstatus: in_progress\nclaude_session_id: t1\n---\n## Goals\n- [[G2]]\n",
-		"goal:G1": "---\nstatus: in_progress\nclaude_session_id: g1\ntopics:\n    - '[[T]]'\n---\n# Tasks\n- [[T1]]\n",
-		"goal:G2": "---\nstatus: in_progress\nclaude_session_id: g2\ntopics:\n    - '[[T]]'\n---\n# Tasks\n",
-		"goal:G3": "---\nstatus: in_progress\nclaude_session_id: g3\ntopics:\n    - '[[Other]]'\n---\n# Tasks\n",
-		"task:T1": "---\nstatus: in_progress\nclaude_session_id: s1\n---\nbody\n",
-	}
-	find := func(kind, name string) string {
-		if _, ok := pages[kind+":"+name]; ok {
-			return kind + ":" + name
-		}
-		return ""
-	}
-	readPage := func(path string) (map[string]string, string) {
-		return deferteardown.Frontmatter(pages[path])
-	}
-	listPages := func(kind string) []string {
-		if kind != "goal" {
-			return nil
-		}
-		return []string{"G1", "G2", "G3"}
+	pages := fakePages{
+		docs: map[string]fakeDoc{
+			"topic:T": {sessionID: "t1", status: "in_progress", body: "## Goals\n- [[G2]]\n"},
+			"goal:G1": {sessionID: "g1", status: "in_progress", topics: "[[T]]", body: "# Tasks\n- [[T1]]\n"},
+			"goal:G2": {sessionID: "g2", status: "in_progress", topics: "[[T]]", body: "# Tasks\n"},
+			"goal:G3": {sessionID: "g3", status: "in_progress", topics: "[[Other]]", body: "# Tasks\n"},
+			"task:T1": {sessionID: "s1", status: "in_progress", body: "body\n"},
+		},
+		names: map[string][]string{"goal": {"G1", "G2", "G3"}},
 	}
 
 	ginkgo.It("finds a goal tagged only through frontmatter topics:", func() {
-		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, listPages)
+		got := deferteardown.BuildTree("topic", "T", pages)
 		seen := map[string]string{}
 		for _, node := range got {
 			seen[node.SessionID] = node.Tier
@@ -239,7 +218,7 @@ var _ = ginkgo.Describe("the frontmatter topic membership", func() {
 	})
 
 	ginkgo.It("lists a goal found both ways exactly once", func() {
-		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage, listPages)
+		got := deferteardown.BuildTree("topic", "T", pages)
 		count := 0
 		for _, node := range got {
 			if node.SessionID == "g2" {
@@ -250,12 +229,9 @@ var _ = ginkgo.Describe("the frontmatter topic membership", func() {
 			"a goal listed under ## Goals and tagged in frontmatter is one node")
 	})
 
-	ginkgo.It("reads a frontmatter list key as its items", func() {
-		fm, _ := deferteardown.Frontmatter(pages["goal:G1"])
-		gomega.Expect(fm["topics"]).To(gomega.Equal("[[T]]"),
-			"a list value must fold into its key, or the topics: match never fires")
-		gomega.Expect(deferteardown.NamesTopic(fm["topics"], "T")).To(gomega.BeTrue())
-		gomega.Expect(deferteardown.NamesTopic(fm["topics"], "Other")).To(gomega.BeFalse())
+	ginkgo.It("matches a topics: value to the topic it names", func() {
+		gomega.Expect(deferteardown.NamesTopic(pages.docs["goal:G1"].topics, "T")).To(gomega.BeTrue())
+		gomega.Expect(deferteardown.NamesTopic(pages.docs["goal:G1"].topics, "Other")).To(gomega.BeFalse())
 	})
 })
 
@@ -392,32 +368,65 @@ var _ = ginkgo.Describe("the entry point", func() {
 })
 
 var _ = ginkgo.Describe("the subject resolver", func() {
-	readPage := func(path string) (map[string]string, string) {
-		return deferteardown.Frontmatter(map[string]string{
-			"/v/25 Tasks/A.md": "---\nstatus: in_progress\nclaude_session_id: s1\n---\n",
-			"/v/25 Tasks/B.md": "---\nstatus: completed\nclaude_session_id: s1\n---\n",
-			"/v/25 Tasks/C.md": "---\nstatus: in_progress\nclaude_session_id: s2\n---\n",
-			"/v/25 Tasks/D.md": "---\nstatus: in_progress\nclaude_session_id: s1\n---\n",
-		}[path])
-	}
-	list := func(string) []string { return []string{"A.md", "B.md", "C.md", "D.md"} }
+	pages := fakePages{tasks: []deferteardown.SessionTask{
+		{Name: "A", SessionID: "s1", Status: "in_progress"},
+		{Name: "B", SessionID: "s1", Status: "completed"},
+		{Name: "C", SessionID: "s2", Status: "in_progress"},
+		{Name: "D", SessionID: "s1", Status: "in_progress"},
+	}}
 
 	ginkgo.It("prefers a manager registration over the vault scan", func() {
 		reg := func(string) map[string]any {
 			return map[string]any{"branch": "topic", "subject": "T"}
 		}
-		gomega.Expect(deferteardown.ResolveSubject("s1", "/v", reg, list, readPage)).To(
+		gomega.Expect(deferteardown.ResolveSubject("s1", reg, pages)).To(
 			gomega.Equal([]string{"topic", "T", "manager registration"}))
 	})
 
 	ginkgo.It("returns nil when two tasks are anchored, never the first", func() {
 		// s1 owns A (in_progress) and D (in_progress); B is completed and must not count.
-		gomega.Expect(deferteardown.ResolveSubject("s1", "/v", nil, list, readPage)).To(
+		gomega.Expect(deferteardown.ResolveSubject("s1", nil, pages)).To(
 			gomega.BeNil(), "two hits is ambiguous, not a guess")
 	})
 
 	ginkgo.It("finds the single anchored task", func() {
-		gomega.Expect(deferteardown.ResolveSubject("s2", "/v", nil, list, readPage)).To(
+		gomega.Expect(deferteardown.ResolveSubject("s2", nil, pages)).To(
 			gomega.Equal([]string{"task", "C", "anchored task"}))
 	})
 })
+
+// fakeDoc is one page's session id, status, topics value and body.
+type fakeDoc struct {
+	sessionID string
+	status    string
+	topics    string
+	body      string
+}
+
+// fakePages is an in-memory PageReader for the tree and resolver specs.
+type fakePages struct {
+	docs  map[string]fakeDoc
+	names map[string][]string
+	tasks []deferteardown.SessionTask
+}
+
+func (f fakePages) Page(kind, name string) (deferteardown.PageInfo, bool) {
+	doc, ok := f.docs[kind+":"+name]
+	if !ok {
+		return deferteardown.PageInfo{}, false
+	}
+	return deferteardown.PageInfo{
+		SessionID: doc.sessionID,
+		Status:    doc.status,
+		Topics:    doc.topics,
+		Body:      doc.body,
+	}, true
+}
+
+func (f fakePages) PageNames(kind string) []string {
+	return f.names[kind]
+}
+
+func (f fakePages) SessionTasks() []deferteardown.SessionTask {
+	return f.tasks
+}
