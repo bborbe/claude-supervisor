@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"strconv"
 )
 
 // Survivor is a pid this run refused to stop, and why.
@@ -190,14 +189,5 @@ func strField(record map[string]any, keys ...string) string {
 // because `True` is an `int` there; Go's `json` decodes a boolean into `bool`, so the type
 // switch already excludes it — and the port must not accept it as pid 1 either.
 func intField(value any) (int, bool) {
-	switch typed := value.(type) {
-	case float64:
-		return int(typed), typed == float64(int(typed))
-	case int:
-		return typed, true
-	case string:
-		parsed, err := strconv.Atoi(typed)
-		return parsed, err == nil
-	}
-	return 0, false
+	return strictIntField(value)
 }

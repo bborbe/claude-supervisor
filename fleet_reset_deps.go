@@ -11,6 +11,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,11 @@ import (
 
 // acquireLock takes an exclusive sidecar flock on path.
 func acquireLock(path string) (func(), error) {
+	if parent := filepath.Dir(path); parent != "" && parent != "." {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return nil, err
+		}
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

@@ -4,7 +4,10 @@
 
 package fleetreset
 
-import "path/filepath"
+import (
+	"os"
+	"path/filepath"
+)
 
 // Stores are the five stores, under one root so a drill can point the whole verb at a
 // fixture.
@@ -83,6 +86,11 @@ type LockDeps struct {
 func Lock(deps LockDeps, path string, dryRun bool) (func(), error) {
 	if dryRun {
 		return func() {}, nil
+	}
+	if parent := filepath.Dir(path); parent != "" && parent != "." {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return nil, err
+		}
 	}
 	return deps.Acquire(path)
 }

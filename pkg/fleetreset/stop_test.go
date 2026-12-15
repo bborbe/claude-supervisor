@@ -74,10 +74,11 @@ var _ = Describe("fleet-reset stop path", func() {
 		deps := harness([]fleetreset.RegistryEntry{
 			entry("/r/nopid.json", "s1", nil),
 			entry("/r/boolpid.json", "s2", true),
+			entry("/r/strpid.json", "s3", "42"),
 		}, 100, 50, map[int]bool{}, nil, true, false)
 		_, _, _ = fleetreset.StopSessions(deps)
-		Expect(killed).To(BeEmpty(), "a boolean is not a pid")
-		Expect(unlinked).To(HaveLen(2), "stale metadata is cleared")
+		Expect(killed).To(BeEmpty(), "a boolean or numeric string is not a pid")
+		Expect(unlinked).To(HaveLen(3), "stale metadata is cleared")
 	})
 
 	It("refuses a pid whose comm does not match the pattern and KEEPS its entry", func() {

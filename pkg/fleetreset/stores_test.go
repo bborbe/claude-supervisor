@@ -6,6 +6,7 @@ package fleetreset_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -73,20 +74,25 @@ var _ = Describe("fleet-reset stores, wait and lock", func() {
 		release()
 	})
 
-	It("takes the lock when not a dry run, and propagates its error", func() {
+	It("takes the lock when not a dry run, creates its parent, and propagates its error", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "state", "fleet-reset.lock")
 		acquired := false
 		deps := fleetreset.LockDeps{Acquire: func(string) (func(), error) {
 			acquired = true
 			return func() {}, nil
 		}}
-		_, err := fleetreset.Lock(deps, "/r/lock", false)
+		release, err := fleetreset.Lock(deps, path, false)
 		Expect(err).To(BeNil())
 		Expect(acquired).To(BeTrue())
+		release()
+		_, statErr := os.Stat(filepath.Dir(path))
+		Expect(statErr).To(BeNil(), "the state parent is created")
 
 		failing := fleetreset.LockDeps{Acquire: func(string) (func(), error) {
 			return nil, errors.New("flock failed")
 		}}
-		_, err = fleetreset.Lock(failing, "/r/lock", false)
+		_, err = fleetreset.Lock(failing, path, false)
 		Expect(err).To(HaveOccurred())
 	})
 })

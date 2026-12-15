@@ -7,6 +7,7 @@ package fleetreset
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -49,6 +50,11 @@ func Main(args Args, deps MainDeps) int {
 	if !args.DryRun && args.Confirm != ConfirmToken {
 		_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: refusing to act without --confirm %s. "+
 			"Nothing was read and nothing was changed.\n", ConfirmToken)
+		return 2
+	}
+	root := expandHome(args.Root)
+	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) == "/" {
+		_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: refusing invalid root %q\n", args.Root)
 		return 2
 	}
 	stores := deps.Stores(args.Root)

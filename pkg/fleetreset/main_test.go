@@ -58,6 +58,15 @@ var _ = Describe("fleet-reset main", func() {
 		Expect(out.String()).To(ContainSubstring("dry-run"))
 	})
 
+	It("refuses an invalid destructive root", func() {
+		Expect(fleetreset.Main(fleetreset.Args{Root: "/", Confirm: fleetreset.ConfirmToken},
+			deps(nil, nil))).To(Equal(2))
+		Expect(fleetreset.Main(fleetreset.Args{Root: "relative", Confirm: fleetreset.ConfirmToken},
+			deps(nil, nil))).To(Equal(2))
+		Expect(fleetreset.Main(fleetreset.Args{Root: "", Confirm: fleetreset.ConfirmToken},
+			deps(nil, nil))).To(Equal(2))
+	})
+
 	It("refuses --strip-task-links with no task directory", func() {
 		code := fleetreset.Main(fleetreset.Args{
 			Root: "/r", Confirm: fleetreset.ConfirmToken, StripTaskLinks: true,
