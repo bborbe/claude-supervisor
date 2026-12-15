@@ -10,7 +10,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **the MCP answer path's grace-window retry re-reads the card and reposts with the resolver it carries now.** Measured live 2026-12-15 on v0.504.1: a tier-manager park answered at card age 14 s got a claim-mismatch 409 on the first POST and `MANAGER_TIER_ANSWER_GRACE` on the claim-retry POST; after the 120 s wait the worker had resumed and released the hook's claim, so the retry carrying the old `invocation_id` was refused claim-mismatch and the answer was dropped. `answerAfterGrace` now re-reads the item after the wait and reposts with `invocation_id` while a claim is live, the session resolver otherwise. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
 - feat: **`next-focus-answer.py` deleted — the answer-to-plan consumer is Go (`claude-wrapper next-focus-answer`).** `pkg/nextfocus` now carries the CLI, board/frontmatter/weekly parsing, attention-history select-latest, dismissal and consumption-log writes, and `Main` exit codes (0 consumed/nothing, 2 refused). SC2 on real input: Python and Go both exit 0 and print byte-identical output on the add+leave fixture (`next-focus consume: added "My Task" (block 2, picked row 2) — card aaaaaaaa` / `next-focus consume: dismissed "Other Task" — card bbbbbbbb`), with identical weekly-note rewrite and dismissal record; `--json` differs only in temp path names. SC3: probe 1 0 hits, probe 2 runtime negative names the missing script, probe 3 0 dynamic importers. ⚠️ The Python main had a latent `nf.defer_date.as_now` AttributeError (the module exposes `leaf_port.as_now`); Go uses the real `pkg.AsNow` parser. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+
 
 ## v0.504.1
 
