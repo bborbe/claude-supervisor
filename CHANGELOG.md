@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.499.2
 
 - fix: **the due-park tick no longer resumes a watch whose parked session is already live.** `park-event due --json` already prints a per-member liveness word (`live=yes|no|unknown`) and `pkg/parkevent` carries it on `DueWatch.Live`, but `pkg/keepalive_park_event.go`'s `ParkEventWatch` dropped the map and `DueParkWatchProcedure.actOnTask` resumed every non-terminal, unblocked due task — so a live watch was resumed again on every tick, consumed the resume budget and never left the due set (measured 2026-12-15: watch `the-structural-fold-…`, task "Fix Failed CI Build claude-supervisor 2026-12-09", `live: yes`, six `result=resumed` lines 09:17–11:16). The due-park read now returns `DueParkTask{Task, Live}` with the strongest word across a task's watches (`yes` > `unknown` > `no`), and the procedure resumes only a proven `no`; `yes` skips with `reason=live`, `unknown` (or an absent word) with `reason=live-unknown`, never folded into `no`. Change set: `pkg/keepalive_park_event.go`, `pkg/keepalive_due_park_watch.go`, `pkg/keepalive_park_event_test.go`, `pkg/keepalive_due_park_watch_test.go`, `CHANGELOG.md`. Task: aa78f5d0-8737-4ef5-b798-d265a1a27af7
 
