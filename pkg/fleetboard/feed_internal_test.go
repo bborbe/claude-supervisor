@@ -65,4 +65,15 @@ func TestDefaultPostedCloser(t *testing.T) {
 	if v := got("missing"); v != "" {
 		t.Errorf("missing: got %q, want empty", v)
 	}
+
+	// A non-finite or non-positive TTL falls back to the 6 h default, as the
+	// Python's _ttl_from_env does — an "inf" window would never expire.
+	t.Setenv("ATTENTION_POSTED_CLOSER_TTL", "inf")
+	if v := got("stale"); v != "" {
+		t.Errorf("inf TTL: got %q, want empty (default window applies)", v)
+	}
+	t.Setenv("ATTENTION_POSTED_CLOSER_TTL", "-1")
+	if v := got("stale"); v != "" {
+		t.Errorf("negative TTL: got %q, want empty (default window applies)", v)
+	}
 }

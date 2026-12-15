@@ -46,6 +46,15 @@ var _ = ginkgo.Describe("ReclassifyIdle", func() {
 		gomega.Expect(got.Kind).To(gomega.Equal("question"))
 		gomega.Expect(got.Detail).To(gomega.Equal("approve: rm -rf build"))
 	})
+
+	ginkgo.It("normalizes the closer before the nothing and echo tests", func() {
+		idle := fleetboard.FeedRecord{SessionID: "s1", Kind: "idle"}
+		got := fleetboard.ReclassifyIdle(idle, closer("   nothing   "), noPost)
+		gomega.Expect(got.Kind).To(gomega.Equal("idle"), "whitespace-padded nothing stays idle")
+
+		got = fleetboard.ReclassifyIdle(idle, closer("  approve: rm  "), func(string) string { return "approve: rm" })
+		gomega.Expect(got.Kind).To(gomega.Equal("idle"), "padded echo of the posted closer stays idle")
+	})
 })
 
 var _ = ginkgo.Describe("TaskStatusFromCloser", func() {

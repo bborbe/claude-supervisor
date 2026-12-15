@@ -35,6 +35,14 @@ func ReclassifyIdle(rec FeedRecord, fromTranscript func(FeedRecord) string, post
 	if fromTranscript != nil {
 		ask = fromTranscript(rec)
 	}
+	// The Python's `_closer_line` normalizes before returning, so the prefix test and
+	// the posted-closer equality below compare normalized text. The production
+	// `pkg.CloserFromTranscript` returns raw text, so normalize here too — otherwise
+	// an entity-padded or whitespace-varied `nothing` / echo closer is promoted into
+	// an open question (chunked review, 2026-12-15, chunk 9).
+	if ask != "" {
+		ask = NormalizeCloser(ask)
+	}
 	if ask == "" || strings.HasPrefix(ask, "nothing") || IsParkedVerb(ask) {
 		return rec
 	}

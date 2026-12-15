@@ -198,8 +198,12 @@ func defaultPostedCloser(stateDir string) func(string) string {
 			return ""
 		}
 		ttl := 6 * 3600.0
+		// Only a finite POSITIVE window is a window: inf/nan make every comparison
+		// false (never expires), zero or negative silently disables suppression —
+		// anything else falls back to the 6 h default, as the Python's _ttl_from_env
+		// does (chunked review, 2026-12-15, chunk 4).
 		if raw := os.Getenv("ATTENTION_POSTED_CLOSER_TTL"); raw != "" {
-			if v, err := strconv.ParseFloat(raw, 64); err == nil {
+			if v, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
 				ttl = v
 			}
 		}
