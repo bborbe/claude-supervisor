@@ -17,6 +17,8 @@ type CollectSignalsInput struct {
 	// Panes is the live pane set. nil means `wezterm cli list` failed, which cannot
 	// prove a pane is gone.
 	Panes map[string]bool
+	// PaneTitles is pane id -> title from the same read, for the exit-record join.
+	PaneTitles map[string]string
 	// Tool is the `tool` feed, for the stuck predicate.
 	Tool []FeedRecord
 	// WaitIDs is the declared-wait set, which suppresses a nudge.
@@ -46,6 +48,7 @@ type Signals struct {
 	StuckIDs    map[string]bool
 	Attribution map[string]string
 	Panes       map[string]bool
+	PaneTitles  map[string]string
 	PanelIDs    map[string]bool
 	WaitIDs     map[string]bool
 }
@@ -81,6 +84,7 @@ func CollectSignals(in CollectSignalsInput) Signals {
 		StuckIDs:    stuck,
 		Attribution: GateAttribution(toGateRecords(gates), gateIDs),
 		Panes:       in.Panes,
+		PaneTitles:  in.PaneTitles,
 		PanelIDs:    idsOf(panels),
 		WaitIDs:     in.WaitIDs,
 	}

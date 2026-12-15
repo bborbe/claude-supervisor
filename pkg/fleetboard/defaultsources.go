@@ -232,7 +232,14 @@ func defaultSignals(ctx context.Context,
 			liveIDs[sid] = true
 		}
 	}
-	panes, _ := WeztermPanes(ctx)
+	paneTitles, _ := WeztermPanes(ctx)
+	var panes map[string]bool
+	if paneTitles != nil {
+		panes = make(map[string]bool, len(paneTitles))
+		for id := range paneTitles {
+			panes[id] = true
+		}
+	}
 	waits := map[string]bool{}
 	for _, sid := range declaredwait.DeclaredWaitIDs(declaredwait.Config{}) {
 		waits[sid] = true
@@ -241,6 +248,7 @@ func defaultSignals(ctx context.Context,
 		LiveIDs:        liveIDs,
 		Records:        Load("needs", stateDir, own, defaultNeedsSource(ctx, stateDir)),
 		Panes:          panes,
+		PaneTitles:     paneTitles,
 		Tool:           Load("tool", stateDir, own, nil),
 		WaitIDs:        waits,
 		StuckMin:       stuckMin,

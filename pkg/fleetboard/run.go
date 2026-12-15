@@ -130,9 +130,15 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	// The exit-record check: which managers would leave no end line. It is a side
 	// check and never takes the board down — a failure degrades to all-unknown.
 	managers := ManagersOf(namesOf(merged), grouping)
-	paneMap := make(map[string]string, len(signals.Panes))
-	for p := range signals.Panes {
-		paneMap[p] = ""
+	// The exit-record join matches a manager's name to a pane by TITLE, so the map
+	// must carry the titles — a map of ids with "" titles resolves nothing and
+	// misclassifies every manager as unknown (chunked review, 2026-12-15).
+	paneMap := signals.PaneTitles
+	if paneMap == nil {
+		paneMap = make(map[string]string, len(signals.Panes))
+		for p := range signals.Panes {
+			paneMap[p] = ""
+		}
 	}
 	exitRecord := src.ExitRecord(managers, paneMap, signals.Panes != nil)
 	// R3: a failed pane read cannot prove a pane is gone, so every row is kept on the

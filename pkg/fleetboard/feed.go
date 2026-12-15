@@ -234,13 +234,14 @@ func loadSnapshots(stateDir, suffix, ownSession string, covered map[string]bool)
 	return out
 }
 
-// WeztermPanes returns the live pane ids, or a failure reason when the query failed.
+// WeztermPanes returns the live panes (pane id -> title), or a failure reason when the
+// query failed.
 //
 // A failed read is a non-nil failure string, never an empty map: a timeout means the
 // mux is alive and slow, an unreadable socket means it is not answering, and the two
 // want different words. The retry uses the shorter budget, because a read that has
 // already burned the full one is unlikely to need another.
-func WeztermPanes(ctx context.Context) (map[string]bool, PaneFailure) {
+func WeztermPanes(ctx context.Context) (map[string]string, PaneFailure) {
 	failure := PaneFailUnreadable
 	for _, budget := range []time.Duration{PaneListTimeout, PaneListRetryTimeout} {
 		panes, kind := weztermPanesOnce(ctx, budget)
@@ -270,7 +271,7 @@ func WeztermPanes(ctx context.Context) (map[string]bool, PaneFailure) {
 // The check runs BEFORE the deferred cancel, so our own deadline is still the
 // context's cause; a cancelled parent is not the mux being slow, and reporting it
 // as such would send the operator to restart a healthy GUI.
-func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]bool, PaneFailure) {
+func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]string, PaneFailure) {
 	cctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	// One audit line per boundary call, success or failure — the rule
@@ -304,19 +305,24 @@ func paneFailureFor(ctxErr error) PaneFailure {
 	return PaneFailUnreadable
 }
 
-func parsePaneList(out []byte) (map[string]bool, bool) {
+// parsePaneList reads pane id -> title. The TITLE is kept because the exit-record
+// check joins a manager's registry name to its pane by title (exitrecord.ResolvePane)
+// — a map of ids alone makes every manager unresolvable there (chunked review,
+// 2026-12-15).
+func parsePaneList(out []byte) (map[string]string, bool) {
 	var recs []struct {
-		PaneID *int `json:"pane_id"`
+		PaneID *int   `json:"pane_id"`
+		Title  string `json:"title"`
 	}
 	if err := json.Unmarshal(out, &recs); err != nil {
 		return nil, false
 	}
-	panes := make(map[string]bool, len(recs))
+	panes := make(map[string]string, len(recs))
 	for _, r := range recs {
 		if r.PaneID == nil {
 			return nil, false
 		}
-		panes[strconv.Itoa(*r.PaneID)] = true
+		panes[strconv.Itoa(*r.PaneID)] = r.Title
 	}
 	return panes, true
 }
