@@ -95,6 +95,15 @@ type BoardItem struct {
 	// is `<ToolName>: <detail>`, which is what lets a card that carries no
 	// RequestID still be joined to the park it was raised for.
 	Payload string `json:"payload"`
+	// CanRelease says the store holds a live claim this answer may release by naming
+	// its invocation id. An answer that names the session resolver instead is refused
+	// 409 claim-mismatch, so a caller that hits that refusal re-reads the item and
+	// reposts with InvocationID.
+	CanRelease bool `json:"can_release"`
+	// InvocationID names that claim. Sent as `invocation_id`, which is mutually
+	// exclusive with `resolved_by` — the store refuses a body carrying both unless
+	// they name the same binding.
+	InvocationID string `json:"invocation_id"`
 }
 
 // BoardAnswer is one answer unit inside an item.
@@ -148,7 +157,12 @@ type BoardStore interface {
 	// empty value is the pre-route call every other card class still makes — and
 	// when present the store stamps it on the item, so the card records WHICH gate
 	// it settled rather than only that someone answered it.
-	Answer(ctx context.Context, itemID string, answeredBy string, resolvedBy string, decision string, requestID string) error
+	//
+	// invocationID releases a live claim on the item. When set it is sent instead of
+	// resolvedBy (the store refuses a body carrying both unless they name the same
+	// binding). A 409 claim-mismatch is returned as an error, never swallowed: the
+	// caller re-reads the item and reposts once with its InvocationID.
+	Answer(ctx context.Context, itemID string, answeredBy string, resolvedBy string, decision string, requestID string, invocationID string) error
 }
 
 // NewBoardStore creates a store client.
@@ -216,9 +230,13 @@ func (s *boardStore) RecordAttempt(
 
 // Answer posts one answer, closing an open item out of the open queue.
 //
-// A 404 or 409 means the card is already terminal (pruned, or answered by someone
-// else), so the answer is a no-op rather than an error: the gate this call exists
-// to close is already closed.
+// A 404 means the card is gone (pruned), and a 409 whose body is the store's
+// ALREADY_ANSWERED means it is genuinely terminal — both are a no-op, not an error.
+// Any other 409 is a real refusal and is returned: a claim-mismatch 409 (the card is
+// held by an invocation that landed after this arm read it) comes back as a
+// claimMismatchError so the caller can re-read the item and repost with its
+// invocation_id. Swallowing it is the defect that left MCP-answered parks with no
+// answer record while the wrapper logged a false success.
 func (s *boardStore) Answer(
 	ctx context.Context,
 	itemID string,
@@ -226,9 +244,15 @@ func (s *boardStore) Answer(
 	resolvedBy string,
 	decision string,
 	requestID string,
+	invocationID string,
 ) error {
 	body := map[string]string{"answered_by": answeredBy}
-	if resolvedBy != "" {
+	// `resolved_by` and `invocation_id` are mutually exclusive: the store refuses a
+	// body carrying both unless they name the same binding. When a claim exists,
+	// `invocation_id` is the only resolver that releases the waiting hook.
+	if invocationID != "" {
+		body["invocation_id"] = invocationID
+	} else if resolvedBy != "" {
 		body["resolved_by"] = resolvedBy
 	}
 	if decision != "" {
@@ -255,13 +279,72 @@ func (s *boardStore) Answer(
 		return errors.Wrapf(ctx, err, "post answer failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict {
+	if resp.StatusCode == http.StatusNotFound {
 		return nil
+	}
+	if resp.StatusCode == http.StatusConflict {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if claimMismatchBody(respBody) {
+			return &claimMismatchError{body: respBody}
+		}
+		if alreadyAnsweredBody(respBody) {
+			return nil
+		}
+		return errors.Errorf(ctx, "answer rejected with %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 	if resp.StatusCode >= http.StatusMultipleChoices {
 		return errors.Errorf(ctx, "answer rejected with %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// ClaimMismatchReason is the store's own reason for refusing an answer whose resolver
+// no longer matches the live claim. It is the retry trigger: the store derived a
+// different resolver from a claim that landed after this arm read the item.
+const ClaimMismatchReason = "answer resolver does not match the live claim"
+
+// claimMismatchError reports that the store refused an answer with the claim-mismatch
+// 409. It is returned rather than swallowed so the caller can re-read the item and
+// repost with its invocation_id.
+type claimMismatchError struct{ body []byte }
+
+func (e *claimMismatchError) Error() string {
+	return "answer refused: " + ClaimMismatchReason
+}
+
+// claimMismatchBody reports whether a 409 body is the store's claim-mismatch refusal.
+// Keyed on the reason, not the code: VALIDATION_ERROR covers every validation failure,
+// and a retry bound to it would repost an answer no re-read can fix. Shape-guarded —
+// a body that is not an object with error.details.reason is false.
+func claimMismatchBody(body []byte) bool {
+	var parsed map[string]any
+	if json.Unmarshal(body, &parsed) != nil {
+		return false
+	}
+	errorObject, ok := parsed["error"].(map[string]any)
+	if !ok {
+		return false
+	}
+	details, ok := errorObject["details"].(map[string]any)
+	if !ok {
+		return false
+	}
+	reason, _ := details["reason"].(string)
+	return reason == ClaimMismatchReason
+}
+
+// alreadyAnsweredBody reports whether a 409 body carries the store's ALREADY_ANSWERED
+// code — the one 409 that means the card is genuinely terminal.
+func alreadyAnsweredBody(body []byte) bool {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return false
+	}
+	return parsed.Error.Code == "ALREADY_ANSWERED"
 }
 
 func (s *boardStore) getJSON(ctx context.Context, path string, out any) error {
@@ -707,8 +790,11 @@ func (d *BoardDelivery) settle(
 	// closes its own card, and a card answered on the board never reaches that
 	// path, so without this it stays open (the stale-mirror defect).
 	if item.AnswerMechanism == "permission" && d.Store != nil {
+		// No invocation_id here: this arm settles the park through the supervisor, not
+		// the store claim. A claim-mismatch 409 now surfaces as an error and is logged
+		// as a card left open rather than being swallowed as success.
 		if err := d.Store.Answer(
-			ctx, item.ItemID, "supervisor", mechanism, answer.Behavior, question.RequestID,
+			ctx, item.ItemID, "supervisor", mechanism, answer.Behavior, question.RequestID, "",
 		); err != nil {
 			log.Printf("board delivery: card %s left open — close after settle failed: %v", item.ItemID, err)
 		} else {
