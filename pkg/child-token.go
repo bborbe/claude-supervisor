@@ -10,11 +10,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 )
 
@@ -41,10 +43,32 @@ const (
 	SpawnerTokenHeader = "X-Spawner-Token" //nolint:gosec // a header name, not a credential
 )
 
-// childTokenRegistrationTimeout bounds the registration call. It is short
+// childTokenRegistrationTimeout bounds ONE registration attempt. It is short
 // because a slow controller must not delay a spawn: the child is already
 // running, and an unregistered token only means its answers read unverified.
 const childTokenRegistrationTimeout = 3 * time.Second
+
+const (
+	// childTokenRegistrationAttempts is how many times a registration is tried
+	// before it is reported as failed.
+	//
+	// ⚠️ One attempt is not enough. The controller's startup gate answers 503
+	// `{"status":"starting"}` on every path except /healthz and /metrics until it
+	// opens, so a registration that lands inside a controller restart is refused.
+	// That refusal used to be returned as nil, which left the token unbound for
+	// the session's whole life: every observed write for it was 403 and the
+	// exited write was refused with it.
+	//
+	// 80 attempts with a 500 ms backoff keep the loop alive for 39.5 s when
+	// the controller's startup gate answers 503 immediately — more than twice
+	// the worst measured startup gate (18.253 s on 2026-12-14, controller
+	// pid 60069, 19:31:09.676 → 19:31:27.929 UTC). The per-attempt 3 s timeout
+	// is not part of that window: an immediate 503 spends no timeout budget.
+	childTokenRegistrationAttempts = 80
+
+	// childTokenRegistrationBackoff is the wait between attempts.
+	childTokenRegistrationBackoff = 500 * time.Millisecond
+)
 
 // childTokenEnv returns the environment overrides for one spawn, with the child
 // token and session added when the controller is configured, plus the token
@@ -96,26 +120,100 @@ func mintChildToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// registerChildToken binds a token to the child session it was minted for.
+// registerChildToken binds a token to the child session it was minted for,
+// retrying a refused attempt within a bounded window.
 //
-// A failure is logged and returned, never propagated into the spawn: the child
-// is already running, and refusing the spawn because the controller was
-// unreachable would trade a degraded audit trail for a broken session.
+// ⚠️ A single attempt is not enough. The controller's startup gate answers 503
+// `{"status":"starting"}` on every path except /healthz and /metrics until it
+// opens, so a registration that lands inside a controller restart is refused —
+// and that refusal used to be returned as nil. The token then stayed unbound for
+// the session's whole life: every observed write for it was 403, the exited
+// write was refused with it, and nothing on the daemon said why.
+//
+// A failure is still not propagated into the spawn: the child is already
+// running, and refusing the spawn because the controller was unreachable would
+// trade a degraded audit trail for a broken session. It is RETURNED, so the
+// caller can see it and say so once instead of the operator discovering it later
+// as a refusal storm.
 func registerChildToken(ctx context.Context, attentionURL, sessionID, token string) error {
+	var lastStatus int
+	var lastErr error
+	for attempt := 1; attempt <= childTokenRegistrationAttempts; attempt++ {
+		status, err := postChildTokenRegistration(ctx, attentionURL, sessionID, token)
+		if err == nil && status == http.StatusOK {
+			if attempt > 1 {
+				// stdlib log, not glog: glog's default sink is os.TempDir(), so
+				// the retry success would not appear in the wrapper's stderr log.
+				log.Printf(
+					"child token registered on attempt %d: session=%s", attempt, sessionID,
+				)
+			}
+			return nil
+		}
+		lastStatus, lastErr = status, err
+		if attempt == childTokenRegistrationAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Wrapf(
+				ctx, ctx.Err(),
+				"child token registration cancelled on attempt %d: session=%s",
+				attempt, sessionID,
+			)
+		case <-time.After(childTokenRegistrationBackoff):
+		}
+	}
+	// ⚠️ Emitted through stdlib log, not glog. glog's default sink is
+	// os.TempDir(), so a V(0) line lands in $TMPDIR/claude-wrapper.*.log.INFO.*
+	// that nothing reads and the failure stays invisible. The wrapper's
+	// operational lines go through log, which launchd captures into
+	// ~/Library/Logs/claude-wrapper/stderr.log (StandardErrorPath).
+	//
+	// A rejected registration is a misconfiguration an operator must be able to
+	// see, and the consequence — no session record for this child — is invisible
+	// everywhere else. The token is never logged.
+	log.Printf(
+		"child token registration failed after %d attempts: status=%d session=%s — answers will read unverified and the session record will be refused",
+		childTokenRegistrationAttempts, lastStatus, sessionID,
+	)
+	if lastErr != nil {
+		return errors.Wrapf(
+			ctx, lastErr,
+			"child token registration failed after %d attempts: session=%s",
+			childTokenRegistrationAttempts, sessionID,
+		)
+	}
+	return errors.Errorf(
+		ctx, "child token registration failed after %d attempts: status=%d session=%s",
+		childTokenRegistrationAttempts, lastStatus, sessionID,
+	)
+}
+
+// postChildTokenRegistration makes ONE registration attempt and reports the
+// status it answered.
+//
+// It is separate from the retry loop so a spec can count attempts at the
+// receiver — the server sees exactly one request per call — rather than trusting
+// a log line the same code writes.
+func postChildTokenRegistration(
+	ctx context.Context,
+	attentionURL, sessionID, token string,
+) (int, error) {
 	body, err := json.Marshal(map[string]string{"session_id": sessionID, "token": token})
 	if err != nil {
-		return err
+		return 0, errors.Wrap(ctx, err, "marshal child token registration failed")
 	}
-	ctx, cancel := context.WithTimeout(ctx, childTokenRegistrationTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, childTokenRegistrationTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(
-		ctx,
+		reqCtx,
 		http.MethodPost,
 		attentionURL+"/api/1.0/attention-child-token",
 		bytes.NewReader(body),
 	)
 	if err != nil {
-		return err
+		return 0, errors.Wrap(ctx, err, "build child token registration request failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// ⚠️ **Without this header the controller answers 401 and the binding never
@@ -128,25 +226,9 @@ func registerChildToken(ctx context.Context, attentionURL, sessionID, token stri
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return 0, errors.Wrap(ctx, err, "post child token registration failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		// ⚠️ Emitted through stdlib log, not glog. glog's default sink is
-		// os.TempDir(), so a V(0) line lands in $TMPDIR/claude-wrapper.*.log.INFO.*
-		// that nothing reads and the rejection stays invisible. The wrapper's
-		// operational lines go through log, which launchd captures into
-		// ~/Library/Logs/claude-wrapper/stderr.log (StandardErrorPath).
-		//
-		// A rejected registration is a misconfiguration an operator must be able
-		// to see, and the consequence — no session record for this child — is
-		// invisible everywhere else. It is still NOT returned as a spawn failure:
-		// the child is already running, and killing it over an audit degradation
-		// would be worse than the degradation. The token is never logged.
-		log.Printf(
-			"child token registration rejected: status=%d session=%s — answers will read unverified and the session record will be refused",
-			resp.StatusCode, sessionID,
-		)
-	}
-	return nil
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
 }

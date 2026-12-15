@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/bborbe/errors"
 )
 
 const (
@@ -252,6 +250,12 @@ func ProgressHash(text string) string {
 // It is the human-readable half of the stall signal: ProgressHash says the
 // section has not moved, and this says what it last said — so an escalation can
 // quote the wait instead of only its hash.
+//
+// The returned line is cloned out of text. A substring of the page body shares
+// the body's backing array, so retaining the tail would pin the whole page body
+// in the flagged-tick row snapshot — measured 2026-12-15 on v0.499.0 (profile
+// 11:52:25, pid 81363): 29.93 MiB of retained task page bodies under the
+// snapshot cache's taskFields path, pinned by these tail substrings.
 func ProgressTail(text string) string {
 	body, ok := cutProgressSection(text)
 	if !ok {
@@ -260,7 +264,7 @@ func ProgressTail(text string) string {
 	lines := strings.Split(body, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
-			return trimmed
+			return strings.Clone(trimmed)
 		}
 	}
 	return ""
@@ -299,27 +303,6 @@ func CheckboxCount(text, section string) string {
 		}
 	}
 	return fmt.Sprintf("%d/%d", ticked, len(boxes))
-}
-
-// declaredMembersFrom returns a topic page's declared members from text already
-// read.
-//
-// It is split out so ResolveSubject can read the topic page ONCE: the same text
-// decides the page's `page_type` and yields its members, where the two used to be
-// two reads of the same bytes on every subject, every tick.
-func declaredMembersFrom(text string) ([]string, error) {
-	ctx := context.Background()
-	body, ok := cutSection(text, goalsHeaderRe, []string{"\n## ", "\n# "})
-	if !ok {
-		return nil, errors.Errorf(ctx, "no `## Goals` section in the topic page")
-	}
-	members := make([]string, 0)
-	for _, line := range strings.Split(body, "\n") {
-		if hit := goalsItemRe.FindStringSubmatch(line); hit != nil {
-			members = append(members, strings.TrimSpace(hit[1]))
-		}
-	}
-	return members, nil
 }
 
 // Task carries the frontmatter-derived fields `read_task` returns, plus the two

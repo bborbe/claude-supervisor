@@ -33,6 +33,12 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
 
 <process>
 
+0. **Take the sweep's share of the round before every pass.** The round is bounded (`period + SLACK`), but the delegate reads that only BETWEEN legs, so a slow sweep spends the round and the drive leg never starts — measured 2026-12-13, three rounds `revived/blocked/reaped = not-run`, the last at 784 s of a 1080 s round.
+
+   Read the sweep's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, **before every pass**, run `python3 $P/fleet-sweep-budget.py --subject "Fleet Manager" --branch fleet --started-at "<stamp>" --completed <n> --total <m> --remaining "<section>"` — ⚠️ **pass `--remaining` once per unread section, never once for the whole remainder**: when `--total` is given the names must match `total - completed` exactly or the script answers `REFUSED`, which would leave the sweep unbounded at the very moment it needs the bound. The leading token is the contract: **`CONTINUE`** run the next pass; **`TERMINAL:`** stop, print the line verbatim and mark every section it names `UNKNOWN (pass not run)` — never a count; **`REFUSED`** the read failed, so there is **no** bound — say so and take **neither** branch. Reading `REFUSED` as `CONTINUE` leaves the sweep unbounded while every check reads green; reading it as `TERMINAL` stops a sweep on a typo.
+
+   ⚠️ **One clock for the whole sweep** — `--started-at` is passed unchanged on every call. The share's value lives in the `fleet-sweep-budget.py` constant and nowhere else; rationale is `docs/fleet-sweep-budget.md`. ⚠️ **This is the one place a pass may be skipped for budget**: the non-skippable-passes rule below still stands, but a sweep that cannot afford them now **stops and says so** instead of overrunning.
+
 1. **Read the four channels.** None replaces another.
    - **Attention feed — who is blocked:** `python3 $P/who-needs-me.py`. It answers "was a gate raised", never "is a gate open" — list its entries as *raised*, with pane id and the gate's `approve:` detail; the caller reads the pane before calling one open. Build `CLOSERS` from its **`Last closers`** section — `python3 $P/who-needs-me.py --section last-closers` — which carries every live session's last-turn closer **with its class** (`ask` / `routine` / `parked-wait` / `none`), not only real asks. That line is the only place a chat-only `pick` / `review:` / `approve:` is visible; the task file never carries it.
    - **Roster — who exists:** the caller's `ListAgents` text. The mode column reports `interactive` for headless workers too, so it cannot tell the two apart; the roster is volatile, so timestamp any conclusion drawn from it.
@@ -53,10 +59,10 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
    ⚠️ **Resolve across every configured vault — the caller passes only one.** The caller supplies *the vault path and its tasks dir* (see `<inputs>`), so a session whose task lives in a sibling vault resolves to nothing under a single-vault lookup and is reported as unowned. A false *unowned* is the same class of defect as a false verdict: it reads as a finding.
 
    ```bash
-   printf '%s\n' "<session name>" "…" | python3 "$P/resolve-task-file.py" --stdin
+   printf '%s\n' "<session name>" "…" | "$CLAUDE_WRAPPER_BIN" resolve-task-file --stdin --tsv
    ```
 
-   **The rule's single home is `scripts/resolve-task-file.py`** — read it there rather than restating it here. **Call it once per round with every name on stdin**, never once per session: step 4 is a non-skippable hot path over ~46 live sessions, so a per-name call would pay a `vault-cli` round trip and an interpreter start for each. It prints one `<name>\t<path>` line per name — a blank path means no resolution — and two markers on stderr:
+   **The rule's single home is `claude-wrapper resolve-task-file`** — read it there rather than restating it here. **Call it once per round with every name on stdin**, never once per session: step 4 is a non-skippable hot path over ~46 live sessions, so a per-name call would pay a `vault-cli` round trip and an interpreter start for each. It prints one `<name>\t<path>` line per name — a blank path means no resolution — and two markers on stderr:
 
    * a `<name>` line whose value is `UNKNOWN` — ⚠️ the vault list could not be read. **Render the whole task-file pass `UNKNOWN (pass not run)` when you see it — never blank, and never an unowned row.** A silently empty vault list renders every session unowned, which is the same false-*unowned* defect this pass exists to remove, reached from the other side. The reason is repeated on stderr as `DEGRADED <reason>`, but the **stdout** value is the one a caller reading a single stream sees.
    * `AMBIGUOUS <name>` `<path>` on stderr — more than one hit inside the tier reached; name every candidate in NOTES. Only the tier actually reached is announced: an ambiguous `tasks_dir` never consults `goals_dir`, so no goal path is reported for it.

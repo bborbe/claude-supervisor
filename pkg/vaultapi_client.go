@@ -10,11 +10,13 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -31,6 +33,82 @@ import (
 // flagged. Callers must test this with errors.Is and serve the last good set (or
 // skip the tick) rather than acting on an empty slice.
 var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
+
+// ErrVaultAPIFilterUnsupported reports that vault-api refused a list filter it
+// does not implement (`400 unknown_filter`).
+//
+// It is the ONLY condition that may trigger a full-list fallback. A timeout, a
+// 5xx or a transport error is a fault, not a missing feature: falling back on
+// those turns a transient blip into a second full download — measured
+// 2026-12-14, the filtered read's 5 s timeout plus the fallback's 5 s timeout
+// read as one 10 s ceiling and cost 54.6 MB. The caller retries on the next
+// tick instead.
+var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
+
+// ErrVaultAPITimeout reports that a vault-api request did not answer within the
+// client's timeout. It is deliberately NOT ErrVaultAPIUnavailable: a timeout
+// says the service is up and slow, while "unavailable" says it could not be
+// reached — and collapsing the two sent a goal manager hunting the wrong
+// endpoint while vault-api was answering in milliseconds.
+var ErrVaultAPITimeout = stderrors.New("vault-api timed out")
+
+// ErrVaultAPIConnectionRefused reports that the vault-api socket actively
+// refused the connection — the process is not listening.
+var ErrVaultAPIConnectionRefused = stderrors.New("vault-api connection refused")
+
+// ErrVaultAPIUnreachable reports that the vault-api host could not be resolved
+// or reached at all (a DNS failure or another transport error).
+var ErrVaultAPIUnreachable = stderrors.New("vault-api unreachable")
+
+// isVaultAPIOutage reports whether err means "the index could not be trusted",
+// across every class this client emits for that condition. Callers that used to
+// test ErrVaultAPIUnavailable alone keep their behaviour through this helper.
+func isVaultAPIOutage(err error) bool {
+	return stderrors.Is(err, ErrVaultAPIUnavailable) ||
+		stderrors.Is(err, ErrVaultAPITimeout) ||
+		stderrors.Is(err, ErrVaultAPIConnectionRefused) ||
+		stderrors.Is(err, ErrVaultAPIUnreachable) ||
+		stderrors.Is(err, ErrVaultAPIFilterUnsupported)
+}
+
+// vaultAPITransportError classifies a failed HTTP round trip into one of the
+// three transport classes so a reader can tell a slow service from a dead one.
+//
+// The timeout message names the configured bound and the request path, so the
+// text a manager reads carries both without needing to open the source.
+func vaultAPITransportError(
+	ctx context.Context,
+	path string,
+	timeout time.Duration,
+	err error,
+) error {
+	var netErr net.Error
+	if stderrors.Is(err, context.DeadlineExceeded) ||
+		(stderrors.As(err, &netErr) && netErr.Timeout()) {
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPITimeout,
+			"vault-api timed out after %s for %s",
+			timeout,
+			path,
+		)
+	}
+	if stderrors.Is(err, syscall.ECONNREFUSED) {
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPIConnectionRefused,
+			"vault-api connection refused for %s",
+			path,
+		)
+	}
+	return errors.Wrapf(
+		ctx,
+		ErrVaultAPIUnreachable,
+		"vault-api unreachable for %s: %v",
+		path,
+		err,
+	)
+}
 
 // VaultAPIRow is one row as the list endpoints report it.
 //
@@ -127,6 +205,10 @@ type VaultAPIRow struct {
 	// A consumer reading it as "when was this page last touched" is reading what
 	// the index recorded at its last build, so a stale index reports an older
 	// instant. That direction makes a page look stuck for longer, never shorter.
+	// ⚠️ Measured 2026-12-14 against the live API: every row of one vault carried a
+	// stamp from the same few seconds while the pages' own mtimes spanned days, so
+	// it is NOT usable as the page mtime — the round-readings idle clock stats the
+	// file instead.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
 	// headless spawn honours, since its child is a bare `claude --print` and the
@@ -140,6 +222,19 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
+	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
+	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
+	// since v0.73.0. CreatedDate/JobStartedAt are pointers because the page may
+	// carry neither, and their first ten characters are the window date the
+	// unclaimable scan reads.
+	TargetVault  string  `json:"target_vault"`
+	CreatedBy    string  `json:"created_by"`
+	Recurring    string  `json:"recurring"`
+	CreatedDate  *string `json:"created_date,omitempty"`
+	JobStartedAt *string `json:"job_started_at,omitempty"`
+	// TaskType is the page's `task_type:` — the marker that says a record was
+	// agent-minted, which the unclaimable scan requires before it counts a row.
+	TaskType string `json:"task_type"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -152,6 +247,13 @@ type VaultAPIRow struct {
 type VaultAPIPage struct {
 	Frontmatter map[string]any `json:"frontmatter"`
 	Body        string         `json:"body"`
+	// Members is a topic's declared `## Goals` section, parsed by vault-api.
+	//
+	// Empty for goals and tasks, whose content routes do not serve it. A caller
+	// that needs a topic's membership must read it here rather than parsing the
+	// body: the list projection's `goals` field is populated for 1 of 37 topics,
+	// while every topic declares its membership in the body.
+	Members []string `json:"members"`
 }
 
 // VaultAPIClient answers the flagged tick's two questions: which rows are
@@ -386,8 +488,14 @@ func (c HTTPVaultAPIClient) ListRunning(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
-		// Same rollout guard as ListFields: an older vault-api refuses the
-		// parameter, so filter the full list here instead of losing the union.
+		// Fall back ONLY when vault-api says the filter is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api running filter unsupported for %s, falling back to a full scan: %v",
 			kind,
@@ -456,14 +564,20 @@ func (c HTTPVaultAPIClient) ListVault(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
-	// `/topics` serves no `vault` filter: it answers 400 unknown_filter, which the
-	// flagged tick logged as `spawn-refused: resolve the topic page` and then opened
-	// no session. Read the unfiltered list and scope it here. The filter must stay
-	// inside this method rather than move to the caller: the keepalive topic lister
-	// takes this same call and stamps the vault it is iterating onto every row it
-	// receives, so an unscoped list would label one vault's topics as another's.
-	// Every row carries its own `vault`, so the scoping is exact.
-	if kind == "topic" {
+	// `/topics` and `/goals` serve no `vault` filter: both are answered by
+	// vault-api's `goalTopicQuery`, which refuses any parameter other than `flag`
+	// and `status` with 400 unknown_filter. On `/topics` the flagged tick logged
+	// that as `spawn-refused: resolve the topic page` and opened no session; on
+	// `/goals` it reached `phase-precondition --branch goal`, where the 400 became
+	// a nil row and every goal manager loop arm read `refuse phase=none` for a goal
+	// that was in `execution`.
+	//
+	// Read the unfiltered list and scope it here. The filter must stay inside this
+	// method rather than move to the caller: the keepalive listers take this same
+	// call and stamp the vault they are iterating onto every row they receive, so
+	// an unscoped list would label one vault's rows as another's. Every row
+	// carries its own `vault`, so the scoping is exact.
+	if kind == "topic" || kind == "goal" {
 		if err := c.get(ctx, segment, &payload); err != nil {
 			return nil, err
 		}
@@ -541,6 +655,11 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 }
 
 // Page returns one record's frontmatter and body.
+//
+// A task is served by its record endpoint, which already carries the typed
+// `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
+// route, which serves the same two fields plus `members` for a topic; the record
+// endpoint answers the list projection, which has neither.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
 	kind, id string,
@@ -549,19 +668,12 @@ func (c HTTPVaultAPIClient) Page(
 	if !ok {
 		return VaultAPIPage{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	// Only the task endpoint serves frontmatter; a goal or topic record is its
-	// list projection, which the caller already has. Refusing here is better than
-	// returning an empty map that reads as "no fields set".
+	path := segment + "/" + url.PathEscape(id)
 	if kind != "task" {
-		return VaultAPIPage{}, errors.Wrapf(
-			ctx,
-			ErrVaultAPIUnavailable,
-			"no frontmatter endpoint for kind %q",
-			kind,
-		)
+		path += "/content"
 	}
 	var page VaultAPIPage
-	if err := c.get(ctx, segment+"/"+url.PathEscape(id), &page); err != nil {
+	if err := c.get(ctx, path, &page); err != nil {
 		return VaultAPIPage{}, err
 	}
 	return page, nil
@@ -579,12 +691,12 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if base == "" {
 		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
 	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = DefaultVaultAPITimeout
+	}
 	client := c.HTTPClient
 	if client == nil {
-		timeout := c.Timeout
-		if timeout == 0 {
-			timeout = DefaultVaultAPITimeout
-		}
 		client = &http.Client{Timeout: timeout}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
@@ -596,18 +708,44 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if c.GatewaySecret != "" {
 		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
 	}
+	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
-		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+		// The transport classifier names the bound and the path, so a reader
+		// sees each leg's own failure rather than one inferred 10 s ceiling.
+		return vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
+		// Carry the body: vault-api's 503s put a stable discriminator there
+		// ({"status":"starting"}, {"error":"index_not_fresh"},
+		// {"error":"vault_list_unavailable"}), and without it every failure
+		// reads as an opaque "answered 503" that cannot be traced to a source.
+		// Read ONCE: the 400 branch shares this body, and a second read would
+		// find the stream drained and lose the detail for a non-unknown_filter
+		// 400.
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		text := strings.TrimSpace(string(detail))
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_filter") {
+			// The only status that means "this filter is not implemented". A 400
+			// without that token is some other refusal and stays an outage.
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIFilterUnsupported,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				text,
+			)
+		}
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s",
+			"vault-api answered %d for %s after %s: %s",
 			response.StatusCode,
 			path,
+			time.Since(started).Round(time.Millisecond),
+			text,
 		)
 	}
 	body, err := io.ReadAll(response.Body)
@@ -684,12 +822,12 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 	if base == "" {
 		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
 	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = DefaultVaultAPITimeout
+	}
 	client := c.HTTPClient
 	if client == nil {
-		timeout := c.Timeout
-		if timeout == 0 {
-			timeout = DefaultVaultAPITimeout
-		}
 		client = &http.Client{Timeout: timeout}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
@@ -701,15 +839,17 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+		return false, vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
 		return false, nil
 	}
 	if response.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return false, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s", response.StatusCode, path)
+			"vault-api answered %d for %s: %s",
+			response.StatusCode, path, strings.TrimSpace(string(detail)))
 	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {

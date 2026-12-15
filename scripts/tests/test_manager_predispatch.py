@@ -53,6 +53,24 @@ os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "manager-predispatch.py")
 
+
+# The cross-language oracle for the `goals:` read and the `## Goals` boundary.
+#
+# `reset.py` was deleted and its scan is Go now (`claude-wrapper reset`). These two
+# assertions used to import the Python by path, which is the shape that turns a real
+# cross-implementation check into a FileNotFoundError once the script goes. The fixture is
+# PRODUCED by the Go implementation and pinned by `pkg/reset`'s own spec, so the comparison
+# still crosses languages — drift on either side fails.
+_GO_FIXTURE = os.path.join(
+    os.path.dirname(os.path.dirname(_HERE)),
+    "pkg", "reset", "testdata", "parity_manager_predispatch.json",
+)
+
+
+def go_reset_fixture():
+    with open(_GO_FIXTURE, encoding="utf-8") as fh:
+        return json.load(fh)
+
 # The fixture vault's bucket declaration, shaped like the real runbook's § Step 4: a
 # parenthesised `/`-separated run on the marker line, then a dispositions clause. The
 # prose note deliberately names two SUPERSEDED spellings (`problem`, `orphan`) that appear
@@ -229,6 +247,13 @@ class Base(unittest.TestCase):
         # one. Fail-closed means its absence is itself a usage error.
         self.write("65 Runbooks/Manager Session.md", RUNBOOK)
         self.m = load(os.path.join(self.tmp, "state"))
+        # `--save` now writes the loop snapshot, and `loop_snapshot_path` resolves
+        # `SWEEP_GATE_BASE` at call time. Without this pin every test's save would write
+        # into the operator's real sweep-gate state tree, so the suite would
+        # both litter live state and pass or fail on whatever a real run left there.
+        self._old_sweep_gate_base = os.environ.get("SWEEP_GATE_BASE")
+        os.environ["SWEEP_GATE_BASE"] = os.path.join(self.tmp, "sweep-gate-loop")
+        self.addCleanup(self._restore_sweep_gate_base)
         self.m.REGISTRY_DIR = os.path.join(self.tmp, "sessions")
         self.m.FEED_DIR = os.path.join(self.tmp, "attention")
         self.m.HEARTBEAT_DIR = os.path.join(self.tmp, "live")
@@ -242,6 +267,12 @@ class Base(unittest.TestCase):
     def write(self, rel, text):
         with open(os.path.join(self.vault, rel), "w", encoding="utf-8") as fh:
             fh.write(text)
+
+    def _restore_sweep_gate_base(self):
+        if self._old_sweep_gate_base is None:
+            os.environ.pop("SWEEP_GATE_BASE", None)
+        else:
+            os.environ["SWEEP_GATE_BASE"] = self._old_sweep_gate_base
 
     def task(self, name, sid="", progress="", goals=None, defer=""):
         text = TASK.format(sid=sid, progress=progress).replace(
@@ -387,6 +418,117 @@ class TestVerdict(Base):
         rc, out = self.check("No Such Subject")
         self.assertEqual(rc, self.m.EXIT_CHANGE)
         self.assertIn("fail-open", out)
+
+
+class TestActionableSetGate(Base):
+    """The gate dispatches on the ACTIONABLE SET, not the full digest.
+
+    A digest that moves in a non-actionable field (a box tick) no longer forces a sweep;
+    a change that moves what the act leg could act on — a row entering or leaving the
+    live-work set, or a status change within it — does. This is SC1's mechanism.
+    """
+
+    def test_a_met_box_tick_on_an_unchanged_actionable_set_skips(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_NOCHANGE, out)
+
+    def test_a_new_actionable_row_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.task("ANewTask", sid="", goals="AGoal")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_row_leaving_the_actionable_set_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_status_change_within_the_set_forces_a_sweep(self):
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: next"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_record_without_an_actionable_signature_forces_a_sweep(self):
+        """Fail-open: a record predating the signature cannot prove the set is unchanged."""
+        self.prime("AGoal")
+        path = self.m.state_path("AGoal")
+        with open(path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        state.pop("actionable", None)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+
+    def test_a_stale_digest_is_healed_by_save_even_when_the_set_is_unchanged(self):
+        """`--save` writes a moved digest even when the actionable set did not move.
+
+        Without this a skipped round would never heal a stale stored digest, and the
+        predicate would read NOT-FROZEN forever.
+        """
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
+        rc, out = self.save("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("digest differs", out)
+        self.assertEqual(self.check("AGoal")[0], self.m.EXIT_NOCHANGE)
+
+    def test_a_defer_crossing_adds_the_row_to_the_actionable_set(self):
+        """A `defer_date` crossing `now` moves the row INTO the actionable set -> CHANGE.
+
+        DoD8's false-skip negative, defer class: a future defer keeps the row out of the
+        set, so the crossing must dispatch rather than replay a table that still calls it
+        parked.
+        """
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2099-01-01")
+        self.prime("AGoal")
+        self.task("AGoalTask", sid="", goals="AGoal", defer="2020-01-01")
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("actionable set differs", out)
+
+    def test_a_blocker_completing_moves_the_signature(self):
+        """DoD8's false-skip negative, blocker class: a blocker completing dispatches.
+
+        The blocked row's own status is unchanged; the dispatch comes from the blocker
+        row's status leaving the live-work set, which is in the signature.
+        """
+        self.write("25 Tasks/Blocker.md", TASK.format(sid="", progress=""))
+        blocked = TASK.format(sid="", progress="").replace(
+            "goals:\n    - '[[AGoal]]'",
+            "goals:\n    - '[[AGoal]]'\nblocked_by:\n    - '[[Blocker]]'",
+        )
+        self.write("25 Tasks/Blocked.md", blocked)
+        self.prime("AGoal")
+        self.write(
+            "25 Tasks/Blocker.md",
+            TASK.format(sid="", progress="").replace(
+                "status: in_progress", "status: completed"
+            ),
+        )
+        rc, out = self.check("AGoal")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
 
 class TestProgressHashContract(Base):
@@ -790,42 +932,47 @@ class TestFrozenSettle(Base):
     def predicate(self, *extra):
         return self.run_gate("--subject", "ATopic", "--predicate", *extra)
 
-    def test_a_stale_digest_is_not_frozen_and_heals_on_save(self):
-        """A stale stored digest dispatches one sweep and self-heals on `--save`.
+    def test_a_stale_digest_alone_is_frozen_and_heals_on_save(self):
+        """A stale stored digest does NOT move the ACTIONABLE SET, so it is FROZEN.
 
-        With `--print` and `--predicate` both keyed on the action-relevant digest they can
-        no longer disagree, so a stale digest is NOT-FROZEN rather than settled: one bounded
-        sweep runs, its `--save` rewrites the digest, and the next predicate is FROZEN.
+        The gate dispatches on the actionable set, not the full digest: a digest that
+        moved only in a cosmetic term (`met`, `phase`, `session`) must not force a sweep.
+        The digest is a record, healed by the next `--save`, never a reason to dispatch.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
-        rc, out = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
-        rc, out = self.predicate()
-        self.assertEqual(rc, 1, out)
-        self.assertIn("NOT-FROZEN", out)
-        # The sweep's own --save heals it; the next predicate is frozen.
-        self.save("ATopic")
         rc, out = self.predicate()
         self.assertEqual(rc, 0, out)
         self.assertIn("FROZEN", out)
+        # `--save` still heals the record's digest even when the set is unchanged.
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertIn("digest differs", out)
 
-    def test_a_stale_digest_is_not_frozen_without_persist(self):
+    def test_an_actionable_change_is_not_frozen_even_with_a_matching_digest(self):
+        """The trigger is the actionable set, not the digest.
+
+        A new live-work row moves the actionable set and must dispatch, whatever the
+        stored digest says. This is the complement of the frozen case above: it proves the
+        gate is not merely "frozen whenever the digest matches".
+        """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
-        self.stale_digest()
+        self.save("ATopic")
+        self.task("ANewTask", sid="", goals="AGoal")
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_persist_does_nothing_when_the_verdict_is_not_frozen(self):
-        # A fresh tree is not frozen, so the flag must not touch the record: the legs run
-        # and the sweep's own `--save` writes it.
+        # An actionable change is not frozen, so the flag must not touch the record: the
+        # legs run and the sweep's own `--save` writes it.
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
-        self.stale_digest()
+        self.age_the_tree()
+        self.save("ATopic")
+        self.task("ANewTask", sid="", goals="AGoal")
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -868,14 +1015,14 @@ class TestFrozenSettle(Base):
         )
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_a_parked_flip_on_a_quiet_tree_is_not_frozen(self):
         """A live<->parked flip moves no mtime and no digest liveness term, but it does
@@ -923,7 +1070,7 @@ class TestFrozenSettle(Base):
         os.unlink(os.path.join(self.m.REGISTRY_DIR, "1.json"))
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
         rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -931,7 +1078,7 @@ class TestFrozenSettle(Base):
         # And nothing was settled: the change is still owed.
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        self.assertIn("digest differs", out)
+        self.assertIn("actionable set differs", out)
 
     def test_a_hold_set_on_a_quiet_tree_is_not_frozen(self):
         """Same shape, the other non-mtime input: a hold landing after the stored sweep."""
@@ -953,21 +1100,20 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
-    def test_a_stale_digest_dispatches_instead_of_settling(self):
-        """A stored digest that differs from the current one is NOT-FROZEN.
+    def test_a_stale_digest_is_frozen_and_heals_on_save(self):
+        """A stored digest that differs from the current one does NOT force a sweep.
 
-        `--print` and `--predicate` are now keyed on the SAME action-relevant digest, so
-        they can no longer disagree — the old settle workaround (write the digest on a
-        FROZEN verdict) is unnecessary. A stale digest dispatches one sweep whose `--save`
-        heals it; the next tick is FROZEN. No suppression, one bounded extra sweep.
+        `--print` and `--predicate` are keyed on the SAME actionable signature, so they
+        cannot disagree — and a digest that moved only in a cosmetic term (`met`, `phase`,
+        `session`) is FROZEN, because it does not change what the act leg could do. The
+        digest is healed by `--save`, never a reason to dispatch.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
         rc, out = self.predicate()
-        self.assertEqual(rc, 1, out)
-        self.assertIn("NOT-FROZEN", out)
-        self.assertIn("digest differs", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("FROZEN", out)
         self.save("ATopic")
         self.assertEqual(self.predicate()[0], 0)
 
@@ -991,6 +1137,67 @@ class TestFrozenSettle(Base):
             self.m.resolve_tracked = real
         self.assertEqual(rc, 0, out)
         self.assertEqual(len(reads), 1, reads)
+
+
+class TestAdmissionPrefilter(Base):
+    """SC2 / DoD1: `resolve_tracked_by_member` admits on the frontmatter `goals:` read alone,
+    so a non-admitted task file is never passed through the full `read_task` parse."""
+
+    def _resolve_counting_reads(self, members):
+        calls = []
+        real = self.m.read_task
+
+        def counting(path):
+            calls.append(os.path.basename(path))
+            return real(path)
+
+        self.m.read_task = counting
+        try:
+            rows, matched = self.m.resolve_tracked_by_member(self.vault, members)
+        finally:
+            self.m.read_task = real
+        return rows, matched, calls
+
+    def test_read_task_runs_once_per_admitted_file_and_zero_times_for_the_rest(self):
+        for i in range(10):
+            self.task("Unrelated%d" % i, sid="", goals="SomeOtherGoal")
+        rows, matched, calls = self._resolve_counting_reads(["AGoal"])
+        self.assertEqual([r["name"] for r in rows], ["AGoalTask", "ATask"])
+        self.assertEqual(matched, ["AGoal"])
+        self.assertEqual(calls, ["AGoalTask.md", "ATask.md"])
+
+    def test_frontmatter_larger_than_the_read_bound_is_admitted(self):
+        pad = "\n".join("    - session_id: %032d" % i for i in range(200))
+        self.write(
+            "25 Tasks/BigFrontmatter.md",
+            "---\nstatus: in_progress\ngoals:\n    - '[[AGoal]]'\nmetrics_sessions:\n"
+            "%s\n---\n# Tasks\n\n- [ ] one\n" % pad,
+        )
+        rows, _, _ = self._resolve_counting_reads(["AGoal"])
+        self.assertIn("BigFrontmatter", [r["name"] for r in rows])
+
+    def test_admission_and_digest_match_a_full_parse_of_every_task_file(self):
+        """Equivalence: the prefiltered admission resolves the same rows, with the same
+        digest, as reading and admitting every task file the pre-change way."""
+        self.write(
+            "25 Tasks/BareGoal.md",
+            "---\nstatus: in_progress\ngoals:\n    - AGoal\n---\n# Tasks\n\n- [ ] one\n",
+        )
+        self.write("25 Tasks/NoFrontmatter.md", "just a body\n")
+        rows, matched, _ = self._resolve_counting_reads(["AGoal", "ATask"])
+        baseline = []
+        for entry in sorted(os.listdir(os.path.join(self.vault, "25 Tasks"))):
+            if not entry.endswith(".md"):
+                continue
+            task = self.m.read_task(os.path.join(self.vault, "25 Tasks", entry))
+            if task is None:
+                continue
+            if "AGoal" in task["goals"] or task["name"] in ("AGoal", "ATask"):
+                baseline.append(task)
+        baseline.sort(key=lambda t: t["name"])
+        self.assertEqual([r["name"] for r in rows], [t["name"] for t in baseline])
+        self.assertEqual(self.m.digest_of(rows), self.m.digest_of(baseline))
+        self.assertEqual(matched, ["AGoal", "ATask"])
 
 
 class TestLiveness(Base):
@@ -1290,23 +1497,22 @@ class TestLiveness(Base):
     def test_a_pre_collapse_stored_digest_reports_one_change_then_heals(self):
         """The consequence EVERY subject hits at once on deploy, and it is fail-open.
 
-        The liveness term's SHAPE changed (the raw word -> a bare `0`/`1`) and the stored
-        record carries no version, so `load_stored` returns the old string and
-        `digest_moved` fires once with nothing about the tree moved. Pinned because a
-        one-shot spurious CHANGE is indistinguishable from a real one in a log, and
-        because the healing half -- `--save` rewriting the digest in the new format -- is
-        what bounds it to exactly once per subject.
+        A record written before the ACTIONABLE SIGNATURE existed carries no `actionable`
+        key, so `evaluate` cannot say the set is unchanged and fires one CHANGE with
+        nothing about the tree moved. Pinned because a one-shot spurious CHANGE is
+        indistinguishable from a real one in a log, and because the healing half —
+        `--save` writing the signature — bounds it to exactly once per subject.
         """
         self.prime("ATopic")
         state = json.loads(self.read_state("ATopic"))
-        self.assertIn("digest", state)
-        state["digest"] = "0" * 64  # no build computes this — stands in for the old shape
+        self.assertIn("actionable", state)
+        del state["actionable"]  # a record predating the signature
         with open(self.m.state_path("ATopic"), "w", encoding="utf-8") as fh:
             json.dump(state, fh)
 
         rc, out = self.check("ATopic")
         self.assertEqual(
-            rc, self.m.EXIT_CHANGE, "a pre-collapse digest did not report a change"
+            rc, self.m.EXIT_CHANGE, "a pre-signature record did not report a change"
         )
 
         self.save("ATopic")
@@ -1716,6 +1922,96 @@ class TestStorage(Base):
             % self.m.loop_snapshot_path(self.vault, "ATopic"),
             out,
         )
+
+    def test_save_writes_the_loop_snapshot_it_names(self):
+        """The provenance line's snapshot half is a file `--save` produces.
+
+        Regression for the defect this row exists for: `loop_snapshot_path()` had two
+        call sites — a `print` and a read-only `open` — so `--save` named a path it never
+        wrote, `--compare-tracked` answered `COMPARE unavailable`, and the sweep reader
+        rendered `delta uncomputable` on every tick. The coverage gate then failed open
+        and dispatched one owner per tracked row, six to seven `task-manager-agent` runs
+        for a tracked set that had not moved (measured 2026-11-02 and 2026-11-08).
+
+        Scoped to the FIRST save against an empty state dir on purpose: a later save also
+        writes it, so an unscoped assertion is green on a build where only the digest-move
+        branch writes and a fresh subject stays blind forever.
+        """
+        path = self.m.loop_snapshot_path(self.vault, "ATopic")
+        self.assertFalse(os.path.exists(path), "precondition: no snapshot before the save")
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertTrue(os.path.exists(path), "no snapshot at %s after --save" % path)
+
+    def test_the_first_save_snapshot_carries_a_non_empty_tasks_map(self):
+        """A snapshot with `tasks: {}` is as blind as a missing one.
+
+        The reader computes its delta from this map, and the gate fails open on an
+        unreadable or empty membership. Measured 2026-11-08: a snapshot written by the
+        classify step carried `tasks` = 118 while the defect persisted, so a non-empty
+        check alone is not enough — it is pinned here beside the first-run scope of its
+        sibling test, and against the tracked set the run actually saw.
+        """
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        with open(self.m.loop_snapshot_path(self.vault, "ATopic"), encoding="utf-8") as fh:
+            payload = json.load(fh)
+        self.assertTrue(payload["tasks"], "the snapshot's tasks map is empty")
+        # `ATopic` declares `ATask`, so the map must name it — a non-empty map of the
+        # wrong rows would satisfy the truthiness check above.
+        self.assertIn("ATask", payload["tasks"])
+        self.assertTrue(payload.get("recorded_at"), "the snapshot carries no recorded_at")
+
+    def test_the_snapshot_carries_the_fields_the_classify_reader_decodes(self):
+        """The map's field set is `sweepgate.classifyTask`'s, not this module's row shape.
+
+        `claude-wrapper --sweep-gate-mode=classify` unmarshals the whole map into that
+        narrower struct, so a richer row shape would be decoded to zero values while
+        `--compare-tracked` kept reading the membership correctly — a snapshot that looks
+        populated and diffs as if nothing changed.
+        """
+        self.save("ATopic")
+        with open(self.m.loop_snapshot_path(self.vault, "ATopic"), encoding="utf-8") as fh:
+            row = json.load(fh)["tasks"]["ATask"]
+        self.assertEqual(
+            sorted(row),
+            ["liveness", "met", "phase", "progress_hash", "session", "status", "stuck"],
+        )
+
+    def test_a_settled_no_change_save_leaves_the_snapshot_alone(self):
+        """`recorded_at` is an identity, not a freshness value — a quiet save must not move it.
+
+        `docs/fleet-surface.md` § the model-free gate loop: the value "advances only when
+        the gate's digest CHANGES, never on every tick". A writer that stamped it on every
+        save would make every quiet subject read as freshly swept, which is the defect
+        [[The Sweep-Gate Snapshot's recorded_at Reads as Freshness but Records the Last
+        Digest Change]] was filed for.
+        """
+        path = self.m.loop_snapshot_path(self.vault, "ATopic")
+        self.save("ATopic")
+        with open(path, encoding="utf-8") as fh:
+            first = json.load(fh)["recorded_at"]
+        # A later instant, so a rewrite that stamped `now` would be visible.
+        time.sleep(1.1)
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_NOCHANGE, out)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["recorded_at"], first)
+
+    def test_a_missing_snapshot_heals_on_a_no_change_save(self):
+        """The positive control for the test above.
+
+        Deleting the file must make the next settled save rewrite it — otherwise "leaves
+        the snapshot alone" would pass on a build that never writes it at all, which is
+        the defect itself. This is the arm that lets a subject whose snapshot was removed
+        recover instead of staying `uncomputable` because its digest is settled.
+        """
+        path = self.m.loop_snapshot_path(self.vault, "ATopic")
+        self.save("ATopic")
+        os.unlink(path)
+        rc, out = self.save("ATopic")
+        self.assertEqual(rc, self.m.EXIT_NOCHANGE, out)
+        self.assertTrue(os.path.exists(path), "a removed snapshot was not rewritten")
 
 
 class TestPayloadWriter(Base):
@@ -2429,6 +2725,10 @@ class HoldWindowDigest(Base):
         self.m.panes = lambda: [
             {"pane_id": self.PANE, "window_id": window, "title": "✳ " + self.NAME}
         ]
+        # `panes_cached()` reads the pane listing once per process, so a test that
+        # moves a pane between windows must reset it — in production one process
+        # sees one listing, which is the point.
+        self.m._PANES = self.m._PANES_UNREAD
 
     def row(self, name, session):
         return {
@@ -2460,6 +2760,77 @@ class HoldWindowDigest(Base):
         """The chosen response: no spurious CHANGE while the transport is down."""
         self.m.panes = lambda: None
         self.assertFalse(self.m.is_held(HELD))
+
+
+class PaneReadIsOncePerRun(Base):
+    """The pane listing is read ONCE per process, not once per tracked row.
+
+    ⚠️ **This is the hang, and it is a multiplication rather than a blocking call.**
+    `is_held` asks `panes()` for every tracked row, and an uncached `panes()` spawned a
+    fresh `wezterm cli list` per ask — each with its own 10 s ceiling. Measured
+    2026-12-14 on the live `private-personal` subject: `--print` spawned 112 and
+    `--save` 224 subprocesses, against baselines of 11 s and 29 s. Slowing the same call
+    to 0.5 s took that `--print` to 101 s; at the ceiling the count is 1 120 s, which is
+    the "over 10 minutes without returning" the task was filed on.
+
+    ⚠️ **The failure direction is asserted too.** Caching only a successful listing
+    leaves a mux that is DOWN costing its ceiling once per row — the worst case, not the
+    best — so `None` must be cached as well.
+
+    ⚠️ **Both cases count the SUBPROCESS, not an internal seam.** A counter on a helper
+    the unfixed build does not have fails there with `0 != 1` — it proves the seam is
+    absent, not that the read is multiplied. Counting `subprocess.run` itself makes the
+    red state read `5 != 1`, which is the defect. Neither case depends on the host
+    having WezTerm or on how fast its mux answers.
+    """
+
+    HOLD_WINDOW = 11
+
+    def setUp(self):
+        super().setUp()
+        self.m.HOLDS_PATH = os.path.join(self.tmp, "holds.json")
+        self.m.ROLE_MAP = os.path.join(self.tmp, "role-map.json")
+        with open(self.m.ROLE_MAP, "w", encoding="utf-8") as handle:
+            json.dump({"Hold": {"window_id": self.HOLD_WINDOW}}, handle)
+        self.m.registry_names = lambda: {}
+        self.reads = []
+        # `m.subprocess` IS the stdlib module, so the patch is restored in tearDown
+        # rather than left to the next suite.
+        self._real_run = self.m.subprocess.run
+        self.m.subprocess.run = self.counted(None)
+
+    def tearDown(self):
+        self.m.subprocess.run = self._real_run
+        super().tearDown()
+
+    def counted(self, listing):
+        def _run(*_a, **_kw):
+            self.reads.append(1)
+            return subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=json.dumps(listing or [])
+            )
+
+        return _run
+
+    def test_many_held_checks_share_one_pane_read(self):
+        self.m.subprocess.run = self.counted(
+            [{"pane_id": 874, "window_id": self.HOLD_WINDOW, "title": "⚙ held"}]
+        )
+        for sid in ("a", "b", "c", "d", "e"):
+            self.m.is_held(sid)
+        self.assertEqual(len(self.reads), 1)
+
+    def test_a_failed_pane_read_is_cached_too(self):
+        """A mux that is DOWN must cost its ceiling once, not once per row."""
+
+        def _boom(*_a, **_kw):
+            self.reads.append(1)
+            raise subprocess.TimeoutExpired(cmd="wezterm", timeout=10)
+
+        self.m.subprocess.run = _boom
+        for sid in ("a", "b", "c"):
+            self.assertFalse(self.m.is_held(sid))
+        self.assertEqual(len(self.reads), 1)
 
 
 class TestStuck(Base):
@@ -3714,25 +4085,34 @@ class GoalsDeclarationShapes(Base):
             "Bare Item", names, "a bare `- Name` goals item left the task untracked"
         )
 
-    def test_the_reader_and_reset_py_agree_on_every_shape(self):
+    def test_the_reader_agrees_with_the_go_reset_on_every_shape(self):
         """SC2: the gate's extractor and the caller's scan are ONE implementation.
 
-        `reset.py` re-discovers the tracked set from disk — the caller's side of the
+        `reset` re-discovers the tracked set from disk — the caller's side of the
         `--compare-tracked` comparison. Before this fix it handled all four shapes while
         the gate handled two, and each looked self-consistent on its own.
+
+        ⚠️ The oracle is the Go implementation, through the fixture `pkg/reset` produces
+        and pins. `reset.py` no longer exists; comparing `read_task` against the shared
+        Python module it now delegates to would assert a function against itself.
         """
-        spec = importlib.util.spec_from_file_location(
-            "reset_under_test", os.path.join(os.path.dirname(_HERE), "reset.py")
+        cases = go_reset_fixture()["goals_of"]
+        self.assertTrue(cases, "the Go fixture must carry the four shapes")
+        self.assertEqual(
+            sorted(c["label"] for c in cases),
+            sorted(self.SHAPES),
+            "the fixture and this class must describe the same shape set",
         )
-        reset = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(reset)
-        for label, goals_fm in self.SHAPES.items():
-            with self.subTest(shape=label):
-                page = "---\n%s---\nTags: [[Task]]\n" % goals_fm
+        for case in cases:
+            with self.subTest(shape=case["label"]):
+                self.write("25 Tasks/Shape Task.md", case["page"])
+                parsed = self.m.read_task(
+                    os.path.join(self.vault, "25 Tasks", "Shape Task.md")
+                )
                 self.assertEqual(
-                    set(self.page("Shape Task", goals_fm)["goals"]),
-                    reset.goals_of(page),
-                    "%s disagrees between read_task and reset.goals_of" % label,
+                    parsed["goals"],
+                    case["names"],
+                    "%s disagrees between read_task and the Go reset" % case["label"],
                 )
 
     def test_a_comma_inside_a_quoted_flow_item_is_not_a_separator(self):
@@ -3887,7 +4267,8 @@ class DeclaredMembersBoundary(unittest.TestCase):
     the end" edit would break. (Reviewer's correction, 2026-10-06: an earlier draft
     of this paragraph claimed the first test would pass under such a widening. It
     would not.)
-    ⚠️ `reset.py:members_of` carries the same lookahead and has no other coverage.
+    ⚠️ `claude-wrapper reset` (`pkg/reset.MembersOfText`) carries the same lookahead;
+    `test_reset_members_of_shares_the_boundary` is the assertion that the two agree.
     """
 
     PAGE = """---
@@ -3925,15 +4306,16 @@ page_type: topic
         self.assertNotIn("NotAMember", m.declared_members(path))
 
     def test_reset_members_of_shares_the_boundary(self):
-        # reset.py carries the same lookahead and had no coverage at all; if the two
-        # ever diverge, the gate and `reset` disagree about the tracked set silently.
-        tmp, path = self.page()
-        spec = importlib.util.spec_from_file_location(
-            "reset", os.path.join(os.path.dirname(_SCRIPT), "reset.py")
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        self.assertEqual(mod.members_of(path), ["BeforeTheNote", "AfterTheNote"])
+        # `reset` is Go now and carries the same lookahead; if the two ever diverge, the
+        # gate and `reset` disagree about the tracked set silently. The oracle is the
+        # fixture `pkg/reset` produces and pins, so this still crosses languages.
+        case = go_reset_fixture()["members_of"]
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "Topic.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(case["page"])
+        m = load(os.path.join(tmp, "state"))
+        self.assertEqual(m.declared_members(path), case["members"])
 
 
 class TestRosterOwnerTruncation(Base):
@@ -3999,7 +4381,9 @@ class TestRosterOwnerTruncation(Base):
         base = os.path.dirname(_SCRIPT)
         for filename, alias, floor_attr, norm_attr in (
                 ("fleet-board.py", "fleet_board_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),
-                ("resolve-task-file.py", "resolve_task_file_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),
+                # `resolve-task-file.py` left this loop with the stop/close switchover: the
+                # resolver is `claude-wrapper resolve-task-file` now, so there is no Python
+                # copy left to pin. Two readers remain, not three.
                 ("exit-record-coverage.py", "exit_record_coverage_floor_probe", "PREFIX_FLOOR", None)):
             with self.subTest(sibling=filename):
                 spec = importlib.util.spec_from_file_location(alias, os.path.join(base, filename))

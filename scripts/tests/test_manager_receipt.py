@@ -641,8 +641,38 @@ class Receipt(unittest.TestCase):
         self.assertGreaterEqual(secs, 0)
         self.assertLess(secs, 600, "a fixture round must not report a huge duration")
 
-    def test_an_unwritable_ring_never_fails_the_round(self):
-        # THE load-bearing property: the receipt is the authority and the ring is
+    def test_recording_a_step_twice_does_not_duplicate_the_round(self):
+        # MEASURED REGRESSION, 2026-12-13: `record_duration()` runs from `record()` on
+        # every call once all four steps are present, so a later re-record of a step
+        # appended the round a second time with a newer `_round_end`. The live ring
+        # carried `1797196697 792` and `1797196734 829` — 37 s apart, both deriving
+        # start `1797195905`, one round counted twice.
+        s = self.m.slug(self.topic)
+        self.full_round()
+        self.assertEqual(len(self.m.read_durations(s)), 1)
+        # Re-record a step the round already owes — the round is complete, so this is
+        # exactly the shape that produced the duplicate.
+        self.record("drive", self.artifact("drive.txt", DRIVE_OK))
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the round was recorded twice")
+        # And the round still reads COMPLETE — the dedupe must not disturb the verdict.
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+
+    def test_the_dedupe_holds_when_the_end_fraction_is_below_the_start_fraction(self):
+        # REVIEW FINDING, 2026-12-13: the first dedupe key was `e - v == int(started)`,
+        # which truncates twice and only matches when `frac(end) >= frac(started)`.
+        # `started=100.7, end=200.3` gives `e-v = 101` against `int(started) = 100`, so
+        # the duplicate slipped through for roughly half of real rounds. This pins the
+        # shape the `full_round()` fixture happened to miss.
+        s = self.m.slug(self.topic)
+        d = {"round_started_at": 100.7,
+             "fields": {"drive": self.artifact("drive.txt", DRIVE_OK)}}
+        with unittest.mock.patch.object(self.m, "_round_end", return_value=200.3):
+            self.m.record_duration(s, d)
+            self.m.record_duration(s, d)
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the fraction-mismatch duplicate was appended")
+
+    def test_an_unwritable_ring_never_fails_the_round(self):        # THE load-bearing property: the receipt is the authority and the ring is
         # telemetry. A ring that cannot be written must leave the round COMPLETE and
         # the failure logged — never raised, never a non-zero exit.
         s = self.m.slug(self.topic)
@@ -2137,17 +2167,21 @@ class RenderCached(unittest.TestCase):
         with open(os.path.join(self.tmp, "t.tracked.txt"), "w", encoding="utf-8") as fh:
             fh.write("\n".join(names) + "\n")
 
-    def render(self, tier="topic"):
+    def render(self, tier="topic", now=None):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = self.m.render_cached("T", tier=tier)
+            rc = self.m.render_cached("T", tier=tier, now=now)
         return rc, buf.getvalue()
 
     def test_the_stale_marker_is_replaced(self):
+        # Pin `now` so the fresh stamp is deterministic: a hardcoded "22:12" stale
+        # marker collided with the fresh stamp whenever the suite ran at 22:12 local
+        # (seen in CI on 2026-12-14). 03:04 local cannot equal 22:12.
         self.payload("22:12 ✓ T — 53 goals\n┌────┐\n│ row│\n└────┘\n")
-        rc, out = self.render()
+        rc, out = self.render(now=time.mktime((2000, 1, 1, 3, 4, 0, 0, 0, -1)))
         self.assertEqual(rc, 0)
         self.assertNotIn("22:12", out)
+        self.assertIn("03:04", out)
         self.assertIn("sweep gated this tick", out)
 
     def test_the_box_survives(self):
@@ -2866,6 +2900,365 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RoundDurationBudget(unittest.TestCase):
+    """`--check`'s DURATION bound — the longest previous round, beside the cadence bound.
+
+    The cadence limit answers "how recently did this round start". It says nothing about
+    how long the round ran, so a manager round that runs far past its own norm stayed
+    green as long as it started on time — an over-loaded manager invisible to the
+    instrument built to show it. These tests pin the new term in both directions, and
+    pin the three properties that keep it from doing harm: it is calibrated per subject
+    (not a constant), it is inert below the history threshold, and it never filters a
+    duration out of its own calibration.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.arts = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+        self.topic = "Recurring Operator Gates"
+        self.slug = self.m.slug(self.topic)
+
+    def tearDown(self):
+        for t in (self.tmp, self.live, self.arts):
+            t.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        os.environ.pop("MANAGER_HANDBACK_STATE_DIR", None)
+
+    # --- helpers ---------------------------------------------------------------
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue()
+
+    def ring(self, samples, slug=None):
+        """Write a `.durations` ring of `samples` seconds, one round each."""
+        slug = slug or self.slug
+        path = self.m.durations_path(slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            # Distinct derived starts, one per sample, so the dedupe keeps every line.
+            fh.write("".join(f"{1700000000 + i * 10000} {v}\n" for i, v in enumerate(samples)))
+        return path
+
+    def seed_round(self, started_ago, ran):
+        """A COMPLETE round that started `started_ago` s ago and ran `ran` s.
+
+        Every step carries the producer's real shape, so the only thing that can make
+        `--check` non-zero is the duration term — which is what makes a non-zero result
+        evidence that the term fired rather than that some step was missing.
+        """
+        now = time.time()
+        started = now - started_ago
+        ended = started + ran
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        fields = {}
+        for step, text in texts.items():
+            p = os.path.join(self.arts.name, f"{step}.txt")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.utime(p, (ended, ended))
+            fields[step] = p
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": fields}, fh)
+
+    def check(self):
+        return self.cli("--check", "--topic", self.topic)
+
+    # --- the two directions ----------------------------------------------------
+
+    def test_an_over_budget_round_fails_even_while_the_cadence_bound_passes(self):
+        # The gap this closes: the round STARTED recently enough (600 s < 900 + 180), so
+        # the staleness bound alone would pass it green — but it ran 600 s against a
+        # budget of 100 + 180 = 280 s, i.e. twice the longest round this subject ever
+        # recorded. That is a stall, and it must be RED.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=600, ran=600)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+        # Not a skip and not the false-INCOMPLETE class: the round wrote every step.
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_a_normal_round_stays_green(self):
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=120, ran=120)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_round_inside_its_own_recorded_range_stays_green(self):
+        # The blast-radius guard. A p90+slack bar is crossed by the top decile by
+        # construction, so it flagged two live subjects whose current round was still
+        # inside their own history (one ran 514 s against a recorded 664 s). The budget
+        # is the LONGEST recorded round, so that round must stay green.
+        self.ring([100, 100, 100, 100, 100, 664])
+        self.seed_round(started_ago=514, ran=514)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_lapsed_round_with_a_normal_span_is_still_complete(self):
+        # The regression the lapsed branch was repaired for (measured 2026-12-12: a round
+        # that finished its work in a normal span read INCOMPLETE purely because its start
+        # was 11 439 s old). The duration term measures the round's OWN span, so it must
+        # not re-open that: a lapsed round that ran its usual 120 s stays ROUND COMPLETE.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=100000, ran=120)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ROUND COMPLETE", out)
+
+    def test_the_budget_is_calibrated_per_subject_not_a_constant(self):
+        # A constant budget would tick every exit-code assertion above, so the
+        # calibration itself needs a probe: two subjects whose longest rounds differ by
+        # 300 s must produce budgets that differ by the same 300 s.
+        self.ring([100] * 6, slug="subject-a")
+        self.ring([400] * 6, slug="subject-b")
+        a = self.m.duration_budget("subject-a")
+        b = self.m.duration_budget("subject-b")
+        self.assertIsNotNone(a)
+        self.assertIsNotNone(b)
+        self.assertEqual(b - a, 300)
+
+    def test_a_skipped_round_reads_incomplete_not_over_budget(self):
+        # Ordering guard. A round that owes a step is INCOMPLETE, and that is the more
+        # actionable finding — relabelling it STALLED would hide which step is missing
+        # behind a duration number. The duration term is taken only for a round whose
+        # steps all resolved.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=600, ran=600)
+        p = self.m.path(self.slug)
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        rec["fields"].pop("drive")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertIn("skipped: drive", out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_an_artifact_from_a_later_round_does_not_inflate_the_span(self):
+        # `record()` refuses without a `round_started_at` but does not require a fresh
+        # `--start`, so a leg that runs after the next round opened writes into the
+        # previous round's receipt. Measured on two live subjects: spans of 27 138 s and
+        # 54 217 s purely from that, both flipping while `--check` called the same round
+        # ROUND COMPLETE. The span stops at the cadence limit, so this round stays green.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed_round(started_ago=6000, ran=120)
+        p = self.m.path(self.slug)
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        started = rec["round_started_at"]
+        # The absorbed artifact: recorded 5000 s after the round opened, i.e. well past
+        # the 1080 s cadence limit this fixture resolves to.
+        absorbed = started + 5000
+        os.utime(rec["fields"]["drive"], (absorbed, absorbed))
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    # --- inert below the threshold ---------------------------------------------
+
+    def test_a_short_ring_leaves_the_verdict_untouched(self):
+        # Three samples are not a series. A missing or mis-set threshold would compute
+        # p90(10) + 180 = 190 s and fail this 300 s round; the pre-change verdict is 0.
+        self.ring([10, 10, 10])
+        self.seed_round(started_ago=300, ran=300)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "")
+
+    def test_the_threshold_is_the_go_reader_s(self):
+        # `MIN_DURATION_SAMPLES` mirrors `observedPeriod`'s `len(heads) < 4`. Pinned by
+        # hand so the copy cannot drift into a second, quieter threshold.
+        self.assertEqual(self.m.MIN_DURATION_SAMPLES, 4)
+
+    # --- never a duration filter ----------------------------------------------
+
+    def test_the_genuine_80s_round_is_in_the_calibration(self):
+        # A 300 s duration floor was WITHDRAWN: the ring's 80 s sample is a real completed
+        # round, and filtering it would delete telemetry. So the deduped set must carry
+        # every round the ring holds, the shortest included — a filter anywhere in the
+        # reader fails this.
+        samples = [80, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190]
+        self.ring(samples)
+        self.assertEqual(len(self.m.deduped_durations(self.slug)), 11)
+        self.assertIn(80, self.m.deduped_durations(self.slug))
+        self.assertIsNotNone(self.m.duration_budget(self.slug))
+
+    def test_the_duplicate_round_is_counted_once(self):
+        # Measured 2026-12-13 on the live ring: `1797196697 792` and `1797196734 829` both
+        # derive the start `1797195905` — one round counted twice. The FIRST duration is
+        # kept: a second line means a step was re-recorded, which is the absorption case,
+        # and taking the longer would let that pollution raise the budget permanently.
+        path = self.m.durations_path(self.slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("1797196697 792\n1797196734 829\n")
+        self.assertEqual(self.m.deduped_durations(self.slug), [792])
+
+    def test_a_round_driven_through_record_still_fires(self):
+        # The defect the first cut shipped: `record()` appends the round to its ring the
+        # moment its last step lands, so a COMPLETE round is already in the ring when
+        # `--check` reads it — its own duration is part of the maximum, the budget becomes
+        # `ran + SLACK`, and the comparison can never fail. Every other test here writes
+        # the receipt directly and never drives `record()`, which is exactly why they all
+        # passed while the term was inert on the live path. This one drives it.
+        self.ring([100, 100, 100, 100, 100, 100])
+        started = time.time() - 600
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": {}}, fh)
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        for step, text in texts.items():
+            art = os.path.join(self.arts.name, f"{step}.txt")
+            with open(art, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.utime(art, (started + 600, started + 600))
+            self.cli("--record", "--topic", self.topic, "--step", step, "--path", art)
+        # The ring now carries the round under test — the state the bug relied on.
+        self.assertIn(600, self.m.deduped_durations(self.slug))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_below_the_threshold_the_budget_is_none(self):
+        self.ring([100, 100, 100])
+        self.assertIsNone(self.m.duration_budget(self.slug))
+
+
+class NoArtifactVerdict(unittest.TestCase):
+    """`NO-ARTIFACT ROUND` — a round past its budget that recorded no sweep artifact.
+
+    The observable is the ABSENT `fields.sweep` (the receipt writes a field only when
+    the leg records), the clock is `elapsed = now - round_started_at` (not the artifact
+    span — a hung leg has no artifact at the hang), and the verdict is evaluated BEFORE
+    both `skipped` returns in `check()` so a long round with a missing sweep does not
+    read only `INCOMPLETE ROUND` (11). A round with entirely empty `fields` stays 11.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.arts = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+        self.topic = "Recurring Operator Gates"
+        self.slug = self.m.slug(self.topic)
+
+    def tearDown(self):
+        for t in (self.tmp, self.live, self.arts):
+            t.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        os.environ.pop("MANAGER_HANDBACK_STATE_DIR", None)
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue()
+
+    def ring(self, samples, slug=None):
+        slug = slug or self.slug
+        path = self.m.durations_path(slug)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{1700000000 + i * 10000} {v}\n" for i, v in enumerate(samples)))
+        return path
+
+    def seed(self, started_ago, ran, steps):
+        """A round that started `started_ago` s ago, ran `ran` s, with `steps` recorded.
+
+        `steps` names the fields written into the receipt — omit `sweep` for the
+        no-artifact case, pass `()` for an entirely empty `fields`.
+        """
+        started = time.time() - started_ago
+        ended = started + ran
+        texts = {"needs-you": NEEDS_YOU_OK, "sweep": SWEEP_OK,
+                 "readings": READINGS_OK, "drive": DRIVE_OK}
+        fields = {}
+        for step in steps:
+            p = os.path.join(self.arts.name, f"{step}.txt")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(texts[step])
+            os.utime(p, (ended, ended))
+            fields[step] = p
+        with open(self.m.path(self.slug), "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": started, "fields": fields}, fh)
+
+    def check(self):
+        return self.cli("--check", "--topic", self.topic)
+
+    def test_no_sweep_past_budget_is_no_artifact(self):
+        # The motivating shape: the round recorded readings/needs-you, ran 600 s against
+        # a 280 s budget, and its sweep produced nothing. Must be 17, not 11 and not 16.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_NO_ARTIFACT, out)
+        self.assertIn(self.m.NO_ARTIFACT_SENTINEL, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+        self.assertNotIn(self.m.OVER_BUDGET_SENTINEL, out)
+
+    def test_no_sweep_in_the_lapsed_branch_is_no_artifact(self):
+        # Both `skipped` returns must be preceded by the term — the lapsed branch
+        # (now - started > cadence limit) is the one a hung round lands in.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=2000, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_NO_ARTIFACT, out)
+        self.assertIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_slow_but_productive_is_over_budget_not_no_artifact(self):
+        # The contrast: the sweep landed, just after a long run — that is 16, not 17.
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=600,
+                  steps=("needs-you", "readings", "sweep", "drive"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_OVER_BUDGET, out)
+        self.assertIn(self.m.OVER_BUDGET_SENTINEL, out)
+        self.assertNotIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_short_round_with_no_sweep_stays_incomplete(self):
+        # Below the budget a missing sweep is the ordinary `skipped: sweep` case (11).
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=120, ran=120, steps=("needs-you", "readings"))
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertIn("skipped: sweep", out)
+
+    def test_empty_fields_past_budget_stays_incomplete(self):
+        # An entirely empty `fields` keeps the existing `skipped: receipt` verdict (11).
+        self.ring([100, 100, 100, 100, 100, 100])
+        self.seed(started_ago=600, ran=0, steps=())
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED, out)
+        self.assertNotIn(self.m.NO_ARTIFACT_SENTINEL, out)
+
+    def test_a_fleet_round_is_never_no_artifact(self):
+        # `FLEET_STEPS` is ("re-arm", "digest") — no `sweep` at all, so a fleet round
+        # would otherwise read as no-artifact on every over-budget tick. The term is
+        # gated on the round actually owing a sweep.
+        self.ring([100, 100, 100, 100, 100, 100])
+        started = time.time() - 600
+        d = {"topic": self.topic, "round_started_at": started,
+             "fields": {"re-arm": "/tmp/x", "digest": "/tmp/y"}}
+        self.assertFalse(self.m._no_artifact(self.slug, d, started, time.time(),
+                                             "fleet", "goal"))
+
+
 class RoundBudget(unittest.TestCase):
     """The delegate's brake — exit 14 once the round's own bound is spent.
 
@@ -3050,6 +3443,104 @@ class StartPrintsRoundId(unittest.TestCase):
         self.assertIn("round=1795255389.102768", out)
         self.assertNotIn("round=1795255389.1027682", out)
         self.assertEqual(out.split("round=", 1)[1].strip(), self.m.handback_stem(started))
+
+
+class SweepSeconds(unittest.TestCase):
+    """`--sweep-seconds` — the sweep leg's own wall clock, persisted for the round.
+
+    SC2's evidence is that two consecutive hand-backs carry `sweep_seconds`, and the
+    hand-back is a message that dies with its session. This field is what survives it:
+    the receipt carries the reading to the tail and to any later reader.
+
+    ⚠️ It is a MEASUREMENT, not a step artifact. Putting it in `fields` would make it a
+    key `--check` never looks at — the dead-field defect `--record` refuses — so it sits
+    at the receipt's top level and `--start` clears it with the rest of the round.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.live = tempfile.TemporaryDirectory()
+        self.m = load(self.tmp.name, self.live.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        self.live.cleanup()
+        os.environ.pop("MANAGER_RECEIPT_STATE_DIR", None)
+        os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+
+    def cli(self, *argv):
+        out, err, old = io.StringIO(), io.StringIO(), sys.argv
+        sys.argv = ["manager-receipt.py", *argv]
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = self.m.main()
+        finally:
+            sys.argv = old
+        return rc, out.getvalue(), err.getvalue()
+
+    def receipt(self):
+        return self.m.read_receipt(self.m.slug(FLEET_SUBJECT, "fleet"))
+
+    def test_it_lands_on_the_receipt(self):
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        rc, out, _ = self.cli("--sweep-seconds", "412", "--subject", FLEET_SUBJECT,
+                              "--branch", "fleet")
+        self.assertEqual(rc, 0)
+        self.assertIn("sweep_seconds=412", out)
+        self.assertEqual(self.receipt().get("sweep_seconds"), 412.0)
+
+    def test_it_sits_outside_fields(self):
+        # A `fields` key outside the tier's step tuple is one `--check` never reads.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.cli("--sweep-seconds", "120", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.assertNotIn("sweep_seconds", self.receipt().get("fields") or {})
+
+    def test_start_clears_it(self):
+        # A round is judged only on what IT measured; a carried reading would let a
+        # fresh round inherit the previous one's sweep cost.
+        #
+        # ⚠️ The round must be CLOSED first. A second `--start` over an open round with
+        # no hand-back is an ABSORBED firing (exit 13) and writes nothing — so a test
+        # that simply calls `--start` twice asserts against a receipt the second call
+        # never touched, and would pass on a `--start` that clears nothing.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.cli("--sweep-seconds", "500", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        round_id = repr(self.receipt()["round_started_at"])
+        self.cli("--handback", "--subject", FLEET_SUBJECT, "--branch", "fleet",
+                 "--round", round_id, "--text", "test round")
+        self.cli("--finish", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        rc, _out, _err = self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        self.assertEqual(rc, 0, "the round must be closable before the next opens")
+        self.assertIsNone(self.receipt().get("sweep_seconds"))
+
+    def test_it_refuses_without_a_round(self):
+        rc, _out, err = self.cli("--sweep-seconds", "100", "--subject", FLEET_SUBJECT,
+                                 "--branch", "fleet")
+        self.assertEqual(rc, 2)
+        self.assertIn("no round in progress", err)
+
+    def test_a_guessed_value_is_refused_not_defaulted(self):
+        # A `0` would read as a fast sweep and let a bound hit look healthy.
+        self.cli("--start", "--subject", FLEET_SUBJECT, "--branch", "fleet")
+        for bad in ("-5", "nan", "inf", "fast"):
+            rc, _out, err = self.cli("--sweep-seconds", bad, "--subject", FLEET_SUBJECT,
+                                     "--branch", "fleet")
+            self.assertEqual(rc, 2, bad)
+            self.assertIsNone(self.receipt().get("sweep_seconds"), bad)
+
+    def test_a_fleet_reading_is_not_recorded_as_a_goal_step(self):
+        # The flag is a mode, not a step: `--step sweep_seconds` must stay impossible.
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--record", "--subject", FLEET_SUBJECT, "--branch", "fleet",
+                     "--step", "sweep_seconds", "--path", "/tmp/whatever")
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_it_is_fleet_only(self):
+        # The sweep leg is the fleet round's; a goal/topic receipt has no sweep to measure.
+        self.cli("--start", "--topic", "Recurring Operator Gates")
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("--sweep-seconds", "120", "--topic", "Recurring Operator Gates")
+        self.assertEqual(caught.exception.code, 2)
 
 
 if __name__ == "__main__":

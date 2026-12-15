@@ -640,15 +640,30 @@ type FlaggedTick struct {
 	// abstention rather than leaving it to be read forever.
 	abstained   string
 	abstainedAt time.Time
-	// openableMu guards the openable route's row-set cache below. GET
-	// /api/1.0/openable is polled per request by the fleet's managers, and each
-	// request used to run the tick's whole read — one ListAll per kind — so a
-	// single manager polling once a minute re-downloaded the vault every minute.
-	// The cache bounds that to one read per openableCacheTTL and is held across the
-	// read, so concurrent requests share one download rather than racing.
+	// openableMu guards the openable route's row set below. GET /api/1.0/openable
+	// is polled per board request, and each request used to run the tick's whole
+	// read — one ListAll per kind — so every poll re-downloaded the vault.
+	// publishOpenableRows stores the set each tick decided on, and the route serves
+	// that; only a set older than two tick intervals falls back to a read. The
+	// mutex is held across that fallback, so concurrent requests share one
+	// download rather than racing.
 	openableMu   sync.Mutex
 	openableRows []FlaggedRow
 	openableAt   time.Time
+	// openableEntries caches the COMPUTED verdict set, not just the rows. Serving
+	// the rows cheaply was not enough: Openable() still ran the ledger read, the
+	// child/task liveness probes and gateRow's per-row page read on every request,
+	// which kept the endpoint at 0.5–10 s (measured 2026-12-14). The tick
+	// refreshes this cache right after it publishes its rows, so a board poll
+	// returns a verdict that is never older than one tick and costs no I/O.
+	openableEntries   []OpenableEntry
+	openableEntriesAt time.Time
+	// openableGates holds the per-row verdict the tick itself reached, keyed by
+	// row.Key(). It is what lets the route answer WITHOUT calling gateRow: the
+	// read-only pass was the remaining cost after the rows were cached, and it is
+	// the same decision the tick already made one moment earlier.
+	openableGates   map[string]openableGate
+	openableGatesAt time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
@@ -1590,6 +1605,11 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// recently-spawned guard end instead of holding the row for its full window.
 	taskLive := t.taskSessionLiveness(ctx)
 	now := t.now()
+	// The read-only Openable route serves THIS tick's row set, so a board poll
+	// costs no vault read and is never staler than one tick. Publishing before
+	// the decision pass is deliberate: the route reports the rows the tick was
+	// handed, and its own per-row gate decides what it would do with them.
+	t.publishOpenableRows(snap.Rows, now)
 	// halted is the fleet-level refusal that ended this tick's opening pass. It
 	// is a reason string, not a bool, because the rows it leaves behind are still
 	// recorded — as unconsidered — so the buckets add up to Considered.
@@ -1600,6 +1620,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// POST /api/1.0/open.
 	var pending []FlaggedRow
 	var pendingRetry []bool
+	// gates records what this pass decided per row, so the read-only route can
+	// answer without running gateRow a second time.
+	gates := make(map[string]openableGate, len(ordered))
 	for _, row := range ordered {
 		reason, action, halt, retryNotLanded := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted,
@@ -1608,6 +1631,11 @@ func (t *FlaggedTick) tickFromRowsWith(
 		if halt != "" {
 			halted = halt
 		}
+		gate := openableGate{Reason: reason, Action: action, Halt: halt}
+		if action != rowEligible {
+			gate.WaitingOn = t.waitingOn(ctx, row, reason, recent, now)
+		}
+		gates[row.Key()] = gate
 		switch action {
 		case rowSkipped:
 			result.Skipped = append(result.Skipped, row.Key()+": "+reason)
@@ -1637,6 +1665,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 		pendingRetry = append(pendingRetry, retryNotLanded)
 	}
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+	// Publish the per-row verdicts now that the whole pass has run, so the
+	// read-only route answers from them instead of re-running the gate.
+	t.publishOpenableGates(gates)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
 	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates)

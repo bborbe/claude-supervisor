@@ -62,6 +62,43 @@ _BSpec.loader.exec_module(bt)
 CWD = "/Users/x/Documents/Obsidian/my-vault"
 
 
+class ColourCensusContract(unittest.TestCase):
+    """`colour_census` must survive every shape a producer can emit.
+
+    ⚠️ The Go producer briefly emitted `"sessions": null` for an empty census. A
+    `TypeError` from iterating `None` is not in the function's except tuple, so it
+    crashed the whole board render rather than degrading to "not recorded" — the
+    opposite of the contract this function's own docstring states.
+    """
+
+    def run_with(self, doc):
+        class Proc:
+            returncode = 0
+            stdout = json.dumps(doc)
+            stderr = ""
+
+        saved = fb.subprocess.run
+        fb.subprocess.run = lambda *a, **k: Proc()
+        try:
+            return fb.colour_census()
+        finally:
+            fb.subprocess.run = saved
+
+    def test_a_null_sessions_field_degrades_to_empty(self):
+        self.assertEqual(self.run_with({"sessions": None, "panes_read": True}), {})
+
+    def test_an_absent_sessions_field_degrades_to_empty(self):
+        self.assertEqual(self.run_with({"panes_read": True}), {})
+
+    def test_rows_map_to_session_id_and_colour(self):
+        got = self.run_with({"sessions": [
+            {"session_id": "a", "colour": "cyan"},
+            {"session_id": "b", "colour": None},
+        ], "panes_read": True})
+        self.assertEqual(got, {"a": "cyan", "b": ""})
+
+
+
 def _sid(n):
     return f"aaaabbbb-0000-0000-0000-00000000000{n}"
 

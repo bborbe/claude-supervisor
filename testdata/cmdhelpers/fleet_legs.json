@@ -1,0 +1,296 @@
+[
+  {
+    "name": "count a lapsed-managers reading",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "lapsed-managers",
+      "--count",
+      "7"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 7 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "a dead-workers floor",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "dead-workers",
+      "--count",
+      "2",
+      "--floor"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers\n  keep-alive: unactioned: 2 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "a dead-workers exact count",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "dead-workers",
+      "--count",
+      "2",
+      "--exact"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers\n  keep-alive: unactioned: 2 dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "a bare dead-workers count is refused",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "dead-workers",
+      "--count",
+      "2"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: a 'dead-workers' count needs --floor (the scan did not finish) or --exact (it did) — a bare number reads as a measurement\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "a floor on another key is refused",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "lapsed-managers",
+      "--count",
+      "1",
+      "--floor"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: --floor / --exact describe the 'dead-workers' scan only, not 'lapsed-managers'\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "a count needs one key, not a leg",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "keep-alive",
+      "--count",
+      "1"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: --count needs one key, not a leg — 'keep-alive' covers lapsed-managers, topicless-goal-managers, dead-workers\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "not-run records a reason",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "keep-alive",
+      "--not-run",
+      "scan timed out"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: not run — scan timed out\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "not-run refuses the key-list separator",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "keep-alive",
+      "--not-run",
+      "a · b"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "usage: fleet-legs.py [-h] --digest DIGEST [--check] [--status] [--leg LEG]\n                     [--count COUNT] [--floor] [--exact] [--not-run NOT_RUN]\nfleet-legs.py: error: --not-run cannot contain ' · ' — that separator introduces the key list, so the reason would be read as keys\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "not-run refuses an empty reason",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "keep-alive",
+      "--not-run",
+      "   "
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "usage: fleet-legs.py [-h] --digest DIGEST [--check] [--status] [--leg LEG]\n                     [--count COUNT] [--floor] [--exact] [--not-run NOT_RUN]\nfleet-legs.py: error: --not-run needs a reason — an empty one reads as no line at all\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "an unknown leg is refused",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "nope",
+      "--count",
+      "1"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: --leg must be one of lapsed-managers, topicless-goal-managers, dead-workers, keep-alive\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "check passes a complete digest",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: unactioned: 0 topicless-goal-managers\n  keep-alive: unactioned: 5 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  done\n",
+    "argv": [
+      "--check"
+    ],
+    "unreadable": false,
+    "stdout": "legs ok: <ROOT>/round.digest carries a recorded reading for all 3 keys\n",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: unactioned: 0 topicless-goal-managers\n  keep-alive: unactioned: 5 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  done\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "check fails a digest with no LEGS section",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--check"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: <ROOT>/round.digest carries no LEGS section — the round rendered without the acting leg's counts\n",
+    "exit": 1,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "check fails the sweep's seed",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: not run — no reading recorded this round\n\nNOTES\n  done\n",
+    "argv": [
+      "--check"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: no reading recorded for 'lapsed-managers' — the sweep's seed is still standing, so the leg neither counted nor said why\nfleet-legs: no reading recorded for 'topicless-goal-managers' — the sweep's seed is still standing, so the leg neither counted nor said why\nfleet-legs: no reading recorded for 'dead-workers' — the sweep's seed is still standing, so the leg neither counted nor said why\n",
+    "exit": 1,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: not run — no reading recorded this round\n\nNOTES\n  done\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "check fails a duplicated key",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: unactioned: 3 lapsed-managers\n  keep-alive: unactioned: 0 topicless-goal-managers\n  keep-alive: unactioned: 5 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  done\n",
+    "argv": [
+      "--check"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: 'lapsed-managers' is covered 2 times\n",
+    "exit": 1,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: unactioned: 3 lapsed-managers\n  keep-alive: unactioned: 0 topicless-goal-managers\n  keep-alive: unactioned: 5 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  done\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "check fails an unparseable line",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  this line is not a reading\n\nNOTES\n  done\n",
+    "argv": [
+      "--check"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "fleet-legs: unparseable LEGS line: 'this line is not a reading'\nfleet-legs: no line for 'lapsed-managers'\nfleet-legs: no line for 'topicless-goal-managers'\nfleet-legs: no line for 'dead-workers'\n",
+    "exit": 1,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  this line is not a reading\n\nNOTES\n  done\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "status OK",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: unactioned: 0 topicless-goal-managers\n  keep-alive: unactioned: 5 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  done\n",
+    "argv": [
+      "--status"
+    ],
+    "unreadable": false,
+    "stdout": "legs: OK — every acting leg recorded a reading\n",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: unactioned: 0 topicless-goal-managers\n  keep-alive: unactioned: 5 dead-workers (lower bound, scan incomplete)\n\nNOTES\n  done\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "status INCOMPLETE with no section",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--status"
+    ],
+    "unreadable": false,
+    "stdout": "legs: INCOMPLETE — the digest carries no LEGS section, so no leg spoke\n",
+    "stderr": "",
+    "exit": 1,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "status UNKNOWN on an unreadable digest",
+    "digest": null,
+    "argv": [
+      "--status"
+    ],
+    "unreadable": true,
+    "stdout": "legs: UNKNOWN — cannot read <ROOT>/round.digest: [Errno 21] Is a directory: '<ROOT>/round.digest'\n",
+    "stderr": "",
+    "exit": 2,
+    "digest_after": null,
+    "mtime_moved": null
+  },
+  {
+    "name": "a count creates the section before NOTES",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nNOTES\n  nothing to report\n",
+    "argv": [
+      "--leg",
+      "lapsed-managers",
+      "--count",
+      "3"
+    ],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 3 lapsed-managers\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  },
+  {
+    "name": "no verb is a usage error",
+    "digest": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "argv": [],
+    "unreadable": false,
+    "stdout": "",
+    "stderr": "usage: fleet-legs.py [-h] --digest DIGEST [--check] [--status] [--leg LEG]\n                     [--count COUNT] [--floor] [--exact] [--not-run NOT_RUN]\nfleet-legs.py: error: one of --check, --status, --count or --not-run is required\n",
+    "exit": 2,
+    "digest_after": "fleet digest 2026-12-14T13:00Z\n\nSESSIONS\n  1 running\n\nLEGS\n  keep-alive: unactioned: 2 lapsed-managers\n  keep-alive: not run — the round skipped it · topicless-goal-managers, dead-workers\n\nNOTES\n  nothing to report\n",
+    "mtime_moved": false
+  }
+]

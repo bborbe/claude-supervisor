@@ -1,0 +1,254 @@
+{
+  "fixed_now": "2026-12-14T12:00:00+00:00",
+  "default_ask_ttl_hours": 24.0,
+  "build_options": [
+    {
+      "label": "plain",
+      "labels": [
+        "a",
+        "b"
+      ],
+      "recommended": "",
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "label": "a",
+            "recommended": false
+          },
+          {
+            "label": "b",
+            "recommended": false
+          }
+        ]
+      }
+    },
+    {
+      "label": "recommended",
+      "labels": [
+        "a",
+        "b"
+      ],
+      "recommended": "b",
+      "expected": {
+        "ok": true,
+        "value": [
+          {
+            "label": "a",
+            "recommended": false
+          },
+          {
+            "label": "b",
+            "recommended": true
+          }
+        ]
+      }
+    },
+    {
+      "label": "empty-label",
+      "labels": [
+        "a",
+        ""
+      ],
+      "recommended": "",
+      "expected": {
+        "ok": false,
+        "error": "--option must not be empty"
+      }
+    },
+    {
+      "label": "whitespace-label",
+      "labels": [
+        "a",
+        "   "
+      ],
+      "recommended": "",
+      "expected": {
+        "ok": false,
+        "error": "--option must not be empty"
+      }
+    },
+    {
+      "label": "recommend-not-a-label",
+      "labels": [
+        "a"
+      ],
+      "recommended": "z",
+      "expected": {
+        "ok": false,
+        "error": "--recommend 'z' is not one of the --option labels"
+      }
+    },
+    {
+      "label": "no-labels",
+      "labels": [],
+      "recommended": "",
+      "expected": {
+        "ok": true,
+        "value": []
+      }
+    }
+  ],
+  "validated_expires_at": [
+    {
+      "label": "z-suffix",
+      "raw": "2026-12-15T00:00:00Z",
+      "expected": {
+        "ok": true,
+        "value": "2026-12-15T00:00:00Z"
+      }
+    },
+    {
+      "label": "offset",
+      "raw": "2026-12-15T00:00:00+01:00",
+      "expected": {
+        "ok": true,
+        "value": "2026-12-15T00:00:00+01:00"
+      }
+    },
+    {
+      "label": "naive",
+      "raw": "2026-12-15T00:00:00",
+      "expected": {
+        "ok": false,
+        "error": "--expires-at '2026-12-15T00:00:00' carries no timezone offset, so it cannot be compared against the store's clock."
+      }
+    },
+    {
+      "label": "bare-date",
+      "raw": "2026-12-15",
+      "expected": {
+        "ok": false,
+        "error": "--expires-at '2026-12-15' carries no timezone offset, so it cannot be compared against the store's clock."
+      }
+    },
+    {
+      "label": "past",
+      "raw": "2026-12-13T00:00:00Z",
+      "expected": {
+        "ok": false,
+        "error": "--expires-at '2026-12-13T00:00:00Z' is already in the past, so the store would remove the card on its first read."
+      }
+    },
+    {
+      "label": "garbage",
+      "raw": "tomorrow",
+      "expected": {
+        "ok": false,
+        "error": "--expires-at 'tomorrow' is not an RFC3339 timestamp."
+      }
+    },
+    {
+      "label": "empty",
+      "raw": "",
+      "expected": {
+        "ok": false,
+        "error": "--expires-at '' is not an RFC3339 timestamp."
+      }
+    }
+  ],
+  "ask_ttl_seconds": [
+    {
+      "label": "unset",
+      "env": "",
+      "expected": {
+        "ok": true,
+        "value": 86400.0
+      }
+    },
+    {
+      "label": "hours",
+      "env": "2",
+      "expected": {
+        "ok": true,
+        "value": 7200.0
+      }
+    },
+    {
+      "label": "fraction",
+      "env": "0.5",
+      "expected": {
+        "ok": true,
+        "value": 1800.0
+      }
+    },
+    {
+      "label": "zero",
+      "env": "0",
+      "expected": {
+        "ok": false,
+        "error": "POD_ATTENTION_ASK_TTL_HOURS '0' must be a positive, finite number of hours; a non-positive value yields an `expires_at` of now, which the store removes on its first read."
+      }
+    },
+    {
+      "label": "negative",
+      "env": "-1",
+      "expected": {
+        "ok": false,
+        "error": "POD_ATTENTION_ASK_TTL_HOURS '-1' must be a positive, finite number of hours; a non-positive value yields an `expires_at` of now, which the store removes on its first read."
+      }
+    },
+    {
+      "label": "nan",
+      "env": "nan",
+      "expected": {
+        "ok": false,
+        "error": "POD_ATTENTION_ASK_TTL_HOURS 'nan' must be a positive, finite number of hours; a non-positive value yields an `expires_at` of now, which the store removes on its first read."
+      }
+    },
+    {
+      "label": "inf",
+      "env": "inf",
+      "expected": {
+        "ok": false,
+        "error": "POD_ATTENTION_ASK_TTL_HOURS 'inf' must be a positive, finite number of hours; a non-positive value yields an `expires_at` of now, which the store removes on its first read."
+      }
+    },
+    {
+      "label": "not-a-number",
+      "env": "soon",
+      "expected": {
+        "ok": false,
+        "error": "POD_ATTENTION_ASK_TTL_HOURS 'soon' is not a number."
+      }
+    }
+  ],
+  "expires_at_or_default": [
+    {
+      "label": "caller-supplied",
+      "raw": "2026-12-15T00:00:00Z",
+      "seconds": 3600,
+      "expected": {
+        "ok": true,
+        "value": "2026-12-15T00:00:00Z"
+      }
+    },
+    {
+      "label": "default",
+      "raw": "",
+      "seconds": 3600,
+      "expected": {
+        "ok": true,
+        "value": "2026-12-14T13:00:00+00:00"
+      }
+    },
+    {
+      "label": "default-fraction",
+      "raw": "",
+      "seconds": 90.5,
+      "expected": {
+        "ok": true,
+        "value": "2026-12-14T12:01:30.500000+00:00"
+      }
+    },
+    {
+      "label": "caller-past",
+      "raw": "2026-12-13T00:00:00Z",
+      "seconds": 3600,
+      "expected": {
+        "ok": false,
+        "error": "--expires-at '2026-12-13T00:00:00Z' is already in the past, so the store would remove the card on its first read."
+      }
+    }
+  ]
+}

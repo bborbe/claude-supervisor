@@ -138,7 +138,7 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			s.scheduleTimeout(record.ID, c, *adoptedQuestion)
 		}
 		//nolint:gosec // the child outlives every request; there is no request ctx to inherit
-		go c.tail()
+		go c.tail(false)
 		go c.watch()
 		report.Adopted = append(report.Adopted, record.ID)
 	}
@@ -182,6 +182,7 @@ func (s *supervisor) adoptedChild(
 			// change exists to make deliverable.
 			Mode:      sessionMode(record.Options.Mode),
 			Role:      record.Options.Role,
+			Launcher:  record.Options.Launcher,
 			StartedAt: record.StartedAt,
 		},
 	}
