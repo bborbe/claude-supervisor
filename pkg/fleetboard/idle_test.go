@@ -86,9 +86,20 @@ var _ = ginkgo.Describe("TaskStatusFromCloser", func() {
 	})
 
 	ginkgo.It("refuses a link that escapes the vault", func() {
-		escape := "📌 Task: [X](obsidian://open?vault=V&file=../../etc/passwd)"
+		// A file that WOULD resolve through `..` if the guard were absent — otherwise
+		// the assertion passes on a missing file and proves nothing (chunk 9).
+		root, err := os.MkdirTemp("", "fleetboard-root")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer func() { _ = os.RemoveAll(root) }()
+		vaultDir := filepath.Join(root, "vault")
+		gomega.Expect(os.MkdirAll(vaultDir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(root, "outside.md"), []byte("---\nstatus: completed\n---\n"), 0o644,
+		)).To(gomega.Succeed())
+
+		escape := "📌 Task: [X](obsidian://open?vault=V&file=../outside)"
 		gomega.Expect(fleetboard.TaskStatusFromCloser(
-			fleetboard.FeedRecord{}, text(escape), []string{vault})).To(gomega.BeEmpty())
+			fleetboard.FeedRecord{}, text(escape), []string{vaultDir})).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("decodes a path like the Python: + stays a plus", func() {

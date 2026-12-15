@@ -187,7 +187,11 @@ func defaultSignals(ctx context.Context,
 func defaultAges(registry Registry, ages *transcriptage.Reader) map[string]*float64 {
 	out := make(map[string]*float64, len(registry))
 	for sid := range registry {
-		if a, found := ages.Age(sid); found {
+		// transcriptage.Reader.Age returns (age, FAILED) — reading the bool as `found`
+		// dropped every readable session's age, disabling the Inactive column and the
+		// nudge classification (chunked review, 2026-12-15, chunk 4). An unreadable age
+		// is left absent, which renders as "no reading" rather than a made-up one.
+		if a, failed := ages.Age(sid); !failed {
 			v := a
 			out[sid] = &v
 		}

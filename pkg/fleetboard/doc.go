@@ -106,11 +106,31 @@ func BuildDoc(in BuildDocInput) Doc {
 	errors := append([]string{}, CoverageErrors(rowIDs, registryIDs, in.Fresh, in.Heartbeat)...)
 	errors = append(errors, TreeErrors(in.Order, rowIDs)...)
 
+	// An empty fleet is `[]`, never `null` — the Python serializes empty lists and
+	// dicts as `[]` / `{}`, so a nil slice or map here is a parity break a JSON
+	// consumer can see (chunked review, 2026-12-15, chunk 5).
+	rows := in.Tree
+	if rows == nil {
+		rows = [][]string{}
+	}
+	urls := in.URLs
+	if urls == nil {
+		urls = []*string{}
+	}
+	order := in.Order
+	if order == nil {
+		order = []string{}
+	}
+	details := in.Details
+	if details == nil {
+		details = map[string]string{}
+	}
+
 	return Doc{
 		Header:         Header,
-		Rows:           in.Tree,
+		Rows:           rows,
 		Widths:         Widths,
-		URLs:           in.URLs,
+		URLs:           urls,
 		Counts:         counts,
 		UnblocksCounts: unblocksCounts,
 		Saturation:     FleetSaturation(statuses),
@@ -118,11 +138,11 @@ func BuildDoc(in BuildDocInput) Doc {
 		RowCount:       len(in.Rows),
 		TreeRows:       len(in.Tree),
 		Residual:       sortedKeys(difference(in.Fresh, registryIDs)),
-		Details:        in.Details,
+		Details:        details,
 		Sessions:       BuildSessions(in.Rows),
 		CoverageOK:     len(errors) == 0,
 		CoverageErrors: errors,
-		Order:          in.Order,
+		Order:          order,
 		ExitRecord:     in.ExitRecord,
 	}
 }

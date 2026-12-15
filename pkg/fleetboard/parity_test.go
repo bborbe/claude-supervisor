@@ -46,6 +46,10 @@ func assertParity(name string) {
 
 	t := ginkgo.GinkgoT()
 	t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+	// The transcript root is the FIXTURE, never the developer's real projects dir:
+	// Fresh and the colour census walk it, and an unpinned root made these two specs
+	// read (and stat) thousands of live files (chunked review, 2026-12-15, chunk 12).
+	t.Setenv("PROJECTS_DIR", filepath.Join(dir, "projects"))
 	t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
 	t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
 	t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))

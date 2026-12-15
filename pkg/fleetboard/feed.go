@@ -180,10 +180,14 @@ func Load(suffix, stateDir, ownSession string, source func() []FeedRecord) []Fee
 	return append(out, loadSnapshots(stateDir, suffix, ownSession, covered)...)
 }
 
-// primaryRecords returns the store's records when it answered, else the event log.
+// primaryRecords returns the store's records when it ANSWERED, else the event log.
+//
+// The test is `!= nil`, not `len > 0`: a healthy store with zero open items is an
+// answer, and replaying the event log on it would resurrect gates the store already
+// resolved — the Python's needs_source only falls back when store_items() raises.
 func primaryRecords(stateDir string, source func() []FeedRecord) []FeedRecord {
 	if source != nil {
-		if fromSource := source(); len(fromSource) > 0 {
+		if fromSource := source(); fromSource != nil {
 			return fromSource
 		}
 	}
