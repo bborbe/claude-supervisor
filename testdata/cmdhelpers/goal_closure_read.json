@@ -1,0 +1,402 @@
+[
+  {
+    "name": "a complete goal closes on boxes",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an open SC box is OPEN",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [ ] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 1 done, 1 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: boxes)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a missing DoD on a pre-cutoff goal is grandfathered",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-01-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: ABSENT \u2014 grandfathered (created 2026-01-01 < 2026-06-26)\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a missing DoD on a post-cutoff goal is UNMEASURABLE",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: MISSING\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a missing DoD with no created is grandfathered",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: ABSENT \u2014 grandfathered (created absent < 2026-06-26)\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an empty DoD section is UNMEASURABLE",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\nnothing here\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 0 boxes \u2014 unmeasurable\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a completed goal is TERMINAL",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: completed\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: completed\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: TERMINAL\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "an aborted goal is TERMINAL",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: aborted\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: aborted\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: TERMINAL\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a quoted status is TERMINAL",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: \"completed\"\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: completed\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: TERMINAL\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "an SC section with no boxes is UNMEASURABLE",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- a plain bullet\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 0 boxes \u2014 unmeasurable\nDefinition of Done: 1 done, 0 open\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a measurement block all MET closes on measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n- SC1 bar = 10 min measured = 6.7 min verdict = MET\n- SC2 bar = 5.0 min measured = 5.15 min verdict = MET\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: measurement)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a measurement NOT MET is OPEN on measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n- SC1 bar = 10 min measured = 12 min verdict = NOT MET\n- SC2 bar = 5.0 min measured = 5.15 min verdict = MET\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: measurement)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "an unparseable measurement block is OPEN on measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n- SC1 bar = 10 min\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: measurement)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "an empty measurement block is OPEN on measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: measurement)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a measurement missing an SC id is OPEN on measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n- SC1 bar = 10 min measured = 6.7 min verdict = MET\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: measurement)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a repeated measurement id is OPEN on measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n- SC1 bar = 10 min measured = 6.7 min verdict = MET\n- SC1 bar = 5 min measured = 4 min verdict = MET\n- SC2 bar = 5 min measured = 4 min verdict = MET\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: measurement)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "an open box outranks a MET measurement",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [ ] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n## Final measurement\n\n- SC1 bar = 10 min measured = 6.7 min verdict = MET\n- SC2 bar = 5 min measured = 4 min verdict = MET\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 1 done, 1 open\nDefinition of Done: 1 done, 0 open\nVERDICT: OPEN (basis: boxes)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a fenced checkbox is not a box",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n```\n- [x] example\n```\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 0 boxes \u2014 unmeasurable\nDefinition of Done: 1 done, 0 open\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "an unterminated fence is unreadable",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n\n```\n- [x] never closed\n",
+    "stdout": "status: in_progress\nfences: UNTERMINATED \u2014 the section bodies cannot be measured\nSuccess Criteria: UNREADABLE\nDefinition of Done: UNREADABLE\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a CRLF page parses",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\r\nstatus: in_progress\r\ncreated: \"2026-12-01\"\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] **SC1** one\r\n- [x] **SC2** two\r\n\r\n# Definition of Done\r\n\r\n- [x] **DoD1** done\r\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "uppercase X and star and plus bullets count",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n* [X] one\n+ [x] two\n\n# Definition of Done\n\n- [X] done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a numbered list item is not a checkbox",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n1. [x] numbered\n- [x] real\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 1 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a topic closes on SC plus Completion Gate",
+    "argv": [
+      "--kind",
+      "topic",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Completion Gate\n\n- [x] **Gate1** closed\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nCompletion Gate: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a topic gate with a numbered item is UNMEASURABLE",
+    "argv": [
+      "--kind",
+      "topic",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Completion Gate\n\n- [x] **Gate1** closed\n1. an ordered item\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nCompletion Gate: MISSING\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a task with an open Tasks box is OPEN on boxes",
+    "argv": [
+      "--kind",
+      "task",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n\n# Tasks\n\n- [ ] a subtask\n- [/] in progress\n- [x] done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nWhole page (task complete's gate): 2 open\nVERDICT: OPEN (basis: boxes)\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a task with only SC and DoD closes",
+    "argv": [
+      "--kind",
+      "task",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nWhole page (task complete's gate): 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an H2 Definition of Done heading is still a DoD heading",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-01-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n## Definition of Done\n\n- [x] done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 3 done, 0 open\nDefinition of Done: MISSING\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a bold Definition of Done heading is still a DoD heading",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-01-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n**Definition of Done**\n\n- [x] done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 3 done, 0 open\nDefinition of Done: MISSING\nVERDICT: UNMEASURABLE\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a missing page cannot be read",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": null,
+    "stdout": "",
+    "stderr": "cannot read <ROOT>/page.md: [Errno 2] No such file or directory: '<ROOT>/page.md'\n",
+    "exit": 2
+  },
+  {
+    "name": "no arguments is a usage error",
+    "argv": [],
+    "page": null,
+    "stdout": "",
+    "stderr": "usage: goal-closure-read.py [--kind goal|task|topic] <page>\n",
+    "exit": 2
+  },
+  {
+    "name": "--kind needs a value",
+    "argv": [
+      "--kind"
+    ],
+    "page": null,
+    "stdout": "",
+    "stderr": "--kind needs a value: goal, task or topic\n",
+    "exit": 2
+  },
+  {
+    "name": "an unknown kind is a usage error",
+    "argv": [
+      "--kind=bogus",
+      "<PAGE>"
+    ],
+    "page": null,
+    "stdout": "",
+    "stderr": "usage: goal-closure-read.py [--kind goal|task|topic] <page>\n",
+    "exit": 2
+  },
+  {
+    "name": "the equals form of --kind works",
+    "argv": [
+      "--kind=goal",
+      "<PAGE>"
+    ],
+    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: in_progress\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an absent status prints ABSENT",
+    "argv": [
+      "--kind",
+      "goal",
+      "<PAGE>"
+    ],
+    "page": "---\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n# Definition of Done\n\n- [x] **DoD1** done\n",
+    "stdout": "status: ABSENT\nSuccess Criteria: 2 done, 0 open\nDefinition of Done: 1 done, 0 open\nVERDICT: CLOSE (basis: boxes)\n",
+    "stderr": "",
+    "exit": 0
+  }
+]
