@@ -125,6 +125,10 @@ DISMISSED_DIR = os.path.expanduser(os.path.join(
     "claude-supervisor",
     "next-focus-dismissed",
 ))
+#: Where dismissals lived before the move off `~/.claude/state`. Read as a fallback so a
+#: `leave it out` answer recorded before the move still suppresses its row; nothing is
+#: written here any more.
+LEGACY_DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
 
 FM_LINE = re.compile(r"^([a-z_]+):\s*(.*)$")
 # A block-style list entry under a key: `  - [[Some Task]]`. Column-0 keys never match
@@ -742,21 +746,30 @@ def load_dismissals(state_dir=None):
     A missing directory is a FACT (`[]`, no note): nothing has been declined yet. An
     unreadable record is neither a dismissal nor an empty set — it is reported, so a
     corrupt state file cannot silently re-propose a row the operator already refused.
+
+    The default reads the current directory first and then the legacy
+    `~/.claude/state` one, so an answer recorded before the move still suppresses its
+    row; a `card_key` present in the current directory wins over the legacy record. An
+    explicit `state_dir` reads only that directory.
     """
-    d = Path(state_dir or DISMISSED_DIR)
-    if not d.is_dir():
-        return [], []
-    records, notes = [], []
-    for path in sorted(d.glob("*.json")):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            notes.append(f"dismissal {path.name}: unreadable ({exc.__class__.__name__})")
+    dirs = [Path(state_dir)] if state_dir else [Path(DISMISSED_DIR), Path(LEGACY_DISMISSED_DIR)]
+    records, notes, seen_keys = [], [], set()
+    for d in dirs:
+        if not d.is_dir():
             continue
-        if not isinstance(rec, dict) or not rec.get("card_key"):
-            notes.append(f"dismissal {path.name}: no card_key")
-            continue
-        records.append(rec)
+        for path in sorted(d.glob("*.json")):
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                notes.append(f"dismissal {path.name}: unreadable ({exc.__class__.__name__})")
+                continue
+            if not isinstance(rec, dict) or not rec.get("card_key"):
+                notes.append(f"dismissal {path.name}: no card_key")
+                continue
+            if rec["card_key"] in seen_keys:
+                continue
+            seen_keys.add(rec["card_key"])
+            records.append(rec)
     return records, notes
 
 

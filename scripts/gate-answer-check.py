@@ -175,6 +175,9 @@ TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "3"))
 LEDGER_DIR = confined("SUPERVISOR_GATE_ANSWER_DIR", os.path.expanduser(os.path.join(
     os.environ.get("XDG_STATE_HOME") or "~/.local/state", "claude-supervisor", "gate-answer",
 )))
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback so an
+#: item judged before the move stays a `skip`; writes always go to `LEDGER_DIR`.
+LEGACY_LEDGER_DIR = os.path.expanduser("~/.claude/state/gate-answer")
 
 #: A Claude session id. `--self` names a file under `LEDGER_DIR`, so anything else is refused
 #: before it reaches a path — `../../settings` would otherwise name `~/.claude/settings.json`.
@@ -1182,12 +1185,34 @@ class Ledger:
             items = data.get("items") if isinstance(data, dict) else None
             self.items = items if isinstance(items, dict) else {}
         except FileNotFoundError:
-            self.items = {}
+            self.items = self._read_legacy()
         except (OSError, ValueError):
             # ⚠️ An unreadable ledger is not an empty one: every item reads as already
             # handled, so nothing is judged twice — the run answers nothing instead.
             self.items = None
         return self
+
+    def _read_legacy(self):
+        """The pre-move ledger under `~/.claude/state`, or an empty item map.
+
+        A manager that judged items before the move keeps them a `skip`; without this
+        fallback a re-emitted gate would be judged (and answered) a second time. Only
+        the default location falls back — an explicit `SUPERVISOR_GATE_ANSWER_DIR` is
+        the caller's own store. An unreadable legacy file is `None`, the same
+        fail-closed answer as an unreadable current one.
+        """
+        if os.environ.get("SUPERVISOR_GATE_ANSWER_DIR"):
+            return {}
+        legacy = os.path.join(LEGACY_LEDGER_DIR, os.path.basename(self.path))
+        if not os.path.isfile(legacy):
+            return {}
+        try:
+            with open(legacy, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        items = data.get("items") if isinstance(data, dict) else None
+        return items if isinstance(items, dict) else {}
 
     def record(self, item_id, **fields):
         if self.items is None:

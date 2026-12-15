@@ -462,7 +462,9 @@ starts with `run it`. `--answerer manager` carries the manager voice, not the te
 A session that hits the same gate repeatedly pays one operator answer per hit. A
 **standing grant** collapses that to one answer: `scripts/standing-permission.py request`
 posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
-grant at `$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming half.
+grant at `$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming half;
+a grant written at the legacy `~/.claude/state/standing-permissions/<key>.json` before the move is still read, so an
+existing grant keeps releasing its call (`revoke` removes it from either location).
 
 ```
 request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]

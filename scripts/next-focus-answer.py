@@ -84,6 +84,10 @@ CONSUMED_DIR = os.path.expanduser(os.path.join(
     "claude-supervisor",
     "next-focus-consumed",
 ))
+#: Where consumption logs lived before the move off `~/.claude/state`. Read as a fallback
+#: so an item consumed before the move is not consumed a second time; new entries are
+#: appended to the current directory only.
+LEGACY_CONSUMED_DIR = os.path.expanduser("~/.claude/state/next-focus-consumed")
 
 BLOCK_RE = re.compile(r"^###\s+(\d+)\.\s")
 PICKED_RE = re.compile(r"^##\s+✅\s+Picked\s+\((\d+)\)")
@@ -469,6 +473,10 @@ def consume_items(items, vault, tasks_dir, dismissed_dir, consumed_dir, now):
 
     log_path = consumed_path(consumed_dir, vault)
     done, notes = load_consumed(log_path)
+    if consumed_dir == CONSUMED_DIR:
+        legacy_done, legacy_notes = load_consumed(consumed_path(LEGACY_CONSUMED_DIR, vault))
+        done = done | legacy_done
+        notes += legacy_notes
     consumed = []
 
     for card_key in sorted(by_key):

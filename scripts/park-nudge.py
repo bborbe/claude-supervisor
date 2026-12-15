@@ -199,6 +199,10 @@ DEFAULT_STATE = Path(os.path.expanduser(os.path.join(
     "park-nudge",
     "ledger.json",
 )))
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback when the
+#: default path does not exist yet, so a ledger written before the move still suppresses its
+#: nudges; the next write lands at the new path.
+LEGACY_STATE = Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"
 
 EXIT_OK = 0
 EXIT_UNKNOWN = 2
@@ -672,7 +676,10 @@ def main(argv=None) -> int:
         return EXIT_UNKNOWN
     try:
         with locked(state):
-            ledger = read_ledger(state)
+            source = state
+            if a.state == str(DEFAULT_STATE) and not state.exists() and LEGACY_STATE.exists():
+                source = LEGACY_STATE
+            ledger = read_ledger(source)
             nudges, nxt, stats = evaluate(sessions, ledger, limit_s, exit_script, tier, anchor, parks)
             if not a.dry_run:
                 write_ledger(state, nxt)
