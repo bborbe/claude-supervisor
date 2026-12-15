@@ -275,6 +275,36 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		}))
 	})
 
+	ginkgo.It("does not fall back to the full vault list on a 503 or timeout", func() {
+		// Only 400 unknown_filter may fall back. A 5xx is a fault: falling back
+		// there doubles the read's cost (5 s + 5 s, 54.6 MB) and hides the real
+		// failure behind a second full download.
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"starting"}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		rows, err := client.ListVaultFields(ctx, "task", "private-personal", []string{"title"})
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal&fields=title",
+		}))
+	})
+
+	ginkgo.It("escapes each requested field in the query string", func() {
+		serve(http.StatusOK, `{"items":[]}`)
+
+		_, err := client.ListVaultFields(ctx, "task", "private-personal", []string{"title", "a&b"})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal&fields=title,a%26b",
+		}))
+	})
+
 	ginkgo.It("falls back to ListVault for goals and topics, which serve no vault filter", func() {
 		serve(http.StatusOK, `{"items":[{"id":"g1","title":"Some Goal","vault":"private-personal"}]}`)
 

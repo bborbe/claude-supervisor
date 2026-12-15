@@ -615,7 +615,10 @@ func (c HTTPVaultAPIClient) ListVault(
 // An empty field list falls back to ListVault rather than asking for nothing.
 // A vault-api that predates the projection answers 400 unknown_filter, which
 // falls back to ListVault for the same rollout reason ListFields falls back to
-// ListAll: the cost is the whole-row decode, never a dead read.
+// ListAll: the cost is the whole-row decode, never a dead read. That 400 is the
+// ONLY condition that may fall back — a timeout, a 5xx or a transport error is
+// a fault and is returned as the error, never turned into a second full download
+// (see ErrVaultAPIFilterUnsupported).
 func (c HTTPVaultAPIClient) ListVaultFields(
 	ctx context.Context,
 	kind string,
@@ -643,8 +646,19 @@ func (c HTTPVaultAPIClient) ListVaultFields(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
-	path := segment + "?vault=" + url.QueryEscape(vault) + "&fields=" + strings.Join(fields, ",")
+	escapedFields := make([]string, len(fields))
+	for i, field := range fields {
+		escapedFields[i] = url.QueryEscape(field)
+	}
+	path := segment + "?vault=" + url.QueryEscape(vault) +
+		"&fields=" + strings.Join(escapedFields, ",")
 	if err := c.get(ctx, path, &payload); err != nil {
+		// Only `400 unknown_filter` may fall back: a timeout, a 5xx or a
+		// transport error is a fault, and falling back there doubles the read's
+		// cost (5 s + 5 s, 54.6 MB) and hides the real failure.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api vault projection unsupported for %s, falling back to the full vault list: %v",
 			kind,
