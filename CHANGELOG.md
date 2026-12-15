@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **`pkg/wnmsurface.Load`'s legacy-drop clause is captured by a golden that fails when the guard is removed.** `load_test.go` loads a per-case fixture tree from `testdata/wnmsurface/load/<case>/state/` (replacing the shared `writeFixture`) and asserts the materialized trees are pairwise distinct by tree hash; `capture.py` writes the per-case states and captures a new `legacy-covered-session-dropped` case where session `s1` appears in both the event log and a legacy `s1.needs.json` snapshot. Break-test: removing the `covered` guard in `load.go` fails exactly `case legacy-covered-session-dropped ids`. Change set: `pkg/wnmsurface/load_test.go`, `testdata/wnmsurface/capture.py`, `testdata/wnmsurface/load/**`, `CHANGELOG.md`.
+
 ## v0.501.2
 
 - fix: **a relative path operand on a read-only `git -C` command is resolved against the `-C` directory before the roots check.** `gitOperandsInRoots` in `pkg/hook/compound_git.go` only checked absolute and `~` operands (`pathShaped`), so a relative operand — e.g. a `grep -f <relative-file>` pattern file or a pathspec — was skipped and never resolved against the roots; a relative path through a symlink inside a root could read outside it. The validated `-C` operand — or the validated cwd when no `-C` is given — is threaded into `gitOperandsInRoots`, each relative operand is joined with it before `UnderRoots`, and a resolved path escaping the roots is refused; absolute-operand behaviour is unchanged. Change set: `pkg/hook/compound_git.go`, `pkg/hook/compound_test.go`, `CHANGELOG.md`. Task: a37eb907-708f-450e-af79-49b994724944
