@@ -1,0 +1,22 @@
+[
+  {
+    "label": "impact",
+    "body": "# Impact\n\nThis is why.\n\nMore.\n\n# Other\n",
+    "out": "This is why."
+  },
+  {
+    "label": "first-para",
+    "body": "Just a first paragraph.\n\nSecond.\n",
+    "out": "Just a first paragraph."
+  },
+  {
+    "label": "empty",
+    "body": "",
+    "out": ""
+  },
+  {
+    "label": "long",
+    "body": "# Impact\n\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n",
+    "out": "word word word word word word word word word word word word word word word word word word word w…"
+  }
+]
