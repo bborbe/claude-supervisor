@@ -136,6 +136,9 @@ type Runner struct {
 	Workers LiveWorkerLister
 	// Registry answers whether the identity registry still holds a session.
 	Registry SessionRegistry
+	// Pages clears a subject's stand-down page fields on resume and clear-standdown.
+	// A nil value is a no-op, so a test Runner literal never shells `vault-cli`.
+	Pages PageClearer
 
 	// transcripts is this invocation's index of the session transcripts the WORK
 	// SIGNAL reads. Built on first use, never per subject — see scan_cache.go.
@@ -187,6 +190,7 @@ func NewRunner(out, errOut io.Writer, opts ...RunnerOption) *Runner {
 		Registrar: NewFileFleetRegistrar(config.WorkerManagerDir),
 		Workers:   NewNotWiredLiveWorkers(),
 		Registry:  NewIdentityRegistry(),
+		Pages:     VaultCLIPageClearer{},
 	}
 	for _, opt := range opts {
 		opt(runner)
