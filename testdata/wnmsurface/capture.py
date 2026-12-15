@@ -21,6 +21,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -433,26 +434,70 @@ def capture_task_status_from_closer(wnm):
 # primary did not cover, and the caller's own session dropped throughout.
 
 def capture_load(wnm):
-    state = _TMP_PATH / "state"
-    (state / "s1.events.jsonl").write_text(
-        json.dumps({"type": "open", "item_id": "i1", "session_id": "s1",
-                    "kind": "question", "detail": "approve: x"}) + "\n"
-    )
-    (state / "s2.needs.json").write_text(
-        json.dumps({"session_id": "s2", "kind": "permission", "detail": "approve: y"})
-    )
-    (state / "s3.tool.json").write_text(
-        json.dumps({"session_id": "s3", "kind": "question", "detail": "approve: z"})
-    )
+    """Each case owns its own state tree under `<case>/state/`.
+
+    A shared tree cannot exercise the legacy-drop clause: the event log and the
+    `.needs.json` snapshots must name the same session for the reference to have
+    a covered row to drop, and the other cases must stay free of that overlap.
+    The Go loader copies `<case>/state/` into a temp dir per case.
+    """
+    cases = {
+        "needs-both-sources": (
+            {"suffix": "needs", "me": None},
+            {
+                "s1.events.jsonl": json.dumps(
+                    {"type": "open", "item_id": "i1", "session_id": "s1",
+                     "kind": "question", "detail": "approve: x"}) + "\n",
+                "s2.needs.json": json.dumps(
+                    {"session_id": "s2", "kind": "permission", "detail": "approve: y"}),
+            },
+        ),
+        "self-excluded": (
+            {"suffix": "needs", "me": "s1"},
+            {
+                "s1.events.jsonl": json.dumps(
+                    {"type": "open", "item_id": "i1", "session_id": "s1",
+                     "kind": "question", "detail": "approve: self"}) + "\n",
+                "s2.needs.json": json.dumps(
+                    {"session_id": "s2", "kind": "permission", "detail": "approve: y"}),
+            },
+        ),
+        "tool-suffix": (
+            {"suffix": "tool", "me": None},
+            {
+                "s3.tool.json": json.dumps(
+                    {"session_id": "s3", "kind": "question", "detail": "approve: z"}),
+            },
+        ),
+        "legacy-covered-session-dropped": (
+            {"suffix": "needs", "me": None},
+            {
+                "s1.events.jsonl": json.dumps(
+                    {"type": "open", "item_id": "i1", "session_id": "s1",
+                     "kind": "question", "detail": "approve: x"}) + "\n",
+                "s1.needs.json": json.dumps(
+                    {"session_id": "s1", "kind": "permission",
+                     "detail": "approve: stale duplicate"}),
+            },
+        ),
+    }
+    old_state = wnm.STATE
     old_me = os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     try:
-        write("load/needs-both-sources", {"suffix": "needs", "me": None},
-              wnm.load("needs"))
-        write("load/tool-suffix", {"suffix": "tool", "me": None}, wnm.load("tool"))
-        os.environ["CLAUDE_CODE_SESSION_ID"] = "s1"
-        write("load/self-excluded", {"suffix": "needs", "me": "s1"},
-              wnm.load("needs"))
+        for name, (given, files) in cases.items():
+            state = HERE / "load" / name / "state"
+            if state.exists():
+                shutil.rmtree(state)
+            state.mkdir(parents=True, exist_ok=True)
+            for fname, body in files.items():
+                (state / fname).write_text(body)
+            wnm.STATE = str(state)
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            if given["me"]:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = given["me"]
+            write(f"load/{name}", given, wnm.load(given["suffix"]))
     finally:
+        wnm.STATE = old_state
         os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
         if old_me is not None:
             os.environ["CLAUDE_CODE_SESSION_ID"] = old_me
