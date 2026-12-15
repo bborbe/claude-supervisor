@@ -244,4 +244,24 @@ var _ = ginkgo.Describe("multi-line Detail", func() {
 		open := map[string]struct{}{"285": {}}
 		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{Panes: open})).To(gomega.BeFalse())
 	})
+
+	ginkgo.It("keeps a detail that starts with the parked verb parked", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "later (on CI): wait\n👤 You: approve: /vault-cli:session-close",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("does not let the appended detail leak into a pick menu's first option", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "👤 You: pick — 1. keep working\nsee /vault-cli:session-close elsewhere",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeTrue())
+	})
 })

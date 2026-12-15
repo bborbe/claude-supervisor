@@ -492,13 +492,18 @@ func wnmRecord(rec FeedRecord) wnmsurface.Record {
 // wnmsurface reads one Detail for every predicate, while the reference reads the
 // transcript's closer line for the reapable branch and the record's detail for the
 // parked-verb and peer-pane branches. A detail that renders a closer line is
-// therefore prefixed with that line: the reapable branch matches the closer verb
-// from the front, and the other branches still see the whole detail.
+// therefore prefixed with that line so the reapable branch matches the closer verb
+// from the front; the original detail follows, so the peer-pane branch still sees
+// every pane it named. The ` · 2.` separator closes the pick-menu match at the
+// closer line so the appended detail cannot leak into the captured first option,
+// and a detail or closer that is itself a parked verb is left untouched so the
+// parked-verb branch keeps reading the detail's own prefix.
 func wnmDetail(detail string) string {
-	if closer := wnmsurface.CloserLine(detail); closer != "" {
-		return closer + "\n" + detail
+	closer := wnmsurface.CloserLine(detail)
+	if closer == "" || wnmsurface.IsParkedVerb(detail) || wnmsurface.IsParkedVerb(closer) {
+		return detail
 	}
-	return detail
+	return closer + " · 2.\n" + detail
 }
 
 // closerLine mirrors the reference's `_closer_line` over a record's Detail.
