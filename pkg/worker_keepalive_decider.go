@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 )
 
 // This file is the VERDICT half of `scripts/worker-keepalive.py`, ported to Go.
@@ -49,53 +50,27 @@ import (
 const WorkerResumeCap = 3
 
 // NewWorkerOwnerContext builds the OwnerContext a worker decider reads from the
-// task→topic map and the live registry names.
+// task→topic map and the subject pages' ownership.
 //
-// ⚠️ **A failed read is `nil`, never `false`.** An unreadable registry or topic
-// map must keep every subject as its owner (`keepsAsOwner(nil)`), so a failed
+// ⚠️ **Ownership comes from the subject PAGE's recorded session id and its loop
+// state** — `owner.py`'s `_page_ownership` → `of_page` — never from registry
+// labels: a tab title is not an ownership fact, and a manager whose title
+// changed or whose recorded session rotated would read `not-owner` while it
+// still owns the row, so its worker would be resumed. `PageOwnership` does the
+// page read, the session probe, the loop probe and `VerdictOf` in one place.
+//
+// ⚠️ **A failed read is `cannot-tell`, never `not-owner`.** An unreadable topic
+// map or page keeps the subject as its owner (`keepsAsOwner(nil)`), so a failed
 // probe can never demote a live manager to the fleet and resume its worker.
-//
-// ⚠️ **A LIVE session whose loop is STOPPED is not an owner.** The deleted
-// `worker-keepalive.py` walked `owner.keeper_detail()` → `_page_ownership`,
-// which read the subject's loop cadence and answered `not-owner` for a manager
-// that ran `/supervisor:stop` (session LIVE, loop STOPPED) — the boundary the
-// deleted test `test_a_goal_manager_stopped_with_its_loop_is_not_an_owner`
-// pinned. Registry-name liveness alone would keep that manager as owner and
-// park its worker forever. `VerdictOf(SessionVerdictLive, loop)` gives the
-// owner answer: owner keeps it, not-owner demotes, cannot-tell keeps it.
-//
-// The name match goes through `liveManagerName`, the same helper the topic tier
-// uses: a registry label carries the `⚙ ` marker and a ` Goal Manager` /
-// ` Topic Manager` suffix, so a bare-name equality never fires for a real manager.
 func NewWorkerOwnerContext(
 	ctx context.Context,
 	vaultPath string,
 	topicOf map[string]string,
-	names []string,
-	namesErr, topicErr error,
+	topicErr error,
 ) OwnerContext {
 	probes := DefaultOwnershipProbes()
 	ownershipOf := func(kind, name string) Ownership {
-		if namesErr != nil || topicErr != nil {
-			return Ownership{
-				Verdict: OwnershipCannotTell, Reason: "session-undecidable",
-				Session: SessionVerdictNone, Loop: LoopStateNone,
-			}
-		}
-		session := SessionVerdictAbsent
-		if _, live := liveManagerName(names, name); live {
-			session = SessionVerdictLive
-		}
-		// ⚠️ Read the loop state even when the registry name is not live: a
-		// date-gated (SLEEPING) manager whose session is absent is `cannot-tell`,
-		// not `not-owner` — the Python's `VerdictOf(ABSENT, SLEEPING)` rule — and
-		// demoting it to not-owner would resume its worker while it is only
-		// waiting on its own clock.
-		loop, detail := runLoopState(ctx, probes, name, kind, vaultPath)
-		verdict, reason := VerdictOf(session, loop)
-		return Ownership{
-			Verdict: verdict, Reason: reason, Session: session, Loop: loop, Detail: detail,
-		}
+		return PageOwnership(ctx, probes, vaultPath, name, kind, "")
 	}
 	return OwnerContext{
 		TopicOf:          topicOf,
@@ -381,7 +356,7 @@ func (d *WorkerKeepaliveDecider) now() time.Time {
 	if !d.Now.IsZero() {
 		return d.Now
 	}
-	return time.Now()
+	return libtime.NewCurrentDateTime().Now().Time()
 }
 
 // workerDecision builds a decision.

@@ -166,7 +166,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 
 		// A nil registry folds to an unanswerable owner probe, which keeps the row
 		// and never resumes — the safe direction for a fixture with no fleet.
-		decisions, err := newWorkerDecisions(lister, vaults, nil, nil)(ctx)
+		decisions, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decisions).To(gomega.HaveLen(1))
@@ -205,7 +205,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 
 		_, err := newWorkerDecisions(lister, []pkg.Vault{
 			{Name: "private-starcitizen", Path: "/Users/x/Obsidian/private-starcitizen"},
-		}, nil, nil)(ctx)
+		}, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(workerDeciders).To(gomega.HaveLen(1))
@@ -228,7 +228,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults, nil, nil)(ctx)
+		_, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(workerDeciders).To(gomega.HaveLen(1))
@@ -302,7 +302,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults, nil, func(line string) {
+		_, err := newWorkerDecisions(lister, vaults, func(line string) {
 			logLines = append(logLines, line)
 		})(ctx)
 

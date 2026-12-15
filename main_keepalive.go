@@ -423,7 +423,7 @@ func newKeepaliveProcedures(
 		// happened and to which session. Re-adding it requires re-adding a
 		// script that can decide something, not just this block.
 		&pkg.DeadWorkerProcedure{
-			Decisions: newWorkerDecisions(taskLister, filtered, registry, logf),
+			Decisions: newWorkerDecisions(taskLister, filtered, logf),
 			Claim:     claim,
 			Hold:      hold,
 			Act:       act,
@@ -725,27 +725,6 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 	return decider
 }
 
-// workerLiveManagerNames reads the live registry once and returns the tab titles
-// it carries. An error is returned rather than an empty slice: the owner context
-// folds it to "unanswerable", which keeps every subject as its owner and never
-// resumes a worker whose manager was merely unreadable.
-func workerLiveManagerNames(ctx context.Context, registry pkg.SessionRegistry) ([]string, error) {
-	if registry == nil {
-		return nil, errors.New(ctx, "session registry is required")
-	}
-	entries, err := registry.Live(ctx)
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "read live registry failed")
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Name != "" {
-			names = append(names, entry.Name)
-		}
-	}
-	return names, nil
-}
-
 // newWorkerDecide builds the decider for one task page. A package var so a
 // fixture can substitute or inspect the decider without a vault on disk.
 var newWorkerDecide = func(
@@ -761,20 +740,18 @@ var newWorkerDecide = func(
 func newWorkerDecisions(
 	lister *pkg.KeepaliveLister,
 	vaults []pkg.Vault,
-	registry pkg.SessionRegistry,
 	logf func(string),
 ) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
-	// ⚠️ Only the TASKS folder is resolved: the decider's ownership walk reads the
-	// registry's names and the topic map, never a goal page, so a vault that keeps
-	// its goals in `23 Goals` needs no `--goals-dir` equivalent here.
+	// ⚠️ Only the TASKS folder is resolved: the decider's ownership walk reads each
+	// subject's own page and loop state, never a goal page directly, so a vault
+	// that keeps its goals in `23 Goals` needs no `--goals-dir` equivalent here.
 	tasksFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
 			return nil, err
 		}
-		// One registry read and one topic scan per vault per tick — not per row.
-		names, namesErr := workerLiveManagerNames(ctx, registry)
+		// One topic scan per vault per tick — not per row.
 		topicOf := make(map[string]map[string]string, len(vaults))
 		topicErr := make(map[string]error, len(vaults))
 		probe := newTopicKeepaliveSessionProbe()
@@ -801,7 +778,7 @@ func newWorkerDecisions(
 			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
 			decider := newWorkerDecide(
 				vaultPath, ref.Name, probe,
-				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], names, namesErr, topicErr[ref.Vault]),
+				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
 			)
 			decider.Dir = tasksDir
 			decision, decideErr := decider.Decide(ctx)

@@ -269,7 +269,7 @@ sys.stdout.write("OK\tfixture\t\n")
 			}
 			topicOf, topicErr := WorkerTopicOf(ctx, vault)
 			gomega.Expect(topicErr).To(gomega.Not(gomega.HaveOccurred()))
-			ownerCtx := NewWorkerOwnerContext(ctx, vault, topicOf, fixture.Roster, nil, nil)
+			ownerCtx := NewWorkerOwnerContext(ctx, vault, topicOf, nil)
 			// The Python harness stubs `manager-liveness.py --state` to `OK`, so a
 			// live roster name is a definite owner there. Mirror that here: the real
 			// loop probe reads the host's state dir, where these fixture subjects have
