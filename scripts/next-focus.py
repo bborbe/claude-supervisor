@@ -115,7 +115,7 @@ RESERVED_SLOTS = 1
 #: Max non-urgent proposals one objective may carry in a round.
 CAP_PER_OBJECTIVE = 2
 TERMINAL = {"completed", "aborted"}
-# Where `next-focus-answer.py` records a `leave it out` answer. Reading this directory is
+# Where `claude-wrapper next-focus-answer` records a `leave it out` answer. Reading this directory is
 # a READ, so it costs nothing of this script's read-only contract — the consumer is its
 # only writer. One file per card key, because the store's suppression is per key.
 DISMISSED_DIR = os.path.expanduser(os.path.join(
