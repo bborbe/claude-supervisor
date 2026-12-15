@@ -41,7 +41,9 @@ GITHUB_PR = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+
 GITHUB_REPO = re.compile(r"\bgithub\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
 HASH_PR = re.compile(r"\b([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)#(\d+)\b")
 PR_NUMBER = re.compile(r"\bPR\s*#\s*(\d+)\b|\bpull/(\d+)\b")
-ARTIFACT = re.compile(r"\b(Deployment|StatefulSet|Topic|Queue)\s+[`\"']?([A-Za-z0-9][\w.-]*)")
+ARTIFACT = re.compile(
+    r"\b(Deployment|StatefulSet|Topic|Queue|deployment|statefulset|topic|queue)\s+[`\"']?([A-Za-z0-9][\w.-]*)"
+)
 REPO_FIELD = re.compile(r"^\s*repo:\s*(\S+)", re.MULTILINE)
 
 # First path segments that name a directory in a repo, not a GitHub owner.
@@ -179,24 +181,37 @@ def parse_task(text, title):
             repos.add(repo)
 
     for line in text.splitlines():
-        line_repos = set()
-        for token in re.findall(r"`([^`\s]+)`", line):
-            repo = clean_repo(token)
+        repo_positions = []
+        for match in re.finditer(r"`([^`\s]+)`", line):
+            repo = clean_repo(match.group(1))
             if repo:
-                line_repos.add(repo)
+                repo_positions.append((match.start(1), repo))
         for match in REPO_TOKEN.finditer(line):
             repo = clean_repo(match.group(1))
             if repo:
-                line_repos.add(repo)
-        repos.update(line_repos)
+                repo_positions.append((match.start(), repo))
+        for _, repo in repo_positions:
+            repos.add(repo)
+        # Pair each PR number with the nearest repo mention on the line, so a
+        # line naming two repos does not attach its PRs to both.
         for match in PR_NUMBER.finditer(line):
             number = match.group(1) or match.group(2)
-            for repo in line_repos:
-                prs.add((repo, number))
+            if not repo_positions:
+                continue
+            before = [p for p in repo_positions if p[0] < match.start()]
+            if before:
+                _, repo = max(before, key=lambda p: p[0])
+            else:
+                _, repo = min(repo_positions, key=lambda p: p[0])
+            prs.add((repo, number))
         for match in ARTIFACT.finditer(line):
             kind = match.group(1)
             name = match.group(2)
             if len(name) < 2 or name.lower() in ARTIFACT_STOPWORDS:
+                continue
+            # Lowercase prose words (topic/queue/deployment) are common; require
+            # an identifier-shaped name so "topic page" is not an artifact.
+            if kind.islower() and not re.search(r"[-_0-9]", name):
                 continue
             key = f"{kind.lower()}:{name.lower()}"
             artifacts.setdefault(key, f"{kind} {name}")
@@ -278,8 +293,18 @@ def read_flags(values):
     return sessions
 
 
+class _Parser(argparse.ArgumentParser):
+    """ArgumentParser whose usage errors honour the UNKNOWN failure contract."""
+
+    def error(self, message):
+        print("⚠️ COLLISION CHECK FAILED — the result is not clean, it is UNKNOWN.")
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        raise SystemExit(2)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = _Parser(description=__doc__)
     parser.add_argument("--stdin", action="store_true", help="read <name>\\t<path> lines from stdin")
     parser.add_argument("--task", action="append", default=[], metavar="NAME=PATH", help="a session name and its resolved task file")
     parser.add_argument("--json", action="store_true", help="emit JSON")

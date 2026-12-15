@@ -173,6 +173,29 @@ class Comparison(unittest.TestCase):
         ])
         self.assertEqual(found, [])
 
+    def test_multi_repo_line_pairs_pr_with_nearest_repo(self):
+        """`vault-ui PR #401 vs attention-controller PR #589` attaches each PR to its repo."""
+        found = self.pairs([
+            ("Alpha Task", "", "`bborbe/vault-ui` PR #401 vs `bborbe/attention-controller` PR #589."),
+            ("Beta Task", "", "`bborbe/attention-controller` PR #401 is unrelated."),
+        ])
+        self.assertEqual(found, [])
+
+    def test_lowercase_topic_artifact_is_a_candidate(self):
+        found = self.pairs([
+            ("Alpha Task", "", "The topic alerts-fire is lagging."),
+            ("Beta Task", "", "topic alerts-fire needs a partition bump."),
+        ])
+        self.assertEqual(len(found), 1)
+        self.assertIn("topic alerts-fire", found[0][2])
+
+    def test_lowercase_prose_word_is_not_an_artifact(self):
+        found = self.pairs([
+            ("Alpha Task", "", "The topic page exists under the vault."),
+            ("Beta Task", "", "The topic page is absent."),
+        ])
+        self.assertEqual(found, [])
+
     def test_empty_input_yields_no_candidates(self):
         self.assertEqual(self.pairs([]), [])
 
@@ -299,6 +322,11 @@ class CommandLine(unittest.TestCase):
 
     def test_task_flag_without_equals_fails_loud(self):
         proc = self.run_script(args=["--task", "Alpha Task"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("UNKNOWN", proc.stdout)
+
+    def test_argparse_error_prints_unknown(self):
+        proc = self.run_script(args=["--no-such-flag"])
         self.assertEqual(proc.returncode, 2)
         self.assertIn("UNKNOWN", proc.stdout)
 
