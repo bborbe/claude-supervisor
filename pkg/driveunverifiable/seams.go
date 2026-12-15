@@ -21,20 +21,29 @@ type Runner func(name string, args []string) (stdout, stderr string, code int, e
 // answers: the first says the read failed, the second says the read succeeded and the ledger is
 // empty. Collapsing them makes a broken read look like a quiet round.
 //
-// `drive-ledger.py read` normalises every entry through `canonical()`, so a value read back is
-// already a clean non-negative int and this file needs no second coercion rule.
+// `claude-wrapper drive-ledger read` normalises every entry through `canonical()`, so a
+// value read back is already a clean non-negative int and this file needs no second
+// coercion rule.
+//
+// ⚠️ **The default is the Go command, never `python3 scripts/drive-ledger.py`** — the
+// Python was deleted when the port merged (2026-12-14). `script` is the test seam only:
+// when it is empty the read goes through `claude-wrapper drive-ledger read`.
 func ReadLedger(run Runner, script string) (map[string]any, string) {
-	stdout, stderr, code, err := run("python3", []string{script, "read"})
+	name, args := "claude-wrapper", []string{"drive-ledger", "read"}
+	if script != "" {
+		name, args = "python3", []string{script, "read"}
+	}
+	stdout, stderr, code, err := run(name, args)
 	if err != nil || code != 0 {
 		reason := strings.TrimSpace(stderr)
 		if reason == "" {
-			reason = "drive-ledger.py read refused"
+			reason = "drive-ledger read refused"
 		}
 		return nil, reason
 	}
 	var ledger map[string]any
 	if err := json.Unmarshal([]byte(stdout), &ledger); err != nil {
-		return nil, "drive-ledger.py read emitted unparseable JSON: " + err.Error()
+		return nil, "drive-ledger read emitted unparseable JSON: " + err.Error()
 	}
 	return ledger, ""
 }
