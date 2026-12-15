@@ -6,9 +6,12 @@ package wnmsurface_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -17,6 +20,20 @@ import (
 )
 
 var _ = ginkgo.Describe("Load", func() {
+	ginkgo.It("materializes a distinct fixture tree per case", func() {
+		names := caseDirs("load")
+		gomega.Expect(names).NotTo(gomega.BeEmpty())
+		seen := make(map[string]string, len(names))
+		for _, name := range names {
+			state := loadFixture(name)
+			digest := treeDigest(state)
+			other, duplicate := seen[digest]
+			gomega.Expect(duplicate).To(gomega.BeFalse(),
+				"case %s materializes the same fixture tree as %s", name, other)
+			seen[digest] = name
+		}
+	})
+
 	ginkgo.It("matches every captured case", func() {
 		names := caseDirs("load")
 		gomega.Expect(names).NotTo(gomega.BeEmpty())
@@ -35,8 +52,7 @@ var _ = ginkgo.Describe("Load", func() {
 			}
 			readJSON(filepath.Join(goldenRoot, "load", name, "golden.json"), &want)
 
-			state := ginkgo.GinkgoT().TempDir()
-			writeFixture(state)
+			state := loadFixture(name)
 
 			events, err := wnmsurface.LoadEvents(context.Background(), state)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -71,13 +87,42 @@ var _ = ginkgo.Describe("Load", func() {
 	})
 })
 
-// writeFixture rebuilds the state tree capture.py used: one event-log session, one
-// legacy needs snapshot, one tool snapshot.
-func writeFixture(state string) {
-	write := func(name, body string) {
-		gomega.Expect(os.WriteFile(filepath.Join(state, name), []byte(body), 0o600)).To(gomega.Succeed())
+// loadFixture copies the case's own fixture tree — `testdata/wnmsurface/load/<case>/state/`,
+// written by capture.py — into a fresh temp state directory. Each case controls its
+// own event-log/legacy-snapshot overlap; no shared fixture can exercise it.
+func loadFixture(name string) string {
+	src := filepath.Join(goldenRoot, "load", name, "state")
+	entries, err := os.ReadDir(src)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "case %s fixture state", name)
+	gomega.Expect(entries).NotTo(gomega.BeEmpty(), "case %s fixture state", name)
+	state := ginkgo.GinkgoT().TempDir()
+	for _, entry := range entries {
+		gomega.Expect(entry.IsDir()).To(gomega.BeFalse(), "case %s fixture state has a directory", name)
+		body, err := os.ReadFile(filepath.Join(src, entry.Name()))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "case %s fixture %s", name, entry.Name())
+		gomega.Expect(os.WriteFile(filepath.Join(state, entry.Name()), body, 0o600)).To(gomega.Succeed())
 	}
-	write("s1.events.jsonl", `{"type":"open","item_id":"i1","session_id":"s1","kind":"question","detail":"approve: x"}`+"\n")
-	write("s2.needs.json", `{"session_id":"s2","kind":"permission","detail":"approve: y"}`)
-	write("s3.tool.json", `{"session_id":"s3","kind":"question","detail":"approve: z"}`)
+	return state
+}
+
+// treeDigest hashes the materialized state directory: sorted filenames and their
+// contents. Two cases that materialize the same tree produce the same digest.
+func treeDigest(state string) string {
+	entries, err := os.ReadDir(state)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	hash := sha256.New()
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		body, err := os.ReadFile(filepath.Join(state, name))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		hash.Write([]byte(name))
+		hash.Write([]byte{0})
+		hash.Write(body)
+		hash.Write([]byte{0})
+	}
+	return strings.ToLower(hex.EncodeToString(hash.Sum(nil)))
 }
