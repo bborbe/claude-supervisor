@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"bufio"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,14 +17,20 @@ import (
 )
 
 // The session-exit coverage reading measures what share of the headless sessions
-// that ended in a window have a wrapper exit record.
+// that exited in a window have a wrapper exit record.
 //
 // It exists because the wrapper is retiring the Python exit observers and must
 // prove its own record covers the population the observers used to cover before
 // deleting them. The numerator is read from the exit-record store; the
 // denominator is an independent population — the spawn ledger's headless rows
-// whose `ended_at` falls inside the window — so a record the wrapper failed to
-// write shows up as numerator < denominator rather than a self-referential 100%.
+// whose `ended_at` falls inside the window and whose child is no longer alive —
+// so a record the wrapper failed to write shows up as numerator < denominator
+// rather than a self-referential 100%.
+//
+// ⚠️ `ended_at` is the TURN end, not proof the session exited: a headless worker
+// kept alive between turns has `ended_at` set while its child still runs. Those
+// sessions are excluded from the denominator via the wrapper's durable
+// `record.json` child pid, so a live worker is never counted as exited-and-missing.
 
 const (
 	// SessionExitCoverageJobName is the name this reading writes in its `job=` lines.
@@ -37,7 +44,7 @@ type SessionExitCoverage struct {
 	// Window is the length of the window the reading covers.
 	Window time.Duration
 	// Exited is the denominator: headless sessions whose spawn-ledger row ended
-	// inside the window.
+	// inside the window and whose child is no longer alive.
 	Exited int
 	// Recorded is the numerator: exited sessions with a session-<sid>.log exit record.
 	Recorded int
@@ -77,6 +84,7 @@ func (c SessionExitCoverage) Line() string {
 func ComputeSessionExitCoverage(
 	ledger SpawnLedger,
 	dir string,
+	sessionsRoot string,
 	now time.Time,
 	window time.Duration,
 ) SessionExitCoverage {
@@ -104,6 +112,9 @@ func ComputeSessionExitCoverage(
 		if sessionID == "" {
 			continue
 		}
+		if sessionExitChildAlive(sessionsRoot, sessionID) {
+			continue
+		}
 		coverage.Exited++
 		if !validSessionExitCoverageID(sessionID) {
 			coverage.Missing = append(coverage.Missing, sessionID)
@@ -117,6 +128,30 @@ func ComputeSessionExitCoverage(
 	}
 	sort.Strings(coverage.Missing)
 	return coverage
+}
+
+// sessionExitChildAlive reports whether the wrapper's durable session record for
+// sessionID still names a live child process.
+//
+// A missing or unreadable record is NOT alive: the record is written at spawn,
+// so its absence means no live child is held under this id (the conservative
+// reading counts the session as exited, which can only lower coverage).
+func sessionExitChildAlive(sessionsRoot, sessionID string) bool {
+	if sessionsRoot == "" || !validSessionExitCoverageID(sessionID) {
+		return false
+	}
+	//nolint:gosec // G703: sessionsRoot is the wrapper-owned session record root and sessionID passed validSessionExitCoverageID.
+	data, err := os.ReadFile(filepath.Join(sessionsRoot, sessionID, "record.json"))
+	if err != nil {
+		return false
+	}
+	var record struct {
+		ChildPID int `json:"child_pid"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil || record.ChildPID <= 0 {
+		return false
+	}
+	return processAlive(record.ChildPID)
 }
 
 // validSessionExitCoverageID reports whether a ledger session id is a safe file

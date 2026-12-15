@@ -5,9 +5,11 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -25,7 +27,7 @@ func init() {
 }
 
 // runSessionExitCoverage is
-// `session-exit-coverage [--window-hours 24] [--now ISO] [--endpoint URL] [--dir D]`.
+// `session-exit-coverage [--window-hours 24] [--now ISO] [--endpoint URL] [--dir D] [--sessions-dir D]`.
 //
 // It prints one job line and exits 0; an unreadable spawn ledger exits 2, the
 // same refusal `spawn-ledger` makes, because an unreadable population must never
@@ -37,6 +39,7 @@ func runSessionExitCoverage(argv []string, out, errOut io.Writer) int {
 	nowText := flags.String("now", "", "ISO-8601 instant to treat as now")
 	endpoint := flags.String("endpoint", "", "attention-store base URL override")
 	dir := flags.String("dir", "", "override the exit-record store path")
+	sessionsDir := flags.String("sessions-dir", "", "override the wrapper session-record root")
 	if err := flags.Parse(argv); err != nil {
 		return 2
 	}
@@ -49,9 +52,18 @@ func runSessionExitCoverage(argv []string, out, errOut io.Writer) int {
 		}
 		now = parsed
 	}
-	if *windowHours <= 0 {
-		fmt.Fprintln(errOut, "session-exit-coverage: --window-hours must be positive")
+	if math.IsNaN(*windowHours) || math.IsInf(*windowHours, 0) || *windowHours <= 0 {
+		fmt.Fprintln(errOut, "session-exit-coverage: --window-hours must be a positive finite number")
 		return 2
+	}
+	sessionsRoot := *sessionsDir
+	if sessionsRoot == "" {
+		root, err := pkg.SessionRoot(context.Background(), "", "", nil)
+		if err != nil {
+			fmt.Fprintf(errOut, "session-exit-coverage: resolve session root failed: %v\n", err)
+			return 2
+		}
+		sessionsRoot = root
 	}
 	ledger := pkg.ReadSpawnLedger(
 		spawnLedgerEndpoint(*endpoint), pkg.SpawnLedgerDefaultTimeout, errOut, nil)
@@ -60,7 +72,7 @@ func runSessionExitCoverage(argv []string, out, errOut io.Writer) int {
 		return 2
 	}
 	coverage := pkg.ComputeSessionExitCoverage(
-		ledger, *dir, now, time.Duration(*windowHours*float64(time.Hour)))
+		ledger, *dir, sessionsRoot, now, time.Duration(*windowHours*float64(time.Hour)))
 	fmt.Fprintln(out, coverage.Line())
 	return 0
 }

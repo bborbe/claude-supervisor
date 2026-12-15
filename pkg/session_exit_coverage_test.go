@@ -7,6 +7,7 @@ package pkg
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -46,12 +47,21 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 			0o600,
 		)).To(gomega.Succeed())
 	}
+	// childRecord writes the wrapper's durable session record naming childPID.
+	childRecord := func(root, sid string, childPID int) {
+		gomega.Expect(os.MkdirAll(filepath.Join(root, sid), 0o700)).To(gomega.Succeed())
+		body := `{"id":"` + sid + `","child_pid":` +
+			strconv.Itoa(childPID) + `}`
+		gomega.Expect(os.WriteFile(
+			filepath.Join(root, sid, "record.json"), []byte(body), 0o600,
+		)).To(gomega.Succeed())
+	}
 
 	ginkgo.It("counts an exited headless session with an exit record as covered", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		record(dir, "s1")
 		coverage := ComputeSessionExitCoverage(
-			ledger(headless("s1", now.Add(-time.Hour))), dir, now,
+			ledger(headless("s1", now.Add(-time.Hour))), dir, "", now,
 			SessionExitCoverageDefaultWindow,
 		)
 		gomega.Expect(coverage.Exited).To(gomega.Equal(1))
@@ -68,7 +78,7 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 				headless("covered", now.Add(-2*time.Hour)),
 				headless("missing", now.Add(-time.Hour)),
 			),
-			dir, now, SessionExitCoverageDefaultWindow,
+			dir, "", now, SessionExitCoverageDefaultWindow,
 		)
 		gomega.Expect(coverage.Exited).To(gomega.Equal(2))
 		gomega.Expect(coverage.Recorded).To(gomega.Equal(1))
@@ -87,7 +97,7 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 				headless("old", now.Add(-25*time.Hour)),
 				interactive("interactive", now.Add(-time.Hour)),
 			),
-			dir, now, SessionExitCoverageDefaultWindow,
+			dir, "", now, SessionExitCoverageDefaultWindow,
 		)
 		gomega.Expect(coverage.Exited).To(gomega.Equal(1))
 		gomega.Expect(coverage.Recorded).To(gomega.Equal(1))
@@ -106,11 +116,37 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 				headless("empty", now.Add(-time.Hour)),
 				headless("garbage", now.Add(-time.Hour)),
 			),
-			dir, now, SessionExitCoverageDefaultWindow,
+			dir, "", now, SessionExitCoverageDefaultWindow,
 		)
 		gomega.Expect(coverage.Exited).To(gomega.Equal(2))
 		gomega.Expect(coverage.Recorded).To(gomega.Equal(0))
 		gomega.Expect(coverage.Percent()).To(gomega.Equal("0.0"))
+	})
+
+	ginkgo.It("excludes a live between-turn worker whose child is still alive", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		sessions := ginkgo.GinkgoT().TempDir()
+		childRecord(sessions, "live", os.Getpid())
+		coverage := ComputeSessionExitCoverage(
+			ledger(headless("live", now.Add(-time.Hour))), dir, sessions, now,
+			SessionExitCoverageDefaultWindow,
+		)
+		gomega.Expect(coverage.Exited).To(gomega.Equal(0))
+		gomega.Expect(coverage.Recorded).To(gomega.Equal(0))
+		gomega.Expect(coverage.Missing).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("counts a session whose child is no longer alive as exited", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		sessions := ginkgo.GinkgoT().TempDir()
+		childRecord(sessions, "dead", 999999)
+		coverage := ComputeSessionExitCoverage(
+			ledger(headless("dead", now.Add(-time.Hour))), dir, sessions, now,
+			SessionExitCoverageDefaultWindow,
+		)
+		gomega.Expect(coverage.Exited).To(gomega.Equal(1))
+		gomega.Expect(coverage.Recorded).To(gomega.Equal(0))
+		gomega.Expect(coverage.Missing).To(gomega.Equal([]string{"dead"}))
 	})
 
 	ginkgo.It("renders the job line with both numbers and the percentage", func() {
@@ -143,7 +179,7 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 			0o600,
 		)).To(gomega.Succeed())
 		coverage := ComputeSessionExitCoverage(
-			ledger(headless("markers", now.Add(-time.Hour))), dir, now,
+			ledger(headless("markers", now.Add(-time.Hour))), dir, "", now,
 			SessionExitCoverageDefaultWindow,
 		)
 		gomega.Expect(coverage.Exited).To(gomega.Equal(1))
@@ -154,7 +190,7 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 	ginkgo.It("keeps an invalid session id in the denominator as uncovered", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		coverage := ComputeSessionExitCoverage(
-			ledger(headless("../escape", now.Add(-time.Hour))), dir, now,
+			ledger(headless("../escape", now.Add(-time.Hour))), dir, "", now,
 			SessionExitCoverageDefaultWindow,
 		)
 		gomega.Expect(coverage.Exited).To(gomega.Equal(1))

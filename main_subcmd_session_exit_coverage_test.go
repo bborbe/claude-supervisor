@@ -17,7 +17,7 @@ import (
 )
 
 var _ = ginkgo.Describe("session-exit-coverage subcommand", func() {
-	serveLedger := func(rows interface{}) *httptest.Server {
+	serveLedger := func(rows any) *httptest.Server {
 		body, err := json.Marshal(rows)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -45,6 +45,7 @@ var _ = ginkgo.Describe("session-exit-coverage subcommand", func() {
 		exit := runSessionExitCoverage([]string{
 			"--endpoint", server.URL,
 			"--dir", dir,
+			"--sessions-dir", ginkgo.GinkgoT().TempDir(),
 			"--now", "2026-12-15T12:00:00Z",
 		}, &stdout, &stderr)
 		gomega.Expect(exit).To(gomega.Equal(0))
@@ -74,5 +75,21 @@ var _ = ginkgo.Describe("session-exit-coverage subcommand", func() {
 		exit := runSessionExitCoverage([]string{"--now", "not-a-time"}, &stdout, &stderr)
 		gomega.Expect(exit).To(gomega.Equal(2))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("--now is not an ISO-8601 instant"))
+	})
+
+	ginkgo.It("refuses a non-positive or NaN --window-hours with exit 2", func() {
+		for _, value := range []string{"0", "-1", "NaN"} {
+			var stdout, stderr bytes.Buffer
+			exit := runSessionExitCoverage([]string{"--window-hours", value}, &stdout, &stderr)
+			gomega.Expect(exit).To(gomega.Equal(2))
+			gomega.Expect(stderr.String()).To(
+				gomega.ContainSubstring("--window-hours must be a positive finite number"))
+		}
+	})
+
+	ginkgo.It("refuses an unknown flag with exit 2", func() {
+		var stdout, stderr bytes.Buffer
+		exit := runSessionExitCoverage([]string{"--nope"}, &stdout, &stderr)
+		gomega.Expect(exit).To(gomega.Equal(2))
 	})
 })
