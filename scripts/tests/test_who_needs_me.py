@@ -1974,8 +1974,7 @@ def run_feed(panes, records, argv=(), full_registry=None, pid_ttys=None,
         # The one pid->tty reader, stubbed at its loader so no `ps` runs and the
         # fixture's ttys are the ones the check sees.
         patches.append(
-            mock.patch.object(wnm, "_fleet_colours",
-                              lambda: mock.Mock(pid_ttys=lambda: pid_ttys))
+            mock.patch.object(wnm, "_pid_ttys", lambda: pid_ttys)
         )
     out, err = io.StringIO(), io.StringIO()
     for patch in patches:
@@ -2091,7 +2090,7 @@ class PaneTablePlausibilityTest(unittest.TestCase):
     (pid 27401) no longer exists, so the fixture stubs it.
 
     The matching key is the tty, resolved from each live registered session's `pid`
-    through `fleet-colours.py:pid_ttys()` — the repo's one pid->tty reader, which
+    through `claude-wrapper fleet-colours --pid-ttys` — the repo's one pid->tty reader, which
     already drops `??` and returns `None` on a failed `ps`.
 
     ⚠️ The control is not decoration. A check that refused on "fewer than half" over
@@ -2105,8 +2104,8 @@ class PaneTablePlausibilityTest(unittest.TestCase):
     PIDS = (101, 102, 103)
 
     def setUp(self):
-        self._fc = wnm._fleet_colours
-        self.addCleanup(lambda: setattr(wnm, "_fleet_colours", self._fc))
+        self._pt = wnm._pid_ttys
+        self.addCleanup(lambda: setattr(wnm, "_pid_ttys", self._pt))
 
     def ttys(self):
         return dict(zip(self.PIDS, self.TTYS))
@@ -2127,7 +2126,7 @@ class PaneTablePlausibilityTest(unittest.TestCase):
         """Stub the one pid->tty reader. `None` is a VALUE here (a failed `ps`),
         so "not passed" needs a sentinel rather than the usual `None` default."""
         value = self.ttys() if mapping is self._UNSET else mapping
-        wnm._fleet_colours = lambda: mock.Mock(pid_ttys=lambda: value)
+        wnm._pid_ttys = lambda: value
 
     # --- the defect ----------------------------------------------------------
 

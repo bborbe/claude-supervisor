@@ -1,0 +1,73 @@
+[
+  {
+    "changed": true,
+    "expected": {
+      "card_item_id": null,
+      "card_options": null,
+      "card_recommend": null,
+      "closed_at": null,
+      "closed_evidence": "operator answered in session: None",
+      "held_in_pane": null,
+      "id": "a",
+      "kind": "asked-of-you",
+      "note": null,
+      "noted_at": null,
+      "origin_pane": null,
+      "origin_session": null,
+      "state": "closed",
+      "withdrawn_at": null
+    },
+    "input": {
+      "id": "a",
+      "kind": "asked-of-you",
+      "state": "answered"
+    },
+    "label": "legacy-answered"
+  },
+  {
+    "changed": true,
+    "expected": {
+      "card_item_id": null,
+      "card_options": null,
+      "card_recommend": null,
+      "held_in_pane": null,
+      "id": "b",
+      "kind": "asked-of-you",
+      "note": null,
+      "noted_at": null,
+      "origin_pane": null,
+      "origin_session": null,
+      "state": "open",
+      "withdrawn_at": null
+    },
+    "input": {
+      "id": "b",
+      "kind": "asked-of-you",
+      "state": "open"
+    },
+    "label": "already-normal"
+  },
+  {
+    "changed": true,
+    "expected": {
+      "card_item_id": null,
+      "card_options": null,
+      "card_recommend": null,
+      "held_in_pane": null,
+      "id": "c",
+      "kind": "asked-of-you",
+      "note": null,
+      "noted_at": null,
+      "origin_pane": null,
+      "origin_session": null,
+      "state": "open",
+      "withdrawn_at": null
+    },
+    "input": {
+      "id": "c",
+      "kind": "asked-of-you",
+      "state": "open"
+    },
+    "label": "missing-keys"
+  }
+]
