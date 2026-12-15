@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the MCP answer path retries the manager-tier grace window on the claim-mismatch repost too.** Measured live 2026-12-15 on v0.501.1: the first `answer_permission` POST got a claim-mismatch 409 (a claim held the card) and the claim-retry POST carrying the item's `invocation_id` got `MANAGER_TIER_ANSWER_GRACE` — the grace retry added in v0.501.1 handled only the first POST, so the answer was dropped with a WARNING. `closeSettledCard` now routes both the first POST and the claim retry through `answerAfterGrace`, which waits the remaining grace window and reposts the same body once. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
+
 ## v0.501.1
 
 - fix: **the MCP `answer_permission` path retries the store's manager-tier grace-window 409 after the window instead of dropping the answer.** `closeSettledCard` handled only the claim-mismatch 409, so a park answered inside its card's first 120 s got `409 MANAGER_TIER_ANSWER_GRACE` from `boardStore.Answer` as a generic error, logged a WARNING and left the card open — the worker released with no answer record in the store (measured 2026-12-15: a card 65 s old). `boardStore.Answer` now returns a typed `managerTierAnswerGraceError` for that code, `closeSettledCard` waits only the remaining grace time (120 s minus the item's `asked_at`/`created_at` age) and reposts once, and `closeSettledCardAsync`'s context budget is widened from 5 s to cover the wait; 404 and `ALREADY_ANSWERED` stay terminal. Change set: `pkg/board.go`, `pkg/answer_close.go`, `pkg/roster_mcp.go`, `pkg/roster_mcp_answer.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
