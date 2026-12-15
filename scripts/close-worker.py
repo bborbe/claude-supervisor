@@ -950,9 +950,9 @@ def find_tasks(session_id, cwd, vault_root=None):
 
     The collect-all sibling of `find_task`, and **close-only**. `find_task` and
     `find_task_checked` keep their first-candidate contract: `restart-worker.py`,
-    `reap-idle-headless.py`, `close-idle-tab.py`, `park-nudge.py` and `task-standdown.py`
-    import them, so changing `_grep_task`'s return semantics in place would move the
-    resume guard and the reap decision with it.
+    `reap-idle-headless.py`, `close-idle-tab.py` and `task-standdown.py` import them
+    (the deleted `park-nudge.py` did too), so changing `_grep_task`'s return semantics
+    in place would move the resume guard and the reap decision with it.
 
     ⚠️ **`task_dirs_for` for the configured set, PLUS `TASK_PROBE_DIRS` root-wide — never
     `fleet_task_dirs`.** The fleet set adds the goal directories (`24 Goals`, `23 Goals`),
