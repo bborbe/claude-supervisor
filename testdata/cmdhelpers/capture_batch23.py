@@ -127,11 +127,14 @@ def main():
     one("a task with only SC and DoD closes",
         page(frontmatter='status: in_progress\ncreated: "2026-12-01"', body=done + dod),
         argv=["--kind", "task", "<PAGE>"])
+    # Pre-cutoff created so the ONLY thing blocking the exemption is the heading shape —
+    # a post-cutoff date would refuse the exemption for the date and prove nothing about
+    # has_dod_heading.
     one("an H2 Definition of Done heading is still a DoD heading",
-        page(frontmatter='status: in_progress\ncreated: "2026-12-01"',
+        page(frontmatter='status: in_progress\ncreated: "2026-01-01"',
              body=done + "## Definition of Done\n\n- [x] done\n"))
     one("a bold Definition of Done heading is still a DoD heading",
-        page(frontmatter='status: in_progress\ncreated: "2026-12-01"',
+        page(frontmatter='status: in_progress\ncreated: "2026-01-01"',
              body=done + "**Definition of Done**\n\n- [x] done\n"))
     one("a missing page cannot be read", None)
     one("no arguments is a usage error", None, argv=[])
