@@ -59,12 +59,12 @@ const (
 	// the session's whole life: every observed write for it was 403 and the
 	// exited write was refused with it.
 	//
-	// Eleven attempts are enough to outlast the worst measured startup gate:
-	// 18.253 s on 2026-12-14 (controller pid 60069, 19:31:09.676 → 19:31:27.929
-	// UTC). Eleven 3 s attempts plus ten 500 ms backoffs is a 38 s ceiling, more
-	// than twice that gate; the previous 10 s ceiling expired before the gate
-	// opened and orphaned a session.
-	childTokenRegistrationAttempts = 11
+	// 80 attempts with a 500 ms backoff keep the loop alive for 39.5 s when
+	// the controller's startup gate answers 503 immediately — more than twice
+	// the worst measured startup gate (18.253 s on 2026-12-14, controller
+	// pid 60069, 19:31:09.676 → 19:31:27.929 UTC). The per-attempt 3 s timeout
+	// is not part of that window: an immediate 503 spends no timeout budget.
+	childTokenRegistrationAttempts = 80
 
 	// childTokenRegistrationBackoff is the wait between attempts.
 	childTokenRegistrationBackoff = 500 * time.Millisecond

@@ -114,17 +114,17 @@ var _ = ginkgo.Describe("child token", func() {
 
 	// The measured worst controller startup gate on 2026-12-14 was 18.253 s
 	// (controller pid 60069, 19:31:09.676 → 19:31:27.929 UTC). The old 10 s
-	// ceiling expired before the gate opened and orphaned session 4d313c52;
-	// the new ceiling must be at least twice the measured worst gate, and the
-	// spec must answer 503 past the old ceiling of 3 attempts.
+	// ceiling expired before the gate opened and orphaned session 4d313c52.
+	// The startup gate answers 503 immediately, so the retry window is the
+	// backoff budget between attempts — not attempts × timeout — and must be
+	// at least twice the measured worst gate.
 	ginkgo.It("outlasts the measured worst controller startup gate", func() {
 		const measuredWorstStartupGate = 18253 * time.Millisecond
 		const oldCeilingAttempts = 3
-		const attemptsRefused = 6 // ceil(18.253 s / (3 s + 0.5 s)), past the old ceiling of 3
+		const attemptsRefused = 6 // past the old ceiling of 3
 
-		ceiling := time.Duration(childTokenRegistrationAttempts)*childTokenRegistrationTimeout +
-			time.Duration(childTokenRegistrationAttempts-1)*childTokenRegistrationBackoff
-		gomega.Expect(ceiling).To(gomega.BeNumerically(">=", 2*measuredWorstStartupGate))
+		wallClockBudget := time.Duration(childTokenRegistrationAttempts-1) * childTokenRegistrationBackoff
+		gomega.Expect(wallClockBudget).To(gomega.BeNumerically(">=", 2*measuredWorstStartupGate))
 		gomega.Expect(childTokenRegistrationAttempts).To(gomega.BeNumerically(">", oldCeilingAttempts))
 		gomega.Expect(attemptsRefused).To(gomega.BeNumerically(">", oldCeilingAttempts))
 
@@ -182,7 +182,7 @@ var _ = ginkgo.Describe("child token", func() {
 		err := registerChildToken(context.Background(), server.URL, "child-1", "tok-a")
 
 		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("child token registration failed after 11 attempts"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("child token registration failed after 80 attempts"))
 		gomega.Expect(attempts).To(gomega.Equal(childTokenRegistrationAttempts))
 	})
 
@@ -204,8 +204,8 @@ var _ = ginkgo.Describe("child token", func() {
 			To(gomega.HaveOccurred())
 
 		line := buf.String()
-		gomega.Expect(line).To(gomega.ContainSubstring("child token registration failed after 11 attempts: status=503 session=child-1"))
-		gomega.Expect(line).To(gomega.MatchRegexp(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} child token registration failed after 11 attempts`))
+		gomega.Expect(line).To(gomega.ContainSubstring("child token registration failed after 80 attempts: status=503 session=child-1"))
+		gomega.Expect(line).To(gomega.MatchRegexp(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} child token registration failed after 80 attempts`))
 		gomega.Expect(line).NotTo(gomega.ContainSubstring("tok-a"))
 		gomega.Expect(line).NotTo(gomega.ContainSubstring("token="))
 		gomega.Expect(line).NotTo(gomega.MatchRegexp(`[0-9a-f]{64}`))
