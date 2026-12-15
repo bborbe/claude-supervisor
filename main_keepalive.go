@@ -20,6 +20,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
+	"github.com/bborbe/claude-supervisor/pkg/parknudge"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/stalledtabs"
@@ -374,6 +375,24 @@ func newKeepaliveProcedures(
 	// instance, so the run's transport counter describes this leg's downloads and
 	// not the flagged tick's.
 	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	// parkNudgeAnchor is the `sid → anchored task` join the park-nudge anchor gate
+	// needs: without it the nudge text carries the `<your anchored task>`
+	// placeholder and a session no task claims would still be nudged.
+	// The names are deduped and normalised the same way the reaper does: two
+	// families may serve the same vault, and a repeated or empty name would make
+	// the resolver list the same vault twice per tick or fail outright — which
+	// silently suppresses every park nudge for those sessions.
+	vaultNames := make([]string, 0, len(filtered))
+	seenVault := map[string]bool{}
+	for _, v := range filtered {
+		name := vaultNameOf(v.Name, v.Path)
+		if name == "" || seenVault[name] {
+			continue
+		}
+		seenVault[name] = true
+		vaultNames = append(vaultNames, name)
+	}
+	parkNudgeAnchor := pkg.NewVaultAPIAnchoredTaskResolver(keepaliveVaultAPI, vaultNames)
 	return []pkg.KeepaliveProcedure{
 		// The tick's own reading of the hold store: it acts on nothing, and exists so
 		// the port has a line that can prove it is wired. A hold gates the other
@@ -438,7 +457,7 @@ func newKeepaliveProcedures(
 			Resume:  newDueParkResume(keepaliveVaultAPI, filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
-			Nudges: newParkNudges(filtered),
+			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
@@ -854,8 +873,12 @@ func newDueParkResume(
 	}
 }
 
-// newParkNudges runs session-activity.py then park-nudge.py (global, once).
-func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge, error) {
+// newParkNudges runs session-activity.py then the Go park-nudge decision.
+func newParkNudges(
+	filtered []pkg.Vault,
+	anchor pkg.AnchoredTaskResolver,
+	now libtime.CurrentDateTimeGetter,
+) func(context.Context) ([]pkg.ParkNudge, error) {
 	return func(ctx context.Context) ([]pkg.ParkNudge, error) {
 		if len(filtered) == 0 {
 			return nil, nil
@@ -865,21 +888,117 @@ func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge,
 		if runErr != nil {
 			return nil, runErr
 		}
-		tmp, tmpErr := os.CreateTemp("", "keepalive-activity-*.json")
-		if tmpErr != nil {
-			return nil, tmpErr
+		opts, optErr := parkNudgeOptions(ctx, anchor, now)
+		if optErr != nil {
+			return nil, optErr
 		}
-		defer os.Remove(tmp.Name())
-		if _, writeErr := tmp.WriteString(out); writeErr != nil {
-			return nil, writeErr
+		res, evalErr := parknudge.Run(ctx, []byte(out), opts, parknudge.DefaultLedgerPath(), false)
+		if evalErr != nil {
+			return nil, evalErr
 		}
-		_ = tmp.Close()
-		nudgeOut, _, nudgeErr := keepaliveScript("park-nudge.py")(ctx, "--activity", tmp.Name(), "--json")
-		if nudgeErr != nil {
-			return nil, nudgeErr
+		nudges := make([]pkg.ParkNudge, 0, len(res.Nudges))
+		for _, n := range res.Nudges {
+			nudges = append(nudges, pkg.ParkNudge{SessionID: n.SID, Name: n.Name, Message: n.Message})
 		}
-		return pkg.ParseParkNudges(ctx, nudgeOut)
+		return nudges, nil
 	}
+}
+
+// parkNudgeOptions assembles the park-nudge inputs: the 900 s threshold, the
+// park-event store's future watches, the manager-tier test and the anchor join.
+func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver, now libtime.CurrentDateTimeGetter) (parknudge.Options, error) {
+	opts := parknudge.Options{
+		LimitSeconds:  parkevent.ThresholdSeconds,
+		ParkEventPath: "park-event",
+		ExitScript:    parkNudgeSelfExitPath(),
+	}
+	store, storeErr := parkevent.NewStore(ctx)
+	if storeErr != nil {
+		return opts, storeErr
+	}
+	current := now.Now().Time()
+	parks := map[string]string{}
+	watches, _ := store.All()
+	for _, w := range watches {
+		if w == nil || !parkevent.IsFuture(w.RecheckAt, current) {
+			continue
+		}
+		for _, sid := range w.Sessions {
+			if sid != "" {
+				parks[sid] = w.RecheckAt
+			}
+		}
+	}
+	opts.Parks = parks
+	opts.Tier = parkNudgeTier(ctx)
+	if anchor != nil {
+		opts.Anchor = func(ctx context.Context, sid string) (*string, error) {
+			task, err := anchor.Resolve(ctx, sid)
+			if err != nil {
+				return nil, err
+			}
+			if task.Matches != 1 || task.Path == "" {
+				return nil, nil
+			}
+			name := strings.TrimSuffix(filepath.Base(task.Path), ".md")
+			return &name, nil
+		}
+	}
+	return opts, nil
+}
+
+// parkNudgeTier builds the manager-tier test's input: the armed manager sessions
+// from manager-liveness, the cadence slugs on disk, and the --slug state reader.
+func parkNudgeTier(ctx context.Context) *parknudge.Tier {
+	tier := &parknudge.Tier{Sessions: map[string]string{}, Slugs: map[string]struct{}{}}
+	if out, _, err := managerLivenessRunner()(ctx, "--json", "--sessions"); err == nil {
+		var view struct {
+			Sessions map[string]string `json:"sessions"`
+		}
+		if json.Unmarshal([]byte(out), &view) == nil && view.Sessions != nil {
+			tier.Sessions = view.Sessions
+		}
+	}
+	stateDir := os.Getenv("MANAGER_LIVENESS_STATE_DIR")
+	if stateDir == "" {
+		home, _ := os.UserHomeDir()
+		stateDir = filepath.Join(home, ".claude", "state", "sweep-gate")
+	}
+	if entries, err := os.ReadDir(stateDir); err == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".cadence") {
+				tier.Slugs[strings.TrimSuffix(e.Name(), ".cadence")] = struct{}{}
+			}
+		}
+	}
+	tier.StateOf = func(ctx context.Context, slug string) (string, string, bool) {
+		out, _, err := managerLivenessRunner()(ctx, "--json", "--slug", slug)
+		if err != nil {
+			return "", "", false
+		}
+		var view struct {
+			State  string `json:"state"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal([]byte(out), &view) != nil || view.State == "" {
+			return "", "", false
+		}
+		return view.State, view.Detail, true
+	}
+	return tier
+}
+
+// parkNudgeSelfExitPath is the `session-self-exit.py` path handed to the
+// recipient: $VAULT_CLI_SCRIPTS when it holds the file, else the vault-cli
+// marketplace clone — never a cache-version directory.
+func parkNudgeSelfExitPath() string {
+	if dir := os.Getenv("VAULT_CLI_SCRIPTS"); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, "session-self-exit.py")); err == nil {
+			return filepath.Join(dir, "session-self-exit.py")
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "plugins", "marketplaces", "vault-cli", "scripts", "session-self-exit.py")
 }
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its
