@@ -272,7 +272,7 @@ sys.stdout.write("OK\tfixture\t\n")
 			decider := NewWorkerKeepaliveDecider(
 				vault, fixture.Task,
 				func(context.Context, string) (string, error) { return fixture.Session, nil },
-				NewWorkerOwnerContext(topicOf, fixture.Roster, nil, nil),
+				NewWorkerOwnerContext(ctx, vault, topicOf, fixture.Roster, nil, nil),
 			)
 			decision, decideErr := decider.Decide(ctx)
 			gomega.Expect(decideErr).To(gomega.Not(gomega.HaveOccurred()))

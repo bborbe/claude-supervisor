@@ -779,7 +779,7 @@ func newWorkerDecisions(
 			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
 			decider := newWorkerDecide(
 				vaultPath, ref.Name, probe,
-				pkg.NewWorkerOwnerContext(topicOf[ref.Vault], names, namesErr, topicErr[ref.Vault]),
+				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], names, namesErr, topicErr[ref.Vault]),
 			)
 			decider.Dir = tasksDir
 			decision, decideErr := decider.Decide(ctx)

@@ -55,23 +55,48 @@ const WorkerResumeCap = 3
 // map must keep every subject as its owner (`keepsAsOwner(nil)`), so a failed
 // probe can never demote a live manager to the fleet and resume its worker.
 //
+// ⚠️ **A LIVE session whose loop is STOPPED is not an owner.** The deleted
+// `worker-keepalive.py` walked `owner.keeper_detail()` → `_page_ownership`,
+// which read the subject's loop cadence and answered `not-owner` for a manager
+// that ran `/supervisor:stop` (session LIVE, loop STOPPED) — the boundary the
+// deleted test `test_a_goal_manager_stopped_with_its_loop_is_not_an_owner`
+// pinned. Registry-name liveness alone would keep that manager as owner and
+// park its worker forever. `VerdictOf(SessionVerdictLive, loop)` gives the
+// owner answer: owner keeps it, not-owner demotes, cannot-tell keeps it.
+//
 // The name match goes through `liveManagerName`, the same helper the topic tier
 // uses: a registry label carries the `⚙ ` marker and a ` Goal Manager` /
 // ` Topic Manager` suffix, so a bare-name equality never fires for a real manager.
 func NewWorkerOwnerContext(
+	ctx context.Context,
+	vaultPath string,
 	topicOf map[string]string,
 	names []string,
 	namesErr, topicErr error,
 ) OwnerContext {
+	probes := DefaultOwnershipProbes()
 	return OwnerContext{
 		TopicOf:         topicOf,
 		TopicUnreadable: topicErr != nil,
-		SubjectLive: func(_, name string) *bool {
+		SubjectLive: func(kind, name string) *bool {
 			if namesErr != nil || topicErr != nil {
 				return nil
 			}
 			_, live := liveManagerName(names, name)
-			return &live
+			if !live {
+				return &live
+			}
+			loop, _ := runLoopState(ctx, probes, name, kind, vaultPath)
+			verdict, _ := VerdictOf(SessionVerdictLive, loop)
+			switch verdict {
+			case OwnershipOwner:
+				return &live
+			case OwnershipNotOwner:
+				notOwner := false
+				return &notOwner
+			default:
+				return nil
+			}
 		},
 	}
 }
