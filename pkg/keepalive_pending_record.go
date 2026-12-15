@@ -46,6 +46,10 @@ type PendingRecord struct {
 	// key a different store on a vault whose name differs from its directory.
 	VaultPath string `json:"vault_path,omitempty"`
 	Task      string `json:"task,omitempty"`
+	// Dir is the vault's RESOLVED tasks folder (an absolute path from
+	// `resolve-folders.py`), carried so the worker record-resume reads the same
+	// folder the deciding tick read. Empty falls back to `25 Tasks`.
+	Dir string `json:"dir,omitempty"`
 	// Branch is the tier whose ledger the record arms (`goal` / `topic`). The
 	// manager tier's ledger path is `<branch>--<slug>.json`, so a record that
 	// dropped it would arm a cap against a file the claim never wrote.

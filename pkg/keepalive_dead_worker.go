@@ -27,6 +27,9 @@ type DeadWorkerDecision struct {
 	VaultPath string
 	// Task is the task page's name — the resume act opens the worker BY TASK.
 	Task string
+	// Dir is the vault's RESOLVED tasks folder, carried onto the pending record so
+	// the later-tick record-resume reads the same folder this decision read.
+	Dir string
 	// SessionID is the page's `claude_session_id`. Empty when the page records
 	// none — there is then no session to resume and no `id=<sid>` to log.
 	SessionID string
@@ -222,6 +225,7 @@ func (p *DeadWorkerProcedure) tryResume(
 			SessionID: decision.SessionID,
 			Vault:     decision.VaultPath,
 			Task:      decision.Task,
+			Dir:       decision.Dir,
 			Kind:      "worker",
 			CreatedAt: p.now(),
 		}

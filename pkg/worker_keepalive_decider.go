@@ -82,15 +82,21 @@ func NewWorkerOwnerContext(
 			if namesErr != nil || topicErr != nil {
 				return nil
 			}
-			_, live := liveManagerName(names, name)
-			if !live {
-				return &live
+			session := SessionVerdictAbsent
+			if _, live := liveManagerName(names, name); live {
+				session = SessionVerdictLive
 			}
+			// ⚠️ Read the loop state even when the registry name is not live: a
+			// date-gated (SLEEPING) manager whose session is absent is `cannot-tell`,
+			// not `not-owner` — the Python's `VerdictOf(ABSENT, SLEEPING)` rule — and
+			// demoting it to not-owner would resume its worker while it is only
+			// waiting on its own clock.
 			loop, _ := runLoopState(ctx, probes, name, kind, vaultPath)
-			verdict, _ := VerdictOf(SessionVerdictLive, loop)
+			verdict, _ := VerdictOf(session, loop)
 			switch verdict {
 			case OwnershipOwner:
-				return &live
+				owner := true
+				return &owner
 			case OwnershipNotOwner:
 				notOwner := false
 				return &notOwner

@@ -32,9 +32,13 @@ var workerTopicOfDirs = []string{"23 Topics", "topics"}
 // WorkerTopicOf scans a vault's topic pages and returns subject name → declaring
 // topic for every goal a `## Goals` list declares.
 //
-// Both the exact target and its lowercase spelling are keyed, because `declares()`
-// compares casefolded (Obsidian resolves `[[my goal]]` against `My Goal.md`) while
-// `ResolveOwner` looks the subject up by its page name.
+// ⚠️ **Keys are casefolded, and the FIRST declaring topic wins.** `owner.py`'s
+// `declares()` compares casefolded and its `declaring_topic()` walks the sorted
+// entries, returning the first topic that declares the subject. Keying both the
+// exact target and its lowercase spelling let a later topic's differently-cased
+// declaration overwrite the exact-cased key of an earlier one, so an exact lookup
+// returned the later topic instead of the first declaring one. Every lookup goes
+// through `topicOfLookup`, which casefolds.
 func WorkerTopicOf(ctx context.Context, vaultPath string) (map[string]string, error) {
 	out := make(map[string]string)
 	for _, dir := range workerTopicOfDirs {
@@ -56,7 +60,6 @@ func WorkerTopicOf(ctx context.Context, vaultPath string) (map[string]string, er
 			}
 			topic := strings.TrimSuffix(entry.Name(), ".md")
 			for _, subject := range declaredSubjects(string(raw)) {
-				rememberTopic(out, subject, topic)
 				rememberTopic(out, strings.ToLower(subject), topic)
 			}
 		}
@@ -66,9 +69,10 @@ func WorkerTopicOf(ctx context.Context, vaultPath string) (map[string]string, er
 
 // topicOfLookup resolves a subject in the topic map, exactly then casefolded.
 //
-// `declares()` compares casefolded, so `[[my goal]]` declares `My Goal`; the map
-// carries both the literal target and its lowercase spelling, and this is the
-// read point that makes the comparison case-insensitive for any other casing.
+// `declares()` compares casefolded, so `[[my goal]]` declares `My Goal`; the
+// worker topic map keys casefolded, and this is the read point that makes the
+// comparison case-insensitive for any casing. The exact key is checked first so
+// an exact-keyed map (the flagged-rows index) keeps resolving.
 func topicOfLookup(topicOf map[string]string, subject string) (string, bool) {
 	if topic, ok := topicOf[subject]; ok {
 		return topic, true

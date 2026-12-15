@@ -532,7 +532,10 @@ func newPendingDrain(
 				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
 			)
 		case "worker":
-			return pkg.RecordWorkerResume(ctx, pending.Vault, pending.Task, pending.SessionID, now.Now().Time())
+			return pkg.RecordWorkerResume(
+				ctx, pending.Vault, pending.Task, pending.Dir, pending.SessionID,
+				newTopicKeepaliveSessionProbe(), now.Now().Time(),
+			)
 		case "decision-park":
 			if pending.VaultPath == "" {
 				// A record written before VaultPath existed (the old adapter set only
@@ -813,6 +816,7 @@ func newWorkerDecisions(
 				Vault:     ref.Vault,
 				VaultPath: vaultPath,
 				Task:      ref.Name,
+				Dir:       tasksDir,
 				SessionID: sessionID,
 				Verdict:   decision.Verdict,
 			})

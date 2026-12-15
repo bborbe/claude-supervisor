@@ -90,7 +90,7 @@ func ResolveOwner(kind, name, block string, ctx OwnerContext) Owner {
 		if keepsAsOwner(ctx.SubjectLive("goal", name)) {
 			return Owner{Kind: "goal", Name: name}
 		}
-		if topic, ok := ctx.TopicOf[name]; ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
+		if topic, ok := topicOfLookup(ctx.TopicOf, name); ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
 			return Owner{Kind: "topic", Name: topic}
 		}
 		return FleetOwnerRef
@@ -104,7 +104,7 @@ func ResolveOwner(kind, name, block string, ctx OwnerContext) Owner {
 			return Owner{Kind: "goal", Name: subject}
 		}
 	}
-	if topic, ok := ctx.TopicOf[name]; ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
+	if topic, ok := topicOfLookup(ctx.TopicOf, name); ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
 		return Owner{Kind: "topic", Name: topic}
 	}
 	return FleetOwnerRef
@@ -130,7 +130,7 @@ func OwnerLiveness(owner Owner, kind, name string, ctx OwnerContext) (ownerLive,
 	case "goal":
 		chain := ctx.SubjectLive("goal", name)
 		if chain != nil && !*chain {
-			if topic, ok := ctx.TopicOf[name]; ok {
+			if topic, ok := topicOfLookup(ctx.TopicOf, name); ok {
 				chain = ctx.SubjectLive("topic", topic)
 			} else {
 				chain = collection.Ptr(false)

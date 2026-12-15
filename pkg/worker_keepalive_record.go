@@ -31,10 +31,11 @@ import (
 // commit on the task's `repo:` branch. A resume that made progress RESETS the
 // count; one that did not APPENDS.
 //
-// ⚠️ **The liveness gate is the caller's.** The Python script refused to
-// record a session the liveness instrument does not read LIVE; the drain
-// (`newPendingDrain`) already applies that gate before calling this, so this
-// writer trusts its input and does not re-probe.
+// ⚠️ **A session that does not read LIVE is an error, not a quiet tick.** The
+// Python script refused to record a session the liveness instrument does not
+// read LIVE, because a refusal means the resume it is recording did not take —
+// reporting that as success would arm a cap for a resume that never happened.
+// The writer re-probes the same way `NewTopicKeepaliveRecordResume` does.
 
 // workerResumePath is where the worker-tier resume ledger lives — the same path
 // `topic-keepalive.py`'s `state_path(vault, task, "worker")` derives, which
@@ -161,19 +162,36 @@ func workerMadeProgress(prev map[string]interface{}, openBoxes int, progressHash
 // appending when there was none.
 //
 // `vaultPath` is the vault ROOT path (the script resolves it as a directory).
+// `dir` is the resolved task folder (`resolve-folders.py`'s absolute path); empty
+// falls back to `25 Tasks`. `probe` answers whether `sessionID` reads LIVE.
 func RecordWorkerResume(
 	ctx context.Context,
-	vaultPath, task, sessionID string,
+	vaultPath, task, dir, sessionID string,
+	probe SessionLivenessProbe,
 	now time.Time,
 ) error {
-	if task == "" {
-		return errors.New(ctx, "worker record-resume needs a task")
+	if probe == nil {
+		return errors.New(ctx, "worker record-resume has no liveness probe")
+	}
+	if vaultPath == "" || task == "" || sessionID == "" {
+		return errors.New(ctx, "worker record-resume needs a vault, a task and a session id")
+	}
+	verdict, err := probe(ctx, sessionID)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "worker record-resume %s could not probe", sessionID)
+	}
+	if verdict != SessionVerdictLive {
+		return errors.Errorf(
+			ctx,
+			"worker record-resume %s reads %s, not LIVE — the resume did not take, so the cap must not arm",
+			sessionID, verdict,
+		)
 	}
 	path := workerResumePath(vaultPath, task)
 	state := loadWorkerState(path)
 	stamp := float64(now.UnixNano()) / float64(time.Second)
 
-	text, block, found := readWorkerTaskPage(vaultPath, task)
+	text, block, found := readWorkerTaskPage(vaultPath, task, dir)
 	if !found {
 		// No page to measure progress against: count the resume, no progress signal.
 		state.Resumes = append(state.Resumes, stamp)
@@ -204,24 +222,11 @@ func RecordWorkerResume(
 
 // readWorkerTaskPage returns the task page text, its frontmatter block, and
 // whether it was found. The lookup is case-insensitive, like the script's
-// `read_task`, and the directory defaults to `25 Tasks`.
-func readWorkerTaskPage(vaultPath, task string) (text, block string, found bool) {
-	directory := filepath.Join(vaultPath, "25 Tasks")
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return "", "", false
+// `read_task`, and the directory defaults to `25 Tasks`; an absolute `dir`
+// (the tick's resolved tasks folder) is used as-is, like the decider's.
+func readWorkerTaskPage(vaultPath, task, dir string) (text, block string, found bool) {
+	if dir == "" {
+		dir = "25 Tasks"
 	}
-	want := strings.ToLower(task) + ".md"
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) != want {
-			continue
-		}
-		raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
-		if readErr != nil {
-			return "", "", false
-		}
-		full := string(raw)
-		return full, topicFrontmatter(full), true
-	}
-	return "", "", false
+	return readWorkerTaskPageIn(workerTaskDirectory(vaultPath, dir), task)
 }
