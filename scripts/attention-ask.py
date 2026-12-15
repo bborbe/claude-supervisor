@@ -1544,7 +1544,7 @@ def fetch_board_ids():
     )
     try:
         with urllib.request.urlopen(
-            req, timeout=STORE_TIMEOUT, context=_ssl_context()
+            req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
         ) as resp:
             items = json.load(resp)
     except (
