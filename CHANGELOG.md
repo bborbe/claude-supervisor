@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.502.0
 
 - feat: **`park-nudge.py` deleted — the park-nudge decision is Go (`pkg/parknudge`) and the last Python reference is gone.** Deleted `scripts/park-nudge.py`, `scripts/tests/test_park_nudge.py`, the now-unused `scripts/park_event_api.py` and `scripts/tests/fixtures/park-nudge-activity.json`, plus the tracked `scripts/__pycache__/*.pyc` artifacts (`__pycache__/` and `*.pyc` are now gitignored so the Python suite stops re-dirtying worktrees). Comments and docstrings in `pkg/keepalive_park_nudge.go`, `pkg/keepalive_parse.go`, `pkg/parkevent/parkevent.go`, `pkg/parknudge/` (`parknudge.go`, `ledger.go`, `ledger_path_test.go`, `parity_test.go`), `scripts/close-worker.py` and `scripts/manager-receipt.py` name the script in past tense; `CHANGELOG*` and `docs/` stay untouched as historical record. Also moves the park-nudge wiring bullet into the `v0.501.3` section that contains its merge commit. Change set: `scripts/park-nudge.py`, `scripts/tests/test_park_nudge.py`, `scripts/park_event_api.py`, `scripts/tests/fixtures/park-nudge-activity.json`, `scripts/__pycache__/`, `scripts/tests/__pycache__/`, `scripts/close-worker.py`, `scripts/manager-receipt.py`, `pkg/keepalive_park_nudge.go`, `pkg/keepalive_parse.go`, `pkg/parkevent/parkevent.go`, `pkg/parknudge/`, `.gitignore`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
 
