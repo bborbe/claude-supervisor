@@ -9,7 +9,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * PATCH version when you make backwards-compatible bug fixes.
 
 ## Unreleased
+
 - fix: **The vault list is cached so a slow cold start can no longer 500 every open, and a cancelled caller is no longer reported as a 2 s kill.** `vault-cli config list` ran on every `POST /api/1.0/open`, so a child that started slowly — the 2026-12-10 outage: `POST /open` measured 2.002 s and returned HTTP 500 while the child sat in dyld startup, killed at the 2 s `vaultListTimeout` — failed every open. `pkg.CachingVaultLister` now serves one `vault-cli config list` result for `VaultListCacheTTL` (5 min) and, on a refresh failure, serves the last good list — only a caller that has never seen a successful read gets an error, so a transient slow start can no longer fail an open. `vaultCLILister.List` also classifies by *which* context ended: our own bound stays `ErrVaultListUnreadable`, a cancelled caller is the new `ErrVaultListCanceled`, and an already-done caller returns before `exec.CommandContext` is reached — so a parent cancellation is never reported as "killed after 2s". Task: 4f93ce10-d98d-4548-8eca-b99403b52016
+- feat: **the PreToolUse hook ships through the `claude-wrapper` Homebrew cask as `/opt/homebrew/bin/claude-supervisor-hook`.** `.goreleaser.yaml` gains a second build (`cmd/hook`, binary `claude-supervisor-hook`), both binaries share the one archive, and the cask installs both; the cask post-install strips quarantine and codesigns the hook binary with the local identity (identifier `de.bborbe.claude-supervisor-hook`). Previously the hook was built locally into `~/.claude/hooks/hook` by `make install-hook`, where a `~/.claude` git operation could wipe it mid-session and every tool call failed `hook || exit 2` (2026-12-15). Change set: `.goreleaser.yaml`, `docs/hook-guard.md`, `CHANGELOG.md`. Task: 890b50ab-ff67-4805-b520-73435d35ad3f
 
 ## v0.499.2
 
