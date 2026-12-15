@@ -301,6 +301,9 @@ def _load(name, filename):
     return mod
 
 
+store_tls = _load("store_tls", "store-tls.py")
+
+
 def stricter(a, b):
     """The more restrictive of two `{tier, form, reason}` readings; an unknown tier ranks top."""
     return a if _RANK.get(a.get("tier"), 3) >= _RANK.get(b.get("tier"), 3) else b
@@ -1056,7 +1059,9 @@ def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
 def _get_json(url):
     """Parsed body, `{}` on a 404, `None` on any other failure."""
     try:
-        with urllib.request.urlopen(url, timeout=TIMEOUT) as resp:
+        with urllib.request.urlopen(
+            url, timeout=TIMEOUT, context=store_tls._ssl_context()
+        ) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as err:
         return {} if err.code == 404 else None
