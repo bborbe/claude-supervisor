@@ -72,7 +72,8 @@ const (
 )
 
 // Watch is one event key's record. Field names and JSON shape are the Python's,
-// because `due --json` is consumed by the Go tick and by `park-nudge.py`.
+// because `due --json` is consumed by the Go tick and was consumed by
+// `park-nudge.py`.
 type Watch struct {
 	// Event is the human description the caller registered.
 	Event string `json:"event"`
