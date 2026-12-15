@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.498.0
 
 - feat: **the wrapper computes headless exit-record coverage itself — `claude-wrapper session-exit-coverage`.** `pkg/session_exit_coverage.go` measures the 24 h reading the Python exit observers are retired against: numerator = headless sessions with a `session-<sid>.log` exit record in the store, denominator = the independent spawn-ledger population (`mode=headless` rows whose `ended_at` falls inside the window and whose child process is no longer alive — a live between-turn worker is excluded via the wrapper's `record.json` child pid), printed as one `job=session-exit-coverage action=coverage window_hours=24 exited=N recorded=M missing=K coverage_pct=P` line. A missing record lowers the ratio (`numerator < denominator`), an unreadable spawn ledger exits 2 rather than reporting 100% of nothing, and an empty or unparseable record file does not count as covered. Live reading 2026-12-15: `exited=227 recorded=227 missing=0 coverage_pct=100.0`. Change set: `pkg/session_exit_coverage.go`, `pkg/session_exit_coverage_test.go`, `main_subcmd_session_exit_coverage.go`, `main_subcmd_session_exit_coverage_test.go`, `CHANGELOG.md`. Task: dc9efed4-5263-4cfb-87f7-b1ae37d7c7d4
 
