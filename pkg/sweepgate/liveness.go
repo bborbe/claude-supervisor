@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
 
 const (
@@ -33,23 +35,6 @@ var kindFromMechanism = map[string]string{
 	"permission": "permission",
 	"message":    "question",
 }
-
-// entityRe matches the `&nbsp;` family of entities the closer panel emits.
-var entityRe = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
-
-const (
-	// closeGatePrefix is the `approve:` form of the session-close gate.
-	closeGatePrefix = "approve: /vault-cli:session-close"
-	// closeGateTarget is the verb both sanctioned close forms name.
-	closeGateTarget = "/vault-cli:session-close"
-)
-
-// pickFirstRe matches the first (recommended) disposition of a `pick` menu, up to
-// the `· 2.` separator.
-var pickFirstRe = regexp.MustCompile(`^pick\s*[—–-]\s*1\.\s*(.*?)(?:\s*·\s*2\.|$)`)
-
-// paneRefRe matches a `pane 285` / `pane #285` reference inside a closer.
-var paneRefRe = regexp.MustCompile(`(?i)\bpane\s*#?\s*(\d+)\b`)
 
 // taskLinkRe matches the anchored-task link a closer renders.
 var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
@@ -463,75 +448,42 @@ type GateContext struct {
 // answered. `state: open` alone is not a park: the dominant idle record is not a
 // gate.
 //
-// This is `scripts/who-needs-me.py`'s `is_open_gate`, branch for branch. A case
-// that disagrees with the Python golden is this port's bug, never the golden's.
+// The rule is `wnmsurface.IsOpenGate`; this converts the sweep record and its
+// context to the wnmsurface shapes and delegates. A case that disagrees with the
+// Python golden is this port's bug, never the golden's.
 func IsOpenGate(rec FeedRecord, gc GateContext) bool {
-	if rec.State == "answered" {
-		return false
+	var taskStatus func(wnmsurface.Record) string
+	if gc.TaskStatus != nil {
+		status := gc.TaskStatus
+		taskStatus = func(wnmsurface.Record) string { return status(rec) }
 	}
-	if rec.Kind != "permission" && rec.Kind != "question" {
-		return false
-	}
-	if isParkedVerb(rec.Detail) {
-		return false
-	}
-	if isReapable(rec, gc.TaskStatus) {
-		return false
-	}
-	if namesPeerGate(rec, gc.Panes) {
-		return false
-	}
-	if isRenderedPanel(rec) && !gc.IncludePanels {
-		return false
-	}
-	return true
+	return wnmsurface.IsOpenGate(
+		context.Background(),
+		wnmsurface.Config{},
+		wnmRecord(rec),
+		gc.Panes,
+		taskStatus,
+		gc.IncludePanels,
+	)
 }
 
-// isParkedVerb reports a closer that names the event that resumes the work.
-func isParkedVerb(detail string) bool {
-	return strings.HasPrefix(normalizeDetail(detail), "later (on ")
-}
-
-// isRenderedPanel reports a closer panel the Stop handler rendered.
-func isRenderedPanel(rec FeedRecord) bool {
-	return rec.Event == "Stop"
-}
-
-// isReapable reports a close gate whose anchored task already reads completed.
+// wnmRecord converts a feed record to the wnmsurface record shape.
 //
-// The close stays the operator's call, but nothing is blocked, so it is not an
-// open gate. Fails safe: no task store, or an unresolvable task, leaves it a gate.
-func isReapable(rec FeedRecord, taskStatus func(FeedRecord) string) bool {
-	if !isCloseGateCloser(rec.Detail) {
-		return false
+// The detail is reduced to its closer line first: sweepgate reads the hook's
+// rendered panel text where the reference reads the transcript's closer line, and
+// wnmsurface classifies the closer verb it is handed.
+func wnmRecord(rec FeedRecord) wnmsurface.Record {
+	return wnmsurface.Record{
+		SessionID: rec.SessionID,
+		Pane:      rec.Pane,
+		Kind:      rec.Kind,
+		State:     rec.State,
+		Detail:    closerLine(rec.Detail),
+		Event:     rec.Event,
+		ItemID:    rec.ItemID,
+		Replayed:  rec.Replayed,
+		TS:        rec.TS,
 	}
-	if taskStatus == nil {
-		return false
-	}
-	return taskStatus(rec) == "completed"
-}
-
-// isCloseGateCloser reports either sanctioned close form — the `approve:` line and
-// the `pick` menu whose first disposition is session-close.
-//
-// The closer is read the way the reference reads it: `_closer_line` takes the last
-// `👤 You:` line and keeps everything after its FIRST colon. Without that step a
-// production closer (`👤 You: approve: /vault-cli:session-close`) never matches the
-// `approve:` prefix, which is the defect this function exists to avoid.
-//
-// A `later (on …)` line that merely mentions session-close is a deferral, and a
-// `pick` menu whose first disposition is other work is not a close gate; both are
-// rejected on purpose.
-func isCloseGateCloser(detail string) bool {
-	text := closerLine(detail)
-	if text == "" || isParkedVerb(text) {
-		return false
-	}
-	if strings.HasPrefix(text, closeGatePrefix) {
-		return true
-	}
-	m := pickFirstRe.FindStringSubmatch(text)
-	return m != nil && strings.Contains(m[1], closeGateTarget)
 }
 
 // closerLine mirrors the reference's `_closer_line` over a record's Detail.
@@ -540,40 +492,10 @@ func isCloseGateCloser(detail string) bool {
 // When the detail carries no such line the whole detail is used, which is the same
 // fallback `current_closer` takes when no transcript is readable.
 func closerLine(detail string) string {
-	last := ""
-	for _, line := range strings.Split(detail, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "👤 You:") {
-			continue
-		}
-		last = line
+	if line := wnmsurface.CloserLine(detail); line != "" {
+		return line
 	}
-	if last == "" {
-		return normalizeDetail(detail)
-	}
-	if i := strings.Index(last, ":"); i >= 0 {
-		return normalizeDetail(last[i+1:])
-	}
-	return normalizeDetail(last)
-}
-
-// namesPeerGate reports a closer that restates another pane's gate rather than
-// raising its own. Suppressed only when the named pane is itself an open gate in
-// this run, so a closer that merely mentions a pane id is left alone.
-func namesPeerGate(rec FeedRecord, panes map[string]struct{}) bool {
-	if len(panes) == 0 {
-		return false
-	}
-	for _, m := range paneRefRe.FindAllStringSubmatch(rec.Detail, -1) {
-		named := m[1]
-		if named == rec.Pane {
-			continue
-		}
-		if _, ok := panes[named]; ok {
-			return true
-		}
-	}
-	return false
+	return normalizeDetail(detail)
 }
 
 // openPanes names the panes that are themselves open gates in this run.
@@ -597,7 +519,7 @@ func openPanes(records []FeedRecord, gc GateContext) map[string]struct{} {
 
 // normalizeDetail resolves the `&nbsp;` family and collapses whitespace.
 func normalizeDetail(detail string) string {
-	return strings.Join(strings.Fields(entityRe.ReplaceAllString(detail, " ")), " ")
+	return wnmsurface.NormalizeCloser(detail)
 }
 
 // IsExternalWait reports a stopped worker that declared a machine-watched wait.

@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **`pkg/sweepgate.IsOpenGate` delegates to `wnmsurface.IsOpenGate` — the temporary second Go implementation of who-needs-me's gate rule is gone.** `sweepgate.IsOpenGate(FeedRecord, GateContext)` keeps its signature and callers, converts the record and context to the wnmsurface shapes (detail reduced to its closer line, `TaskStatus` adapted to the `func(Record) string` closure, `Panes` and `IncludePanels` passed through) and calls `wnmsurface.IsOpenGate`; the rule body and its private helpers (`isReapable`, `namesPeerGate`, `isRenderedPanel`, `isParkedVerb`, `isCloseGateCloser`) are deleted, and `closerLine` / `normalizeDetail` delegate to `wnmsurface.CloserLine` / `wnmsurface.NormalizeCloser`. The predecessor's goldens (`testdata/isopengate/golden.jsonl`) and break-tests pass unchanged. Change set: `pkg/sweepgate/liveness.go`, `CHANGELOG.md`. Task: 45b0f6c7-7116-4197-b708-e5110ff35000
+
 ## v0.501.2
 
 - fix: **a relative path operand on a read-only `git -C` command is resolved against the `-C` directory before the roots check.** `gitOperandsInRoots` in `pkg/hook/compound_git.go` only checked absolute and `~` operands (`pathShaped`), so a relative operand — e.g. a `grep -f <relative-file>` pattern file or a pathspec — was skipped and never resolved against the roots; a relative path through a symlink inside a root could read outside it. The validated `-C` operand — or the validated cwd when no `-C` is given — is threaded into `gitOperandsInRoots`, each relative operand is joined with it before `UnderRoots`, and a resolved path escaping the roots is refused; absolute-operand behaviour is unchanged. Change set: `pkg/hook/compound_git.go`, `pkg/hook/compound_test.go`, `CHANGELOG.md`. Task: a37eb907-708f-450e-af79-49b994724944
