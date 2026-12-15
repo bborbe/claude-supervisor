@@ -1,0 +1,34 @@
+[
+  {
+    "in": "Hello World",
+    "out": "hello-world"
+  },
+  {
+    "in": "UPPER",
+    "out": "upper"
+  },
+  {
+    "in": "a  b",
+    "out": "a-b"
+  },
+  {
+    "in": "--x--",
+    "out": "x"
+  },
+  {
+    "in": "",
+    "out": ""
+  },
+  {
+    "in": "Ünïcode",
+    "out": "n-code"
+  },
+  {
+    "in": "a_b",
+    "out": "a-b"
+  },
+  {
+    "in": "Port the Attention-Store",
+    "out": "port-the-attention-store"
+  }
+]
