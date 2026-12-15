@@ -8,10 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.502.0
+## Unreleased
 
 - fix: **the MCP answer path retries the manager-tier grace window on the claim-mismatch repost too.** Measured live 2026-12-15 on v0.501.1: the first `answer_permission` POST got a claim-mismatch 409 (a claim held the card) and the claim-retry POST carrying the item's `invocation_id` got `MANAGER_TIER_ANSWER_GRACE` — the grace retry added in v0.501.1 handled only the first POST, so the answer was dropped with a WARNING. `closeSettledCard` now routes both the first POST and the claim retry through `answerAfterGrace`, which waits the remaining grace window and reposts the same body once. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
 
+
+## v0.502.0
 
 - feat: **`park-nudge.py` deleted — the park-nudge decision is Go (`pkg/parknudge`) and the last Python reference is gone.** Deleted `scripts/park-nudge.py`, `scripts/tests/test_park_nudge.py`, the now-unused `scripts/park_event_api.py` and `scripts/tests/fixtures/park-nudge-activity.json`, plus the tracked `scripts/__pycache__/*.pyc` artifacts (`__pycache__/` and `*.pyc` are now gitignored so the Python suite stops re-dirtying worktrees). Comments and docstrings in `pkg/keepalive_park_nudge.go`, `pkg/keepalive_parse.go`, `pkg/parkevent/parkevent.go`, `pkg/parknudge/` (`parknudge.go`, `ledger.go`, `ledger_path_test.go`, `parity_test.go`), `scripts/close-worker.py` and `scripts/manager-receipt.py` name the script in past tense; `CHANGELOG*` and `docs/` stay untouched as historical record. Also moves the park-nudge wiring bullet into the `v0.501.3` section that contains its merge commit. Change set: `scripts/park-nudge.py`, `scripts/tests/test_park_nudge.py`, `scripts/park_event_api.py`, `scripts/tests/fixtures/park-nudge-activity.json`, `scripts/__pycache__/`, `scripts/tests/__pycache__/`, `scripts/close-worker.py`, `scripts/manager-receipt.py`, `pkg/keepalive_park_nudge.go`, `pkg/keepalive_parse.go`, `pkg/parkevent/parkevent.go`, `pkg/parknudge/`, `.gitignore`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
 
