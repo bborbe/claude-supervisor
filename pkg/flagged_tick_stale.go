@@ -4,8 +4,6 @@
 
 package pkg
 
-import stderrors "errors"
-
 // staleReason classifies a failed read for the summary line.
 //
 // A vault-api outage is the case the field exists for, so it is named exactly;
@@ -13,7 +11,7 @@ import stderrors "errors"
 // text onto the line, which would make the field ungreppable and its width vary
 // with the error. The full error stays on the `read failed` line above.
 func staleReason(err error) string {
-	if stderrors.Is(err, ErrVaultAPIUnavailable) {
+	if isVaultAPIOutage(err) {
 		return "vault-api-unavailable"
 	}
 	return "read-error"

@@ -494,7 +494,7 @@ class CloserGateLintTest(unittest.TestCase):
             def __exit__(self, *_a):
                 return False
 
-        def fake(_request, timeout=None):
+        def fake(_request, timeout=None, **kwargs):
             if raises is not None:
                 raise raises
             return _Resp(status)

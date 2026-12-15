@@ -110,6 +110,19 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
 KILL_SWITCH_ENV = "SUPERVISOR_CLOSER_GATE_LINT"
 STATE_DIR_ENV = "SUPERVISOR_CLOSER_GATE_LINT_STATE_DIR"
 STATE_SUBDIR = "closer-gate-lint"
@@ -227,7 +240,11 @@ def card_in_store(item_id, environ=None):
     base = (environ.get("ATTENTION_STORE_URL") or "http://localhost:18080").rstrip("/")
     try:
         request = urllib.request.Request(f"{base}/api/1.0/attention/{item_id}")
-        with urllib.request.urlopen(request, timeout=STORE_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(
+            request,
+            timeout=STORE_TIMEOUT_SECONDS,
+            context=store_tls._ssl_context(),
+        ) as response:
             return 200 <= response.status < 300
     except urllib.error.HTTPError as exc:
         return False if exc.code == 404 else None

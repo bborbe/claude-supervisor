@@ -98,6 +98,7 @@ def load_sibling(filename):
 
 close_worker = load_sibling("close-worker.py")
 precheck = load_sibling("restart-precheck.py")
+store_tls = load_sibling("store-tls.py")
 # The owning-pid rule lives beside `find_target` so the three close verbs share one
 # implementation instead of three drifting copies.
 restart_worker = load_sibling("restart-worker.py")
@@ -371,7 +372,9 @@ def process_start(pid):
 def fetch_json(url, timeout=3):
     """The parsed JSON at `url`, or None when it cannot be read."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(
+            url, timeout=timeout, context=store_tls._ssl_context()
+        ) as response:
             return json.load(response)
     except Exception:
         return None
