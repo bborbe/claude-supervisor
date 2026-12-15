@@ -8,6 +8,8 @@ user-invocable: false
 
 When: every tick
 
+⚠️ **Read a task or goal page's state in-process — never an inline `awk`/`grep`/`sed` pipeline over the page.** A page's frontmatter fields, section headings, checkbox counts and a named section body are on `vault-cli task show <name>` / `vault-cli task get <name> <key>` / `vault-cli goal show <name>`; a raw page read is the `Read` tool. The ad-hoc shell pipeline is the topic round's largest inline cost (`inline/awk`+`inline/grep`+`inline/sed` = 37.5% of Bash, measured over 8 rounds of a topic-drive manager, `2026-12-08`). The drive commands keep `Bash(awk:*)` for the resolve step's own frontmatter read; a page's state is still read with `vault-cli task show` / `Read`. File mtimes are the one exception — one batched `stat`/`vault-cli task list --json` call, never a per-file loop.
+
 Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure for this half.
 
 1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **Goal
@@ -71,7 +73,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    it to the topic manager that owns it, and render no row for it.
 
 5. **Render the table** — from the agent, or with
-   `python3 .../scripts/box-table.py` reading `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
+   `claude-wrapper box-table` reading `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
    for the frame. **Never hand-draw the box.** Say so in the tick when the fallback fires: a
    table rendered through it is one whose delegation failed.
    **Then run the pane-less report for this round's subject session** —
@@ -97,6 +99,9 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py \
      --vault "<vault root>" --subject "<subject>" --save \
      --payload ~/.claude/state/manager-receipts/<slug>.sweep < /dev/null
+   echo "SAVE_EXIT=$?"
    ```
+
+   ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its full output and exit code in the round's transcript.** `SAVED digest differs` is the line a successful changed save prints and it is **not** the last line (the provenance lines follow it), so `| tail -1` drops it; the pipe also replaces the script's exit code with `tail`'s 0, so a failed save reads as a silent success. Run the block as written and keep `SAVE_EXIT=$?`: `SAVED digest differs` at exit **10** is a successful save, `SAVED no-change …` at exit **0** is a no-change tick, and any other exit (2/3) is a failed save to report.
 
    ⚠️ **Without this call the topic tier has no record at all**, and the frozen-tree gate cannot ever fire: `load_state` returns `{}`, the predicate's deferred diff runs against an absent list, and every tick answers NOT-FROZEN naming every future-dated row as movement. Measured 2026-12-12 on the topic "Trading Strategy Factory" — 11 rows, rounds 29–31 each ~210–350 k subagent tokens with zero acts. ⚠️ **`--save` exits 10 on a changed save and 0 on `SAVED no-change` — both are success**, so do not retry on either. ⚠️ **A failed delegation leaves no payload: skip this step**, the same rule step 6 applies to the receipt — `--save` would read nothing and exit on the empty-table refusal, which reads as a failure when the real cause is the missing render. ⚠️ **Never hand it a table on stdin and never leave its stdin open** — a non-empty stdin is refused (exit 2) and an open one is abandoned after 5 s (exit 3); run it with `< /dev/null`. ⚠️ **Order: after step 5's render, before the next tick's `--snapshot` copies the payload to `.prev`** — `recorded_at` is the payload's own mtime, so saving a payload a later snapshot has replaced records a stale render. ⚠️ **A gated tick saves nothing, and that is correct** — `recorded_at` marks the last tree *change*, not the last gate run.

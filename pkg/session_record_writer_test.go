@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -156,6 +157,44 @@ var _ = ginkgo.Describe("buildObservedRecord", func() {
 
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityBusy))
 	})
+
+	// SC2's two remaining samples. The mapping table covers StateIdle → idle and
+	// StateGenerating → busy, but what a reader relies on is the record derived from
+	// the STREAM: a `result` event is what ends a turn, and a park is busy plus a
+	// question rather than an activity of its own.
+	ginkgo.It("reads idle once a result event ends the turn", func() {
+		c := &child{session: Session{ID: "abc", State: StateGenerating, Mode: "headless"}}
+
+		// Replayed folds only the state transition. The rest of applyResult is turn
+		// bookkeeping — verdicts, the inbox, the terminal check — that needs a
+		// running daemon, while the line under test is its first, unconditional one.
+		// applyResult is the handler the stream's `case "result"` calls.
+		c.applyResult(map[string]any{"type": "result"}, true)
+
+		record := buildObservedRecord(c.session, "", "")
+
+		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityIdle))
+	})
+
+	ginkgo.It("reads busy with the question when the session is parked", func() {
+		c := &child{session: Session{ID: "abc", State: StateGenerating, Mode: "headless"}}
+		c.setQuestion(Question{RequestID: "req-1", Kind: AnswerKindPermission, ToolUseID: "toolu_01"})
+
+		// setQuestion parks without touching State, so the busy reading has to be
+		// anchored on a turn that is actually open — otherwise this spec would pass
+		// on a park that somehow landed while idle.
+		gomega.Expect(c.session.State).To(gomega.Equal(StateGenerating))
+
+		record := buildObservedRecord(c.session, "", "")
+
+		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityBusy))
+		gomega.Expect(record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(record.Question.ID).To(gomega.Equal("toolu_01"))
+		// The park sets the answer control, so the channel the record carries is the
+		// permission tool — the same translation the open-question spec pins from the
+		// other direction.
+		gomega.Expect(record.Question.Channel).To(gomega.Equal(ObservedChannelPermissionTool))
+	})
 })
 
 var _ = ginkgo.Describe("question close tracking", func() {
@@ -231,6 +270,48 @@ var _ = ginkgo.Describe("question close tracking", func() {
 		gomega.Expect(c.closed).NotTo(gomega.BeNil())
 		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
 		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByForget))
+	})
+
+	// The fourth close path: a park whose registration could not be persisted is
+	// refused rather than held, because a successor would find neither the question
+	// nor its timer. The record must carry the close like the answer, replaced and
+	// forget paths do, or a reader sees a park that vanished with no close at all.
+	//
+	// ⚠️ This drives RegisterQuestion — the entry point — rather than calling
+	// clearQuestion with the rejected word. A spec on the helper would pass while
+	// the persist-failure branch stayed unexercised: the branch is what decides
+	// that a park which cannot be persisted is refused, and it is the only caller
+	// that emits this value.
+	ginkgo.It("records the closed question as rejected when the park cannot be persisted", func() {
+		ctx := context.Background()
+		// The sessions root does not exist, so persistQuestion's Update fails at
+		// Load with ENOENT — which is exactly the path that refuses the park.
+		store := NewSessionStore(filepath.Join(ginkgo.GinkgoT().TempDir(), "sessions"))
+		c := &child{id: "abc", session: Session{ID: "abc", State: StateGenerating}}
+		s := &supervisor{
+			ctx:      ctx,
+			now:      libtime.NewCurrentDateTime(),
+			store:    store,
+			sessions: map[string]*child{"abc": c},
+			pending:  NewPending(),
+		}
+
+		err := s.RegisterQuestion(ctx, "abc", park("req-1", "toolu_01"))
+
+		// Only persistQuestion can fail in this setup, so the wrapped text pins the
+		// branch rather than leaving "it errored somehow" as the assertion.
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("persist question for abc failed")))
+		gomega.Expect(c.session.Question).To(gomega.BeNil())
+		gomega.Expect(c.closed).NotTo(gomega.BeNil())
+		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
+		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByRejected))
+		// A refused park leaves no waiter behind: a resolvable entry here would
+		// let a later answer land against a question the record already closed.
+		// Peek reports a forgotten request as a zero value rather than an error,
+		// so an empty Question is the observable.
+		left, peekErr := s.pending.Peek("req-1")
+		gomega.Expect(peekErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(left.Question.RequestID).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("keeps the last close across the next park", func() {

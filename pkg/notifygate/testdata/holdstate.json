@@ -1,0 +1,39 @@
+{
+  "hold_state": [
+    {
+      "label": "in-window",
+      "in_hold_window": true,
+      "is_held": true
+    },
+    {
+      "label": "elsewhere",
+      "in_hold_window": false,
+      "is_held": false
+    },
+    {
+      "label": "unreadable-listing",
+      "in_hold_window": null,
+      "is_held": null
+    },
+    {
+      "label": "no-role-map",
+      "in_hold_window": false,
+      "is_held": false
+    },
+    {
+      "label": "explicit-hold",
+      "in_hold_window": false,
+      "is_held": true
+    },
+    {
+      "label": "unknown-session",
+      "in_hold_window": false,
+      "is_held": false
+    },
+    {
+      "label": "empty-session",
+      "in_hold_window": false,
+      "is_held": false
+    }
+  ]
+}

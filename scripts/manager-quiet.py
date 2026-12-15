@@ -124,8 +124,9 @@ def _load(name, filename):
     return module
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = _load("defer_date", "defer-date.py")
+#: `defer_date` is an instant, not a date. It lives in Go now; this reaches it
+#: through `claude-wrapper defer-date`.
+defer_date = _load("leaf_port", "leaf-port.py")
 
 QUIET_TICKS_TO_STAND_DOWN = 2
 

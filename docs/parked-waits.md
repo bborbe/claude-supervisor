@@ -29,14 +29,45 @@ stated before it belongs to a previous turn, and returning it for a new tool-onl
 turn would report a wait the session already moved past. The `result` fallback is
 gated the same way: a result with any record after it is a finished turn's, so it
 is used only when it ends the turn (nothing follows it). A closer with no such
-line leaves the row on the existing clock resume; it is not a park and nothing
-here applies to it.
+line is **not** a park — no probe runs — but it is not reopened on the clock
+either: it is held under `held-no-park`, below.
 
 The tick records the observable's first reading as a baseline and holds the row
 while that reading is unchanged. A later tick opens the row when the observable
 is satisfied. A resumed session that parks again on different words starts a new
 baseline, because the baseline is tied to the session id and to a hash of the
 closer text.
+
+## `held-no-park` — the hold for a closer that declares nothing
+
+A row whose last closer carries no `⏰ Ends:` used to reopen on the resume-delay
+clock on every tick, with nothing changed. That is the same churn the park gate
+exists to stop, reached by a path the four classes do not cover: there is no
+declaration to probe, so "has the wait ended" has no answer.
+
+`held-no-park` holds it instead. It observes the row's session **event stream**:
+the baseline is the file's byte size at first sighting, plus the task page's
+`# Progress` hash. The row is held while both are unchanged, and released when
+either moves — a resumed turn appends to the stream, and a sibling or the
+operator can move a page without the session writing anything. It is also
+released when `noDeclarationHold` (one hour) has elapsed since the first
+sighting.
+
+⚠️ **A first sighting holds, and `Opened` deletes the baseline.** This is what
+keeps the hold from releasing on its own reopen: the reopened session appends a
+closer, so an advanced baseline would read that growth as movement and reopen on
+the very next tick. Deleting instead makes the first tick after the reopen
+record the stream as it then stands, and only growth *after* that point counts.
+
+The token is deliberately outside the `parked-on-*` family: a reader can tell
+"nothing was declared" from "a declared wait is unsatisfied". An unreadable event
+stream is not evidence that nothing changed, so it fails open to the clock
+resume rather than holding on a failed read.
+
+⚠️ **It yields to the progress-stall gate.** A task row in `phase: execution`
+with an open box is held by that gate, which also posts an escalation card once
+`# Progress` has not moved for `progressStallThreshold`. The park gate runs
+first, so holding here would shadow the card; those rows are left to it.
 
 ## The four classes
 
@@ -122,8 +153,8 @@ successful-but-stale case only.
 ## Where the vocabulary comes from
 
 The four class names are `claude-supervisor`'s `parked-wait` vocabulary refined
-for this one decision, not replaced. `scripts/closer-verdict.py`,
-`scripts/who-needs-me.py` and `scripts/declared-wait.py` remain the owners of
+for this one decision, not replaced. `claude-wrapper closer-verdict`,
+`scripts/who-needs-me.py` and `claude-wrapper declared-wait` remain the owners of
 that vocabulary, and they are read-only references from this repo. This page
 describes what `claude-wrapper` does with the vocabulary and nothing more; it
 does not restate their rules, and a change to them is a change in

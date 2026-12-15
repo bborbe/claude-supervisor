@@ -18,7 +18,7 @@ func serviceStateDir(name string) string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join("~", ".local", "state", "claude-supervisor", name)
+		return ""
 	}
 	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
 }

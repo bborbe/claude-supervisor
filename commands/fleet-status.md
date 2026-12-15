@@ -21,7 +21,7 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py --json \
-     | python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/box-table.py
+     | claude-wrapper box-table
    ```
 
    `--json` also emits the counts, the per-row gate detail and the residual list — transcript-fresh sessions the registry does not carry (a headless worker holds no registry entry at all). The extra keys are safe: `box-table.py` reads only `header`, `rows` and `widths`.
@@ -33,9 +33,9 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
    **No id column.** Key on the session id internally; the operator sees the name.
 
-   **The join is on the session id, not the name — and it now lives in `fleet-board.py`, not in prose here.** The board keys on the registry's `sessionId`; `fleet-sessions.py` is a *lookup* (session id → task title), never the row set: measured 2026-09-21 it returns 2352 rows, every stamped task ever, so using it as a roster would render the table useless.
+   **The join is on the session id, not the name — and it now lives in `fleet-board.py`, not in prose here.** The board keys on the registry's `sessionId`; `claude-wrapper fleet-sessions` is a *lookup* (session id → task title), never the row set: measured 2026-09-21 it returns 2352 rows, every stamped task ever, so using it as a roster would render the table useless.
 
-   **Why not the name.** The previous join was `ListAgents` name == `fleet-sessions.py` `WORKING ON`, which holds only because `/rename <task title>` happens to make the two strings equal. Rename a session to anything else and the join silently drops it: its open gates stop appearing in the sweep while the session is alive and possibly blocked on an unanswered gate. Measured 2026-09-18 — the same name-match in `/supervisor:open` Step 2C spawned a **second** manager onto a live topic, and neither knew about the other. The session id is stable across `/rename`; verified 2026-09-18 on three sessions carrying `formerNames`, each holding one constant `sessionId` through every rename.
+   **Why not the name.** The previous join was `ListAgents` name == `claude-wrapper fleet-sessions` `WORKING ON`, which holds only because `/rename <task title>` happens to make the two strings equal. Rename a session to anything else and the join silently drops it: its open gates stop appearing in the sweep while the session is alive and possibly blocked on an unanswered gate. Measured 2026-09-18 — the same name-match in `/supervisor:open` Step 2C spawned a **second** manager onto a live topic, and neither knew about the other. The session id is stable across `/rename`; verified 2026-09-18 on three sessions carrying `formerNames`, each holding one constant `sessionId` through every rename.
 
    ⚠️ **`[ref]` is NOT the session-id prefix** — verified 2026-08-21: refs are 6 chars (`3daaa7`, `56cff2`), session ids are 8 (`b7c33528`); no ref is a prefix of any id. Joining on it matches nothing. It is also computed per roster read, so it is **not stable across time** — never persist anything keyed on it.
 
@@ -47,13 +47,13 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
    A peer may appear in only one source — say so rather than dropping the row (e.g. a session that hasn't stamped a task file yet, or a vault task stamped by a session no longer running).
 
-4. **Fallback: resolve the name across every vault when `fleet-sessions.py` returns nothing for it.** `fleet-sessions.py` only maps sessions that wrote a `claude_session_id:` stamp into a task file — plenty of sessions are working a task they never stamped, and those come back blank. Before writing `—` for a peer, resolve its `ListAgents` name through the sweep reader's own resolver:
+4. **Fallback: resolve the name across every vault when `claude-wrapper fleet-sessions` returns nothing for it.** `claude-wrapper fleet-sessions` only maps sessions that wrote a `claude_session_id:` stamp into a task file — plenty of sessions are working a task they never stamped, and those come back blank. Before writing `—` for a peer, resolve its `ListAgents` name through the sweep reader's own resolver:
 
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resolve-task-file.py" "$NAME" | cut -f2
+   "${CLAUDE_WRAPPER_BIN}" resolve-task-file "$NAME" --tsv | cut -f2
    ```
 
-   `scripts/resolve-task-file.py` is the **single home** of the name-based resolution rule — read it there rather than restating it. It searches **every configured vault**, `tasks_dir` before `goals_dir`, and resolves only on exactly one hit in the tier reached; a blank value means no resolution, and the peer renders `—`. ⚠️ **A value of `UNKNOWN` is not a blank and must not render `—`** — it means the vault list itself could not be read, so say that rather than reporting a peer as unowned. It is carried on **stdout** precisely so this pipeline sees it; the same reason also goes to stderr as `DEGRADED`. ⚠️ **A single-`$VAULT` loop used to sit here and carried the same false-*unowned* defect the sweep reader had** — a peer working a task in a sibling vault rendered `—` as though it were doing nothing. That is why this step was repointed rather than left as a second copy of the rule.
+   `claude-wrapper resolve-task-file` is the **single home** of the name-based resolution rule — read it there rather than restating it. It searches **every configured vault**, `tasks_dir` before `goals_dir`, and resolves only on exactly one hit in the tier reached; a blank value means no resolution, and the peer renders `—`. ⚠️ **A value of `UNKNOWN` is not a blank and must not render `—`** — it means the vault list itself could not be read, so say that rather than reporting a peer as unowned. It is carried on **stdout** precisely so this pipeline sees it; the same reason also goes to stderr as `DEGRADED`. ⚠️ **A single-`$VAULT` loop used to sit here and carried the same false-*unowned* defect the sweep reader had** — a peer working a task in a sibling vault rendered `—` as though it were doing nothing. That is why this step was repointed rather than left as a second copy of the rule.
 
    This is a **filename-keyword match in a known flat tree** — the documented narrow exception to "semantic search for discovery", not a discovery sweep. Do not `find`, do not fuzzy-match: exact `<name>.md` only. A near-miss is worse than a blank, because it attributes work to a peer that isn't doing it.
 
@@ -80,7 +80,7 @@ From the Claude Code cross-session messaging notes (operator's vault; not shippe
 Lead with the box rendered per § Sweep output, indented two spaces, under a lead line of its own — `/fleet-status` is a snapshot rather than a tick, so its lead line carries the timestamp but **no `✓` marker**. Then, tersely:
 
 - Count by status (`N busy, N shell, N waiting, N idle, N blank`).
-- Flag any row present in `ListAgents` but absent from `fleet-sessions.py` (no vault task stamp) or vice versa (stamped task, no live session) — these are not errors, just note them.
+- Flag any row present in `ListAgents` but absent from `claude-wrapper fleet-sessions` (no vault task stamp) or vice versa (stamped task, no live session) — these are not errors, just note them.
 - **No recommendation, no verdict, no `👤 You:` / `⏰ Next:` panel.** This command reports; it does not decide. If the caller wants "what should I do about this," that's a separate judgment call outside this command's scope — say so rather than inventing one.
 
 ## Blocked-by-you section — the jump list

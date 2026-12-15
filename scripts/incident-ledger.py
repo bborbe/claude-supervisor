@@ -155,7 +155,7 @@ def incident_budget():
     many stall incidents, and `cmd_escalate` posts at most this many escalation cards
     -- whatever their kind, because a `permission` or `question` incident floods the
     board exactly as a stall does. The drive leg caps its own actions for the same
-    reason (`drive-unverifiable.py`, `MAX_ACTIONS`): a population that goes
+    reason (`pkg/driveunverifiable`, `MAX_ACTIONS`): a population that goes
     unverifiable together must not become a flood of cards. Measured 2026-10-22: one
     round opened 117 stall incidents and every one of them became a board card,
     because the action leg had a cap and this leg did not.
@@ -903,7 +903,7 @@ def cmd_escalate(args):
 def read_drive_ledger(path):
     """{session_id: (verdict, unverifiable_streak)} from the fleet-drive ledger.
 
-    ⚠️ **The streak is READ, never recounted.** `scripts/drive-unverifiable.py`
+    ⚠️ **The streak is READ, never recounted.** `pkg/driveunverifiable`
     already owns that measurement — it advances `unverifiable_streak` per entry,
     consecutive only when `unverifiable_round` equals the ledger's own `round`, and
     resets it on any other verdict. A second counter here would be a second answer
@@ -960,7 +960,7 @@ def cmd_stall(args):
     recovers is reset by the drive leg before it ever reaches here — which is the
     whole reason the threshold exists.
 
-    ⚠️ This does not count rounds. `drive-unverifiable.py` does, and reading its
+    ⚠️ This does not count rounds. `pkg/driveunverifiable` does, and reading its
     streak is what keeps one measurement in one place.
 
     ⚠️ **A session that is GONE is skipped, not filed.** The drive ledger keeps

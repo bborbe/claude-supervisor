@@ -68,12 +68,18 @@ Goal/topic anchor. When no task resolves the session, a goal page (`24 Goals` /
 `23 Goals`) or topic page (`23 Topics`) is resolved by the same join: `claude_session_id`,
 else the session's `metrics_sessions` entry. Goal/topic terminal-state rule: the session
 may be closed when (1) it has handed the page over — its id is in `metrics_sessions` while
-`claude_session_id` names another session; or (2) the page's `status` is `completed` or
-`aborted`; or (3) the page carries a future `defer_date`. It may NOT be closed while it is
-still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
-`backlog`, `hold`, …) with no future `defer_date`. The task rule does not transfer: a goal
-or topic stays `in_progress` across many sessions, so gating on "goal complete" would make
-every goal manager unclosable.
+`claude_session_id` names another session; or (2) the page's `status` is `completed`,
+`aborted` or `hold`; or (3) the page carries a future `defer_date`. It may NOT be closed
+while it is still the page's `claude_session_id` on a live page (`in_progress`, `next`,
+`backlog`, …) with no future `defer_date`. The task rule does not transfer: a goal or topic
+stays `in_progress` across many sessions, so gating on "goal complete" would make every
+goal manager unclosable.
+
+`hold` is in that set because it is the operator's park, not a page still being worked. A
+held goal or topic keeps its `flag` and its `running` field, and the flagged tick reopens
+the row when the hold is lifted — so leaving its session alive buys nothing and costs a
+fleet slot. Refusing it was the dead branch: the tick offers the row as `reason=hold` and
+this verb answered `task-not-terminal`, so a held goal or topic was never auto-closed.
 
 Exit codes: 0 closed, 1 refusal or operational error, 2 usage error.
 
@@ -123,9 +129,12 @@ SESSIONS_DIR = os.path.expanduser(
 GOAL_DIRS = ("24 Goals", "23 Goals")
 TOPIC_DIRS = ("23 Topics",)
 
-# A goal or topic page's own end states. Narrower than TERMINAL on purpose: `hold` on a
-# goal is a parked page whose holder is still its manager, not a finished one.
-PAGE_TERMINAL = {"completed", "aborted"}
+# The page states that let a goal or topic's session close. Narrower than TERMINAL on
+# purpose, and wider than "finished": `hold` is the operator's park — the page is not being
+# worked, so the session holding it must not keep a fleet slot. It is not a finished page,
+# which is why this is named closable rather than terminal: the flag survives, and the
+# tick reopens the row when the hold is lifted.
+PAGE_CLOSABLE = {"completed", "aborted", "hold"}
 
 # The two arms of "this task is parked on an operator gate".
 #
@@ -295,8 +304,9 @@ def load_sibling(filename):
     return mod
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = load_sibling("defer-date.py")
+#: `defer_date` is an instant, not a date, and the stand-down ordering rule is shared.
+#: Both live in Go now; this reaches them through `claude-wrapper`.
+leaf_port = load_sibling("leaf-port.py")
 
 # `owner.py` and `manager-liveness` are loaded LAZILY, inside the marker write below.
 # `manager-liveness` loads THIS file at module level (it reuses `read_live_spawned_workers`
@@ -348,32 +358,26 @@ def _stop(subject, branch):
     return view.get("slug") if view else None
 
 
-_STANDDOWN_ORDER = None
-
-
-def _standdown_order():
-    global _STANDDOWN_ORDER
-    if _STANDDOWN_ORDER is None:
-        _STANDDOWN_ORDER = load_sibling("standdown-order.py")
-    return _STANDDOWN_ORDER
+# The ordering rule is `claude-wrapper standdown-order`'s now; `leaf_port` carries
+# `TRUTHY` and `parse_instant`, so there is no module to load lazily.
 
 
 def page_stopped(fm):
     """Does the page's own `stopped: true` stand-down still hold?
 
     A stop is the operator's own "end this", so it is a closable end state like a future
-    `defer_date`. The ordering rule is `standdown-order.py`'s: an operator re-flag strictly
+    `defer_date`. The ordering rule is `claude-wrapper standdown-order`'s: an operator re-flag strictly
     newer than the stop reopens the row, so it no longer counts as stopped. That module's
     `is_stopped()` reads a raw frontmatter block through `flag-provenance`, not the flat
     dict this script holds, so the same rule is applied here on the dict.
     """
-    order = _standdown_order()
-    if (fm.get("stopped") or "").strip().lower() not in order.TRUTHY:
+    truthy = leaf_port.standdown_truthy()
+    if (fm.get("stopped") or "").strip().lower() not in truthy:
         return False
-    stopped_at = order.parse_instant(fm.get("stop_date"))
-    flag_on = (fm.get("flag") or "").strip().lower() in order.TRUTHY
+    stopped_at = leaf_port.parse_instant(fm.get("stop_date"))
+    flag_on = (fm.get("flag") or "").strip().lower() in truthy
     by_operator = (fm.get("flag_set_by") or "").strip() in ("operator", "legacy")
-    flagged_at = order.parse_instant(fm.get("flag_set_at"))
+    flagged_at = leaf_port.parse_instant(fm.get("flag_set_at"))
     if stopped_at is None or not (flag_on and by_operator) or flagged_at is None:
         return True
     return stopped_at > flagged_at
@@ -736,23 +740,24 @@ def page_verdict(page, today):
 
     Goal/topic terminal-state rule. The session may be closed when (1) it has handed the
     page over — its id is in `metrics_sessions` while `claude_session_id` names another
-    session; or (2) the page's `status` is `completed` or `aborted`; or (3) the page carries
-    a future `defer_date`; or (4) the operator stopped it — the page's own `stopped: true`
-    or the manager tier's `.stopped` marker for this subject. It may NOT be closed while it
-    is still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
-    `backlog`, `hold`, …) with no future `defer_date` and no stop.
+    session; or (2) the page's `status` is `completed`, `aborted` or `hold`; or (3) the page
+    carries a future `defer_date`; or (4) the operator stopped it — the page's own
+    `stopped: true` or the manager tier's `.stopped` marker for this subject. It may NOT be
+    closed while it is still the page's `claude_session_id` on a live page (`in_progress`,
+    `next`, `backlog`, …) with no future `defer_date` and no stop.
 
     The task rule does not transfer. A task's terminal status proves one session's work is
     finished; a goal or topic stays `in_progress` across many sessions, and its boxes and
     phase describe the page's whole lifetime. Gating on "goal complete" would make every
     goal manager unclosable — so the provable fact is that the session no longer holds the
-    page, or that the page itself has ended or is parked.
+    page, or that the page itself has ended or is parked. `hold` is the park: the row keeps
+    its flag and its `running` field, and the tick reopens it when the hold is lifted.
     """
     kind, path, fm, handed_off = page
     if handed_off:
         return None
     status = (fm.get("status") or "").strip()
-    if status in PAGE_TERMINAL:
+    if status in PAGE_CLOSABLE:
         return None
     defer = fm.get("defer_date")
     if is_future(defer, today):
@@ -764,7 +769,7 @@ def page_verdict(page, today):
         f"{kind} {path} is status {status or '(none)'!r} with defer_date "
         f"{defer or '(unset)'!r} and this session still holds it as claude_session_id; "
         f"a {kind} outlives its sessions, so a close needs a handover, a page that is "
-        f"{'/'.join(sorted(PAGE_TERMINAL))}, or a future defer_date",
+        f"{'/'.join(sorted(PAGE_CLOSABLE))}, or a future defer_date",
     )
 
 
@@ -1004,18 +1009,18 @@ def is_future(value, today):
     """True when `value` names an instant after `today`.
 
     `vault-cli` writes `2026-05-26`, the RFC3339 form an unquoted date scalar is
-    normalised to, and a full timestamp with a time of day; `defer-date.py` reads all
+    normalised to, and a full timestamp with a time of day; `claude-wrapper defer-date` reads all
     three, so a defer later TODAY counts as future and permits the close. An
     unparseable value is *not* a deferral — it is a value this script cannot vouch for,
     so the task is judged on its status alone and the reason goes to stderr.
     """
-    parsed, reason = defer_date.parse_defer_date(value)
+    parsed, reason = leaf_port.parse_defer_date(value)
     if reason:
         print(f"close-worker: {reason} — not counted as a future defer", file=sys.stderr)
         return False
     if parsed is None:
         return False
-    return parsed > defer_date.as_now(today)
+    return parsed > leaf_port.as_now(today)
 
 
 def _defer_expired(value, today):
@@ -1030,8 +1035,8 @@ def _defer_expired(value, today):
     Silent on an unparseable value on purpose: `is_future` has already reported it to
     stderr on the call immediately above, and a second report reads as two defects.
     """
-    parsed, _ = defer_date.parse_defer_date(value)
-    return parsed is not None and parsed < defer_date.as_now(today)
+    parsed, _ = leaf_port.parse_defer_date(value)
+    return parsed is not None and parsed < leaf_port.as_now(today)
 
 
 def _body_without_frontmatter(path):
@@ -1500,7 +1505,7 @@ def main():
         # Every held task must pass. A session can be bound to a finished task and a live
         # one at once, so a first-candidate verdict closes on whichever sorts first — the
         # defect this gate exists to remove.
-        bad = held_task_gate(held_tasks, defer_date.as_now())
+        bad = held_task_gate(held_tasks, leaf_port.as_now())
     else:
         # No held task. A task matched only through `metrics_sessions` (handed off) is
         # weaker evidence than a page the session still holds, so the pages are read in
@@ -1515,7 +1520,7 @@ def main():
             )
         else:
             for candidate in held:
-                bad = page_verdict(candidate, defer_date.as_now())
+                bad = page_verdict(candidate, leaf_port.as_now())
                 if bad is not None:
                     break
             if bad is None:
@@ -1535,7 +1540,7 @@ def main():
                     )
                 else:
                     if task is not None:
-                        bad = task_verdict(task, defer_date.as_now())
+                        bad = task_verdict(task, leaf_port.as_now())
                     else:
                         # No task, no held page, no handed page, and the search did not
                         # fail. `unanchored_verdict` decides whether that absence is

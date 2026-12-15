@@ -1,0 +1,105 @@
+{
+ "goals_of": [
+  {
+   "name": "two goals",
+   "out": [
+    "Goal A",
+    "Goal B"
+   ],
+   "text": "---\ngoals:\n  - '[[Goal A]]'\n  - '[[Goal B]]'\n---\nbody\n"
+  },
+  {
+   "name": "no frontmatter",
+   "out": [],
+   "text": "no frontmatter here\n"
+  },
+  {
+   "name": "empty goals",
+   "out": [],
+   "text": "---\ntitle: x\n---\nbody\n"
+  },
+  {
+   "name": "inline list",
+   "out": [
+    "G1",
+    "G2"
+   ],
+   "text": "---\ngoals: ['[[G1]]', '[[G2]]']\n---\nbody\n"
+  }
+ ],
+ "members_of": [
+  {
+   "name": "two members",
+   "out": [
+    "Goal A",
+    "Goal B"
+   ],
+   "page": "# T\n\n## Goals\n\n- [[Goal A]]\n- [[Goal B]]\n\n## Other\n- [[Not A Member]]\n"
+  },
+  {
+   "name": "ends at h1",
+   "out": [
+    "A"
+   ],
+   "page": "## Goals\n- [[A]]\n# Next\n- [[B]]\n"
+  },
+  {
+   "name": "subheading kept",
+   "out": [
+    "A",
+    "B"
+   ],
+   "page": "## Goals\n- [[A]]\n### note\n- [[B]]\n## End\n- [[C]]\n"
+  },
+  {
+   "name": "no section",
+   "out": [],
+   "page": "# T\n- [[A]]\n"
+  },
+  {
+   "name": "alias form",
+   "out": [
+    "A|alias",
+    "B"
+   ],
+   "page": "## Goals\n- [[A|alias]]\n- [[B]]\n"
+  },
+  {
+   "name": "empty section",
+   "out": [
+    "X"
+   ],
+   "page": "## Goals\n\n## Next\n- [[X]]\n"
+  }
+ ],
+ "slug": [
+  {
+   "in": "Some Topic",
+   "out": "some-topic"
+  },
+  {
+   "in": "a/b c",
+   "out": "a-b-c"
+  },
+  {
+   "in": "UPPER_case",
+   "out": "upper-case"
+  },
+  {
+   "in": "--x--",
+   "out": "x"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": "\u00dcn\u00efcode Topic",
+   "out": "n-code-topic"
+  },
+  {
+   "in": "trailing  ",
+   "out": "trailing"
+  }
+ ]
+}

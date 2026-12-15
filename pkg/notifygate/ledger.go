@@ -32,8 +32,21 @@ func LedgerPath(layer string) string {
 	if override := os.Getenv("SUPERVISOR_GATE_STATE"); override != "" {
 		return override
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "gate-notifications-"+layer+".json")
+	return filepath.Join(serviceStateDir("gate-notifications-" + layer + ".json"))
+}
+
+// serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
+// exactly as the Python scripts do, so the daemon and the scripts never read different
+// trees.
+func serviceStateDir(name string) string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor", name)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
 }
 
 // LoadLedger reads one layer's ledger. An unreadable ledger reads as empty, never fatal.

@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	libtime "github.com/bborbe/time"
 )
@@ -94,7 +95,7 @@ func serviceStateDir(name string) string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join("~", ".local", "state", "claude-supervisor", name)
+		return ""
 	}
 	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
 }
@@ -114,7 +115,7 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		}
 	}
 	return Config{
-		StateDir:         pick("MANAGER_LIVENESS_STATE_DIR", serviceStateDir("sweep-gate")),
+		StateDir: pick("MANAGER_LIVENESS_STATE_DIR", serviceStateDir("sweep-gate")),
 		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR",
 			"~/Library/Application Support/attention-controller/sweep-gate-loop"),
 		ProjectsDir:      pick("MANAGER_TRANSCRIPT_PROJECTS_DIR", "~/.claude/projects"),
@@ -128,6 +129,11 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 
 // Runner is one manager-liveness invocation. Build it with NewRunner and
 // replace the injectable parts a caller needs to control.
+//
+// ⚠️ One invocation per Runner, and never copied: it carries the per-invocation
+// directory indexes (see scan_cache.go) behind two sync.Once values, so a second
+// Run on the same Runner would serve the FIRST call's snapshot. NewRunner per
+// call is the contract every existing caller already follows.
 type Runner struct {
 	// Out and Err are stdout and stderr.
 	Out io.Writer
@@ -146,6 +152,18 @@ type Runner struct {
 	Workers LiveWorkerLister
 	// Registry answers whether the identity registry still holds a session.
 	Registry SessionRegistry
+	// Pages clears a subject's stand-down page fields on resume and clear-standdown.
+	// A nil value is a no-op, so a test Runner literal never shells `vault-cli`.
+	Pages PageClearer
+
+	// transcripts is this invocation's index of the session transcripts the WORK
+	// SIGNAL reads. Built on first use, never per subject — see scan_cache.go.
+	transcripts     *transcriptScan
+	transcriptsOnce sync.Once
+	// gates is this invocation's index of the detached gate's heartbeats. Built
+	// on first use, never per subject — see scan_cache.go.
+	gates     *gateScan
+	gatesOnce sync.Once
 }
 
 // NewRunner builds a Runner over the process environment, with the default side
@@ -188,6 +206,7 @@ func NewRunner(out, errOut io.Writer, opts ...RunnerOption) *Runner {
 		Registrar: NewFileFleetRegistrar(config.WorkerManagerDir),
 		Workers:   NewNotWiredLiveWorkers(),
 		Registry:  NewIdentityRegistry(),
+		Pages:     VaultCLIPageClearer{},
 	}
 	for _, opt := range opts {
 		opt(runner)

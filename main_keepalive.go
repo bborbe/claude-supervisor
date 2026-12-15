@@ -23,6 +23,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
+	"github.com/bborbe/claude-supervisor/pkg/stalledtabs"
 )
 
 // startTickJobs starts the launchd-replacement lifecycle jobs and the gated
@@ -41,6 +42,17 @@ func startTickJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 ) {
+	// The topic tier's liveness probes answer from the in-process oracle, not
+	// `session-liveness.py`. The sources are the daemon's own — the same registry,
+	// heartbeat store, process table and transcript tree the `/liveness/oracle`
+	// route reads — so one definition of liveness serves both.
+	keepaliveOracleSources = pkg.OracleProbeSources{
+		Registry:   pkg.NewSessionIdentityRegistry(""),
+		Heartbeats: heartbeats,
+		PS:         pkg.NewPsReader(pkg.OraclePsTimeout),
+		Cluster:    pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
+		Transcript: pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
+	}
 	startLifecycleJobs(
 		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
 	)
@@ -49,12 +61,11 @@ func startTickJobs(
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
 //
-// Assembly reads the configured vaults through a `vault-cli config list` child
-// bounded by vaultListTimeout (2 s). That read is transiently slow right after a
-// daemon start — measured 2026-12-08: killed at the 2 s bound from the 05:55:13
-// start until 08:25, then healthy again at 08:25/08:40 — so giving up on the
-// first failure disables the whole keepalive leg (and the dead-worker resumer)
-// for the daemon's entire lifetime, long after the read recovers.
+// Assembly reads the configured vaults from vault-api. That read can be
+// transiently slow right after a daemon start — measured 2026-12-08: failing from
+// the 05:55:13 start until 08:25, then healthy again at 08:25/08:40 — so giving up
+// on the first failure disables the whole keepalive leg (and the dead-worker
+// resumer) for the daemon's entire lifetime, long after the read recovers.
 const (
 	keepaliveAssemblyRetryInitial = 15 * time.Second
 	keepaliveAssemblyRetryMax     = 2 * time.Minute
@@ -240,6 +251,13 @@ var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 // so a fixture can substitute it.
 var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
 
+// resolveFoldersRunner is the in-process resolve-folders port — no Python, no
+// subprocess. A package VAR, like keepaliveScript, so a fixture can substitute a
+// runner and assert the folder a decide step receives.
+var resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
+	return resolvefolders.NewRunner(resolvefolders.DefaultDeps())
+}
+
 // keepaliveLister builds a lister over the filtered vaults for one kind.
 func keepaliveLister(
 	filtered []pkg.Vault,
@@ -303,10 +321,39 @@ func newKeepaliveJob(
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now, logf)
 
 	return &pkg.KeepaliveJob{
-		PreSteps:   []func(context.Context) error{newPendingDrain(registry, store, now)},
+		PreSteps: []func(context.Context) error{
+			newPendingDrain(registry, store, now),
+			newRestartDeferralDrain(act, store, now, logf),
+		},
 		Procedures: procedures,
 		Logf:       logf,
 	}, nil
+}
+
+// newRestartDeferralDrain is the pre-step that re-attempts a restart whose pane
+// composer was busy when the act first ran. It is a PreStep, not a procedure,
+// because the deferral is work owed from a PRIOR tick — the same shape as the
+// pending-resume drain beside it. A successful re-attempt logs
+// `action=drain-pending result=restarted id=<uuid>`.
+func newRestartDeferralDrain(
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+	store pkg.PendingRecordStore,
+	now libtime.CurrentDateTimeGetter,
+	logf func(string),
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		restart := func(ctx context.Context, pending pkg.PendingRecord) error {
+			return act(ctx, "restart", pkg.LapsedManagerDecision{
+				Verdict:   "restart",
+				SessionID: pending.SessionID,
+				VaultPath: pending.Vault,
+				Name:      pending.Task,
+				Branch:    pending.Branch,
+			})
+		}
+		_, err := pkg.DrainRestartDeferrals(ctx, store, restart, pkg.DefaultPendingRecordMaxAge, now, logf)
+		return err
+	}
 }
 
 // newKeepaliveProcedures wires the seven keep-alive procedures.
@@ -399,7 +446,7 @@ func newKeepaliveProcedures(
 			Marker: newStoodDownMarker(registry, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(keepaliveScript("stalled-tab-restart.py"), filtered),
+			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), filtered),
 		},
 	}
 }
@@ -584,7 +631,7 @@ func logDecideLine(logf func(string), action, vaultName, task, dir string, extra
 
 // newManagerDecide returns the first topic page's keepalive verdict.
 func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch string, logf func(string)) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), topicKeepaliveFolderKey(branch))
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), topicKeepaliveFolderKey(branch))
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -628,8 +675,12 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 // newTopicKeepaliveSessionProbe builds the liveness instrument the topic tier's
 // decision and its later-tick record both read. A package var so a fixture can
 // substitute a verdict without a live fleet.
+// keepaliveOracleSources is set once in startTickJobs, which is the only place
+// the daemon's registry, heartbeat store and clock are all in scope.
+var keepaliveOracleSources pkg.OracleProbeSources
+
 var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
-	return pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+	return pkg.NewInProcessSessionLivenessProbe(keepaliveOracleSources)
 }
 
 // newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
@@ -645,7 +696,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
 		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
-		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
+		pkg.NewInProcessLiveSessionNamesProbeDefault(),
 	)
 	decider.Dir = dir
 	return decider
@@ -653,8 +704,8 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 
 // newWorkerDecisions runs worker-keepalive.py per task page.
 func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf func(string)) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
-	tasksFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
-	goalsFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "goals_dir")
+	tasksFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+	goalsFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "goals_dir")
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -729,7 +780,7 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf fu
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
 func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
 			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
@@ -780,7 +831,7 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 // newDueParkResume opens a due task by name, resolving its vault by first hit
 // (the tasks dir resolved per vault via resolve-folders).
 func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
 			dir, err := folderFor(ctx, vault)
@@ -861,13 +912,18 @@ func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func
 
 // newStalledTabRows builds the stalled-tab row source: the fleet snapshot's rows
 // with stall_count >= 2, goal/topic pages excluded by resolved page kind, each
-// driven through `stalled-tab-restart.py --dry-run`.
+// driven through the in-process `stalledtabs` leg.
 //
-// ⚠️ **`--dry-run` is mandatory, not caution** — without it the script acts on any
-// row reading `idle` at call time, making the forbidden unattended restart
-// reachable through the snapshot-to-call window. ⚠️ **`--allow-busy-lapse` is NEVER
-// passed**: the operator ruled (2026-11-12) that it stays their own judgement, so
-// the script's answered path is the only call site that carries it.
+// ⚠️ **The leg's unattended path is a dry run by construction**, not by a flag —
+// `stalledtabs.act` always probes the executor with `--reason lapse --dry-run`
+// before it does anything else, so a row that flipped to `idle` between the
+// snapshot and the call cannot be restarted by a round that was only trying to
+// report a refusal. There is no `--dry-run` argument to pass: the Python script
+// this leg replaces never accepted one, and the tick's previous
+// `--dry-run` made argparse exit 2 on every stalled row, which
+// `ParseStalledTabRows` then read as `cannot-tell`. ⚠️ **`--restart-allow-busy` is
+// NEVER passed from here**: the operator ruled (2026-11-12) that it stays their
+// own judgement, so the leg's answered path is the only call site that carries it.
 func newStalledTabRows(
 	run pkg.KeepaliveScriptRunner,
 	vaults []pkg.Vault,
@@ -993,7 +1049,6 @@ func stalledRowsForSession(
 	out, _, runErr := run(ctx,
 		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(pagePath),
 		"--session-id", sessionID, "--stall-count", strconv.Itoa(row.StallCount),
-		"--dry-run",
 	)
 	if runErr != nil {
 		return undecidable
@@ -1023,7 +1078,7 @@ func resolveStalledPagePath(
 	name string,
 ) (path string, vaultName string, found bool) {
 	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
+		folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), require)
 		for _, vault := range vaults {
 			dir, err := folderFor(ctx, vault)
 			if err != nil || dir == "" {

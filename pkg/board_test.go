@@ -61,15 +61,25 @@ type fakeBoardStore struct {
 	attempts []string
 	// carriers records the carrier of each recorded attempt, so a spec can assert
 	// the reason suffix (`:park-gone`) rather than only the outcome.
-	carriers  []string
-	targets   []string
+	carriers []string
+	targets  []string
+	// reasons records each attempt's own words, so a spec can assert WHICH
+	// condition fired rather than only that one did.
+	reasons   []string
 	openCalls int
 	answers   []string
 	// answerRequestIDs records the request id each close named, so a spec can
 	// assert the card was stamped with the gate it settled rather than only that
 	// something answered it.
 	answerRequestIDs []string
-	answerErr        error
+	// answerInvocationIDs records the invocation id each close named, so a spec can
+	// assert the claim-mismatch retry reposted with the item's invocation rather than
+	// only that it retried.
+	answerInvocationIDs []string
+	// answerErrs is a per-call queue consumed before answerErr, so a spec can make
+	// the first Answer fail (a claim-mismatch 409) and the retry succeed.
+	answerErrs []error
+	answerErr  error
 }
 
 func (s *fakeBoardStore) Open(ctx context.Context) ([]BoardItem, error) {
@@ -84,9 +94,18 @@ func (s *fakeBoardStore) Answer(
 	resolvedBy string,
 	decision string,
 	requestID string,
+	invocationID string,
 ) error {
 	s.answers = append(s.answers, itemID+"="+answeredBy+":"+decision)
 	s.answerRequestIDs = append(s.answerRequestIDs, requestID)
+	s.answerInvocationIDs = append(s.answerInvocationIDs, invocationID)
+	if len(s.answerErrs) > 0 {
+		err := s.answerErrs[0]
+		s.answerErrs = s.answerErrs[1:]
+		if err != nil {
+			return err
+		}
+	}
 	return s.answerErr
 }
 
@@ -108,10 +127,12 @@ func (s *fakeBoardStore) RecordAttempt(
 	carrier string,
 	outcome string,
 	targetSession string,
+	reason string,
 ) error {
 	s.attempts = append(s.attempts, itemID+"="+outcome)
 	s.carriers = append(s.carriers, carrier)
 	s.targets = append(s.targets, targetSession)
+	s.reasons = append(s.reasons, reason)
 	return nil
 }
 
@@ -231,7 +252,7 @@ var _ = ginkgo.Describe("board delivery", func() {
 		// ⚠️ A producer runs many parks over its life. A card answering an earlier
 		// gate must never settle the current one, and the current-park lookup alone
 		// is a producer-level join that cannot tell them apart.
-		ginkgo.It("refuses a card that names a gate other than the current park", func() {
+		ginkgo.It("refuses a card that names a gate other than the current park — park-gone reason and expired outcome", func() {
 			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
 			item := permissionItem("")
 			item.RequestID = "req-old"
@@ -242,8 +263,14 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
-			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			// The arm knows which condition fired, so it must say so — an empty
+			// reason is what the handler turns into "reported failed without a
+			// reason", the placeholder this change exists to stop producing.
+			gomega.Expect(store.reasons).To(gomega.HaveLen(1))
+			gomega.Expect(store.reasons[0]).To(gomega.Equal(
+				"answer names gate req-old but the current park is req-1"))
 		})
 
 		ginkgo.It("settles a card that names the current gate", func() {
@@ -263,7 +290,7 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
 		})
 
-		ginkgo.It("records a terminal park-gone attempt when the owner holds no park", func() {
+		ginkgo.It("records a terminal park-gone attempt when the owner holds no park — park-gone reason and expired outcome", func() {
 			// The park the card answers is gone: the session exists here but holds
 			// no question. A silent drop is indistinguishable from an answer no
 			// carrier tried, so the refusal must be recorded.
@@ -277,8 +304,9 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
-			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
 		})
 
 		ginkgo.It("stays silent when the session is not this process's", func() {
@@ -429,7 +457,7 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
-			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
 		})
 	})
@@ -783,6 +811,56 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.BeEmpty())
 			gomega.Expect(watching).To(gomega.HaveKey("item-1"))
 		})
+
+		// ⚠️ A card whose gate is not the current park can never settle it, and
+		// the store keeps serving it as open, so tick re-added it on every pass.
+		// Without a budget the arm re-delivered it forever: measured 2026-12-11,
+		// two stale cards wrote 68 lines in 5 s and the daemon log reached 1 GB.
+		ginkgo.It("refuses a card naming another park at most MaxParkRefusals times, then marks it terminal", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < MaxParkRefusals+3; i++ {
+				watching := map[string]string{}
+				delivery.tick(context.Background(), watching)
+				gomega.Expect(watching).To(gomega.BeEmpty())
+			}
+
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.HaveLen(MaxParkRefusals))
+			gomega.Expect(store.carriers[0]).To(gomega.Equal("claude-wrapper:board:park-gone"))
+		})
+
+		// The budget is per item id: a terminal card must not stop a fresh one
+		// from being watched.
+		ginkgo.It("keeps watching a fresh card after another is marked terminal", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			stale := permissionItem("")
+			stale.ItemID = "item-old"
+			stale.RequestID = "req-old"
+			store := &fakeBoardStore{items: []BoardItem{stale}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < MaxParkRefusals; i++ {
+				delivery.tick(context.Background(), map[string]string{})
+			}
+
+			store.items = append(store.items, BoardItem{
+				ItemID:          "item-new",
+				State:           "open",
+				AnswerMechanism: "permission",
+				ProducerID:      "session-1",
+				Payload:         "Bash: ls -la",
+			})
+			watching := map[string]string{}
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.HaveKey("item-new"))
+			gomega.Expect(watching).ToNot(gomega.HaveKey("item-old"))
+		})
 	})
 })
 
@@ -917,7 +995,7 @@ var _ = ginkgo.Describe("answer close", func() {
 			defer server.Close()
 
 			store := NewBoardStore(server.URL, nil)
-			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "req-1")).To(gomega.Succeed())
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "req-1", "")).To(gomega.Succeed())
 			gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/answer"))
 			gomega.Expect(got).To(gomega.Equal(map[string]string{
 				"answered_by": "supervisor",
@@ -940,7 +1018,7 @@ var _ = ginkgo.Describe("answer close", func() {
 			defer server.Close()
 
 			store := NewBoardStore(server.URL, nil)
-			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).To(gomega.Succeed())
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "", "")).To(gomega.Succeed())
 			gomega.Expect(got).To(gomega.Equal(map[string]string{
 				"answered_by": "supervisor",
 				"resolved_by": "mgr-1",
@@ -948,14 +1026,64 @@ var _ = ginkgo.Describe("answer close", func() {
 			}))
 		})
 
-		ginkgo.It("treats 409 as already closed", func() {
+		// The store refuses a body carrying both resolved_by and invocation_id unless
+		// they name the same binding, so a claim release omits resolved_by.
+		ginkgo.It("sends invocation_id instead of resolved_by when given", func() {
+			var got map[string]string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusConflict)
+				_ = json.NewDecoder(r.Body).Decode(&got)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
 			}))
 			defer server.Close()
 
 			store := NewBoardStore(server.URL, nil)
-			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).To(gomega.Succeed())
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "req-1", "inv-1")).To(gomega.Succeed())
+			gomega.Expect(got).To(gomega.Equal(map[string]string{
+				"answered_by":   "supervisor",
+				"invocation_id": "inv-1",
+				"decision":      "allow",
+				"request_id":    "req-1",
+			}))
+			gomega.Expect(got).ToNot(gomega.HaveKey("resolved_by"))
+		})
+
+		ginkgo.It("treats an ALREADY_ANSWERED 409 as already closed", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"ALREADY_ANSWERED","message":"already answered"}}`))
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "", "")).To(gomega.Succeed())
+		})
+
+		// The defect this pins: a claim-mismatch 409 was swallowed as "already terminal",
+		// so closeSettledCard logged a false success and the card closed unanswered.
+		ginkgo.It("returns a claim-mismatch error on a 409 whose reason is the live claim", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","details":{"reason":"answer resolver does not match the live claim"}}}`))
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			err := store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "", "")
+			gomega.Expect(err).ToNot(gomega.Succeed())
+			var mismatch *claimMismatchError
+			gomega.Expect(stderrors.As(err, &mismatch)).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("fails on a 409 that is neither already-answered nor claim-mismatch", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","message":"something else"}}`))
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "", "")).ToNot(gomega.Succeed())
 		})
 
 		ginkgo.It("fails on a server error", func() {
@@ -965,7 +1093,7 @@ var _ = ginkgo.Describe("answer close", func() {
 			defer server.Close()
 
 			store := NewBoardStore(server.URL, nil)
-			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).ToNot(gomega.Succeed())
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "", "")).ToNot(gomega.Succeed())
 		})
 	})
 })
@@ -984,15 +1112,17 @@ var _ = ginkgo.Describe("boardStore", func() {
 
 		store := NewBoardStore(server.URL, nil)
 		gomega.Expect(store.RecordAttempt(
-			context.Background(), "item-1", "claude-wrapper:board:park-gone", "failed", "session-1",
+			context.Background(), "item-1", "claude-wrapper:board:park-gone", "expired", "session-1",
+			"park gone — owner holds no park",
 		)).To(gomega.Succeed())
 
 		gomega.Expect(method).To(gomega.Equal(http.MethodPost))
 		gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/attempt"))
 		gomega.Expect(got).To(gomega.Equal(map[string]string{
 			"carrier":        "claude-wrapper:board:park-gone",
-			"outcome":        "failed",
+			"outcome":        "expired",
 			"target_session": "session-1",
+			"reason":         "park gone — owner holds no park",
 		}))
 	})
 
@@ -1150,6 +1280,115 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 		gomega.Expect(func() {
 			server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
 		}).ToNot(gomega.Panic())
+	})
+
+	// The defect this task pins: the store refused the answer with a claim-mismatch
+	// 409, boardStore.Answer swallowed it as success, and the card closed unanswered.
+	// The fix re-reads the item and reposts ONCE naming its invocation_id.
+	ginkgo.It("retries once with the item's invocation_id after a claim-mismatch 409", func() {
+		card := BoardItem{
+			ItemID: "a", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-1",
+			CanRelease: true, InvocationID: "inv-1",
+		}
+		store := &fakeBoardStore{
+			items:      []BoardItem{card},
+			answerErrs: []error{&claimMismatchError{}, nil},
+		}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.Equal([]string{
+			"a=supervisor:allow",
+			"a=supervisor:allow",
+		}))
+		gomega.Expect(store.answerInvocationIDs).To(gomega.Equal([]string{"", "inv-1"}))
+	})
+
+	// A second refusal is reported, not looped: exactly two attempts, never a third.
+	ginkgo.It("does not loop when the claim retry is also refused", func() {
+		card := BoardItem{
+			ItemID: "a", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-1",
+			CanRelease: true, InvocationID: "inv-1",
+		}
+		store := &fakeBoardStore{
+			items:      []BoardItem{card},
+			answerErrs: []error{&claimMismatchError{}, &claimMismatchError{}},
+		}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.HaveLen(2))
+	})
+
+	// A refusal that is not the claim-mismatch is not retried at all.
+	ginkgo.It("does not retry an answer error that is not a claim mismatch", func() {
+		store := &fakeBoardStore{
+			items:      []BoardItem{freshCard("a")},
+			answerErrs: []error{stderrors.New("store rejected")},
+		}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.HaveLen(1))
+	})
+
+	// End-to-end through the real boardStore: the store answers the first POST with a
+	// claim-mismatch 409 and accepts the repost carrying the item's invocation_id. On
+	// the pre-fix code boardStore.Answer swallowed that 409 as success, so only one
+	// POST was made and the answer record never landed.
+	ginkgo.It("re-reads the item and reposts with its invocation_id after a claim-mismatch 409", func() {
+		card := BoardItem{
+			ItemID: "a", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-1",
+			CanRelease: true, InvocationID: "inv-1",
+		}
+		// A second open card with a different request_id: the fixture must prove the
+		// answer targets the card this park settled, not "the first open item".
+		other := BoardItem{
+			ItemID: "b", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-other",
+			CanRelease: true, InvocationID: "inv-2",
+		}
+		var posts []map[string]string
+		var paths []string
+		storeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention":
+				_ = json.NewEncoder(w).Encode([]BoardItem{other, card})
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/a":
+				_ = json.NewEncoder(w).Encode(card)
+			case r.Method == http.MethodPost && r.URL.Path == "/api/1.0/attention/a/answer":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				posts = append(posts, body)
+				paths = append(paths, r.URL.Path)
+				if len(posts) == 1 {
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","details":{"reason":"answer resolver does not match the live claim"}}}`))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		defer storeServer.Close()
+
+		server := &RosterToolServer{Board: NewBoardStore(storeServer.URL, nil)}
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(posts).To(gomega.HaveLen(2))
+		gomega.Expect(paths).To(gomega.Equal([]string{
+			"/api/1.0/attention/a/answer",
+			"/api/1.0/attention/a/answer",
+		}))
+		gomega.Expect(posts[0]).To(gomega.HaveKeyWithValue("resolved_by", "mgr-1"))
+		gomega.Expect(posts[1]).To(gomega.HaveKeyWithValue("invocation_id", "inv-1"))
+		gomega.Expect(posts[1]).ToNot(gomega.HaveKey("resolved_by"))
 	})
 })
 

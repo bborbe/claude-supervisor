@@ -92,6 +92,19 @@ POSTED_CLOSER_TTL = _ttl_from_env()
 
 # The attention store. Tried first; the event log is the fallback, so a stopped
 # store degrades the feed rather than emptying it.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
 # a hung store must cost a fallback, never a stalled manager. 3s is generous for
@@ -250,7 +263,9 @@ def store_items():
     """
     try:
         with urllib.request.urlopen(
-            STORE + "/api/1.0/attention", timeout=STORE_TIMEOUT
+            STORE + "/api/1.0/attention",
+            timeout=STORE_TIMEOUT,
+            context=store_tls._ssl_context(),
         ) as resp:
             return json.loads(resp.read().decode("utf-8") or "[]")
     except (urllib.error.URLError, OSError, ValueError) as e:
@@ -629,30 +644,30 @@ def _session_identity():
     return _IDENTITY
 
 
-_FLEET_COLOURS = None
-
-
-def _fleet_colours():
-    """Import fleet-colours.py (hyphenated filename -> importlib) — the one pid->tty reader.
-
-    `pid_ttys()` there is the repo's only resolver from a registry pid to its tty, and
-    it already carries the two rules this check needs: `None` on a failed `ps`, and
-    `??` dropped rather than returned as a tty. A second `ps` parser here would be a
-    second instrument over one transport — the drift `read_registry()` above exists to
-    prevent, one transport over.
-    """
-    global _FLEET_COLOURS
-    if _FLEET_COLOURS is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleet-colours.py")
-        spec = importlib.util.spec_from_file_location("fleet_colours", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _FLEET_COLOURS = mod
-    return _FLEET_COLOURS
 
 
 _FLEET_SESSIONS = None
 
+
+
+def _pid_ttys():
+    """pid → tty for every live `claude` process, or `None` when the query failed.
+
+    ⚠️ The Go subcommand, not a Python module import: `claude-wrapper fleet-colours
+    --pid-ttys` (`pkg/fleetcolours.PIDTTYsOf`) was this file's last use of the script. A failed query exits 1 and yields `None`, which the
+    caller already treats as "cannot prove" rather than "nothing attached" — the two
+    must never collapse, or a broken transport reads as an empty machine.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "fleet-colours", "--pid-ttys"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if proc.returncode != 0:
+            return None
+        return {int(k): v for k, v in json.loads(proc.stdout).items()}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 def _fleet_sessions():
     """Import fleet-sessions.py (hyphenated filename -> importlib) — the one age formatter.
@@ -1403,25 +1418,34 @@ CLOSER_CLASSES = ("ask", "routine", "parked-wait", "none")
 _DESTRUCTIVE = ("push", "merge", "deploy", "release", "tag", "apply", "buca",
                 "kubectl", "delete", "rm ", "trade", "session-close", "prod")
 
-_DECLARED_WAIT = None
+#: The `⏰ Ends:` extractor's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run sweep has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+ENDS_MARKER = "⏰ Ends:"
+
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 
-def _declared_wait():
-    """Import declared-wait.py (hyphenated filename -> importlib) — the one `⏰ Ends:` parser.
+def ends_text(detail):
+    """The `⏰ Ends:` declaration in `detail`, or "" when it declares none.
 
-    `ends_text()` there is what `closer-verdict.py` resolves a `parked-wait` declaration
-    with, so a second extractor here would let the class and the verdict read different
-    text out of the same closer — the drift `docs/closer-classes.md` already documents for
-    the duplicated class -> verdict table.
+    ⚠️ **In-process on purpose, and this is the ONE place it is.** The slot is a pure
+    string extraction: no store read, no verdict, no clock. Routing it through the
+    binary made a per-row `subprocess` call whose failure mode is a silent `""` — a
+    missing or stale `claude-wrapper` degraded every closer's class to `ask` with no
+    error, which `test_closer_dialects` caught. The authority for the store read and
+    the verdict is still `claude-wrapper declared-wait`; this mirrors only the marker
+    extraction, and `test_closer_dialects` pins the two to agree.
     """
-    global _DECLARED_WAIT
-    if _DECLARED_WAIT is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-        spec = importlib.util.spec_from_file_location("declared_wait", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _DECLARED_WAIT = mod
-    return _DECLARED_WAIT
+    if not isinstance(detail, str):
+        return ""
+    idx = detail.find(ENDS_MARKER)
+    if idx < 0:
+        return ""
+    return detail[idx + len(ENDS_MARKER):].strip()
 
 
 def closer_class(rec):
@@ -1460,7 +1484,7 @@ def closer_class(rec):
         # A `nothing …` closer that still names a destructive verb is self-
         # contradictory, and no later test can catch it — see `_DESTRUCTIVE`.
         return "ask" if any(v in ask.lower() for v in _DESTRUCTIVE) else "routine"
-    if _declared_wait().ends_text(ask):
+    if ends_text(ask):
         # A closer that names a re-probeable `⏰ Ends:` is a clock-bound wait, whatever
         # else the line carries. This is the condensed form — `📌 No task anchor — goal
         # manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` — which has no `👤 You:`
@@ -2811,7 +2835,7 @@ def pane_table_implausible(pmap, registry):
 
     Rule: take the live registered sessions (from the same single `session-liveness`
     read the rest of the feed uses), resolve each one's tty through
-    `fleet-colours.py:pid_ttys()`, and ask how many of those ttys the pane table
+    `claude-wrapper fleet-colours --pid-ttys`, and ask how many of those ttys the pane table
     carries as `tty_name`. Refuse when at least one is missing AND fewer than half are
     accounted for.
 
@@ -2840,7 +2864,7 @@ def pane_table_implausible(pmap, registry):
     live = [rec for rec in registry.values() if rec.get("alive") is True]
     if not live:
         return False
-    ttys = _fleet_colours().pid_ttys()
+    ttys = _pid_ttys()
     if ttys is None:
         return False
     resolvable = matched = 0

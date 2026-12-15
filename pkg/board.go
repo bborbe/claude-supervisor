@@ -12,8 +12,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -93,6 +95,15 @@ type BoardItem struct {
 	// is `<ToolName>: <detail>`, which is what lets a card that carries no
 	// RequestID still be joined to the park it was raised for.
 	Payload string `json:"payload"`
+	// CanRelease says the store holds a live claim this answer may release by naming
+	// its invocation id. An answer that names the session resolver instead is refused
+	// 409 claim-mismatch, so a caller that hits that refusal re-reads the item and
+	// reposts with InvocationID.
+	CanRelease bool `json:"can_release"`
+	// InvocationID names that claim. Sent as `invocation_id`, which is mutually
+	// exclusive with `resolved_by` — the store refuses a body carrying both unless
+	// they name the same binding.
+	InvocationID string `json:"invocation_id"`
 }
 
 // BoardAnswer is one answer unit inside an item.
@@ -120,12 +131,22 @@ type BoardStore interface {
 	// the attempt record so a wrong-pane delivery is a store query rather than a
 	// daemon-log dig: without it every record reads `delivered` with only a carrier
 	// named, and a reader cannot tell a correct delivery from a misroute.
+	//
+	// reason is the arm's own words for why the attempt ended as it did. ⚠️ It is
+	// not decoration: the store REFUSES a `failed` attempt with no reason and the
+	// HTTP handler substitutes `carrier <c> reported failed without a reason`,
+	// which names the arm but not the cause. A `:park-gone` record therefore read
+	// as an unexplained failure on the board (2026-12-11: 3 cards), when the arm
+	// knew exactly which condition had fired. Empty is legal and means "this arm
+	// has nothing to add" — the honest value where the carrier's own name already
+	// explains the failure.
 	RecordAttempt(
 		ctx context.Context,
 		itemID string,
 		carrier string,
 		outcome string,
 		targetSession string,
+		reason string,
 	) error
 	// Answer posts an answer to an open item, closing it out of the open queue. It
 	// is how a manager's `answer_permission` closes the card that otherwise stays
@@ -136,7 +157,12 @@ type BoardStore interface {
 	// empty value is the pre-route call every other card class still makes — and
 	// when present the store stamps it on the item, so the card records WHICH gate
 	// it settled rather than only that someone answered it.
-	Answer(ctx context.Context, itemID string, answeredBy string, resolvedBy string, decision string, requestID string) error
+	//
+	// invocationID releases a live claim on the item. When set it is sent instead of
+	// resolvedBy (the store refuses a body carrying both unless they name the same
+	// binding). A 409 claim-mismatch is returned as an error, never swallowed: the
+	// caller re-reads the item and reposts once with its InvocationID.
+	Answer(ctx context.Context, itemID string, answeredBy string, resolvedBy string, decision string, requestID string, invocationID string) error
 }
 
 // NewBoardStore creates a store client.
@@ -174,11 +200,13 @@ func (s *boardStore) RecordAttempt(
 	carrier string,
 	outcome string,
 	targetSession string,
+	reason string,
 ) error {
 	body, err := json.Marshal(map[string]string{
 		"carrier":        carrier,
 		"outcome":        outcome,
 		"target_session": targetSession,
+		"reason":         reason,
 	})
 	if err != nil {
 		return errors.Wrapf(ctx, err, "marshal attempt failed")
@@ -202,9 +230,13 @@ func (s *boardStore) RecordAttempt(
 
 // Answer posts one answer, closing an open item out of the open queue.
 //
-// A 404 or 409 means the card is already terminal (pruned, or answered by someone
-// else), so the answer is a no-op rather than an error: the gate this call exists
-// to close is already closed.
+// A 404 means the card is gone (pruned), and a 409 whose body is the store's
+// ALREADY_ANSWERED means it is genuinely terminal — both are a no-op, not an error.
+// Any other 409 is a real refusal and is returned: a claim-mismatch 409 (the card is
+// held by an invocation that landed after this arm read it) comes back as a
+// claimMismatchError so the caller can re-read the item and repost with its
+// invocation_id. Swallowing it is the defect that left MCP-answered parks with no
+// answer record while the wrapper logged a false success.
 func (s *boardStore) Answer(
 	ctx context.Context,
 	itemID string,
@@ -212,9 +244,15 @@ func (s *boardStore) Answer(
 	resolvedBy string,
 	decision string,
 	requestID string,
+	invocationID string,
 ) error {
 	body := map[string]string{"answered_by": answeredBy}
-	if resolvedBy != "" {
+	// `resolved_by` and `invocation_id` are mutually exclusive: the store refuses a
+	// body carrying both unless they name the same binding. When a claim exists,
+	// `invocation_id` is the only resolver that releases the waiting hook.
+	if invocationID != "" {
+		body["invocation_id"] = invocationID
+	} else if resolvedBy != "" {
 		body["resolved_by"] = resolvedBy
 	}
 	if decision != "" {
@@ -241,13 +279,72 @@ func (s *boardStore) Answer(
 		return errors.Wrapf(ctx, err, "post answer failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusConflict {
+	if resp.StatusCode == http.StatusNotFound {
 		return nil
+	}
+	if resp.StatusCode == http.StatusConflict {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if claimMismatchBody(respBody) {
+			return &claimMismatchError{body: respBody}
+		}
+		if alreadyAnsweredBody(respBody) {
+			return nil
+		}
+		return errors.Errorf(ctx, "answer rejected with %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 	if resp.StatusCode >= http.StatusMultipleChoices {
 		return errors.Errorf(ctx, "answer rejected with %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// ClaimMismatchReason is the store's own reason for refusing an answer whose resolver
+// no longer matches the live claim. It is the retry trigger: the store derived a
+// different resolver from a claim that landed after this arm read the item.
+const ClaimMismatchReason = "answer resolver does not match the live claim"
+
+// claimMismatchError reports that the store refused an answer with the claim-mismatch
+// 409. It is returned rather than swallowed so the caller can re-read the item and
+// repost with its invocation_id.
+type claimMismatchError struct{ body []byte }
+
+func (e *claimMismatchError) Error() string {
+	return "answer refused: " + ClaimMismatchReason
+}
+
+// claimMismatchBody reports whether a 409 body is the store's claim-mismatch refusal.
+// Keyed on the reason, not the code: VALIDATION_ERROR covers every validation failure,
+// and a retry bound to it would repost an answer no re-read can fix. Shape-guarded —
+// a body that is not an object with error.details.reason is false.
+func claimMismatchBody(body []byte) bool {
+	var parsed map[string]any
+	if json.Unmarshal(body, &parsed) != nil {
+		return false
+	}
+	errorObject, ok := parsed["error"].(map[string]any)
+	if !ok {
+		return false
+	}
+	details, ok := errorObject["details"].(map[string]any)
+	if !ok {
+		return false
+	}
+	reason, _ := details["reason"].(string)
+	return reason == ClaimMismatchReason
+}
+
+// alreadyAnsweredBody reports whether a 409 body carries the store's ALREADY_ANSWERED
+// code — the one 409 that means the card is genuinely terminal.
+func alreadyAnsweredBody(body []byte) bool {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return false
+	}
+	return parsed.Error.Code == "ALREADY_ANSWERED"
 }
 
 func (s *boardStore) getJSON(ctx context.Context, path string, out any) error {
@@ -299,6 +396,66 @@ type BoardDelivery struct {
 	// IdleCheck is how often the park set is re-examined without an HTTP read.
 	IdleCheck time.Duration
 	Carrier   string
+	// SessionDir resolves a session id to its state directory under THIS daemon's
+	// own root. Nil disables the exited-worker close: without it the arm cannot
+	// tell an exited own worker from a foreign daemon's park, and guessing would
+	// close another daemon's card — the defect this close exists to remove.
+	SessionDir func(id string) string
+	// CardCloser withdraws a card whose worker exited with the park unanswered.
+	// Nil disables the exited-worker close.
+	CardCloser AttentionCloser
+	// mu guards refusals and terminal. tick runs on one goroutine, but the
+	// question-park path reaches deliver through runAsync, so the maps are shared.
+	mu sync.Mutex
+	// refusals counts, per item id, the deliveries this process refused because
+	// the card names a gate that is not the current park.
+	refusals map[string]int
+	// terminal marks item ids whose refusal budget is spent. tick rebuilds its
+	// watch set from the store's open list on every tick, so a card the store
+	// keeps serving has to be excluded there — dropping it once is not enough.
+	terminal map[string]bool
+}
+
+// MaxParkRefusals bounds how many times one card may be refused for naming a
+// gate that is not the current park before the arm marks it terminal.
+//
+// The mismatch is permanent — a card's gate never becomes the current park
+// again — so re-delivering it can only repeat the same log line. Measured
+// 2026-12-11: two stale cards were re-delivered every ~2 s, 68 lines in 5 s,
+// and ~/Library/Logs/claude-wrapper/stderr.log reached 1 GB. Five attempts
+// keeps the store's attempt trail (the evidence the arm tried) while bounding
+// the log growth. The budget is per process: a restart resets it, which is
+// bounded again by the same cap rather than an unbounded retry.
+const MaxParkRefusals = 5
+
+// noteRefusal counts one refusal of itemID and marks the item terminal once the
+// budget is spent. It returns the attempt number this call recorded.
+func (d *BoardDelivery) noteRefusal(itemID string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.refusals == nil {
+		d.refusals = map[string]int{}
+	}
+	if d.terminal == nil {
+		d.terminal = map[string]bool{}
+	}
+	d.refusals[itemID]++
+	n := d.refusals[itemID]
+	if n == MaxParkRefusals {
+		d.terminal[itemID] = true
+		log.Printf(
+			"board delivery: item %s refused %d times (cap %d) — marked terminal, no longer re-delivered",
+			itemID, n, MaxParkRefusals,
+		)
+	}
+	return n
+}
+
+// refusalBudgetSpent reports whether itemID's refusal budget is spent.
+func (d *BoardDelivery) refusalBudgetSpent(itemID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.terminal[itemID]
 }
 
 // Run polls until the context is cancelled.
@@ -344,8 +501,18 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		log.Printf("board delivery: the store is unreadable, parks keep their own timeout: %v", err)
 		return
 	}
+	// A park whose worker exited with no answer leaves a card nobody can settle:
+	// close it here, on the same tick, so the store stops serving a gate whose
+	// session is gone.
+	d.closeExitedWorkerCards(ctx, items)
 	for _, item := range items {
 		if item.AnswerMechanism == "permission" || item.AnswerMechanism == "message" {
+			// A card the arm already refused MaxParkRefusals times names a gate
+			// that can never be the current park again, and the store keeps
+			// serving it as open. Re-adding it would re-deliver it forever.
+			if d.refusalBudgetSpent(item.ItemID) {
+				continue
+			}
 			watching[item.ItemID] = item.AnswerMechanism
 		}
 	}
@@ -373,6 +540,54 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 			continue
 		}
 		delete(watching, itemID)
+	}
+}
+
+// closeExitedWorkerCards closes a card whose subject session this daemon spawned
+// and which has since exited, leaving the park unanswered.
+//
+// ⚠️ Only a session with a record under THIS daemon's own session root may be
+// closed. A card's subject absent from Supervisor.List is either exited (ours)
+// or foreign (another daemon's), and the fleet-wide ledger cannot tell them
+// apart. The per-session record dir — written at spawn — is the discriminator; a
+// foreign daemon's park has no record here and is left open.
+func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []BoardItem) {
+	if d.SessionDir == nil || d.CardCloser == nil || d.Supervisor == nil {
+		return
+	}
+	// ⚠️ The supervisor keeps exited records in its map — "exited records are
+	// never removed from s.sessions" (pkg/supervisor.go) — so an exited worker is
+	// still returned by List, with ExitCode set. Absence from the list is NOT the
+	// test; ExitCode is. A nil ExitCode is a live child.
+	sessions, err := d.Supervisor.List(ctx)
+	if err != nil {
+		// An unreadable session list is "cannot tell", never "everyone exited".
+		return
+	}
+	live := make(map[string]bool, len(sessions))
+	for _, session := range sessions {
+		live[session.ID] = session.ExitCode == nil
+	}
+	for _, item := range items {
+		subject := subjectSessionID(item)
+		if subject == "" || answeredCard(item) {
+			continue
+		}
+		if isLive, known := live[subject]; known && isLive {
+			continue
+		}
+		if _, known := live[subject]; !known {
+			// Not in this daemon's list: another daemon's park, or a session it no
+			// longer holds. Only a record written at spawn here proves it is ours.
+			if _, err := os.Stat(filepath.Join(d.SessionDir(subject), "record.json")); err != nil {
+				continue
+			}
+		}
+		if err := d.CardCloser.Close(ctx, item.ItemID); err != nil {
+			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, err)
+			continue
+		}
+		log.Printf("board delivery: item %s closed — worker %s exited with the park open", item.ItemID, subject)
 	}
 }
 
@@ -433,7 +648,7 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		// card: a silent drop is indistinguishable from an answer no carrier
 		// ever tried, which is the gap SC4's probe cannot see.
 		if d.Store != nil {
-			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed", session.ID); recordErr != nil {
+			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "expired", session.ID, "park gone — owner holds no park"); recordErr != nil {
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
 		}
@@ -531,7 +746,7 @@ func (d *BoardDelivery) settle(
 	}
 	if err := d.Supervisor.Answer(ctx, session.ID, question.RequestID, answer); err != nil {
 		if d.Store != nil {
-			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "failed", session.ID); recordErr != nil {
+			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "failed", session.ID, ""); recordErr != nil {
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
 		}
@@ -564,11 +779,29 @@ func (d *BoardDelivery) settle(
 		)
 	}
 	if d.Store != nil {
-		if err := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "delivered", session.ID); err != nil {
+		if err := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "delivered", session.ID, ""); err != nil {
 			log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, err)
 		}
 	}
 	log.Printf("board delivery: %s settled %s (%s)", mechanism, question.RequestID, item.ItemID)
+	// The park is settled; close its card too, or the store keeps the gate open
+	// and every manager keeps waking on it. Only a permission card has one. This
+	// is the board-arm counterpart of closeSettledCard: the answer_permission path
+	// closes its own card, and a card answered on the board never reaches that
+	// path, so without this it stays open (the stale-mirror defect).
+	if item.AnswerMechanism == "permission" && d.Store != nil {
+		// No invocation_id here: this arm settles the park through the supervisor, not
+		// the store claim. A claim-mismatch 409 now surfaces as an error and is logged
+		// as a card left open rather than being swallowed as success.
+		if err := d.Store.Answer(
+			ctx, item.ItemID, "supervisor", mechanism, answer.Behavior, question.RequestID, "",
+		); err != nil {
+			log.Printf("board delivery: card %s left open — close after settle failed: %v", item.ItemID, err)
+		} else {
+			log.Printf("board delivery: card %s closed by the delivery arm (%s, request %s)",
+				item.ItemID, answer.Behavior, question.RequestID)
+		}
+	}
 	return nil
 }
 
@@ -602,7 +835,10 @@ func viaForAnsweredBy(answeredBy string) string {
 //
 // The mismatch is permanent, so the refusal is recorded as a terminal attempt and
 // the caller drops the card: returning an error would re-watch it and retry it
-// forever.
+// forever. Dropping it once is not enough — tick re-populates its watch set from
+// the store's open list every tick and the store keeps serving the card — so each
+// refusal counts against MaxParkRefusals and the item is marked terminal when the
+// budget is spent.
 func (d *BoardDelivery) refusesOtherPark(
 	ctx context.Context,
 	item BoardItem,
@@ -614,11 +850,13 @@ func (d *BoardDelivery) refusesOtherPark(
 		if item.RequestID == question.RequestID {
 			return false
 		}
+		n := d.noteRefusal(item.ItemID)
 		log.Printf(
-			"board delivery: item %s names gate %s but the current park is %s — refusing to settle",
-			item.ItemID, item.RequestID, question.RequestID,
+			"board delivery: item %s names gate %s but the current park is %s — refusing to settle (attempt %d of %d)",
+			item.ItemID, item.RequestID, question.RequestID, n, MaxParkRefusals,
 		)
-		d.recordParkRefusal(ctx, item, targetSession, "park-gone")
+		d.recordParkRefusal(ctx, item, targetSession, "park-gone", "expired",
+			fmt.Sprintf("answer names gate %s but the current park is %s", item.RequestID, question.RequestID))
 		return true
 	}
 	if mechanism != "permission" || question.Kind != AnswerKindPermission {
@@ -629,11 +867,13 @@ func (d *BoardDelivery) refusesOtherPark(
 	}
 	// Never log the commands themselves: the card's copy is redacted but the
 	// park's is raw, and a credential must not reach the daemon log.
+	n := d.noteRefusal(item.ItemID)
 	log.Printf(
-		"board delivery: item %s names no gate and its displayed call is not the current %s park — refusing to settle",
-		item.ItemID, question.ToolName,
+		"board delivery: item %s names no gate and its displayed call is not the current %s park — refusing to settle (attempt %d of %d)",
+		item.ItemID, question.ToolName, n, MaxParkRefusals,
 	)
-	d.recordParkRefusal(ctx, item, targetSession, "park-mismatch")
+	d.recordParkRefusal(ctx, item, targetSession, "park-mismatch", "failed",
+		fmt.Sprintf("card names no gate and its displayed call is not the current %s park", question.ToolName))
 	return true
 }
 
@@ -643,12 +883,14 @@ func (d *BoardDelivery) recordParkRefusal(
 	ctx context.Context,
 	item BoardItem,
 	targetSession string,
-	reason string,
+	suffix string,
+	outcome string,
+	attemptReason string,
 ) {
 	if d.Store == nil {
 		return
 	}
-	if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":"+reason, "failed", targetSession); recordErr != nil {
+	if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":"+suffix, outcome, targetSession, attemptReason); recordErr != nil {
 		log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 	}
 }

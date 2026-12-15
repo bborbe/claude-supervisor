@@ -140,7 +140,7 @@ All four of `build_grouping()` Rule 1's signals are honoured:
 4. **Colour** — the session's colour is orange (`MANAGER_COLOUR`).
 
 A predicate covering only signals 2 and 3 would classify the root manager as a worker and
-restart it. Note also that the colour comes from `fleet-colours.py census()`, which reads
+restart it. Note also that the colour comes from `claude-wrapper fleet-colours` (the `Census` read), which reads
 the last `agent-color` record in the session **transcript** — *not* from
 `~/.cache/wezterm-role-map.json`, which is read at spawn time by `server/config.mjs` and is
 what *sets* a manager's colour in the first place.
@@ -222,7 +222,7 @@ the same as being harmless: it CAN start a second copy of a live conversation, w
 hazard. So it also refuses while any registry entry is unparseable, while a pane record names
 the session within the last 10 min with no end after it (a resume through another path
 heartbeats before it registers), and while another `--absent` of the same session holds its
-lock. Its only caller is `scripts/fleet-keeper.py`, and only behind the operator's `resume it`
+lock. Its only caller is `claude-wrapper fleet-keeper`, and only behind the operator's `resume it`
 answer on a dead-Fleet-Manager card.
 
 `wezterm` is resolved by absolute path (`SUPERVISOR_WEZTERM`, then `PATH`, then known install

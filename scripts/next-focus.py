@@ -101,13 +101,11 @@ def _load(name, filename):
     return module
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = _load("defer_date", "defer-date.py")
-
-#: The flag predicate — an operator flag IS the approval (ruling 2026-11-15). Read on
-#: the RAW block, because `frontmatter()` strips quotes and a
-#: quoted `flag: "true"` must not count.
-flag_provenance = _load("flag_provenance", "flag_provenance.py")
+#: `defer_date` is an instant, not a date, and an operator flag IS the approval (ruling
+#: 2026-11-15). Both live in Go now; this reaches them through `claude-wrapper`. The flag
+#: is read on the RAW block, because `frontmatter()` strips quotes and a quoted
+#: `flag: "true"` must not count.
+leaf_port = _load("leaf_port", "leaf-port.py")
 
 PLAN_DIR = "60 Periodic Notes"
 CAP = 5
@@ -120,7 +118,15 @@ TERMINAL = {"completed", "aborted"}
 # Where `next-focus-answer.py` records a `leave it out` answer. Reading this directory is
 # a READ, so it costs nothing of this script's read-only contract — the consumer is its
 # only writer. One file per card key, because the store's suppression is per key.
-DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
+DISMISSED_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "next-focus-dismissed",
+))
+#: Where dismissals lived before the move off `~/.claude/state`. Read as a fallback so a
+#: `leave it out` answer recorded before the move still suppresses its row; nothing is
+#: written here any more.
+LEGACY_DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
 
 FM_LINE = re.compile(r"^([a-z_]+):\s*(.*)$")
 # A block-style list entry under a key: `  - [[Some Task]]`. Column-0 keys never match
@@ -177,7 +183,7 @@ def frontmatter(text):
             continue
         pending = None
     # Internal key, never a frontmatter field: computed on the raw block (quotes intact).
-    out["_approved"] = flag_provenance.flag_admits(text[4:end], "task")
+    out["_approved"] = leaf_port.flag_admits(text[4:end], "task")
     return out
 
 
@@ -686,7 +692,7 @@ def due_today(board, tasks_dir, day, now=None):
     iso = day.isoformat()
     # `now` is the instant the read is taken at; absent, it is the CURRENT instant, never
     # `day`'s start — local midnight would park a defer that already came due today.
-    moment = defer_date.as_now(now)
+    moment = leaf_port.as_now(now)
     out = []
     d = Path(tasks_dir)
     if not d.is_dir():
@@ -703,11 +709,11 @@ def due_today(board, tasks_dir, day, now=None):
         # dates answer different questions, so they are read apart rather than min()-ed —
         # collapsing them labelled a parked task "overdue since <due>" and an active task
         # "overdue since <defer>".
-        defer_state, defer_reason = defer_date.defer_state(fm.get("defer_date"), moment)
+        defer_state, defer_reason = leaf_port.defer_state(fm.get("defer_date"), moment)
         if defer_state == "invalid":
             # Unreadable is not "due now": the row is withheld, and the reason is said.
             print(f"next-focus: {defer_reason} — treating as deferred", file=sys.stderr)
-        defer = defer_date.display(fm.get("defer_date"))
+        defer = leaf_port.display(fm.get("defer_date"))
         due_d = str(fm.get("due_date", ""))[:10]
         parked = defer_state in ("deferred", "invalid")
         overdue = bool(due_d) and due_d <= iso
@@ -738,21 +744,30 @@ def load_dismissals(state_dir=None):
     A missing directory is a FACT (`[]`, no note): nothing has been declined yet. An
     unreadable record is neither a dismissal nor an empty set — it is reported, so a
     corrupt state file cannot silently re-propose a row the operator already refused.
+
+    The default reads the current directory first and then the legacy
+    `~/.claude/state` one, so an answer recorded before the move still suppresses its
+    row; a `card_key` present in the current directory wins over the legacy record. An
+    explicit `state_dir` reads only that directory.
     """
-    d = Path(state_dir or DISMISSED_DIR)
-    if not d.is_dir():
-        return [], []
-    records, notes = [], []
-    for path in sorted(d.glob("*.json")):
-        try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            notes.append(f"dismissal {path.name}: unreadable ({exc.__class__.__name__})")
+    dirs = [Path(state_dir)] if state_dir else [Path(DISMISSED_DIR), Path(LEGACY_DISMISSED_DIR)]
+    records, notes, seen_keys = [], [], set()
+    for d in dirs:
+        if not d.is_dir():
             continue
-        if not isinstance(rec, dict) or not rec.get("card_key"):
-            notes.append(f"dismissal {path.name}: no card_key")
-            continue
-        records.append(rec)
+        for path in sorted(d.glob("*.json")):
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                notes.append(f"dismissal {path.name}: unreadable ({exc.__class__.__name__})")
+                continue
+            if not isinstance(rec, dict) or not rec.get("card_key"):
+                notes.append(f"dismissal {path.name}: no card_key")
+                continue
+            if rec["card_key"] in seen_keys:
+                continue
+            seen_keys.add(rec["card_key"])
+            records.append(rec)
     return records, notes
 
 
@@ -1040,7 +1055,7 @@ def main(argv=None):
         print(f"next-focus: REFUSED — vault not found: {args.vault}", file=sys.stderr)
         return 2
     try:
-        moment = defer_date.as_now(args.now)
+        moment = leaf_port.as_now(args.now)
     except ValueError:
         print(f"next-focus: REFUSED — bad --now: {args.now}", file=sys.stderr)
         return 2

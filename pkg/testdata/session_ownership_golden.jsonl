@@ -1,0 +1,26 @@
+{"name": "is_manager:record-none", "fn": "is_manager", "input": {"session_id": "unrecorded", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": true}
+{"name": "is_manager:role-manager", "fn": "is_manager", "input": {"session_id": "mgr", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": true}
+{"name": "is_manager:role-worker", "fn": "is_manager", "input": {"session_id": "wrk", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_manager:no-role", "fn": "is_manager", "input": {"session_id": "bare", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_manager:empty-sid", "fn": "is_manager", "input": {"session_id": "", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_human:role-human", "fn": "is_human", "input": {"session_id": "h", "ledger": {"h": {"role": "human"}}}, "got": true}
+{"name": "is_human:missing", "fn": "is_human", "input": {"session_id": "x", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_human:empty-sid", "fn": "is_human", "input": {"session_id": "", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_headless:headless", "fn": "is_headless", "input": {"session_id": "hl", "ledger": {"hl": {"mode": "headless"}}}, "got": true}
+{"name": "is_headless:missing", "fn": "is_headless", "input": {"session_id": "x", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_headless:empty-sid", "fn": "is_headless", "input": {"session_id": "", "ledger": {"mgr": {"role": "manager"}, "wrk": {"role": "worker"}, "bare": {}}}, "got": false}
+{"name": "is_headless_key:hst", "fn": "is_headless_key", "input": {"pane": "hst:abc"}, "got": true}
+{"name": "is_headless_key:pane", "fn": "is_headless_key", "input": {"pane": "417"}, "got": false}
+{"name": "headless_key:hst-row", "fn": "headless_key", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123", "[  hst] headless-b", "   answer: attention-answer.py answer item-456", "   owner: sid-owner", "[  90] worker-c  ⟳replay"], "index": 2}, "got": "hst:item-456"}
+{"name": "headless_key:pane-row", "fn": "headless_key", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123", "[  hst] headless-b", "   answer: attention-answer.py answer item-456", "   owner: sid-owner", "[  90] worker-c  ⟳replay"], "index": 0}, "got": "hst:item-123"}
+{"name": "owner_of:owner-line", "fn": "owner_of", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123", "[  hst] headless-b", "   answer: attention-answer.py answer item-456", "   owner: sid-owner", "[  90] worker-c  ⟳replay"], "index": 2}, "got": "sid-owner"}
+{"name": "owner_of:no-owner", "fn": "owner_of", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123", "[  hst] headless-b", "   answer: attention-answer.py answer item-456", "   owner: sid-owner", "[  90] worker-c  ⟳replay"], "index": 0}, "got": null}
+{"name": "feed_rows:rows", "fn": "feed_rows", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123", "[  hst] headless-b", "   answer: attention-answer.py answer item-456", "   owner: sid-owner", "[  90] worker-c  ⟳replay"]}, "got": [["417", false], ["hst:item-456", false], ["90", true]]}
+{"name": "live_ids:temp-registry", "fn": "live_ids", "input": {"registry": {"a.json": {"sessionId": "sid-camel"}, "b.json": {"session_id": "sid-snake"}, "c.json": {"unrelated": true}, "d.json": [1, 2]}}, "got": ["sid-camel", "sid-snake"]}
+{"name": "live_ids:missing-dir", "fn": "live_ids", "input": {"missing_dir": true}, "got": null}
+{"name": "load_claims:valid", "fn": "load_claims", "input": {"payload": "{\"version\": 1, \"claims\": {\"s1\": {\"manager\": \"m1\"}, \"s2\": {\"note\": \"no manager\"}, \"s3\": {\"manager\": \"\"}}}"}, "got": {"s1": "m1"}}
+{"name": "load_claims:missing-file", "fn": "load_claims", "input": {"missing_file": true}, "got": {}}
+{"name": "load_claims:malformed", "fn": "load_claims", "input": {"payload": "{not json"}, "got": {}}
+{"name": "load_claims:not-dict", "fn": "load_claims", "input": {"payload": "[1,2,3]"}, "got": {}}
+{"name": "headless_key:out-of-range", "fn": "headless_key", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123"], "index": 100}, "got": null}
+{"name": "owner_of:out-of-range", "fn": "owner_of", "input": {"lines": ["[ 417] worker-a  ⏰ Ends: later", "   answer: attention-answer.py answer item-123"], "index": 100}, "got": null}

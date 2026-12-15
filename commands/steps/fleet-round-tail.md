@@ -20,13 +20,15 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --check --subject "Fl
 
 It prints `INCOMPLETE ROUND — skipped: <step> — <why>` for every field that does not resolve to an artifact produced **this round**, and exits **11**; a full round prints nothing and exits **0**.
 
+⚠️ **Four verdicts, not one.** `ROUND OVER BUDGET — ran <n>s, duration budget <m>s (longest of <k> recorded rounds + <s>s)` with exit **16** is a THIRD state: the round wrote every step it owed and still ran longer than this subject ever runs, so it is STALLED rather than incomplete. The fleet subject is where this fires most, because the round's own duration sits in the tail the cadence p90 discards by construction. Surface it in the tick's render beside the `INCOMPLETE ROUND` lines — a stall that appears only in an exit code nobody reads is the same invisibility this check exists to end. `NO-ARTIFACT ROUND — ran <n>s, duration budget <m>s; no sweep artifact recorded` with exit **17** is the FOURTH: the round ran past its budget and its sweep recorded nothing (`fields.sweep` absent, `fields` non-empty), measured on `elapsed = now - round_started_at`. It outranks `INCOMPLETE ROUND` (11) so a long round with a missing sweep does not read as an ordinary skip. The budget is the subject's own LONGEST recorded round from its `.durations` ring plus the same `SLACK`, and is inert below four deduped samples, so a subject with a short ring can never produce it.
+
 ⚠️ **The line is positive on purpose.** The rounds measured on 2026-10-31 that skipped their digest had *already* dropped `Snapshot written` from their render, so an absence-based signal would have passed on exactly the rounds this exists to catch. Only a string that cannot exist at the pre-change revision discriminates — which is why the sentinel comes from the script rather than from a sentence a model is asked to remember.
 
 ## The acting legs' verdict — RETIRED
 
 The fleet round's keep-alive acting leg was RETIRED in v0.367.0 (`0bfff171`): the wrapper's
 keeper is the sole keep-alive authority. There is no `LEGS` section in the digest and this tail
-no longer runs `scripts/fleet-legs.py --status` / `--check`. The receipt check above and the debt
+no longer runs `claude-wrapper fleet-legs --status` / `--check`. The receipt check above and the debt
 below are unchanged.
 
 ## The debt — what makes the verdict outlive its round

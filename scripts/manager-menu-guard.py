@@ -74,7 +74,7 @@ the fleet's managers, so the colour arm is implemented rather than noted as a ga
 
 ⚠️ **The colour is read from the session's OWN transcript, bounded, because the
 registry does not carry one.** Neither `~/.claude/sessions/<pid>.json` nor
-`wezterm cli list` has a colour key (`fleet-colours.py`'s own header says so): it
+`wezterm cli list` has a colour key (`claude-wrapper fleet-colours`'s own header says so): it
 is persisted only as the last `{"type":"agent-color","agentColor":…}` record in
 the transcript. Transcripts reach **500 MB** (median 3 MB, measured over 5,753
 files), so a full read is not affordable here — the read is a **backwards chunk
@@ -160,6 +160,7 @@ Exit codes: 0 allow (including every fail-open path) · 2 deny.
 """
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -711,7 +712,7 @@ def transcript_path(entry):
 def last_colour(path, window=COLOUR_WINDOW, cap=COLOUR_CAP):
     """The last `agent-color` record in `path`, read backwards from the tail, or `None`.
 
-    Mirrors `fleet-colours.py`'s `last_colour` for what counts as a record — the quoted
+    Mirrors `pkg/fleetcolours`'s `LastColour` for what counts as a record — the quoted
     type **value**, never `"type":"agent-color"`, because the latter assumes compact
     separators and a serialization change upstream would silently report every session
     as uncoloured. The difference is the read: this scans bounded chunks from the end
@@ -821,6 +822,19 @@ STORE_URL_DEFAULT = "http://localhost:18080"
 STORE_PROBE_PATH = "/healthz"
 STORE_PROBE_TIMEOUT = 1.0
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
 
 def _prompt_text(record):
     """The plain text of a turn-starting user record, or `None` when it is not one."""
@@ -901,7 +915,10 @@ def store_reachable(environ=None):
     import urllib.request
     env = environ if environ is not None else os.environ
     base = (env.get(STORE_URL_ENV) or STORE_URL_DEFAULT).rstrip("/")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=store_tls._ssl_context()),
+    )
     try:
         with opener.open(base + STORE_PROBE_PATH, timeout=STORE_PROBE_TIMEOUT) as resp:
             return 200 <= resp.status < 300

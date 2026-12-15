@@ -1,17 +1,17 @@
 {
   "_budget_bytes": 30720,
-  "_note": "Bodies over the 30 KB budget, held at the size they carry in the tree this PR leaves. Seeded from that tree, not from the pre-PR tree: the three files this PR edits are recorded post-change, so no entry is compared against a size the change removed. claude-wrapper check budget fails BOTH ways \u2014 above an entry (a regression) and below it (a stale baseline) \u2014 so run --tighten after any shrink and commit the result.",
+  "_note": "Bodies over the 30 KB budget, held at the size they carry in the tree this PR leaves. Seeded from that tree, not from the pre-PR tree: the three files this PR edits are recorded post-change, so no entry is compared against a size the change removed. claude-wrapper check budget fails BOTH ways — above an entry (a regression) and below it (a stale baseline) — so run --tighten after any shrink and commit the result.",
   "files": {
-    "agents/fleet-drive.md": 52379,
-    "agents/fleet-sweep-reader.md": 48676,
-    "agents/goal-drive.md": 152184,
-    "agents/goal-sweep-reader.md": 170951,
-    "commands/fleet-loop.md": 6298,
-    "commands/goal-drive.md": 10275,
-    "commands/goal-loop.md": 33002,
-    "commands/goal-status.md": 48841,
-    "commands/open.md": 35309,
-    "commands/steps/round-tail.md": 12578,
+    "agents/fleet-drive.md": 52335,
+    "agents/fleet-sweep-reader.md": 50405,
+    "agents/goal-drive.md": 152114,
+    "agents/goal-sweep-reader.md": 170875,
+    "commands/fleet-loop.md": 6553,
+    "commands/goal-drive.md": 7219,
+    "commands/goal-loop.md": 33137,
+    "commands/goal-status.md": 49426,
+    "commands/open.md": 36931,
+    "commands/steps/round-tail.md": 13699,
     "commands/worker-drive.md": 50053
   }
 }

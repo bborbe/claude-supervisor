@@ -1,0 +1,50 @@
+[
+  {
+    "label": "empty",
+    "rows": [],
+    "expected": {}
+  },
+  {
+    "label": "one",
+    "rows": [
+      {
+        "colour": "red"
+      }
+    ],
+    "expected": {
+      "red": 1
+    }
+  },
+  {
+    "label": "mixed",
+    "rows": [
+      {
+        "colour": "red"
+      },
+      {
+        "colour": "blue"
+      },
+      {
+        "colour": "red"
+      }
+    ],
+    "expected": {
+      "red": 2,
+      "blue": 1
+    }
+  },
+  {
+    "label": "all-same",
+    "rows": [
+      {
+        "colour": "green"
+      },
+      {
+        "colour": "green"
+      }
+    ],
+    "expected": {
+      "green": 2
+    }
+  }
+]

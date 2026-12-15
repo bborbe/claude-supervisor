@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import tempfile
 import types
 import unittest
@@ -75,6 +76,40 @@ def run(item=None, ledger=None, claims=None, holds=None, sessions=None, task_fil
         opc,
         **kw,
     )
+
+
+class LedgerStates(unittest.TestCase):
+    """The dedup ledger must not claim a gate the store never settled.
+
+    Measured 2026-12-13: the arm returned `FAILED: store returned 400`, and the
+    script recorded `answered` regardless of the exit code — so the next run read
+    `skip | already handled (answered answerable)` for a card that was still open.
+    """
+
+    def test_a_failed_answer_stays_answerable(self):
+        first = run()
+        seen = {ITEM: {"state": "failed", "verdict": gac.ANSWERABLE, "expect": first["expect"]}}
+        out = run(seen=seen, answering=True, expect=first["expect"])
+        self.assertNotEqual(out["verdict"], gac.SKIP, out)
+
+    def test_an_answered_entry_is_not_reanswerable(self):
+        first = run()
+        seen = {ITEM: {"state": "answered", "verdict": gac.ANSWERABLE, "expect": first["expect"]}}
+        out = run(seen=seen, answering=True, expect=first["expect"])
+        self.assertEqual(out["verdict"], gac.SKIP, out)
+
+    def test_exit_zero_is_answered(self):
+        self.assertEqual(gac.ledger_state_for_exit(0), ("answered", "delivered"))
+
+    def test_exit_three_is_recorded_not_failed(self):
+        # `ExitNotDelivered`: the store TOOK the write, only delivery is unconfirmed.
+        # Recording `failed` reported a settled card as still open and re-answerable,
+        # which the store then refuses `ALREADY_ANSWERED` — review finding, 2026-12-13.
+        self.assertEqual(gac.ledger_state_for_exit(3), ("answered", "unconfirmed"))
+
+    def test_exit_one_and_two_and_four_are_failed(self):
+        for rc in (1, 2, 4):
+            self.assertEqual(gac.ledger_state_for_exit(rc), ("failed", ""), rc)
 
 
 class Answerable(unittest.TestCase):
@@ -1036,5 +1071,98 @@ class OperatorOnlyRegression(unittest.TestCase):
         self.assertIn("operator-only class", out["why"])
 
 
+class ContractKindCoverageTest(unittest.TestCase):
+    """The contract's documented kinds must cover every kind the checker can emit.
+
+    This is the drift guard, not a behaviour test: `decide()` gained the `question` kind while
+    `agents/gate-answerer.md` still said "three kinds", so every `answerable` question verdict
+    fell through the contract to "leave the card for the operator" — measured 2026-12-12 as
+    10 `via: gate-answerer` rows, all `Bash`, and 0 `AskUserQuestion`. A doc edit alone cannot
+    prevent the next one; this test fails when the two lists diverge.
+    """
+
+    CHECKER = os.path.join(_SCRIPTS, "gate-answer-check.py")
+    CONTRACT = os.path.join(os.path.dirname(_SCRIPTS), "agents", "gate-answerer.md")
+
+    def _emitted(self):
+        with open(self.CHECKER, encoding="utf-8") as fh:
+            return set(re.findall(r'out\["kind"\] = "([a-z]+)"', fh.read()))
+
+    def _documented(self):
+        """The kinds named in the contract's `kind` (`a` / `b` / …) list."""
+        with open(self.CONTRACT, encoding="utf-8") as fh:
+            for line in fh:
+                if "`kind` (`" in line:
+                    # Split on "`kind` (" — NOT "`kind` (`", which would swallow the first
+                    # kind's opening backtick and silently drop it from the parsed set.
+                    tail = line.split("`kind` (", 1)[1].split(")", 1)[0]
+                    return set(re.findall(r"`([a-z]+)`", tail))
+        self.fail("agents/gate-answerer.md carries no `kind` (`…`) list to compare against")
+
+    def test_contract_documents_every_emitted_kind(self):
+        emitted = self._emitted()
+        # Prove the probe can see a kind at all before trusting a comparison against it.
+        self.assertIn("permission", emitted, "checker probe found no kinds — the regex is blind")
+        self.assertEqual(
+            emitted - self._documented(), set(),
+            "the checker emits kinds the gate-answerer contract does not document: %s"
+            % sorted(emitted - self._documented()))
+
+    def test_contract_documents_no_unemitted_kind(self):
+        emitted = self._emitted()
+        documented = self._documented()
+        self.assertEqual(
+            documented - emitted, set(),
+            "the contract documents kinds the checker never emits: %s"
+            % sorted(documented - emitted))
+
+    def test_question_kind_is_documented(self):
+        # The specific regression: `decide()` emits `question`, the contract listed three kinds.
+        self.assertIn("question", self._emitted())
+        self.assertIn("question", self._documented())
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyLedgerFallback(unittest.TestCase):
+    """The dedup ledger moved off ~/.claude/state; an item judged before the move
+    stays a skip, and an explicit SUPERVISOR_GATE_ANSWER_DIR reads no legacy file."""
+
+    def _ledger(self, tmp, legacy_items, override=None):
+        current_dir = os.path.join(tmp, "current")
+        legacy_dir = os.path.join(tmp, "legacy")
+        os.makedirs(legacy_dir, exist_ok=True)
+        if legacy_items is not None:
+            with open(os.path.join(legacy_dir, SELF + ".json"), "w", encoding="utf-8") as fh:
+                json.dump({"items": legacy_items}, fh)
+        env = {"SUPERVISOR_GATE_ANSWER_DIR": override} if override else {}
+        with mock.patch.dict(os.environ, env, clear=False):
+            if not override:
+                os.environ.pop("SUPERVISOR_GATE_ANSWER_DIR", None)
+            with mock.patch.object(gac, "LEDGER_DIR", current_dir), \
+                 mock.patch.object(gac, "LEGACY_LEDGER_DIR", legacy_dir):
+                with gac.Ledger(gac.ledger_path(SELF)) as book:
+                    items = dict(book.items or {})
+                saved_path = os.path.join(current_dir, SELF + ".json")
+                saved = None
+                if os.path.isfile(saved_path):
+                    with open(saved_path, encoding="utf-8") as fh:
+                        saved = json.load(fh)
+        return items, saved
+
+    def test_reads_the_legacy_ledger_when_the_current_one_is_absent(self):
+        import time
+        tmp = tempfile.mkdtemp()
+        items, saved = self._ledger(tmp, {ITEM: {"verdict": "allow", "at": time.time()}})
+        self.assertIn(ITEM, items)
+        # The next save migrates the entry to the current ledger.
+        self.assertIsNotNone(saved)
+        self.assertIn(ITEM, saved["items"])
+
+    def test_an_explicit_ledger_dir_does_not_read_the_legacy_file(self):
+        tmp = tempfile.mkdtemp()
+        override = os.path.join(tmp, "explicit")
+        items, _saved = self._ledger(tmp, {ITEM: {"verdict": "allow", "at": 1}}, override=override)
+        self.assertEqual({}, items)

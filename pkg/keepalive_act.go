@@ -43,6 +43,30 @@ func AsOpenRefused(err error) (string, bool) {
 	return "", false
 }
 
+// ComposerBusyError marks a pane send that failed because the composer never
+// accepted the keystrokes — as distinct from a pane that could not be read or a
+// message whose Enter was swallowed. The keep-alive restart act DEFERS on this
+// (enqueues a store-side pending record and re-attempts on a later tick), while
+// every other act error stays a hard `result=error`.
+type ComposerBusyError struct {
+	// Detail names the pane and the timeout the send gave up after.
+	Detail string
+}
+
+// Error renders the busy composer with its detail.
+func (e *ComposerBusyError) Error() string {
+	if e.Detail == "" {
+		return "pane composer busy"
+	}
+	return "pane composer busy: " + e.Detail
+}
+
+// AsComposerBusy reports whether err is a composer-busy failure.
+func AsComposerBusy(err error) bool {
+	var busy *ComposerBusyError
+	return errors.As(err, &busy)
+}
+
 // KeepaliveOpener opens one row through the open surface.
 //
 // It PERFORMS the open — `OpenSurface.Serve` decodes the row, validates it

@@ -1,0 +1,60 @@
+[
+  {
+    "exit": 0,
+    "extra": [],
+    "name": "armed",
+    "stderr": "runnable: Fixture Runnable\n",
+    "stdout": "armed\t1\t0\t0\n",
+    "tasks": [
+      "Fixture Runnable"
+    ],
+    "warm": 0
+  },
+  {
+    "exit": 0,
+    "extra": [],
+    "name": "sleep-until",
+    "stderr": "",
+    "stdout": "sleep-until\t0\t1\t2\nSleep until 2026-12-20\n",
+    "tasks": [
+      "Fixture Deferred"
+    ],
+    "warm": 2
+  },
+  {
+    "exit": 0,
+    "extra": [],
+    "name": "self-close-terminal",
+    "stderr": "",
+    "stdout": "self-close\t0\t0\t2\nSelf-close: every task terminal, no live workers \u2014 close this session (close-worker.py --self)\n",
+    "tasks": [
+      "Fixture Terminal"
+    ],
+    "warm": 2
+  },
+  {
+    "exit": 0,
+    "extra": [],
+    "name": "blocked-stands-down",
+    "stderr": "",
+    "stdout": "stood-down\t0\t1\t2\nStood down: zero runnable tasks; reopen on blocked by Fixture Absent Blocker\n",
+    "tasks": [
+      "Fixture Blocked"
+    ],
+    "warm": 2
+  },
+  {
+    "exit": 2,
+    "extra": [
+      "--today",
+      "not-a-date"
+    ],
+    "name": "refusal-bad-today",
+    "stderr": "manager-quiet: REFUSED \u2014 bad --today: not-a-date\n",
+    "stdout": "",
+    "tasks": [
+      "Fixture Runnable"
+    ],
+    "warm": 0
+  }
+]
