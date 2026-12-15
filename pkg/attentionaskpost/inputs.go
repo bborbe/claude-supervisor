@@ -96,8 +96,7 @@ func AskTTLHours() (float64, error) {
 }
 
 // ExpiresAtOrDefault is the `expires_at` to send: the caller's, or now + the TTL.
-// ⚠️ A DEFAULT, not an absent field — the schema reads absent as "no bound", so every
-// card would go out unbounded.
+// ⚠️ A DEFAULT, not an absent field — the schema reads absent as "no bound".
 func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 	if raw != "" {
 		return ValidatedExpiresAt(raw, now)
@@ -107,9 +106,8 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 		return "", err
 	}
 	deadline := now.Add(time.Duration(ttl * float64(time.Hour)))
-	// ⚠️ Python's isoformat() omits the fraction when microseconds are zero and
-	// always prints six digits otherwise; Go's ".999999" would trim trailing zeros
-	// and diverge on both shapes.
+	// ⚠️ Python's isoformat() omits the fraction at zero microseconds and prints six
+	// digits otherwise; Go's ".999999" would trim trailing zeros and diverge.
 	if deadline.Nanosecond()/1000 == 0 {
 		return deadline.Format("2006-01-02T15:04:05-07:00"), nil
 	}
