@@ -59,3 +59,37 @@ var _ = ginkgo.Describe("SubjectLive", func() {
 		gomega.Expect(attentionaskpost.SubjectLive("", rows)).To(gomega.BeNil())
 	})
 })
+
+var _ = ginkgo.Describe("ListPayload", func() {
+	ginkgo.It("lists registry-live sessions and marks degraded ones", func() {
+		identity := map[string]map[string]any{
+			"s1": {"pid": 1, "name": "one", "alive": true},
+			"s2": {"pid": 2, "name": "two", "alive": true},
+			"s3": {"pid": 3, "alive": false},
+		}
+		live := []map[string]any{
+			{"session_id": "s1", "source": "heartbeat", "state": "live", "age_seconds": 5},
+			{"session_id": "s9", "source": "cluster"},
+		}
+		payload, registryLive, degraded := attentionaskpost.ListPayload(identity, live)
+		gomega.Expect(registryLive).To(gomega.Equal(2))
+		gomega.Expect(degraded).To(gomega.Equal(1))
+		gomega.Expect(payload).To(gomega.HaveLen(3))
+		byID := map[string]map[string]any{}
+		for _, rec := range payload {
+			byID[rec["sessionId"].(string)] = rec
+		}
+		gomega.Expect(byID["s1"]["degraded"]).To(gomega.BeFalse())
+		gomega.Expect(byID["s2"]["degraded"]).To(gomega.BeTrue())
+		gomega.Expect(byID["s2"]["source"]).To(gomega.Equal("none"))
+		gomega.Expect(byID["s9"]["source"]).To(gomega.Equal("cluster"))
+		gomega.Expect(byID["s9"]["pid"]).To(gomega.BeNil())
+	})
+
+	ginkgo.It("handles an empty identity and no live rows", func() {
+		payload, registryLive, degraded := attentionaskpost.ListPayload(nil, nil)
+		gomega.Expect(payload).To(gomega.BeEmpty())
+		gomega.Expect(registryLive).To(gomega.Equal(0))
+		gomega.Expect(degraded).To(gomega.Equal(0))
+	})
+})
