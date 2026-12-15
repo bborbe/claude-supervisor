@@ -18,6 +18,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -156,6 +157,22 @@ class Comparison(unittest.TestCase):
         ])
         self.assertEqual(found, [])
 
+    def test_branch_prefix_is_not_a_repo(self):
+        """`fix/board-arrival-order` is a branch, not an owner/repo slug."""
+        found = self.pairs([
+            ("Alpha Task", "", "Branch fix/board-arrival-order. PR #588."),
+            ("Beta Task", "", "Branch fix/board-arrival-order. PR #588."),
+        ])
+        self.assertEqual(found, [])
+
+    def test_artifact_stopword_is_not_an_artifact(self):
+        """`Deployment is broken` is prose, not a deployment named `is`."""
+        found = self.pairs([
+            ("Alpha Task", "", "Deployment is broken after the restart."),
+            ("Beta Task", "", "Deployment is broken again."),
+        ])
+        self.assertEqual(found, [])
+
     def test_empty_input_yields_no_candidates(self):
         self.assertEqual(self.pairs([]), [])
 
@@ -181,18 +198,23 @@ class Parsing(unittest.TestCase):
         self.assertEqual(cc.parent_goals(block), {"Goal One", "Goal Two"})
 
 
+def step_2c_section():
+    reader = os.path.join(
+        os.path.dirname(_HERE), "..", "agents", "fleet-sweep-reader.md"
+    )
+    with open(reader, encoding="utf-8") as handle:
+        text = handle.read()
+    start = text.index("Collision candidates (Step 2c)")
+    end = text.find("\n7. ", start)
+    return text[start:end if end != -1 else None]
+
+
 class Wiring(unittest.TestCase):
     def test_step_2c_invokes_the_script(self):
         """The shipped reader prompt must call this script, not restate the rule."""
-        reader = os.path.join(
-            os.path.dirname(_HERE), "..", "agents", "fleet-sweep-reader.md"
-        )
-        with open(reader, encoding="utf-8") as handle:
-            text = handle.read()
-        start = text.index("Collision candidates (Step 2c)")
-        end = text.find("\n7. ", start)
-        section = text[start:end if end != -1 else None]
-        self.assertIn("collision-candidates.py", section)
+        section = step_2c_section()
+        self.assertIn("collision-candidates.py --stdin", section)
+        self.assertIn("printf '%s\\t%s\\n'", section)
 
 
 class CommandLine(unittest.TestCase):
@@ -258,14 +280,27 @@ class CommandLine(unittest.TestCase):
 
     def test_documented_printf_command_passes_real_tabs(self):
         """The Step 2c command must emit a real tab, not the literal `\\t`."""
+        section = step_2c_section()
+        found = re.search(r"printf '([^']+)'", section)
+        self.assertIsNotNone(found, "Step 2c documents a printf command")
+        fmt = found.group(1)
         proc = subprocess.run(
-            ["bash", "-c", f"""printf '%s\\t%s\\n' "Alpha Task" "{self.a}" "Beta Task" "{self.b}" | python3 "{_SCRIPT}" --stdin"""],
+            [
+                "bash",
+                "-c",
+                f"""printf '{fmt}' "Alpha Task" "{self.a}" "Beta Task" "{self.b}" | python3 "{_SCRIPT}" --stdin""",
+            ],
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Alpha Task ↔ Beta Task", proc.stdout)
+
+    def test_task_flag_without_equals_fails_loud(self):
+        proc = self.run_script(args=["--task", "Alpha Task"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("UNKNOWN", proc.stdout)
 
 
 if __name__ == "__main__":

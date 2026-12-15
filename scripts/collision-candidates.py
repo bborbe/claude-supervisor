@@ -51,6 +51,15 @@ PATH_ROOTS = {
     "vaults", "bin", "etc", "tmp", "usr", "var", "opt", "home", "local",
 }
 
+# Slash tokens whose first segment is a git branch prefix or a URL path word,
+# not a GitHub owner — `fix/board-arrival-order` is a branch, not a repo.
+NON_REPO_OWNERS = {
+    "fix", "feat", "refactor", "chore", "hotfix", "dev", "staging", "master",
+    "main", "origin", "upstream", "release", "wip", "pull", "issues", "blob",
+    "tree", "raw", "http", "https", "mailto", "refs", "branch", "branches",
+    "tag", "tags",
+}
+
 # Generic English words that carry no subject signal in a task title.
 STOPWORDS = {
     "the", "and", "for", "with", "from", "into", "that", "this", "when",
@@ -65,6 +74,18 @@ STOPWORDS = {
     "board", "test", "tests", "code", "work", "still", "then", "than", "more",
     "less", "most", "least", "same", "each", "every", "some", "many", "much",
     "they", "them", "their", "there", "here", "your", "you", "our", "who",
+}
+
+# Words that follow Deployment/StatefulSet/Topic/Queue in prose, never an
+# artifact name (`Deployment is broken` is not a deployment named `is`).
+ARTIFACT_STOPWORDS = STOPWORDS | {
+    "is", "are", "was", "were", "be", "been", "being", "has", "have", "had",
+    "does", "do", "did", "will", "would", "can", "could", "should", "may",
+    "might", "must", "to", "of", "in", "on", "for", "with", "and", "or", "not",
+    "that", "this", "these", "those", "it", "its", "there", "here", "when",
+    "if", "as", "at", "by", "into", "over", "under", "per", "via", "carries",
+    "carry", "contains", "contain", "runs", "run", "shows", "show", "page",
+    "pages", "name", "names", "group", "groups", "type", "types", "key", "keys",
 }
 
 
@@ -112,18 +133,23 @@ def distinctive_tokens(title):
 
 
 def clean_repo(token):
-    """A repo slug `owner/repo`, or None when the token is a file path."""
+    """A repo slug `owner/repo`, or None when the token is a path or branch."""
     token = token.strip().strip("`").strip().strip('"').strip("'")
     if token.count("/") != 1:
         return None
     owner, repo = token.split("/", 1)
     if not owner or not repo:
         return None
-    if owner.lower() in PATH_ROOTS:
+    owner_lower = owner.lower()
+    if owner_lower in PATH_ROOTS or owner_lower in NON_REPO_OWNERS:
         return None
-    if "." in repo:
+    if owner_lower in STOPWORDS:
         return None
-    return f"{owner}/{repo}".lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", owner_lower):
+        return None
+    if "." in repo or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", repo.lower()):
+        return None
+    return f"{owner_lower}/{repo.lower()}"
 
 
 def parse_task(text, title):
@@ -170,6 +196,8 @@ def parse_task(text, title):
         for match in ARTIFACT.finditer(line):
             kind = match.group(1)
             name = match.group(2)
+            if len(name) < 2 or name.lower() in ARTIFACT_STOPWORDS:
+                continue
             key = f"{kind.lower()}:{name.lower()}"
             artifacts.setdefault(key, f"{kind} {name}")
 
