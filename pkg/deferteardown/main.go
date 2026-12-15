@@ -111,7 +111,16 @@ func closeCommand(argv []string, deps MainDeps) int {
 	for _, name := range keepList {
 		keep[name] = true
 	}
-	tree := BuildTree(*branch, *subject, deps.Pages(*vaultRoot))
+	pages := deps.Pages(*vaultRoot)
+	tree := BuildTree(*branch, *subject, pages)
+	// A failed vault-api read must not read as "no page": the teardown would
+	// walk an empty tree and report `all closed` with exit 0. Fail closed.
+	if failing, ok := pages.(interface{ Err() error }); ok {
+		if err := failing.Err(); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "defer-teardown: %v\n", err)
+			return 2
+		}
+	}
 	rows := make([]Row, 0, len(tree))
 	for _, node := range tree {
 		rows = append(rows, Row{

@@ -113,6 +113,20 @@ type vaultAPIPages struct {
 	vaultResolved bool
 	vaultName     string
 	vaultErr      error
+	err           error
+}
+
+// Err reports the first vault-api failure this reader hit.
+//
+// A read that failed must never read as "no page": the teardown would then
+// walk an empty tree and report `all closed` with exit 0. closeCommand checks
+// this after the tree walk and fails closed.
+func (p *vaultAPIPages) Err() error { return p.err }
+
+func (p *vaultAPIPages) fail(err error) {
+	if err != nil && p.err == nil {
+		p.err = err
+	}
 }
 
 func newVaultAPIPages(vaultRoot string) *vaultAPIPages {
@@ -136,6 +150,7 @@ func (p *vaultAPIPages) Page(kind, name string) (deferteardown.PageInfo, bool) {
 		}
 		doc, err := p.client.Page(p.ctx, kind, row.ID)
 		if err != nil {
+			p.fail(err)
 			return deferteardown.PageInfo{}, false
 		}
 		return deferteardown.PageInfo{
@@ -187,10 +202,12 @@ func (p *vaultAPIPages) rows(kind string) ([]pkg.VaultAPIRow, error) {
 	}
 	vault, err := p.vaultNameForRoot()
 	if err != nil {
+		p.fail(err)
 		return nil, err
 	}
 	rows, err := p.client.ListVault(p.ctx, kind, vault)
 	if err != nil {
+		p.fail(err)
 		return nil, err
 	}
 	p.rowsByKind[kind] = rows

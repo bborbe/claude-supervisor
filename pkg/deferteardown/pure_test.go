@@ -7,6 +7,7 @@ package deferteardown_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -365,6 +366,22 @@ var _ = ginkgo.Describe("the entry point", func() {
 			gomega.Equal(1))
 		gomega.Expect(out.String()).To(gomega.HavePrefix("no-session\t"))
 	})
+
+	ginkgo.It("fails closed when the page reader reports a read error", func() {
+		var out, errOut bytes.Buffer
+		d := deps(&out)
+		d.Stderr = &errOut
+		d.Pages = func(string) deferteardown.PageReader {
+			return failingPages{err: errors.New("vault-api unavailable")}
+		}
+		code := deferteardown.Main(
+			[]string{"close", "--branch", "goal", "--subject", "G", "--vault-root", "/v"}, d,
+		)
+		gomega.Expect(code).To(gomega.Equal(2),
+			"a failed read must not read as an empty tree and report all closed")
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("vault-api unavailable"))
+		gomega.Expect(out.String()).NotTo(gomega.ContainSubstring("all closed"))
+	})
 })
 
 var _ = ginkgo.Describe("the subject resolver", func() {
@@ -430,3 +447,16 @@ func (f fakePages) PageNames(kind string) []string {
 func (f fakePages) SessionTasks() []deferteardown.SessionTask {
 	return f.tasks
 }
+
+// failingPages is a PageReader whose Err reports a read failure.
+type failingPages struct{ err error }
+
+func (f failingPages) Page(string, string) (deferteardown.PageInfo, bool) {
+	return deferteardown.PageInfo{}, false
+}
+
+func (f failingPages) PageNames(string) []string { return nil }
+
+func (f failingPages) SessionTasks() []deferteardown.SessionTask { return nil }
+
+func (f failingPages) Err() error { return f.err }
