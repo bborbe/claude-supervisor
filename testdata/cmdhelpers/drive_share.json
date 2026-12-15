@@ -1,0 +1,487 @@
+[
+  {
+    "name": "a drafted action with a moved transcript verifies",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}]}",
+      "projects/proj/aaaaaaaa-1111.jsonl": "{}\n",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "aaaaaaaa-1111\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "projects/proj/aaaaaaaa-1111.jsonl": 1797328860,
+      "tasks/alpha.md": 1797328740
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 action \u00b7 verified \u00b7 transcript advanced\nshare: 1/1 (100%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "without a sent list the header says send state unknown",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}]}",
+      "projects/proj/aaaaaaaa-1111.jsonl": "{}\n",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "projects/proj/aaaaaaaa-1111.jsonl": 1797328860,
+      "tasks/alpha.md": 1797328740
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  \u26a0\ufe0f send state unknown \u2014 an action counts as taken when it was DRAFTED, so this numerator can credit a message that never left\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 action \u00b7 verified \u00b7 transcript advanced\nshare: 1/1 (100%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a drafted action not in the sent list reads drafted, not sent",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}]}",
+      "projects/proj/aaaaaaaa-1111.jsonl": "{}\n",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "cccccccc\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "projects/proj/aaaaaaaa-1111.jsonl": 1797328860,
+      "tasks/alpha.md": 1797328740
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 no action \u00b7 not verified \u00b7 drafted, not sent\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an action with no movement reads not verified",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}]}",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "aaaaaaaa\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "tasks/alpha.md": 1797328740
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 action \u00b7 not verified \u00b7 no movement after the round start\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a task file change verifies an action",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}]}",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "aaaaaaaa\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "tasks/alpha.md": 1797328860
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 action \u00b7 verified \u00b7 task file changed\nshare: 1/1 (100%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "no action reads no action taken",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"bbbbbbbb-1111-2222-3333-444444444444\", \"name\": \"beta\", \"verdict\": \"parked\", \"nudge\": \"none\", \"task_file\": \"\"}]}",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Beta Name [bbbbbbbb] \u00b7 idle \u00b7 parked \u00b7 tasks/beta.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "cccccccc\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Beta Name [bbbbbbbb] \u00b7 parked \u00b7 no action \u00b7 not verified \u00b7 no action taken\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an unverifiable ledger entry is detected",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"dddddddd-1111\", \"name\": \"delta\", \"verdict\": \"unverifiable\", \"nudge\": \"none\", \"task_file\": \"\"}]}",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Other [dddddddd] \u00b7 idle \u00b7 progressing \u00b7 x.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  delta [dddddddd] \u00b7 unverifiable \u00b7 no action \u00b7 not verified \u00b7 no action taken\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a retained row with a reprobe_verdict is excluded",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"dddddddd-1111\", \"name\": \"delta\", \"verdict\": \"unverifiable\", \"reprobe_verdict\": \"needs-step-4\", \"nudge\": \"none\", \"task_file\": \"\"}]}",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Other [dddddddd] \u00b7 idle \u00b7 progressing \u00b7 x.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  (none)\nshare: 0/0 (n/a)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an error class row is detected",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Boom [eeeeeeee] \u00b7 error-marked \u00b7 tasks/e.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Boom [eeeeeeee] \u00b7 error-marked \u00b7 no action \u00b7 not verified \u00b7 no action taken\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a compact render row without separators is parsed",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn and Finish Withou [ffffffff] waiting 6h parked \u2014 x.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn and Finish Withou [ffffffff] \u00b7 parked \u00b7 no action \u00b7 not verified \u00b7 no action taken\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a digest row and an entry deduplicate on the session",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}, {\"session_id\": \"aaaaaaaa-9999\", \"name\": \"alpha2\", \"verdict\": \"unverifiable\", \"nudge\": \"none\", \"task_file\": \"\"}]}",
+      "projects/proj/aaaaaaaa-1111.jsonl": "{}\n",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "aaaaaaaa\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "projects/proj/aaaaaaaa-1111.jsonl": 1797328860,
+      "tasks/alpha.md": 1797328740
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 action \u00b7 verified \u00b7 transcript advanced\nshare: 1/1 (100%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an empty classification is 0/0 n/a",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "DIGEST x \u00b7 0 sessions\nCLASSIFICATION  UNKNOWN (pass not run)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  (none)\nshare: 0/0 (n/a)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an unparsed class token is counted and warned",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Mystery [11111111] \u00b7 idle \u00b7 brandnewclass \u00b7 x.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  \u26a0\ufe0f 1 CLASSIFICATION line(s) could not be read as a row \u2014 no class token in `DIGEST_CLASSES` at the class column \u2014 and are NOT in the denominator below. Add the class to `DIGEST_CLASSES` in drive-share.py if it is a real one.\n  (none)\nshare: 0/0 (n/a)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a missing CLASSIFICATION section is refused",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "header\n\nNOTES\n  nothing\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "drive-share: digest at <ROOT>/round.digest carries no CLASSIFICATION section -- refusing to report a share over a classification that could not be found\n",
+    "exit": 2
+  },
+  {
+    "name": "an unreadable digest is refused",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "drive-share: digest unreadable at <ROOT>/round.digest -- refusing to report a share over a classification that could not be read\n",
+    "exit": 2
+  },
+  {
+    "name": "an entries payload without an entries list is refused",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"rows\": []}",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "drive-share: entries payload carries no `entries` list -- nothing measured\n",
+    "exit": 2
+  },
+  {
+    "name": "an entries payload that is not json is refused",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{not json",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "drive-share: entries unreadable: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\n",
+    "exit": 2
+  },
+  {
+    "name": "an invalid round tag is refused",
+    "argv": [
+      "share",
+      "--round",
+      "not-a-round",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "drive-share: round tag 'not-a-round' is not a round timestamp -- refusing to measure against an unknown start\n",
+    "exit": 2
+  },
+  {
+    "name": "a round tag with dashes parses",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10-00-00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "\n"
+    },
+    "mtimes": {},
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 no action \u00b7 not verified \u00b7 no action taken\nshare: 0/1 (0%)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a missing --digest is a usage error",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z"
+    ],
+    "files": {},
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "usage: drive-share.py share [-h] --round ROUND --digest DIGEST\n                            [--entries ENTRIES] [--sent SENT]\ndrive-share.py share: error: the following arguments are required: --digest\n",
+    "exit": 2
+  },
+  {
+    "name": "a missing subcommand prints help and refuses",
+    "argv": [],
+    "files": {},
+    "mtimes": {},
+    "stdout": "",
+    "stderr": "usage: drive-share.py [-h] {share} ...\n\npositional arguments:\n  {share}\n    share     print detected problems and the ones that ended in a verified\n              action\n\noptions:\n  -h, --help  show this help message and exit\n",
+    "exit": 2
+  },
+  {
+    "name": "a sent list with comments and blanks ignores them",
+    "argv": [
+      "share",
+      "--round",
+      "2026-12-15T10:00:00Z",
+      "--digest",
+      "<ROOT>/round.digest",
+      "--entries",
+      "<ROOT>/entries.json",
+      "--sent",
+      "<ROOT>/sent.txt"
+    ],
+    "files": {
+      "entries.json": "{\"entries\": [{\"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\", \"name\": \"alpha\", \"verdict\": \"parked\", \"nudge\": \"drafted\", \"task_file\": \"<ROOT>/tasks/alpha.md\"}]}",
+      "projects/proj/aaaaaaaa-1111.jsonl": "{}\n",
+      "round.digest": "DIGEST x \u00b7 1 sessions\nCLASSIFICATION  1 classified\n  Agents Spawn [aaaaaaaa] \u00b7 idle \u00b7 parked \u00b7 tasks/alpha.md\nBLOCKED (feed, raised \u2014 not verified open)\n",
+      "sent.txt": "# a comment\n\naaaaaaaa-1111\n",
+      "tasks/alpha.md": "task\n"
+    },
+    "mtimes": {
+      "projects/proj/aaaaaaaa-1111.jsonl": 1797328860,
+      "tasks/alpha.md": 1797328740
+    },
+    "stdout": "SHARE \u2014 detected problems ending in a verified action\n  Agents Spawn [aaaaaaaa] \u00b7 parked \u00b7 action \u00b7 verified \u00b7 transcript advanced\nshare: 1/1 (100%)\n",
+    "stderr": "",
+    "exit": 0
+  }
+]

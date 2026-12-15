@@ -4,7 +4,8 @@
 
 // Package parknudge decides which watching sessions to nudge to park and exit.
 //
-// Ported from `scripts/park-nudge.py`, whose module docstring is the contract.
+// Ported from `scripts/park-nudge.py` (deleted), whose module docstring was the
+// contract.
 // The load-bearing rules are carried on the functions that implement them.
 //
 // WHAT IT SELECTS. A row is a candidate when its `watching_min` — the span from

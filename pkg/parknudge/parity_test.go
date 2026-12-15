@@ -50,12 +50,12 @@ func fixtureOpts() parknudge.Options {
 	return opts
 }
 
-var _ = Describe("Parity with scripts/park-nudge.py", func() {
+var _ = Describe("Parity with the former scripts/park-nudge.py", func() {
 	var ctx context.Context
 
 	BeforeEach(func() { ctx = context.Background() })
 
-	// Golden captured by running the reference on the same four rows:
+	// Golden captured from the reference before its deletion on the same rows:
 	//
 	//	python3 scripts/park-nudge.py --activity /tmp/pn-parity/activity.json \
 	//	  --state /tmp/pn-parity/ledger.json --dry-run
