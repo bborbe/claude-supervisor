@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.500.1
 
 - fix: **a manager the escalation ladder climbed a card to answers it — the climbed owner.** `Scope.admission()` admitted only a producer whose page sat in the manager's own scope, or the Fleet Manager on a `fleet` target — so a goal or topic manager woken by `keeps()` for a card the ladder had climbed to its own tier (its stored `target` is `goal:<its goal>` or `topic:<its topic>`) refused it as `not this session's worker` whenever it had not spawned the worker or held no page for the producer. Admission now admits on the stored target when it names the manager's own tier — the same subject set `manager_subjects()` builds for approve cards — and still fails closed on a foreign goal or topic, a `fleet` target, an operator target, an unresolved scope, a worker-scoped session and self-approval. Measured 2026-12-07..12: 75 of 87 escalated tier-manager entries carried `not this session's worker`. Change set: `scripts/session-scope.py`, `scripts/tests/test_gate_answer_scope.py`, `CHANGELOG.md`. Task: fefde320-fb8d-4f6b-8f63-67cabc4adbca
 
