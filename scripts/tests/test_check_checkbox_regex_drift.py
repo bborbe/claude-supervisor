@@ -17,7 +17,7 @@ suite runs offline and never depends on GitHub being reachable.
    renamed must not read as agreement.
 5. **A reader file carrying no mirror exits 1.** The same, for the local side.
 6. **A differently-named assignment does not satisfy the extraction.** Unanchored,
-   `myVerbBox = …` matches on the `verbBox` substring and the guard reports `ok`
+   `myCheckboxRegex = …` matches on the `checkboxRegex` substring and the guard reports `ok`
    for a line that is not the mirror at all.
 
 Run: python3 -m unittest discover -s scripts/tests -v
@@ -44,7 +44,7 @@ def _load(name, filename):
 
 drift = _load("check_checkbox_regex_drift", "check-checkbox-regex-drift.py")
 
-LOCAL_LINE = "\tverbBox = regexp.MustCompile(`^x$`)\n"
+LOCAL_LINE = "\tcheckboxRegex = `^x$`\n"
 REMOTE_LINE = "\tCheckboxRegex = regexp.MustCompile(`^x$`)\n"
 
 
@@ -102,9 +102,9 @@ class DriftCheckTest(unittest.TestCase):
         self.assertIn("the mirror moved or was renamed", out)
 
     def test_extraction_ignores_a_differently_named_assignment(self):
-        # Unanchored, `myVerbBox = …` matches on the `verbBox` substring and the guard
+        # Unanchored, `myCheckboxRegex = …` matches on the `checkboxRegex` substring and the guard
         # reports `ok` for a line that is not the mirror at all.
-        code, out = self._run("\tmyVerbBox = regexp.MustCompile(`^x$`)\n", REMOTE_LINE)
+        code, out = self._run("\tmyCheckboxRegex = `^x$`\n", REMOTE_LINE)
         self.assertEqual(code, 1)
         self.assertIn("the mirror moved or was renamed", out)
 

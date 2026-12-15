@@ -45,7 +45,11 @@ var (
 	listItem        = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S`)
 	measurementLine = regexp.MustCompile(`^\s*-\s*(?P<id>SC\d+)\s+bar\s*=\s*(?P<bar>.+?)\s+measured\s*=\s*(?P<measured>.+?)\s+verdict\s*=\s*(?P<verdict>MET|NOT MET)\s*$`)
 	scLabel         = regexp.MustCompile(`(?m)^[ \t]*[-*+][ \t]*\[.\][ \t]*\*\*(SC\d+)\b`)
-	verbBox         = regexp.MustCompile(`(?m)^(\s*)[-*] \[([ x/])\] (.+)$`)
+	// checkboxRegex mirrors vault-cli's storage.CheckboxRegex byte for byte — the `(?m)`
+	// flag is applied at compile time below so the literal itself stays identical
+	// (check-checkbox-regex-drift compares it against upstream).
+	checkboxRegex = `^(\s*)[-*] \[([ x/])\] (.+)$`
+	verbBox       = regexp.MustCompile("(?m)" + checkboxRegex)
 )
 
 // Section is one closure section's expected name and strictness.

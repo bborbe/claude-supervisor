@@ -36,11 +36,10 @@ READER = REPO / "pkg" / "goalclosureread" / "goalclosureread.go"
 UPSTREAM = "https://raw.githubusercontent.com/bborbe/vault-cli/master/pkg/storage/base.go"
 TIMEOUT_SECONDS = 10
 
-# `verbBox = regexp.MustCompile(`…`)` — the backtick raw-string body, backslashes intact.
-# Anchored so a differently-named assignment cannot satisfy it: unanchored,
-# `myVerbBox = …` matches on the `verbBox` substring and the guard reports `ok` for a
-# line that is not the mirror at all.
-LOCAL = re.compile(r"^\s*verbBox\s*=\s*regexp\.MustCompile\(`([^`]*)`\)", re.M)
+# `checkboxRegex = `…`` — the backtick raw-string body, backslashes intact. The Go
+# compile adds `(?m)` at compile time so the literal itself matches upstream byte for
+# byte. Anchored so a differently-named assignment cannot satisfy it.
+LOCAL = re.compile(r"^\s*checkboxRegex\s*=\s*`([^`]*)`", re.M)
 # `CheckboxRegex = regexp.MustCompile(`…`)` — the backtick raw-string body, tab-indented
 # in the Go source, so `^\s*` rather than `^`.
 REMOTE = re.compile(r"^\s*CheckboxRegex\s*=\s*regexp\.MustCompile\(`([^`]*)`\)", re.M)
@@ -89,7 +88,7 @@ def main() -> int:
     local = LOCAL.search(local_text)
     if local is None:
         print(
-            "checkbox-regex-drift FAILED: no `verbBox = regexp.MustCompile(`...`)` in "
+            "checkbox-regex-drift FAILED: no `checkboxRegex = `...`` in "
             f"{READER.name} — the mirror moved or was renamed",
             file=sys.stderr,
         )
@@ -118,15 +117,15 @@ def main() -> int:
 
     if local.group(1) != remote.group(1):
         print("checkbox-regex-drift FAILED: the copy has drifted from its source", file=sys.stderr)
-        print(f"  verbBox (pkg/goalclosureread/goalclosureread.go): {local.group(1)}", file=sys.stderr)
+        print(f"  checkboxRegex (pkg/goalclosureread/goalclosureread.go): {local.group(1)}", file=sys.stderr)
         print(f"  storage.CheckboxRegex (vault-cli):        {remote.group(1)}", file=sys.stderr)
         print(
-            "  Update verbBox to match, or update vault-cli if the change is intended.",
+            "  Update checkboxRegex to match, or update vault-cli if the change is intended.",
             file=sys.stderr,
         )
         return 1
 
-    print("  checkbox-regex-drift ok: verbBox matches vault-cli's storage.CheckboxRegex")
+    print("  checkbox-regex-drift ok: checkboxRegex matches vault-cli's storage.CheckboxRegex")
     return 0
 
 
