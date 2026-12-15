@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.499.0
+## Unreleased
 
 - feat: **`pkg/contextusage` — the context-usage report is Go and `scripts/context-usage.py` is deleted.** `Bar`, `Age`, `PaneState`, `IsCandidate`, `UsedTokens`, `BoundVerdict` and `BoundLabel`, asserted against a fixture captured before any Go form existed (bar 7 distinct, age 5 buckets, pane_state 4 answers, is_candidate all six branches, bound 5 arms). ⚠️ **A missing `context_window_size` stays nil, never 0** — folding it to 0 reads as "tiny, under every bound", so a token filter would silently drop exactly the sessions it cannot evaluate. ⚠️ **A token bound is a PRECONDITION, not an alternative:** the bounds used to be ORed, which let the percentage fire on its own at 70% of a 128k window — 90k, far below the 500k floor that must hold on every path. ⚠️ **An unreadable pane query renders `?`, and a recorded-but-gone pane renders `—` with `phantom`** — the two are different answers and a printed id reads as live. ⚠️ **Only the bound that can actually fire is named.** The report loop and both delegated live reads are ported and reachable as `claude-wrapper context-usage`; `scripts/context-usage.py` and its test are deleted and the agents are repointed to the Go form. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
