@@ -14,29 +14,39 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/notifygate"
 )
 
-// The three actions the ladder can name.
+// Action is one of the three actions the ladder can name.
+type Action string
+
 const (
-	ActionResumeHeadless    = "resume-headless"
-	ActionReopenInteractive = "reopen-interactive"
-	ActionReportOnly        = "report-only"
+	ActionResumeHeadless    Action = "resume-headless"
+	ActionReopenInteractive Action = "reopen-interactive"
+	ActionReportOnly        Action = "report-only"
 )
 
-// The stuck causes. A parked judgement gate is never healed.
+// AllActions is every action the ladder can return.
+var AllActions = []Action{ActionResumeHeadless, ActionReopenInteractive, ActionReportOnly}
+
+// Kind is a stuck cause. A parked judgement gate is never healed.
+type Kind string
+
 const (
-	KindStreamClosed       = "stream-closed"
-	KindPermissionChannel  = "permission-channel"
-	KindIdleNoWait         = "idle-no-wait"
-	KindBlockedCloser      = "blocked-closer"
-	KindPermissionFailures = "permission-failures"
+	KindStreamClosed       Kind = "stream-closed"
+	KindPermissionChannel  Kind = "permission-channel"
+	KindIdleNoWait         Kind = "idle-no-wait"
+	KindBlockedCloser      Kind = "blocked-closer"
+	KindPermissionFailures Kind = "permission-failures"
 )
 
 // The two refusals the card check prints first.
@@ -46,10 +56,10 @@ const (
 )
 
 // HealableKinds are the deaths this heals. An unrecognised kind is reported.
-var HealableKinds = []string{KindStreamClosed, KindPermissionChannel, KindIdleNoWait}
+var HealableKinds = []Kind{KindStreamClosed, KindPermissionChannel, KindIdleNoWait}
 
 // KindChoices is the accepted `--kind` vocabulary.
-var KindChoices = []string{
+var KindChoices = []Kind{
 	KindStreamClosed, KindPermissionChannel, KindIdleNoWait,
 	KindBlockedCloser, KindPermissionFailures,
 }
@@ -63,18 +73,18 @@ var KindChoices = []string{
 func Decide(kind string, deaths int) string {
 	healable := false
 	for _, k := range HealableKinds {
-		if k == kind {
+		if string(k) == kind {
 			healable = true
 			break
 		}
 	}
 	if !healable {
-		return ActionReportOnly
+		return string(ActionReportOnly)
 	}
 	if deaths == 0 {
-		return ActionResumeHeadless
+		return string(ActionResumeHeadless)
 	}
-	return ActionReopenInteractive
+	return string(ActionReopenInteractive)
 }
 
 // StoreURL resolves the attention store base URL: the override, then
@@ -92,7 +102,8 @@ func StoreURL(endpoint string) string {
 // StoreTimeout resolves the store read timeout: `$ATTENTION_STORE_TIMEOUT`, then 3s.
 func StoreTimeout() time.Duration {
 	if env := strings.TrimSpace(os.Getenv("ATTENTION_STORE_TIMEOUT")); env != "" {
-		if seconds, err := strconv.ParseFloat(env, 64); err == nil {
+		if seconds, err := strconv.ParseFloat(env, 64); err == nil &&
+			!math.IsNaN(seconds) && !math.IsInf(seconds, 0) && seconds > 0 {
 			return time.Duration(seconds * float64(time.Second))
 		}
 	}
@@ -174,18 +185,28 @@ type Effects struct {
 
 // Heal runs the action Decide names, through the injected effects, and returns the
 // action taken.
-func Heal(sessionID, task, kind string, deaths int, fx Effects) (string, error) {
-	action := Decide(kind, deaths)
+func Heal(sessionID, task string, kind Kind, deaths int, fx Effects) (Action, error) {
+	action := Action(Decide(string(kind), deaths))
 	switch action {
 	case ActionResumeHeadless:
-		fx.SpawnHeadless(sessionID)
+		if fx.SpawnHeadless != nil {
+			fx.SpawnHeadless(sessionID)
+		}
 		return action, nil
 	case ActionReopenInteractive:
-		fx.SetTaskMode(task, "interactive")
-		pane, err := fx.SpawnInteractive(task)
+		if fx.SetTaskMode != nil {
+			fx.SetTaskMode(task, "interactive")
+		}
+		pane := ""
+		var err error
+		if fx.SpawnInteractive != nil {
+			pane, err = fx.SpawnInteractive(task)
+		}
 		if err != nil {
 			// Never leave the task saying interactive with no tab behind it.
-			fx.SetTaskMode(task, "headless")
+			if fx.SetTaskMode != nil {
+				fx.SetTaskMode(task, "headless")
+			}
 			safePostCard(fx, fmt.Sprintf(
 				"%s died twice with a closed permission channel — the interactive reopen FAILED; mode restored to headless",
 				task), "")
@@ -195,12 +216,12 @@ func Heal(sessionID, task, kind string, deaths int, fx Effects) (string, error) 
 		if fx.JumpLink != nil {
 			jump = fx.JumpLink(pane)
 		}
-		fx.PostCard(fmt.Sprintf(
+		safePostCard(fx, fmt.Sprintf(
 			"%s died twice with a closed permission channel — reopened as an interactive tab",
 			task), jump)
 		return action, nil
 	default:
-		fx.PostCard(fmt.Sprintf(
+		safePostCard(fx, fmt.Sprintf(
 			"%s is STUCK (%s) and past the heal ladder — no resume attempted",
 			task, kind), "")
 		return action, nil
@@ -275,6 +296,7 @@ type parsedArgs struct {
 }
 
 func parseArgs(argv []string) (parsedArgs, error) {
+	ctx := context.Background()
 	var p parsedArgs
 	seen := map[string]bool{}
 	for index := 0; index < len(argv); index++ {
@@ -287,7 +309,7 @@ func parseArgs(argv []string) (parsedArgs, error) {
 		case "--session", "--task", "--kind", "--endpoint", "--ledger-dir":
 			if !hasValue {
 				if index+1 >= len(argv) {
-					return p, fmt.Errorf("argument %s: expected one argument", name)
+					return p, errors.Errorf(ctx, "argument %s: expected one argument", name)
 				}
 				index++
 				value = argv[index]
@@ -306,32 +328,32 @@ func parseArgs(argv []string) (parsedArgs, error) {
 			}
 			seen[name] = true
 		default:
-			return p, fmt.Errorf("unrecognized arguments: %s", arg)
+			return p, errors.Errorf(ctx, "unrecognized arguments: %s", arg)
 		}
 	}
 	for _, required := range []string{"--session", "--task", "--kind"} {
 		if !seen[required] {
-			return p, fmt.Errorf("the following arguments are required: %s", required)
+			return p, errors.Errorf(ctx, "the following arguments are required: %s", required)
 		}
 	}
 	valid := false
 	for _, choice := range KindChoices {
-		if choice == p.kind {
+		if string(choice) == p.kind {
 			valid = true
 			break
 		}
 	}
 	if !valid {
-		return p, fmt.Errorf("argument --kind: invalid choice: '%s' (choose from %s)",
+		return p, errors.Errorf(ctx, "argument --kind: invalid choice: '%s' (choose from %s)",
 			p.kind, strings.Join(quoteAll(KindChoices), ", "))
 	}
 	return p, nil
 }
 
-func quoteAll(values []string) []string {
+func quoteAll(values []Kind) []string {
 	out := make([]string, len(values))
 	for i, v := range values {
-		out[i] = "'" + v + "'"
+		out[i] = "'" + string(v) + "'"
 	}
 	return out
 }
@@ -357,8 +379,12 @@ func pyRepr(s string) string {
 		default:
 			if r == rune(quote) {
 				b.WriteByte('\\')
+				b.WriteRune(r)
+			} else if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				b.WriteRune(r)
 			}
-			b.WriteRune(r)
 		}
 	}
 	b.WriteByte(quote)

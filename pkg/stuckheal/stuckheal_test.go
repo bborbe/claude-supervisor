@@ -23,9 +23,9 @@ const (
 
 func TestDecide(t *testing.T) {
 	cases := []struct {
-		kind   string
+		kind   Kind
 		deaths int
-		want   string
+		want   Action
 	}{
 		{KindStreamClosed, 0, ActionResumeHeadless},
 		{KindStreamClosed, 1, ActionReopenInteractive},
@@ -39,7 +39,7 @@ func TestDecide(t *testing.T) {
 		{"bogus", 0, ActionReportOnly},
 	}
 	for _, c := range cases {
-		if got := Decide(c.kind, c.deaths); got != c.want {
+		if got := Decide(string(c.kind), c.deaths); got != string(c.want) {
 			t.Fatalf("Decide(%q, %d) = %q, want %q", c.kind, c.deaths, got, c.want)
 		}
 	}
@@ -311,5 +311,37 @@ func TestRun(t *testing.T) {
 		"--endpoint", server.URL, "--ledger-dir", "/tmp/old"}, &o, &e, Deps{})
 	if code != 0 || !strings.Contains(e.String(), "accepted and IGNORED") {
 		t.Fatalf("--ledger-dir: code=%d stderr=%q", code, e.String())
+	}
+}
+
+func TestStoreTimeoutRejectsInvalidValues(t *testing.T) {
+	for _, bad := range []string{"0", "-1", "NaN", "Inf", "+Inf", "-Inf", "abc"} {
+		t.Setenv("ATTENTION_STORE_TIMEOUT", bad)
+		if got := StoreTimeout(); got != 3*time.Second {
+			t.Fatalf("ATTENTION_STORE_TIMEOUT=%q: got %v, want the 3s default", bad, got)
+		}
+	}
+}
+
+func TestPyReprEscapesControlCharacters(t *testing.T) {
+	got := pyRepr("a\x00b\x1fc")
+	want := "'a\\x00b\\x1fc'"
+	if got != want {
+		t.Fatalf("pyRepr = %q, want %q", got, want)
+	}
+	if got := pyRepr("it's"); got != `"it's"` {
+		t.Fatalf("pyRepr single-quote = %q", got)
+	}
+}
+
+func TestHealNilEffectsDoNotPanic(t *testing.T) {
+	if _, err := Heal(testSID, testTask, KindStreamClosed, 0, Effects{}); err != nil {
+		t.Fatalf("nil effects resume: %v", err)
+	}
+	if _, err := Heal(testSID, testTask, KindStreamClosed, 1, Effects{}); err != nil {
+		t.Fatalf("nil effects interactive: %v", err)
+	}
+	if _, err := Heal(testSID, testTask, KindBlockedCloser, 0, Effects{}); err != nil {
+		t.Fatalf("nil effects report: %v", err)
 	}
 }
