@@ -55,14 +55,17 @@ type fleet struct {
 	rows *indexRows
 }
 
-// indexRows is a fake VaultTaskRows: rows per kind, for the one fixture vault.
+// indexRows is a fake VaultTaskRows backed by the fixture vault on disk, so every
+// page a spec writes is also served by the index — unless the spec overrides a
+// row, which is how a disagreement spec makes the index differ from the page.
 type indexRows struct {
-	byKind map[string][]pkg.VaultAPIRow
-	err    error
+	dir       string
+	overrides map[string][]pkg.VaultAPIRow
+	err       error
 }
 
-func newIndexRows() *indexRows {
-	return &indexRows{byKind: map[string][]pkg.VaultAPIRow{}}
+func newIndexRows(dir string) *indexRows {
+	return &indexRows{dir: dir, overrides: map[string][]pkg.VaultAPIRow{}}
 }
 
 func (r *indexRows) ListVault(
@@ -75,18 +78,146 @@ func (r *indexRows) ListVault(
 	if vault != testVault {
 		return nil, nil
 	}
-	return r.byKind[kind], nil
+	rows := r.rowsFromDisk(kind)
+	for _, override := range r.overrides[kind] {
+		replaced := false
+		for i := range rows {
+			if rows[i].Title == override.Title {
+				rows[i] = override
+				replaced = true
+			}
+		}
+		if !replaced {
+			rows = append(rows, override)
+		}
+	}
+	return rows, nil
 }
 
-// put registers a row, replacing any row of the same kind and title.
+// Page serves one record's typed frontmatter, as the task record endpoint does.
+func (r *indexRows) Page(
+	_ context.Context,
+	kind, id string,
+) (pkg.VaultAPIPage, error) {
+	if r.err != nil {
+		return pkg.VaultAPIPage{}, r.err
+	}
+	folder, ok := indexFolderFor(kind)
+	if !ok {
+		return pkg.VaultAPIPage{}, nil
+	}
+	raw, readErr := os.ReadFile(filepath.Join(r.dir, folder, id+".md"))
+	if readErr != nil {
+		return pkg.VaultAPIPage{}, nil
+	}
+	return pkg.VaultAPIPage{Frontmatter: indexFrontmatter(string(raw))}, nil
+}
+
+// indexFrontmatter parses the fixture's own scalar frontmatter lines into the
+// typed map the record endpoint serves.
+func indexFrontmatter(raw string) map[string]any {
+	fields := map[string]any{}
+	lines := strings.Split(raw, "\n")
+	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "---" {
+		return fields
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		trimmed := strings.Trim(strings.TrimSpace(value), `"'`)
+		switch trimmed {
+		case "true":
+			fields[strings.TrimSpace(key)] = true
+		case "false":
+			fields[strings.TrimSpace(key)] = false
+		default:
+			fields[strings.TrimSpace(key)] = trimmed
+		}
+	}
+	return fields
+}
+
+// rowsFromDisk serves the rows vault-api would hold for the fixture's pages.
+func (r *indexRows) rowsFromDisk(kind string) []pkg.VaultAPIRow {
+	folder, ok := indexFolderFor(kind)
+	if !ok {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(r.dir, folder))
+	if err != nil {
+		return nil
+	}
+	rows := make([]pkg.VaultAPIRow, 0, len(entries))
+	for _, entry := range entries {
+		title := strings.TrimSuffix(entry.Name(), ".md")
+		if title == entry.Name() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(r.dir, folder, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		rows = append(rows, indexRowFromPage(title, string(raw)))
+	}
+	return rows
+}
+
+// put replaces one row, so a spec can make the index disagree with its page.
 func (r *indexRows) put(kind string, row pkg.VaultAPIRow) {
-	rows := make([]pkg.VaultAPIRow, 0, len(r.byKind[kind])+1)
-	for _, existing := range r.byKind[kind] {
+	rows := make([]pkg.VaultAPIRow, 0, len(r.overrides[kind])+1)
+	for _, existing := range r.overrides[kind] {
 		if existing.Title != row.Title {
 			rows = append(rows, existing)
 		}
 	}
-	r.byKind[kind] = append(rows, row)
+	r.overrides[kind] = append(rows, row)
+}
+
+// indexFolderFor maps a row kind to the folder its fixture pages live in.
+func indexFolderFor(kind string) (string, bool) {
+	switch kind {
+	case "task":
+		return "25 Tasks", true
+	case "goal":
+		return "24 Goals", true
+	case "topic":
+		return "23 Topics", true
+	}
+	return "", false
+}
+
+// indexRowFromPage builds the row vault-api would serve for a fixture page.
+func indexRowFromPage(title, raw string) pkg.VaultAPIRow {
+	running, runningSet := scalarPresent(raw, "running")
+	return pkg.VaultAPIRow{
+		ID:         title,
+		Title:      title,
+		Vault:      testVault,
+		Status:     scalar(raw, "status"),
+		DeferDate:  scalar(raw, "defer_date"),
+		Flag:       scalar(raw, "flag") == "true",
+		FlagSetBy:  scalar(raw, "flag_set_by"),
+		Running:    strings.EqualFold(running, "true"),
+		RunningSet: runningSet,
+		Stopped:    scalar(raw, "stopped") == "true",
+	}
+}
+
+// scalarPresent reads one scalar and reports whether the key was there at all —
+// `running` absent and `running: false` are different answers.
+func scalarPresent(frontmatter, key string) (string, bool) {
+	for _, line := range strings.Split(frontmatter, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`), true
+		}
+	}
+	return "", false
 }
 
 // scalar reads one top-level frontmatter scalar out of the text a fixture wrote.
@@ -110,7 +241,7 @@ func newFleet() *fleet {
 		workerManager: filepath.Join(root, "worker-manager"),
 		state:         filepath.Join(root, "sweep-gate"),
 		vault:         filepath.Join(root, "vault"),
-		rows:          newIndexRows(),
+		rows:          newIndexRows(filepath.Join(root, "vault")),
 	}
 	for _, dir := range []string{
 		f.sessions, f.workerManager, f.state,
@@ -165,14 +296,6 @@ func (f *fleet) goal(name, status string) {
 func (f *fleet) goalWith(name, frontmatter string) {
 	write(filepath.Join(f.vault, "24 Goals", name+".md"),
 		"---\n"+frontmatter+"---\nTags:\n")
-	f.rows.put("goal", pkg.VaultAPIRow{
-		Title:     name,
-		Vault:     testVault,
-		Status:    scalar(frontmatter, "status"),
-		DeferDate: scalar(frontmatter, "defer_date"),
-		Flag:      scalar(frontmatter, "flag") == "true",
-		FlagSetBy: scalar(frontmatter, "flag_set_by"),
-	})
 }
 
 func (f *fleet) topic(name string, goals ...string) {
@@ -181,11 +304,6 @@ func (f *fleet) topic(name string, goals ...string) {
 		body += "- [[" + goal + "]]\n"
 	}
 	write(filepath.Join(f.vault, "23 Topics", name+".md"), body)
-	f.rows.put("topic", pkg.VaultAPIRow{
-		Title:  name,
-		Vault:  testVault,
-		Status: "in_progress",
-	})
 }
 
 // task writes a task page under goal with the given extra frontmatter lines.
@@ -573,5 +691,48 @@ var _ = Describe("Census", func() {
 		var decoded map[string]json.RawMessage
 		Expect(json.Unmarshal(body, &decoded)).To(Succeed())
 		Expect(string(decoded["managers"])).To(Equal("[]"))
+	})
+})
+
+var _ = Describe("subject page disagreement", func() {
+	ctx := context.Background()
+
+	It("takes the subject's status from the index when the page says otherwise", func() {
+		// The page on disk says completed; the index row says in_progress. The
+		// census reads the index, so the row must NOT close on "goal page is
+		// completed" — a reader that still parsed the page would.
+		f := newFleet()
+		f.goal("Split Goal", "completed")
+		f.task("Open Task", "Split Goal", "status: in_progress\nphase: execution\n")
+		f.manager("s-split", "goal", "Split Goal", testVault)
+		f.rows.put("goal", pkg.VaultAPIRow{
+			Title: "Split Goal", Vault: testVault, Status: "in_progress",
+		})
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-split")
+		Expect(row.Bucket).NotTo(Equal(managerfleet.BucketReadyClose))
+		Expect(row.Reason).NotTo(Equal("goal page is completed"))
+	})
+
+	It("takes the subject's status from the index when the index says completed", func() {
+		// The reverse direction: the page says in_progress, the index row says
+		// completed. A reader that ignored the index would see a runnable task.
+		f := newFleet()
+		f.goal("Index Closed Goal", "in_progress")
+		f.task("Leftover Task", "Index Closed Goal", "status: next\nphase: planning\n")
+		f.manager("s-index-closed", "goal", "Index Closed Goal", testVault)
+		f.rows.put("goal", pkg.VaultAPIRow{
+			Title: "Index Closed Goal", Vault: testVault, Status: "completed",
+		})
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-index-closed")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketReadyClose))
+		Expect(row.Reason).To(Equal("goal page is completed"))
 	})
 })

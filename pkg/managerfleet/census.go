@@ -93,7 +93,7 @@ type Census struct {
 	// pages reads a subject page's status, defer date and operator flag from
 	// vault-api. Nil means every subject page is unreadable, which the reduction
 	// reports as an UNRESOLVED row rather than guessing — a daemon always wires one.
-	pages pkg.VaultTaskRows
+	pages pkg.VaultScopedTaskLister
 	base  sweepgate.Config
 	now   libtime.CurrentDateTimeGetter
 }
@@ -109,7 +109,7 @@ type Census struct {
 func NewCensus(
 	registry pkg.SessionRegistry,
 	vaults pkg.VaultLister,
-	pages pkg.VaultTaskRows,
+	pages pkg.VaultScopedTaskLister,
 	base sweepgate.Config,
 	now libtime.CurrentDateTimeGetter,
 ) *Census {
@@ -154,11 +154,14 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 		now:    stamp.Time(),
 		pages:  c.pages,
 		shared: sweepgate.NewSharedReads(),
-		// WithVaults, not the bare constructor: the page's `running` is the
-		// preferred stand-down signal and the bare reader sees only the markers.
-		// A census reading markers alone would disagree with the tick and the wake
-		// guard about whether a manager is stood down.
-		states: pkg.NewSubjectStateReaderWithVaults(cfg.WorkerManagerDir, cfg.StateDir, c.vaults, cfg.Now),
+		// WithPages, not WithVaults: the page's `running` is the preferred
+		// stand-down signal and the bare reader sees only the markers. The pages
+		// client is the SAME one this census reads the subject page through — a
+		// state reader built without it reads no page at all, so `running: false`
+		// would silently fall back to the markers and disagree with the tick.
+		states: pkg.NewSubjectStateReaderWithPages(
+			cfg.WorkerManagerDir, cfg.StateDir, c.vaults, c.pages, cfg.Now,
+		),
 	}
 	reader.vaultPaths, reader.vaultsErr = c.vaultPaths(ctx)
 	// Probe every vault root once, before the per-manager reads. A daemon that

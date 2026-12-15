@@ -42,6 +42,12 @@ func (r fixedRows) ListVault(
 	return r.byKind[kind], nil
 }
 
+// Page answers an empty record: the census reads a subject's fields from the row,
+// so no spec here needs a page body.
+func (r fixedRows) Page(_ context.Context, _, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
+
 // newManagersCensus builds a real census over a temp machine holding one live
 // goal manager with one runnable task. It returns the census and the session
 // registry directory, so a spec can take the registry away.
