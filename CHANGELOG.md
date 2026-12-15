@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.499.1
+## Unreleased
 
 - feat: **the worker keep-alive decides in Go, and its Python is deleted.** `pkg.WorkerKeepaliveDecider` ports `scripts/worker-keepalive.py`'s ladder rung for rung — terminal / operator-stop / parked / defer / no-open-boxes / goal-or-topic owner / no-recorded-id / liveness / progress-capped resume — and `newWorkerDecisions` calls it instead of execing the script. The record half was already native (`pkg/worker_keepalive_record.go`) and keeps writing the Python's ledger shape, so the cap counts across the cutover. Parity is pinned by `pkg/worker_keepalive_parity_test.go`, which replays 12 fixtures through both implementations and goes red when the Go predicate is broken. `scripts/worker-keepalive.py` and `scripts/tests/test_worker_keepalive.py` are deleted; `keeper-census.py` reports the worker leg as compiled-in, and `test_standdown_order.py` / `test_defer_date.py` drop their now-Go coverage. Task: 363d206c-f21c-414c-bd63-08d228b84491
+
+## v0.499.1
 
 - fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
