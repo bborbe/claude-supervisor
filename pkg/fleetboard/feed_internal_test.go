@@ -7,7 +7,11 @@ package fleetboard
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestPaneFailureFor is a plain test, not a Ginkgo spec: the package already has one
@@ -35,5 +39,30 @@ func TestPaneFailureFor(t *testing.T) {
 		if got := paneFailureFor(c.ctxEr); got != c.want {
 			t.Errorf("%s: paneFailureFor(%v) = %q, want %q", c.name, c.ctxEr, got, c.want)
 		}
+	}
+}
+
+// TestDefaultPostedCloser pins the posted-closer reader: without it ReclassifyIdle
+// re-derives the echo the Stop hook suppressed and the ask lands on the board twice.
+func TestDefaultPostedCloser(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Unix()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("fresh.posted.json", fmt.Sprintf(`{"ts": %d, "closer": "👤 You: do X"}`, now))
+	write("stale.posted.json", fmt.Sprintf(`{"ts": %d, "closer": "👤 You: old"}`, now-8*3600))
+
+	got := defaultPostedCloser(dir)
+	if want := NormalizeCloser("👤 You: do X"); got("fresh") != want {
+		t.Errorf("fresh: got %q, want %q", got("fresh"), want)
+	}
+	if v := got("stale"); v != "" {
+		t.Errorf("stale: got %q, want empty", v)
+	}
+	if v := got("missing"); v != "" {
+		t.Errorf("missing: got %q, want empty", v)
 	}
 }

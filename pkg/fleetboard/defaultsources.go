@@ -6,7 +6,11 @@ package fleetboard
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -92,9 +96,16 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 // (measured 2026-12-14: 83 s for one spec).
 func defaultColours(ctx context.Context) map[string]string {
 	out := map[string]string{}
+	// The registry resolves SUPERVISOR_SESSIONS_DIR then SESSIONS_DIR; the census
+	// must read the same dir, and both dirs are expanded so a `~/` override works
+	// (chunked review, 2026-12-15, chunk 4).
+	sessionsDir := os.Getenv("SUPERVISOR_SESSIONS_DIR")
+	if sessionsDir == "" {
+		sessionsDir = os.Getenv("SESSIONS_DIR")
+	}
 	cfg := fleetcolours.Config{
-		SessionsDir: os.Getenv("SESSIONS_DIR"),
-		ProjectsDir: os.Getenv("PROJECTS_DIR"),
+		SessionsDir: expandHome(sessionsDir),
+		ProjectsDir: expandHome(os.Getenv("PROJECTS_DIR")),
 	}
 	for _, r := range fleetcolours.Read(ctx, cfg, "").Rows {
 		out[r.SessionID] = r.Colour
@@ -133,6 +144,15 @@ func defaultNeedsSource(ctx context.Context, stateDir string) func() []FeedRecor
 			return nil
 		}
 		out := make([]FeedRecord, 0, len(all))
+		// A legacy `.needs.json` snapshot can carry `store_vouched: true` itself; the
+		// sweepgate record has no such field, so it is read back from the snapshot here
+		// rather than lost on the way through (chunked review, 2026-12-15, chunk 4).
+		legacyVouched := map[string]bool{}
+		for _, s := range loadSnapshots(stateDir, "needs", "", map[string]bool{}) {
+			if s.StoreVouched {
+				legacyVouched[s.SessionID] = true
+			}
+		}
 		for _, r := range all {
 			out = append(out, FeedRecord{
 				SessionID:    r.SessionID,
@@ -142,11 +162,54 @@ func defaultNeedsSource(ctx context.Context, stateDir string) func() []FeedRecor
 				State:        r.State,
 				Event:        r.Event,
 				TS:           r.TS,
-				StoreVouched: !r.Replayed && r.Mechanism != "",
+				StoreVouched: legacyVouched[r.SessionID] || (!r.Replayed && r.Mechanism != ""),
 				Replayed:     r.Replayed,
 			})
 		}
 		return out
+	}
+}
+
+// defaultPostedCloser reads `<stateDir>/<sid>.posted.json` — the closer a session
+// already posted a card for — mirroring who-needs-me's `posted_closer()`.
+//
+// Without it ReclassifyIdle re-derives the very echo the Stop hook suppressed and the
+// ask appears on the board twice (chunked review, 2026-12-15, chunk 4). A missing or
+// unreadable record returns "", which degrades to a no-op and never to a wrong
+// suppression.
+func defaultPostedCloser(stateDir string) func(string) string {
+	return func(sid string) string {
+		if sid == "" {
+			return ""
+		}
+		raw, err := os.ReadFile(filepath.Join(stateDir, sid+".posted.json")) //nolint:gosec // state dir + session id
+		if err != nil {
+			return ""
+		}
+		var rec struct {
+			TS     float64 `json:"ts"`
+			Closer string  `json:"closer"`
+		}
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return ""
+		}
+		now := float64(time.Now().Unix())
+		if math.IsNaN(rec.TS) || math.IsInf(rec.TS, 0) {
+			return ""
+		}
+		ttl := 6 * 3600.0
+		if raw := os.Getenv("ATTENTION_POSTED_CLOSER_TTL"); raw != "" {
+			if v, err := strconv.ParseFloat(raw, 64); err == nil {
+				ttl = v
+			}
+		}
+		if rec.TS > now+60 || now-rec.TS > ttl {
+			return ""
+		}
+		if rec.Closer == "" {
+			return ""
+		}
+		return NormalizeCloser(rec.Closer)
 	}
 }
 
@@ -180,6 +243,7 @@ func defaultSignals(ctx context.Context,
 		Now:            time.Now(),
 		TranscriptAge:  ages.Age,
 		FromTranscript: fromTranscript,
+		PostedCloser:   defaultPostedCloser(stateDir),
 		TaskStatus:     taskStatus,
 	})
 }
