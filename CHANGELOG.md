@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.499.1
 
 - fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
