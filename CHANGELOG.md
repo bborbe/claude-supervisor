@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.503.0
 
 - feat: **`restart-precheck`'s report and CLI half lands in `pkg/managerfleet`** — `Refuse`, `PidForSession`, `CwdFromTranscript`, `UnregisteredReport`, `RenderReport` and `RunPrecheck`, beside the eight functions that already shipped there. The 22-case capture in `testdata/restartprecheck/` now replays field by field, which is what caught the one real divergence: the answered-without-delivery error carried the bare sentinel where the Python names the item. Change set: `pkg/managerfleet/restart_precheck.go`, `pkg/managerfleet/restart_precheck_run.go`, `pkg/managerfleet/restart_precheck_test.go`, `pkg/managerfleet/restart_precheck_parity_test.go`, `pkg/managerfleet/restart_precheck_cli_parity_test.go`, `pkg/managerfleet/restart_precheck_sibling_parity_test.go`, `pkg/managerfleet/gate_answerable.go`, `CHANGELOG.md`.
 
