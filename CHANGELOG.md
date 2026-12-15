@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the MCP answer path's grace-window retry re-reads the card and reposts with the resolver it carries now.** Measured live 2026-12-15 on v0.504.1: a tier-manager park answered at card age 14 s got a claim-mismatch 409 on the first POST and `MANAGER_TIER_ANSWER_GRACE` on the claim-retry POST; after the 120 s wait the worker had resumed and released the hook's claim, so the retry carrying the old `invocation_id` was refused claim-mismatch and the answer was dropped. `answerAfterGrace` now re-reads the item after the wait and reposts with `invocation_id` while a claim is live, the session resolver otherwise. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
+
 ## v0.504.1
 
 - fix: **the headless spawn path's task lookup and the session census read the vault index projected instead of whole.** `HTTPVaultAPIClient.ListVaultFields` adds the vault-scoped field projection (`?vault=<vault>&fields=…`), and `taskRowByTitle` — the title join behind `TaskRefFromPage` and `TaskLauncher` — uses it when the rows implement the optional `VaultTaskRowsProjected` interface, falling back to `ListVault` otherwise (and for goal/topic kinds, which serve no vault filter). `sessioncensus.Source.readIndex` switches from `ListAll` to `ListFields` over the six fields its anchors read. Measured on the live index 2026-12-14: private-personal's task list is 13.98 MB full against 3.55 MB projected, and the unfiltered task list 55 MB against 12.4 MB. An `alloc_space` profile of the daemon (150 s, pid 39899, v0.493.0) put `taskRowByTitle` → `ListVault` → `get` at 1348.54 MB (26.45 %) and `sessioncensus.Source.readIndex` → `ListAll` at 845.88 MB (16.59 %). Change set: `pkg/vaultapi_client.go`, `pkg/spawn_cwd.go`, `pkg/sessioncensus/source.go`, their tests and benchmarks, `CHANGELOG.md`. Task: 8092c4c6-51cf-4060-b57d-04dfc8bad2bb
