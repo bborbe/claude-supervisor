@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package nextfocus is the Go port of `scripts/next-focus-answer.py`.
+// Package nextfocus is the Go port of the deleted next-focus-answer consumer.
 package nextfocus
 
 import (
@@ -79,27 +79,67 @@ func UnquotePayload(payload string) string {
 	if payload == "" {
 		return ""
 	}
-	if single, ok := singleQuotedToken(payload); ok {
-		return single
+	if tokens, ok := shlexSplit(payload); ok && len(tokens) == 1 {
+		return tokens[0]
 	}
 	return strings.ReplaceAll(payload, `'"'"'`, "'")
 }
 
-// singleQuotedToken strips one pair of surrounding quotes, reporting false when the text is not
-// a single quoted token.
-func singleQuotedToken(text string) (string, bool) {
-	if len(text) < 2 {
-		return "", false
+// shlexSplit is the POSIX shell word split the Python shlex.split performs for the shapes
+// payloads carry: whitespace separates words, single and double quotes group, and adjacent
+// quoted/unquoted segments concatenate into one word. ok is false on an unclosed quote, which
+// Python raises ValueError for and the caller handles by the literal escape replacement.
+func shlexSplit(text string) ([]string, bool) {
+	var tokens []string
+	var current strings.Builder
+	inToken := false
+	i := 0
+	for i < len(text) {
+		ch := text[i]
+		switch {
+		case ch == ' ' || ch == '\t' || ch == '\n':
+			if inToken {
+				tokens = append(tokens, current.String())
+				current.Reset()
+				inToken = false
+			}
+			i++
+		case ch == '\'':
+			inToken = true
+			end := strings.IndexByte(text[i+1:], '\'')
+			if end < 0 {
+				return nil, false
+			}
+			current.WriteString(text[i+1 : i+1+end])
+			i = i + 1 + end + 1
+		case ch == '"':
+			inToken = true
+			i++
+			for i < len(text) && text[i] != '"' {
+				if text[i] == '\\' && i+1 < len(text) && strings.ContainsRune(`"\\$`+"`", rune(text[i+1])) {
+					i++
+				}
+				current.WriteByte(text[i])
+				i++
+			}
+			if i >= len(text) {
+				return nil, false
+			}
+			i++
+		case ch == '\\' && i+1 < len(text):
+			inToken = true
+			current.WriteByte(text[i+1])
+			i += 2
+		default:
+			inToken = true
+			current.WriteByte(ch)
+			i++
+		}
 	}
-	first, last := text[0], text[len(text)-1]
-	if first != last || (first != '\'' && first != '"') {
-		return "", false
+	if inToken {
+		tokens = append(tokens, current.String())
 	}
-	inner := text[1 : len(text)-1]
-	if strings.ContainsRune(inner, rune(first)) {
-		return "", false
-	}
-	return inner, true
+	return tokens, true
 }
 
 // ConsumedPath is the consumed log for one vault: a slug of the vault's own name.
