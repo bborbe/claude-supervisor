@@ -269,10 +269,27 @@ sys.stdout.write("OK\tfixture\t\n")
 			}
 			topicOf, topicErr := WorkerTopicOf(ctx, vault)
 			gomega.Expect(topicErr).To(gomega.Not(gomega.HaveOccurred()))
+			ownerCtx := NewWorkerOwnerContext(ctx, vault, topicOf, fixture.Roster, nil, nil)
+			// The Python harness stubs `manager-liveness.py --state` to `OK`, so a
+			// live roster name is a definite owner there. Mirror that here: the real
+			// loop probe reads the host's state dir, where these fixture subjects have
+			// no cadence file (UNARMED), which would diverge from the stubbed reference.
+			ownerCtx.SubjectOwnership = func(kind, name string) Ownership {
+				if _, live := liveManagerName(fixture.Roster, name); live {
+					return Ownership{
+						Verdict: OwnershipOwner, Reason: "live-armed",
+						Session: SessionVerdictLive, Loop: LoopStateOK,
+					}
+				}
+				return Ownership{
+					Verdict: OwnershipNotOwner, Reason: "session-absent",
+					Session: SessionVerdictAbsent, Loop: LoopStateOK,
+				}
+			}
 			decider := NewWorkerKeepaliveDecider(
 				vault, fixture.Task,
 				func(context.Context, string) (string, error) { return fixture.Session, nil },
-				NewWorkerOwnerContext(ctx, vault, topicOf, fixture.Roster, nil, nil),
+				ownerCtx,
 			)
 			decision, decideErr := decider.Decide(ctx)
 			gomega.Expect(decideErr).To(gomega.Not(gomega.HaveOccurred()))

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bborbe/errors"
 
@@ -42,6 +43,9 @@ var workerTopicOfDirs = []string{"23 Topics", "topics"}
 func WorkerTopicOf(ctx context.Context, vaultPath string) (map[string]string, error) {
 	out := make(map[string]string)
 	for _, dir := range workerTopicOfDirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		directory := filepath.Join(vaultPath, dir)
 		entries, err := os.ReadDir(directory)
 		if err != nil {
@@ -51,12 +55,24 @@ func WorkerTopicOf(ctx context.Context, vaultPath string) (map[string]string, er
 			return nil, errors.Wrapf(ctx, err, "read topics dir %s failed", directory)
 		}
 		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !strings.HasSuffix(entry.Name(), ".md") {
 				continue
 			}
+			// ⚠️ A `*.md` entry that is a directory is NOT skipped: `owner.py` opens
+			// it and lets the OSError become `Unreadable` → `cannot-tell`. Skipping it
+			// is fail-open — an unreadable topic page would produce a clean empty map
+			// and the decider could resume a worker whose live topic manager exists.
 			raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
 			if readErr != nil {
 				return nil, errors.Wrapf(ctx, readErr, "read topic page %s failed", entry.Name())
+			}
+			if !utf8.Valid(raw) {
+				return nil, errors.Errorf(
+					ctx, "read topic page %s failed: not valid UTF-8", entry.Name(),
+				)
 			}
 			topic := strings.TrimSuffix(entry.Name(), ".md")
 			for _, subject := range declaredSubjects(string(raw)) {

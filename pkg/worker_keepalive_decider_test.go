@@ -66,7 +66,7 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 		gomega.Expect(decision.Verdict).To(gomega.Equal("resume"))
 	})
 
-	ginkgo.It("keeps the row when the topic probe cannot answer", func() {
+	ginkgo.It("answers cannot-tell when the topic probe cannot answer", func() {
 		vault := writeTask()
 		owner := OwnerContext{
 			TopicOf: map[string]string{"My Goal": "My Topic"},
@@ -85,7 +85,43 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 		).Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(decision.Verdict).To(gomega.Equal("jump"))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
+	})
+
+	ginkgo.It("hands up past a goal manager whose loop is unarmed and resumes from the fleet", func() {
+		vault := writeTask()
+		owner := OwnerContext{
+			TopicOf: map[string]string{},
+			SubjectOwnership: func(kind, name string) Ownership {
+				return Ownership{Verdict: OwnershipCannotTell, Reason: "loop-unarmed"}
+			},
+		}
+		decision, err := NewWorkerKeepaliveDecider(
+			vault, "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		).Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("resume"))
+	})
+
+	ginkgo.It("answers cannot-tell when a goal manager is date-gated (SLEEPING)", func() {
+		vault := writeTask()
+		owner := OwnerContext{
+			TopicOf: map[string]string{},
+			SubjectOwnership: func(kind, name string) Ownership {
+				return Ownership{Verdict: OwnershipCannotTell, Reason: "loop-sleeping"}
+			},
+		}
+		decision, err := NewWorkerKeepaliveDecider(
+			vault, "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		).Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
 	})
 })
 

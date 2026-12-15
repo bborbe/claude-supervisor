@@ -75,25 +75,35 @@ func NewWorkerOwnerContext(
 	namesErr, topicErr error,
 ) OwnerContext {
 	probes := DefaultOwnershipProbes()
+	ownershipOf := func(kind, name string) Ownership {
+		if namesErr != nil || topicErr != nil {
+			return Ownership{
+				Verdict: OwnershipCannotTell, Reason: "session-undecidable",
+				Session: SessionVerdictNone, Loop: LoopStateNone,
+			}
+		}
+		session := SessionVerdictAbsent
+		if _, live := liveManagerName(names, name); live {
+			session = SessionVerdictLive
+		}
+		// ⚠️ Read the loop state even when the registry name is not live: a
+		// date-gated (SLEEPING) manager whose session is absent is `cannot-tell`,
+		// not `not-owner` — the Python's `VerdictOf(ABSENT, SLEEPING)` rule — and
+		// demoting it to not-owner would resume its worker while it is only
+		// waiting on its own clock.
+		loop, detail := runLoopState(ctx, probes, name, kind, vaultPath)
+		verdict, reason := VerdictOf(session, loop)
+		return Ownership{
+			Verdict: verdict, Reason: reason, Session: session, Loop: loop, Detail: detail,
+		}
+	}
 	return OwnerContext{
-		TopicOf:         topicOf,
-		TopicUnreadable: topicErr != nil,
+		TopicOf:          topicOf,
+		TopicUnreadable:  topicErr != nil,
+		SubjectOwnership: ownershipOf,
 		SubjectLive: func(kind, name string) *bool {
-			if namesErr != nil || topicErr != nil {
-				return nil
-			}
-			session := SessionVerdictAbsent
-			if _, live := liveManagerName(names, name); live {
-				session = SessionVerdictLive
-			}
-			// ⚠️ Read the loop state even when the registry name is not live: a
-			// date-gated (SLEEPING) manager whose session is absent is `cannot-tell`,
-			// not `not-owner` — the Python's `VerdictOf(ABSENT, SLEEPING)` rule — and
-			// demoting it to not-owner would resume its worker while it is only
-			// waiting on its own clock.
-			loop, _ := runLoopState(ctx, probes, name, kind, vaultPath)
-			verdict, _ := VerdictOf(session, loop)
-			switch verdict {
+			own := ownershipOf(kind, name)
+			switch own.Verdict {
 			case OwnershipOwner:
 				owner := true
 				return &owner
@@ -202,12 +212,16 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 	}
 
 	// ⚠️ **A live lower tier defers the row, and that is the no-double-drive rule.**
-	// Only the `fleet` answer licenses a resume here. `ResolveOwner` keeps a subject
-	// when its liveness is UNANSWERABLE (`nil`), so a failed registry read never
-	// demotes a live manager to the fleet.
-	owner := ResolveOwner("task", d.Task, block, d.Owner)
-	if owner.IsFleet() {
-		owner = d.declaringTopicOwner(block)
+	// Only the `fleet` answer licenses a resume here. The walk mirrors the
+	// deleted `owner.keeper_detail()`: a definite owner keeps the row (`jump`), an
+	// undecidable rung answers `cannot-tell` (never `jump`), and only a HANDS_UP
+	// cause (`loop-unarmed`, `loop-wrong-branch`) at the goal rung continues.
+	owner, cannotTell := d.ownerWalk(block)
+	if cannotTell != nil {
+		return workerDecision("cannot-tell", fmt.Sprintf(
+			"%s %q → %s (%s); an undecidable owner read never hands the worker to the fleet leg",
+			cannotTell.Kind, cannotTell.Name, cannotTell.Ownership.Verdict, cannotTell.Ownership.Reason,
+		), ""), nil
 	}
 	if !owner.IsFleet() {
 		return workerDecision("jump", fmt.Sprintf(
@@ -255,34 +269,79 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 	), sessionID), nil
 }
 
-// declaringTopicOwner is the rung `ResolveOwner`'s TASK ladder does not walk: a
-// task whose goal's own manager is gone is still kept by the TOPIC that declares
-// that goal.
+// workerCannotTell is the undecidable rung an owner walk stopped at.
+type workerCannotTell struct {
+	Kind      string
+	Name      string
+	Ownership Ownership
+}
+
+// ownerWalk mirrors `owner.keeper_detail()`: the task's declared goals' own
+// managers, then the topics that declare those goals, then the task's own topic,
+// then the fleet.
 //
-// ⚠️ **Omitting it is a double-drive regression, not a simplification.** The
-// retired `worker-keepalive.py` walked goal manager → declaring topic → fleet
-// through `owner.keeper_detail()`; `ResolveOwner` checks a task's `goals:` for a
-// live GOAL manager and the task's OWN topic, but never a goal's declaring topic.
-// So a worker whose goal manager is dead while the goal's topic manager is live
-// read `fleet` here and was resumed by this leg — the exact second writer the
-// keep-alive exists to prevent.
-//
-// The answer keeps a topic on an UNANSWERABLE probe (`nil`), the same rule
-// `keepsAsOwner` applies: only a proven-false demotes.
-func (d *WorkerKeepaliveDecider) declaringTopicOwner(block string) Owner {
-	if d.Owner.SubjectLive == nil {
-		return FleetOwnerRef
+// ⚠️ **A `cannot-tell` rung is `cannot-tell`, never `jump`, and only a HANDS_UP
+// cause continues.** The retired `worker-keepalive.py` printed `cannot-tell` when
+// the deciding rung read `cannot-tell`; collapsing that into `jump` parked a
+// worker whose owner was merely undecidable. At the GOAL rung only a cause that
+// proves no keeper is running (`loop-unarmed`, `loop-wrong-branch`) continues the
+// walk — every other cannot-tell stops it; the topic rungs stop on any
+// cannot-tell, exactly as `keeper_detail` does.
+func (d *WorkerKeepaliveDecider) ownerWalk(block string) (Owner, *workerCannotTell) {
+	for _, goal := range goalsOf(block) {
+		if goal == "" {
+			continue
+		}
+		own := d.subjectOwnership("goal", goal)
+		if own.IsOwner() {
+			return Owner{Kind: "goal", Name: goal}, nil
+		}
+		if own.IsCannotTell() && !containsString(handsUpReasons, own.Reason) {
+			return FleetOwnerRef, &workerCannotTell{Kind: "goal", Name: goal, Ownership: own}
+		}
 	}
 	for _, goal := range goalsOf(block) {
 		topic, ok := topicOfLookup(d.Owner.TopicOf, goal)
 		if !ok || topic == "" {
 			continue
 		}
-		if live := d.Owner.SubjectLive("topic", topic); live == nil || *live {
-			return Owner{Kind: "topic", Name: topic}
+		own := d.subjectOwnership("topic", topic)
+		if own.IsOwner() {
+			return Owner{Kind: "topic", Name: topic}, nil
+		}
+		if own.IsCannotTell() {
+			return FleetOwnerRef, &workerCannotTell{Kind: "topic", Name: topic, Ownership: own}
 		}
 	}
-	return FleetOwnerRef
+	if topic, ok := topicOfLookup(d.Owner.TopicOf, d.Task); ok && topic != "" {
+		own := d.subjectOwnership("topic", topic)
+		if own.IsOwner() {
+			return Owner{Kind: "topic", Name: topic}, nil
+		}
+		if own.IsCannotTell() {
+			return FleetOwnerRef, &workerCannotTell{Kind: "topic", Name: topic, Ownership: own}
+		}
+	}
+	return FleetOwnerRef, nil
+}
+
+// subjectOwnership answers the three-way ownership verdict for one subject,
+// preferring the rich probe and falling back to SubjectLive.
+func (d *WorkerKeepaliveDecider) subjectOwnership(kind, name string) Ownership {
+	if d.Owner.SubjectOwnership != nil {
+		return d.Owner.SubjectOwnership(kind, name)
+	}
+	if d.Owner.SubjectLive == nil {
+		return Ownership{Verdict: OwnershipCannotTell, Reason: "session-undecidable"}
+	}
+	live := d.Owner.SubjectLive(kind, name)
+	if live == nil {
+		return Ownership{Verdict: OwnershipCannotTell, Reason: "session-undecidable"}
+	}
+	if *live {
+		return Ownership{Verdict: OwnershipOwner}
+	}
+	return Ownership{Verdict: OwnershipNotOwner}
 }
 
 // spent is how many resumes the cap counts for this task: 0 when the task made

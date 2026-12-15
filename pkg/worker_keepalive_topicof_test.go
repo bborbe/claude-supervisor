@@ -111,4 +111,26 @@ var _ = ginkgo.Describe("worker topic map", func() {
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(got).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("fails closed when a *.md entry cannot be read", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(
+			filepath.Join(vault, "23 Topics", "Broken.md"), 0o750,
+		)).To(gomega.Succeed())
+
+		_, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("fails closed when a topic page is not valid UTF-8", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		directory := filepath.Join(vault, "23 Topics")
+		gomega.Expect(os.MkdirAll(directory, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(directory, "Bad Topic.md"), []byte{0xff, 0xfe, 0xfd}, 0o600,
+		)).To(gomega.Succeed())
+
+		_, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
 })

@@ -48,6 +48,12 @@ type OwnerContext struct {
 	// SubjectLive answers "is a manager for this subject live?" by registry name.
 	// nil = unanswerable.
 	SubjectLive func(kind, name string) *bool
+	// SubjectOwnership answers the three-way ownership verdict for a subject
+	// (`owner` / `not-owner` / `cannot-tell`) when the caller holds the probes to
+	// tell them apart; nil falls back to SubjectLive. The worker ladder needs the
+	// distinction: a cannot-tell rung answers `cannot-tell`, and only a HANDS_UP
+	// cause (`loop-unarmed`, `loop-wrong-branch`) continues the walk.
+	SubjectOwnership func(kind, name string) Ownership
 	// SubjectLiveness answers "is the session this subject's page records alive?".
 	// nil = unanswerable.
 	SubjectLiveness func(kind, name string) *bool
