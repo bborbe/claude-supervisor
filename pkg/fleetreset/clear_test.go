@@ -101,8 +101,11 @@ var _ = Describe("fleet-reset task scan and atomic write", func() {
 		content, err := os.ReadFile(path)
 		Expect(err).To(BeNil())
 		Expect(string(content)).To(Equal("new"))
-		_, statErr := os.Stat(path + ".fleet-reset.tmp")
-		Expect(os.IsNotExist(statErr)).To(BeTrue(), "the temp sibling is renamed away")
+		info, statErr := os.Stat(path)
+		Expect(statErr).To(BeNil())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)), "not world-readable")
+		_, tmpErr := os.Stat(path + ".fleet-reset.tmp")
+		Expect(os.IsNotExist(tmpErr)).To(BeTrue(), "the temp sibling is renamed away")
 	})
 
 	It("scans task files in a stable order, skipping pages with no frontmatter", func() {

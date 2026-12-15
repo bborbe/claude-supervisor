@@ -142,4 +142,20 @@ var _ = Describe("fleet-reset stop path", func() {
 		Expect(kept).To(Equal(0), "a dry run would stop it, so it leaves nothing for this row")
 		Expect(lines[len(lines)-1]).To(ContainSubstring("would stop"))
 	})
+
+	It("reports a survivor and non-zero state when the registry entry cannot be removed", func() {
+		deps := harness([]fleetreset.RegistryEntry{entry("/r/ok.json", "s1", 42)},
+			100, 50, map[int]bool{42: true}, nil, true, false)
+		deps.Proc.Run = func(args []string) (string, int, error) {
+			if args[1] == "comm=" {
+				return "claude", 0, nil
+			}
+			return "S+", 0, nil
+		}
+		deps.Unlink = func(string) error { return errors.New("read-only dir") }
+		lines, survivors, kept := fleetreset.StopSessions(deps)
+		Expect(survivors).To(HaveLen(1))
+		Expect(kept).To(Equal(1))
+		Expect(lines[len(lines)-1]).To(ContainSubstring("could not remove registry entry"))
+	})
 })

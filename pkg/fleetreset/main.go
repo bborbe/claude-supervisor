@@ -36,7 +36,7 @@ type MainDeps struct {
 	FileCount  func(path string) int
 	Registry   func(dir string) []RegistryEntry
 	Snapshot   func(stores Stores, ids []string) *LinkState
-	Strip      func(dirs []string, dryRun bool, state *LinkState) (int, int, int)
+	Strip      func(dirs []string, dryRun bool, state *LinkState) (int, int, int, error)
 	Out        io.Writer
 }
 
@@ -51,15 +51,7 @@ func Main(args Args, deps MainDeps) int {
 			"Nothing was read and nothing was changed.\n", ConfirmToken)
 		return 2
 	}
-	if deps.Lock != nil {
-		stores := deps.Stores(args.Root)
-		release, err := deps.Lock(stores, args.DryRun)
-		if err != nil {
-			_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: lock failed: %v\n", err)
-			return 1
-		}
-		defer release()
-	}
+	stores := deps.Stores(args.Root)
 	dirs := []string{}
 	if args.StripTaskLinks {
 		dirs = deps.TaskDirs(args.TaskDirs)
@@ -69,7 +61,14 @@ func Main(args Args, deps MainDeps) int {
 			return 2
 		}
 	}
-	stores := deps.Stores(args.Root)
+	if deps.Lock != nil {
+		release, err := deps.Lock(stores, args.DryRun)
+		if err != nil {
+			_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: lock failed: %v\n", err)
+			return 1
+		}
+		defer release()
+	}
 
 	// ⚠️ The snapshot is taken BEFORE any destructive step, so a dry run and a real run
 	// decide from the same fleet state.
@@ -106,21 +105,26 @@ func Main(args Args, deps MainDeps) int {
 	_, _ = fmt.Fprintf(deps.Out, "   open-items       %d → %d\n", oiBefore, oiAfter)
 	_, _ = fmt.Fprintf(deps.Out, "   session-holds    %d → %d\n", hBefore, hAfter)
 	_, _ = fmt.Fprintf(deps.Out, "   fleet-snapshot   %d → %d\n", sBefore, sAfter)
-	if wmAfter > 0 || oiAfter > 0 || hAfter > 0 || sAfter > 0 {
+	storeFailed := wmAfter > 0 || oiAfter > 0 || hAfter > 0 || sAfter > 0
+	if storeFailed {
 		_, _ = fmt.Fprintln(deps.Out, "❌ fleet-reset: a store could not be cleared; see counts above")
-		return 1
 	}
 
+	stripFailed := false
 	if args.StripTaskLinks {
 		_, _ = fmt.Fprintln(deps.Out, "3. task-link strip (separate opt-in)")
 		_, _ = fmt.Fprintf(deps.Out, "   task dirs        %d\n", len(dirs))
-		candidates, stripped, keptLive := deps.Strip(dirs, args.DryRun, state)
+		candidates, stripped, keptLive, stripErr := deps.Strip(dirs, args.DryRun, state)
 		suffix := ""
 		if !args.DryRun {
 			suffix = " → " + strconv.Itoa(stripped) + " stripped"
 		}
 		_, _ = fmt.Fprintf(deps.Out, "   candidates       %d%s (kept live: %d)\n",
 			candidates, suffix, keptLive)
+		if stripErr != nil {
+			stripFailed = true
+			_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: task-link strip failed: %v\n", stripErr)
+		}
 	} else {
 		_, _ = fmt.Fprintln(deps.Out,
 			"3. task-link strip — NOT requested (state-only run; task files untouched)")
@@ -137,6 +141,11 @@ func Main(args Args, deps MainDeps) int {
 		}
 		_, _ = fmt.Fprintf(deps.Out, "⚠️ %d session(s) survived the stop and kept their registry "+
 			"entry: %s\n", len(survivors), strings.Join(labels, ", "))
+	}
+	if storeFailed || stripFailed {
+		return 1
+	}
+	if len(survivors) > 0 {
 		return 3
 	}
 	_, _ = fmt.Fprintf(deps.Out, "✅ fleet-reset complete%s\n",

@@ -23,7 +23,7 @@ var _ = Describe("fleet-reset strip path", func() {
 
 	deadState := func(dead map[string]bool) *fleetreset.LinkState {
 		return &fleetreset.LinkState{
-			Verdict: func(string) string { return "ABSENT" },
+			Verdict: func(string) fleetreset.Verdict { return fleetreset.VerdictAbsent },
 			Alive:   func(sid string) bool { return !dead[sid] },
 		}
 	}
@@ -65,7 +65,8 @@ var _ = Describe("fleet-reset strip path", func() {
 
 		state := deadState(map[string]bool{"b": true})
 		state.Snapshot([]string{"b"})
-		candidates, stripped, kept := fleetreset.StripTaskLinks([]string{dir}, false, state)
+		candidates, stripped, kept, err := fleetreset.StripTaskLinks([]string{dir}, false, state)
+		Expect(err).To(BeNil())
 		Expect(candidates).To(Equal(0), "a terminal task is not a candidate")
 		Expect(stripped).To(Equal(0))
 		Expect(kept).To(Equal(0))
@@ -81,14 +82,16 @@ var _ = Describe("fleet-reset strip path", func() {
 
 		state := deadState(map[string]bool{"a": true})
 		state.Snapshot([]string{"a"})
-		candidates, stripped, kept := fleetreset.StripTaskLinks([]string{dir}, true, state)
+		candidates, stripped, kept, err := fleetreset.StripTaskLinks([]string{dir}, true, state)
+		Expect(err).To(BeNil())
 		Expect(candidates).To(Equal(1))
 		Expect(stripped).To(Equal(0), "a dry run writes nothing")
 		Expect(kept).To(Equal(0))
 		content, _ := os.ReadFile(path)
 		Expect(string(content)).To(Equal(original))
 
-		_, stripped, _ = fleetreset.StripTaskLinks([]string{dir}, false, state)
+		_, stripped, _, err = fleetreset.StripTaskLinks([]string{dir}, false, state)
+		Expect(err).To(BeNil())
 		Expect(stripped).To(Equal(1))
 		content, _ = os.ReadFile(path)
 		Expect(string(content)).To(Equal("---\nstatus: next\ntags: x\n---\nbody\n"),
@@ -100,9 +103,22 @@ var _ = Describe("fleet-reset strip path", func() {
 			[]byte("---\nstatus: next\nclaude_session_id: a\n---\nbody\n"), 0o644)).To(Succeed())
 		state := deadState(map[string]bool{"a": false})
 		state.Snapshot([]string{"a"})
-		candidates, stripped, kept := fleetreset.StripTaskLinks([]string{dir}, false, state)
+		candidates, stripped, kept, err := fleetreset.StripTaskLinks([]string{dir}, false, state)
+		Expect(err).To(BeNil())
 		Expect(candidates).To(Equal(0))
 		Expect(stripped).To(Equal(0))
 		Expect(kept).To(Equal(1))
+	})
+
+	It("returns the write error instead of reporting a partial strip as success", func() {
+		path := filepath.Join(dir, "live.md")
+		Expect(os.WriteFile(path,
+			[]byte("---\nstatus: next\nclaude_session_id: a\n---\nbody\n"), 0o644)).To(Succeed())
+		Expect(os.Chmod(dir, 0o500)).To(Succeed())
+		DeferCleanup(func() { _ = os.Chmod(dir, 0o755) })
+		state := deadState(map[string]bool{"a": true})
+		state.Snapshot([]string{"a"})
+		_, _, _, err := fleetreset.StripTaskLinks([]string{dir}, false, state)
+		Expect(err).NotTo(BeNil(), "an unwritable task dir must surface, not read as complete")
 	})
 })

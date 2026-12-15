@@ -17,8 +17,10 @@ import (
 
 var _ = Describe("fleet-reset verdicts", func() {
 	It("maps every exit code the instrument defines", func() {
-		Expect(fleetreset.SessionVerdicts).To(Equal(map[int]string{
-			0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED",
+		Expect(fleetreset.SessionVerdicts).To(Equal(map[int]fleetreset.Verdict{
+			0: fleetreset.VerdictLive, 1: fleetreset.VerdictAbsent,
+			2: fleetreset.VerdictUnknown, 3: fleetreset.VerdictAmbiguous,
+			4: fleetreset.VerdictMalformed,
 		}))
 	})
 
@@ -26,17 +28,17 @@ var _ = Describe("fleet-reset verdicts", func() {
 		// ⚠️ The single most consequential rule in the file: exit 1 is BOTH the
 		// instrument's ABSENT and Python's uncaught-exception code, and ABSENT is the one
 		// verdict that authorises the destructive unlink.
-		Expect(fleetreset.VerdictFrom(1, "")).To(Equal("UNKNOWN"))
-		Expect(fleetreset.VerdictFrom(1, "Traceback (most recent call last)")).To(Equal("UNKNOWN"))
-		Expect(fleetreset.VerdictFrom(1, "ABSENT")).To(Equal("ABSENT"))
+		Expect(fleetreset.VerdictFrom(1, "")).To(Equal(fleetreset.VerdictUnknown))
+		Expect(fleetreset.VerdictFrom(1, "Traceback (most recent call last)")).To(Equal(fleetreset.VerdictUnknown))
+		Expect(fleetreset.VerdictFrom(1, "ABSENT")).To(Equal(fleetreset.VerdictAbsent))
 	})
 
 	It("passes the other codes through, and an unknown code as UNKNOWN", func() {
-		Expect(fleetreset.VerdictFrom(0, "")).To(Equal("LIVE"))
-		Expect(fleetreset.VerdictFrom(2, "")).To(Equal("UNKNOWN"))
-		Expect(fleetreset.VerdictFrom(3, "")).To(Equal("AMBIGUOUS"))
-		Expect(fleetreset.VerdictFrom(4, "")).To(Equal("MALFORMED"))
-		Expect(fleetreset.VerdictFrom(9, "")).To(Equal("UNKNOWN"))
+		Expect(fleetreset.VerdictFrom(0, "")).To(Equal(fleetreset.VerdictLive))
+		Expect(fleetreset.VerdictFrom(2, "")).To(Equal(fleetreset.VerdictUnknown))
+		Expect(fleetreset.VerdictFrom(3, "")).To(Equal(fleetreset.VerdictAmbiguous))
+		Expect(fleetreset.VerdictFrom(4, "")).To(Equal(fleetreset.VerdictMalformed))
+		Expect(fleetreset.VerdictFrom(9, "")).To(Equal(fleetreset.VerdictUnknown))
 	})
 
 	It("memoizes per id and answers UNKNOWN when the probe fails", func() {
@@ -46,19 +48,19 @@ var _ = Describe("fleet-reset verdicts", func() {
 				calls++
 				return "LIVE", "", 0, nil
 			},
-			Memo: map[string]string{},
+			Memo: map[string]fleetreset.Verdict{},
 		}
-		Expect(fleetreset.SessionVerdict(deps, "s1")).To(Equal("LIVE"))
-		Expect(fleetreset.SessionVerdict(deps, "s1")).To(Equal("LIVE"))
+		Expect(fleetreset.SessionVerdict(deps, "s1")).To(Equal(fleetreset.VerdictLive))
+		Expect(fleetreset.SessionVerdict(deps, "s1")).To(Equal(fleetreset.VerdictLive))
 		Expect(calls).To(Equal(1), "one probe per id per run")
 
 		failing := fleetreset.VerdictDeps{
 			Probe: func(string) (string, string, int, error) {
 				return "", "", 0, errors.New("probe failed")
 			},
-			Memo: map[string]string{},
+			Memo: map[string]fleetreset.Verdict{},
 		}
-		Expect(fleetreset.SessionVerdict(failing, "s2")).To(Equal("UNKNOWN"),
+		Expect(fleetreset.SessionVerdict(failing, "s2")).To(Equal(fleetreset.VerdictUnknown),
 			"an unreadable probe is not a verdict about the session")
 	})
 
@@ -71,6 +73,7 @@ var _ = Describe("fleet-reset verdicts", func() {
 		Expect(fleetreset.PidAliveGuarded(deps, 12.5)).To(BeTrue())
 		Expect(fleetreset.PidAliveGuarded(deps, true)).To(BeTrue())
 		Expect(fleetreset.PidAliveGuarded(deps, nil)).To(BeTrue())
+		Expect(fleetreset.PidAliveGuarded(deps, "42")).To(BeTrue(), "a numeric string is not a pid")
 		Expect(fleetreset.PidAliveGuarded(deps, float64(42))).To(BeFalse(), "an integer pid is judged")
 	})
 })
@@ -145,7 +148,7 @@ var _ = Describe("fleet-reset session ids and the snapshot", func() {
 	It("evaluates the snapshot eagerly and fails closed for an unknown id", func() {
 		calls := 0
 		state := &fleetreset.LinkState{
-			Verdict: func(sid string) string { calls++; return "ABSENT" },
+			Verdict: func(sid string) fleetreset.Verdict { calls++; return fleetreset.VerdictAbsent },
 			Alive:   func(sid string) bool { return false },
 		}
 		state.Snapshot([]string{"dead-1", "dead-2"})
@@ -157,7 +160,7 @@ var _ = Describe("fleet-reset session ids and the snapshot", func() {
 	It("does not call an id dead when the identity registry says it is alive", func() {
 		// The 2026-11-10 case: ABSENT alone is not evidence of death.
 		state := &fleetreset.LinkState{
-			Verdict: func(string) string { return "ABSENT" },
+			Verdict: func(string) fleetreset.Verdict { return fleetreset.VerdictAbsent },
 			Alive:   func(string) bool { return true },
 		}
 		state.Snapshot([]string{"s1"})

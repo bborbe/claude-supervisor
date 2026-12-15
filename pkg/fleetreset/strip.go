@@ -59,7 +59,7 @@ func AllSessionIDs(dirs []string) []string {
 //
 // ⚠️ **`state` must be a snapshot taken BEFORE the stop**, so a dry run and a real run decide
 // from the same measurements rather than from two different fleet states.
-func StripTaskLinks(dirs []string, dryRun bool, state *LinkState) (candidates, stripped, keptLive int) {
+func StripTaskLinks(dirs []string, dryRun bool, state *LinkState) (candidates, stripped, keptLive int, err error) {
 	rows := ScanTasks(dirs)
 	linked := make([]TaskRow, 0, len(rows))
 	for _, row := range rows {
@@ -75,17 +75,17 @@ func StripTaskLinks(dirs []string, dryRun bool, state *LinkState) (candidates, s
 	}
 	keptLive = len(linked) - len(strippable)
 	if dryRun {
-		return len(strippable), 0, keptLive
+		return len(strippable), 0, keptLive, nil
 	}
 	for _, row := range strippable {
 		newFrontmatter := row.Frontmatter
 		for _, key := range LinkKeys {
 			newFrontmatter = StripKey(newFrontmatter, key)
 		}
-		if err := WriteAtomic(row.Path, "---"+newFrontmatter+row.Rest); err != nil {
-			continue
+		if writeErr := WriteAtomic(row.Path, "---"+newFrontmatter+row.Rest); writeErr != nil {
+			return len(strippable), stripped, keptLive, writeErr
 		}
 		stripped++
 	}
-	return len(strippable), stripped, keptLive
+	return len(strippable), stripped, keptLive, nil
 }

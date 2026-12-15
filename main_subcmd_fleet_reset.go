@@ -52,12 +52,17 @@ func init() {
 				return 2
 			}
 		}
-		return fleetreset.Main(args, fleetResetDeps())
+		pattern, err := fleetResetPattern()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "❌ fleet-reset: invalid SUPERVISOR_FLEET_RESET_PROC_PATTERN: %v\n", err)
+			return 2
+		}
+		return fleetreset.Main(args, fleetResetDeps(pattern))
 	})
 }
 
 // fleetResetDeps wires the verb to the real system.
-func fleetResetDeps() fleetreset.MainDeps {
+func fleetResetDeps(pattern *regexp.Regexp) fleetreset.MainDeps {
 	proc := fleetreset.ProcDeps{
 		Self:   os.Getpid(),
 		Parent: os.Getppid(),
@@ -89,7 +94,7 @@ func fleetResetDeps() fleetreset.MainDeps {
 				Registry:      fleetreset.RegistryEntries(stores.Sessions),
 				SessionsDir:   stores.Sessions,
 				SelfSessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
-				Pattern:       fleetResetPattern(),
+				Pattern:       pattern,
 				Grace:         grace,
 				DryRun:        dryRun,
 				Unlink:        func(path string) error { return os.Remove(path) },
@@ -109,9 +114,9 @@ func fleetResetDeps() fleetreset.MainDeps {
 		FileCount:  fleetreset.FileCount,
 		Registry:   fleetreset.RegistryEntries,
 		Snapshot: func(stores fleetreset.Stores, ids []string) *fleetreset.LinkState {
-			memo := map[string]string{}
+			memo := map[string]fleetreset.Verdict{}
 			state := &fleetreset.LinkState{
-				Verdict: func(sid string) string {
+				Verdict: func(sid string) fleetreset.Verdict {
 					return fleetreset.SessionVerdict(fleetreset.VerdictDeps{
 						Probe: probeLiveness,
 						Memo:  memo,
@@ -124,7 +129,7 @@ func fleetResetDeps() fleetreset.MainDeps {
 			state.Snapshot(ids)
 			return state
 		},
-		Strip: func(dirs []string, dryRun bool, state *fleetreset.LinkState) (int, int, int) {
+		Strip: func(dirs []string, dryRun bool, state *fleetreset.LinkState) (int, int, int, error) {
 			return fleetreset.StripTaskLinks(dirs, dryRun, state)
 		},
 		Out: os.Stdout,
@@ -132,16 +137,17 @@ func fleetResetDeps() fleetreset.MainDeps {
 }
 
 // fleetResetPattern is SUPERVISOR_FLEET_RESET_PROC_PATTERN, defaulting to `claude`.
-func fleetResetPattern() *regexp.Regexp {
+// An invalid pattern is an error, never a silent fallback to the default.
+func fleetResetPattern() (*regexp.Regexp, error) {
 	pattern := os.Getenv("SUPERVISOR_FLEET_RESET_PROC_PATTERN")
 	if pattern == "" {
 		pattern = "claude"
 	}
 	compiled, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
-		return regexp.MustCompile("(?i)claude")
+		return nil, err
 	}
-	return compiled
+	return compiled, nil
 }
 
 // unusedRefs keeps the wiring honest while the four process primitives live below.

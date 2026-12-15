@@ -12,17 +12,20 @@ import (
 	"strings"
 )
 
+// Verdict is the liveness instrument's answer for one session.
+type Verdict string
+
 // The liveness instrument's verdicts.
 const (
-	VerdictLive      = "LIVE"
-	VerdictAbsent    = "ABSENT"
-	VerdictUnknown   = "UNKNOWN"
-	VerdictAmbiguous = "AMBIGUOUS"
-	VerdictMalformed = "MALFORMED"
+	VerdictLive      Verdict = "LIVE"
+	VerdictAbsent    Verdict = "ABSENT"
+	VerdictUnknown   Verdict = "UNKNOWN"
+	VerdictAmbiguous Verdict = "AMBIGUOUS"
+	VerdictMalformed Verdict = "MALFORMED"
 )
 
 // SessionVerdicts maps the instrument's exit code to its verdict.
-var SessionVerdicts = map[int]string{
+var SessionVerdicts = map[int]Verdict{
 	0: VerdictLive,
 	1: VerdictAbsent,
 	2: VerdictUnknown,
@@ -42,12 +45,12 @@ const ProbeTimeout = 20.0
 // authorises the destructive unlink.** An exit 1 that does not carry `ABSENT` on stderr is
 // therefore UNKNOWN, never ABSENT. This is the single most consequential rule in the file:
 // every other branch keeps something, and this one deletes.
-func VerdictFrom(returnCode int, stderr string) string {
+func VerdictFrom(returnCode int, stderr string) Verdict {
 	verdict, ok := SessionVerdicts[returnCode]
 	if !ok {
 		return VerdictUnknown
 	}
-	if verdict == VerdictAbsent && !strings.Contains(stderr, VerdictAbsent) {
+	if verdict == VerdictAbsent && !strings.Contains(stderr, string(VerdictAbsent)) {
 		return VerdictUnknown
 	}
 	return verdict
@@ -59,7 +62,7 @@ func VerdictFrom(returnCode int, stderr string) string {
 // every other verdict on stderr, so a stdout-only reader can only ever answer `LIVE` or
 // `UNKNOWN`. An unreadable probe is `UNKNOWN` — never `ABSENT`, which is a verdict about a
 // session rather than about the probe.
-func SessionVerdict(deps VerdictDeps, sid string) string {
+func SessionVerdict(deps VerdictDeps, sid string) Verdict {
 	if verdict, ok := deps.Memo[sid]; ok {
 		return verdict
 	}
@@ -79,7 +82,7 @@ type VerdictDeps struct {
 	// Probe runs the liveness oracle and returns stdout, stderr and the exit code.
 	Probe func(sid string) (stdout, stderr string, code int, err error)
 	// Memo is the per-run cache, shared across calls.
-	Memo map[string]string
+	Memo map[string]Verdict
 }
 
 // PidAliveGuarded delegates to the stop leg's zombie-aware `PidAlive`, behind a type guard.
@@ -88,11 +91,23 @@ type VerdictDeps struct {
 // exits non-zero, which would read as "dead" and open the strip — so a non-integer pid keeps
 // the link instead.
 func PidAliveGuarded(deps ProcDeps, pid any) bool {
-	value, ok := intField(pid)
+	value, ok := strictIntField(pid)
 	if !ok {
 		return true
 	}
 	return PidAlive(deps, value)
+}
+
+// strictIntField reads a JSON number that is an exact integer. Strings and booleans are
+// not pids.
+func strictIntField(value any) (int, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return int(typed), typed == float64(int(typed))
+	case int:
+		return typed, true
+	}
+	return 0, false
 }
 
 // IdentityRows is `{session id: pid}` from `<directory>/*.json`, or nil when it cannot be
@@ -107,13 +122,16 @@ func IdentityRows(directory string) map[string]any {
 	if err != nil || !info.IsDir() {
 		return nil
 	}
-	paths, globErr := filepath.Glob(filepath.Join(directory, "*.json"))
-	if globErr != nil {
+	entries, readDirErr := os.ReadDir(directory)
+	if readDirErr != nil {
 		return nil
 	}
 	rows := map[string]any{}
-	for _, path := range paths {
-		raw, readErr := os.ReadFile(path)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
 		if readErr != nil {
 			continue
 		}
@@ -213,7 +231,7 @@ func containsStr(values []string, target string) bool {
 // prediction would stop being the count the real run strips. **One snapshot, taken before
 // any destructive step, is what makes them agree.**
 type LinkState struct {
-	Verdict func(sid string) string
+	Verdict func(sid string) Verdict
 	Alive   func(sid string) bool
 	dead    map[string]bool
 }

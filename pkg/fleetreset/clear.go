@@ -122,10 +122,14 @@ func trimSpace(value string) string {
 // the previous file intact rather than a truncated one.
 func WriteAtomic(path, text string) error {
 	tmp := path + ".fleet-reset.tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // TaskRow is one task file the strip can touch.

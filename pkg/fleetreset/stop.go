@@ -67,6 +67,14 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 	protected := OwnPids(deps.Proc)
 	lines = append(lines, fmt.Sprintf("   registry %d entry(ies) under %s",
 		len(deps.Registry), deps.SessionsDir))
+	unlink := func(path, label string, pid int) {
+		if err := deps.Unlink(path); err != nil {
+			survivors = append(survivors, Survivor{Path: path, PID: pid, Label: label})
+			kept++
+			lines = append(lines, fmt.Sprintf("   FAILED  %s — could not remove registry entry: %v",
+				label, err))
+		}
+	}
 	for _, entry := range deps.Registry {
 		record := entry.Record
 		sid := strField(record, "sessionId", "session_id")
@@ -93,7 +101,7 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 			// entry is stale metadata and is cleared with the rest of the registry.
 			lines = append(lines, fmt.Sprintf("   stale   %s — no integer pid", label))
 			if !deps.DryRun {
-				_ = deps.Unlink(entry.Path)
+				unlink(entry.Path, label, 0)
 			}
 			continue
 		}
@@ -106,12 +114,12 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 		if !PidAlive(deps.Proc, pid) {
 			lines = append(lines, fmt.Sprintf("   stale   %s — pid %d already gone", label, pid))
 			if !deps.DryRun {
-				_ = deps.Unlink(entry.Path)
+				unlink(entry.Path, label, pid)
 			}
 			continue
 		}
 		comm := ProcComm(deps.Proc, pid)
-		if deps.Pattern != nil && !deps.Pattern.MatchString(comm) {
+		if deps.Pattern == nil || !deps.Pattern.MatchString(comm) {
 			survivors = append(survivors, Survivor{entry.Path, pid, label})
 			kept++
 			shown := comm
@@ -130,7 +138,7 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 			if errors.Is(err, ErrProcessVanished) {
 				lines = append(lines, fmt.Sprintf("   stale   %s — pid %d vanished before the signal",
 					label, pid))
-				_ = deps.Unlink(entry.Path)
+				unlink(entry.Path, label, pid)
 				continue
 			}
 			survivors = append(survivors, Survivor{entry.Path, pid, label})
@@ -141,7 +149,7 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 		}
 		if deps.WaitGone(pid, deps.Grace) {
 			lines = append(lines, fmt.Sprintf("   stopped %s — pid %d (%s)", label, pid, comm))
-			_ = deps.Unlink(entry.Path)
+			unlink(entry.Path, label, pid)
 			continue
 		}
 		// SIGKILL escalation after the grace window.
@@ -149,7 +157,7 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 			if deps.WaitGone(pid, deps.Grace) {
 				lines = append(lines, fmt.Sprintf("   stopped %s — pid %d (SIGKILL after grace)",
 					label, pid))
-				_ = deps.Unlink(entry.Path)
+				unlink(entry.Path, label, pid)
 				continue
 			}
 		}

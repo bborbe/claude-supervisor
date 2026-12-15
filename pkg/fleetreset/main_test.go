@@ -6,6 +6,7 @@ package fleetreset_test
 
 import (
 	"bytes"
+	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,7 +35,7 @@ var _ = Describe("fleet-reset main", func() {
 			FileCount:  func(string) int { return 0 },
 			Registry:   func(string) []fleetreset.RegistryEntry { return nil },
 			Snapshot:   func(fleetreset.Stores, []string) *fleetreset.LinkState { return &fleetreset.LinkState{} },
-			Strip:      func([]string, bool, *fleetreset.LinkState) (int, int, int) { return 0, 0, 0 },
+			Strip:      func([]string, bool, *fleetreset.LinkState) (int, int, int, error) { return 0, 0, 0, nil },
 			Out:        out,
 		}
 	}
@@ -76,5 +77,33 @@ var _ = Describe("fleet-reset main", func() {
 	It("prints the state-only note when the strip was not requested", func() {
 		fleetreset.Main(fleetreset.Args{Root: "/r", DryRun: true}, deps(nil, nil))
 		Expect(out.String()).To(ContainSubstring("NOT requested"))
+	})
+
+	It("reports survivors and runs the strip even when a store failed, then exits 1", func() {
+		d := deps([]fleetreset.Survivor{{Path: "/p", PID: 42, Label: "x"}}, []string{"/tasks"})
+		d.ClearFile = func(string, int, bool) (int, int) { return 1, 1 }
+		stripRan := false
+		d.Strip = func([]string, bool, *fleetreset.LinkState) (int, int, int, error) {
+			stripRan = true
+			return 0, 0, 0, nil
+		}
+		code := fleetreset.Main(fleetreset.Args{
+			Root: "/r", Confirm: fleetreset.ConfirmToken, StripTaskLinks: true,
+		}, d)
+		Expect(code).To(Equal(1))
+		Expect(stripRan).To(BeTrue())
+		Expect(out.String()).To(ContainSubstring("survived the stop"))
+	})
+
+	It("exits 1 when the task-link strip fails", func() {
+		d := deps(nil, []string{"/tasks"})
+		d.Strip = func([]string, bool, *fleetreset.LinkState) (int, int, int, error) {
+			return 1, 0, 0, errors.New("write failed")
+		}
+		code := fleetreset.Main(fleetreset.Args{
+			Root: "/r", Confirm: fleetreset.ConfirmToken, StripTaskLinks: true,
+		}, d)
+		Expect(code).To(Equal(1))
+		Expect(out.String()).To(ContainSubstring("task-link strip failed"))
 	})
 })
