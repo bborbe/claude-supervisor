@@ -202,6 +202,9 @@ var dangerousAssignmentVars = map[string]bool{
 // to the policy engine alone.
 var engineRefusedGitSubcommands = map[string]bool{
 	"status": true, "log": true, "show": true, "diff": true, "blame": true,
+	// ls-remote resolves a remote from the repository's own config, which can
+	// name a helper or an ext:: transport.
+	"ls-remote": true,
 }
 
 // gitShapeAllows reports whether a segment is a read-only git call under roots.

@@ -129,6 +129,7 @@ var _ = ginkgo.Describe("policy", func() {
 			ginkgo.Entry("git -C log", "git -C %s log --oneline -5"),
 			ginkgo.Entry("git -C diff", "git -C %s diff HEAD"),
 			ginkgo.Entry("git -C blame", "git -C %s blame HEAD"),
+			ginkgo.Entry("git -C ls-remote", "git -C %s ls-remote origin"),
 			ginkgo.Entry("git -C outside the roots", "git -C /tmp grep -n x HEAD"),
 			ginkgo.Entry("sysctl -w", "sysctl -w kern.maxproc=1"),
 			ginkgo.Entry("launchctl", "launchctl kickstart -k gui/501/x"),
