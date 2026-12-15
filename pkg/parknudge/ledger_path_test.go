@@ -17,8 +17,8 @@ import (
 
 // The ledger moved off the shared `~/.claude/state` root into the service state
 // root. These specs pin the default's per-call XDG resolution (the Go port and
-// scripts/park-nudge.py must resolve the same path) and the legacy fallback that
-// keeps a pre-move ledger suppressing its nudges.
+// the former scripts/park-nudge.py resolved the same path) and the legacy
+// fallback that keeps a pre-move ledger suppressing its nudges.
 var _ = Describe("ledger path", func() {
 	It("honours XDG_STATE_HOME per call, not at init", func() {
 		first := GinkgoT().TempDir()

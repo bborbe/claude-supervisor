@@ -1532,8 +1532,74 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
 
 		gomega.Expect(posts).To(gomega.Equal(1))
-		gomega.Expect(logs.String()).To(gomega.ContainSubstring("WARNING: attention card \"a\" close failed after grace-window retry"))
+		gomega.Expect(logs.String()).To(gomega.ContainSubstring("WARNING: attention card \"a\" close failed: grace window wait cancelled"))
 		gomega.Expect(logs.String()).ToNot(gomega.ContainSubstring("closed by answer_permission"))
+	})
+
+	// The live sequence measured 2026-12-15: the first POST got a claim-mismatch 409
+	// (a claim held the card), and the claim-retry POST carrying the item's
+	// invocation_id got MANAGER_TIER_ANSWER_GRACE because the claim landed inside the
+	// 120 s grace window. The grace wait must apply to the claim retry too, or the
+	// answer is dropped exactly as before.
+	ginkgo.It("waits out the grace window when the claim retry hits MANAGER_TIER_ANSWER_GRACE", func() {
+		base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(base.Add(100 * time.Second)))
+		card := BoardItem{
+			ItemID: "a", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-1",
+			CreatedAt:  base.Format(time.RFC3339),
+			CanRelease: true, InvocationID: "inv-1",
+		}
+		var callTimes []time.Time
+		var posts []map[string]string
+		storeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention":
+				_ = json.NewEncoder(w).Encode([]BoardItem{card})
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/a":
+				_ = json.NewEncoder(w).Encode(card)
+			case r.Method == http.MethodPost && r.URL.Path == "/api/1.0/attention/a/answer":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				posts = append(posts, body)
+				callTimes = append(callTimes, clock.Now().Time())
+				switch len(posts) {
+				case 1:
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","details":{"reason":"answer resolver does not match the live claim"}}}`))
+				case 2:
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"error":{"code":"MANAGER_TIER_ANSWER_GRACE","message":"answer failed: manager-tier answer inside the grace window","details":{"item_id":"a"}}}`))
+				default:
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{}`))
+				}
+			}
+		}))
+		defer storeServer.Close()
+
+		var waits []time.Duration
+		server := &RosterToolServer{
+			Board: NewBoardStore(storeServer.URL, nil),
+			Now:   clock,
+			Sleep: func(ctx context.Context, d time.Duration) bool {
+				waits = append(waits, d)
+				clock.SetNow(clock.Now().Add(libtime.Duration(d)))
+				return true
+			},
+		}
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(posts).To(gomega.HaveLen(3))
+		gomega.Expect(posts[0]).To(gomega.HaveKeyWithValue("resolved_by", "mgr-1"))
+		gomega.Expect(posts[1]).To(gomega.HaveKeyWithValue("invocation_id", "inv-1"))
+		gomega.Expect(posts[2]).To(gomega.HaveKeyWithValue("invocation_id", "inv-1"))
+		gomega.Expect(posts[2]).ToNot(gomega.HaveKey("resolved_by"))
+		gomega.Expect(waits).To(gomega.HaveLen(1))
+		gomega.Expect(waits[0]).To(gomega.BeNumerically(">=", 20*time.Second))
+		gomega.Expect(callTimes[2].Sub(callTimes[1]) >= 20*time.Second).To(gomega.BeTrue())
+		gomega.Expect(callTimes[2].After(base.Add(120*time.Second)) || callTimes[2].Equal(base.Add(120*time.Second))).To(gomega.BeTrue())
 	})
 
 	// Only MANAGER_TIER_ANSWER_GRACE gets the time-bounded retry. A 404 and an

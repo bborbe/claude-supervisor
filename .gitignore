@@ -21,3 +21,5 @@ gha-creds-*.json
 /dist
 /.bin/
 /.test-bin/
+__pycache__/
+*.pyc
