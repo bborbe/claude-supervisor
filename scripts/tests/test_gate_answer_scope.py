@@ -573,6 +573,107 @@ class FleetLoadTest(unittest.TestCase):
         self.assertIn("only fleet-targeted cards", why)
 
 
+class ClimbedOwnerTest(unittest.TestCase):
+    """A manager the escalation ladder climbed a card to answers it — the climbed owner.
+
+    `pkg/escalation-job.go` climbs `goal:` → `topic:` → `fleet`, and
+    `pkg/manager-wake-job.go`'s `keeps()` wakes the manager whose own tier the stored `target`
+    names. That manager did not spawn the worker and may hold no page for the producer, so the
+    spawn edge and the page checks refused it (`not this session's worker`) — measured
+    2026-12-07..12: 75 of 87 escalated tier-manager entries. The widening is scoped to the
+    stored target: a foreign target, an operator target, a worker session and self-approval
+    all still refuse.
+    """
+
+    def _goal_scope(self):
+        return _scope(
+            sessions={OTHER_SUBJECT: [ss.Entry("Task Elsewhere", "task", [OTHER_GOAL])]},
+            own_titles={"Task In Subject", GOAL},
+            self_goals=[GOAL],
+        )
+
+    def _topic_scope(self):
+        return _scope(
+            sessions={},
+            own_titles={"Task In Subject", GOAL, "Some Topic"},
+            self_goals=[GOAL],
+            self_topics=["Some Topic"],
+        )
+
+    def test_admits_a_goal_targeted_card_whose_producer_has_no_page(self):
+        admit, why = self._goal_scope().admission(NO_PAGE, SELF, target="goal:%s" % GOAL)
+        self.assertTrue(admit, why)
+        self.assertIn("climbed tier", why)
+
+    def test_admits_a_goal_targeted_card_from_a_foreign_producer(self):
+        admit, why = self._goal_scope().admission(
+            OTHER_SUBJECT, SELF, target="goal:%s" % GOAL)
+        self.assertTrue(admit, why)
+        self.assertIn("climbed tier", why)
+
+    def test_refuses_a_goal_target_for_another_goal(self):
+        admit, why = self._goal_scope().admission(
+            NO_PAGE, SELF, target="goal:%s" % OTHER_GOAL)
+        self.assertFalse(admit)
+
+    def test_admits_a_topic_targeted_card_for_its_topic_manager(self):
+        admit, why = self._topic_scope().admission(NO_PAGE, SELF, target="topic:Some Topic")
+        self.assertTrue(admit, why)
+        self.assertIn("climbed tier", why)
+
+    def test_refuses_a_topic_target_for_another_topic(self):
+        admit, why = self._topic_scope().admission(NO_PAGE, SELF, target="topic:Other Topic")
+        self.assertFalse(admit)
+
+    def test_refuses_a_fleet_target(self):
+        """`fleet` is the Fleet Manager's tier alone — handled before the climbed branch."""
+        admit, why = self._goal_scope().admission(NO_PAGE, SELF, target="fleet")
+        self.assertFalse(admit)
+
+    def test_refuses_an_operator_target(self):
+        """Fail closed: the operator-only class is never a manager's climbed tier."""
+        admit, why = self._goal_scope().admission(NO_PAGE, SELF, target="operator")
+        self.assertFalse(admit)
+
+    def test_refuses_its_own_card_on_its_own_target(self):
+        admit, why = self._goal_scope().admission(SELF, SELF, target="goal:%s" % GOAL)
+        self.assertFalse(admit)
+        self.assertIn("self-approval", why)
+
+    def test_refuses_a_worker_scoped_session_on_its_own_target(self):
+        worker = _scope(
+            sessions={}, own_titles={"Task In Subject", GOAL},
+            self_goals=[GOAL], manager=False,
+        )
+        admit, why = worker.admission(NO_PAGE, SELF, target="goal:%s" % GOAL)
+        self.assertFalse(admit)
+        self.assertIn("not a manager", why)
+
+    def test_refuses_when_the_scope_is_unresolved(self):
+        unresolved = _scope(self_goals=[GOAL])
+        admit, why = unresolved.admission(NO_PAGE, SELF, target="goal:%s" % GOAL)
+        self.assertFalse(admit)
+        self.assertIn("scope unresolved", why)
+
+    def test_verdict_admits_the_climbed_owner(self):
+        own, why = opc.verdict(SELF, NO_PAGE, {NO_PAGE: {"spawner_session_id": PEER}},
+                               scope=self._goal_scope(), target="goal:%s" % GOAL)
+        self.assertTrue(own, why)
+        self.assertIn("climbed tier", why)
+
+    def test_decide_answers_a_goal_targeted_pick_from_a_foreign_producer(self):
+        """End to end: the ownership refusal is gone, the brief gate still runs."""
+        card = _pick_card(OTHER_SUBJECT)
+        card["target"] = "goal:%s" % GOAL
+        verdict = gac.decide(
+            "item-1", card, SELF, {}, {}, set(), [], ["25 Tasks/Task Elsewhere.md"],
+            _ManagerTier, {}, opc, scope=self._goal_scope(),
+            is_human=lambda sid, led: False, live=set(),
+        )
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertIn("climbed tier", verdict["why"])
+
+
 class AdoptionTest(unittest.TestCase):
     """SC2 — a producer with NO ledger row is adopted; every fail-closed guard still holds.
 
