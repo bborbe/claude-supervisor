@@ -134,10 +134,8 @@ func ValidatedExpiresAt(raw string, now time.Time) (string, error) {
 	parsed, ok := parseISOWithOffset(normalized)
 	if !ok {
 		// ⚠️ Python's `fromisoformat` accepts a naive timestamp, so the "no timezone
-		// offset" refusal is reachable there and must stay reachable here. Go's
-		// offset-bearing layouts reject it outright, so the naive forms are probed
-		// separately before the value is called unparseable — otherwise one Python
-		// refusal class disappears.
+		// offset" refusal is reachable there; Go's offset-bearing layouts reject it
+		// outright, so the naive forms are probed separately.
 		if isNaiveISO(normalized) {
 			return "", ConfigRefusedError{Message: fmt.Sprintf(
 				"--expires-at %s carries no timezone offset, so it cannot be compared "+
