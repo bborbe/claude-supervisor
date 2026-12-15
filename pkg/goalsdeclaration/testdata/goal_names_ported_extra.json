@@ -1,0 +1,59 @@
+[
+  {
+    "label": "inline-empty-list",
+    "frontmatter": "goals: []\n",
+    "expected": []
+  },
+  {
+    "label": "inline-null",
+    "frontmatter": "goals: null\n",
+    "expected": []
+  },
+  {
+    "label": "inline-tilde",
+    "frontmatter": "goals: ~\n",
+    "expected": []
+  },
+  {
+    "label": "inline-empty-comment",
+    "frontmatter": "goals: [] # note\n",
+    "expected": []
+  },
+  {
+    "label": "duplicate-names",
+    "frontmatter": "goals:\n  - [[Alpha]]\n  - [[Alpha]]\n  - [[Beta]]\n",
+    "expected": [
+      "Alpha",
+      "Beta"
+    ]
+  },
+  {
+    "label": "escaped-apostrophe",
+    "frontmatter": "goals:\n  - '[[Bob''s goal]]'\n",
+    "expected": [
+      "Bob's goal"
+    ]
+  },
+  {
+    "label": "item-spells-empty",
+    "frontmatter": "goals:\n  - '[]'\n  - [[Alpha]]\n",
+    "expected": [
+      "Alpha"
+    ]
+  },
+  {
+    "label": "key-not-at-line-start",
+    "frontmatter": "  goals: [[Alpha]]\n",
+    "expected": []
+  },
+  {
+    "label": "key-in-a-value",
+    "frontmatter": "note: see goals: [[Alpha]]\n",
+    "expected": []
+  },
+  {
+    "label": "absent-key",
+    "frontmatter": "other: value\n",
+    "expected": []
+  }
+]
