@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.504.2
 
 - fix: **the MCP answer path's grace-window retry re-reads the card and reposts with the resolver it carries now.** Measured live 2026-12-15 on v0.504.1: a tier-manager park answered at card age 14 s got a claim-mismatch 409 on the first POST and `MANAGER_TIER_ANSWER_GRACE` on the claim-retry POST; after the 120 s wait the worker had resumed and released the hook's claim, so the retry carrying the old `invocation_id` was refused claim-mismatch and the answer was dropped. `answerAfterGrace` now re-reads the item after the wait and reposts with `invocation_id` while a claim is live, the session resolver otherwise. Change set: `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 54e24f7e-4576-4e9b-bb4b-35ada80ddf2f
 
