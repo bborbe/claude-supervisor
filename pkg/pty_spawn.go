@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 )
 
 // MultiplexerTmux is the PTY multiplexer the wrapper can own. It is the only
@@ -53,11 +54,18 @@ const (
 // the server to pid 1, which fails that observation). ServerPID is the pid of
 // that foreground server; ChildPID on the session record is the same pid.
 type MultiplexerRecord struct {
-	Kind        string    `json:"kind"`
-	Socket      string    `json:"socket"`
-	ServerPID   int       `json:"server_pid"`
-	SessionName string    `json:"session_name"`
-	StartedAt   time.Time `json:"started_at"`
+	// Kind is the multiplexer implementation, currently always MultiplexerTmux.
+	Kind string `json:"kind"`
+	// Socket is the multiplexer's control socket path inside the session state
+	// directory.
+	Socket string `json:"socket"`
+	// ServerPID is the multiplexer server process's pid; its parent is the
+	// daemon that spawned it.
+	ServerPID int `json:"server_pid"`
+	// SessionName is the multiplexer session the interactive claude runs in.
+	SessionName string `json:"session_name"`
+	// StartedAt is when the multiplexer server was spawned.
+	StartedAt time.Time `json:"started_at"`
 }
 
 // ptyEnv is the environment the wrapper-owned multiplexer runs under.
@@ -199,7 +207,7 @@ func (s *supervisor) spawnPTY(ctx context.Context, id string, options SpawnOptio
 		_, _ = server.Process.Wait()
 		_ = s.store.Remove(ctx, id)
 	}
-	if err := waitForTmuxServer(ctx, socket); err != nil {
+	if err := waitForTmuxServer(ctx, socket, s.now); err != nil {
 		cleanup()
 		return nil, err
 	}
@@ -308,11 +316,19 @@ func (s *supervisor) watchPTY(
 	cmd *exec.Cmd,
 ) {
 	for {
-		time.Sleep(ptyWatchInterval)
+		if s.ctx != nil {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-time.After(ptyWatchInterval):
+			}
+		} else {
+			time.Sleep(ptyWatchInterval)
+		}
 		if !processAlive(serverPID) {
 			break
 		}
-		if !tmuxHasSession(context.Background(), socket, sessionName) {
+		if !tmuxHasSession(socket, sessionName) {
 			_ = syscall.Kill(serverPID, syscall.SIGKILL)
 			break
 		}
@@ -335,8 +351,12 @@ func (s *supervisor) watchPTY(
 }
 
 // waitForTmuxServer polls the socket until the foreground server answers.
-func waitForTmuxServer(ctx context.Context, socket string) error {
-	deadline := time.Now().Add(ptyServerStartDeadline)
+func waitForTmuxServer(
+	ctx context.Context,
+	socket string,
+	now libtime.CurrentDateTimeGetter,
+) error {
+	deadline := now.Now().Time().Add(ptyServerStartDeadline)
 	for {
 		// #nosec G204 -- tmuxBin is a package constant and socket is a path in
 		// the daemon's own state directory.
@@ -344,7 +364,7 @@ func waitForTmuxServer(ctx context.Context, socket string) error {
 			Output(); err == nil && strings.TrimSpace(string(output)) != "" {
 			return nil
 		}
-		if time.Now().After(deadline) {
+		if now.Now().Time().After(deadline) {
 			return errors.Errorf(
 				ctx,
 				"tmux server did not answer on %s within %s",
@@ -352,7 +372,11 @@ func waitForTmuxServer(ctx context.Context, socket string) error {
 				ptyServerStartDeadline,
 			)
 		}
-		time.Sleep(ptyServerPollInterval)
+		select {
+		case <-ctx.Done():
+			return errors.Wrapf(ctx, ctx.Err(), "waiting for tmux server on %s failed", socket)
+		case <-time.After(ptyServerPollInterval):
+		}
 	}
 }
 
@@ -382,7 +406,7 @@ func tmuxNewSession(ctx context.Context, socket, sessionName, cwd, inner string)
 }
 
 // tmuxHasSession reports whether the named tmux session exists on socket.
-func tmuxHasSession(_ context.Context, socket, sessionName string) bool {
+func tmuxHasSession(socket, sessionName string) bool {
 	// #nosec G204 -- tmuxBin is a package constant; socket is in the daemon's own
 	// state directory and sessionName is "cw-" + an internally generated uuid.
 	return exec.Command(tmuxBin, "-S", socket, "has-session", "-t", sessionName).Run() == nil
