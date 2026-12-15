@@ -318,7 +318,7 @@
       "goal",
       "<PAGE>"
     ],
-    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n## Definition of Done\n\n- [x] done\n",
+    "page": "---\nstatus: in_progress\ncreated: \"2026-01-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n## Definition of Done\n\n- [x] done\n",
     "stdout": "status: in_progress\nSuccess Criteria: 3 done, 0 open\nDefinition of Done: MISSING\nVERDICT: UNMEASURABLE\n",
     "stderr": "",
     "exit": 1
@@ -330,7 +330,7 @@
       "goal",
       "<PAGE>"
     ],
-    "page": "---\nstatus: in_progress\ncreated: \"2026-12-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n**Definition of Done**\n\n- [x] done\n",
+    "page": "---\nstatus: in_progress\ncreated: \"2026-01-01\"\n---\n\n# Success Criteria\n\n- [x] **SC1** one\n- [x] **SC2** two\n\n**Definition of Done**\n\n- [x] done\n",
     "stdout": "status: in_progress\nSuccess Criteria: 3 done, 0 open\nDefinition of Done: MISSING\nVERDICT: UNMEASURABLE\n",
     "stderr": "",
     "exit": 1
