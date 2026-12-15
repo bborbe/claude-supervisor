@@ -207,6 +207,7 @@ type sweepGateFlags struct {
 	interval    *time.Duration
 	armed       *bool
 	gateVerdict *string
+	cpuprofile  *string
 }
 
 func registerSweepGateFlags() sweepGateFlags {
@@ -225,6 +226,8 @@ func registerSweepGateFlags() sweepGateFlags {
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
 		gateVerdict: flag.String("sweep-gate-gate-verdict", "",
 			"the gate's last stdout line, handed to the classify mode so a gate-level fail-open is reported once per distinct reason"),
+		cpuprofile: flag.String("sweep-gate-cpuprofile", "",
+			"write a CPU profile of the one-shot sweep-gate mode to this path; empty disables it"),
 	}
 }
 
@@ -1266,7 +1269,7 @@ func startFleetFaces(
 	// command paths that resolve one session keep the raw reader: a cached "no row"
 	// there authorises a spawn or misroutes a command.
 	ledgerSnapshot := pkg.NewLedgerSnapshot(ledger, pkg.DefaultLedgerSnapshotTTL, now)
-	startBoardDelivery(supervisor, decider, attentionURL)
+	startBoardDelivery(supervisor, decider, attentionURL, sessions)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
 	go startA2AGatePoll(ctx, a2aManager)
@@ -1310,6 +1313,7 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
+	mux.Handle("/api/1.0/fleet-set-goal", handler.FleetSetGoal(rosterServer))
 	// A wrapper-child manager is closed only with no live workers: the spawn
 	// ledger's edge against the same liveness verdicts the manager reapers read.
 	liveWorkers := pkg.NewLiveSpawnedWorkers(
@@ -1343,7 +1347,10 @@ func startFleetFaces(
 		)
 	}, ledgerSnapshot, registry, now)
 
-	startHeartbeatPoster(ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor)
+	tabRecords := startTabRecordWriter(ctx, registry, supervisor, attentionURL)
+	startHeartbeatPoster(
+		ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor, tabRecords,
+	)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag,

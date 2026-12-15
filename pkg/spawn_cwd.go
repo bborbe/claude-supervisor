@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 // Vault is one entry of `vault-cli config list --output json`.
@@ -408,6 +409,74 @@ var launcherCommentLine = regexp.MustCompile(`(?m)^[ \t]*#.*$`)
 // Anchored on both ends so a literal like `deepseek-v4-flash[1m]` is returned as
 // itself rather than being mistaken for a reference.
 var launcherModelReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$|^\$([A-Za-z_][A-Za-z0-9_]*)$`)
+
+// ResolveLauncherPath returns the absolute path of the executable a launcher
+// names, or "" when it cannot be resolved.
+//
+// A bare name is looked up through PATH, the same rule LauncherModel follows, so
+// the script a headless child is exec'd through is the one its model was read
+// from. A path is checked for being an executable file. "" rather than an error:
+// a headless spawn whose launcher cannot be resolved keeps the bare-`claude`
+// path it always had, which is a degraded child, not a refused one.
+func ResolveLauncherPath(launcher string) string {
+	launcher = strings.TrimSpace(launcher)
+	if launcher == "" {
+		return ""
+	}
+	resolved, err := exec.LookPath(launcher)
+	if err != nil {
+		return ""
+	}
+	absolute, err := filepath.Abs(resolved)
+	if err != nil {
+		return ""
+	}
+	return absolute
+}
+
+// launcherPermissionModeCarrier is the variable a cc-* launcher reads as its
+// --permission-mode override (bborbe/scripts v0.23.0 and later).
+const launcherPermissionModeCarrier = "CC_PERMISSION_MODE"
+
+// launcherPermissionModeReference matches a shell expansion of the carrier
+// (`$CC_PERMISSION_MODE` or `${CC_PERMISSION_MODE…}`), so the bare name in prose
+// does not count as reading it.
+var launcherPermissionModeReference = regexp.MustCompile(`\$\{?` + launcherPermissionModeCarrier + `\b`)
+
+// ExecLauncherPath returns the launcher a headless child may be exec'd through,
+// or "" when the child must keep the bare-`claude` path.
+//
+// On top of ResolveLauncherPath, the script must expand CC_PERMISSION_MODE
+// outside a comment line — the same comment strip ParseLauncherModel applies,
+// so `# CC_PERMISSION_MODE not supported yet` does not pass. A launcher that ignores it starts its worker in its own
+// default (`auto`) while the wrapper reports the mode it resolved — the
+// accepted-and-quietly-ignored class this repo refuses — so such a launcher is
+// not exec'd. Each fallback is logged as a warning: it is a degraded worker the
+// operator should see, not routine noise.
+func ExecLauncherPath(launcher string) string {
+	resolved := ResolveLauncherPath(launcher)
+	if resolved == "" {
+		if strings.TrimSpace(launcher) != "" {
+			glog.Warningf("launcher %q is not an executable on PATH; headless child falls back to bare claude", launcher)
+		}
+		return ""
+	}
+	// #nosec G304 -- the path is the operator's own launcher, resolved from vault-cli config.
+	raw, err := os.ReadFile(resolved)
+	if err != nil {
+		glog.Warningf("launcher %q cannot be read (%v); headless child falls back to bare claude", resolved, err)
+		return ""
+	}
+	code := launcherCommentLine.ReplaceAllString(string(raw), "")
+	if !launcherPermissionModeReference.MatchString(code) {
+		glog.Warningf(
+			"launcher %q does not read %s, so it would ignore the wrapper's permission mode; headless child falls back to bare claude",
+			resolved, launcherPermissionModeCarrier,
+		)
+		return ""
+	}
+	return resolved
+}
 
 // LauncherModel reads a launcher script and returns its model, or "".
 //

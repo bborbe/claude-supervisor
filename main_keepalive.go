@@ -22,6 +22,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
+	"github.com/bborbe/claude-supervisor/pkg/stalledtabs"
 )
 
 // startTickJobs starts the launchd-replacement lifecycle jobs and the gated
@@ -319,10 +320,39 @@ func newKeepaliveJob(
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now, logf)
 
 	return &pkg.KeepaliveJob{
-		PreSteps:   []func(context.Context) error{newPendingDrain(registry, store, now)},
+		PreSteps: []func(context.Context) error{
+			newPendingDrain(registry, store, now),
+			newRestartDeferralDrain(act, store, now, logf),
+		},
 		Procedures: procedures,
 		Logf:       logf,
 	}, nil
+}
+
+// newRestartDeferralDrain is the pre-step that re-attempts a restart whose pane
+// composer was busy when the act first ran. It is a PreStep, not a procedure,
+// because the deferral is work owed from a PRIOR tick — the same shape as the
+// pending-resume drain beside it. A successful re-attempt logs
+// `action=drain-pending result=restarted id=<uuid>`.
+func newRestartDeferralDrain(
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+	store pkg.PendingRecordStore,
+	now libtime.CurrentDateTimeGetter,
+	logf func(string),
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		restart := func(ctx context.Context, pending pkg.PendingRecord) error {
+			return act(ctx, "restart", pkg.LapsedManagerDecision{
+				Verdict:   "restart",
+				SessionID: pending.SessionID,
+				VaultPath: pending.Vault,
+				Name:      pending.Task,
+				Branch:    pending.Branch,
+			})
+		}
+		_, err := pkg.DrainRestartDeferrals(ctx, store, restart, pkg.DefaultPendingRecordMaxAge, now, logf)
+		return err
+	}
 }
 
 // newKeepaliveProcedures wires the seven keep-alive procedures.
@@ -415,7 +445,7 @@ func newKeepaliveProcedures(
 			Marker: newStoodDownMarker(registry, keepaliveVaultAPI, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(keepaliveScript("stalled-tab-restart.py"), keepaliveVaultAPI, filtered),
+			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), keepaliveVaultAPI, filtered),
 		},
 	}
 }
@@ -891,13 +921,18 @@ func newStoodDownMarker(
 
 // newStalledTabRows builds the stalled-tab row source: the fleet snapshot's rows
 // with stall_count >= 2, goal/topic pages excluded by resolved page kind, each
-// driven through `stalled-tab-restart.py --dry-run`.
+// driven through the in-process `stalledtabs` leg.
 //
-// ⚠️ **`--dry-run` is mandatory, not caution** — without it the script acts on any
-// row reading `idle` at call time, making the forbidden unattended restart
-// reachable through the snapshot-to-call window. ⚠️ **`--allow-busy-lapse` is NEVER
-// passed**: the operator ruled (2026-11-12) that it stays their own judgement, so
-// the script's answered path is the only call site that carries it.
+// ⚠️ **The leg's unattended path is a dry run by construction**, not by a flag —
+// `stalledtabs.act` always probes the executor with `--reason lapse --dry-run`
+// before it does anything else, so a row that flipped to `idle` between the
+// snapshot and the call cannot be restarted by a round that was only trying to
+// report a refusal. There is no `--dry-run` argument to pass: the Python script
+// this leg replaces never accepted one, and the tick's previous
+// `--dry-run` made argparse exit 2 on every stalled row, which
+// `ParseStalledTabRows` then read as `cannot-tell`. ⚠️ **`--restart-allow-busy` is
+// NEVER passed from here**: the operator ruled (2026-11-12) that it stays their
+// own judgement, so the leg's answered path is the only call site that carries it.
 func newStalledTabRows(
 	run pkg.KeepaliveScriptRunner,
 	pages pkg.VaultTaskRows,
@@ -989,7 +1024,6 @@ func stalledRowsForSession(
 	out, _, runErr := run(ctx,
 		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(page.Path),
 		"--session-id", sessionID, "--stall-count", strconv.Itoa(row.StallCount),
-		"--dry-run",
 	)
 	if runErr != nil {
 		return undecidable

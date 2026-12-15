@@ -23,6 +23,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // managersNow is the pinned clock, so the REST body and the tool text can be
@@ -84,7 +85,7 @@ func newManagersCensus() (*managerfleet.Census, string) {
 		fixedRows{byKind: map[string][]pkg.VaultAPIRow{
 			"goal": {{Title: "Ship It", Vault: "v1", Status: "in_progress"}},
 		}},
-		sweepgate.Config{
+		sweepgatetest.WithDiskSources(sweepgate.Config{
 			StateDir:         filepath.Join(root, "sweep-gate"),
 			SettledDir:       filepath.Join(root, "settled"),
 			FeedDir:          filepath.Join(root, "attention"),
@@ -96,7 +97,7 @@ func newManagersCensus() (*managerfleet.Census, string) {
 			ToolMarkerDir:    filepath.Join(root, "attention"),
 			TranscriptDir:    filepath.Join(root, "projects"),
 			StoreURL:         "http://127.0.0.1:1",
-		},
+		}),
 		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
 			return libtime.DateTime(managersNow)
 		}),

@@ -21,6 +21,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // deadPID is a pid no process holds, the one pkg's own registry specs use.
@@ -253,7 +254,7 @@ func newFleet() *fleet {
 	}
 	// Every directory is pinned inside the temp root, and the store URL names a
 	// port nothing listens on, so no spec reads the operator's own state.
-	f.base = sweepgate.Config{
+	f.base = sweepgatetest.WithDiskSources(sweepgate.Config{
 		StateDir:         f.state,
 		SettledDir:       filepath.Join(root, "settled"),
 		FeedDir:          filepath.Join(root, "attention"),
@@ -265,7 +266,7 @@ func newFleet() *fleet {
 		ToolMarkerDir:    filepath.Join(root, "attention"),
 		TranscriptDir:    filepath.Join(root, "projects"),
 		StoreURL:         "http://127.0.0.1:1",
-	}
+	})
 	return f
 }
 

@@ -45,7 +45,8 @@ GOAL = "Managers Unblock Their Own Workers"
 OTHER_GOAL = "Some Other Goal"
 
 
-def _scope(sessions=None, own_titles=None, reason="", self_goals=None, manager=True):
+def _scope(sessions=None, own_titles=None, reason="", self_goals=None, manager=True,
+           self_topics=None, is_fleet_manager=False):
     return ss.Scope(
         sessions if sessions is not None else {},
         {},
@@ -53,6 +54,8 @@ def _scope(sessions=None, own_titles=None, reason="", self_goals=None, manager=T
         list(self_goals or ()),
         reason,
         manager,
+        self_topics=list(self_topics or ()),
+        is_fleet_manager=is_fleet_manager,
     )
 
 
@@ -98,7 +101,12 @@ class AdmissionTest(unittest.TestCase):
         self.assertIn("2 vault pages", why)
 
     def test_refuses_everything_when_the_manager_has_no_page(self):
-        """The Fleet Manager's case: no task page of its own means no subject at all."""
+        """An UNRESOLVED scope still refuses — the fleet tier is the one that now resolves.
+
+        A session stamped on no task or goal page keeps the pre-existing refusal. The
+        registered Fleet Manager used to land here too, which is why every card it was woken
+        for escalated; `FleetTierTest` covers the branch that now resolves it instead.
+        """
         unresolved = _scope(
             sessions={IN_SUBJECT: [ss.Entry("Task In Subject", "task", [GOAL])]},
             reason="session 11111111 is stamped on no task or goal page",
@@ -260,6 +268,372 @@ class DecideTest(unittest.TestCase):
         verdict = self._decide(NO_PAGE, _OperatorTier, ["25 Tasks/Unrelated.md"])
         self.assertEqual(verdict["verdict"], gac.ESCALATE)
         self.assertIn("no vault page", verdict["why"])
+
+
+class _ManagerTier:
+    """`permission-tier.py` as the approve path needs it: every command reads `manager`."""
+
+    @staticmethod
+    def tier_for(tool, inp, allowlist):
+        return {"tier": "manager", "form": "plain", "reason": "stub"}
+
+    @staticmethod
+    def tier_for_payload(payload, allowlist):
+        return {"tier": "manager", "form": "plain", "reason": "stub"}
+
+    @staticmethod
+    def parse_payload(payload):
+        return ("Bash", "")
+
+    @staticmethod
+    def load_allowlist():
+        return {}
+
+    @staticmethod
+    def lex(cmd):
+        return [], [], {}
+
+
+def _pick_card(producer):
+    """A routine `pick` card: one recommended option, nothing operator-only in it."""
+    return {
+        "item_id": "item-1",
+        "state": "open",
+        "answer_mechanism": "message",
+        "interrupt_class": "pick",
+        "producer_kind": "session",
+        "producer_id": producer,
+        "dedup_key": "probe:one",
+        "payload": "which branch should this land on",
+        "options": [{"label": "main (recommended)", "recommended": True},
+                    {"label": "dev"}],
+        "created_at": "2026-12-13T08:00:00Z",
+    }
+
+
+def _approve_card(producer, target):
+    """A routine `command-approval:` card, targeted at `target`."""
+    return {
+        "item_id": "item-1",
+        "state": "open",
+        "answer_mechanism": "message",
+        "interrupt_class": "approve",
+        "producer_kind": "session",
+        "producer_id": producer,
+        "dedup_key": "command-approval:probe",
+        "target": target,
+        "payload": "```\nmake test\n```\ncwd: `/tmp`",
+        "options": [{"label": "run it (recommended)", "recommended": True},
+                    {"label": "skip"}],
+        "created_at": "2026-12-13T08:00:00Z",
+    }
+
+
+class TopicSubjectTest(unittest.TestCase):
+    """A topic manager's `topic:<title>` card is its own subject — SC1's target clause.
+
+    ⚠️ **The negative control is the half that matters:** a topic the manager does not declare
+    must still escalate at the target clause, or the widening became blanket admission.
+    """
+
+    TOPIC = "Fleet Services Have One Owner Each"
+
+    def setUp(self):
+        self.scope = _scope(
+            sessions={IN_SUBJECT: [ss.Entry("Task In Subject", "task", [GOAL])]},
+            own_titles={"Task In Subject", GOAL, self.TOPIC},
+            self_goals=[GOAL],
+            self_topics=[self.TOPIC],
+        )
+
+    def _decide(self, target):
+        return gac.decide(
+            "item-1", _approve_card(IN_SUBJECT, target), SELF, {}, {}, set(), [],
+            ["25 Tasks/Task In Subject.md"], _ManagerTier, {}, opc, scope=self.scope,
+            is_human=lambda sid, led: False, live=set(),
+        )
+
+    def test_manager_subjects_carries_both_kinds(self):
+        self.assertEqual(gac.manager_subjects(self.scope),
+                         {"goal:%s" % GOAL, "topic:%s" % self.TOPIC})
+
+    def test_a_goal_target_is_still_answerable(self):
+        """The pre-existing arm must not regress while the topic kind is added."""
+        verdict = self._decide("goal:" + GOAL)
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+
+    def test_a_topic_targeted_card_is_answerable(self):
+        verdict = self._decide("topic:" + self.TOPIC)
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertEqual(verdict["target"], "topic:" + self.TOPIC)
+
+    def test_an_undeclared_topic_target_still_escalates(self):
+        verdict = self._decide("topic:Some Other Topic")
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertIn("not this manager's subject", verdict["why"])
+
+    def test_an_unresolved_scope_carries_no_subjects(self):
+        self.assertEqual(gac.manager_subjects(_scope()), set())
+
+
+class FleetTierTest(unittest.TestCase):
+    """The registered Fleet Manager answers what the escalation ladder routed to it.
+
+    `pkg/escalation-job.go:143` climbs a `goal:` card with no topic straight to `fleet`, and
+    `pkg/manager-wake-job.go`'s `keeps()` then routes it to this manager ALONE. Before this
+    branch the answerer refused it by construction — the fleet manager is stamped on no task
+    or goal page, so its scope never resolved. Measured 2026-12-14: 68 of 70 gate-answer
+    verdicts for the fleet manager escalated, 47 on exactly that reason.
+
+    ⚠️ **The negatives are the half that matters.** The widening is scoped to the stored
+    `target`, so a fleet manager still refuses another subject's card, and every other
+    manager still refuses a `fleet` card.
+    """
+
+    def _fleet_scope(self):
+        return _scope(
+            sessions={
+                IN_SUBJECT: [ss.Entry("Task In Subject", "task", [GOAL])],
+                OTHER_SUBJECT: [ss.Entry("Task Elsewhere", "task", [OTHER_GOAL])],
+            },
+            own_titles={"Task In Subject", GOAL},
+            self_goals=[GOAL],
+            is_fleet_manager=True,
+        )
+
+    def test_admits_a_fleet_targeted_card(self):
+        admit, why = self._fleet_scope().admission(IN_SUBJECT, SELF, target="fleet")
+        self.assertTrue(admit, why)
+        self.assertIn("fleet tier", why)
+
+    def test_admits_a_fleet_card_whose_producer_has_no_page(self):
+        """The unowned class is exactly what the fleet tier exists for."""
+        admit, why = self._fleet_scope().admission(NO_PAGE, SELF, target="fleet")
+        self.assertTrue(admit, why)
+
+    def test_refuses_a_goal_targeted_card_even_from_an_in_scope_producer(self):
+        """The refusal is explicit, not a page miss.
+
+        `load()`'s fleet branch puts EVERY goal in `own_titles`, so the page checks would
+        admit any producer under some goal. The target gate must refuse it before they run,
+        or the fleet manager could answer a lower tier's fresh card.
+        """
+        admit, why = self._fleet_scope().admission(
+            IN_SUBJECT, SELF, target="goal:%s" % GOAL)
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
+
+    def test_refuses_a_topic_targeted_card(self):
+        admit, why = self._fleet_scope().admission(
+            IN_SUBJECT, SELF, target="topic:Some Topic")
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
+
+    def test_refuses_an_unset_target(self):
+        admit, why = self._fleet_scope().admission(IN_SUBJECT, SELF)
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
+
+    def test_refuses_its_own_card_even_on_a_fleet_target(self):
+        admit, why = self._fleet_scope().admission(SELF, SELF, target="fleet")
+        self.assertFalse(admit)
+        self.assertIn("self-approval", why)
+
+    def test_a_non_fleet_manager_refuses_a_fleet_card(self):
+        """Negative control: the widening is the registration, not the target alone."""
+        admit, why = _resolved_scope().admission(NO_PAGE, SELF, target="fleet")
+        self.assertFalse(admit)
+        self.assertIn("no vault page", why)
+
+    def test_verdict_passes_the_target_through(self):
+        own, why = opc.verdict(SELF, NO_PAGE, {NO_PAGE: {"spawner_session_id": PEER}},
+                               scope=self._fleet_scope(), target="fleet")
+        self.assertTrue(own, why)
+        self.assertIn("fleet tier", why)
+
+    def test_manager_subjects_carries_fleet_only_for_the_fleet_manager(self):
+        """⚠️ `{"fleet"}` and nothing else — `self_goals` is every goal, so deriving
+        subjects from it would hand a fleet-spawned worker's goal-targeted approve card
+        to the fleet manager, bypassing the fleet-only admission contract."""
+        self.assertEqual(gac.manager_subjects(self._fleet_scope()), {"fleet"})
+        self.assertEqual(gac.manager_subjects(_resolved_scope()), {"goal:%s" % GOAL})
+
+    def test_a_fleet_approve_card_is_answerable(self):
+        verdict = gac.decide(
+            "item-1", _approve_card(IN_SUBJECT, "fleet"), SELF, {}, {}, set(), [],
+            ["25 Tasks/Task In Subject.md"], _ManagerTier, {}, opc,
+            scope=self._fleet_scope(), is_human=lambda sid, led: False, live=set(),
+        )
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertEqual(verdict["target"], "fleet")
+
+
+class FleetRegistrationTest(unittest.TestCase):
+    """`fleet_manager_sid()` — the latest `resolved_at` wins, so a stale row inherits nothing."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self._orig = ss._worker_manager_dir
+        ss._worker_manager_dir = lambda: self.tmp.name
+
+    def tearDown(self):
+        ss._worker_manager_dir = self._orig
+        self.tmp.cleanup()
+
+    def _write(self, sid, branch, resolved_at):
+        import json
+        with open(os.path.join(self.tmp.name, sid + ".json"), "w", encoding="utf-8") as fh:
+            json.dump({"branch": branch, "resolved_at": resolved_at}, fh)
+
+    def test_picks_the_latest_registration(self):
+        self._write("old", "fleet", "2026-12-14T08:55:06+00:00")
+        self._write("new", "fleet", "2026-12-14T13:55:52+00:00")
+        self.assertEqual(ss.fleet_manager_sid(), "new")
+
+    def test_ignores_other_branches(self):
+        self._write("goal", "goal", "2026-12-14T23:00:00+00:00")
+        self._write("fleet", "fleet", "2026-12-14T08:00:00+00:00")
+        self.assertEqual(ss.fleet_manager_sid(), "fleet")
+
+    def test_returns_empty_with_no_registration(self):
+        self.assertEqual(ss.fleet_manager_sid(), "")
+
+    def test_worker_manager_dir_honours_the_env_override(self):
+        """`SUPERVISOR_WORKER_MANAGER_DIR` — the same override its writer reads.
+
+        A reader pointed at a different directory than the writer is a silent no-op, and
+        the scripted E2E drives this path through that variable. ⚠️ Restores `self._orig`
+        (the REAL function saved in setUp), never `ss._worker_manager_dir` — that is the
+        patched lambda, so restoring it left the override unexercised.
+        """
+        import os as _os
+        saved_env = _os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR")
+
+        def restore():
+            ss._worker_manager_dir = self._orig
+            if saved_env is None:
+                _os.environ.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
+            else:
+                _os.environ["SUPERVISOR_WORKER_MANAGER_DIR"] = saved_env
+
+        self.addCleanup(restore)
+        ss._worker_manager_dir = self._orig  # the real function, not the patched one
+        _os.environ["SUPERVISOR_WORKER_MANAGER_DIR"] = self.tmp.name
+        self._write("fleetenv", "fleet", "2026-12-14T09:00:00+00:00")
+        self.assertEqual(ss.fleet_manager_sid(), "fleetenv")
+
+
+class FleetLoadTest(unittest.TestCase):
+    """`load()` end-to-end for the registered Fleet Manager — the bug FleetTierTest missed.
+
+    ⚠️ `FleetTierTest` builds `Scope` directly, so it cannot see what `load()` passes as the
+    `manager` positional arg. The fleet branch once set a local `manager_scope = True`
+    instead of `manager = True`, so `manager_scope` stayed False and `admission()` refused
+    every fleet-targeted card — the fix was a no-op while the direct-construction tests
+    were green. This drives `load()` over a stub vault.
+    """
+
+    FLEET = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    WORKER = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+
+    def setUp(self):
+        import json
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self._orig = ss._worker_manager_dir
+        ss._worker_manager_dir = lambda: self.tmp.name
+        vault = os.path.join(self.tmp.name, "vault")
+        os.makedirs(os.path.join(vault, "24 Goals"))
+        os.makedirs(os.path.join(vault, "25 Tasks"))
+        with open(os.path.join(vault, "24 Goals", "Some Goal.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\npage_type: goal\n---\n\n# Tasks\n\n- [[Some Task]]\n")
+        with open(os.path.join(vault, "25 Tasks", "Some Task.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\npage_type: task\ngoals:\n  - '[[Some Goal]]'\n---\n\nbody\n")
+        with open(os.path.join(self.tmp.name, self.FLEET + ".json"), "w", encoding="utf-8") as fh:
+            json.dump({"branch": "fleet", "resolved_at": "2026-12-14T09:00:00+00:00"}, fh)
+        self.vault = vault
+
+    def tearDown(self):
+        ss._worker_manager_dir = self._orig
+        self.tmp.cleanup()
+
+    def test_load_gives_the_fleet_manager_a_manager_scope(self):
+        scope = ss.load(self.FLEET, vault_paths=[self.vault])
+        self.assertTrue(scope.manager_scope, scope.reason)
+        self.assertTrue(scope.is_fleet_manager)
+        admit, why = scope.admission(self.WORKER, self.FLEET, target="fleet")
+        self.assertTrue(admit, why)
+        self.assertIn("fleet tier", why)
+
+    def test_load_still_refuses_a_non_fleet_target_for_the_fleet_manager(self):
+        scope = ss.load(self.FLEET, vault_paths=[self.vault])
+        admit, why = scope.admission(self.WORKER, self.FLEET, target="goal:Some Goal")
+        self.assertFalse(admit)
+        self.assertIn("only fleet-targeted cards", why)
+
+
+class AdoptionTest(unittest.TestCase):
+    """SC2 — a producer with NO ledger row is adopted; every fail-closed guard still holds.
+
+    ⚠️ **Adoption is the `why` PREFIX, not the absence of a refusal.** A reworded escalate path
+    would satisfy "no longer begins `not this session's worker:`" while still refusing the
+    card, so each positive case asserts `adopted:` and each negative case asserts the refusal
+    prefix.
+    """
+
+    def _decide(self, ledger, live, producer=PEER, self_id=SELF):
+        return gac.decide(
+            "item-1", _pick_card(producer), self_id, ledger, {}, set(), [],
+            ["25 Tasks/Task In Subject.md"], _ManagerTier, {}, opc,
+            scope=_scope(), is_human=lambda sid, led: False, live=live,
+        )
+
+    def test_an_absent_ledger_row_is_adopted(self):
+        verdict = self._decide({}, set())
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertTrue(verdict["why"].startswith("adopted:"), verdict["why"])
+
+    def test_an_unreadable_ledger_still_escalates(self):
+        verdict = self._decide(None, set())
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_a_row_naming_no_spawner_still_escalates(self):
+        verdict = self._decide({PEER: {}}, set())
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_an_unreadable_registry_still_escalates(self):
+        verdict = self._decide({}, None)
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_its_own_card_is_never_adopted(self):
+        """Self-approval stays refused — `Scope.admission()` refuses it and so must this arm."""
+        verdict = self._decide({}, set(), producer=SELF, self_id=SELF)
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_its_own_card_is_never_adopted_even_with_a_dead_spawner(self):
+        """⚠️ THE GUARD SITS ABOVE BOTH ARMS, and this is the case that proves it.
+
+        A session's own ledger row names ITS spawner, so for its own card the spawn-edge check
+        fails ("spawned by X, not this session") and `Scope.admission()` refuses explicitly as
+        self-approval. If the dead-spawner arm could still fire there, a manager whose own row
+        names a spawner that has since died would adopt and answer its own card — the exact
+        self-approval the scope layer refuses.
+        """
+        verdict = self._decide({SELF: {"spawner_session_id": NO_PAGE}}, set(),
+                               producer=SELF, self_id=SELF)
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_the_shipped_dead_spawner_arm_still_adopts(self):
+        """The 2026-11-19 arm is extended, never re-implemented — it must still fire."""
+        verdict = self._decide({PEER: {"spawner_session_id": NO_PAGE}}, set())
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertTrue(verdict["why"].startswith("adopted: spawner"), verdict["why"])
 
 
 if __name__ == "__main__":

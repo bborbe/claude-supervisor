@@ -78,6 +78,40 @@ def run(item=None, ledger=None, claims=None, holds=None, sessions=None, task_fil
     )
 
 
+class LedgerStates(unittest.TestCase):
+    """The dedup ledger must not claim a gate the store never settled.
+
+    Measured 2026-12-13: the arm returned `FAILED: store returned 400`, and the
+    script recorded `answered` regardless of the exit code — so the next run read
+    `skip | already handled (answered answerable)` for a card that was still open.
+    """
+
+    def test_a_failed_answer_stays_answerable(self):
+        first = run()
+        seen = {ITEM: {"state": "failed", "verdict": gac.ANSWERABLE, "expect": first["expect"]}}
+        out = run(seen=seen, answering=True, expect=first["expect"])
+        self.assertNotEqual(out["verdict"], gac.SKIP, out)
+
+    def test_an_answered_entry_is_not_reanswerable(self):
+        first = run()
+        seen = {ITEM: {"state": "answered", "verdict": gac.ANSWERABLE, "expect": first["expect"]}}
+        out = run(seen=seen, answering=True, expect=first["expect"])
+        self.assertEqual(out["verdict"], gac.SKIP, out)
+
+    def test_exit_zero_is_answered(self):
+        self.assertEqual(gac.ledger_state_for_exit(0), ("answered", "delivered"))
+
+    def test_exit_three_is_recorded_not_failed(self):
+        # `ExitNotDelivered`: the store TOOK the write, only delivery is unconfirmed.
+        # Recording `failed` reported a settled card as still open and re-answerable,
+        # which the store then refuses `ALREADY_ANSWERED` — review finding, 2026-12-13.
+        self.assertEqual(gac.ledger_state_for_exit(3), ("answered", "unconfirmed"))
+
+    def test_exit_one_and_two_and_four_are_failed(self):
+        for rc in (1, 2, 4):
+            self.assertEqual(gac.ledger_state_for_exit(rc), ("failed", ""), rc)
+
+
 class Answerable(unittest.TestCase):
     def test_allowlist_tier_own_worker(self):
         out = run()
@@ -1090,3 +1124,45 @@ class ContractKindCoverageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyLedgerFallback(unittest.TestCase):
+    """The dedup ledger moved off ~/.claude/state; an item judged before the move
+    stays a skip, and an explicit SUPERVISOR_GATE_ANSWER_DIR reads no legacy file."""
+
+    def _ledger(self, tmp, legacy_items, override=None):
+        current_dir = os.path.join(tmp, "current")
+        legacy_dir = os.path.join(tmp, "legacy")
+        os.makedirs(legacy_dir, exist_ok=True)
+        if legacy_items is not None:
+            with open(os.path.join(legacy_dir, SELF + ".json"), "w", encoding="utf-8") as fh:
+                json.dump({"items": legacy_items}, fh)
+        env = {"SUPERVISOR_GATE_ANSWER_DIR": override} if override else {}
+        with mock.patch.dict(os.environ, env, clear=False):
+            if not override:
+                os.environ.pop("SUPERVISOR_GATE_ANSWER_DIR", None)
+            with mock.patch.object(gac, "LEDGER_DIR", current_dir), \
+                 mock.patch.object(gac, "LEGACY_LEDGER_DIR", legacy_dir):
+                with gac.Ledger(gac.ledger_path(SELF)) as book:
+                    items = dict(book.items or {})
+                saved_path = os.path.join(current_dir, SELF + ".json")
+                saved = None
+                if os.path.isfile(saved_path):
+                    with open(saved_path, encoding="utf-8") as fh:
+                        saved = json.load(fh)
+        return items, saved
+
+    def test_reads_the_legacy_ledger_when_the_current_one_is_absent(self):
+        import time
+        tmp = tempfile.mkdtemp()
+        items, saved = self._ledger(tmp, {ITEM: {"verdict": "allow", "at": time.time()}})
+        self.assertIn(ITEM, items)
+        # The next save migrates the entry to the current ledger.
+        self.assertIsNotNone(saved)
+        self.assertIn(ITEM, saved["items"])
+
+    def test_an_explicit_ledger_dir_does_not_read_the_legacy_file(self):
+        tmp = tempfile.mkdtemp()
+        override = os.path.join(tmp, "explicit")
+        items, _saved = self._ledger(tmp, {ITEM: {"verdict": "allow", "at": 1}}, override=override)
+        self.assertEqual({}, items)

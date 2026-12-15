@@ -1,0 +1,96 @@
+[
+  {
+    "label": "bare-block",
+    "frontmatter": "goals:\n  - [[Alpha]]\n  - [[Beta]]\n",
+    "expected": [
+      "Alpha",
+      "Beta"
+    ]
+  },
+  {
+    "label": "quoted-block",
+    "frontmatter": "goals:\n  - '[[Alpha]]'\n  - '[[Beta]]'\n",
+    "expected": [
+      "Alpha",
+      "Beta"
+    ]
+  },
+  {
+    "label": "nested-dash",
+    "frontmatter": "goals:\n  - - [[Alpha]]\n",
+    "expected": [
+      "Alpha"
+    ]
+  },
+  {
+    "label": "inline-flow",
+    "frontmatter": "goals: ['[[Alpha]]', '[[Beta]]']\n",
+    "expected": [
+      "Alpha",
+      "Beta"
+    ]
+  },
+  {
+    "label": "inline-bare",
+    "frontmatter": "goals: Alpha, Beta\n",
+    "expected": [
+      "Alpha, Beta"
+    ]
+  },
+  {
+    "label": "alias-and-heading",
+    "frontmatter": "goals:\n  - '[[Alpha|A]]'\n  - '[[Beta#Section]]'\n",
+    "expected": [
+      "Alpha",
+      "Beta"
+    ]
+  },
+  {
+    "label": "apostrophe-in-name",
+    "frontmatter": "goals:\n  - \"[[The Manager Loop's Coverage Step]]\"\n  - '[[Beta]]'\n",
+    "expected": [
+      "The Manager Loop's Coverage Step",
+      "Beta"
+    ]
+  },
+  {
+    "label": "hash-inside-wikilink",
+    "frontmatter": "goals:\n  - '[[Alpha#Heading]]'\n",
+    "expected": [
+      "Alpha"
+    ]
+  },
+  {
+    "label": "comment-after-item",
+    "frontmatter": "goals:\n  - '[[Alpha]]' # note\n  - '[[Beta]]'\n",
+    "expected": [
+      "Alpha",
+      "Beta"
+    ]
+  },
+  {
+    "label": "comma-inside-quotes",
+    "frontmatter": "goals: ['[[Name, With Comma]]', '[[Beta]]']\n",
+    "expected": [
+      "Name, With Comma",
+      "Beta"
+    ]
+  },
+  {
+    "label": "name-starts-with-dash",
+    "frontmatter": "goals:\n  - '[[-Dash Name]]'\n",
+    "expected": [
+      "-Dash Name"
+    ]
+  },
+  {
+    "label": "empty",
+    "frontmatter": "goals:\n",
+    "expected": []
+  },
+  {
+    "label": "no-goals-key",
+    "frontmatter": "other: value\n",
+    "expected": []
+  }
+]

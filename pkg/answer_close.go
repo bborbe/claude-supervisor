@@ -6,9 +6,14 @@ package pkg
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
+	"time"
 )
+
+// claimPollInterval is how long awaitCardClaim waits between item re-reads.
+const claimPollInterval = 200 * time.Millisecond
 
 // closeSettledCard closes the attention card that a manager's answer_permission
 // settled, so the store stops showing a gate nobody can answer.
@@ -58,14 +63,53 @@ func (s *RosterToolServer) closeSettledCard(
 		log.Printf("attention card close skipped for %q: %d open permission cards (need exactly 1)", producerID, len(cards))
 		return
 	}
-	if err := s.Board.Answer(
-		ctx, cards[0].ItemID, "supervisor", resolvedBy, behavior, question.RequestID,
-	); err != nil {
-		log.Printf("WARNING: attention card %q close failed: %v", cards[0].ItemID, err)
+	itemID := cards[0].ItemID
+	err = s.Board.Answer(ctx, itemID, "supervisor", resolvedBy, behavior, question.RequestID, "")
+	if err == nil {
+		log.Printf("attention card %q closed by answer_permission (%s, request %s)",
+			itemID, behavior, question.RequestID)
 		return
 	}
-	log.Printf("attention card %q closed by answer_permission (%s, request %s)",
-		cards[0].ItemID, behavior, question.RequestID)
+	// A claim landed between the open-list read and the POST, so the store refused the
+	// session resolver with a claim-mismatch 409. Apply the CLI path's bounded repair:
+	// re-read the item and repost ONCE naming its invocation_id. A second refusal is
+	// reported, not looped, and any refusal that is not the claim-mismatch is not
+	// retried at all.
+	var mismatch *claimMismatchError
+	if !errors.As(err, &mismatch) {
+		log.Printf("WARNING: attention card %q close failed: %v", itemID, err)
+		return
+	}
+	fresh, ok := s.awaitCardClaim(ctx, itemID)
+	if !ok {
+		log.Printf("WARNING: attention card %q close failed: claim mismatch and no invocation claim became releasable", itemID)
+		return
+	}
+	if retryErr := s.Board.Answer(
+		ctx, itemID, "supervisor", "", behavior, question.RequestID, fresh.InvocationID,
+	); retryErr != nil {
+		log.Printf("WARNING: attention card %q close failed after claim retry: %v", itemID, retryErr)
+		return
+	}
+	log.Printf("attention card %q closed by answer_permission after claim retry (%s, request %s)",
+		itemID, behavior, question.RequestID)
+}
+
+// awaitCardClaim re-reads the item until the store reports its claim releasable, or the
+// context budget expires. Bounded on purpose: a claim that never becomes releasable must
+// be reported, not waited on.
+func (s *RosterToolServer) awaitCardClaim(ctx context.Context, itemID string) (BoardItem, bool) {
+	for {
+		fresh, err := s.Board.Get(ctx, itemID)
+		if err == nil && fresh.CanRelease && fresh.InvocationID != "" {
+			return fresh, true
+		}
+		select {
+		case <-ctx.Done():
+			return BoardItem{}, false
+		case <-time.After(claimPollInterval):
+		}
+	}
 }
 
 // settledCards returns every open permission card a producer holds that belongs

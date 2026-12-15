@@ -10,6 +10,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bborbe/errors"
 )
@@ -75,6 +76,32 @@ func isAllowedSlashCommand(command string) bool {
 	return allowedSlashCommands.Contains(command) ||
 		allowedMCPReconnectPattern.MatchString(command) ||
 		isSessionSettingSlashCommand(command)
+}
+
+// isAllowedGoalCommand reports whether command is a `/goal <condition>` line the
+// goal path itself would accept.
+//
+// It is deliberately NOT folded into allowedSlashCommands: `/goal` carries free
+// text, so admitting it there would let run_slash_command and fleet_slash_command
+// arm a goal without set_goal's validation or the fleet goal verb's per-session
+// report. The inbox is the one place that must accept the line, because a busy
+// headless child's goal is written at its next turn boundary instead of now.
+//
+// The checks mirror ValidateGoalCondition: the prefix, a non-empty condition, no
+// line break, and at most MaxGoalConditionLength runes.
+func isAllowedGoalCommand(command string) bool {
+	condition, ok := strings.CutPrefix(command, "/goal ")
+	if !ok {
+		return false
+	}
+	if strings.ContainsAny(condition, "\r\n") {
+		return false
+	}
+	condition = strings.TrimSpace(condition)
+	if condition == "" {
+		return false
+	}
+	return utf8.RuneCountInString(condition) <= MaxGoalConditionLength
 }
 
 // isSessionSettingSlashCommand reports whether command changes a session's own
