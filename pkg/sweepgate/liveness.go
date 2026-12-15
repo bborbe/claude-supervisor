@@ -489,15 +489,16 @@ func wnmRecord(rec FeedRecord) wnmsurface.Record {
 
 // wnmDetail converts a feed record's Detail to the wnmsurface record's Detail.
 //
-// A one-line `👤 You:` detail carries nothing but the closer verb, so it is
-// reduced the way the reference reduces a transcript closer line. A multi-line
-// detail is kept whole: the parked-verb and peer-pane predicates read the record's
-// detail in full, as the reference does.
+// wnmsurface reads one Detail for every predicate, while the reference reads the
+// transcript's closer line for the reapable branch and the record's detail for the
+// parked-verb and peer-pane branches. A detail that renders a closer line is
+// therefore prefixed with that line: the reapable branch matches the closer verb
+// from the front, and the other branches still see the whole detail.
 func wnmDetail(detail string) string {
-	if strings.Contains(detail, "\n") {
-		return detail
+	if closer := wnmsurface.CloserLine(detail); closer != "" {
+		return closer + "\n" + detail
 	}
-	return closerLine(detail)
+	return detail
 }
 
 // closerLine mirrors the reference's `_closer_line` over a record's Detail.

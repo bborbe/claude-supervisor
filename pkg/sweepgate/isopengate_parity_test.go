@@ -220,3 +220,28 @@ var _ = ginkgo.Describe("closerLine", func() {
 		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
 	})
 })
+
+// A multi-line panel detail still feeds both the closer-line branch (reapable)
+// and the whole-detail branches (parked verb, peer pane).
+var _ = ginkgo.Describe("multi-line Detail", func() {
+	ginkgo.It("makes a multi-line close gate reapable on a completed task", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "some prose\n👤 You: approve: /vault-cli:session-close",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("still sees a peer pane named outside the closer line", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Pane:   "17",
+			Detail: "👤 You: review: first\nsee pane 285 for the approval",
+		}
+		open := map[string]struct{}{"285": {}}
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{Panes: open})).To(gomega.BeFalse())
+	})
+})
