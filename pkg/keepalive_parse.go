@@ -30,9 +30,9 @@ func ParseTopicKeepaliveVerdict(ctx context.Context, output string) (string, err
 	return "", errors.New(ctx, "keepalive printed no verdict")
 }
 
-// ParseParkNudges reads `park-nudge.py`'s `NUDGE` lines.
+// ParseParkNudges reads the former `park-nudge.py`'s `NUDGE` lines.
 //
-// Shape, from `park-nudge.py`'s `NUDGE` output — the claude-wrapper keepalive
+// Shape, from that script's `NUDGE` output — the claude-wrapper keepalive
 // tick's park-nudge leg:
 //
 //	NUDGE <session-id> quiet <N>m (<name>) :: <message>
