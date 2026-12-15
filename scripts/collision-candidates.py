@@ -136,7 +136,7 @@ def distinctive_tokens(title):
 
 def clean_repo(token):
     """A repo slug `owner/repo`, or None when the token is a path or branch."""
-    token = token.strip().strip("`").strip().strip('"').strip("'")
+    token = token.strip().strip("`").strip().strip('"').strip("'").rstrip(".,;:")
     if token.count("/") != 1:
         return None
     owner, repo = token.split("/", 1)
@@ -194,9 +194,12 @@ def parse_task(text, title):
             repos.add(repo)
         # Pair each PR number with the nearest repo mention on the line, so a
         # line naming two repos does not attach its PRs to both.
+        url_spans = [(m.start(), m.end()) for m in GITHUB_PR.finditer(line)]
         for match in PR_NUMBER.finditer(line):
             number = match.group(1) or match.group(2)
             if not repo_positions:
+                continue
+            if any(start <= match.start() < end for start, end in url_spans):
                 continue
             before = [p for p in repo_positions if p[0] < match.start()]
             if before:
@@ -206,7 +209,7 @@ def parse_task(text, title):
             prs.add((repo, number))
         for match in ARTIFACT.finditer(line):
             kind = match.group(1)
-            name = match.group(2)
+            name = match.group(2).rstrip(".-")
             if len(name) < 2 or name.lower() in ARTIFACT_STOPWORDS:
                 continue
             # Lowercase prose words (topic/queue/deployment) are common; require

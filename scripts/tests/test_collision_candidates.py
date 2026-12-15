@@ -196,6 +196,29 @@ class Comparison(unittest.TestCase):
         ])
         self.assertEqual(found, [])
 
+    def test_trailing_period_is_not_part_of_artifact_name(self):
+        found = self.pairs([
+            ("Alpha Task", "", "Deployment attention-controller is down."),
+            ("Beta Task", "", "Restart Deployment attention-controller."),
+        ])
+        self.assertEqual(len(found), 1)
+        self.assertIn("Deployment attention-controller", found[0][2])
+
+    def test_trailing_period_on_repo_is_ignored(self):
+        found = self.pairs([
+            ("Alpha Task", "", "PR #588 in bborbe/attention-controller."),
+            ("Beta Task", "", "`bborbe/attention-controller` PR #588."),
+        ])
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][2], ["bborbe/attention-controller#588"])
+
+    def test_github_pull_url_not_repaired_with_other_repo_on_line(self):
+        found = self.pairs([
+            ("Alpha Task", "", "`bborbe/vault-ui` see https://github.com/bborbe/attention-controller/pull/588"),
+            ("Beta Task", "", "`bborbe/vault-ui` PR #588 is a different change."),
+        ])
+        self.assertEqual(found, [])
+
     def test_empty_input_yields_no_candidates(self):
         self.assertEqual(self.pairs([]), [])
 
