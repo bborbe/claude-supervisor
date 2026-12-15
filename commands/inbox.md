@@ -1,7 +1,7 @@
 ---
 description: "The operator's approval inbox — every task at phase: todo, and the three verbs that move one"
 allowed-tools:
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - Bash(vault-cli task approve:*)
   - Bash(vault-cli task set:*)
 argument-hint: "[approve|reject|later] <task> [reason]"
@@ -33,7 +33,7 @@ never given. The same reason bars vault-ui's `PATCH /api/tasks/{id}/phase`.
 Run exactly:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/inbox.py
+claude-wrapper inbox
 ```
 
 Print the output verbatim, then stop. It is read-only — no task file, cache or state
@@ -55,7 +55,7 @@ titles are not namespaced across vaults and the same title can be live twice.
 so the configured default is one of them and the wrong one writes the wrong vault. Run:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/inbox.py --resolve "<task>"
+claude-wrapper inbox --resolve "<task>"
 ```
 
 - Prints the vault name → use it as `<vault>` below.
@@ -104,6 +104,6 @@ and the row can be approved later. Setting the phase instead would read as an ap
 
 ## After any verb
 
-Re-render (`inbox.py`, no arguments) and show the new count, so the operator sees the row
+Re-render (`claude-wrapper inbox`, no arguments) and show the new count, so the operator sees the row
 leave the queue. If the count did not move, the verb did not land — say so rather than
 reporting success.
