@@ -4,7 +4,7 @@
 A session that hits the same gate repeatedly costs one operator answer per hit.
 This is the asking half of the standing-grant pair: `request` posts ONE card for
 a permission key, and after `ANSWERED: yes, standing` writes the grant to
-`~/.claude/state/standing-permissions/<key>.json`. `check` is the consuming
+`$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming
 half — the rule that would refuse, or the caller that would park, reads it and
 proceeds without a second card.
 
@@ -28,7 +28,7 @@ is classified through `claude-wrapper permission-tier`, whose verdict is the sam
 
 **The store is outside the vault, deliberately.** A grant in task frontmatter
 would be auto-committed and pushed by the vault's sync with no review; a grant
-under `~/.claude/state/` is a session-surviving local fact and carries no
+under the service state root is a session-surviving local fact and carries no
 redaction risk. It is also NOT a `~/.claude/settings*.json` write, which the
 `permission-grant` form makes operator-only by itself.
 
@@ -65,9 +65,30 @@ ASK_SCRIPT = Path(os.environ.get("STANDING_PERMISSION_ASK", str(HERE / "attentio
 STATE_DIR = Path(
     os.environ.get(
         "STANDING_PERMISSION_DIR",
-        Path.home() / ".claude" / "state" / "standing-permissions",
+        os.path.expanduser(os.path.join(
+            os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+            "claude-supervisor",
+            "standing-permissions",
+        )),
     )
 )
+
+#: Where the store lived before the move off `~/.claude/state`. Read as a
+#: fallback so a grant written before the move keeps releasing its call; nothing
+#: is written here any more.
+LEGACY_STATE_DIR = Path.home() / ".claude" / "state" / "standing-permissions"
+
+
+def store_dirs() -> list[Path]:
+    """The directories a grant is read from: the current store, then the legacy one.
+
+    An explicit `STANDING_PERMISSION_DIR` is the caller's own choice and gets no
+    fallback — a test or a relocated store must never read the operator's real
+    grants.
+    """
+    if os.environ.get("STANDING_PERMISSION_DIR"):
+        return [STATE_DIR]
+    return [STATE_DIR, LEGACY_STATE_DIR]
 
 #: The option the operator picks to grant. Compared verbatim against the polled
 #: answer, so a reworded option is a change to both halves or to neither.
@@ -126,14 +147,9 @@ def grant_path(key: str) -> Path:
     return STATE_DIR / f"{key}.json"
 
 
-def load_grant(key: str) -> dict | None:
-    """The stored grant for `key`, or None when it is absent or unusable.
-
-    Unreadable JSON, a non-object, a `key` that disagrees with the filename, or
-    a missing `card_id` all read as NO GRANT. A store file is a local fact that
-    anything can write, so the reader trusts nothing about its shape.
-    """
-    path = grant_path(key)
+def _load_grant_from(directory: Path, key: str) -> dict | None:
+    """One directory's grant for `key`, or None when it is absent or unusable."""
+    path = directory / f"{key}.json"
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError:
@@ -149,6 +165,23 @@ def load_grant(key: str) -> dict | None:
     if not grant.get("card_id"):
         return None
     return grant
+
+
+def load_grant(key: str) -> dict | None:
+    """The stored grant for `key`, or None when it is absent or unusable.
+
+    Unreadable JSON, a non-object, a `key` that disagrees with the filename, or
+    a missing `card_id` all read as NO GRANT. A store file is a local fact that
+    anything can write, so the reader trusts nothing about its shape.
+
+    The current store is checked first, then the legacy `~/.claude/state` one, so
+    a grant written before the move still releases its call.
+    """
+    for directory in store_dirs():
+        grant = _load_grant_from(directory, key)
+        if grant is not None:
+            return grant
+    return None
 
 
 def write_grant(key: str, grant: dict) -> None:
@@ -642,10 +675,14 @@ def cmd_revoke(args: argparse.Namespace) -> int:
     # `request` and `check` validate it.
     if not KEY_RE.match(args.key):
         return fail(f"REFUSED: {args.key!r} is not a valid permission key.")
-    path = grant_path(args.key)
-    try:
-        path.unlink()
-    except FileNotFoundError:
+    removed = False
+    for directory in store_dirs():
+        try:
+            (directory / f"{args.key}.json").unlink()
+            removed = True
+        except FileNotFoundError:
+            continue
+    if not removed:
         print(f"NOT-GRANTED: no store entry for {args.key}")
         return EXIT_NOT_GRANTED
     print(f"REVOKED: {args.key}")
@@ -655,7 +692,11 @@ def cmd_revoke(args: argparse.Namespace) -> int:
 def cmd_show(args: argparse.Namespace) -> int:
     if args.key and not KEY_RE.match(args.key):
         return fail(f"REFUSED: {args.key!r} is not a valid permission key.")
-    keys = [args.key] if args.key else sorted(p.stem for p in STATE_DIR.glob("*.json"))
+    if args.key:
+        keys = [args.key]
+    else:
+        keys = sorted({p.stem for directory in store_dirs() if directory.is_dir()
+                       for p in directory.glob("*.json")})
     found = False
     for key in keys:
         grant = load_grant(key)
