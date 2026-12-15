@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`next-focus-answer.py` deleted — the answer-to-plan consumer is Go (`claude-wrapper next-focus-answer`).** `pkg/nextfocus` now carries the CLI, board/frontmatter/weekly parsing, attention-history select-latest, dismissal and consumption-log writes, and `Main` exit codes (0 consumed/nothing, 2 refused). SC2 on real input: Python and Go both exit 0 and print byte-identical output on the add+leave fixture (`next-focus consume: added "My Task" (block 2, picked row 2) — card aaaaaaaa` / `next-focus consume: dismissed "Other Task" — card bbbbbbbb`), with identical weekly-note rewrite and dismissal record; `--json` differs only in temp path names. SC3: probe 1 0 hits, probe 2 runtime negative names the missing script, probe 3 0 dynamic importers. ⚠️ The Python main had a latent `nf.defer_date.as_now` AttributeError (the module exposes `leaf_port.as_now`); Go uses the real `pkg.AsNow` parser. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+
 ## v0.501.2
 
 - fix: **a relative path operand on a read-only `git -C` command is resolved against the `-C` directory before the roots check.** `gitOperandsInRoots` in `pkg/hook/compound_git.go` only checked absolute and `~` operands (`pathShaped`), so a relative operand — e.g. a `grep -f <relative-file>` pattern file or a pathspec — was skipped and never resolved against the roots; a relative path through a symlink inside a root could read outside it. The validated `-C` operand — or the validated cwd when no `-C` is given — is threaded into `gitOperandsInRoots`, each relative operand is joined with it before `UnderRoots`, and a resolved path escaping the roots is refused; absolute-operand behaviour is unchanged. Change set: `pkg/hook/compound_git.go`, `pkg/hook/compound_test.go`, `CHANGELOG.md`. Task: a37eb907-708f-450e-af79-49b994724944

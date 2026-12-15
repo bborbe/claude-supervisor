@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package nextfocus is the Go port of `scripts/next-focus-answer.py`.
+// Package nextfocus is the Go port of the deleted next-focus-answer consumer.
 package nextfocus
 
 import (
