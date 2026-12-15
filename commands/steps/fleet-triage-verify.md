@@ -10,13 +10,13 @@ When: every run — the last step, always
 
 ```bash
 mkdir -p ~/.claude/state/fleet-triage
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py" --json > ~/.claude/state/fleet-triage/after-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json
+fleet-board --json > ~/.claude/state/fleet-triage/after-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json
 echo "EXIT=$?"
 ```
 
 ⚠️ **A non-zero exit or unparseable JSON here is a hard stop, exactly as in Step 1 — and it is
 worse here, because this is the sweep that certifies the run.** The redirect truncates the
-target **before** `python3` runs, so a failed re-sweep leaves an empty or partial file, not the
+target **before** `fleet-board` runs, so a failed re-sweep leaves an empty or partial file, not the
 previous snapshot — and the delta then compares against nothing while the verdict block prints
 `✅ Fleet is moving`. If `EXIT` is non-zero or
 the file will not parse, print `⚠️ verify sweep failed — the run is unverified, not clean` and
