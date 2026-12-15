@@ -46,11 +46,25 @@ Prints one line, `<verdict>\\t<detail>`. Exit 0 for any verdict; 2 on a usage er
 """
 import argparse
 import html
+import importlib.util
 import json
 import os
 import re
 import sys
 import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
 
 STORE = os.environ.get("ATTENTION_STORE_URL") or "http://localhost:18080"
 try:
@@ -133,7 +147,11 @@ def _open_items(items):
 def fetch_open(store=STORE, timeout=None):
     """The store's open items. Raises on any failure — the caller turns that into UNKNOWN."""
     url = f"{(store or STORE).rstrip('/')}/api/1.0/attention"
-    with urllib.request.urlopen(url, timeout=TIMEOUT if timeout is None else timeout) as resp:
+    with urllib.request.urlopen(
+        url,
+        timeout=TIMEOUT if timeout is None else timeout,
+        context=store_tls._ssl_context(),
+    ) as resp:
         return _open_items(json.load(resp))
 
 

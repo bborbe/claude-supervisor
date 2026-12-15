@@ -2,6 +2,7 @@
 description: Re-discover this manager's state from disk rather than delete it. The reset contract is the vault's Manager Session runbook § Reset; this file owns the invocation and the report.
 allowed-tools:
   - Read
+  - Bash(claude-wrapper:*)
   - Bash(python3:*)
 argument-hint: "[goal or topic name] [--dry-run]"
 ---
@@ -16,7 +17,7 @@ Re-baseline the manager **this session** is running.
 2. **Run the reset:**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/reset.py [--subject "<name>" [--source conversation]] [--dry-run]
+   claude-wrapper reset [--subject "<name>" [--source conversation]] [--dry-run]
    ```
 
    Add `--vault <name>` only when this session has no recorded vault. `--dry-run` computes and prints every step and writes none of reset's changes.
