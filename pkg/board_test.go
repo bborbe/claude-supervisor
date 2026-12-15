@@ -1602,6 +1602,72 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 		gomega.Expect(callTimes[2].After(base.Add(120*time.Second)) || callTimes[2].Equal(base.Add(120*time.Second))).To(gomega.BeTrue())
 	})
 
+	// The live sequence measured 2026-12-15 on v0.504.1: the worker resumed on the
+	// in-memory answer and released the hook's claim while the grace window ran, so
+	// the grace retry carrying the old invocation_id was refused claim-mismatch. The
+	// retry must re-read the item and use the resolver it carries now — the session
+	// resolver once the claim is gone.
+	ginkgo.It("re-reads the item after the grace wait and reposts with the session resolver when the claim was released", func() {
+		base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(base.Add(100 * time.Second)))
+		card := BoardItem{
+			ItemID: "a", State: "open", AnswerMechanism: "permission",
+			ProducerID: "s1", RequestID: "req-1",
+			CreatedAt:  base.Format(time.RFC3339),
+			CanRelease: true, InvocationID: "inv-1",
+		}
+		released := card
+		released.CanRelease = false
+		released.InvocationID = ""
+		var posts []map[string]string
+		getItemCalls := 0
+		storeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention":
+				_ = json.NewEncoder(w).Encode([]BoardItem{card})
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/a":
+				getItemCalls++
+				if getItemCalls == 1 {
+					_ = json.NewEncoder(w).Encode(card)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(released)
+			case r.Method == http.MethodPost && r.URL.Path == "/api/1.0/attention/a/answer":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				posts = append(posts, body)
+				switch len(posts) {
+				case 1:
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","details":{"reason":"answer resolver does not match the live claim"}}}`))
+				case 2:
+					w.WriteHeader(http.StatusConflict)
+					_, _ = w.Write([]byte(`{"error":{"code":"MANAGER_TIER_ANSWER_GRACE","message":"answer failed: manager-tier answer inside the grace window","details":{"item_id":"a"}}}`))
+				default:
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{}`))
+				}
+			}
+		}))
+		defer storeServer.Close()
+
+		server := &RosterToolServer{
+			Board: NewBoardStore(storeServer.URL, nil),
+			Now:   clock,
+			Sleep: func(ctx context.Context, d time.Duration) bool {
+				clock.SetNow(clock.Now().Add(libtime.Duration(d)))
+				return true
+			},
+		}
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(posts).To(gomega.HaveLen(3))
+		gomega.Expect(posts[1]).To(gomega.HaveKeyWithValue("invocation_id", "inv-1"))
+		gomega.Expect(posts[2]).To(gomega.HaveKeyWithValue("resolved_by", "mgr-1"))
+		gomega.Expect(posts[2]).ToNot(gomega.HaveKey("invocation_id"))
+	})
+
 	// Only MANAGER_TIER_ANSWER_GRACE gets the time-bounded retry. A 404 and an
 	// ALREADY_ANSWERED 409 are terminal: one store call, no second attempt.
 	ginkgo.It("does not retry a 404 or an ALREADY_ANSWERED 409", func() {

@@ -1,0 +1,183 @@
+{
+  "header": [
+    "Session",
+    "Bucket",
+    "Vault task",
+    "Unblocks",
+    "Inactive"
+  ],
+  "rows": [
+    [
+      "Fleet Manager",
+      "🔄 running",
+      "—",
+      "working",
+      "—"
+    ],
+    [
+      "Unmanaged",
+      "",
+      "",
+      "",
+      ""
+    ],
+    [
+      "├ Gated Worker",
+      "⌛ needs-input",
+      "—",
+      "working",
+      "—"
+    ],
+    [
+      "├ Idle Worker",
+      "⏸️ idle",
+      "—",
+      "working",
+      "—"
+    ],
+    [
+      "└ Stuck Worker",
+      "⚠️ problem",
+      "—",
+      "working",
+      "—"
+    ]
+  ],
+  "widths": [
+    26,
+    16,
+    34,
+    18,
+    9
+  ],
+  "urls": [
+    "aaaaaaaa-0000-0000-0000-000000000001",
+    null,
+    "aaaaaaaa-0000-0000-0000-000000000003",
+    "aaaaaaaa-0000-0000-0000-000000000004",
+    "aaaaaaaa-0000-0000-0000-000000000002"
+  ],
+  "counts": {
+    "problem": 1,
+    "needs-input": 1,
+    "running": 1,
+    "idle": 1
+  },
+  "unblocks_counts": {
+    "operator-keystroke": 0,
+    "nudge": 0,
+    "reap/close": 0,
+    "working": 4
+  },
+  "saturation": {
+    "numerator": 2,
+    "denominator": 4,
+    "ratio": 0.5
+  },
+  "registry_count": 4,
+  "row_count": 4,
+  "tree_rows": 5,
+  "residual": [
+    "05238d74-b540-4da0-948f-04645c4770af",
+    "0551a75f-283c-41d9-ad4f-24a273b51c58",
+    "1057c1cf-2ce8-4047-ba55-58e089f5bd82",
+    "178c618c-5c00-4f9d-95c9-bc79f03d50f9",
+    "1bb295e8-ad86-4dac-a03f-17714a19e706",
+    "29e286c2-de8f-4c71-9cad-c7d8f641e5fd",
+    "29eee251-c689-49b2-82ce-5dc8277582d4",
+    "30806e8e-5674-4509-a61f-d900732eb2cd",
+    "3e3751bd-4590-49b7-8d41-e3b4359e6b83",
+    "4ad0ad60-80d8-44ed-8f58-1f8e4e7364fc",
+    "55c0e1e8-acf1-4f8f-abce-68b4aa8d2371",
+    "5a1aa183-2cf5-437d-9f8d-35872cce5e93",
+    "610ccb88-2e26-4022-8366-28e9f17b2424",
+    "6647bade-2193-4055-8ee6-13d70801d561",
+    "6bf9e881-79b4-45a1-a524-3e7faacbebf2",
+    "72df4916-e4c3-4aad-9661-32ed3922f216",
+    "83e49e9f-e226-4d99-9793-d3f18d877309",
+    "886f1b5b-5441-4acc-beac-4aa3e124ae3a",
+    "a944ea23-c92d-48a2-b20a-16141d2f08ab",
+    "c45785f5-3406-4421-b4ba-3121d062d8d3",
+    "ccde8bc5-bb2c-4f07-85c0-48990f1f511f",
+    "ccf2447c-000a-490f-99a6-4226b6a3a473",
+    "d7faae5b-a826-4b9f-9891-0bc1e325d6a8",
+    "d9433d1d-bdf5-4074-95c1-d4744c6088d3",
+    "e73e9a8f-185a-4d6f-82b1-bb7097b6b788",
+    "e7c313ae-e0ff-4b55-aec5-727c688e6e31",
+    "eb562ee2-fc75-4759-9611-899e75e3f5e8",
+    "ee774ef5-5bbd-44c9-bc0d-c6109ec2d7f2",
+    "f7ef583a-1e61-47b0-a720-4308b22c3559"
+  ],
+  "details": {
+    "aaaaaaaa-0000-0000-0000-000000000003": "no pane — gate for aaaaaaaa carries no pane id in the attention store"
+  },
+  "sessions": [
+    {
+      "session_id": "aaaaaaaa-0000-0000-0000-000000000002",
+      "label": "Stuck Worker",
+      "role": "unmanaged",
+      "subject": null,
+      "task_title": null,
+      "task_title_reason": "unmanaged — no stamped title and no task file of that name",
+      "parent": "unmanaged",
+      "bucket": "problem",
+      "unblocks": "working",
+      "age": null
+    },
+    {
+      "session_id": "aaaaaaaa-0000-0000-0000-000000000003",
+      "label": "Gated Worker",
+      "role": "unmanaged",
+      "subject": null,
+      "task_title": null,
+      "task_title_reason": "unmanaged — no stamped title and no task file of that name",
+      "parent": "unmanaged",
+      "bucket": "needs-input",
+      "unblocks": "working",
+      "age": null
+    },
+    {
+      "session_id": "aaaaaaaa-0000-0000-0000-000000000001",
+      "label": "Fleet Manager",
+      "role": "manager",
+      "subject": "Fleet Manager",
+      "task_title": null,
+      "task_title_reason": "manager — manages a subject page, not a task",
+      "parent": null,
+      "bucket": "running",
+      "unblocks": "working",
+      "age": null
+    },
+    {
+      "session_id": "aaaaaaaa-0000-0000-0000-000000000004",
+      "label": "Idle Worker",
+      "role": "unmanaged",
+      "subject": null,
+      "task_title": null,
+      "task_title_reason": "unmanaged — no stamped title and no task file of that name",
+      "parent": "unmanaged",
+      "bucket": "idle",
+      "unblocks": "working",
+      "age": null
+    }
+  ],
+  "coverage_ok": true,
+  "coverage_errors": [],
+  "order": [
+    "aaaaaaaa-0000-0000-0000-000000000001",
+    "aaaaaaaa-0000-0000-0000-000000000003",
+    "aaaaaaaa-0000-0000-0000-000000000004",
+    "aaaaaaaa-0000-0000-0000-000000000002"
+  ],
+  "exit_record": {
+    "unrecorded": [],
+    "unknown": [],
+    "recorded": [
+      {
+        "session_id": "aaaaaaaa-0000-0000-0000-000000000001",
+        "name": "Fleet Manager",
+        "pane": "134"
+      }
+    ]
+  }
+}
