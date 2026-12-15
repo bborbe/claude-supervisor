@@ -78,7 +78,7 @@ reads; everything else is ignored.
 | `blocked_by` | Unresolved blockers, as a list | A non-empty list skips the row |
 | `refused` | The provenance verdicts this source computed | A non-empty list refuses the row |
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
-| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
+| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. vault-api **serves** the `running=true` list filter — measured 2026-12-14: `GET /api/v1/tasks?running=true` answers `200` in 10.9 ms with 150 items, all `running: true`, against 54.7 MB for the unfiltered list — so the source asks for it directly (`ListRunning`). The client falls back to filtering the unfiltered list (`runningFromFullList`) **only** when vault-api answers `400 unknown_filter`; a timeout, a 5xx or a transport error is a fault and is surfaced, never converted into a full download |
 
 **Every kind — task, goal and topic — is held by `running: false` alone.** The
 `.stopped` marker read is gone from the tick and from the by-name open:
