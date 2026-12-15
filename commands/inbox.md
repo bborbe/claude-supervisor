@@ -2,7 +2,6 @@
 description: "The operator's approval inbox — every task at phase: todo, and the three verbs that move one"
 allowed-tools:
   - Bash(claude-wrapper:*)
-  - Bash(python3:*)
   - Bash(vault-cli task approve:*)
   - Bash(vault-cli task set:*)
 argument-hint: "[approve|reject|later] <task> [reason]"

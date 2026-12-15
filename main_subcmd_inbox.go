@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/inbox"
+	"github.com/bborbe/errors"
 )
 
 // `claude-wrapper inbox` — the unapproved inbox view, with locate and resolve.
@@ -157,16 +157,13 @@ func runLivenessJSON(slug string) (string, error) {
 }
 
 // claudeWrapperBin resolves the claude-wrapper binary: CLAUDE_WRAPPER_BIN wins, else
-// the installed path — a bare name does not resolve in a minimal-PATH launchd session.
+// the installed path the deleted Python used — a bare name does not resolve in a
+// minimal-PATH launchd session.
 func claudeWrapperBin() string {
 	if value := os.Getenv("CLAUDE_WRAPPER_BIN"); value != "" {
 		return value
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "/opt/homebrew/bin/claude-wrapper"
-	}
-	return filepath.Join(home, ".local", "bin", "claude-wrapper")
+	return "/opt/homebrew/bin/claude-wrapper"
 }
 
 // runVaultConfigListQuiet reads vault-cli's own config as JSON.
@@ -179,7 +176,7 @@ func runVaultConfigListQuiet() (string, error) {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if message := strings.TrimSpace(stderr.String()); message != "" {
-			return "", fmt.Errorf("%v: %s", err, message)
+			return "", errors.Wrapf(context.Background(), err, "%s", message)
 		}
 		return "", err
 	}
