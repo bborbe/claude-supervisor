@@ -7,6 +7,7 @@ package fleetreset
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 )
@@ -68,7 +69,7 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 	lines = append(lines, fmt.Sprintf("   registry %d entry(ies) under %s",
 		len(deps.Registry), deps.SessionsDir))
 	unlink := func(path, label string, pid int) {
-		if err := deps.Unlink(path); err != nil {
+		if err := deps.Unlink(path); err != nil && !os.IsNotExist(err) {
 			survivors = append(survivors, Survivor{Path: path, PID: pid, Label: label})
 			kept++
 			lines = append(lines, fmt.Sprintf("   FAILED  %s — could not remove registry entry: %v",
@@ -126,8 +127,12 @@ func StopSessions(deps StopDeps) (lines []string, survivors []Survivor, kept int
 			if shown == "" {
 				shown = "unreadable"
 			}
+			patternText := "nil"
+			if deps.Pattern != nil {
+				patternText = deps.Pattern.String()
+			}
 			lines = append(lines, fmt.Sprintf("   refuse  %s — pid %d is %s, not /%s/; its entry is kept",
-				label, pid, shown, deps.Pattern.String()))
+				label, pid, shown, patternText))
 			continue
 		}
 		if deps.DryRun {

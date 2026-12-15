@@ -29,7 +29,8 @@ var _ = Describe("fleet-reset filesystem helpers", func() {
 		// it by name and so does filepath.Glob. The expectation is 3, not 2, and I wrote 2
 		// first: the port was right and my test encoded a belief about glob that is false.
 		Expect(os.Mkdir(filepath.Join(dir, "sub.json"), 0o755)).To(Succeed())
-		Expect(fleetreset.CountJSONs(dir)).To(Equal(3))
+		Expect(os.WriteFile(filepath.Join(dir, ".hidden.json"), []byte("{}"), 0o644)).To(Succeed())
+		Expect(fleetreset.CountJSONs(dir)).To(Equal(3), "dotfiles are skipped like Python glob")
 	})
 
 	It("counts hold ENTRIES, not the file, and an absent store as zero", func() {

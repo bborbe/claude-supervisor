@@ -6,6 +6,7 @@ package fleetreset_test
 
 import (
 	"errors"
+	"os"
 	"regexp"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -157,5 +158,35 @@ var _ = Describe("fleet-reset stop path", func() {
 		Expect(survivors).To(HaveLen(1))
 		Expect(kept).To(Equal(1))
 		Expect(lines[len(lines)-1]).To(ContainSubstring("could not remove registry entry"))
+	})
+
+	It("tolerates an already-absent registry entry on unlink", func() {
+		deps := harness([]fleetreset.RegistryEntry{entry("/r/ok.json", "s1", 42)},
+			100, 50, map[int]bool{42: true}, nil, true, false)
+		deps.Proc.Run = func(args []string) (string, int, error) {
+			if args[1] == "comm=" {
+				return "claude", 0, nil
+			}
+			return "S+", 0, nil
+		}
+		deps.Unlink = func(string) error { return os.ErrNotExist }
+		_, survivors, kept := fleetreset.StopSessions(deps)
+		Expect(survivors).To(BeEmpty(), "ENOENT is the desired end state")
+		Expect(kept).To(Equal(0))
+	})
+
+	It("refuses with a nil pattern instead of panicking", func() {
+		deps := harness([]fleetreset.RegistryEntry{entry("/r/ok.json", "s1", 42)},
+			100, 50, map[int]bool{42: true}, nil, true, false)
+		deps.Pattern = nil
+		deps.Proc.Run = func(args []string) (string, int, error) {
+			if args[1] == "comm=" {
+				return "claude", 0, nil
+			}
+			return "S+", 0, nil
+		}
+		_, survivors, kept := fleetreset.StopSessions(deps)
+		Expect(survivors).To(HaveLen(1))
+		Expect(kept).To(Equal(1))
 	})
 })

@@ -84,6 +84,14 @@ var _ = Describe("fleet-reset clear helpers", func() {
 
 	It("returns the explicit dirs verbatim, in order", func() {
 		Expect(fleetreset.TaskDirs([]string{"/a", "/b"}, fleetreset.TaskDirDeps{})).To(Equal([]string{"/a", "/b"}))
+		Expect(fleetreset.TaskDirs([]string{"/a", ""}, fleetreset.TaskDirDeps{})).To(Equal([]string{"/a"}),
+			"an empty entry must not glob the process cwd")
+		home, err := os.UserHomeDir()
+		Expect(err).To(BeNil())
+		Expect(fleetreset.TaskDirs([]string{"~/tasks", "~other/tasks", "~"},
+			fleetreset.TaskDirDeps{})).To(Equal([]string{
+			filepath.Join(home, "tasks"), "~other/tasks", home,
+		}), "only a leading ~/ expands")
 	})
 })
 

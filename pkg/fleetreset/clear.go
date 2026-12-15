@@ -22,7 +22,7 @@ func ClearJSONDir(directory string, dryRun bool) (before, after int) {
 	before = CountJSONs(directory)
 	if !dryRun {
 		if info, err := os.Stat(directory); err == nil && info.IsDir() {
-			paths, _ := filepath.Glob(filepath.Join(directory, "*.json"))
+			paths := globVisible(filepath.Join(directory, "*.json"))
 			for _, path := range paths {
 				_ = os.Remove(path)
 			}
@@ -52,6 +52,9 @@ func TaskDirs(explicit []string, deps TaskDirDeps) []string {
 	if len(explicit) > 0 {
 		out := make([]string, 0, len(explicit))
 		for _, path := range explicit {
+			if trimSpace(path) == "" {
+				continue
+			}
 			out = append(out, expandHome(path))
 		}
 		return out
@@ -147,10 +150,7 @@ type TaskRow struct {
 func ScanTasks(dirs []string) []TaskRow {
 	rows := make([]TaskRow, 0, len(dirs))
 	for _, dir := range dirs {
-		paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
-		if err != nil {
-			continue
-		}
+		paths := globVisible(filepath.Join(dir, "*.md"))
 		sort.Strings(paths)
 		for _, path := range paths {
 			raw, readErr := os.ReadFile(path)

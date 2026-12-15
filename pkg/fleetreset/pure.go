@@ -23,7 +23,7 @@ import (
 var LinkKeys = []string{"claude_session_id", "metrics_sessions"}
 
 // statusPattern matches a top-level `status:` value.
-var statusPattern = regexp.MustCompile(`(?m)^status:\s*(\S+)`)
+var statusPattern = regexp.MustCompile(`(?m)^status:[ \t]*(\S+)`)
 
 // SplitFrontmatter returns the frontmatter block and the rest, or nil and the whole text
 // when the page carries none.
@@ -107,10 +107,7 @@ func ReadJSON(path string) map[string]any {
 
 // CountJSONs is the number of `*.json` files directly in the directory.
 func CountJSONs(directory string) int {
-	paths, err := filepath.Glob(filepath.Join(directory, "*.json"))
-	if err != nil {
-		return 0
-	}
+	paths := globVisible(filepath.Join(directory, "*.json"))
 	return len(paths)
 }
 
@@ -141,10 +138,7 @@ type RegistryEntry struct {
 // RegistryEntries returns every parsable registry file, sorted by path. Unreadable files
 // are skipped rather than reported — a half-written record is not a session to stop.
 func RegistryEntries(directory string) []RegistryEntry {
-	paths, err := filepath.Glob(filepath.Join(directory, "*.json"))
-	if err != nil {
-		return nil
-	}
+	paths := globVisible(filepath.Join(directory, "*.json"))
 	sort.Strings(paths)
 	out := make([]RegistryEntry, 0, len(paths))
 	for _, path := range paths {
@@ -163,12 +157,31 @@ func RegistryEntries(directory string) []RegistryEntry {
 
 // expandHome expands a leading ~ to the user's home directory.
 func expandHome(path string) string {
-	if !strings.HasPrefix(path, "~") {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
 		return path
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return path
 	}
-	return filepath.Join(home, strings.TrimPrefix(path, "~"))
+	if path == "~" {
+		return home
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~/"))
+}
+
+// globVisible matches paths like filepath.Glob but skips dotfiles, matching Python's glob.
+func globVisible(pattern string) []string {
+	paths, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if strings.HasPrefix(filepath.Base(path), ".") {
+			continue
+		}
+		out = append(out, path)
+	}
+	return out
 }

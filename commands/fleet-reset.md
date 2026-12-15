@@ -2,7 +2,7 @@
 description: Clear the fleet's remembered state — stop every session, empty the five stores, and (only behind a separate opt-in) strip the task-file links a keep-alive leg resumes. The strip unlinks only a session that is positively ABSENT. Destructive; refuses without a confirm token.
 allowed-tools:
   - Read
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
 argument-hint: "--confirm fleet-reset [--dry-run] [--strip-task-links]"
 ---
 
