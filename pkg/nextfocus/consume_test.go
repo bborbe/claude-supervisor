@@ -88,6 +88,13 @@ var _ = Describe("next-focus-answer consume", func() {
 		Expect(strings.Count(weekly(), "| 2 | 📌 My Task |")).To(Equal(1))
 	})
 
+	It("unquotes a whole-quoted payload carrying an apostrophe", func() {
+		Expect(nextfocus.UnquotePayload(`'A Worker'"'"'s Gate — why — 25 Tasks/A Worker'"'"'s Gate.md:1'`)).To(
+			Equal(`A Worker's Gate — why — 25 Tasks/A Worker's Gate.md:1`))
+		Expect(nextfocus.UnquotePayload(`'A Worker'"'"'s Gate — why'`)).To(
+			Equal(`A Worker's Gate — why`))
+	})
+
 	It("resolves a task name containing the em-dash separator from the payload path", func() {
 		Expect(os.WriteFile(filepath.Join(tasks, "My — Task.md"),
 			[]byte("---\nstatus: next\n---\n\nbody\n"), 0o644)).To(Succeed())
