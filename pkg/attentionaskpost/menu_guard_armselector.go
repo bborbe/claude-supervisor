@@ -26,10 +26,10 @@ const (
 )
 
 var (
-	managerSuffixRE      = regexp.MustCompile(`(?i)\s+manager$`)
-	tierManagerSuffixRE  = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
-	normLeadingDecorationRE  = regexp.MustCompile(`^[^\w(]+`)
-	whitespaceRE         = regexp.MustCompile(`\s+`)
+	managerSuffixRE         = regexp.MustCompile(`(?i)\s+manager$`)
+	tierManagerSuffixRE     = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
+	normLeadingDecorationRE = regexp.MustCompile(`^[^\w(]+`)
+	whitespaceRE            = regexp.MustCompile(`\s+`)
 )
 
 // ManagerNameForms returns the name plus every subject title it may reduce to.
@@ -111,32 +111,61 @@ func transcriptPath(entry map[string]any) string {
 	return ""
 }
 
+// The colour read's bounds — the Python's `COLOUR_WINDOW` / `COLOUR_CAP`.
+const (
+	colourWindow = 262144
+	colourCap    = 8388608
+)
+
 // lastColour is the last `agent-color` record in path, or "".
 //
-// The Python reads bounded chunks backwards for performance (the file can be 500 MB);
-// the observable result is the same last record, which is what this computes.
+// Mirrors the Python's bounded backward read: scan `colourWindow`-byte chunks from the
+// end, capped at `colourCap` bytes read, returning the last record in the first chunk
+// that carries one.
 func lastColour(path string) string {
 	if path == "" {
 		return ""
 	}
-	body, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return ""
 	}
-	colour := ""
-	for _, line := range strings.Split(string(body), "\n") {
-		if !strings.Contains(line, `"agent-color"`) {
-			continue
-		}
-		var record map[string]any
-		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			continue
-		}
-		if value, ok := record["agentColor"].(string); ok && value != "" {
-			colour = value
-		}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
 	}
-	return colour
+	defer func() { _ = file.Close() }()
+	end := info.Size()
+	read := int64(0)
+	for end > 0 && read < colourCap {
+		start := end - colourWindow
+		if start < 0 {
+			start = 0
+		}
+		chunk := make([]byte, end-start)
+		if _, err := file.ReadAt(chunk, start); err != nil {
+			return ""
+		}
+		read += int64(len(chunk))
+		colour := ""
+		for _, line := range strings.Split(string(chunk), "\n") {
+			if !strings.Contains(line, `"agent-color"`) {
+				continue
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				continue
+			}
+			if value, ok := record["agentColor"].(string); ok && value != "" {
+				colour = value
+			}
+		}
+		if colour != "" {
+			return colour
+		}
+		end = start
+	}
+	return ""
 }
 
 // ManagerArm returns which arm of rule 1 made this session a manager — "root",

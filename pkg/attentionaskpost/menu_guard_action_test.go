@@ -27,6 +27,8 @@ var _ = ginkgo.Describe("NamesManagerOwnedAction", func() {
 		ginkgo.Entry("verb into a question word", "Open questions about Attention Board Polish", ""),
 		ginkgo.Entry("hyphenated verb maps to canonical", "Re-scope the row", "re-scope"),
 		ginkgo.Entry("plain label is not an action", "leave it unchanged", ""),
+		ginkgo.Entry("late quote is not a quoted head", `Resume the session — "keep going"`, ""),
+		ginkgo.Entry("capitalised word later in the head is not a proper-noun head", "Resume the session for Vault", ""),
 	)
 
 	ginkgo.It("accepts a page title at the head", func() {

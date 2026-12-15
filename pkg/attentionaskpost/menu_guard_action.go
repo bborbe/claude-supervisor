@@ -80,11 +80,13 @@ func buildManagerVerbRE() *regexp.Regexp {
 // managerObjectRE is the Python's `_MANAGER_OBJECT_RE`.
 var managerObjectRE = regexp.MustCompile(`(?i)\b(?:row|task|page|box|goal)s?\b`)
 
-// managerQuotedHeadRE is the Python's `_MANAGER_QUOTED_HEAD_RE`.
-var managerQuotedHeadRE = regexp.MustCompile(`["'“”‘’][^"'“”‘’]`)
+// managerQuotedHeadRE is the Python's `_MANAGER_QUOTED_HEAD_RE`, applied with
+// `re.match` (head-anchored).
+var managerQuotedHeadRE = regexp.MustCompile(`^["'“”‘’][^"'“”‘’]`)
 
-// properNounHeadRE is the Python's `_PROPER_NOUN_HEAD_RE`.
-var properNounHeadRE = regexp.MustCompile(`[A-Z]`)
+// properNounHeadRE is the Python's `_PROPER_NOUN_HEAD_RE`, applied with `re.match`
+// (head-anchored).
+var properNounHeadRE = regexp.MustCompile(`^[A-Z]`)
 
 // headWordRE is the Python's `_HEAD_WORD_RE`.
 var headWordRE = regexp.MustCompile(`[a-z][a-z'-]*`)
@@ -221,8 +223,8 @@ func NamesManagerOwnedAction(label string, pageTitles []string) string {
 		return ""
 	}
 	window := rest
-	if len(window) > objectWindow {
-		window = window[:objectWindow]
+	if runes := []rune(window); len(runes) > objectWindow {
+		window = string(runes[:objectWindow])
 	}
 	if managerObjectRE.MatchString(window) {
 		return verb

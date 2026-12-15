@@ -8,9 +8,9 @@ import "strings"
 
 // The Python's decline-verdict constants.
 const (
-	ApproveDedupPrefix     = "command-approval:"
-	ReleasingAnswerPrefix  = "run it"
-	DecliningDecision      = "deny"
+	ApproveDedupPrefix    = "command-approval:"
+	ReleasingAnswerPrefix = "run it"
+	DecliningDecision     = "deny"
 )
 
 var managerTargetPrefixes = []string{"goal:", "topic:", "fleet"}

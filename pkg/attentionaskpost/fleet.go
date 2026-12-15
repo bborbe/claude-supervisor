@@ -5,16 +5,20 @@
 package attentionaskpost
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The Python's FLEET_SUBJECT / FLEET_BRANCH.
 const (
 	FleetSubject = "Fleet Manager"
 	FleetBranch  = "fleet"
+
+	fleetStateTimeout = 20 * time.Second
 )
 
 // FleetStateFromOutput is the Python's `_fleet_state` parsing: the fleet rung's state,
@@ -37,7 +41,9 @@ func FleetState() string {
 	if wrapper == "" {
 		wrapper = "/opt/homebrew/bin/claude-wrapper"
 	}
-	out, err := exec.Command(wrapper, "manager-liveness", "--state",
+	ctx, cancel := context.WithTimeout(context.Background(), fleetStateTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, wrapper, "manager-liveness", "--state",
 		"--subject", FleetSubject, "--branch", FleetBranch).Output()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
