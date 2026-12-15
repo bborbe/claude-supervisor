@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **the park-nudge tick reads the installed `session-activity.py` probe, not `filtered[0].Path`.** The vault-api list's first entry is `private-boss`, which carries no `.claude/scripts/session-activity.py`, so the script exited non-zero with empty stdout and every tick on v0.502.0 logged `result=error reason=read park nudges failed: activity reading unreadable: unexpected end of JSON input`. The leg now resolves `~/.local/bin/session-activity.py`, the installed copy `pkg/sessioncensus` reads. Change set: `main_keepalive.go`, `main_keepalive_park_nudge_test.go`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
 - feat: **`restart-precheck`'s report and CLI half lands in `pkg/managerfleet`** — `Refuse`, `PidForSession`, `CwdFromTranscript`, `UnregisteredReport`, `RenderReport` and `RunPrecheck`, beside the eight functions that already shipped there. The 22-case capture in `testdata/restartprecheck/` now replays field by field, which is what caught the one real divergence: the answered-without-delivery error carried the bare sentinel where the Python names the item. Change set: `pkg/managerfleet/restart_precheck.go`, `pkg/managerfleet/restart_precheck_run.go`, `pkg/managerfleet/restart_precheck_test.go`, `pkg/managerfleet/restart_precheck_parity_test.go`, `pkg/managerfleet/restart_precheck_cli_parity_test.go`, `pkg/managerfleet/restart_precheck_sibling_parity_test.go`, `pkg/managerfleet/gate_answerable.go`, `CHANGELOG.md`.
 
 ## v0.501.2
