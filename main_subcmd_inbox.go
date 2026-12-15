@@ -148,12 +148,25 @@ func runLivenessJSON(slug string) (string, error) {
 	var stdout strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude-wrapper", "manager-liveness", "--json", "--slug", slug)
+	cmd := exec.CommandContext(ctx, claudeWrapperBin(), "manager-liveness", "--json", "--slug", slug)
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
 		return "", err
 	}
 	return stdout.String(), nil
+}
+
+// claudeWrapperBin resolves the claude-wrapper binary: CLAUDE_WRAPPER_BIN wins, else
+// the installed path — a bare name does not resolve in a minimal-PATH launchd session.
+func claudeWrapperBin() string {
+	if value := os.Getenv("CLAUDE_WRAPPER_BIN"); value != "" {
+		return value
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "/opt/homebrew/bin/claude-wrapper"
+	}
+	return filepath.Join(home, ".local", "bin", "claude-wrapper")
 }
 
 // runVaultConfigListQuiet reads vault-cli's own config as JSON.
