@@ -1,0 +1,40 @@
+[
+  {
+    "label": "string",
+    "item": {
+      "payload": "hello"
+    },
+    "out": "hello"
+  },
+  {
+    "label": "none",
+    "item": {
+      "payload": null
+    },
+    "out": ""
+  },
+  {
+    "label": "absent",
+    "item": {},
+    "out": ""
+  },
+  {
+    "label": "object",
+    "item": {
+      "payload": {
+        "a": 1
+      }
+    },
+    "out": "{\"a\": 1}"
+  },
+  {
+    "label": "list",
+    "item": {
+      "payload": [
+        1,
+        2
+      ]
+    },
+    "out": "[1, 2]"
+  }
+]
