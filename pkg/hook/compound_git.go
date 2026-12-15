@@ -62,7 +62,7 @@ var gitWorktreeListFlags = map[string]bool{
 // invocation under roots. Every word must be static; the -C operand, when present,
 // must resolve under one of roots.
 func GitShapeAllows(values []string, cwd string, roots []string) bool {
-	index, ok := gitShapeIndex(values, cwd, roots)
+	index, dir, ok := gitShapeIndex(values, cwd, roots)
 	if !ok {
 		return false
 	}
@@ -86,7 +86,7 @@ func GitShapeAllows(values []string, cwd string, roots []string) bool {
 	if gitDiffFamily[values[index]] && gitShortOutput(values[index+1:]) {
 		return false
 	}
-	if !gitOperandsInRoots(values[index+1:], roots) {
+	if !gitOperandsInRoots(values[index+1:], dir, roots) {
 		return false
 	}
 	return gitReadOnlyArgs(values[index+1:])
@@ -94,18 +94,20 @@ func GitShapeAllows(values []string, cwd string, roots []string) bool {
 
 // gitShapeIndex resolves where the subcommand starts, after an optional `-C`.
 //
-// The `-C` operand must resolve under roots, and without one the cwd must.
-func gitShapeIndex(values []string, cwd string, roots []string) (int, bool) {
+// The `-C` operand must resolve under roots, and without one the cwd must. dir is
+// the `-C` operand when present, and empty when no `-C` was given — a relative
+// operand has no directory to resolve against without it.
+func gitShapeIndex(values []string, cwd string, roots []string) (int, string, bool) {
 	if len(values) > 0 && values[0] == "-C" {
 		if len(values) < 2 || !UnderRoots(values[1], roots) {
-			return 0, false
+			return 0, "", false
 		}
-		return 2, true
+		return 2, values[1], true
 	}
 	if !UnderRoots(cwd, roots) {
-		return 0, false
+		return 0, "", false
 	}
-	return 0, true
+	return 0, "", true
 }
 
 // gitDiffFamily are the subcommands where `-o <file>` is the short `--output`.
@@ -236,32 +238,54 @@ func hasDotDot(path string) bool {
 // into `--no-index` for a path outside the work tree, `grep -f` and `blame -S`
 // read a pattern or revs file. A short option carrying a path, and any `..`, is
 // refused; a long `--opt=<path>` value and an absolute operand must be under roots.
-func gitOperandsInRoots(args []string, roots []string) bool {
+// A relative operand is resolved against dir — the `-C` operand — before the
+// check, and refused when no `-C` directory was given or the resolved path
+// escapes the roots.
+func gitOperandsInRoots(args []string, dir string, roots []string) bool {
 	for _, value := range args {
-		if value == "--" {
-			continue
-		}
-		if hasDotDot(value) || strings.HasPrefix(value, "..") {
-			return false
-		}
-		if strings.HasPrefix(value, "--") {
-			if _, rest, ok := strings.Cut(value, "="); ok && pathShaped(rest) &&
-				!UnderRoots(rest, roots) {
-				return false
-			}
-			continue
-		}
-		if strings.HasPrefix(value, "-") {
-			if strings.Contains(value, "/") {
-				return false
-			}
-			continue
-		}
-		if pathShaped(value) && !UnderRoots(value, roots) {
+		if !gitOperandInRoots(value, dir, roots) {
 			return false
 		}
 	}
 	return true
+}
+
+// gitOperandInRoots reports whether one argument of a read-only git call stays
+// under roots. `--` is skipped; any `..` and a short option carrying a path are
+// refused; a long option's `=value` and every positional operand must resolve
+// under roots.
+func gitOperandInRoots(value string, dir string, roots []string) bool {
+	if value == "--" {
+		return true
+	}
+	if hasDotDot(value) || strings.HasPrefix(value, "..") {
+		return false
+	}
+	if strings.HasPrefix(value, "--") {
+		_, rest, ok := strings.Cut(value, "=")
+		if !ok || rest == "" {
+			return true
+		}
+		return operandInRoots(rest, dir, roots)
+	}
+	if strings.HasPrefix(value, "-") {
+		return !strings.Contains(value, "/")
+	}
+	return operandInRoots(value, dir, roots)
+}
+
+// operandInRoots reports whether an operand resolves under one of roots: an
+// absolute or `~` operand directly, and a relative operand joined with dir — the
+// `-C` operand. Without a `-C` directory there is no base to resolve against, so
+// a relative operand is refused.
+func operandInRoots(value string, dir string, roots []string) bool {
+	if pathShaped(value) {
+		return UnderRoots(value, roots)
+	}
+	if dir == "" {
+		return false
+	}
+	return UnderRoots(filepath.Join(dir, value), roots)
 }
 
 // pathShaped reports whether value names an absolute or home-relative path.
