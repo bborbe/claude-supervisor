@@ -8,11 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the park-nudge tick reads the installed `session-activity.py` probe, not `filtered[0].Path`.** The vault-api list's first entry is `private-boss`, which carries no `.claude/scripts/session-activity.py`, so the script exited non-zero with empty stdout and every tick on v0.502.0 logged `result=error reason=read park nudges failed: activity reading unreadable: unexpected end of JSON input`. The leg now resolves `~/.local/bin/session-activity.py`, the installed copy `pkg/sessioncensus` reads. Change set: `main_keepalive.go`, `main_keepalive_park_nudge_test.go`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
+
 ## v0.503.0
 
 - docs: **decision record — a tab session's PTY can be wrapper-owned, with the wrapper-owned spawn path unproven.** Records the 2026-12-15 prototypes: a WezTerm tab attaches to an interactive `claude` under a hand-run tmux session, a turn typed through the tab lands in the transcript, a message written while generating queues in the TUI and lands after the turn closes, and state can be derived from the transcript's last turn marker (the 256 KB tail read misses it when large attachment/blob entries push the `user` marker out). Names the three follow-ups: wrapper-owned multiplexer spawn, queued delivery with a delivery record, and the transcript watcher. Change set: `docs/decision-2026-12-15-tab-session-pty-ownership.md`, `CHANGELOG.md`.
 
-- fix: **the park-nudge tick reads the installed `session-activity.py` probe, not `filtered[0].Path`.** The vault-api list's first entry is `private-boss`, which carries no `.claude/scripts/session-activity.py`, so the script exited non-zero with empty stdout and every tick on v0.502.0 logged `result=error reason=read park nudges failed: activity reading unreadable: unexpected end of JSON input`. The leg now resolves `~/.local/bin/session-activity.py`, the installed copy `pkg/sessioncensus` reads. Change set: `main_keepalive.go`, `main_keepalive_park_nudge_test.go`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
 - feat: **`restart-precheck`'s report and CLI half lands in `pkg/managerfleet`** — `Refuse`, `PidForSession`, `CwdFromTranscript`, `UnregisteredReport`, `RenderReport` and `RunPrecheck`, beside the eight functions that already shipped there. The 22-case capture in `testdata/restartprecheck/` now replays field by field, which is what caught the one real divergence: the answered-without-delivery error carried the bare sentinel where the Python names the item. Change set: `pkg/managerfleet/restart_precheck.go`, `pkg/managerfleet/restart_precheck_run.go`, `pkg/managerfleet/restart_precheck_test.go`, `pkg/managerfleet/restart_precheck_parity_test.go`, `pkg/managerfleet/restart_precheck_cli_parity_test.go`, `pkg/managerfleet/restart_precheck_sibling_parity_test.go`, `pkg/managerfleet/gate_answerable.go`, `CHANGELOG.md`.
 
 ## v0.501.2
