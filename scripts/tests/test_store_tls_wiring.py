@@ -27,7 +27,6 @@ CLIENTS = (
     "closer-gate-lint.py",
     "gate-admit.py",
     "gate-answer-check.py",
-    "next-focus-answer.py",
     "operator-ask-card.py",
     "pod-attention.py",
     "reap-idle-headless.py",
