@@ -130,6 +130,13 @@ SITE_LIST = {
     # `pane_sessions`, which is already enumerated and driven.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
+    # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
+    # the daemon's `send_agent_message` cannot reach (the operator-kept Fleet Manager has
+    # no spawn-ledger row). `_pane_read` is the three-state viewport read — `None` on a
+    # failed `get-text`, never `""` — and is driven below; `_pane_send_text` is an ACTION
+    # (like `reload_pane`) returning `(ok, why)` and naming every failure, so it is listed
+    # so the mechanism and the enumeration agree.
+    ("deliver-message.py", "_pane_read"), ("deliver-message.py", "_pane_send_text"),
     # added 2026-10-14 — `who-needs-my-help.py`'s pane-viewport read: the
     # `wezterm cli get-text` the two-channel gate detector needs, and the only
     # transport read in this repo that takes a pane's VISIBLE SCREEN rather than
@@ -302,6 +309,7 @@ POPULATED = {
     ("ser", "_process_table"): "101 1 claude",
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("pw", "read_pane"): "\u276f\u00a0",
+    ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
 
@@ -382,6 +390,7 @@ def main():
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
             ("pw", "pane-wake.py"),
+            ("dm", "deliver-message.py"),
         )
     }
 
@@ -431,6 +440,9 @@ def main():
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
         ("pwg", "read_pane", (1,)), ("pw", "read_pane", (1,)),
+        # added 2026-12-15 — deliver-message's pane viewport read, driven like the
+        # pane wake's: a failed `get-text` must stay `None`, never `""`.
+        ("dm", "_pane_read", (1,)),
     ]
     if args.capture:
         print(f"== three-state captures — {os.path.abspath(args.tree)}")
