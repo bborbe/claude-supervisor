@@ -6,6 +6,7 @@ allowed-tools:
   - Grep
   - Glob
   - Task
+  - Bash(fleet-board:*)
   - Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/*)
   - Bash(claude-wrapper:*)
   - Bash(wezterm cli list *)
@@ -51,12 +52,14 @@ render the same.
    `S=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts`
 
    ⚠️ **The scripts are not executable** — invoke every one as `python3 "$S/<name>.py"`. A bare
-   `"$S/fleet-board.py"` fails with `permission denied`, which is a **silent zero** at the shell
-   and reads as an empty fleet.
+   `"$S/<name>.py"` fails with `permission denied`, which is a **silent zero** at the shell
+   and reads as an empty fleet. The board is the exception: it is the Go binary `fleet-board`
+   (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`),
+   named bare and resolved from `PATH`.
 
    | source | invocation | readable when |
    |---|---|---|
-   | board | `python3 "$S/fleet-board.py" --json` | exit 0 **and** stdout parses as JSON |
+   | board | `fleet-board --json` | exit 0 **and** stdout parses as JSON |
    | panes | `wezterm cli list --format json` | exit 0 and the array is non-empty |
    | context | `python3 "$S/context-usage.py"` | exit 0 (text only — there is no `--json`) |
    | colours | `claude-wrapper fleet-colours --json` | exit 0 **and** stdout parses as JSON |
@@ -178,11 +181,11 @@ which fixture was used and the artifact the FAIL quoted.
 - **Read-only.** No task re-homed, no file authored, nothing spawned, no vault state written. Every
   finding is a report; every remedy is a suggestion for `/supervisor:fleet-loop`, `/supervisor:fleet-drive`, or the
   operator.
-- **Reuse, never reimplement.** Consume `fleet-board.py --json`, `claude-wrapper fleet-colours`,
+- **Reuse, never reimplement.** Consume `fleet-board --json`, `claude-wrapper fleet-colours`,
   `context-usage.py` and `wezterm cli list` as they are. This command defines **no second
-  classification** — the bucket rule lives in `fleet-board.py`, and a second predicate here would
+  classification** — the bucket rule lives in `fleet-board`, and a second predicate here would
   drift from it silently. `context-usage.py` has no JSON mode: parse its text, do not fork it.
-- **Sources are not executable** — always `python3 <path>`.
+- **Scripts are not executable** — always `python3 <path>`; the board is the Go binary `fleet-board`.
 - **The `needs-input` count is an upper bound, not a count.** Report it as a delta with a direction;
   never restate it as the fleet's state.
 - **No user prompts during execution** — never `AskUserQuestion` mid-run. There is nothing to

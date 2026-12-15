@@ -11,6 +11,7 @@ allowed-tools:
   - mcp__supervisor__agent_status
   - mcp__supervisor__answer_permission
   - mcp__tts__say
+  - Bash(fleet-board:*)
   - Bash(python3:*)
   - Bash(date:*)
   - Bash(vault-cli:*)

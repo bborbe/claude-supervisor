@@ -10,7 +10,7 @@ When: every run — before any classification
 
 ```bash
 mkdir -p ~/.claude/state/fleet-triage
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py" --json > ~/.claude/state/fleet-triage/sweep-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json
+fleet-board --json > ~/.claude/state/fleet-triage/sweep-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json
 echo "EXIT=$?"
 ```
 
