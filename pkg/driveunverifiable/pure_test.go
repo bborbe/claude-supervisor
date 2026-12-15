@@ -340,6 +340,20 @@ var _ = ginkgo.Describe("the pane resolver", func() {
 })
 
 var _ = ginkgo.Describe("the subprocess seams", func() {
+	ginkgo.It("runs claude-wrapper drive-ledger read when no script is given", func() {
+		var gotName string
+		var gotArgs []string
+		capture := func(name string, args []string) (string, string, int, error) {
+			gotName, gotArgs = name, args
+			return `{"round":"r1","entries":[]}`, "", 0, nil
+		}
+		ledger, reason := driveunverifiable.ReadLedger(capture, "")
+		gomega.Expect(reason).To(gomega.BeEmpty())
+		gomega.Expect(ledger["round"]).To(gomega.Equal("r1"))
+		gomega.Expect(gotName).To(gomega.Equal("claude-wrapper"))
+		gomega.Expect(gotArgs).To(gomega.Equal([]string{"drive-ledger", "read"}))
+	})
+
 	ginkgo.It("never reads a refusal as an empty ledger", func() {
 		ok := func(string, []string) (string, string, int, error) {
 			return `{"round":"r1","entries":[]}`, "", 0, nil
@@ -358,7 +372,7 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 		silent := func(string, []string) (string, string, int, error) { return "", "", 2, nil }
 		ledger, reason = driveunverifiable.ReadLedger(silent, "drive-ledger.py")
 		gomega.Expect(ledger).To(gomega.BeNil())
-		gomega.Expect(reason).To(gomega.Equal("drive-ledger.py read refused"))
+		gomega.Expect(reason).To(gomega.Equal("drive-ledger read refused"))
 
 		garbage := func(string, []string) (string, string, int, error) { return "not json", "", 0, nil }
 		ledger, reason = driveunverifiable.ReadLedger(garbage, "drive-ledger.py")
