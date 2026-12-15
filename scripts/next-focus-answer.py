@@ -73,6 +73,7 @@ def _load(name, filename):
 
 nf = _load("next_focus", "next-focus.py")
 lookup = _load("attention_card_lookup", "attention-card-lookup.py")
+store_tls = _load("store_tls", "store-tls.py")
 
 PROPOSAL_PREFIX = "next-focus:"
 ADD = "add it to the plan"
@@ -358,7 +359,9 @@ def fetch_history(store, timeout, limit):
     query = ("?limit=%d&dedup_key_prefix=%s"
              % (limit, urllib.parse.quote(PROPOSAL_PREFIX, safe="")))
     with urllib.request.urlopen(
-            f"{store}/api/1.0/attention/history{query}", timeout=timeout) as resp:
+            f"{store}/api/1.0/attention/history{query}",
+            timeout=timeout,
+            context=store_tls._ssl_context()) as resp:
         return lookup.items_of(json.loads(resp.read().decode("utf-8")))
 
 

@@ -7,13 +7,23 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
+
+// errorTransport returns a fixed error from every round trip, so the transport
+// classifier can be exercised without a network.
+type errorTransport struct{ err error }
+
+func (t errorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
+}
 
 var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	var (
@@ -140,6 +150,32 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics?"}))
 	})
 
+	ginkgo.It("reads goals without a vault filter and scopes them client-side", func() {
+		// `/goals` shares `goalTopicQuery` with `/topics`, and that parser refuses
+		// every filter except `flag` and `status` with 400 unknown_filter. The goal
+		// branch used to fall through to the `?vault=` read, so the 400 became a nil
+		// row in `phasePreconditionRow` and every goal manager loop arm stood down on
+		// `refuse phase=none`. The read is unfiltered and the scoping happens here,
+		// inside the client, for the same reason the topic branch does it: a caller
+		// that stamps the iterated vault onto the rows it receives cannot be handed
+		// an unscoped list.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Goal","vault":"private-personal","phase":"execution"},
+			{"id":"b","title":"Shared Goal","vault":"seibert-personal","phase":"execution"},
+			{"id":"c","title":"Only Here","vault":"private-personal","phase":"execution"}]}`)
+
+		rows, err := client.ListVault(ctx, "goal", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			gomega.Expect(row.Vault).To(gomega.Equal("private-personal"))
+			ids = append(ids, row.ID)
+		}
+		gomega.Expect(ids).To(gomega.ConsistOf("a", "c"))
+		gomega.Expect(ids).NotTo(gomega.ContainElement("b"))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals?"}))
+	})
+
 	ginkgo.It("resolves a same-titled topic to its own vault, not the first match", func() {
 		// One unfiltered read carries both vaults' topics. A title-only match would
 		// resolve whichever came first, which is the collision this goal keeps
@@ -240,6 +276,16 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		rows, err := client.List(ctx, "task")
 		gomega.Expect(rows).To(gomega.BeNil())
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`{"error":"down"}`))
+	})
+
+	ginkgo.It("carries the response body on a PageText outage, so a 503 names its own source", func() {
+		serve(http.StatusServiceUnavailable, `{"error":"index_not_fresh"}`)
+
+		_, found, err := client.PageText(ctx, "25 Tasks/A.md")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(`{"error":"index_not_fresh"}`))
 	})
 
 	ginkgo.It("treats an unreachable server as an outage", func() {
@@ -250,7 +296,9 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		client = HTTPVaultAPIClient{BaseURL: base + "/api/v1"}
 
 		_, err := client.List(ctx, "task")
-		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(isVaultAPIOutage(err)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIConnectionRefused)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("treats an undecodable body as an outage", func() {
@@ -282,10 +330,31 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/tasks/abc?"}))
 	})
 
-	ginkgo.It("refuses a page read for a kind with no frontmatter endpoint", func() {
+	ginkgo.It("serves a goal page from its content route", func() {
+		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Tags: [[Goal]]\n"}`)
+
+		page, err := client.Page(ctx, "goal", "some-goal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Frontmatter["status"]).To(gomega.Equal("in_progress"))
+		gomega.Expect(page.Body).To(gomega.Equal("Tags: [[Goal]]\n"))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals/some-goal/content?"}))
+	})
+
+	ginkgo.It("serves a topic page's declared members", func() {
+		serve(http.StatusOK, `{"frontmatter":{"page_type":"topic"},
+			"body":"## Goals\n\n- [[A Goal]]\n","members":["A Goal","B Task"]}`)
+
+		page, err := client.Page(ctx, "topic", "some-topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Frontmatter["page_type"]).To(gomega.Equal("topic"))
+		gomega.Expect(page.Members).To(gomega.Equal([]string{"A Goal", "B Task"}))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics/some-topic/content?"}))
+	})
+
+	ginkgo.It("refuses a page read for an unknown kind", func() {
 		serve(http.StatusOK, `{}`)
 
-		_, err := client.Page(ctx, "goal", "some-goal")
+		_, err := client.Page(ctx, "widget", "some-widget")
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.BeEmpty())
 	})
@@ -328,5 +397,74 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(os.Unsetenv(GatewaySecretEnv)).To(gomega.Succeed())
 		gomega.Expect(VaultAPIClientFromEnv("http://localhost:9091/api/v1").GatewaySecret).
 			To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("reports a timeout as ErrVaultAPITimeout with the bound and path, never as unavailable", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(200 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+		}))
+		ginkgo.DeferCleanup(server.Close)
+
+		client := HTTPVaultAPIClient{
+			BaseURL: server.URL + "/api/v1",
+			Timeout: 50 * time.Millisecond,
+		}
+		_, err := client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPITimeout)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("50ms"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
+		gomega.Expect(err.Error()).ToNot(gomega.ContainSubstring("vault-api unavailable"))
+	})
+
+	ginkgo.It("reports a refused connection as ErrVaultAPIConnectionRefused", func() {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		gomega.Expect(err).To(gomega.BeNil())
+		addr := listener.Addr().String()
+		gomega.Expect(listener.Close()).To(gomega.Succeed())
+
+		client := HTTPVaultAPIClient{
+			BaseURL: "http://" + addr + "/api/v1",
+			Timeout: 2 * time.Second,
+		}
+		_, err = client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIConnectionRefused)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
+	})
+
+	ginkgo.It("reports a DNS failure as ErrVaultAPIUnreachable", func() {
+		client := HTTPVaultAPIClient{
+			BaseURL: "http://vault-api.invalid/api/v1",
+			HTTPClient: &http.Client{Transport: errorTransport{err: &net.DNSError{
+				Err: "no such host", Name: "vault-api.invalid", IsNotFound: true,
+			}}},
+		}
+		_, err := client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnreachable)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("names the default 5s bound and the path in a timeout error", func() {
+		gomega.Expect(DefaultVaultAPITimeout).To(gomega.Equal(5 * time.Second))
+		err := vaultAPITransportError(
+			ctx, "tasks?vault=private-personal", DefaultVaultAPITimeout, context.DeadlineExceeded,
+		)
+		gomega.Expect(stderrors.Is(err, ErrVaultAPITimeout)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("5s"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
 	})
 })

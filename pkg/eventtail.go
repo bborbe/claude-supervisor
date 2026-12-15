@@ -43,24 +43,27 @@ const maxBackfillBytes = 8 << 20
 // never append again, so continuing to poll would only leak a goroutine per
 // exited session.
 //
-// onLine's `replayed` reports that the line was already in the file when this
-// process began watching the child. It is what lets a successor distinguish
-// history it is re-reading from a turn that just closed, which is the difference
-// between filing a verdict and re-filing one the row already carries.
+// onLine's `replayed` reports that the line was already in the file when it was
+// opened. It is what lets a successor distinguish history it is re-reading from a
+// turn that just closed, which is the difference between filing a verdict and
+// re-filing one the row already carries.
 //
-// replayEnd is that boundary — the file size at spawn or adoption, measured by
-// the caller BEFORE the child can append anything. It is a parameter rather than
-// a Stat here because this goroutine's start time is not the same instant as the
-// caller's: a tailer scheduled late would otherwise classify a freshly spawned
-// child's own first reply as replayed history, and a replayed result files no
-// verdict at all (claude-supervisor#1633). A negative value means the caller could
-// not measure it; the first EOF then becomes the boundary.
+// ⚠️ **`fresh` decides where that boundary is, and it is NOT "when this goroutine
+// happened to run".** A file `startChild` created is empty at creation, so nothing
+// in it is history: the child may have answered before the tailer was scheduled
+// (the spawn does a store write between cmd.Start and here, and CI's package
+// parallelism delays the goroutine further), and taking the boundary from the
+// file's size at open then classified the turn's `result` as a replay —
+// applyResult returns early on a replayed result, so the terminal verdict was
+// never filed and the spec sat on `ledger.signal` for its five-minute guard.
+// Adoption is the opposite case: that file genuinely has a previous daemon's
+// history, and the boundary is its size at open.
 func tailFile(
 	ctx context.Context,
 	path string,
-	replayEnd int64,
 	onLine func(seq int, line []byte, replayed bool),
 	gone func() bool,
+	fresh bool,
 ) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -72,14 +75,20 @@ func tailFile(
 	if !ok {
 		return
 	}
-	// Everything below this offset existed when the caller began watching; everything
-	// at or beyond it was appended after. Taken AFTER the seek, so a large file's
+	// Everything below this offset existed when the file was opened; everything at
+	// or beyond it was appended after. Taken AFTER the seek, so a large file's
 	// skipped head is excluded from the replay range rather than counted as live.
-	boundary := replayEnd
-	sizeKnown := boundary >= 0
-	if !sizeKnown {
+	var replayEnd int64
+	sizeKnown := false
+	switch {
+	case fresh:
+		// The file was created empty by this process, so every line in it is live
+		// no matter how late the tailer was scheduled. Zero, not the current size.
+		replayEnd = 0
+		sizeKnown = true
+	default:
 		if info, statErr := file.Stat(); statErr == nil {
-			boundary = info.Size()
+			replayEnd = info.Size()
 			sizeKnown = true
 		}
 	}
@@ -100,19 +109,19 @@ func tailFile(
 		if n > 0 {
 			pending = append(pending, buf[:n]...)
 			var consumed int64
-			pending, seq, consumed = emitCompleteLines(pending, seq, offset, boundary, onLine)
+			pending, seq, consumed = emitCompleteLines(pending, seq, offset, replayEnd, onLine)
 			offset += consumed
 			continue
 		}
 		if readErr != nil && readErr != io.EOF {
 			return
 		}
-		// An unreadable size must NOT mean "nothing was replayed": boundary would
+		// An unreadable size must NOT mean "nothing was replayed": replayEnd would
 		// stay 0, every historical line would be classified live, and a successor
 		// would re-file a verdict for a turn that ended before it started. The first
 		// EOF is the boundary instead — everything read up to it was already on disk.
 		if !sizeKnown {
-			boundary = offset
+			replayEnd = offset
 			sizeKnown = true
 		}
 		if gone() {
@@ -120,21 +129,6 @@ func tailFile(
 		}
 		time.Sleep(eventTailPoll)
 	}
-}
-
-// replayBoundary reports the event file's size at the moment this process began
-// watching the child, or -1 when it cannot be read.
-//
-// It exists so the boundary is measured at spawn or adoption rather than when the
-// tailer happens to open the file: the two are different instants whenever the
-// goroutine is scheduled late, and the difference is a spawned child's own reply
-// being read as history. See tailFile.
-func replayBoundary(path string) int64 {
-	info, err := os.Stat(path)
-	if err != nil {
-		return -1
-	}
-	return info.Size()
 }
 
 // seekOffset reports the file offset the tailer is positioned at.
@@ -179,10 +173,9 @@ func replayStart(file *os.File) (int, bool) {
 // a JSON object would be worse than emitting it one poll later.
 //
 // `offset` is the file offset of pending[0] and `replayEnd` the size the file had
-// when this process began watching the child; a line that starts before replayEnd
-// was already there. The consumed count is what keeps `offset` honest for the next
-// call — without it every line in a later read would be classified against the
-// wrong position.
+// when it was opened; a line that starts before replayEnd was already there. The
+// consumed count is what keeps `offset` honest for the next call — without it
+// every line in a later read would be classified against the wrong position.
 func emitCompleteLines(
 	pending []byte,
 	seq int,

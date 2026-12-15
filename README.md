@@ -58,7 +58,7 @@ For a worker whose prompts you intend to answer yourself rather than letting its
 | `scripts/jump-link.py` | render a pane's jump target as a clickable link (falls back to `/supervisor:jump <N>` when the local fleet-jump server is not configured) |
 | `scripts/restart-worker.py` | restart ONE stale idle session — **worker or manager** — under a narrow allow rule: seven registry-guarded refusals, never a broad `kill` |
 | `scripts/manager-launcher.py` | print the launcher a **manager** session opens on and which rule chose it (`subject` / `claude-sibling` / `vault`) — rule in `docs/fleet-surface.md` § Which launcher a manager opens on |
-| `scripts/drive-ledger.py` | the fleet-drive ledger's **one writer** — `read` normalises the file's two shapes (flat `sid` rows and an `entries` list) to one canonical shape, and `merge` takes **only this round's entries**, so a round cannot shrink the ledger by omission. A corrupt ledger is refused rather than read as empty, and `.bak` is the pre-merge copy |
+| `claude-wrapper drive-ledger` | the fleet-drive ledger's **one writer** — `read` normalises the file's two shapes (flat `sid` rows and an `entries` list) to one canonical shape, and `merge` takes **only this round's entries**, so a round cannot shrink the ledger by omission. A corrupt ledger is refused rather than read as empty, and `.bak` is the pre-merge copy |
 | `scripts/manager-predispatch.py` | the **pre-dispatch gate** `/supervisor:goal-drive` and `/supervisor:goal-status` run first — when the tracked tree has not moved it replays the stored table and dispatches **no agent**; a worker dying counts as movement, because session liveness is in the digest |
 | `claude-wrapper rebase-agent` | rebase every open PR whose branch is behind master onto `origin/master` in a **detached scratch worktree**, gate the result, and hand the operator one push line per PR. It never merges and never pushes — a failing gate produces a failure report instead of a line. Rule: `docs/rebase-agent.md` |
 | `claude-wrapper resolve-folders` | resolve the three folders a subject command reads — `topics_dir`, `goals_dir`, `tasks_dir` — from `vault-cli config list`, matching the session's cwd **or its nearest ancestor**. Prints `TOPICS_DIR\|GOALS_DIR\|TASKS_DIR\|VAULT_NAME` — absolute paths plus the **registered** vault name, never the directory basename — or `UNKNOWN <reason>`; a missing key is reported, never defaulted |
@@ -369,6 +369,24 @@ Non-HTTP channels are listed below. They are not part of the route contract; the
 | `~/.claude/state/command-approval` | attention-controller | Single writer (`cmd/approve-run`); no reader in either repo |
 | subprocess exec | none | No exec of one binary by the other, either direction |
 <!-- interaction-channels:end -->
+
+## The vault-api read surface
+
+The sweep gate reads goal and topic pages through vault-api rather than opening
+them from disk. Two routes carry what it needs:
+
+| Route | Response |
+|---|---|
+| `GET /api/v1/goals/{id}/content` | `{frontmatter, body}` — the parsed frontmatter keys and the body after the closing `---` fence |
+| `GET /api/v1/topics/{id}/content` | `{frontmatter, body, members}` — as above, plus the topic's declared `## Goals` members parsed server-side |
+
+`members` is what makes the topic route worth its own shape: the list
+projection's `goals` field is a different thing and is populated for a handful of
+topics, while every topic declares its membership in the body. Parsing that body
+here would be the client-side frontmatter parse the typed surface exists to
+remove.
+
+The routes are additive — the list projections are unchanged.
 
 ## License
 

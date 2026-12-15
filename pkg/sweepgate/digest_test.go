@@ -21,10 +21,10 @@ func resolveFixture(ctx context.Context, vault string) []Task {
 	return tasks
 }
 
-var _ = ginkgo.Describe("reads a state file written by the python", func() {
+var _ = ginkgo.Describe("diverges from the pinned python reference by design", func() {
 	ctx := context.Background()
 
-	ginkgo.It("matches the Python digest for the fixture vault", func() {
+	ginkgo.It("does not match the python digest stored for the fixture vault", func() {
 		file := filepath.Join("..", "..", "testdata", "sweepgate", "state", "parity-topic.json")
 		pythonDigest, failReason, err := LoadStored(ctx, file)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -33,13 +33,19 @@ var _ = ginkgo.Describe("reads a state file written by the python", func() {
 		tasks := resolveFixture(ctx, fixtureVault())
 		goDigest := Digest(tasks)
 
-		ginkgo.GinkgoWriter.Printf("file=%s python_digest=%s go_digest=%s equal=%t\n",
-			file, pythonDigest, goDigest, pythonDigest == goDigest)
-		gomega.Expect(goDigest).To(gomega.Equal(pythonDigest))
+		ginkgo.GinkgoWriter.Printf("file=%s python_digest=%s go_digest=%s\n",
+			file, pythonDigest, goDigest)
+		// ⚠️ The divergence is the change, not a regression: the port is
+		// classification-keyed while the pinned reference still hashes
+		// `progress_hash` and the raw liveness word. See digest.go's docstring and
+		// docs/sweep-gate.md § Divergences. This assertion is what fails if the two
+		// ever silently re-converge — a reader who re-adds `progress_hash` to
+		// silence a "digest changed" report has reverted the fix.
+		gomega.Expect(goDigest).NotTo(gomega.Equal(pythonDigest))
 	})
 })
 
-var _ = ginkgo.Describe("computes the digest from the rendered state", func() {
+var _ = ginkgo.Describe("computes the digest from the classification, not the page text", func() {
 	base := func() []Task {
 		return []Task{
 			{
@@ -81,9 +87,73 @@ var _ = ginkgo.Describe("computes the digest from the rendered state", func() {
 		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
 	})
 
-	ginkgo.It("moves on a new Progress entry", func() {
+	// ⚠️ Inverted from the pre-change contract, and this is the fix's whole point.
+	ginkgo.It("does NOT move on a new Progress entry", func() {
 		changed := base()
 		changed[0].ProgressHash = "progress-alpha-updated"
+		gomega.Expect(Digest(changed)).To(gomega.Equal(Digest(base())))
+	})
+
+	// ⚠️ Measurement probe (task a867ceb9-76c3-403b-aada-44108dddc246): the
+	// `liveness_dead` term is removed, so NO liveness value moves the digest.
+	// This test is the positive proof the input left the digest.
+	ginkgo.It("does NOT move on any liveness value", func() {
+		for _, liveness := range []string{"", "live", "parked", "none"} {
+			changed := base()
+			changed[0].Liveness = liveness
+			gomega.Expect(Digest(changed)).To(gomega.Equal(Digest(base())))
+		}
+	})
+
+	ginkgo.It("does NOT move when a live owner goes absent", func() {
+		live := base()
+		live[0].Liveness = "live"
+		dead := base()
+		dead[0].Liveness = "none"
+		gomega.Expect(Digest(dead)).To(gomega.Equal(Digest(live)))
+	})
+
+	ginkgo.It("moves when a row goes stuck", func() {
+		changed := base()
+		changed[0].Stuck = true
+		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
+	})
+
+	ginkgo.It("moves on a checkbox tick", func() {
+		changed := base()
+		changed[0].Met = "3/15"
+		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
+	})
+
+	ginkgo.It("moves on a defer date appearing", func() {
+		changed := base()
+		changed[0].DeferDate = "2026-12-21"
+		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
+	})
+
+	ginkgo.It("moves on a declared blocker", func() {
+		changed := base()
+		changed[0].BlockedBy = []string{"Other Task"}
+		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
+	})
+
+	ginkgo.It("does NOT move when the same blockers are reordered", func() {
+		a := base()
+		a[0].BlockedBy = []string{"One", "Two"}
+		b := base()
+		b[0].BlockedBy = []string{"Two", "One"}
+		gomega.Expect(Digest(a)).To(gomega.Equal(Digest(b)))
+	})
+
+	ginkgo.It("moves when an operator flag lands", func() {
+		changed := base()
+		changed[0].OperatorFlagged = true
+		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
+	})
+
+	ginkgo.It("moves on a declared wait", func() {
+		changed := base()
+		changed[0].DeclaredWait = "CI run"
 		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
 	})
 
@@ -107,10 +177,9 @@ var _ = ginkgo.Describe("computes the digest from the rendered state", func() {
 		gomega.Expect(Digest(reversed)).To(gomega.Equal(Digest(base())))
 	})
 
-	ginkgo.It("defaults liveness to none and stuck to false", func() {
+	ginkgo.It("defaults stuck to false", func() {
 		enriched := base()
 		for i := range enriched {
-			enriched[i].Liveness = "none"
 			enriched[i].Stuck = false
 		}
 		gomega.Expect(Digest(enriched)).To(gomega.Equal(Digest(base())))

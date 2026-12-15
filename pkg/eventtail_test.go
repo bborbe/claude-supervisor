@@ -80,7 +80,6 @@ var _ = ginkgo.Describe("replaying a large event file", func() {
 			tailFile(
 				ctx,
 				path,
-				replayBoundary(path),
 				func(seq int, line []byte, _ bool) {
 					mu.Lock()
 					defer mu.Unlock()
@@ -92,6 +91,7 @@ var _ = ginkgo.Describe("replaying a large event file", func() {
 					emitted++
 				},
 				func() bool { return true },
+				false,
 			)
 		}()
 		<-done
@@ -112,77 +112,83 @@ var _ = ginkgo.Describe("replaying a large event file", func() {
 	})
 })
 
-// The replay boundary is the file size at SPAWN or ADOPTION, measured by the
-// caller, not the size the tailer sees when its goroutine finally opens the file.
+// A fresh spawn's event file is created EMPTY by startChild, so nothing in it is
+// history — however late the tailer goroutine is scheduled.
 //
-// ⚠️ The two are different instants, and the gap is where a real defect lived: a
-// spawned child whose reply landed before the tailer opened the file had that
-// reply classified as replayed history, a replayed result files NO ledger verdict,
-// and the turn's row stayed `running` for ever with nothing logged. Measured
-// 2026-12-13 on claude-supervisor#1633 — the failing spec reported exactly
-// `the writes that landed were [running]` and sat on its five-minute hang guard,
-// while passing whenever the tailer won the race.
-var _ = ginkgo.Describe("replay boundary taken before the tailer opens the file", func() {
-	// replayFlags runs the tailer over path and reports, per line, whether it was
-	// classified as replayed. gone() returns true so the tailer drains and exits.
-	replayFlags := func(path string, boundary int64) []bool {
+// This is the hang of 2026-12-13: `startChild` starts the tailer after cmd.Start
+// and a store write, and tailFile took its replay boundary from the file's size
+// when the tailer first ran. Under CI load the child answered before that Stat,
+// the `result` was classified as a replay, applyResult returned early, and the
+// turn's terminal verdict was never filed — leaving the spec waiting on
+// `ledger.signal` for the full five-minute guard with only `[running]` written.
+var _ = ginkgo.Describe("a fresh session's event file", func() {
+	ginkgo.It("reports a line the child wrote before the tailer started as live", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, sessionEventsName)
+		gomega.Expect(os.WriteFile(path, []byte(`{"type":"result"}`+"\n"), 0o600)).To(gomega.Succeed())
+
 		var (
-			mu    sync.Mutex
-			flags []bool
+			mu       sync.Mutex
+			replayed []bool
 		)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			tailFile(
 				ctx,
 				path,
-				boundary,
-				func(_ int, _ []byte, replayed bool) {
+				func(_ int, _ []byte, wasReplay bool) {
 					mu.Lock()
 					defer mu.Unlock()
-					flags = append(flags, replayed)
+					replayed = append(replayed, wasReplay)
 				},
 				func() bool { return true },
+				true,
 			)
 		}()
 		<-done
+
 		mu.Lock()
 		defer mu.Unlock()
-		return flags
-	}
-
-	ginkgo.It("reports a spawned child's reply as live when the file was empty at spawn", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		path := filepath.Join(dir, sessionEventsName)
-		// The file as the spawn path sees it: created, still empty.
-		gomega.Expect(os.WriteFile(path, nil, 0o600)).To(gomega.Succeed())
-		boundary := replayBoundary(path)
-		gomega.Expect(boundary).To(gomega.BeEquivalentTo(0))
-
-		// The child answers before this goroutine's tailer is scheduled.
-		gomega.Expect(os.WriteFile(
-			path, []byte("{\"type\":\"assistant\"}\n{\"type\":\"result\"}\n"), 0o600,
-		)).To(gomega.Succeed())
-
-		gomega.Expect(replayFlags(path, boundary)).To(gomega.Equal([]bool{false, false}))
+		gomega.Expect(replayed).To(gomega.Equal([]bool{false}),
+			"a fresh spawn has no history to replay")
 	})
 
-	ginkgo.It("keeps an adopted child's earlier lines replayed and its new ones live", func() {
+	ginkgo.It("classifies a resumed session's existing lines as a replay", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		path := filepath.Join(dir, sessionEventsName)
-		gomega.Expect(os.WriteFile(path, []byte("{\"type\":\"result\"}\n"), 0o600)).
-			To(gomega.Succeed())
-		boundary := replayBoundary(path)
+		gomega.Expect(os.WriteFile(path, []byte(`{"type":"result"}`+"\n"), 0o600)).To(gomega.Succeed())
 
-		// The adopted child appends after the boundary was taken.
-		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		_, err = file.WriteString("{\"type\":\"result\"}\n")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(file.Close()).To(gomega.Succeed())
+		var (
+			mu       sync.Mutex
+			replayed []bool
+		)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-		gomega.Expect(replayFlags(path, boundary)).To(gomega.Equal([]bool{true, false}))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tailFile(
+				ctx,
+				path,
+				func(_ int, _ []byte, wasReplay bool) {
+					mu.Lock()
+					defer mu.Unlock()
+					replayed = append(replayed, wasReplay)
+				},
+				func() bool { return true },
+				false,
+			)
+		}()
+		<-done
+
+		mu.Lock()
+		defer mu.Unlock()
+		gomega.Expect(replayed).To(gomega.Equal([]bool{true}),
+			"a resumed session appends to an existing file: its history must replay as history, or its closed turns are re-filed")
 	})
 })

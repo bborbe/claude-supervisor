@@ -21,7 +21,7 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py --json \
-     | python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/box-table.py
+     | claude-wrapper box-table
    ```
 
    `--json` also emits the counts, the per-row gate detail and the residual list — transcript-fresh sessions the registry does not carry (a headless worker holds no registry entry at all). The extra keys are safe: `box-table.py` reads only `header`, `rows` and `widths`.

@@ -1,0 +1,39 @@
+{
+  "goals_of": [
+    {
+      "label": "wikilink list",
+      "page": "---\nstatus: in_progress\nphase: execution\ngoals:\n    - '[[AGoal]]'\n---\nTags: [[Task]]\n",
+      "names": [
+        "AGoal"
+      ]
+    },
+    {
+      "label": "plain scalar",
+      "page": "---\nstatus: in_progress\nphase: execution\ngoals: AGoal\n---\nTags: [[Task]]\n",
+      "names": [
+        "AGoal"
+      ]
+    },
+    {
+      "label": "nested list-of-list",
+      "page": "---\nstatus: in_progress\nphase: execution\ngoals:\n    - - AGoal\n---\nTags: [[Task]]\n",
+      "names": [
+        "AGoal"
+      ]
+    },
+    {
+      "label": "plain-list item",
+      "page": "---\nstatus: in_progress\nphase: execution\ngoals:\n    - AGoal\n---\nTags: [[Task]]\n",
+      "names": [
+        "AGoal"
+      ]
+    }
+  ],
+  "members_of": {
+    "page": "---\npage_type: topic\n---\n\n## Goals\n\n- [[BeforeTheNote]]\n\n### Phase 1 — a prose note or a phase sub-heading\n\n- [[AfterTheNote]]\n\n## Non-goals\n\n- [[NotAMember]]\n",
+    "members": [
+      "BeforeTheNote",
+      "AfterTheNote"
+    ]
+  }
+}
