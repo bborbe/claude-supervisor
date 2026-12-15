@@ -325,5 +325,228 @@ class RosterFallbackTest(unittest.TestCase):
         self.assertIn("REFUSED:", err)
 
 
+class PaneResolutionTest(unittest.TestCase):
+    """session id -> registry pid -> tty -> WezTerm pane, with no guessing."""
+
+    def _census(self, panes, ttys):
+        return mock.Mock(wezterm_panes=lambda: panes, _pid_ttys=lambda pids: ttys)
+
+    def test_registry_pid_tty_join_resolves_the_pane(self):
+        mod = load()
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "32936.json"), "w", encoding="utf-8") as fh:
+                json.dump({"sessionId": SESSION, "pid": 32936}, fh)
+            pane, why = mod.find_pane(
+                SESSION,
+                census=self._census({"0": {"tty": "/dev/ttys000"}}, {32936: "ttys000"}),
+                sessions_dir=d)
+        self.assertEqual((pane, why), ("0", ""))
+
+    def test_no_registry_entry_resolves_none(self):
+        mod = load()
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pane, why = mod.find_pane(SESSION, census=self._census({}, {}), sessions_dir=d)
+        self.assertEqual((pane, why), ("", "no-registry-entry"))
+
+    def test_wezterm_unreadable_is_retried_then_reported(self):
+        mod = load()
+        sleeps = []
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            pane, why = mod.pane_for_session(
+                SESSION, census=self._census(None, {}), sessions_dir=d,
+                sleep=sleeps.append)
+        self.assertEqual((pane, why), ("", "wezterm-unreadable"))
+        self.assertEqual(len(sleeps), mod.PANE_ATTEMPTS - 1)
+
+
+class PaneDeliveryTest(unittest.TestCase):
+    """Typing into the pane is confirmed by the pane's own screen, never the send exit."""
+
+    def _census(self, ready):
+        return mock.Mock(pane_is_ready=ready, _plain=lambda s: s)
+
+    def _clock(self):
+        ticks = [0.0]
+
+        def now():
+            ticks[0] += 1.0
+            return ticks[0]
+
+        return now
+
+    def test_echoed_message_with_prompt_below_is_delivered(self):
+        mod = load()
+        sent = []
+        screens = iter(["❯\n", "❯ hello\n❯\n"])
+        verdict, detail = mod.pane_deliver(
+            "0", "hello",
+            census=self._census(lambda s: "hello" not in s),
+            read=lambda pane: next(screens, "❯ hello\n❯\n"),
+            send=lambda pane, payload: (sent.append(payload) or (True, "")),
+            sleep=lambda d: None, now=self._clock())
+        self.assertEqual(verdict, "delivered", detail)
+        self.assertEqual(sent[:2], ["hello", "\r"])
+
+    def test_composer_holding_typed_text_is_refused(self):
+        mod = load()
+        verdict, detail = mod.pane_deliver(
+            "0", "hello",
+            census=self._census(lambda s: False),
+            read=lambda pane: "❯ operator draft",
+            send=lambda pane, payload: (True, ""),
+            sleep=lambda d: None, now=self._clock())
+        self.assertEqual(verdict, "refused")
+        self.assertIn("composer not empty", detail)
+
+    def test_unconfirmed_submit_is_unknown_not_delivered(self):
+        mod = load()
+        verdict, detail = mod.pane_deliver(
+            "0", "hello",
+            census=self._census(lambda s: True),
+            read=lambda pane: "❯\n",
+            send=lambda pane, payload: (True, ""),
+            sleep=lambda d: None, now=self._clock())
+        self.assertEqual(verdict, "unknown")
+        self.assertIn("never showed the message as submitted", detail)
+
+    def test_submission_confirmed_needs_a_prompt_glyph_below_the_echo(self):
+        mod = load()
+        census = mock.Mock(_plain=lambda s: s)
+        self.assertTrue(mod._submission_confirmed("❯ hello\n❯\n", "hello", census))
+        self.assertFalse(mod._submission_confirmed("❯\n", "hello", census))
+
+
+class PaneFallbackDeliveryTest(unittest.TestCase):
+    """A live local tab the daemon holds no ledger row for — the operator-kept Fleet
+    Manager — is delivered through its WezTerm pane when send_agent_message refuses."""
+
+    def _run(self, argv, mcp_error="agent \"x\" is not one this daemon created",
+             pane=("0", ""), pane_verdict=("delivered", "")):
+        mod = load()
+        out, err = io.StringIO(), io.StringIO()
+
+        def record(name, arguments):
+            if name == "list_agents":
+                rows = [{"agent_id": SESSION, "session_id": SESSION}]
+                return roster_payload(rows), None, False
+            return None, mcp_error, False
+
+        with mock.patch.object(mod, "mcp_call", side_effect=record), \
+                mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=(None, None)), \
+                mock.patch.object(mod, "pane_for_session", return_value=pane), \
+                mock.patch.object(mod, "pane_deliver", return_value=pane_verdict), \
+                mock.patch.object(sys, "argv", ["deliver-message.py"] + argv), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_refused_send_agent_message_delivers_through_the_pane(self):
+        code, out, _ = self._run(["--session-id", SESSION, "--text", "hello"])
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(payload["channel"], "pane")
+        self.assertEqual(payload["pane_id"], "0")
+        self.assertEqual(payload["delivery"], "delivered")
+
+    def test_composer_busy_mcp_error_is_unknown_and_never_retried_through_the_pane(self):
+        """The daemon's unconfirmed-submit error may already have delivered the message.
+
+        Retrying through the pane would type and submit the same question twice, so it
+        is delivery unknown (exit 2) and the pane fallback must not run.
+        """
+        mod = load()
+        out, err = io.StringIO(), io.StringIO()
+        busy = {"isError": True, "content": [{"type": "text",
+                "text": "pane 42 never showed the message as submitted after 2 send "
+                        "attempts — the keystrokes reached the pty but the message did not "
+                        "run, so it must not be reported as delivered"}]}
+
+        def record(name, arguments):
+            if name == "list_agents":
+                rows = [{"agent_id": SESSION, "session_id": SESSION}]
+                return roster_payload(rows), None, False
+            return None, busy, False
+
+        with mock.patch.object(mod, "mcp_call", side_effect=record), \
+                mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=(None, None)), \
+                mock.patch.object(mod, "pane_for_session",
+                                  side_effect=AssertionError("pane fallback used")), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--text", "hello"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        self.assertEqual(code, 2, out.getvalue())
+        payload = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertIsNone(payload["delivered"])
+        self.assertEqual(payload["delivery"], "unknown")
+
+    def test_unconfirmed_pane_submit_is_delivery_unknown_exit_2(self):
+        """A typed-but-unconfirmed pane submit may have landed — exit 2, never exit 1.
+
+        Exit 1 would invite attention-ask.py's retry and could deliver the question twice;
+        the script's contract is 2 for delivery unknown, `delivered: null`.
+        """
+        code, out, err = self._run(
+            ["--session-id", SESSION, "--text", "hello"],
+            pane_verdict=("unknown", "never showed the message as submitted"))
+        self.assertEqual(code, 2, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertIsNone(payload["delivered"])
+        self.assertEqual(payload["delivery"], "unknown")
+        self.assertEqual(payload["channel"], "pane")
+        self.assertIn("delivery unknown", err)
+
+    def test_refused_pane_fallback_refuses_exit_1(self):
+        code, out, err = self._run(
+            ["--session-id", SESSION, "--text", "hello"],
+            pane_verdict=("refused", "composer not empty — pane not idle at a prompt"))
+        self.assertEqual(code, 1, out)
+        self.assertIn('"delivered": false', out)
+        self.assertIn("fallback did not deliver", err)
+
+    def test_answer_never_uses_the_pane_fallback(self):
+        mod = load()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=(None, None)), \
+                mock.patch.object(mod, "pane_for_session",
+                                  side_effect=AssertionError("pane fallback used")), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--answer", "req-1", "--behavior", "allow"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        self.assertEqual(code, 1, err.getvalue())
+        self.assertIn("the wrapper holds no row", err.getvalue())
+
+    def test_transport_unknown_does_not_retry_through_the_pane(self):
+        mod = load()
+        out, err = io.StringIO(), io.StringIO()
+
+        def record(name, arguments):
+            if name == "list_agents":
+                rows = [{"agent_id": SESSION, "session_id": SESSION}]
+                return roster_payload(rows), None, False
+            return None, None, True
+
+        with mock.patch.object(mod, "mcp_call", side_effect=record), \
+                mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=(None, None)), \
+                mock.patch.object(mod, "pane_for_session",
+                                  side_effect=AssertionError("pane fallback used")), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--text", "hello"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        self.assertEqual(code, 2, out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
