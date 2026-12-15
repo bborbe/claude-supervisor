@@ -1028,7 +1028,7 @@ source is exactly the drift this pointer removes — measured 2026-09-24, both c
 
 What this file still owns is the part that is about the plugin rather than the frame:
 
-- **Build the rows with `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py --json`, render them with `claude-wrapper box-table`** —
+- **Build the rows with `fleet-board --json` (the Go binary, `make install-fleet-board` → `~/.local/bin/fleet-board`), render them with `claude-wrapper box-table`** —
   stdin `{"header": [...], "rows": [[...]], "widths": [...]}`, with the board's extra keys
   (`counts`, `sessions`, `residual`, `coverage_ok`) ignored by the renderer. **Never hand-draw the box.**
   ⚠️ The board **asserts its own coverage** and exits non-zero rather than printing a table
