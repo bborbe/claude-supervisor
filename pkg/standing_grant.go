@@ -14,13 +14,41 @@ import (
 	"strings"
 )
 
-// DefaultStandingPermissionStoreDir is where claude-supervisor's
-// `scripts/standing-permission.py` writes a grant.
+// DefaultStandingPermissionStoreDir returns where claude-supervisor's
+// `scripts/standing-permission.py` writes a grant: the service state root
+// `$XDG_STATE_HOME/claude-supervisor/standing-permissions`, else
+// `~/.local/state/claude-supervisor/standing-permissions`.
 //
 // ⚠️ It is that script's directory, not a second store. The asking half writes
 // `<key>.json` here; this reader is the consuming half, so the shape is the
 // script's (`load_grant`) verbatim rather than a new schema.
-const DefaultStandingPermissionStoreDir = "~/.claude/state/standing-permissions"
+//
+// ⚠️ A function, not a var resolved at init: the Python writer honours
+// `XDG_STATE_HOME` per call, and a value frozen at package init would have the
+// two halves disagree whenever the variable is set or changed in-process.
+func DefaultStandingPermissionStoreDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "claude-supervisor", "standing-permissions")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "standing-permissions")
+}
+
+// LegacyStandingPermissionStoreDir is where the store lived before the move off
+// the shared `~/.claude/state` root: `~/.claude/state/standing-permissions`.
+//
+// The reader falls back to it so a grant written before the move keeps releasing
+// its call; the writer only ever writes to the new directory.
+func LegacyStandingPermissionStoreDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "standing-permissions")
+}
 
 // StandingPermissionDirEnv overrides the store directory. It is the same
 // variable `standing-permission.py` reads, so a test or a relocated store points
@@ -56,37 +84,68 @@ type StandingGrantReader interface {
 
 // NewStandingGrantStore creates a reader over dir.
 //
-// An empty dir falls back to DefaultStandingPermissionStoreDir. The caller
-// resolves StandingPermissionDirEnv at the composition root and passes the
-// value in, so this constructor reads no process environment of its own. A
-// leading `~` is expanded.
+// An empty dir reads the default store and then, when nothing matches there, the
+// legacy one — a grant written before the move off `~/.claude/state` still
+// releases its call. An explicit dir (STANDING_PERMISSION_DIR resolved at the
+// composition root) is the caller's own choice and gets no fallback: a test or a
+// relocated store must never read the operator's real grants. A leading `~` is
+// expanded.
 func NewStandingGrantStore(dir string) StandingGrantReader {
-	if dir == "" {
-		dir = DefaultStandingPermissionStoreDir
+	dirs := []string{dir}
+	if strings.TrimSpace(dir) == "" {
+		dirs = []string{
+			DefaultStandingPermissionStoreDir(),
+			LegacyStandingPermissionStoreDir(),
+		}
 	}
-	if expanded, err := expandHome(dir); err == nil {
-		dir = expanded
+	expanded := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		if e, err := expandHome(d); err == nil {
+			d = e
+		}
+		expanded = append(expanded, d)
 	}
-	return &standingGrantStore{dir: dir}
+	return &standingGrantStore{dirs: expanded}
 }
 
 type standingGrantStore struct {
-	dir string
+	// dirs are searched in order: the current store first, then the legacy one.
+	dirs []string
 }
 
 // Match returns the first stored grant that covers the call, or false.
 //
-// Files are visited in name order, so two grants for the same call resolve
-// deterministically. Every file is validated independently: one bad entry is
-// skipped, never fatal, and never makes a later good entry invisible.
+// Directories are searched in order, so the current store wins over the legacy
+// one; within a directory files are visited in name order, so two grants for the
+// same call resolve deterministically. Every file is validated independently:
+// one bad entry is skipped, never fatal, and never makes a later good entry
+// invisible.
 func (s *standingGrantStore) Match(ctx context.Context, question Question) (*StandingGrant, bool) {
-	if s.dir == "" || question.ToolName == "" {
+	if len(s.dirs) == 0 || question.ToolName == "" {
 		return nil, false
 	}
-	entries, err := os.ReadDir(s.dir)
+	for _, dir := range s.dirs {
+		if grant, ok := matchInDir(ctx, dir, question); ok {
+			return grant, true
+		}
+		if ctx.Err() != nil {
+			// A cancelled read is "no grant": the park falls through to today's
+			// path rather than releasing a call the caller no longer waits on.
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
+// matchInDir is Match over one directory; an absent or unreadable directory is
+// "no grant", not an error — the park falls through to today's path, which is
+// the fail-closed direction.
+func matchInDir(ctx context.Context, dir string, question Question) (*StandingGrant, bool) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		// An absent or unreadable store is "no grant", not an error: the park
-		// falls through to today's path, which is the fail-closed direction.
 		return nil, false
 	}
 	for _, entry := range entries {
@@ -104,7 +163,7 @@ func (s *standingGrantStore) Match(ctx context.Context, question Question) (*Sta
 			// the file is ignored rather than trusted.
 			continue
 		}
-		grant, ok := readStandingGrant(filepath.Join(s.dir, entry.Name()), key)
+		grant, ok := readStandingGrant(filepath.Join(dir, entry.Name()), key)
 		if !ok || !grant.covers(question) {
 			continue
 		}

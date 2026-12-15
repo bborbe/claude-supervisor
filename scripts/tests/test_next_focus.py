@@ -827,3 +827,49 @@ class ReservedSlotTest(unittest.TestCase):
         out = self.run_script()
         self.assertEqual(len(out["proposed"]), 3)
         self.assertEqual(out["proposed_withheld"], [])
+
+
+class DismissalLegacyFallbackTest(unittest.TestCase):
+    """Dismissals moved off ~/.claude/state; a `leave it out` recorded before the
+    move still suppresses its row, and the current directory wins."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("next_focus_legacy", str(SCRIPT))
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = pathlib.Path(self._tmp.name)
+        self.current = self.root / "current"
+        self.legacy = self.root / "legacy"
+        self.current.mkdir()
+        self.legacy.mkdir()
+
+    def write(self, directory, key, name):
+        (directory / f"{key}.json").write_text(
+            json.dumps({"card_key": key, "name": name}), encoding="utf-8")
+
+    def load(self):
+        from unittest import mock
+        with mock.patch.object(self.mod, "DISMISSED_DIR", str(self.current)), \
+             mock.patch.object(self.mod, "LEGACY_DISMISSED_DIR", str(self.legacy)):
+            return self.mod.load_dismissals()
+
+    def test_reads_the_legacy_directory_when_the_current_one_is_absent(self):
+        self.write(self.legacy, "next-focus:task:X", "X")
+        records, notes = self.load()
+        self.assertEqual(["next-focus:task:X"], [r["card_key"] for r in records])
+        self.assertEqual([], notes)
+
+    def test_the_current_record_wins_over_the_legacy_one(self):
+        self.write(self.legacy, "next-focus:task:X", "Old X")
+        self.write(self.current, "next-focus:task:X", "New X")
+        records, _notes = self.load()
+        self.assertEqual(["New X"], [r["name"] for r in records])
+
+    def test_an_explicit_dir_reads_only_that_dir(self):
+        self.write(self.legacy, "next-focus:task:X", "X")
+        records, notes = self.mod.load_dismissals(str(self.current))
+        self.assertEqual([], records)
+        self.assertEqual([], notes)
