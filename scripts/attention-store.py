@@ -44,11 +44,25 @@ this script exists to prevent.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
 import urllib.error
 import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 
@@ -66,7 +80,9 @@ EXIT_UNAVAILABLE = 3
 def fetch_items(store: str, timeout: float, limit: int) -> list[dict]:
     """Return the store's open items, or raise. Every failure is the caller's one branch."""
     url = f"{store}/api/1.0/attention?state=open&limit={limit}"
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+    with urllib.request.urlopen(
+        url, timeout=timeout, context=store_tls._ssl_context()
+    ) as resp:
         if resp.status != 200:
             raise OSError(f"HTTP {resp.status}")
         body = json.loads(resp.read().decode("utf-8", "replace"))

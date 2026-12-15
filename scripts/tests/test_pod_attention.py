@@ -272,7 +272,7 @@ class AskTest(unittest.TestCase):
     def test_posts_a_message_card_carrying_the_options(self):
         captured = {}
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **kwargs):
             captured["body"] = json.loads(req.data.decode())
             return FakeResponse({"item_id": "q1"})
 
@@ -319,7 +319,7 @@ class LivenessDefaultTest(unittest.TestCase):
     def _post_ask(self, **overrides):
         captured = {}
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **kwargs):
             captured["body"] = json.loads(req.data.decode())
             return FakeResponse({"item_id": "q1"})
 
@@ -359,7 +359,7 @@ class LivenessDefaultTest(unittest.TestCase):
         """The gate bounds its card by the window it actually waits on, not a TTL."""
         posted = {}
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **kwargs):
             if req.get_method() == "POST":
                 posted["body"] = json.loads(req.data.decode())
                 return FakeResponse({"item_id": "g1"})
@@ -401,7 +401,7 @@ class GateTest(unittest.TestCase):
         """Drive cmd_gate against a scripted sequence of store responses."""
         posted = {}
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **kwargs):
             if req.get_method() == "POST":
                 posted["body"] = json.loads(req.data.decode())
                 return FakeResponse({"item_id": "g1"})
@@ -489,7 +489,7 @@ class WireContractTest(unittest.TestCase):
     def _posted(self, command="ask"):
         captured = {}
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **kwargs):
             # The gate arm POSTs then polls; only the POST carries a body.
             if req.get_method() == "POST":
                 captured["body"] = json.loads(req.data.decode())
@@ -525,7 +525,7 @@ class WireContractTest(unittest.TestCase):
         """
         captured = {}
 
-        def fake_urlopen(req, timeout=None):
+        def fake_urlopen(req, timeout=None, **kwargs):
             captured["body"] = json.loads(req.data.decode())
             return FakeResponse({"item_id": "i1"})
 
