@@ -452,10 +452,26 @@ class PaneFallbackDeliveryTest(unittest.TestCase):
         self.assertEqual(payload["pane_id"], "0")
         self.assertEqual(payload["delivery"], "delivered")
 
-    def test_unconfirmed_pane_submit_refuses(self):
+    def test_unconfirmed_pane_submit_is_delivery_unknown_exit_2(self):
+        """A typed-but-unconfirmed pane submit may have landed — exit 2, never exit 1.
+
+        Exit 1 would invite attention-ask.py's retry and could deliver the question twice;
+        the script's contract is 2 for delivery unknown, `delivered: null`.
+        """
         code, out, err = self._run(
             ["--session-id", SESSION, "--text", "hello"],
             pane_verdict=("unknown", "never showed the message as submitted"))
+        self.assertEqual(code, 2, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertIsNone(payload["delivered"])
+        self.assertEqual(payload["delivery"], "unknown")
+        self.assertEqual(payload["channel"], "pane")
+        self.assertIn("delivery unknown", err)
+
+    def test_refused_pane_fallback_refuses_exit_1(self):
+        code, out, err = self._run(
+            ["--session-id", SESSION, "--text", "hello"],
+            pane_verdict=("refused", "composer not empty — pane not idle at a prompt"))
         self.assertEqual(code, 1, out)
         self.assertIn('"delivered": false', out)
         self.assertIn("fallback did not deliver", err)

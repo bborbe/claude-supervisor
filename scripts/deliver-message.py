@@ -522,23 +522,25 @@ def pane_deliver(pane_id, text, census=None, read=None, send=None, sleep=None, n
 
 
 def _deliver_via_pane(session_id, text, verdict, controls):
-    """The local-pane fallback: `(delivered, pane_id, detail)`.
+    """The local-pane fallback: `(pane_verdict, pane_id, detail)`.
 
     A live local tab the daemon holds no spawn-ledger row for — the operator-kept Fleet
     Manager is the case — is reachable through its WezTerm pane (session registry pid ->
     tty -> pane), the same channel the manager wake uses. Prints the delivery JSON and
-    returns `(True, pane_id, "")` only when the pane confirms the submit.
+    returns `("delivered", pane_id, "")` only when the pane confirms the submit. `unknown`
+    means the keystrokes may have landed and the submit could not be confirmed — the caller
+    maps it to exit 2 (delivery unknown), never exit 1, because a retry could deliver twice.
     """
     pane_id, _pane_why = pane_for_session(session_id)
     if not pane_id:
-        return False, "", ""
+        return "", "", ""
     pane_verdict, pane_detail = pane_deliver(pane_id, text)
     if pane_verdict != "delivered":
-        return False, pane_id, pane_detail
+        return pane_verdict, pane_id, pane_detail
     print(json.dumps({"session_id": session_id, "liveness": verdict,
                       "controls": controls, "channel": "pane",
                       "pane_id": pane_id, "delivered": True, "delivery": "delivered"}))
-    return True, pane_id, ""
+    return "delivered", pane_id, ""
 
 
 REACH = """\
@@ -696,10 +698,18 @@ def main():
     if use_mcp:
         handle, why = resolve_agent_handle(args.session_id)
         if handle is None:
-            delivered, pane_id, pane_detail = _deliver_via_pane(
+            pane_verdict, pane_id, pane_detail = _deliver_via_pane(
                 args.session_id, args.text, verdict, controls)
-            if delivered:
+            if pane_verdict == "delivered":
                 return 0
+            if pane_verdict == "unknown":
+                print(json.dumps({"session_id": args.session_id, "liveness": verdict,
+                                  "controls": controls, "channel": "pane",
+                                  "pane_id": pane_id, "delivered": None,
+                                  "delivery": "unknown"}))
+                print(f"REFUSED: pane {pane_id} fallback delivery unknown: {pane_detail}",
+                      file=sys.stderr)
+                return 2
             print(json.dumps({"session_id": args.session_id, "channel": channel,
                               "delivered": False, "error": why}))
             if pane_id:
@@ -731,10 +741,18 @@ def main():
         # The MCP arm definitively did not deliver (a refusal or an error, never a
         # transport-unknown — a retry there could deliver twice). A live local tab the
         # daemon holds no ledger row for is still reachable through its WezTerm pane.
-        delivered, pane_id, pane_detail = _deliver_via_pane(
+        pane_verdict, pane_id, pane_detail = _deliver_via_pane(
             args.session_id, args.text, verdict, controls)
-        if delivered:
+        if pane_verdict == "delivered":
             return 0
+        if pane_verdict == "unknown":
+            print(json.dumps({"session_id": args.session_id, "liveness": verdict,
+                              "controls": controls, "channel": "pane",
+                              "pane_id": pane_id, "delivered": None,
+                              "delivery": "unknown"}))
+            print(f"REFUSED: pane {pane_id} fallback delivery unknown: {pane_detail}",
+                  file=sys.stderr)
+            return 2
         if pane_id:
             print(f"REFUSED: pane {pane_id} fallback did not deliver: {pane_detail}",
                   file=sys.stderr)
