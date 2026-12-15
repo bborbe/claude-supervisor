@@ -62,6 +62,7 @@ local HTTP store the watcher already talks to.
 """
 
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -70,6 +71,19 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
 
 #: The attention store the supervisor ledger lives in. Same resolution
 #: `spawn-ledger.py` uses, so a reader pointed elsewhere than the writer is a
@@ -160,7 +174,9 @@ def _ledger_role(session_id, endpoint=None, ssl_context=None, headers=None):
     request = urllib.request.Request(url, headers=dict(headers or {}))
     try:
         with urllib.request.urlopen(
-            request, timeout=TIMEOUT, context=ssl_context
+            request,
+            timeout=TIMEOUT,
+            context=ssl_context if ssl_context is not None else store_tls._ssl_context(),
         ) as resp:
             row = json.loads(resp.read().decode("utf-8") or "{}")
     except (urllib.error.URLError, OSError, ValueError):
