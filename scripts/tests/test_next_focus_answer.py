@@ -619,3 +619,37 @@ class ConsumeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConsumedLegacyFallbackTest(unittest.TestCase):
+    """The consumption log moved off ~/.claude/state; an item consumed before the
+    move is not consumed a second time."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.vault, self.weekly = make_vault(self.tmp.name)
+        self.dismissed = pathlib.Path(self.tmp.name) / "dismissed"
+        self.current = pathlib.Path(self.tmp.name) / "current-consumed"
+        self.legacy = pathlib.Path(self.tmp.name) / "legacy-consumed"
+        self.current.mkdir()
+        self.legacy.mkdir()
+        self.card_key = nf.card_key(str(self.vault), "task", TASK_NAME)
+
+    def test_reads_the_legacy_log_when_the_default_dir_is_used(self):
+        from unittest import mock
+        slug = "".join(c if c.isalnum() else "-" for c in self.vault.name.lower()).strip("-")
+        while "--" in slug:
+            slug = slug.replace("--", "-")
+        (self.legacy / f"{slug}.jsonl").write_text(
+            json.dumps({"card_key": self.card_key, "item_id": ITEM_ID}) + "\n", encoding="utf-8")
+        item = card("add it to the plan", key=self.card_key)
+        with mock.patch.object(answer, "CONSUMED_DIR", str(self.current)), \
+             mock.patch.object(answer, "LEGACY_CONSUMED_DIR", str(self.legacy)):
+            consumed, notes, pending = answer.consume_items(
+                [item], str(self.vault), "25 Tasks",
+                str(self.dismissed), answer.CONSUMED_DIR, NOW,
+            )
+        self.assertEqual([], consumed)
+        self.assertEqual([], notes)
+        self.assertEqual(0, pending)

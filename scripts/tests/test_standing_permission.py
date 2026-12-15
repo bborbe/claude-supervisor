@@ -405,3 +405,71 @@ class BashScopeUnitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyStoreFallbackTest(unittest.TestCase):
+    """The store moved off ~/.claude/state; a grant written there before the move
+    must still release its call, and an explicit STANDING_PERMISSION_DIR must not
+    read the legacy store."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name)
+        self.legacy = self.home / ".claude" / "state" / "standing-permissions"
+        self.current = self.home / ".local" / "state" / "claude-supervisor" / "standing-permissions"
+        (self.home / "ask.py").write_text(
+            "import os\n"
+            "print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: option: yes, standing'))\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_default(self, *args, extra_env=None):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("STANDING_PERMISSION_DIR", "XDG_STATE_HOME")}
+        env["HOME"] = str(self.home)
+        env["STANDING_PERMISSION_ASK"] = str(self.home / "ask.py")
+        env.update(extra_env or {})
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env,
+        )
+
+    def entry(self, card_id):
+        return json.dumps({"key": "execute-goal", "card_id": card_id, "granted_at": "now",
+                           "tool": "Bash", "input": "echo hi"})
+
+    def test_check_reads_a_grant_from_the_legacy_store(self):
+        write_entry(self.legacy, "execute-goal", self.entry("a" * 32))
+        out = self.run_default("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi")
+        self.assertEqual(0, out.returncode)
+        self.assertIn("GRANTED", out.stdout)
+
+    def test_show_reads_a_grant_from_the_legacy_store(self):
+        write_entry(self.legacy, "execute-goal", self.entry("a" * 32))
+        out = self.run_default("show")
+        self.assertEqual(0, out.returncode)
+        self.assertIn("execute-goal", out.stdout)
+
+    def test_the_current_store_wins_over_the_legacy_one(self):
+        write_entry(self.legacy, "execute-goal", self.entry("a" * 32))
+        write_entry(self.current, "execute-goal", self.entry("b" * 32))
+        out = self.run_default("show", "--key", "execute-goal")
+        self.assertIn("b" * 32, out.stdout)
+        self.assertNotIn("a" * 32, out.stdout)
+
+    def test_revoke_removes_a_legacy_grant(self):
+        write_entry(self.legacy, "execute-goal", self.entry("a" * 32))
+        out = self.run_default("revoke", "--key", "execute-goal")
+        self.assertEqual(0, out.returncode)
+        self.assertFalse((self.legacy / "execute-goal.json").exists())
+
+    def test_an_explicit_store_dir_does_not_read_the_legacy_store(self):
+        write_entry(self.legacy, "execute-goal", self.entry("a" * 32))
+        out = self.run_default(
+            "check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi",
+            extra_env={"STANDING_PERMISSION_DIR": str(self.home / "elsewhere")},
+        )
+        self.assertEqual(1, out.returncode)
+        self.assertIn("NOT-GRANTED", out.stdout)
