@@ -140,7 +140,7 @@ All four of `build_grouping()` Rule 1's signals are honoured:
 4. **Colour** — the session's colour is orange (`MANAGER_COLOUR`).
 
 A predicate covering only signals 2 and 3 would classify the root manager as a worker and
-restart it. Note also that the colour comes from `fleet-colours.py census()`, which reads
+restart it. Note also that the colour comes from `claude-wrapper fleet-colours` (the `Census` read), which reads
 the last `agent-color` record in the session **transcript** — *not* from
 `~/.cache/wezterm-role-map.json`, which is read at spawn time by `server/config.mjs` and is
 what *sets* a manager's colour in the first place.
