@@ -83,7 +83,6 @@ func PositiveFloatEnv(name string, def, max float64) (float64, error) {
 }
 
 // AskTTLHours is the TTL to apply: the environment when set, else the default.
-// Kept a function so the environment is read on the posting path, not at import.
 func AskTTLHours() (float64, error) {
 	return PositiveFloatEnv(askTTLEnv, DefaultAskTTLHours, MaxAskTTLHours)
 }
@@ -272,8 +271,7 @@ func ResolvedSessionID(environ map[string]string) string {
 }
 
 // pythonRepr renders a string the way CPython's `repr` does: single-quoted, switching
-// to double quotes when the value contains a single quote and no double quote.
-// ⚠️ The refusal text is compared byte-for-byte; `%q` would emit double quotes.
+// to double quotes on a lone single quote. The refusal text is compared byte-for-byte.
 // escapeControl escapes characters that would break the line-oriented refusal output.
 // Python inserts the value raw, but a newline would emit a second stdout line that a
 // line-grepping caller could read as a token.
