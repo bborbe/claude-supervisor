@@ -257,6 +257,22 @@ func loadChannelCases() channelFixture {
 	return fixture
 }
 
+// fakeReader is a Reader over a fixed row set and body map, so the reading's rules
+// are tested without a vault-api.
+type fakeReader struct {
+	rows   []SourceRow
+	bodies map[string]string
+	err    error
+}
+
+func (f *fakeReader) ListRows(context.Context) ([]SourceRow, error) {
+	return f.rows, f.err
+}
+
+func (f *fakeReader) Body(_ context.Context, name string) (string, error) {
+	return f.bodies[name], nil
+}
+
 // stubGoalNames is the test's stand-in for goals-declaration.py's reader.
 //
 // ⚠️ It reads ONLY the `goals:` key's list items — the real reader's contract. A scan
@@ -1230,48 +1246,34 @@ var _ = ginkgo.Describe("round-readings", func() {
 				gomega.Equal(asJSON(test.Expect.Rows)), test.Name)
 		}
 	})
-	ginkgo.It("reads a task file like the Python did", func() {
-		for _, test := range loadTaskCases().Tasks {
-			directory := ginkgo.GinkgoT().TempDir()
-			path := filepath.Join(directory, test.Filename)
-			gomega.Expect(os.WriteFile(path, []byte(test.Text), 0o600)).To(gomega.Succeed())
-			task, ok := ReadTask(path, stubGoalNames)
-			if test.Expect == nil {
-				gomega.Expect(ok).To(gomega.BeFalse(), test.Name)
-				continue
-			}
-			gomega.Expect(ok).To(gomega.BeTrue(), test.Name)
-			actual := map[string]interface{}{
-				"name":          task.Name,
-				"status":        task.Status,
-				"phase":         task.Phase,
-				"session":       task.Session,
-				"sessions":      task.Sessions,
-				"goals":         task.Goals,
-				"progress_hash": task.ProgressHash,
-				"blocked_by":    task.BlockedBy,
-				"met":           task.Met,
-			}
-			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+	ginkgo.It("reads a row and its body", func() {
+		row := SourceRow{
+			Name: "Task A", Status: "in_progress", Phase: "execution",
+			Session: "s1", Sessions: []string{"s1", "s2"},
+			Goals: []string{"Goal A"}, BlockedBy: []string{"[[Blocker]]"},
 		}
+		task := ReadTask(row, "# Progress\n\n- did a thing\n\n# Tasks\n\n- [x] one\n- [ ] two\n", 12.5)
+		gomega.Expect(task.Name).To(gomega.Equal("Task A"))
+		gomega.Expect(task.Sessions).To(gomega.Equal([]string{"s1", "s2"}))
+		gomega.Expect(task.BlockedBy).To(gomega.Equal("[[Blocker]]"))
+		gomega.Expect(task.Met).To(gomega.Equal("1/2"))
+		gomega.Expect(task.MTime).To(gomega.Equal(12.5))
+		gomega.Expect(task.ProgressHash).NotTo(gomega.BeEmpty())
 	})
 	ginkgo.It("resolves tracked members by goal name and by task name", func() {
-		for _, test := range loadTaskCases().Resolve {
-			directory := ginkgo.GinkgoT().TempDir()
-			tasksDir := filepath.Join(directory, TasksDirname)
-			gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
-			for filename, text := range test.Files {
-				gomega.Expect(os.WriteFile(filepath.Join(tasksDir, filename),
-					[]byte(text), 0o600)).To(gomega.Succeed())
-			}
-			tracked, matched := ResolveTrackedByMember(directory, test.Members, stubGoalNames)
-			names := make([]string, 0, len(tracked))
-			for _, task := range tracked {
-				names = append(names, task.Name)
-			}
-			gomega.Expect(names).To(gomega.Equal(test.Expect.Tracked), test.Name)
-			gomega.Expect(matched).To(gomega.Equal(test.Expect.Matched), test.Name)
+		reader := &fakeReader{rows: []SourceRow{
+			{Name: "Goal Task", Goals: []string{"Goal A"}},
+			{Name: "Member Task"},
+			{Name: "Unrelated", Goals: []string{"Goal B"}},
+		}}
+		tracked, matched := ResolveTrackedByMember(
+			context.Background(), reader, []string{"Goal A", "Member Task"})
+		names := make([]string, 0, len(tracked))
+		for _, task := range tracked {
+			names = append(names, task.Name)
 		}
+		gomega.Expect(names).To(gomega.Equal([]string{"Goal Task", "Member Task"}))
+		gomega.Expect(matched).To(gomega.Equal([]string{"Goal A", "Member Task"}))
 	})
 	ginkgo.It("refuses a readings file this tick cannot be read from", func() {
 		for _, test := range loadVerifyCases() {
@@ -1331,5 +1333,47 @@ var _ = ginkgo.Describe("round-readings", func() {
 		// The temporary file must not survive the rename.
 		_, err = os.Stat(target + ".tmp")
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue(), "no .tmp left behind")
+	})
+})
+
+var _ = ginkgo.Describe("RoundHeadOpen", func() {
+	writeReceipt := func(directory, subject, body string) {
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+		gomega.Expect(os.WriteFile(filepath.Join(directory, Slug(subject)+".json"),
+			[]byte(body), 0o600)).To(gomega.Succeed())
+	}
+
+	// The defect this guard had: `fields` is where every SUBSEQUENT step records itself,
+	// so a round that records `needs-you` before the readings leg is dispatched carries a
+	// non-empty `fields` while its head HAS run. The round id (`round_started_at`) is the
+	// discriminator, not `fields`.
+	ginkgo.It("accepts a receipt whose round already recorded a step before the readings leg", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		writeReceipt(directory, "sub",
+			`{"round_started_at": 1797104722.43, "fields": {"needs-you": "/tmp/x.needs-you"}}`)
+		started, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeTrue())
+		gomega.Expect(started).To(gomega.Equal(1797104722.43))
+	})
+
+	ginkgo.It("refuses a receipt carrying no round_started_at", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		writeReceipt(directory, "sub", `{"fields": {"needs-you": "/tmp/x.needs-you"}}`)
+		_, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a receipt with a non-positive round_started_at", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		writeReceipt(directory, "sub", `{"round_started_at": 0}`)
+		_, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses when no receipt exists", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+		_, open := RoundHeadOpen("sub")
+		gomega.Expect(open).To(gomega.BeFalse())
 	})
 })

@@ -69,13 +69,20 @@ liveness term's derivation by design. See the note above, which is this contract
 home.
 
 Exit codes (same three the loop gate uses)
-  0   digest equal to the stored one AND no moved bucket set AND no actionable row in the
-      stored classification AND the stored parked set still matches the tracked rows —
-      nothing changed, dispatch no agent
-  10  digest differs, OR a staged bucket set differs from the stored one, OR the stored
-      classification places a row in an actionable bucket, OR a row's owner moved
-      `live` <-> `parked` since the stored table was rendered, OR the record cannot say
-      what that set was, OR any fail-open case fired — run the full sweep
+  0   the ACTIONABLE SET is unchanged AND no moved bucket set AND no actionable row in the
+      stored classification AND the stored parked/deferred sets still match — nothing that
+      changes what the act leg could do moved, dispatch no agent
+  10  the actionable set differs, OR a staged bucket set differs from the stored one, OR the
+      stored classification places a row in an actionable bucket, OR a row's owner moved
+      `live` <-> `parked` since the stored table was rendered, OR a defer crossed, OR the
+      record cannot say what that set was, OR any fail-open case fired — run the full sweep
+
+      ⚠️ **The dispatch trigger is the ACTIONABLE SIGNATURE, not the full digest**
+      (`actionable_signature`): the live-work rows' `status`, operator flag/approval/
+      assignee, liveness DEATH, stuck and hold. The digest still hashes `met`, `phase` and
+      `session`, which churn every round on a busy goal without changing what is
+      actionable, so the digest is now a stored RECORD, never a reason to dispatch. A
+      digest that moved only in a cosmetic term is FROZEN; `--save` still heals it.
 
       ⚠️ The actionable-row clause is not a passenger on the digest, and it cannot be one.
       Ready-to-start is a STEADY state: `digest_of()` hashes status, phase, the Progress
@@ -794,6 +801,32 @@ def read_task(path: str) -> dict | None:
     }
 
 
+# Bound on the admission prefilter's read. Task files average ~14 KB (16 000 files,
+# 233 MB) but their frontmatter is ~500 B at the median and 2.8 KB at p99, so a 4 KiB head
+# covers all but ~99 files; one whose frontmatter runs past the bound is read in full.
+FRONTMATTER_READ_LIMIT = 4096
+
+
+def read_task_goals(path: str) -> list[str] | None:
+    """The task's declared goal names, from its frontmatter alone — the admission prefilter.
+
+    `resolve_tracked_by_member` admits a task on its filename and its `goals:` declaration
+    alone, so a non-admitted task file never needs `read_task`'s full parse (body hash,
+    checkbox count, session ids). Returns `None` for the same exclusions `read_task`
+    returns `None` for: unreadable file, or no parseable frontmatter.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(FRONTMATTER_READ_LIMIT)
+            fm = split_frontmatter(head)
+            if fm is None and len(head) == FRONTMATTER_READ_LIMIT:
+                # The frontmatter may run past the bounded read — read the rest.
+                fm = split_frontmatter(head + fh.read())
+    except OSError:
+        return None
+    return None if fm is None else _goals_declaration().goal_names(fm)
+
+
 def declared_members(topic_path: str) -> list[str]:
     """Read a topic page's `## Goals` list — declared membership, never inferred.
 
@@ -850,15 +883,22 @@ def resolve_tracked_by_member(vault: str, members: list[str]) -> tuple[list[dict
     for entry in sorted(os.listdir(tasks_dir)):
         if not entry.endswith(".md"):
             continue
-        task = read_task(os.path.join(tasks_dir, entry))
-        if task is None:
+        name = entry[:-3]
+        path = os.path.join(tasks_dir, entry)
+        # Admission reads the frontmatter `goals:` declaration alone — a non-admitted task
+        # file is never fully parsed. `read_task` runs once per admitted file.
+        goals = read_task_goals(path)
+        if goals is None:
             continue
         # Every member that admitted this task, not just the first: one task may name two
         # tracked goals, and both are resolved.
-        admitted = member_set.intersection(task["goals"])
-        if task["name"] in member_set:  # declared directly as a task entry
-            admitted.add(task["name"])
+        admitted = member_set.intersection(goals)
+        if name in member_set:  # declared directly as a task entry
+            admitted.add(name)
         if not admitted:
+            continue
+        task = read_task(path)
+        if task is None:
             continue
         tracked.append(task)
         matched |= admitted
@@ -983,6 +1023,12 @@ def gate_snapshot(vault: str, subject: str, now: float | None = None) -> dict:
         "recorded_at": recorded_at,
         "digest": digest_of(tracked),
         "live_digest": live_digest_of(tracked),
+        # The ACTIONABLE signature — the gate's dispatch trigger, shared by `evaluate` and
+        # `frozen_tree` so `--check` and `--predicate` cannot disagree. `stored_actionable`
+        # is `None` for a record predating the field, which both readers treat as
+        # "cannot say" (fail-open: one sweep, self-healed by its own `--save`).
+        "actionable": actionable_signature(tracked),
+        "stored_actionable": prev.get("actionable"),
         "now": now,
     }
 
@@ -1062,6 +1108,18 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     digest_stable = (
         isinstance(snapshot["stored"], str) and snapshot["stored"] == snapshot["digest"]
     )
+    # ⚠️ **The actionable signature decides frozenness, not the full digest.** The digest
+    # moves every round on a busy goal (a box tick, a session id, a liveness flip), so
+    # keying frozenness on it kept the tree NOT-FROZEN forever. The gate now dispatches on
+    # the actionable set — the same signal `evaluate` uses — so `--print`/`--check` and
+    # `--predicate` cannot disagree. `digest_stable` stays as a diagnostic only. An absent
+    # stored signature (a record predating the field) is "cannot say" -> NOT-FROZEN, the
+    # fail-open direction, self-healed by the next `--save`.
+    stored_actionable = snapshot.get("stored_actionable")
+    actionable_stable = (
+        isinstance(stored_actionable, list)
+        and stored_actionable == snapshot.get("actionable")
+    )
     # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
     # is named rather than folded into `live_stable` so the predicate can say WHICH row's
     # defer moved instead of only that something did.
@@ -1095,7 +1153,7 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     record_present = bool(snapshot["prev"])
     record_unreadable = not record_present and os.path.exists(record_path)
     return {
-        "frozen": bool(digest_stable and not asks and live_stable and deferred_stable),
+        "frozen": bool(actionable_stable and not asks and live_stable and deferred_stable),
         "tracked": len(tracked),
         "newest_mtime": newest,
         "quiet_seconds": None if newest is None else int(now - newest),
@@ -1103,6 +1161,7 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         "open_asks": [i.get("text", "") for i in asks],
         "live_stable": live_stable,
         "digest_stable": digest_stable,
+        "actionable_stable": actionable_stable,
         "render_current": render_current,
         # Both halves of "can this record be diffed at all", so `predicate` can say
         # *missing record* (or *unreadable one*) rather than reporting a diff it never had
@@ -1135,7 +1194,7 @@ def predicate(vault: str, subject: str) -> int:
     v = frozen_tree(vault, subject, now=snapshot["now"], snapshot=snapshot)
     if v["frozen"]:
         print(
-            f"FROZEN — digest unchanged, 0 open asked-of-you, {v['tracked']} tracked"
+            f"FROZEN — actionable set unchanged, 0 open asked-of-you, {v['tracked']} tracked"
         )
         return 0
     why = []
@@ -1155,10 +1214,10 @@ def predicate(vault: str, subject: str) -> int:
                 f"no stored record at {v.get('state_path')} — nothing to diff against "
                 "(first run for this subject, or its tier never saves)"
             )
-    elif not v.get("digest_stable"):
+    elif not v.get("actionable_stable"):
         why.append(
-            "digest differs (a classification input moved: status, phase, defer_date, "
-            "blocked_by, liveness, stuck, hold or membership)"
+            "actionable set differs (a row entered or left the live-work set — next or "
+            "in_progress and not future-deferred — or changed status within it)"
         )
     if v.get("record_present") and not v.get("deferred_known"):
         why.append(
@@ -1765,6 +1824,10 @@ ROLE_MAP = os.environ.get("SUPERVISOR_ROLE_MAP") or os.path.expanduser(
 )
 
 
+_PANES_UNREAD = object()
+_PANES = _PANES_UNREAD
+
+
 def panes():
     """Every WezTerm pane, or `None` when the query FAILED.
 
@@ -1777,6 +1840,9 @@ def panes():
     where WezTerm is not installed there is nothing for it to apply to. Only
     `FileNotFoundError` reads that way; any other `OSError` (a mux socket that is
     gone) is a genuine failure and stays `None`. See `docs/pane-reads.md`.
+
+    This is the RAW read — the transport site `transport-read-check.py` enumerates.
+    Callers go through `panes_cached()`; nothing in a run asks this more than once.
     """
     try:
         result = subprocess.run(
@@ -1796,6 +1862,32 @@ def panes():
     except ValueError:
         return None
     return listing if isinstance(listing, list) else None
+
+
+def panes_cached():
+    """`panes()`, read ONCE per process — and that is what bounds a run.
+
+    ⚠️ **The cache is the fix for the multi-minute hang.** `is_held` asks this per
+    tracked row, so an uncached read spawned one `wezterm cli list` per row, each with
+    its own 10 s ceiling: measured 2026-12-14 on the live `private-personal` subject,
+    `--print` spawned 112 and `--save` 224 of them. Against an 11 s baseline the same
+    `--print` took 101 s once each call cost 0.5 s, and at the ceiling the count is
+    1 120 s — so the "hang" in [[The Pre-Dispatch Gate Hangs on Print and Save So the
+    Round Snapshot Is Never Written]] is this multiplication, not one blocking call.
+
+    Caching `None` too is deliberate: a mux that is down must cost its ceiling once,
+    not once per row. A run's digest is decided from one listing, so a second read
+    could only mix two listings into one verdict — the cache makes the answer
+    consistent as well as cheap.
+
+    ⚠️ `panes()` stays the raw read because `transport-read-check.py` probes it
+    directly for the three-state contract, and one probe sequence needs the transport
+    re-read; the cache lives here so that harness is untouched.
+    """
+    global _PANES
+    if _PANES is _PANES_UNREAD:
+        _PANES = panes()
+    return _PANES
 
 
 # The activity glyph WezTerm puts in front of a pane title (`✳` active, `◑`/`◐`
@@ -1881,7 +1973,7 @@ def in_hold_window(target):
     window = hold_window_id()
     if window is None:
         return False
-    listing = panes()
+    listing = panes_cached()
     if listing is None:
         return None
     pane = target if str(target).isdigit() else session_pane(target, listing)
@@ -2463,6 +2555,87 @@ def loop_snapshot_path(vault: str, subject: str) -> str:
     return os.path.join(base, vname, f"{slug(subject)}.snapshot.json")
 
 
+def snapshot_tasks(tracked: list[dict]) -> dict:
+    """The loop snapshot's `tasks` map, keyed by task name.
+
+    The field set is `sweepgate.classifyTask`'s, not this module's own: the snapshot is
+    read by `--compare-tracked` (membership only), by the sweep reader (the delta), and by
+    `claude-wrapper --sweep-gate-mode=classify`, which unmarshals the whole map into that
+    struct. A writer emitting this module's richer row shape would be decoded to zero
+    values by the narrower struct, so the map carries the seven compared fields and
+    nothing else.
+
+    `liveness` defaults to `none` for a row `enrich_liveness` has not touched, matching
+    `classifyState` — an absent key and an empty string are the same word there.
+    """
+    return {
+        t["name"]: {
+            "status": t.get("status") or "",
+            "phase": t.get("phase") or "",
+            "session": t.get("session") or "",
+            "liveness": t.get("liveness") or LIVENESS_NONE,
+            "stuck": bool(t.get("stuck")),
+            "progress_hash": t.get("progress_hash") or "",
+            "met": t.get("met") or "",
+        }
+        for t in tracked
+    }
+
+
+def save_loop_snapshot(
+    vault: str, subject: str, tracked: list[dict], recorded_at: str | None = None
+) -> str:
+    """Write the loop snapshot `print_provenance` names, and return its path.
+
+    ⚠️ **`--save` wrote no snapshot at all before this.** `loop_snapshot_path()` had two
+    call sites — a `print` and a read-only `open` — so the provenance line named a file
+    this command never produced, on any run. Measured 2026-11-02 and again 2026-11-08:
+    the line printed, the path did not exist, `--compare-tracked` answered `COMPARE
+    unavailable`, and the sweep reader rendered `delta uncomputable` — so the coverage
+    gate failed open and dispatched one owner per tracked row on every tick, six to seven
+    `task-manager-agent` runs for a tracked set that had not changed.
+
+    **Written only when it must be.** `recorded_at` is the snapshot's identity, not its
+    freshness: it records *which* sweep a row set came from and is documented to advance
+    only when the digest changes (`docs/fleet-surface.md` § the model-free gate loop).
+    Writing on every `--save` would advance it every manager tick and make every quiet
+    subject read as freshly swept — the defect [[The Sweep-Gate Snapshot's recorded_at
+    Reads as Freshness but Records the Last Digest Change]] was filed for. So the caller
+    decides, and the missing-file arm is what lets a subject whose snapshot was never
+    written (or was removed) heal on the next save instead of staying blind forever.
+
+    Atomic for `save_stored`'s reason: a truncating `open(path, "w")` that fails part-way
+    leaves a truncated snapshot where a valid one stood, and the next run then diffs
+    against nothing. `os.replace` is atomic within a filesystem.
+    """
+    path = loop_snapshot_path(vault, subject)
+    payload = {
+        # Dated from the render, never from save time, so this half and the store's
+        # `recorded_at` describe the same sweep — the two files advance on different
+        # cadences, and a pair that disagreed by a save would be read as drift.
+        "recorded_at": recorded_at
+        or datetime.now().astimezone().isoformat(timespec="seconds"),
+        # Named because it is the one field that tells two writers apart in a tree both
+        # produce; nothing reads it to decide behaviour.
+        "writer": "manager-predispatch.py",
+        "fail_open": None,
+        "events": [],
+        "tasks": snapshot_tasks(tracked),
+    }
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=1)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return path
+
+
 def print_provenance(subject: str, vault: str, buckets_staged: bool) -> None:
     """Name the two provenance files `--save` sits between, labelled.
 
@@ -2683,6 +2856,12 @@ def save_stored(
         # field existed carries no key, which `defer_replay_reason` reads as "cannot say" —
         # a CHANGE, self-healed by the next `--save`, on the same fail-open rule.
         "deferred": sorted(deferred_names(tracked)),
+        # The gate's dispatch signature — the sorted per-row tuples of live-work rows (see
+        # `actionable_signature`). Stored so the next `evaluate` can tell whether the
+        # actionable set moved without running a sweep. A record written before this
+        # field existed carries no key, which `evaluate` reads as "cannot say" — one sweep,
+        # self-healed by this same write, on the same fail-open rule as `parked`/`deferred`.
+        "actionable": actionable_signature(tracked),
         # Dated from the payload's own mtime whenever the caller read the table back from
         # `payload_path`, so a record can never postdate the render it stores — the
         # invariant that turns a stale payload into a visible old date instead of a
@@ -2801,6 +2980,57 @@ def deferred_names(tracked: list[dict], now=None) -> set:
     return names
 
 
+# Statuses the act leg works FROM. A row under one of these is live work: it is either
+# ready-to-start, blocked-by-unmet, or deferred-expired — the three actionable classes
+# SC1 names — and none of them is terminal. `completed`, `aborted`, `hold`, `backlog`
+# are deliberately absent: a row under one of those is not work the act leg can do.
+ACTIONABLE_STATUSES = ("next", "in_progress")
+
+
+def actionable_signature(tracked: list[dict]) -> list[list[str]]:
+    """The rows the act leg could act on now, as sorted per-row tuples.
+
+    This is the gate's dispatch trigger (see `evaluate` and `frozen_tree`): the sweep is
+    skipped when this signature is unchanged. It carries every input that changes WHAT the
+    act leg could do — `status`, the operator's flag/approval/assignee (which CREATE work),
+    liveness DEATH, stuck and hold — and drops only the cosmetic terms the full digest
+    also hashes: `met` (a box tick), `phase`, `session` (the owner id), and the raw
+    `defer_date`/`blocked_by` values (a future defer is handled by exclusion, and a blocker
+    completing moves the blocker row's own `status`, which is already here).
+
+    ⚠️ **Why the safety terms stay.** Dropping liveness/hold/stuck would let a worker death
+    or an operator hold pass un-swept, so a row would sit `in_progress` forever with a dead
+    owner and never be reclassified — the exact suppression the gate exists to remove, one
+    layer down. `met`/`phase`/`session` are the terms the row's own measurement showed
+    churning without changing what is actionable.
+
+    A future `defer_date` removes the row, matching `deferred_names`.
+    """
+    deferred = deferred_names(tracked)
+    out: list[list[str]] = []
+    for row in tracked:
+        name = row.get("name")
+        status = str(row.get("status") or "").strip().lower()
+        if not name or status not in ACTIONABLE_STATUSES:
+            continue
+        if name in deferred:
+            continue
+        out.append(
+            [
+                name,
+                status,
+                str(row.get("flag") or ""),
+                str(row.get("flag_set_by") or ""),
+                str(row.get("approved_at") or ""),
+                str(row.get("assignee") or ""),
+                str(liveness_change_term(row)),
+                str(int(bool(row.get("stuck")))),
+                str(int(is_held(row.get("session") or ""))),
+            ]
+        )
+    return sorted(out)
+
+
 def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
     """-> (changed, reason, payload, stored_table).
 
@@ -2835,6 +3065,17 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
     # render-truth check about a single cell has any business moving it. See the module
     # docstring's exit-code note.
     digest_moved = stored != digest
+    # The gate's dispatch trigger is the ACTIONABLE SET, not the full digest. The digest
+    # still moves every round on a busy goal (a box tick, a session id, a liveness flip),
+    # but those are not actionable content; the sweep is skipped when the set of live-work
+    # rows — and their statuses — is unchanged. See `actionable_signature`. `digest_moved`
+    # is kept for the diagnostic line only, never as a reason to dispatch.
+    actionable_now = actionable_signature(tracked)
+    stored_actionable = prev.get("actionable")
+    # Fail-open: a record with no stored signature cannot prove the set is unchanged, so it
+    # forces one sweep (self-healed by that sweep's own `--save`), the same rule
+    # `load_stored` and the parked/deferred clauses apply.
+    actionable_moved = stored_actionable is None or stored_actionable != actionable_now
     # Cross-checked against the tracked set: an entry that names a row which is gone,
     # terminal, or future-deferred is a snapshot from an earlier tick, not work the act leg
     # can do now — see `actionable_names`. Without the cross-check one such entry keeps this
@@ -2850,15 +3091,15 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
     )
     changed = (
         fail_reason is not None
-        or digest_moved
+        or actionable_moved
         or bool(actionable)
         or parked_reason is not None
         or defer_reason is not None
     )
     if fail_reason:
         reason = fail_reason
-    elif digest_moved:
-        reason = "digest differs"
+    elif actionable_moved:
+        reason = "actionable set differs"
     elif actionable:
         shown = ", ".join(actionable[:3])
         if len(actionable) > 3:
@@ -2869,7 +3110,7 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
     elif defer_reason:
         reason = defer_reason
     else:
-        reason = "digest equal"
+        reason = "actionable set equal" + (" (digest differs)" if digest_moved else "")
     payload = {
         "branch": branch,
         "digest": digest,
@@ -2880,6 +3121,11 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
         # staged classification from the one already stored. The comparison lives at the
         # save decision — see `--save`.
         "stored_bucket_sets": stored_bucket_sets,
+        # The stored digest as it stands, so `--save` can tell a stale digest from a fresh
+        # one even when the ACTIONABLE SET did not move (the dispatch trigger). Without it
+        # a skipped round would never heal a stale stored digest, because `changed` is now
+        # false for a digest-only move — see the `--save` decision.
+        "stored_digest": stored,
     }
     return changed, reason, payload, stored_table
 
@@ -4239,7 +4485,25 @@ def main(argv: list[str]) -> int:
         buckets_moved = bucket_sets is not None and bucket_sets != payload.get(
             "stored_bucket_sets"
         )
-        if changed or buckets_moved:
+        # A stale digest is a save input in its own right, for the same reason `bucket_sets`
+        # is: `changed` is now the ACTIONABLE-SET verdict, so a digest that moved while the
+        # actionable set did not reports `changed=False` — and `--save` must still heal the
+        # stored digest, or it stays stale forever and the next `--predicate` reads
+        # NOT-FROZEN indefinitely. `--save` is an explicit write, so the digest moving is
+        # enough to authorise it, exactly as `digest_moved` used to be.
+        digest_moved = payload.get("stored_digest") != payload.get("digest")
+        # The other half of the provenance pair. Written when the digest moved, and also
+        # when the file is simply absent — a subject whose snapshot was never written (or
+        # was removed) has no baseline, and without this arm it stays `uncomputable`
+        # forever because a settled digest never re-triggers the write. Deliberately NOT
+        # written on a settled no-change save: `recorded_at` is the snapshot's identity,
+        # not its freshness, and advancing it on a quiet tick would report every quiet
+        # subject as freshly swept.
+        write_snapshot = digest_moved or not os.path.exists(
+            loop_snapshot_path(args.vault, args.subject)
+        )
+        saved = changed or buckets_moved or digest_moved
+        if saved:
             try:
                 save_stored(
                     args.subject,
@@ -4254,12 +4518,27 @@ def main(argv: list[str]) -> int:
             except OSError as exc:
                 print(f"fail-open: could not record state ({exc})", file=sys.stderr)
                 return EXIT_CHANGE
-            print(f"SAVED {reason if changed else 'bucket sets differ'}")
-            print_provenance(args.subject, args.vault, bucket_sets is not None)
-            return EXIT_CHANGE
-        print(f"SAVED no-change ({reason})")
+            print(
+                f"SAVED {reason if changed else ('digest differs' if digest_moved else 'bucket sets differ')}"
+            )
+        else:
+            print(f"SAVED no-change ({reason})")
+        if write_snapshot:
+            try:
+                save_loop_snapshot(
+                    args.vault, args.subject, payload["tracked"], rendered_at
+                )
+            except OSError as exc:
+                # Fail-open in the same sense the state write is: a snapshot that could not
+                # be written leaves the next tick diffing against a stale baseline, so this
+                # tick must not report a verdict it cannot replay.
+                print(
+                    f"fail-open: could not write the loop snapshot ({exc})",
+                    file=sys.stderr,
+                )
+                return EXIT_CHANGE
         print_provenance(args.subject, args.vault, bucket_sets is not None)
-        return EXIT_NOCHANGE
+        return EXIT_CHANGE if saved else EXIT_NOCHANGE
 
     if args.check:
         print(("CHANGE " + reason) if changed else "NOCHANGE")

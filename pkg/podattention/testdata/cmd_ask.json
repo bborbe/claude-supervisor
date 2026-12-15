@@ -1,0 +1,47 @@
+[
+  {
+    "label": "ok",
+    "code": 0,
+    "out": "ITEM_ID: item-42\n"
+  },
+  {
+    "label": "remote-no-token",
+    "code": 2,
+    "out": "REFUSED: store https://s.example.com is not loopback and no POD_ATTENTION_TOKEN is set. An unauthenticated remote store lets anything that can reach the port read every card and release every gate. Inject the token as a runtime-only secret.\n"
+  },
+  {
+    "label": "no-producer",
+    "code": 2,
+    "out": "REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset, so this item would have no producer to poll it back. Pass --producer-id explicitly.\n"
+  },
+  {
+    "label": "empty-option",
+    "code": 2,
+    "out": "REFUSED: --option must not be empty\n"
+  },
+  {
+    "label": "bad-recommend",
+    "code": 2,
+    "out": "REFUSED: --recommend 'z' is not one of the --option labels\n"
+  },
+  {
+    "label": "bad-ttl",
+    "code": 2,
+    "out": "REFUSED: POD_ATTENTION_ASK_TTL_HOURS '0' must be a positive, finite number of hours; a non-positive value yields an `expires_at` of now, which the store removes on its first read.\n"
+  },
+  {
+    "label": "past-expires",
+    "code": 2,
+    "out": "REFUSED: --expires-at '2020-01-01T00:00:00Z' is already in the past, so the store would remove the card on its first read.\n"
+  },
+  {
+    "label": "http-400",
+    "code": 1,
+    "out": "FAILED: store returned 400 for the push -- {\"error\":\"bad producer_kind\"}\n"
+  },
+  {
+    "label": "no-item-id",
+    "code": 0,
+    "out": "ITEM_ID: item-42\n"
+  }
+]

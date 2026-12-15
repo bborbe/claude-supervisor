@@ -92,6 +92,19 @@ POSTED_CLOSER_TTL = _ttl_from_env()
 
 # The attention store. Tried first; the event log is the fallback, so a stopped
 # store degrades the feed rather than emptying it.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
 # a hung store must cost a fallback, never a stalled manager. 3s is generous for
@@ -248,7 +261,9 @@ def store_items():
     """
     try:
         with urllib.request.urlopen(
-            STORE + "/api/1.0/attention", timeout=STORE_TIMEOUT
+            STORE + "/api/1.0/attention",
+            timeout=STORE_TIMEOUT,
+            context=store_tls._ssl_context(),
         ) as resp:
             return json.loads(resp.read().decode("utf-8") or "[]")
     except (urllib.error.URLError, OSError, ValueError) as e:
@@ -627,30 +642,30 @@ def _session_identity():
     return _IDENTITY
 
 
-_FLEET_COLOURS = None
-
-
-def _fleet_colours():
-    """Import fleet-colours.py (hyphenated filename -> importlib) — the one pid->tty reader.
-
-    `pid_ttys()` there is the repo's only resolver from a registry pid to its tty, and
-    it already carries the two rules this check needs: `None` on a failed `ps`, and
-    `??` dropped rather than returned as a tty. A second `ps` parser here would be a
-    second instrument over one transport — the drift `read_registry()` above exists to
-    prevent, one transport over.
-    """
-    global _FLEET_COLOURS
-    if _FLEET_COLOURS is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleet-colours.py")
-        spec = importlib.util.spec_from_file_location("fleet_colours", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _FLEET_COLOURS = mod
-    return _FLEET_COLOURS
 
 
 _FLEET_SESSIONS = None
 
+
+
+def _pid_ttys():
+    """pid → tty for every live `claude` process, or `None` when the query failed.
+
+    ⚠️ The Go subcommand, not a Python module import: `claude-wrapper fleet-colours
+    --pid-ttys` (`pkg/fleetcolours.PIDTTYsOf`) was this file's last use of the script. A failed query exits 1 and yields `None`, which the
+    caller already treats as "cannot prove" rather than "nothing attached" — the two
+    must never collapse, or a broken transport reads as an empty machine.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "fleet-colours", "--pid-ttys"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if proc.returncode != 0:
+            return None
+        return {int(k): v for k, v in json.loads(proc.stdout).items()}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 def _fleet_sessions():
     """Import fleet-sessions.py (hyphenated filename -> importlib) — the one age formatter.
@@ -2816,7 +2831,7 @@ def pane_table_implausible(pmap, registry):
 
     Rule: take the live registered sessions (from the same single `session-liveness`
     read the rest of the feed uses), resolve each one's tty through
-    `fleet-colours.py:pid_ttys()`, and ask how many of those ttys the pane table
+    `claude-wrapper fleet-colours --pid-ttys`, and ask how many of those ttys the pane table
     carries as `tty_name`. Refuse when at least one is missing AND fewer than half are
     accounted for.
 
@@ -2845,7 +2860,7 @@ def pane_table_implausible(pmap, registry):
     live = [rec for rec in registry.values() if rec.get("alive") is True]
     if not live:
         return False
-    ttys = _fleet_colours().pid_ttys()
+    ttys = _pid_ttys()
     if ttys is None:
         return False
     resolvable = matched = 0

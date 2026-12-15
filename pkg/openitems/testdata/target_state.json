@@ -1,0 +1,60 @@
+[
+  {
+    "label": "no-task-none",
+    "item": {},
+    "dirs": [],
+    "state": "none",
+    "path": null
+  },
+  {
+    "label": "stored-path-missing-unknown",
+    "item": {
+      "task": "X",
+      "task_path": "/nope.md"
+    },
+    "dirs": [],
+    "state": "unknown",
+    "path": null
+  },
+  {
+    "label": "no-dirs-unknown",
+    "item": {
+      "task": "X"
+    },
+    "dirs": [],
+    "state": "unknown",
+    "path": null
+  },
+  {
+    "label": "resolves-in-dir-ok",
+    "item": {
+      "task": "Real Task"
+    },
+    "dirs": [
+      "/work/tasks"
+    ],
+    "state": "ok",
+    "path": "Real Task.md"
+  },
+  {
+    "label": "claims-but-absent-unresolvable",
+    "item": {
+      "task": "Ghost Task"
+    },
+    "dirs": [
+      "/work/tasks"
+    ],
+    "state": "unresolvable",
+    "path": null
+  },
+  {
+    "label": "stored-path-ok",
+    "item": {
+      "task": "X",
+      "task_path": "/work/tasks/Real Task.md"
+    },
+    "dirs": [],
+    "state": "ok",
+    "path": "Real Task.md"
+  }
+]

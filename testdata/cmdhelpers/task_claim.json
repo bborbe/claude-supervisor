@@ -68,7 +68,7 @@
     "stderr": "refused private-personal/Some Task: goal 'A Goal' is owned by 'Other Manager', not 'Goal Manager'\n",
     "exit": 2,
     "ledger_after": null,
-    "held_out": false
+    "held_out": true
   },
   {
     "name": "claim an unknown goal",
@@ -428,7 +428,7 @@
       },
       "version": 1
     },
-    "held_out": true
+    "held_out": false
   },
   {
     "name": "a vault path and a vault name key the same entry",
@@ -484,6 +484,7 @@
     "stdout": "",
     "stderr": "refused: cannot read <LEDGER>: Expecting value: line 1 column 1 (char 0) (UNKNOWN, not empty)\n",
     "exit": 2,
-    "ledger_after": "UNPARSEABLE"
+    "ledger_after": "UNPARSEABLE",
+    "held_out": false
   }
 ]
