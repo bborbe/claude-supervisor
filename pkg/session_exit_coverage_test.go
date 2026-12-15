@@ -125,4 +125,40 @@ var _ = ginkgo.Describe("SessionExitCoverage", func() {
 				" exited=4 recorded=3 missing=1 coverage_pct=75.0",
 		))
 	})
+
+	ginkgo.It("prints a fractional window as given, not rounded", func() {
+		coverage := SessionExitCoverage{Window: 90 * time.Minute, Exited: 1, Recorded: 1}
+		gomega.Expect(coverage.Line()).To(gomega.Equal(
+			"job=session-exit-coverage action=coverage window_hours=1.5" +
+				" exited=1 recorded=1 missing=0 coverage_pct=100.0",
+		))
+	})
+
+	ginkgo.It("does not count a spawn or heartbeat marker line as an end record", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "session-markers.log"),
+			[]byte("2026-12-15T10:00:00Z\tkind=spawn\tpane=-\tsession=markers\tpid=1\n"+
+				"2026-12-15T10:00:30Z\tkind=heartbeat\tpane=-\tsession=markers\tpid=1\n"),
+			0o600,
+		)).To(gomega.Succeed())
+		coverage := ComputeSessionExitCoverage(
+			ledger(headless("markers", now.Add(-time.Hour))), dir, now,
+			SessionExitCoverageDefaultWindow,
+		)
+		gomega.Expect(coverage.Exited).To(gomega.Equal(1))
+		gomega.Expect(coverage.Recorded).To(gomega.Equal(0))
+		gomega.Expect(coverage.Missing).To(gomega.Equal([]string{"markers"}))
+	})
+
+	ginkgo.It("keeps an invalid session id in the denominator as uncovered", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		coverage := ComputeSessionExitCoverage(
+			ledger(headless("../escape", now.Add(-time.Hour))), dir, now,
+			SessionExitCoverageDefaultWindow,
+		)
+		gomega.Expect(coverage.Exited).To(gomega.Equal(1))
+		gomega.Expect(coverage.Recorded).To(gomega.Equal(0))
+		gomega.Expect(coverage.Missing).To(gomega.Equal([]string{"../escape"}))
+	})
 })

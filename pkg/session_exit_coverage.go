@@ -62,7 +62,7 @@ func (c SessionExitCoverage) Line() string {
 	}
 	return JobLine(
 		SessionExitCoverageJobName, "coverage",
-		"window_hours", strconv.FormatFloat(window.Hours(), 'f', 0, 64),
+		"window_hours", strconv.FormatFloat(window.Hours(), 'f', -1, 64),
 		"exited", strconv.Itoa(c.Exited),
 		"recorded", strconv.Itoa(c.Recorded),
 		"missing", strconv.Itoa(len(c.Missing)),
@@ -101,10 +101,14 @@ func ComputeSessionExitCoverage(
 		if sessionID == "" {
 			sessionID = key
 		}
-		if !validSessionExitCoverageID(sessionID) {
+		if sessionID == "" {
 			continue
 		}
 		coverage.Exited++
+		if !validSessionExitCoverageID(sessionID) {
+			coverage.Missing = append(coverage.Missing, sessionID)
+			continue
+		}
 		if hasSessionExitRecord(filepath.Join(store, "session-"+sessionID+".log")) {
 			coverage.Recorded++
 		} else {
@@ -180,8 +184,9 @@ func isSessionExitRecordLine(line string) bool {
 		return false
 	}
 	for _, field := range fields[1:] {
-		if name, value, ok := strings.Cut(field, "="); ok && name == "kind" && value != "" {
-			return true
+		if name, value, ok := strings.Cut(field, "="); ok && name == "kind" {
+			_, isEnd := sessionExitEndBucket(value)
+			return isEnd
 		}
 	}
 	return false
