@@ -366,8 +366,9 @@ stdin, any non-shell inline program, a shell `-c` body that is not itself allowl
 script, an unspaced `bash<x.sh`, and the launchers `xargs`, `find -exec`, `env -S`, `uv run`/`npx`
 and `git -c alias.*`/`!`. `make`, package-manager scripts and `go run` stay `manager` tier on
 purpose (they build the worker's own worktree; clause (a) still applies). Each manager keeps a
-ledger of the items it checked (`~/.claude/state/gate-answer/<session>.json`; env overrides are
-honoured only under `~/.claude/state`), so a feed re-arm never judges a card twice.
+ledger of the items it checked (`$XDG_STATE_HOME/claude-supervisor/gate-answer/<session>.json`;
+env overrides are honoured only under `~/.claude/state` or the service root), so a feed re-arm
+never judges a card twice.
 
 ⚠️ **`--answer --expect <hash>` binds the judgment to the re-check, not the answer to the park.**
 The store answer carries no `request_id` its carrier honours: claude-wrapper's
@@ -461,7 +462,9 @@ starts with `run it`. `--answerer manager` carries the manager voice, not the te
 A session that hits the same gate repeatedly pays one operator answer per hit. A
 **standing grant** collapses that to one answer: `scripts/standing-permission.py request`
 posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
-grant at `~/.claude/state/standing-permissions/<key>.json`. `check` is the consuming half.
+grant at `$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming half;
+a grant written at the legacy `~/.claude/state/standing-permissions/<key>.json` before the move is still read, so an
+existing grant keeps releasing its call (`revoke` removes it from either location).
 
 ```
 request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]
