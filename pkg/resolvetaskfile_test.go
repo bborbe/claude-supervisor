@@ -95,3 +95,147 @@ var _ = ginkgo.Describe("resolve task file", func() {
 		}
 	})
 })
+
+// The rule cases the deleted `test_resolve_task_file.py` pinned. They are kept here
+// rather than in the captured fixture because each one needs a tree SHAPE the capture
+// never had (a directory named like a page, an attachment sharing a title's prefix, two
+// titles under one prefix) — and a fixture row cannot express "this must not resolve".
+var _ = ginkgo.Describe("resolve task file — the rule the Python pinned", func() {
+	const longTitle = "A Renamed Task's Session Becomes Unaddressable, Because the Registry " +
+		"Name Is Write-Once and the Title Is Not"
+	const truncated = "⚙ A Renamed Task's Session Becomes Unaddressable"
+
+	var root string
+	var vaults []VaultRef
+
+	ginkgo.BeforeEach(func() {
+		var err error
+		root, err = os.MkdirTemp("", "leafport-rules-")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, rel := range []string{
+			"25 Tasks/" + longTitle + ".md",
+			"25 Tasks/" + longTitle + ".png",
+			"25 Tasks/" + longTitle + ".md.gpg",
+			"25 Tasks/boss of nothing in particular.md",
+			"25 Tasks/Notes.md",
+			"25 Tasks/- Notes.md",
+			"25 Tasks/Shared Prefix That Is Long Enough One.md",
+			"25 Tasks/Shared Prefix That Is Long Enough Two.md",
+			"25 Tasks/Some Task.md",
+			"25 Tasks/Some Task And A Much Longer Suffix.md",
+			"25 Tasks/BRO-22032 MDM Merge of Parties based on names.md",
+			"24 Goals/BRO-22032 MDM Merge of Parties Based on Names.md",
+		} {
+			full := filepath.Join(root, rel)
+			gomega.Expect(os.MkdirAll(filepath.Dir(full), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(full, []byte("---\n---\n"), 0o600)).To(gomega.Succeed())
+		}
+		// A DIRECTORY whose name is a page name: it must not resolve, because a caller
+		// that got it would run `grep` and `date -r` against a directory.
+		gomega.Expect(os.MkdirAll(filepath.Join(root, "25 Tasks", "Directory Named Like A Task.md"), 0o755)).
+			To(gomega.Succeed())
+
+		vaults = []VaultRef{{Path: root, TasksDir: "25 Tasks", GoalsDir: "24 Goals"}}
+	})
+
+	ginkgo.AfterEach(func() {
+		gomega.Expect(os.RemoveAll(root)).To(gomega.Succeed())
+	})
+
+	path := func(rel string) string { return filepath.Join(root, rel) }
+
+	ginkgo.It("resolves a truncated registry name to its full title", func() {
+		got, candidates := Resolve(truncated, vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/" + longTitle + ".md")))
+		gomega.Expect(candidates).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not read a short name as a truncation, because the floor is 20 runes", func() {
+		got, _ := Resolve("boss", vaults)
+		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps the exact tier exact, so a decorated filename is not folded into its twin", func() {
+		got, candidates := Resolve("Notes", vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/Notes.md")))
+		gomega.Expect(candidates).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not read a non-markdown attachment as a truncation", func() {
+		// Same title, `.png` instead of `.md`: the prefix tier requires the `.md` suffix.
+		got, _ := Resolve(truncated, vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/" + longTitle + ".md")),
+			"the .png is excluded, and the .md still resolves")
+	})
+
+	ginkgo.It("does not read a sibling suffix after .md as a truncation", func() {
+		// `….md.gpg` starts with the stem and contains `.md`, but does not END in it.
+		got, _ := Resolve(truncated, vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/" + longTitle + ".md")))
+	})
+
+	ginkgo.It("resolves nothing for an ambiguous truncation, and names both candidates", func() {
+		got, candidates := Resolve("Shared Prefix That Is Long Enough", vaults)
+		gomega.Expect(got).To(gomega.BeEmpty())
+		gomega.Expect(candidates).To(gomega.ConsistOf(
+			path("25 Tasks/Shared Prefix That Is Long Enough One.md"),
+			path("25 Tasks/Shared Prefix That Is Long Enough Two.md"),
+		))
+	})
+
+	ginkgo.It("never lets a prefix hit displace an exact one", func() {
+		got, _ := Resolve("Some Task", vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/Some Task.md")))
+	})
+
+	ginkgo.It("resolves a task ahead of a same-named goal in one vault, without an ambiguity", func() {
+		got, candidates := Resolve("BRO-22032 MDM Merge of Parties based on names", vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/BRO-22032 MDM Merge of Parties based on names.md")))
+		gomega.Expect(candidates).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not resolve a directory that is named like a page", func() {
+		got, _ := Resolve("Directory Named Like A Task", vaults)
+		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("announces only the tasks tier when that tier is ambiguous, never the goals", func() {
+		// The tier condition is `not tasks`, not "tasks had no unique hit": a caller given
+		// a goal path here would attribute the session to the wrong page entirely. The
+		// ambiguity needs two VAULTS — two files in one folder cannot share a name.
+		second, err := os.MkdirTemp("", "leafport-rules-b-")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { gomega.Expect(os.RemoveAll(second)).To(gomega.Succeed()) })
+
+		for _, pair := range [][2]string{
+			{filepath.Join(root, "25 Tasks", "Collide.md"), "---\n---\n"},
+			{filepath.Join(root, "24 Goals", "Collide.md"), "---\n---\n"},
+			{filepath.Join(second, "25 Tasks", "Collide.md"), "---\n---\n"},
+		} {
+			gomega.Expect(os.MkdirAll(filepath.Dir(pair[0]), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(pair[0], []byte(pair[1]), 0o600)).To(gomega.Succeed())
+		}
+
+		got, candidates := Resolve("Collide", []VaultRef{
+			{Path: root, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+			{Path: second, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+		})
+		gomega.Expect(got).To(gomega.BeEmpty())
+		gomega.Expect(candidates).To(gomega.ConsistOf(
+			path("25 Tasks/Collide.md"),
+			filepath.Join(second, "25 Tasks", "Collide.md"),
+		), "the goal must not be announced for an ambiguous tasks tier")
+	})
+
+	ginkgo.It("skips a vault that configures no folder, rather than probing its root", func() {
+		got, _ := Resolve("Notes", []VaultRef{{Path: root}})
+		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses an absolute or ..-bearing folder, so a vault cannot probe outside itself", func() {
+		for _, folder := range []string{"/etc", "../elsewhere"} {
+			got, _ := Resolve("Notes", []VaultRef{{Path: root, TasksDir: folder}})
+			gomega.Expect(got).To(gomega.BeEmpty(), "tasks_dir %q must be refused", folder)
+		}
+	})
+})

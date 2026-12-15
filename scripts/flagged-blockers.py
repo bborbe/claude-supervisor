@@ -88,10 +88,11 @@ def _sibling(name, filename):
     return module
 
 
-# The one `defer_date` parser in this repo. A row deferred to a future instant is `parked`,
-# never offered or opened, and the comparison must be an aware datetime — a `[:10]` slice
-# surfaces a task deferred to 02:00 at midnight.
-defer_date = _sibling("defer_date", "defer-date.py")
+# The one `defer_date` parser in this repo, now in Go behind `claude-wrapper defer-date`.
+# A row deferred to a future instant is `parked`, never offered or opened, and the
+# comparison must be an aware datetime — a `[:10]` slice surfaces a task deferred to 02:00
+# at midnight.
+defer_date = _sibling("leaf_port", "leaf-port.py")
 
 # Fetched on every run. `completed` is never fetched (~45k rows, ~30 MB): the census already
 # drops a completed blocker, and a chain link that resolves to nothing open ends there.
