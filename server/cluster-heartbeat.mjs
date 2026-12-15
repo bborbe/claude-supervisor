@@ -24,8 +24,7 @@
 
 import { spawn } from 'node:child_process'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 
 import { config } from './config.mjs'
 import { REACHABILITY_FILE, stampRecord } from './heartbeat.mjs'
@@ -34,8 +33,9 @@ import { REACHABILITY_FILE, stampRecord } from './heartbeat.mjs'
 // marker when it lists stamps. Re-exported here so this module's consumers are unchanged.
 export { REACHABILITY_FILE }
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-export const READER = join(HERE, '..', 'scripts', 'cluster-heartbeat.py')
+// The Go subcommand replaced `scripts/cluster-heartbeat.py` on 2026-12-15. `READER` is the
+// binary name, not a script path — `pollCluster` spawns it directly, with no `python3`.
+export const READER = config.clusterHeartbeatCommand
 
 // ⚠️ Async, and that is the point of this function rather than a style choice. `spawnSync`
 // blocked the whole event loop for the full 20 s budget, and the headless stamp timers share
@@ -138,7 +138,7 @@ export async function pollCluster({
   now = Date.now(),
   fs = { mkdirSync, writeFileSync, renameSync },
 } = {}) {
-  const proc = await run(['python3', reader, '--list', '--json'])
+  const proc = await run([reader, '--list', '--json'])
   if (!proc || proc.status !== 0) {
     return { ok: false, reason: 'cluster store unreadable', stamped: [] }
   }
