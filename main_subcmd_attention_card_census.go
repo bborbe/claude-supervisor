@@ -26,37 +26,36 @@ import (
 
 func init() {
 	registerSubcommand("attention-card-census", func(argv []string) int {
-		return cardcensus.Main(argv, cardCensusDeps())
+		deps, err := cardCensusDeps()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "FAILED: %v\n", err)
+			return 1
+		}
+		return cardcensus.Main(argv, deps)
 	})
 }
 
 // cardCensusDeps wires the entry point to the real store and disk.
-func cardCensusDeps() cardcensus.MainDeps {
+func cardCensusDeps() (cardcensus.MainDeps, error) {
 	home, _ := os.UserHomeDir()
-	store := strings.TrimRight(envOr("ATTENTION_STORE_URL", "http://localhost:18080"), "/")
-	timeoutSeconds := 20.0
-	if raw := os.Getenv("ATTENTION_STORE_TIMEOUT"); raw != "" {
-		if parsed, err := strconv.ParseFloat(raw, 64); err == nil {
-			timeoutSeconds = parsed
-		}
+	store := strings.TrimRight(envDefault("ATTENTION_STORE_URL", "http://localhost:18080"), "/")
+	timeoutSeconds, err := envFloat("ATTENTION_STORE_TIMEOUT", 20.0)
+	if err != nil {
+		return cardcensus.MainDeps{}, err
 	}
-	pageSize := 10000
-	if raw := os.Getenv("ATTENTION_CENSUS_PAGE_SIZE"); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil {
-			pageSize = parsed
-		}
+	pageSize, err := envInt("ATTENTION_CENSUS_PAGE_SIZE", 10000)
+	if err != nil {
+		return cardcensus.MainDeps{}, err
 	}
-	maxPages := 40
-	if raw := os.Getenv("ATTENTION_CENSUS_MAX_PAGES"); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil {
-			maxPages = parsed
-		}
+	maxPages, err := envInt("ATTENTION_CENSUS_MAX_PAGES", 40)
+	if err != nil {
+		return cardcensus.MainDeps{}, err
 	}
-	outDir := envOr("ATTENTION_CENSUS_OUT",
+	outDir := envDefault("ATTENTION_CENSUS_OUT",
 		filepath.Join(home, ".claude", "state", "attention-census"))
-	ledgerDir := envOr("SUPERVISOR_LEDGER_DIR",
+	ledgerDir := envDefault("SUPERVISOR_LEDGER_DIR",
 		filepath.Join(home, ".local", "state", "claude-supervisor", "sessions"))
-	managerDir := envOr("SUPERVISOR_WORKER_MANAGER_DIR",
+	managerDir := envDefault("SUPERVISOR_WORKER_MANAGER_DIR",
 		filepath.Join(home, ".claude", "state", "worker-manager"))
 	return cardcensus.MainDeps{
 		Stdout: os.Stdout,
@@ -140,13 +139,42 @@ func cardCensusDeps() cardcensus.MainDeps {
 		Out:      outDir,
 		PageSize: pageSize,
 		MaxPages: maxPages,
-	}
+	}, nil
 }
 
-// envOr returns the environment value, or fallback when unset or empty.
-func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
+// envDefault mirrors Python's os.environ.get(key, fallback): a variable set to the
+// empty string is a value, not an absence.
+func envDefault(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok {
 		return value
 	}
 	return fallback
+}
+
+// envFloat parses a numeric environment override; an unset variable takes fallback
+// and an unparseable one fails, as Python's float(os.environ.get(...)) does.
+func envFloat(key string, fallback float64) (float64, error) {
+	raw, ok := os.LookupEnv(key)
+	if !ok {
+		return fallback, nil
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, errors.Wrapf(context.Background(), err, "parse %s", key)
+	}
+	return value, nil
+}
+
+// envInt parses an integer environment override; an unset variable takes fallback
+// and an unparseable one fails, as Python's int(os.environ.get(...)) does.
+func envInt(key string, fallback int) (int, error) {
+	raw, ok := os.LookupEnv(key)
+	if !ok {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, errors.Wrapf(context.Background(), err, "parse %s", key)
+	}
+	return value, nil
 }

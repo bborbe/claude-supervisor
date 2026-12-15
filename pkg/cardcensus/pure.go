@@ -677,11 +677,11 @@ func Main(argv []string, deps MainDeps) int {
 		storeDefault = "http://localhost:18080"
 	}
 	pageSizeDefault := deps.PageSize
-	if pageSizeDefault <= 0 {
+	if pageSizeDefault == 0 {
 		pageSizeDefault = 10000
 	}
 	maxPagesDefault := deps.MaxPages
-	if maxPagesDefault <= 0 {
+	if maxPagesDefault == 0 {
 		maxPagesDefault = 40
 	}
 	store := fs.String("store", storeDefault, "attention store base URL")
