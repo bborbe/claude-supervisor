@@ -1124,3 +1124,45 @@ class ContractKindCoverageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyLedgerFallback(unittest.TestCase):
+    """The dedup ledger moved off ~/.claude/state; an item judged before the move
+    stays a skip, and an explicit SUPERVISOR_GATE_ANSWER_DIR reads no legacy file."""
+
+    def _ledger(self, tmp, legacy_items, override=None):
+        current_dir = os.path.join(tmp, "current")
+        legacy_dir = os.path.join(tmp, "legacy")
+        os.makedirs(legacy_dir, exist_ok=True)
+        if legacy_items is not None:
+            with open(os.path.join(legacy_dir, SELF + ".json"), "w", encoding="utf-8") as fh:
+                json.dump({"items": legacy_items}, fh)
+        env = {"SUPERVISOR_GATE_ANSWER_DIR": override} if override else {}
+        with mock.patch.dict(os.environ, env, clear=False):
+            if not override:
+                os.environ.pop("SUPERVISOR_GATE_ANSWER_DIR", None)
+            with mock.patch.object(gac, "LEDGER_DIR", current_dir), \
+                 mock.patch.object(gac, "LEGACY_LEDGER_DIR", legacy_dir):
+                with gac.Ledger(gac.ledger_path(SELF)) as book:
+                    items = dict(book.items or {})
+                saved_path = os.path.join(current_dir, SELF + ".json")
+                saved = None
+                if os.path.isfile(saved_path):
+                    with open(saved_path, encoding="utf-8") as fh:
+                        saved = json.load(fh)
+        return items, saved
+
+    def test_reads_the_legacy_ledger_when_the_current_one_is_absent(self):
+        import time
+        tmp = tempfile.mkdtemp()
+        items, saved = self._ledger(tmp, {ITEM: {"verdict": "allow", "at": time.time()}})
+        self.assertIn(ITEM, items)
+        # The next save migrates the entry to the current ledger.
+        self.assertIsNotNone(saved)
+        self.assertIn(ITEM, saved["items"])
+
+    def test_an_explicit_ledger_dir_does_not_read_the_legacy_file(self):
+        tmp = tempfile.mkdtemp()
+        override = os.path.join(tmp, "explicit")
+        items, _saved = self._ledger(tmp, {ITEM: {"verdict": "allow", "at": 1}}, override=override)
+        self.assertEqual({}, items)

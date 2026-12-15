@@ -1,0 +1,342 @@
+[
+  {
+    "name": "list two live stamps",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"bbbbbbbb-1111-2222-3333-444444444444\": -40}"
+    },
+    "stdout": "aaaaaaaa-1111-2222-3333-444444444444  age 9.8s\nbbbbbbbb-1111-2222-3333-444444444444  age 39.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "list as json",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list",
+      "--json"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"bbbbbbbb-1111-2222-3333-444444444444\": -40}"
+    },
+    "stdout": "[\n  {\n    \"session_id\": \"aaaaaaaa-1111-2222-3333-444444444444\",\n    \"age_seconds\": 9.8,\n    \"refreshed_at\": \"2026-12-15T09:32:38.153539Z\"\n  },\n  {\n    \"session_id\": \"bbbbbbbb-1111-2222-3333-444444444444\",\n    \"age_seconds\": 39.8,\n    \"refreshed_at\": \"2026-12-15T09:32:08.153539Z\"\n  }\n]\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "list an empty configmap",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{}"
+    },
+    "stdout": "no live cluster workers in dev/claude-worker-heartbeats\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "list an absent configmap",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_BODY": ""
+    },
+    "stdout": "no live cluster workers in dev/claude-worker-heartbeats\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "list as json when empty",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list",
+      "--json"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{}"
+    },
+    "stdout": "[]\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check a live stamp",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "aaaaaaaa-1111-2222-3333-444444444444"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"bbbbbbbb-1111-2222-3333-444444444444\": -40}"
+    },
+    "stdout": "LIVE \u2014 aaaaaaaa-1111-2222-3333-444444444444  age 9.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check by prefix",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "bbbbbbbb"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"bbbbbbbb-1111-2222-3333-444444444444\": -40}"
+    },
+    "stdout": "LIVE \u2014 bbbbbbbb-1111-2222-3333-444444444444  age 39.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check an uppercase prefix",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "AAAA"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"bbbbbbbb-1111-2222-3333-444444444444\": -40}"
+    },
+    "stdout": "LIVE \u2014 aaaaaaaa-1111-2222-3333-444444444444  age 9.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check an absent stamp",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "cccccccc"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"bbbbbbbb-1111-2222-3333-444444444444\": -40}"
+    },
+    "stdout": "",
+    "stderr": "STALE \u2014 no fresh cluster stamp matches cccccccc\n",
+    "exit": 1
+  },
+  {
+    "name": "check an ambiguous prefix",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "a"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -10, \"aaaaaaaa-9999-2222-3333-444444444444\": -12}"
+    },
+    "stdout": "",
+    "stderr": "STALE \u2014 2 cluster stamps match a, none uniquely: aaaaaaaa-111, aaaaaaaa-999\n",
+    "exit": 1
+  },
+  {
+    "name": "a stale stamp is not listed",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -70, \"bbbbbbbb-1111-2222-3333-444444444444\": -10}"
+    },
+    "stdout": "bbbbbbbb-1111-2222-3333-444444444444  age 9.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a future stamp is not listed",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": 30, \"bbbbbbbb-1111-2222-3333-444444444444\": -10}"
+    },
+    "stdout": "bbbbbbbb-1111-2222-3333-444444444444  age 9.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a custom ttl keeps an older stamp",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list",
+      "--ttl",
+      "120"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{\"aaaaaaaa-1111-2222-3333-444444444444\": -70}"
+    },
+    "stdout": "aaaaaaaa-1111-2222-3333-444444444444  age 69.8s\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a bad refreshedAt is skipped",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_BODY": "{\"data\": {\"aaaaaaaa\": \"{\\\"refreshedAt\\\": \\\"nope\\\"}\"}}"
+    },
+    "stdout": "no live cluster workers in dev/claude-worker-heartbeats\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a missing refreshedAt is skipped",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_BODY": "{\"data\": {\"aaaaaaaa\": \"{}\"}}"
+    },
+    "stdout": "no live cluster workers in dev/claude-worker-heartbeats\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a non-json record is skipped",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_BODY": "{\"data\": {\"aaaaaaaa\": \"not json\"}}"
+    },
+    "stdout": "no live cluster workers in dev/claude-worker-heartbeats\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a non-json body is unknown",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_BODY": "not json"
+    },
+    "stdout": "",
+    "stderr": "UNKNOWN \u2014 cluster store unreadable (<ROOT>/fake-kubectl -n dev)\n",
+    "exit": 2
+  },
+  {
+    "name": "a failing wrapper is unknown",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{}",
+      "FAKE_EXIT": "1"
+    },
+    "stdout": "",
+    "stderr": "UNKNOWN \u2014 cluster store unreadable (<ROOT>/fake-kubectl -n dev)\n",
+    "exit": 2
+  },
+  {
+    "name": "a missing wrapper is unknown",
+    "argv": [
+      "--list"
+    ],
+    "env": {
+      "SUPERVISOR_CLUSTER_CMD": "<ROOT>/does-not-exist"
+    },
+    "stdout": "",
+    "stderr": "UNKNOWN \u2014 cluster store unreadable (<ROOT>/does-not-exist -n dev)\n",
+    "exit": 2
+  },
+  {
+    "name": "check on an unknown store",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "aaaaaaaa"
+    ],
+    "env": {
+      "FAKE_EXIT": "1"
+    },
+    "stdout": "",
+    "stderr": "UNKNOWN \u2014 cluster store unreadable (<ROOT>/fake-kubectl -n dev)\n",
+    "exit": 2
+  },
+  {
+    "name": "namespace and configmap overrides on empty",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list",
+      "--namespace",
+      "prod",
+      "--configmap",
+      "other"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{}"
+    },
+    "stdout": "no live cluster workers in prod/other\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "env namespace and configmap on unknown",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--check",
+      "aaaaaaaa"
+    ],
+    "env": {
+      "FAKE_EXIT": "1",
+      "SUPERVISOR_CLUSTER_NAMESPACE": "staging",
+      "SUPERVISOR_CLUSTER_CONFIGMAP": "cm2"
+    },
+    "stdout": "",
+    "stderr": "UNKNOWN \u2014 cluster store unreadable (<ROOT>/fake-kubectl -n staging)\n",
+    "exit": 2
+  },
+  {
+    "name": "namespace override is named in the empty line",
+    "argv": [
+      "--cmd",
+      "<ROOT>/fake-kubectl",
+      "--list",
+      "--namespace",
+      "prod"
+    ],
+    "env": {
+      "FAKE_STAMPS": "{}"
+    },
+    "stdout": "no live cluster workers in prod/claude-worker-heartbeats\n",
+    "stderr": "",
+    "exit": 0
+  }
+]

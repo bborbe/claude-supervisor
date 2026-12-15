@@ -61,7 +61,15 @@ from datetime import datetime, timezone
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PREDISPATCH = os.path.join(_HERE, "manager-predispatch.py")
 
-DEFAULT_STATE_DIR = os.path.expanduser("~/.claude/state/fleet-readings")
+DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-readings",
+))
+#: Where the digests lived before the move off `~/.claude/state`. Read as a fallback so
+#: a manager's first round after the move still compares against its own previous digest;
+#: the next `--save` writes to the new directory.
+LEGACY_STATE_DIR = os.path.expanduser("~/.claude/state/fleet-readings")
 DEFAULT_ATTENTION = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
     "~/.claude/state/attention"
 )
@@ -218,6 +226,12 @@ def _default_state_path(session: str) -> str:
     return os.path.join(DEFAULT_STATE_DIR, f"fleet-{slug}.json")
 
 
+def _legacy_state_path(session: str) -> str:
+    """The pre-move digest path for `session`, under `~/.claude/state`."""
+    slug = session.strip() or "unkeyed"
+    return os.path.join(LEGACY_STATE_DIR, f"fleet-{slug}.json")
+
+
 def _stored_digest(path: str) -> str | None:
     """The stored digest, or `None` for anything unreadable — including valid JSON
     that is not an object.
@@ -268,7 +282,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--state",
         default="",
-        help="the digest store (default: one per --session under ~/.claude/state/fleet-readings)",
+        help="the digest store (default: one per --session under $XDG_STATE_HOME/claude-supervisor/fleet-readings)",
     )
     ap.add_argument("--attention-dir", default=DEFAULT_ATTENTION)
     ap.add_argument("--save", action="store_true", help="record the digest after the verdict")
@@ -285,6 +299,11 @@ def main(argv: list[str]) -> int:
         return EXIT_FAILED
 
     state = args.state or _default_state_path(args.session)
+    read_state = state
+    if not args.state and not os.path.exists(state):
+        legacy = _legacy_state_path(args.session)
+        if os.path.exists(legacy):
+            read_state = legacy
 
     today = (args.now or datetime.now(timezone.utc).date().isoformat())[:10]
     try:
@@ -295,7 +314,7 @@ def main(argv: list[str]) -> int:
 
     digest = digest_of(rows, attention)
     basis = f"{len(rows)} rows · {len(attention)} attention terms"
-    stored = _stored_digest(state)
+    stored = _stored_digest(read_state)
 
     if stored is None:
         verdict, reason = "CHANGE", "no readable stored digest (first run or unreadable state)"
