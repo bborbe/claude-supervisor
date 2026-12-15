@@ -25,13 +25,14 @@ import (
 // `--claim-resume` — the script's claim covers the topic tier's recorded session
 // ids, and a park watch is not one of those.
 type DueParkWatchProcedure struct {
-	// DueTasks reports every TASK whose watch has come due, sorted.
+	// DueTasks reports every TASK whose watch has come due, sorted, with the
+	// liveness word of its parked member sessions.
 	//
 	// ⚠️ A task NAME, not a session id. `park-event.py due` prints one line per
 	// watch naming the task — several sessions parked on one watch are still ONE
 	// line — and the act is `/supervisor:open --task "<name>"`, which takes a name.
 	// Naming a session here would make the act open the wrong thing.
-	DueTasks func(ctx context.Context) ([]string, error)
+	DueTasks func(ctx context.Context) ([]DueParkTask, error)
 	// Index loads the subject index ONCE per run. Every due row's status and
 	// blockers are answered from it, so a run pays one download per kind instead of
 	// three per due row. nil means no check, which is the pre-fix behaviour and is
@@ -160,7 +161,7 @@ type taskOutcome struct {
 func (p *DueParkWatchProcedure) actOnFirstFree(
 	ctx context.Context,
 	index DueParkIndex,
-	tasks []string,
+	tasks []DueParkTask,
 ) (KeepaliveEffect, error) {
 	budget := resumeBudget(len(tasks))
 	resumed := 0
@@ -168,11 +169,11 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 	var firstSkip *KeepaliveEffect
 	var firstRelease *KeepaliveEffect
 	var firstErr error
-	for _, task := range tasks {
-		if task == "" {
+	for _, due := range tasks {
+		if due.Task == "" {
 			return KeepaliveEffect{}, errors.New(ctx, "due park watch names no task")
 		}
-		outcome, err := p.actOnTask(ctx, index, task)
+		outcome, err := p.actOnTask(ctx, index, due)
 		if err != nil {
 			return KeepaliveEffect{}, err
 		}
@@ -220,13 +221,15 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 	return KeepaliveEffect{Result: KeepaliveResultNone}, nil
 }
 
-// actOnTask handles one due task: release a terminal watch, skip a gated row, or
-// resume. Exactly one action is taken.
+// actOnTask handles one due task: release a terminal watch, skip a gated row,
+// skip a task whose parked session is still live, or resume. Exactly one action
+// is taken.
 func (p *DueParkWatchProcedure) actOnTask(
 	ctx context.Context,
 	index DueParkIndex,
-	task string,
+	due DueParkTask,
 ) (taskOutcome, error) {
+	task := due.Task
 	status, err := index.TaskStatus(task)
 	if err != nil {
 		return taskOutcome{}, errors.Wrapf(ctx, err, "read status for %s failed", task)
@@ -244,6 +247,9 @@ func (p *DueParkWatchProcedure) actOnTask(
 	if len(blockers) > 0 {
 		return taskOutcome{action: taskSkipped, effect: *blockedSkip(task, blockers)}, nil
 	}
+	if liveOutcome, skip := liveSkipOutcome(due); skip {
+		return liveOutcome, nil
+	}
 	if resumeErr := p.Resume(ctx, task); resumeErr != nil {
 		return taskOutcome{action: taskResumeFailed, err: errors.Wrapf(ctx, resumeErr, "resume %s failed", task)}, nil
 	}
@@ -251,6 +257,31 @@ func (p *DueParkWatchProcedure) actOnTask(
 		action: taskResumed,
 		effect: KeepaliveEffect{Result: KeepaliveResultResumed, SessionID: task},
 	}, nil
+}
+
+// liveSkipOutcome reports whether the task's liveness withholds the resume.
+// Only a proven `no` authorises one; `yes` skips with `reason=live` and
+// `unknown` (or an absent word) with `reason=live-unknown`, so the two are
+// distinguishable in the tick log and an unknown is never folded into `no`.
+func liveSkipOutcome(due DueParkTask) (taskOutcome, bool) {
+	switch due.Live {
+	case ParkLiveNo:
+		return taskOutcome{}, false
+	case ParkLiveYes:
+		return taskOutcome{action: taskSkipped, effect: *liveSkip(due.Task, "live")}, true
+	default:
+		return taskOutcome{action: taskSkipped, effect: *liveSkip(due.Task, "live-unknown")}, true
+	}
+}
+
+// liveSkip builds the attributable skip: the task whose parked session is still
+// live (or whose liveness could not be read) and the reason word.
+func liveSkip(task, reason string) *KeepaliveEffect {
+	return &KeepaliveEffect{
+		Result:    KeepaliveResultSkipped,
+		SessionID: task,
+		Reason:    reason,
+	}
 }
 
 // release drops the watch that carries the task.
