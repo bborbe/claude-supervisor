@@ -35,6 +35,13 @@ var _ = ginkgo.Describe("wrapper-owned PTY spawn helpers", func() {
 			))
 		})
 
+		ginkgo.It("passes the resolved model to a bare claude", func() {
+			inner := ptyInnerCommand("/usr/local/bin/claude", "11111111-2222-3333-4444-555555555555", SpawnOptions{
+				Model: "deepseek-v4-flash-max[1m]",
+			})
+			gomega.Expect(inner).To(gomega.ContainSubstring(`--model 'deepseek-v4-flash-max[1m]'`))
+		})
+
 		ginkgo.It("leaves --permission-mode to the launcher script", func() {
 			inner := ptyInnerCommand("/scripts/cc-x", "11111111-2222-3333-4444-555555555555", SpawnOptions{
 				Launcher: "/scripts/cc-x",

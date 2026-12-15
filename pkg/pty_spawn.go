@@ -117,6 +117,10 @@ func ptyInnerCommand(bin string, id string, options SpawnOptions) string {
 	if options.Launcher == "" {
 		builder.WriteString(" --permission-mode ")
 		builder.WriteString(shellQuote(childPermissionMode(options)))
+		if options.Model != "" {
+			builder.WriteString(" --model ")
+			builder.WriteString(shellQuote(options.Model))
+		}
 	}
 	if options.Label != "" {
 		builder.WriteString(" --name ")
@@ -329,7 +333,11 @@ func (s *supervisor) watchPTY(
 			break
 		}
 		if !tmuxHasSession(socket, sessionName) {
-			_ = syscall.Kill(serverPID, syscall.SIGKILL)
+			// Kill through the socket, never by pid: a reused pid would signal an
+			// unrelated process, while a dead socket fails harmlessly.
+			// #nosec G204 -- tmuxBin is a package constant and socket is in the
+			// daemon's own state directory.
+			_ = exec.Command(tmuxBin, "-S", socket, "kill-server").Run()
 			break
 		}
 	}
