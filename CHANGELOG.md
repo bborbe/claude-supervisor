@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the park-nudge decision runs in Go — the tick no longer shells `scripts/park-nudge.py`.** `newParkNudges` calls `parknudge.Run` over the session-activity reading instead of exec'ing the script and parsing its `NUDGE` lines. `Options` come from the real homes: `LimitSeconds` is `parkevent.ThresholdSeconds` (15*60, the 900 s constant — never `sweepgate.ParkThreshold`), `Parks` from the park-event store's future watches, `Tier` from manager-liveness `--json --sessions` plus the `.cadence` slugs and the `--slug` state read, `Anchor` from the `AnchoredTaskResolver` threaded in from `newKeepaliveProcedures` (the same vault-api resolver the reaper uses), and `ExitScript` from `$VAULT_CLI_SCRIPTS` else the vault-cli marketplace clone. The anchor gate is not optional: passing nil leaves the `<your anchored task>` placeholder in the nudge text and nudges sessions no task claims. Change set: `main_keepalive.go`, `CHANGELOG.md`. Task: c0ae14d7-8b8f-42bd-86b2-bfcb21f6ad9b
+
 ## v0.499.1
 
 - fix: `HTTPVaultAPIClient.ListRunning` falls back to the full list **only** when vault-api answers `400 unknown_filter`. A timeout, a 5xx or a transport error is surfaced instead — previously any error triggered a 54.7 MB full-list read, and the filtered leg's 5 s timeout plus the fallback's 5 s timeout read as one 10 s ceiling.
