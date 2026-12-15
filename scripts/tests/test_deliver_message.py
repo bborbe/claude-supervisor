@@ -452,6 +452,40 @@ class PaneFallbackDeliveryTest(unittest.TestCase):
         self.assertEqual(payload["pane_id"], "0")
         self.assertEqual(payload["delivery"], "delivered")
 
+    def test_composer_busy_mcp_error_is_unknown_and_never_retried_through_the_pane(self):
+        """The daemon's unconfirmed-submit error may already have delivered the message.
+
+        Retrying through the pane would type and submit the same question twice, so it
+        is delivery unknown (exit 2) and the pane fallback must not run.
+        """
+        mod = load()
+        out, err = io.StringIO(), io.StringIO()
+        busy = {"isError": True, "content": [{"type": "text",
+                "text": "pane 42 never showed the message as submitted after 2 send "
+                        "attempts — the keystrokes reached the pty but the message did not "
+                        "run, so it must not be reported as delivered"}]}
+
+        def record(name, arguments):
+            if name == "list_agents":
+                rows = [{"agent_id": SESSION, "session_id": SESSION}]
+                return roster_payload(rows), None, False
+            return None, busy, False
+
+        with mock.patch.object(mod, "mcp_call", side_effect=record), \
+                mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=(None, None)), \
+                mock.patch.object(mod, "pane_for_session",
+                                  side_effect=AssertionError("pane fallback used")), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--text", "hello"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        self.assertEqual(code, 2, out.getvalue())
+        payload = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertIsNone(payload["delivered"])
+        self.assertEqual(payload["delivery"], "unknown")
+
     def test_unconfirmed_pane_submit_is_delivery_unknown_exit_2(self):
         """A typed-but-unconfirmed pane submit may have landed — exit 2, never exit 1.
 

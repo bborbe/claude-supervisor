@@ -231,6 +231,27 @@ def _mcp_text(result):
     return first.get("text") if isinstance(first, dict) else None
 
 
+# Fragments a daemon pane-send error carries when the keystrokes may already have reached
+# the pane (`pkg.ComposerBusyError` in `pkg/tab.go`: "never showed the message as
+# submitted … the keystrokes reached the pty"). An `isError` MCP result carrying one of
+# these is delivery UNKNOWN — the message may have run — so it must never be retried
+# through the WezTerm pane, which would type and submit it a second time.
+_UNCERTAIN_DELIVERY_MARKERS = (
+    "never showed the message as submitted",
+    "keystrokes reached the pty",
+)
+
+
+def _mcp_error_uncertain(error):
+    """True when a send_agent_message error may already have delivered the message."""
+    if isinstance(error, dict):
+        text = _mcp_text(error) or json.dumps(error)
+    else:
+        text = str(error or "")
+    low = text.lower()
+    return any(marker in low for marker in _UNCERTAIN_DELIVERY_MARKERS)
+
+
 def _mcp_delivery_verdict(result):
     """`delivered` / `refused` / `unknown` from the tool's own hand-back.
 
@@ -726,7 +747,8 @@ def main():
                               "delivered": None, "delivery": "unknown", "error": error}))
             print("REFUSED: no response from the wrapper; delivery unknown", file=sys.stderr)
             return 2
-        delivery = _mcp_delivery_verdict(result) if error is None else "refused"
+        delivery = _mcp_delivery_verdict(result) if error is None else (
+            "unknown" if _mcp_error_uncertain(error) else "refused")
         print(json.dumps({"session_id": args.session_id, "liveness": verdict,
                           "controls": controls, "channel": channel,
                           "delivered": {"delivered": True, "refused": False}.get(delivery),
