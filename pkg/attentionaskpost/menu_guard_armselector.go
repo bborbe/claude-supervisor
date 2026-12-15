@@ -28,7 +28,7 @@ const (
 var (
 	managerSuffixRE      = regexp.MustCompile(`(?i)\s+manager$`)
 	tierManagerSuffixRE  = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
-	leadingDecorationRE  = regexp.MustCompile(`^[^\w(]+`)
+	normLeadingDecorationRE  = regexp.MustCompile(`^[^\w(]+`)
 	whitespaceRE         = regexp.MustCompile(`\s+`)
 )
 
@@ -59,7 +59,7 @@ func contains(list []string, value string) bool {
 // leading decoration run → collapse whitespace → casefold.
 func NormSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))
-	text = leadingDecorationRE.ReplaceAllString(text, "")
+	text = normLeadingDecorationRE.ReplaceAllString(text, "")
 	return strings.ToLower(strings.TrimSpace(whitespaceRE.ReplaceAllString(text, " ")))
 }
 
