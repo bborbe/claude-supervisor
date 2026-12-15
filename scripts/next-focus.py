@@ -101,13 +101,11 @@ def _load(name, filename):
     return module
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = _load("defer_date", "defer-date.py")
-
-#: The flag predicate — an operator flag IS the approval (ruling 2026-11-15). Read on
-#: the RAW block, because `frontmatter()` strips quotes and a
-#: quoted `flag: "true"` must not count.
-flag_provenance = _load("flag_provenance", "flag_provenance.py")
+#: `defer_date` is an instant, not a date, and an operator flag IS the approval (ruling
+#: 2026-11-15). Both live in Go now; this reaches them through `claude-wrapper`. The flag
+#: is read on the RAW block, because `frontmatter()` strips quotes and a quoted
+#: `flag: "true"` must not count.
+leaf_port = _load("leaf_port", "leaf-port.py")
 
 PLAN_DIR = "60 Periodic Notes"
 CAP = 5
@@ -177,7 +175,7 @@ def frontmatter(text):
             continue
         pending = None
     # Internal key, never a frontmatter field: computed on the raw block (quotes intact).
-    out["_approved"] = flag_provenance.flag_admits(text[4:end], "task")
+    out["_approved"] = leaf_port.flag_admits(text[4:end], "task")
     return out
 
 
@@ -686,7 +684,7 @@ def due_today(board, tasks_dir, day, now=None):
     iso = day.isoformat()
     # `now` is the instant the read is taken at; absent, it is the CURRENT instant, never
     # `day`'s start — local midnight would park a defer that already came due today.
-    moment = defer_date.as_now(now)
+    moment = leaf_port.as_now(now)
     out = []
     d = Path(tasks_dir)
     if not d.is_dir():
@@ -703,11 +701,11 @@ def due_today(board, tasks_dir, day, now=None):
         # dates answer different questions, so they are read apart rather than min()-ed —
         # collapsing them labelled a parked task "overdue since <due>" and an active task
         # "overdue since <defer>".
-        defer_state, defer_reason = defer_date.defer_state(fm.get("defer_date"), moment)
+        defer_state, defer_reason = leaf_port.defer_state(fm.get("defer_date"), moment)
         if defer_state == "invalid":
             # Unreadable is not "due now": the row is withheld, and the reason is said.
             print(f"next-focus: {defer_reason} — treating as deferred", file=sys.stderr)
-        defer = defer_date.display(fm.get("defer_date"))
+        defer = leaf_port.display(fm.get("defer_date"))
         due_d = str(fm.get("due_date", ""))[:10]
         parked = defer_state in ("deferred", "invalid")
         overdue = bool(due_d) and due_d <= iso
@@ -1040,7 +1038,7 @@ def main(argv=None):
         print(f"next-focus: REFUSED — vault not found: {args.vault}", file=sys.stderr)
         return 2
     try:
-        moment = defer_date.as_now(args.now)
+        moment = leaf_port.as_now(args.now)
     except ValueError:
         print(f"next-focus: REFUSED — bad --now: {args.now}", file=sys.stderr)
         return 2
