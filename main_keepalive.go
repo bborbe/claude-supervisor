@@ -448,7 +448,7 @@ func newKeepaliveProcedures(
 			Resume:  newDueParkResume(filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
-			Nudges: newParkNudges(filtered, parkNudgeAnchor),
+			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
@@ -859,6 +859,7 @@ func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pk
 func newParkNudges(
 	filtered []pkg.Vault,
 	anchor pkg.AnchoredTaskResolver,
+	now libtime.CurrentDateTimeGetter,
 ) func(context.Context) ([]pkg.ParkNudge, error) {
 	return func(ctx context.Context) ([]pkg.ParkNudge, error) {
 		if len(filtered) == 0 {
@@ -869,7 +870,7 @@ func newParkNudges(
 		if runErr != nil {
 			return nil, runErr
 		}
-		opts, optErr := parkNudgeOptions(ctx, anchor)
+		opts, optErr := parkNudgeOptions(ctx, anchor, now)
 		if optErr != nil {
 			return nil, optErr
 		}
@@ -887,7 +888,7 @@ func newParkNudges(
 
 // parkNudgeOptions assembles the park-nudge inputs: the 900 s threshold, the
 // park-event store's future watches, the manager-tier test and the anchor join.
-func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver) (parknudge.Options, error) {
+func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver, now libtime.CurrentDateTimeGetter) (parknudge.Options, error) {
 	opts := parknudge.Options{
 		LimitSeconds:  parkevent.ThresholdSeconds,
 		ParkEventPath: "park-event",
@@ -897,11 +898,11 @@ func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver) (par
 	if storeErr != nil {
 		return opts, storeErr
 	}
-	now := time.Now()
+	current := now.Now().Time()
 	parks := map[string]string{}
 	watches, _ := store.All()
 	for _, w := range watches {
-		if w == nil || !parkevent.IsFuture(w.RecheckAt, now) {
+		if w == nil || !parkevent.IsFuture(w.RecheckAt, current) {
 			continue
 		}
 		for _, sid := range w.Sessions {
