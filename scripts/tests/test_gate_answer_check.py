@@ -838,6 +838,19 @@ class Helpers(unittest.TestCase):
                 json.dump({"version": 1, "holds": {WORKER: {"reason": "r"}}}, fh)
             self.assertIn(WORKER, gac.read_holds(good))
 
+    def test_read_holds_falls_back_to_legacy_store(self):
+        with tempfile.TemporaryDirectory() as d:
+            legacy = os.path.join(d, "legacy.json")
+            with open(legacy, "w") as fh:
+                json.dump({"version": 1, "holds": {WORKER: {"reason": "r"}}}, fh)
+            missing = os.path.join(d, "missing.json")
+            with mock.patch.object(gac, "_DEFAULT_HOLDS", missing), \
+                 mock.patch.object(gac, "HOLDS", missing), \
+                 mock.patch.object(gac, "LEGACY_HOLDS", legacy):
+                self.assertIn(WORKER, gac.read_holds())
+            # An explicit path never falls back.
+            self.assertEqual(gac.read_holds(missing), {})
+
     def test_usage_error_without_self(self):
         with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
             gac.main(["--item", ITEM])

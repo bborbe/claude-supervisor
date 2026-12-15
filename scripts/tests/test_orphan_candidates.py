@@ -326,5 +326,22 @@ class HoldWindowTest(unittest.TestCase):
         self.assertIn("held", self.names())
 
 
+class LegacyHoldFallback(unittest.TestCase):
+    def test_read_holds_falls_back_to_legacy_store(self):
+        with tempfile.TemporaryDirectory() as d:
+            legacy = os.path.join(d, "legacy.json")
+            with open(legacy, "w", encoding="utf-8") as handle:
+                json.dump({"version": 1, "holds": {"sid-1": {"reason": "operator"}}}, handle)
+            missing = os.path.join(d, "missing.json")
+            saved = (oc.HOLDS_PATH, oc._DEFAULT_HOLDS_PATH, oc.LEGACY_HOLDS_PATH)
+            try:
+                oc.HOLDS_PATH = missing
+                oc._DEFAULT_HOLDS_PATH = missing
+                oc.LEGACY_HOLDS_PATH = legacy
+                self.assertIn("sid-1", oc.read_holds())
+            finally:
+                oc.HOLDS_PATH, oc._DEFAULT_HOLDS_PATH, oc.LEGACY_HOLDS_PATH = saved
+
+
 if __name__ == "__main__":
     unittest.main()

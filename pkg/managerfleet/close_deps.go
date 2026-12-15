@@ -116,14 +116,26 @@ func NewEnvCloseDeps(
 // writer (`pkg/sessionholds`) does — a divergence here fails the closer's held-session
 // guard open, and this is the only closer left.
 func holdStorePath() string {
+	var current string
 	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", "session-holds.json")
+		current = filepath.Join(base, "claude-supervisor", "session-holds.json")
+	} else if home, err := os.UserHomeDir(); err != nil {
+		return filepath.Join("~", ".local", "state", "claude-supervisor", "session-holds.json")
+	} else {
+		current = filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
 	}
 	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join("~", ".local", "state", "claude-supervisor", "session-holds.json")
+	if err != nil || home == "" {
+		return current
 	}
-	return filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")
+	legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return current
 }
 
 // envPathDefault is envPath with an already-resolved default.

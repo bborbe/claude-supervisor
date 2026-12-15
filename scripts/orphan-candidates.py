@@ -159,6 +159,17 @@ HOLDS_PATH = os.path.expanduser(
         "session-holds.json",
     )
 )
+#: The hold store's default path (without an env override), compared against
+#: HOLDS_PATH so the legacy fallback only fires on the real default.
+_DEFAULT_HOLDS_PATH = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "session-holds.json",
+))
+#: Where the hold store lived before the move off `~/.claude/state`. Read as a
+#: fallback when the moved store does not exist yet, so a pre-move operator hold
+#: is not read as "not held". Writes never target this path.
+LEGACY_HOLDS_PATH = os.path.expanduser("~/.claude/state/session-holds.json")
 
 # The session registry, read only by the Hold-window pane join. Same dir and env
 # var as the other consumers, so a test can point it at a fixture tree.
@@ -179,8 +190,15 @@ def read_holds() -> dict:
     chosen: inventing a hold would silently drop a real orphan candidate, while
     reading a real store as empty merely fails to honour a hold.
     """
+    path = HOLDS_PATH
+    if (
+        path == _DEFAULT_HOLDS_PATH
+        and not os.path.exists(path)
+        and os.path.exists(LEGACY_HOLDS_PATH)
+    ):
+        path = LEGACY_HOLDS_PATH
     try:
-        with open(HOLDS_PATH, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}

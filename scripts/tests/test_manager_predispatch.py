@@ -1100,6 +1100,20 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
+    def test_read_holds_falls_back_to_legacy_store(self):
+        legacy = os.path.join(self.tmp, "legacy-holds.json")
+        with open(legacy, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "holds": {"sid-1": {"reason": "operator"}}}, fh)
+        missing = os.path.join(self.tmp, "missing-holds.json")
+        saved = (self.m.HOLDS_PATH, self.m.LEGACY_HOLDS_PATH, self.m._DEFAULT_HOLDS_PATH)
+        try:
+            self.m.HOLDS_PATH = missing
+            self.m._DEFAULT_HOLDS_PATH = missing
+            self.m.LEGACY_HOLDS_PATH = legacy
+            self.assertIn("sid-1", self.m.read_holds())
+        finally:
+            self.m.HOLDS_PATH, self.m.LEGACY_HOLDS_PATH, self.m._DEFAULT_HOLDS_PATH = saved
+
     def test_a_stale_digest_is_frozen_and_heals_on_save(self):
         """A stored digest that differs from the current one does NOT force a sweep.
 

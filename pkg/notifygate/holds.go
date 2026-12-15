@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 )
 
 // HoldsPath is the operator's session-hold store.
@@ -18,7 +19,26 @@ func HoldsPath() string {
 	if override := os.Getenv("SUPERVISOR_HOLDS"); override != "" {
 		return override
 	}
-	return serviceStateDir("session-holds.json")
+	current := serviceStateDir("session-holds.json")
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	if legacy := legacyHoldsPath(); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return current
+}
+
+// legacyHoldsPath is the pre-move hold store, read only when the moved store does not
+// exist yet so an operator hold set before the move is not read as "not held".
+func legacyHoldsPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "session-holds.json")
 }
 
 // ReadHolds is the operator's session holds, keyed on session id. Empty on any read failure.

@@ -296,3 +296,48 @@ var _ = ginkgo.Describe("the probe", func() {
 		gomega.Expect(root).NotTo(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("the legacy hold store fallback", func() {
+	ginkgo.It("reads the pre-move store when the moved store does not exist", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		current := filepath.Join(dir, "new", "session-holds.json")
+		legacy := filepath.Join(dir, "old", "session-holds.json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(legacy), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(legacy,
+			[]byte(`{"version":1,"holds":{"sid-1":{"reason":"operator park","held_at":"2026-12-01T00:00:00Z","held_by":"operator"}}}`),
+			0o600)).To(gomega.Succeed())
+		deps := Deps{StorePath: current, LegacyStorePath: legacy, Environ: func(string) string { return "" }}
+		gomega.Expect(holdsOf(readStore(deps))).To(gomega.HaveKey("sid-1"))
+		gomega.Expect(Probe(context.Background(), deps)).To(gomega.Succeed())
+	})
+
+	ginkgo.It("prefers the moved store when both exist", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		current := filepath.Join(dir, "new", "session-holds.json")
+		legacy := filepath.Join(dir, "old", "session-holds.json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(current), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Dir(legacy), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(current,
+			[]byte(`{"version":1,"holds":{"sid-new":{"reason":"moved","held_at":"2026-12-02T00:00:00Z","held_by":"operator"}}}`),
+			0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(legacy,
+			[]byte(`{"version":1,"holds":{"sid-old":{"reason":"legacy","held_at":"2026-12-01T00:00:00Z","held_by":"operator"}}}`),
+			0o600)).To(gomega.Succeed())
+		deps := Deps{StorePath: current, LegacyStorePath: legacy, Environ: func(string) string { return "" }}
+		holds := holdsOf(readStore(deps))
+		gomega.Expect(holds).To(gomega.HaveKey("sid-new"))
+		gomega.Expect(holds).NotTo(gomega.HaveKey("sid-old"))
+	})
+
+	ginkgo.It("ignores the legacy store when the path was explicitly overridden", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		current := filepath.Join(dir, "new", "session-holds.json")
+		legacy := filepath.Join(dir, "old", "session-holds.json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(legacy), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(legacy,
+			[]byte(`{"version":1,"holds":{"sid-old":{"reason":"legacy","held_at":"2026-12-01T00:00:00Z","held_by":"operator"}}}`),
+			0o600)).To(gomega.Succeed())
+		deps := Deps{StorePath: current, Environ: func(string) string { return "" }}
+		gomega.Expect(holdsOf(readStore(deps))).NotTo(gomega.HaveKey("sid-old"))
+	})
+})
