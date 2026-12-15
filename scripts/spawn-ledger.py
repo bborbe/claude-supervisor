@@ -41,6 +41,7 @@ its 1075 entries read `running` against 26 live registry sessions. It is the dur
 half — who started this, in what mode, from which manager — never the live one.
 """
 import errno
+import importlib.util
 import json
 import os
 import socket
@@ -48,6 +49,19 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
 
 #: The endpoint's path for the ledger. Named once so the reader and `session-liveness.py`
 #: cannot drift on a path that, resolved differently, reports an empty fleet — and the
@@ -150,7 +164,9 @@ def _get_json(url, timeout=_HTTP_TIMEOUT):
     """
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(
+            req, timeout=timeout, context=store_tls._ssl_context()
+        ) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw.strip() else None)
     except urllib.error.HTTPError as exc:

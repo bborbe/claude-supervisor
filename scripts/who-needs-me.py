@@ -92,6 +92,19 @@ POSTED_CLOSER_TTL = _ttl_from_env()
 
 # The attention store. Tried first; the event log is the fallback, so a stopped
 # store degrades the feed rather than emptying it.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
 # a hung store must cost a fallback, never a stalled manager. 3s is generous for
@@ -248,7 +261,9 @@ def store_items():
     """
     try:
         with urllib.request.urlopen(
-            STORE + "/api/1.0/attention", timeout=STORE_TIMEOUT
+            STORE + "/api/1.0/attention",
+            timeout=STORE_TIMEOUT,
+            context=store_tls._ssl_context(),
         ) as resp:
             return json.loads(resp.read().decode("utf-8") or "[]")
     except (urllib.error.URLError, OSError, ValueError) as e:
