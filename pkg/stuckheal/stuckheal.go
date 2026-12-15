@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bborbe/errors"
 
@@ -308,7 +309,7 @@ func parseArgs(argv []string) (parsedArgs, error) {
 		switch name {
 		case "--session", "--task", "--kind", "--endpoint", "--ledger-dir":
 			if !hasValue {
-				if index+1 >= len(argv) {
+				if index+1 >= len(argv) || strings.HasPrefix(argv[index+1], "--") {
 					return p, errors.Errorf(ctx, "argument %s: expected one argument", name)
 				}
 				index++
@@ -380,8 +381,15 @@ func pyRepr(s string) string {
 			if r == rune(quote) {
 				b.WriteByte('\\')
 				b.WriteRune(r)
-			} else if r < 0x20 || r == 0x7f {
-				fmt.Fprintf(&b, `\x%02x`, r)
+			} else if !unicode.IsPrint(r) {
+				switch {
+				case r < 0x100:
+					fmt.Fprintf(&b, `\x%02x`, r)
+				case r < 0x10000:
+					fmt.Fprintf(&b, `\u%04x`, r)
+				default:
+					fmt.Fprintf(&b, `\U%08x`, r)
+				}
 			} else {
 				b.WriteRune(r)
 			}

@@ -290,6 +290,10 @@ func TestRun(t *testing.T) {
 		}
 	}
 
+	// An option token is not a flag value.
+	if code, _, _ := run("--session", "--task", testTask, "--kind", "stream-closed"); code != 2 {
+		t.Fatalf("option token as value: code=%d, want 2", code)
+	}
 	// Kind is required; an unknown/unsplit kind is an error.
 	if code, _, _ := run("--session", testSID8, "--task", testTask); code != 2 {
 		t.Fatalf("missing kind: code=%d, want 2", code)
@@ -331,6 +335,16 @@ func TestPyReprEscapesControlCharacters(t *testing.T) {
 	}
 	if got := pyRepr("it's"); got != `"it's"` {
 		t.Fatalf("pyRepr single-quote = %q", got)
+	}
+	// A non-printable Unicode character is escaped, not emitted raw.
+	if got := pyRepr("a\u200bb"); got != `'a\u200bb'` {
+		t.Fatalf("pyRepr non-printable unicode = %q", got)
+	}
+}
+
+func TestDeathsFromLedgerUnreadableStoreIsZero(t *testing.T) {
+	if got := DeathsFromLedger(testSID8, "http://127.0.0.1:1"); got != 0 {
+		t.Fatalf("unreadable ledger: deaths = %d, want 0", got)
 	}
 }
 
