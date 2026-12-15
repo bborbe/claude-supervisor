@@ -35,7 +35,7 @@ type MainDeps struct {
 	CountHolds func(path string) int
 	FileCount  func(path string) int
 	Registry   func(dir string) []RegistryEntry
-	Snapshot   func(ids []string) *LinkState
+	Snapshot   func(stores Stores, ids []string) *LinkState
 	Strip      func(dirs []string, dryRun bool, state *LinkState) (int, int, int)
 	Out        io.Writer
 }
@@ -75,7 +75,7 @@ func Main(args Args, deps MainDeps) int {
 	// decide from the same fleet state.
 	var state *LinkState
 	if args.StripTaskLinks {
-		state = deps.Snapshot(AllSessionIDs(dirs))
+		state = deps.Snapshot(stores, AllSessionIDs(dirs))
 	}
 
 	mode := " · state-only"

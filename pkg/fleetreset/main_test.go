@@ -33,7 +33,7 @@ var _ = Describe("fleet-reset main", func() {
 			CountHolds: func(string) int { return 0 },
 			FileCount:  func(string) int { return 0 },
 			Registry:   func(string) []fleetreset.RegistryEntry { return nil },
-			Snapshot:   func([]string) *fleetreset.LinkState { return &fleetreset.LinkState{} },
+			Snapshot:   func(fleetreset.Stores, []string) *fleetreset.LinkState { return &fleetreset.LinkState{} },
 			Strip:      func([]string, bool, *fleetreset.LinkState) (int, int, int) { return 0, 0, 0 },
 			Out:        out,
 		}

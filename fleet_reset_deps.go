@@ -5,6 +5,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
 	"os"
@@ -35,7 +37,9 @@ func acquireLock(path string) (func(), error) {
 
 // runPS runs `ps` with the given arguments and returns its stdout.
 func runPS(args []string) (string, error) {
-	out, err := exec.Command("ps", args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", args...).Output()
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +94,9 @@ func sleepSeconds(seconds float64) {
 
 // runVaultCLI runs `vault-cli` with the given arguments.
 func runVaultCLI(args []string) (string, int, error) {
-	cmd := exec.Command("vault-cli", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "vault-cli", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -110,7 +116,9 @@ func probeLiveness(sid string) (string, string, int, error) {
 	if script == "" {
 		script = expandHome(pkg.SupervisorScriptsDir + "/liveness-oracle.py")
 	}
-	cmd := exec.Command("python3", script, "--check", sid)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", script, "--check", sid)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

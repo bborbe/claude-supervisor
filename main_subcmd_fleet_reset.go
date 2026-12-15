@@ -108,7 +108,7 @@ func fleetResetDeps() fleetreset.MainDeps {
 		CountHolds: fleetreset.CountHolds,
 		FileCount:  fleetreset.FileCount,
 		Registry:   fleetreset.RegistryEntries,
-		Snapshot: func(ids []string) *fleetreset.LinkState {
+		Snapshot: func(stores fleetreset.Stores, ids []string) *fleetreset.LinkState {
 			memo := map[string]string{}
 			state := &fleetreset.LinkState{
 				Verdict: func(sid string) string {
@@ -118,7 +118,7 @@ func fleetResetDeps() fleetreset.MainDeps {
 					}, sid)
 				},
 				Alive: func(sid string) bool {
-					return fleetreset.IdentityAlive(proc, sid, "")
+					return fleetreset.IdentityAlive(proc, sid, stores.Sessions)
 				},
 			}
 			state.Snapshot(ids)
