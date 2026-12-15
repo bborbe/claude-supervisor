@@ -53,6 +53,11 @@ type OwnerContext struct {
 	SubjectLiveness func(kind, name string) *bool
 	// FleetLive is the fleet sentinel's own liveness. nil = unanswerable.
 	FleetLive *bool
+	// TopicUnreadable records that the task→topic map could not be read. An
+	// unreadable map is not evidence that no topic owns the row, so a caller
+	// that reaches the fleet rung with this set must answer `cannot-tell`
+	// rather than resume — the Python's `keeper_detail` refused the same way.
+	TopicUnreadable bool
 }
 
 var (

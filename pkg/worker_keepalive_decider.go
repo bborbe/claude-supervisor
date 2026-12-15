@@ -64,7 +64,8 @@ func NewWorkerOwnerContext(
 	namesErr, topicErr error,
 ) OwnerContext {
 	return OwnerContext{
-		TopicOf: topicOf,
+		TopicOf:         topicOf,
+		TopicUnreadable: topicErr != nil,
 		SubjectLive: func(_, name string) *bool {
 			if namesErr != nil || topicErr != nil {
 				return nil
@@ -181,6 +182,15 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 			"%s %q is an owner and keeps the row; the fleet leg does not resume it",
 			owner.Kind, owner.Name,
 		), ""), nil
+	}
+
+	// ⚠️ **An unreadable topic map is not proof that no topic owns the row.**
+	// With `TopicOf` nil, a goal-less task whose only owner is its own topic
+	// would fall straight to the fleet and be resumed while that topic manager
+	// is live — the double-drive the Python refused as `cannot-tell`.
+	if d.Owner.TopicUnreadable {
+		return workerDecision("cannot-tell",
+			"the task→topic map could not be read; an unreadable map is not an absent topic owner", ""), nil
 	}
 
 	sessionID := pageSessionID(block)
