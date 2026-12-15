@@ -105,7 +105,7 @@ reading can land after one park ended and the next began, where the duration
 never fell and a drop-based key would suppress the new park for its whole
 length. A reading that carries no `watching_since` falls back to the duration
 comparison. The ledger lives at `$PARK_NUDGE_STATE`, default
-`~/.claude/state/park-nudge/ledger.json`; its `last_quiet` key holds the
+`$XDG_STATE_HOME/claude-supervisor/park-nudge/ledger.json`; its `last_quiet` key holds the
 watching-state duration and its `episode` key the episode timestamp.
 
 WHAT IT DOES NOT DO. It never parks, kills, reaps or exits a session: the nudge
@@ -193,7 +193,16 @@ def _manager_sessions() -> dict:
     """{session id -> slug} for every armed manager — `--json --sessions`."""
     view = _liveness_json("--sessions")
     return (view or {}).get("sessions", {})
-DEFAULT_STATE = Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"
+DEFAULT_STATE = Path(os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "park-nudge",
+    "ledger.json",
+)))
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback when the
+#: default path does not exist yet, so a ledger written before the move still suppresses its
+#: nudges; the next write lands at the new path.
+LEGACY_STATE = Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"
 
 EXIT_OK = 0
 EXIT_UNKNOWN = 2
@@ -607,7 +616,7 @@ def main(argv=None) -> int:
     ap.add_argument("--activity", default="-",
                     help="session-activity.py --json output: a file, or - for stdin (default)")
     ap.add_argument("--state", default=os.environ.get("PARK_NUDGE_STATE") or str(DEFAULT_STATE),
-                    help="suppression ledger path (default $PARK_NUDGE_STATE or ~/.claude/state/park-nudge/ledger.json)")
+                    help="suppression ledger path (default $PARK_NUDGE_STATE or $XDG_STATE_HOME/claude-supervisor/park-nudge/ledger.json)")
     ap.add_argument("--dry-run", action="store_true", help="decide and print, never write the ledger")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -667,7 +676,10 @@ def main(argv=None) -> int:
         return EXIT_UNKNOWN
     try:
         with locked(state):
-            ledger = read_ledger(state)
+            source = state
+            if a.state == str(DEFAULT_STATE) and not state.exists() and LEGACY_STATE.exists():
+                source = LEGACY_STATE
+            ledger = read_ledger(source)
             nudges, nxt, stats = evaluate(sessions, ledger, limit_s, exit_script, tier, anchor, parks)
             if not a.dry_run:
                 write_ledger(state, nxt)
