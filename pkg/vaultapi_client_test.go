@@ -231,6 +231,99 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("sends vault and fields together for ListVaultFields", func() {
+		// The spawn path's title lookup reads six of a row's nineteen fields; the
+		// vault-scoped projection is what keeps it from decoding the whole vault list
+		// (measured 2026-12-14: 3.55 MB against 13.98 MB for private-personal).
+		serve(http.StatusOK, `{"items":[{"id":"abc","title":"A Row","status":"in_progress",
+			"vault":"private-personal","claude_session_id":"sess-1","launcher":"/bin/cc"}]}`)
+
+		rows, err := client.ListVaultFields(ctx, "task", "private-personal", []string{
+			"id", "title", "status", "vault", "claude_session_id", "launcher",
+		})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Title).To(gomega.Equal("A Row"))
+		gomega.Expect(rows[0].Launcher).To(gomega.Equal("/bin/cc"))
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal&fields=id,title,status,vault,claude_session_id,launcher",
+		}))
+	})
+
+	ginkgo.It("falls back to the full vault list when the server refuses the projection", func() {
+		// A vault-api that predates `fields` on the vault-scoped route answers 400
+		// unknown_filter; the read must still return the rows rather than fail.
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
+			if r.URL.Query().Get("fields") != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"unknown_filter"}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"items":[{"id":"abc","title":"A Row","status":"in_progress","vault":"private-personal"}]}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		rows, err := client.ListVaultFields(ctx, "task", "private-personal", []string{"title"})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Title).To(gomega.Equal("A Row"))
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal&fields=title",
+			"/api/v1/tasks?vault=private-personal",
+		}))
+	})
+
+	ginkgo.It("does not fall back to the full vault list on a 503 or timeout", func() {
+		// Only 400 unknown_filter may fall back. A 5xx is a fault: falling back
+		// there doubles the read's cost (5 s + 5 s, 54.6 MB) and hides the real
+		// failure behind a second full download.
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"starting"}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		rows, err := client.ListVaultFields(ctx, "task", "private-personal", []string{"title"})
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal&fields=title",
+		}))
+	})
+
+	ginkgo.It("escapes each requested field in the query string", func() {
+		serve(http.StatusOK, `{"items":[]}`)
+
+		_, err := client.ListVaultFields(ctx, "task", "private-personal", []string{"title", "a&b"})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal&fields=title,a%26b",
+		}))
+	})
+
+	ginkgo.It("falls back to ListVault for goals and topics, which serve no vault filter", func() {
+		serve(http.StatusOK, `{"items":[{"id":"g1","title":"Some Goal","vault":"private-personal"}]}`)
+
+		rows, err := client.ListVaultFields(ctx, "goal", "private-personal", []string{"title"})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals?"}))
+	})
+
+	ginkgo.It("refuses an empty vault name on ListVaultFields too", func() {
+		serve(http.StatusOK, `{"items":[]}`)
+
+		rows, err := client.ListVaultFields(ctx, "task", "", []string{"title"})
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(requests).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("returns empty without error when the vault's goals are all completed", func() {
 		// All-completed is a normal steady state: the filtered result is empty
 		// because no goal is in_progress, not because the filter is broken. Erroring
