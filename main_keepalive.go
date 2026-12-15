@@ -875,8 +875,7 @@ func newParkNudges(
 		if len(filtered) == 0 {
 			return nil, nil
 		}
-		activity := filepath.Join(filtered[0].Path, ".claude", "scripts", "session-activity.py")
-		out, _, runErr := pkg.NewKeepaliveScriptRunner(activity)(ctx, "--json")
+		out, _, runErr := pkg.NewKeepaliveScriptRunner(parkNudgeActivityPath())(ctx, "--json")
 		if runErr != nil {
 			return nil, runErr
 		}
@@ -894,6 +893,20 @@ func newParkNudges(
 		}
 		return nudges, nil
 	}
+}
+
+// parkNudgeActivityPath is the installed `session-activity.py` probe the
+// park-nudge decision reads.
+//
+// ⚠️ Never `filtered[0].Path`: the vault-api list's first entry is `private-boss`,
+// which carries no `.claude/scripts/session-activity.py`, so the script exited
+// non-zero with empty stdout and every tick logged `result=error reason=read park
+// nudges failed: activity reading unreadable: unexpected end of JSON input`
+// (measured 2026-12-15 on v0.502.0). The installed copy is the one the fleet's
+// own install step keeps in sync (see pkg/sessioncensus).
+func parkNudgeActivityPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin", "session-activity.py")
 }
 
 // parkNudgeOptions assembles the park-nudge inputs: the 900 s threshold, the

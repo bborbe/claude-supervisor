@@ -520,3 +520,48 @@ var _ = ginkgo.Describe("taskFolders", func() {
 		gomega.Expect(taskFolders).To(gomega.ContainElement("tasks"))
 	})
 })
+
+// projectedFakeVaultTaskRows adds ListVaultFields to fakeVaultTaskRows and
+// records the field list it was asked for.
+type projectedFakeVaultTaskRows struct {
+	*fakeVaultTaskRows
+	projectedFields []string
+}
+
+func (f *projectedFakeVaultTaskRows) ListVaultFields(
+	ctx context.Context,
+	kind string,
+	vault string,
+	fields []string,
+) ([]VaultAPIRow, error) {
+	f.projectedFields = append([]string(nil), fields...)
+	return f.ListVault(ctx, kind, vault)
+}
+
+var _ = ginkgo.Describe("taskRowByTitle projection", func() {
+	ctx := context.Background()
+
+	ginkgo.It("uses the vault-scoped projection when the rows implement it", func() {
+		rows := &projectedFakeVaultTaskRows{
+			fakeVaultTaskRows: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "A Task", Status: "in_progress", Vault: "v1", Launcher: "cc-x"}},
+			}},
+		}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.Equal("cc-x"))
+		gomega.Expect(rows.projectedFields).To(gomega.ContainElements(
+			"title", "status", "vault", "claude_session_id", "launcher",
+		))
+	})
+
+	ginkgo.It("falls back to ListVault when the rows cannot project", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Status: "in_progress", Vault: "v1", Launcher: "cc-x"}},
+		}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.Equal("cc-x"))
+		gomega.Expect(rows.calls).To(gomega.Equal([]string{"task/v1"}))
+	})
+})
