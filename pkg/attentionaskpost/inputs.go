@@ -166,8 +166,15 @@ func parseISOWithOffset(normalized string) (time.Time, bool) {
 		"2006-01-02T15-07:00",
 		"2006-01-02T15-0700",
 		"2006-01-02T15-07",
+		"20060102T150405.999999999-07:00",
 		"20060102T150405.999999999-0700",
 		"20060102T150405.999999999-07",
+		"20060102T1504-07:00",
+		"20060102T1504-0700",
+		"20060102T1504-07",
+		"20060102T15-07:00",
+		"20060102T15-0700",
+		"20060102T15-07",
 	} {
 		if parsed, err := time.Parse(layout, normalized); err == nil {
 			return parsed, true
@@ -185,6 +192,8 @@ func isNaiveISO(normalized string) bool {
 		"2006-01-02T15",
 		"2006-01-02",
 		"20060102T150405.999999999",
+		"20060102T1504",
+		"20060102T15",
 		"20060102",
 	} {
 		if _, err := time.Parse(layout, normalized); err == nil {

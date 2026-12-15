@@ -104,6 +104,9 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		ginkgo.Entry("reduced precision with offset", "2026-12-15T12+00:00"),
 		ginkgo.Entry("hour-minute with offset", "2026-12-15T12:04+00:00"),
 		ginkgo.Entry("basic format with offset", "20261215T000000+0000"),
+		ginkgo.Entry("basic hour with offset", "20261215T12+0000"),
+		ginkgo.Entry("basic hour-minute with offset", "20261215T1204+0000"),
+		ginkgo.Entry("basic full with colon offset", "20261215T120405+00:00"),
 		ginkgo.Entry("comma decimal mark", "2026-12-15T00:00:00,5Z"),
 	)
 
@@ -134,6 +137,16 @@ var _ = ginkgo.Describe("ValidatedExpiresAt", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("carries no timezone offset"))
 	})
+
+	ginkgo.DescribeTable("treats a basic-format naive timestamp as naive",
+		func(raw string) {
+			_, err := attentionaskpost.ValidatedExpiresAt(raw, now)
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("carries no timezone offset"))
+		},
+		ginkgo.Entry("basic hour", "20261215T12"),
+		ginkgo.Entry("basic hour-minute", "20261215T1204"),
+	)
 
 	// ⚠️ Python rejects week 54/00 and day 8/0, so these are unparseable, not naive.
 	ginkgo.DescribeTable("rejects an out-of-range ISO week date",
