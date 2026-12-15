@@ -460,12 +460,24 @@ class NextFocusTest(unittest.TestCase):
         ⚠️ The wrapper is an external binary, so `--plugin /nonexistent` alone no longer
         forces the failure: a host with `claude-wrapper` installed resolves it and the
         reading comes back as a number. Pin BOTH seams — the plugin (the target half) and
-        `CLAUDE_WRAPPER_BIN` (the live half) — or this asserts nothing on the host that
-        runs it.
+        the live count.
+
+        ⚠️ **The live seam is a stub that fails ONLY `worker-sessions --count`, not a
+        missing binary.** The script reaches `defer-date` and `flag-provenance` through
+        the same wrapper, so pointing `CLAUDE_WRAPPER_BIN` at `/nonexistent` now disables
+        the whole run rather than the one reading this test is about.
         """
+        stub = os.path.join(str(self.vault), "wrapper-stub")
+        with open(stub, "w", encoding="utf-8") as handle:
+            handle.write(
+                '#!/bin/sh\n'
+                'case "$1" in worker-sessions) exit 1;; esac\n'
+                'exec "%s" "$@"\n' % os.environ["CLAUDE_WRAPPER_BIN"])
+        os.chmod(stub, 0o755)
+
         result = self.run_script(
             "--plugin", "/nonexistent", live=None, target=None,
-            env={**os.environ, "CLAUDE_WRAPPER_BIN": "/nonexistent/claude-wrapper"})
+            env={**os.environ, "CLAUDE_WRAPPER_BIN": stub})
         self.assertIsNone(result["capacity"]["live"])
         self.assertIsNone(result["capacity"]["target"])
 

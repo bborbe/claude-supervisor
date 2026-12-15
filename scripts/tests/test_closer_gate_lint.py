@@ -1184,8 +1184,10 @@ class CloserGateLintTest(unittest.TestCase):
         # `…-15:30`). The assertion is two-sided by construction: each value must be
         # parser-accepted AND lint-cleared, so an entry the parser rejects fails here
         # rather than silently widening the gate.
+        # The parser is `claude-wrapper defer-date` now; `leaf-port.py` is its client, so
+        # this still compares the real parser against the lint rather than a copy.
         spec = importlib.util.spec_from_file_location(
-            "defer_date", os.path.join(os.path.dirname(_HERE), "defer-date.py"))
+            "leaf_port", os.path.join(os.path.dirname(_HERE), "leaf-port.py"))
         defer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(defer)
         sample = (
@@ -1205,7 +1207,7 @@ class CloserGateLintTest(unittest.TestCase):
         )
         for value in sample:
             with self.subTest(value=value):
-                _parsed, reason = defer.parse_defer_date(value)
+                _parsed, reason = defer.parse_defer_date(value)  # leaf-port → the Go parser
                 self.assertIsNone(reason, f"{value!r} is not parser-accepted — fix the sample")
                 self.assertIsNone(
                     self.mod.session_bound_class(

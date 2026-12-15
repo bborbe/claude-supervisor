@@ -215,7 +215,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
-    today = close_worker.defer_date.as_now()
+    today = close_worker.leaf_port.as_now()
     exit_code = 0
 
     for session_id in args.session_ids:

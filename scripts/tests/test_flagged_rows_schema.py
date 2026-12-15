@@ -262,9 +262,11 @@ class EnumsMatchTheirProducers(unittest.TestCase):
             match = re.search(r"^OPENING_ACTORS=\((.*)\)$", text, re.MULTILINE)
             self.assertIsNotNone(match, "open.md no longer declares OPENING_ACTORS")
             expected = tuple(re.findall(r"'([^']*)'", match.group(1)))
-            self.assertEqual(tuple(fr.OPENING_ACTORS), expected)
+            # The consumer's set is the Go rule's now — `flagged-rows` no longer re-exports
+            # it, so read it where it lives.
+            self.assertEqual(tuple(fr.leaf_port.opening_actors()), expected)
         else:
-            self.assertEqual(tuple(fr.OPENING_ACTORS), ("operator", "legacy"))
+            self.assertEqual(tuple(fr.leaf_port.opening_actors()), ("operator", "legacy"))
 
 
 if __name__ == "__main__":
