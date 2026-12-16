@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.514.0
 
 - feat: **`check-manager-allowlist.mjs` deleted — the manager allowlist drift check is Go (`claude-wrapper check manager-allowlist`).** `pkg/check/manager_allowlist.go` ports the script's full behaviour: `docs/permission-allowlist.md` and `server/manager-allowlist.json` must agree entry-for-entry on `(tool, exact, confine)` in both directions, duplicate prefixes fail in either artifact, and the doc's operator-only `Form` table must equal the forms `server/permission-tier.fixtures.json` exercises. `make check-manager-allowlist` keeps its target name and now runs `$(CHECK_BIN) manager-allowlist`; the `make check` module-parse loop skips an unmatched `scripts/*.mjs` glob now that no `.mjs` remains under `scripts/`. Change set: `pkg/check/manager_allowlist.go`, `pkg/check/manager_allowlist_test.go`, `pkg/check/check.go`, `Makefile`, `scripts/check-manager-allowlist.mjs` (deleted), `CHANGELOG.md`.
 
