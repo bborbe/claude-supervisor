@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -35,6 +36,7 @@ var tickSummaryRE = regexp.MustCompile(`^Manager-loop tick \d+ \(\d{4}-\d{2}-\d{
 
 // tickSummaryText strips leading whitespace and list markers before the tick guard.
 func tickSummaryText(text string) string {
+	text = strings.TrimLeftFunc(text, unicode.IsSpace)
 	return listMarkerRE.ReplaceAllString(text, "")
 }
 
