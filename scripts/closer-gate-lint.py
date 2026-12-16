@@ -587,8 +587,11 @@ DURABLE = (
     # The liveness arm needs BOTH halves — the probe name and a full uuid. An 8-char
     # prefix is not re-probeable (`commands/open.md` refuses one as `❌ TRUNCATED ID`),
     # and a uuid with no probe names nothing to re-run.
+    # ⚠️ `liveness-oracle.py` is the name the emitted re-check command uses since PR
+    # #1465 repointed `reap-line.py` / `closeline`; both names must match or a closer
+    # pairing a watcher with the emitted command reads as session-bound.
     ("liveness-probe", re.compile(
-        r"\bsession-liveness\.py\b[^\n]*?"
+        r"\b(?:session-liveness|liveness-oracle)\.py\b[^\n]*?"
         r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.IGNORECASE)),
     # The task-field arm is keyed to a KNOWN field name, never to "any trailing token":
     # `task get "<title>" prints execution` is a statement, not a field read, and a

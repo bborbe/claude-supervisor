@@ -14,7 +14,7 @@
 // verdict words, exit codes, `keeper.log` line format, card dedup keys and options.
 //
 // What is still a subprocess, behind an interface: the card post/poll
-// (`attention-ask.py`), the session-liveness check (`session-liveness.py`) and the
+// (`attention-ask.py`), the session-liveness check (`liveness-oracle.py`) and the
 // answer-gated restart (`claude-wrapper --restart-session`, or the daemon's own
 // in-process client when the caller injects one).
 package fleetkeeper
@@ -72,7 +72,7 @@ type Config struct {
 	SessionsDir string
 	// ProjectsDir holds the transcripts.
 	ProjectsDir string
-	// ScriptsDir holds attention-ask.py and session-liveness.py.
+	// ScriptsDir holds attention-ask.py and liveness-oracle.py.
 	ScriptsDir string
 	// Python runs those scripts.
 	Python string

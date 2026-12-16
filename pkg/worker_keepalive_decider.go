@@ -35,7 +35,7 @@ import (
 //	else                  → resume
 //
 // ⚠️ **The action ladder is what moved; the two probes did not.** Liveness is
-// still `session-liveness.py --check` through `SessionLivenessProbe`, and owner
+// still `liveness-oracle.py --check` through `SessionLivenessProbe`, and owner
 // selection is still the registry's names through `ResolveOwner`. Re-deriving
 // either would put a second implementation of one judgement in the fleet.
 //
@@ -111,7 +111,7 @@ type WorkerKeepaliveDecider struct {
 	Task string
 	// Dir overrides the task directory. Empty means `25 Tasks`.
 	Dir string
-	// Session answers `session-liveness.py --check <id>`. Required.
+	// Session answers `liveness-oracle.py --check <id>`. Required.
 	Session SessionLivenessProbe
 	// Owner is the owner-resolution context: the task→topic map and the
 	// registry-name liveness probe. `SubjectLive` MUST be non-nil; an unanswerable
