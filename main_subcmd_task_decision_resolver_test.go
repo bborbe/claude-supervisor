@@ -12,151 +12,161 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/decisionresolve"
 )
 
-// serveDecisionVaultAPI answers the vault-api reads the adapter makes: the vault
-// list, the projected task list, one task record, one decision record and a 404
-// for every other decision name.
-func serveDecisionVaultAPI(t *testing.T, root string, w http.ResponseWriter, r *http.Request) {
-	t.Helper()
-	w.Header().Set("Content-Type", "application/json")
-	switch {
-	case r.URL.Path == "/api/v1/vaults":
-		_, _ = w.Write([]byte(`{"items":[` +
-			`{"name":"vaultA","path":"` + root + `/vaultA"},` +
-			`{"name":"vaultB","path":"` + root + `/vaultB"},` +
-			`{"name":"outside","path":"/elsewhere/outside"}]}`))
-	case r.URL.Path == "/api/v1/tasks":
-		if !strings.Contains(r.URL.RawQuery, "fields=") {
-			t.Errorf("task list asked without a projection: %s", r.URL.RawQuery)
+var _ = ginkgo.Describe("decisionVaultClient", func() {
+	var (
+		root         string
+		server       *httptest.Server
+		client       *decisionVaultClient
+		askedFields  bool
+		decisions503 bool
+		taskBody503  bool
+	)
+
+	// serveDecisionVaultAPI answers the vault-api reads the adapter makes: the
+	// vault list, the projected task list, one task record, one decision record
+	// and a 404 for every other decision name. The two 503 switches exercise the
+	// adapter's fail-closed paths.
+	serveDecisionVaultAPI := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/vaults":
+			_, _ = w.Write([]byte(`{"items":[` +
+				`{"name":"vaultA","path":"` + root + `/vaultA"},` +
+				`{"name":"vaultB","path":"` + root + `/vaultB"},` +
+				`{"name":"outside","path":"/elsewhere/outside"}]}`))
+		case r.URL.Path == "/api/v1/tasks":
+			askedFields = strings.Contains(r.URL.RawQuery, "fields=")
+			_, _ = w.Write([]byte(`{"items":[` +
+				`{"id":"task-1","title":"Task One","path":"25 Tasks/Task One.md","vault":"vaultA",` +
+				`"status":"in_progress","claude_session_id":"sess-1","task_identifier":"1111",` +
+				`"required_decision":"TDR Foo","wide_reach_decision":"pending"},` +
+				`{"id":"task-2","title":"Task Two","path":"25 Tasks/Task Two.md","vault":"vaultB"},` +
+				`{"id":"task-3","title":"Task Three","path":"25 Tasks/Task Three.md","vault":"outside"}]}`))
+		case r.URL.Path == "/api/v1/tasks/task-1":
+			if taskBody503 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"status":"starting"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"frontmatter":{},"body":"\nthe task body\n"}`))
+		case r.URL.Path == "/api/v1/decisions/TDR Foo":
+			if decisions503 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"status":"starting"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"TDR Foo","related_task":"1111",` +
+				`"acked_revision":"abc123","body":"\nthe decision text\n"}`))
+		case strings.HasPrefix(r.URL.Path, "/api/v1/decisions/"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		_, _ = w.Write([]byte(`{"items":[` +
-			`{"id":"task-1","title":"Task One","path":"25 Tasks/Task One.md","vault":"vaultA",` +
-			`"status":"in_progress","claude_session_id":"sess-1","task_identifier":"1111",` +
-			`"required_decision":"TDR Foo","wide_reach_decision":"pending"},` +
-			`{"id":"task-2","title":"Task Two","path":"25 Tasks/Task Two.md","vault":"vaultB"},` +
-			`{"id":"task-3","title":"Task Three","path":"25 Tasks/Task Three.md","vault":"outside"}]}`))
-	case r.URL.Path == "/api/v1/tasks/task-1":
-		_, _ = w.Write([]byte(`{"frontmatter":{},"body":"\nthe task body\n"}`))
-	case r.URL.Path == "/api/v1/decisions/TDR Foo":
-		_, _ = w.Write([]byte(`{"name":"TDR Foo","related_task":"1111",` +
-			`"acked_revision":"abc123","body":"\nthe decision text\n"}`))
-	case strings.HasPrefix(r.URL.Path, "/api/v1/decisions/"):
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"not_found"}`))
-	default:
-		t.Errorf("unexpected request %s", r.URL.Path)
-		w.WriteHeader(http.StatusNotFound)
 	}
-}
 
-// TestDecisionVaultClientReadsThroughVaultAPI drives the adapter against a fake
-// vault-api: rows come from the task list scoped to the vaults under the root,
-// the task body from the typed record endpoint, and each decision record from
-// the decisions route — a record the route answers 404 for is skipped.
-func TestDecisionVaultClientReadsThroughVaultAPI(t *testing.T) {
-	root := t.TempDir()
-	for _, dir := range []string{"vaultA/40 Decisions", "vaultB/40 Decisions"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
-			t.Fatalf("mkdir: %v", err)
+	ginkgo.BeforeEach(func() {
+		root = ginkgo.GinkgoT().TempDir()
+		askedFields = false
+		decisions503 = false
+		taskBody503 = false
+		for _, dir := range []string{"vaultA/40 Decisions", "vaultB/40 Decisions"} {
+			gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o750)).To(gomega.Succeed())
 		}
-	}
-	for _, name := range []string{"vaultA/40 Decisions/TDR Foo.md", "vaultB/40 Decisions/TDR Gone.md"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("---\n---\n"), 0o600); err != nil {
-			t.Fatalf("write record: %v", err)
+		for _, name := range []string{"vaultA/40 Decisions/TDR Foo.md", "vaultB/40 Decisions/TDR Gone.md"} {
+			gomega.Expect(os.WriteFile(filepath.Join(root, name), []byte("---\n---\n"), 0o600)).
+				To(gomega.Succeed())
 		}
-	}
+		server = httptest.NewServer(http.HandlerFunc(serveDecisionVaultAPI))
+		client = &decisionVaultClient{client: pkg.VaultAPIClientFromEnv(server.URL + "/api/v1")}
+	})
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveDecisionVaultAPI(t, root, w, r)
-	}))
-	defer server.Close()
+	ginkgo.AfterEach(func() {
+		server.Close()
+	})
 
-	client := &decisionVaultClient{client: pkg.VaultAPIClientFromEnv(server.URL + "/api/v1")}
-	ctx := context.Background()
+	ginkgo.It("reads rows, body and decisions through vault-api", func() {
+		ctx := context.Background()
+		rows, err := client.TaskRows(ctx, root)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(askedFields).To(gomega.BeTrue(), "task list asked without a projection")
+		gomega.Expect(rows).To(gomega.HaveLen(2), "want the 2 rows under the root")
+		gomega.Expect(rows[0]).To(gomega.Equal(decisionVaultClientRow(
+			"task-1", "Task One", "25 Tasks/Task One.md", "vaultA", "in_progress", "sess-1",
+			"1111", "TDR Foo", "pending")))
+		gomega.Expect(rows[1].ID).To(gomega.Equal("task-2"))
 
-	rows, err := client.TaskRows(ctx, root)
-	if err != nil {
-		t.Fatalf("TaskRows: %v", err)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("TaskRows returned %d rows, want the 2 rows under the root: %+v", len(rows), rows)
-	}
-	if rows[0].ID != "task-1" || rows[0].TaskIdentifier != "1111" ||
-		rows[0].RequiredDecision != "TDR Foo" || rows[0].WideReachDecision != "pending" ||
-		rows[0].SessionID != "sess-1" || rows[0].Status != "in_progress" ||
-		rows[0].Path != "25 Tasks/Task One.md" || rows[0].Vault != "vaultA" ||
-		rows[0].Title != "Task One" {
-		t.Fatalf("TaskRows mapped the row wrong: %+v", rows[0])
-	}
+		body, err := client.TaskBody(ctx, "task-1")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(body).To(gomega.Equal("\nthe task body\n"))
 
-	body, err := client.TaskBody(ctx, "task-1")
-	if err != nil {
-		t.Fatalf("TaskBody: %v", err)
-	}
-	if body != "\nthe task body\n" {
-		t.Fatalf("TaskBody = %q", body)
-	}
+		decisions, err := client.Decisions(ctx, root)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(decisions).To(gomega.HaveLen(1), "the 404 record is skipped")
+		gomega.Expect(decisions[0].Name).To(gomega.Equal("TDR Foo"))
+		gomega.Expect(decisions[0].RelatedTask).To(gomega.Equal("1111"))
+		gomega.Expect(decisions[0].AckedRevision).To(gomega.Equal("abc123"))
+		gomega.Expect(decisions[0].Body).To(gomega.Equal("\nthe decision text\n"))
+	})
 
-	decisions, err := client.Decisions(ctx, root)
-	if err != nil {
-		t.Fatalf("Decisions: %v", err)
-	}
-	if len(decisions) != 1 {
-		t.Fatalf("Decisions returned %d records, want 1 (the 404 record skipped): %+v",
-			len(decisions), decisions)
-	}
-	if decisions[0].Name != "TDR Foo" || decisions[0].RelatedTask != "1111" ||
-		decisions[0].AckedRevision != "abc123" || decisions[0].Body != "\nthe decision text\n" {
-		t.Fatalf("Decisions mapped the record wrong: %+v", decisions[0])
-	}
-}
+	ginkgo.It("fails closed when the task list is unavailable", func() {
+		server.Close()
+		rows, err := client.TaskRows(context.Background(), root)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("vault-api"))
+	})
 
-// TestDecisionVaultClientTaskRowsFailClosed asserts an unreachable vault-api is
-// an error, never an empty row set — an empty set would resolve every task to
-// `unresolvable` (refuse) instead of reporting the outage, and the caller must
-// be able to tell the two apart.
-func TestDecisionVaultClientTaskRowsFailClosed(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"status":"starting"}`))
-	}))
-	defer server.Close()
+	ginkgo.It("fails closed when the task record is unavailable", func() {
+		taskBody503 = true
+		body, err := client.TaskBody(context.Background(), "task-1")
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(body).To(gomega.BeEmpty())
+	})
 
-	client := &decisionVaultClient{client: pkg.VaultAPIClientFromEnv(server.URL + "/api/v1")}
-	rows, err := client.TaskRows(context.Background(), t.TempDir())
-	if err == nil {
-		t.Fatalf("TaskRows returned %d rows and no error on a 503", len(rows))
-	}
-	if !strings.Contains(err.Error(), "vault-api") {
-		t.Fatalf("TaskRows error = %v, want a vault-api error", err)
-	}
-}
+	ginkgo.It("fails closed when a decision record is unavailable", func() {
+		decisions503 = true
+		decisions, err := client.Decisions(context.Background(), root)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(decisions).To(gomega.BeEmpty())
+	})
 
-// TestDecisionVaultClientDecisionsListedFromRoot asserts the record names come
-// from the `40 Decisions` directories under the root the resolver was given.
-func TestDecisionVaultClientDecisionsListedFromRoot(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "vaultA", "40 Decisions"), 0o750); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "vaultA", "40 Decisions", "TDR Foo.md"),
-		[]byte("---\n---\n"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "vaultA", "40 Decisions", "notes.txt"),
-		[]byte("not a record"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	names, err := decisionRecordNames(context.Background(), root)
-	if err != nil {
-		t.Fatalf("decisionRecordNames: %v", err)
-	}
-	body, _ := json.Marshal(names)
-	if string(body) != `["TDR Foo"]` {
-		t.Fatalf("decisionRecordNames = %s", body)
+	ginkgo.It("lists the record names from the 40 Decisions directories under root", func() {
+		gomega.Expect(os.WriteFile(filepath.Join(root, "vaultA/40 Decisions/notes.txt"),
+			[]byte("not a record"), 0o600)).To(gomega.Succeed())
+		names, err := decisionRecordNames(context.Background(), root)
+		gomega.Expect(err).To(gomega.BeNil())
+		body, err := json.Marshal(names)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(string(body)).To(gomega.Equal(`["TDR Foo","TDR Gone"]`))
+	})
+
+	ginkgo.It("errors on an unreadable 40 Decisions directory rather than dropping its records", func() {
+		dir := filepath.Join(root, "vaultA/40 Decisions")
+		gomega.Expect(os.Chmod(dir, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(dir, 0o750) })
+
+		names, err := decisionRecordNames(context.Background(), root)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(names).To(gomega.BeEmpty())
+	})
+})
+
+// decisionVaultClientRow is the TaskRow the fake vault-api's task-1 row maps to.
+func decisionVaultClientRow(
+	id, title, path, vault, status, sessionID, taskIdentifier, required, wideReach string,
+) decisionresolve.TaskRow {
+	return decisionresolve.TaskRow{
+		ID: id, Title: title, Path: path, Vault: vault, Status: status,
+		SessionID: sessionID, TaskIdentifier: taskIdentifier,
+		RequiredDecision: required, WideReachDecision: wideReach,
 	}
 }

@@ -800,8 +800,9 @@ func (c HTTPVaultAPIClient) Page(
 //
 // found is false for a 404: the vault-api serves decisions only for its primary
 // vault, so a record in another vault answers 404 here. Every other failure —
-// transport, 5xx, an undecodable body — stays ErrVaultAPIUnavailable so a broken
-// index cannot read as "no such record".
+// transport, 5xx, an undecodable body — remains an outage (isVaultAPIOutage:
+// ErrVaultAPIUnavailable, ErrVaultAPITimeout, ErrVaultAPIConnectionRefused or
+// ErrVaultAPIUnreachable) so a broken index cannot read as "no such record".
 func (c HTTPVaultAPIClient) Decision(
 	ctx context.Context,
 	name string,

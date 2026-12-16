@@ -150,6 +150,12 @@ func (c *decisionVaultClient) Decisions(
 
 // decisionRecordNames lists the `40 Decisions` record names under root, sorted per
 // vault directory.
+//
+// ⚠️ Only a missing decision directory is skipped: a directory that exists but
+// cannot be listed is an ERROR, never an empty record set. Skipping it would drop
+// that vault's records from the candidate set and let a task whose accepted record
+// lives there resolve to `none` (allow) on incomplete evidence — the fail-open
+// this package exists to close.
 func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -157,9 +163,14 @@ func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 	}
 	var names []string
 	for _, entry := range entries {
-		files, readErr := os.ReadDir(filepath.Join(root, entry.Name(), "40 Decisions"))
-		if readErr != nil {
+		dir := filepath.Join(root, entry.Name(), "40 Decisions")
+		info, statErr := os.Stat(dir)
+		if statErr != nil || !info.IsDir() {
 			continue
+		}
+		files, readErr := os.ReadDir(dir)
+		if readErr != nil {
+			return nil, errors.Wrapf(ctx, readErr, "cannot list %s", dir)
 		}
 		for _, file := range files {
 			if strings.HasSuffix(file.Name(), ".md") {
@@ -172,11 +183,10 @@ func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 
 // vaultsUnderRoot returns the vault names whose configured root lies under root.
 //
-// The task list serves every attached vault on the machine, including vaults outside
-// the Obsidian root (the assistant vaults under ~/Documents/Assistant). The old
-// directory walk saw only root's own subdirectories, so the rows are scoped to the
-// same population: a title count or session match must not pick up a vault the
-// resolver was never pointed at.
+// The task list serves every attached vault on the machine, including vaults
+// configured outside the resolver's root. The old directory walk saw only root's
+// own subdirectories, so the rows are scoped to the same population: a title count
+// or session match must not pick up a vault the resolver was never pointed at.
 func (c *decisionVaultClient) vaultsUnderRoot(
 	ctx context.Context,
 	root string,

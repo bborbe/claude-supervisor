@@ -527,6 +527,14 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(found).To(gomega.BeFalse())
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 	})
+
+	ginkgo.It("reports a malformed decision body as an outage, never as not found", func() {
+		serve(http.StatusOK, `not json`)
+
+		_, found, err := client.Decision(ctx, "TDR Foo")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+	})
 })
 
 var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {
