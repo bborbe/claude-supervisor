@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.508.0
 
 - feat: **`manager-menu-footer.py` deleted — the manager-pane modal-footer instrument is Go (`claude-wrapper manager-menu-footer`).** `pkg/menufooter` now carries the CLI (live sweep, `--fixture`, `--self-test`, `--json`) and `pkg/managerrule` carries the manager-arm rule shared by the sweep; existing pure helpers reused. Parity on real input: Python and Go produce byte-identical self-test, fixture (text and JSON), live sweep and JSON outputs, including the unreadable-mux refusal and exit 1; fixture captured from Python before deletion at `pkg/menufooter/testdata/cli.json`. No path-anchored mentions outside CHANGELOG remain. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
