@@ -8,20 +8,21 @@ verdict.
 
 Each case guards one claim:
 
-  * **the stamp writes the stop keys** — `stopped`, `running: false` and `stop_date`.
-    `running` is the preferred stand-down the readers now honour; `stopped` is what the
-    wrapper's flagged tick falls back to.
-  * **a goal row's `stopped` is what makes it un-resumable** — the whole reason the
-    field exists (the tick already checks `row.Stopped`; it was starved of input for
-    goals). A script that wrote only the state file would leave the defect.
+  * **the stamp clears `running`** — `running: false` is the stop signal; no
+    `stopped`/`stop_date` field is written (the legacy pair is removed only by
+    `--clear`).
+  * **a goal row's `running: false` is what makes it stopped** — the key the
+    page-preferring readers honour; the legacy `stopped` pair is still read as a
+    fallback.
   * **an unreadable goal list is `cannot-tell`, never `no-goal`** — the third state.
   * **a stopped goal still resolves** — `goal list` retires it by design, so the
     resolution falls back to `goal show`, which uses the same lookup the writers do.
     This is the `--clear`-cannot-find-what-`--subject`-stamped defect.
   * **`--vault` takes a name or a path** — `vault-cli` matches a registry name only, so
     a path is translated here and an unregistered path is a usage error.
-  * **`--check` writes nothing** — the read-only mode.
-  * **`--clear` removes both keys**, and a clear that cannot run is reported, not
+  * **`--check` writes nothing** — the read-only mode; it reads `running: false` as
+    stopped (with `running: true` outranking a stale `stopped: true`).
+  * **`--clear` removes the stop fields**, and a clear that cannot run is reported, not
     swallowed.
 """
 

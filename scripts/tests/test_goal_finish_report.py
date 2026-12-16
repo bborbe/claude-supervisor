@@ -10,17 +10,18 @@ live manager and then closes itself. Three targets, one per test:
 
 ⚠️ **The goal's OWN manager is never the answer.** A report to itself is no report at all, so
 the walk starts one rung up (`owner.keeper_above`). And a goal that is not finished is a
-REFUSAL — no stand-down marker is written — which is the half that would otherwise let a
-manager close itself over unfinished work.
+REFUSAL — no stand-down is recorded and no page is cleared — which is the half that would
+otherwise let a manager close itself over unfinished work.
 
-⚠️ **Nothing between the page and the marker is faked.** The resolver is the real
+⚠️ **Nothing between the page and the stop is faked.** The resolver is the real
 `scripts/owner.py` over a real temp vault, with only its two probes injected
-(`session_verdict`, `loop_state`); the stand-down is the real `manager-liveness.py --stop
---branch goal`, writing into a temp state dir through that script's own override. An earlier
-version replaced `keeper_above()` with a stub that returned whatever the test set and
-`stand_down()` with a list append, so "the topic is not running" was the stub's default, an
-undecidable topic was never produced at all, and nothing showed that the marker this leg
-writes is the one `owner.py` reads back as `STOPPED`.
+(`session_verdict`, `loop_state`); the stand-down is the real `manager-liveness --stop
+--branch goal` (recording the `.reset` epoch, no `.stopped` marker) plus the page clear of
+`running: false`, writing into a temp state dir through that script's own override. An
+earlier version replaced `keeper_above()` with a stub that returned whatever the test set
+and `stand_down()` with a list append, so "the topic is not running" was the stub's default,
+an undecidable topic was never produced at all, and nothing showed that the stop this leg
+records is the one `owner.py` reads back as `STOPPED`.
 """
 
 import importlib.util

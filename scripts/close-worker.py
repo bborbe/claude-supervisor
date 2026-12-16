@@ -377,8 +377,10 @@ def _clear_running(kind, vault, subject):
     Returns `None` on success (or when the branch has no page), a reason string on failure.
     The close already happened; a failed clear is reported and never undoes it.
     """
-    if kind not in ("task", "goal", "topic") or not vault or not subject:
+    if kind not in ("task", "goal", "topic") or not subject:
         return None
+    if not vault:
+        return "registration names no vault"
     try:
         proc = subprocess.run(
             ["vault-cli", "--vault", vault, kind, "set", "--", subject, "running", "false"],
