@@ -475,11 +475,14 @@ func (c HTTPVaultAPIClient) ListFields(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?fields="+strings.Join(fields, ","), &payload); err != nil {
-		// A vault-api that predates the projection answers 400 unknown_filter.
-		// Falling back keeps the tick reading while the two services roll out
-		// independently — the cost is exactly the whole-row decode this change
-		// exists to remove, which is the right trade against a dead tick. A genuine
-		// outage fails the fallback too, so its error still reaches the caller.
+		// Fall back ONLY when vault-api says the projection is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api projection unsupported for %s, falling back to the full list: %v",
 			kind,
