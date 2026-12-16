@@ -463,3 +463,87 @@ func worktreePathsInRoots(args []string, dir string, roots []string) bool {
 	}
 	return false
 }
+
+// GitCheckoutAllows reports whether the invocation is a PATH RESTORE:
+// `git -C <root> checkout [<commit-ish>] -- <paths>`.
+//
+// The 2026-12-09 firing's new top-5 key was `git checkout` (27 single-command
+// prompts in one week, every one a path restore), and the rules keep a path
+// restore legal while a branch SWITCH in a main checkout is forbidden. Bounded so
+// it can never switch a branch: a `--` separator is REQUIRED (a branch switch never
+// carries one), at most one commit-ish may precede it (restoring paths from
+// HEAD/<sha>/<remote-ref>/--theirs/--ours), and -b/-B/--orphan/-p/--patch/-m are
+// refused. Pathspecs may not start with `-`, be absolute, or contain a `..`
+// segment. Same roots as the sibling write guards (realpath-resolved under
+// ~/Documents/workspaces or ~/.claude; Obsidian excluded).
+func GitCheckoutAllows(values []string, roots []string) bool {
+	if len(values) < 4 || values[0] != "-C" || values[1] == "" || !UnderRoots(values[1], roots) {
+		return false
+	}
+	if values[2] != "checkout" {
+		return false
+	}
+	sep := indexOfValue(values[3:], "--")
+	if sep < 0 {
+		return gitCheckoutSideAllows(values[3:]) // conflict-side restore / no separator
+	}
+	before, paths := values[3:3+sep], values[4+sep:]
+	if len(paths) == 0 || len(before) > 1 {
+		return false // at most one commit-ish
+	}
+	if len(before) == 1 && !gitCheckoutRefOK(before[0]) {
+		return false
+	}
+	for _, path := range paths {
+		if !gitCheckoutPathOK(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// gitCheckoutSideAllows reports whether the invocation is the no-separator
+// conflict-side restore `git checkout --theirs|--ours <paths>`. The flag is a
+// conflict-side selector, never a branch name, so it cannot switch a branch.
+func gitCheckoutSideAllows(rest []string) bool {
+	if len(rest) < 2 || (rest[0] != "--theirs" && rest[0] != "--ours") {
+		return false
+	}
+	for _, path := range rest[1:] {
+		if !gitCheckoutPathOK(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// indexOfValue returns the index of want in values, or -1.
+func indexOfValue(values []string, want string) int {
+	for i, value := range values {
+		if value == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// gitCheckoutRefOK reports whether the single commit-ish before `--` is a restore
+// source: a ref, a commit, HEAD, --theirs or --ours — never a branch-switch flag.
+func gitCheckoutRefOK(ref string) bool {
+	if strings.HasPrefix(ref, "-") && ref != "--theirs" && ref != "--ours" {
+		return false // -b/-B/--orphan/-p/--patch/-m refused
+	}
+	return !gitBadArg.MatchString(ref)
+}
+
+// gitCheckoutPathOK reports whether one pathspec after `--` is a relative path
+// inside the repo: not empty, not an option, not absolute, and no `..` segment.
+func gitCheckoutPathOK(path string) bool {
+	if path == "" || strings.HasPrefix(path, "-") || strings.HasPrefix(path, "/") {
+		return false
+	}
+	if hasDotDot(path) {
+		return false // no escape above the repo root
+	}
+	return !gitBadArg.MatchString(path)
+}
