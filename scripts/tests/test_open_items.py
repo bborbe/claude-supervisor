@@ -357,7 +357,7 @@ class PaneHeldAskedOfYou(Base):
         # the exit code alone would pass against the pre-change script and pin nothing.
         self.assertIsInstance(code, str)
         self.assertNotIn("unrecognized arguments", code)
-        self.assertIn("jump-link.py 766", code)
+        self.assertIn("claude-wrapper jump-link 766", code)
         self.assertIn("never releases a gate", code)
         self.assertEqual(err, "")
         self.assertEqual(self.ledger(), [])

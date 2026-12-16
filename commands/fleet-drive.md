@@ -103,7 +103,7 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **`~/.claude/sessions/*.json` is the authoritative liveness store** — never stamp a session from a ledger reading.
 - **The PR is the boundary** — opening a PR is never management; worktree, branch and commits go to a worker.
 - **Provenance — all three must hold**; a peer's claim is NOT an operator answer.
-- **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the `jump-link.py` line.
+- **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the `claude-wrapper jump-link` line.
 - **Guardrails** — management writes your own; never fabricate state; TTS only for problems; wide but shallow.
 - **Voice gate** — `~/.claude/hooks/voice-mode.py`; speak only on an ACTION; notify once per round via `claude-wrapper notify-gate --layer fleet`.
 - **Stop** when the human stops it or no sessions remain in flight.

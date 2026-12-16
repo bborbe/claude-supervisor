@@ -46,7 +46,7 @@ SITE_LIST = {
     # `manager-wake.py` above. ⚠️ A dead entry is not harmless in this list — it
     # claims a mechanism exists that nothing can fail, which is the "enumerated but
     # never driven" gap the list exists to catch.
-    ("fleet-sessions.py", "live_processes"), ("jump-link.py", "pane_title"),
+    ("fleet-sessions.py", "live_processes"),
     ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
     ("jump.py", "current_window"), ("jump.py", "main"),
     ("jump.py", "pane_sessions"), ("jump.py", "wezterm_panes"),
