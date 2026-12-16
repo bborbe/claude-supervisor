@@ -7,7 +7,8 @@ package fleetreset
 import (
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Stores are the five stores, under one root so a drill can point the whole verb at a
@@ -21,6 +22,11 @@ type Stores struct {
 	Holds         string
 	Snapshot      string
 	Lock          string
+	// LegacyOpenItems and LegacyHolds are the pre-move stores under
+	// `~/.claude/state`, cleared too when the root is the real `~/.claude` so a
+	// reader's legacy fallback cannot resurrect cleared state.
+	LegacyOpenItems string
+	LegacyHolds     string
 }
 
 // NewStores derives every store path from one root. open-items and session-holds moved
@@ -31,18 +37,26 @@ func NewStores(root string) Stores {
 	root = expandHome(root)
 	state := filepath.Join(root, "state")
 	serviceState := state
+	legacyOpenItems, legacyHolds := "", ""
 	if isRealClaudeRoot(root) {
-		serviceState = serviceStateRoot()
+		serviceState = statehome.ServiceStateRoot()
+		if serviceState == "" {
+			serviceState = state
+		}
+		legacyOpenItems = filepath.Join(state, "open-items")
+		legacyHolds = filepath.Join(state, "session-holds.json")
 	}
 	return Stores{
-		Root:          root,
-		Sessions:      filepath.Join(root, "sessions"),
-		State:         state,
-		WorkerManager: filepath.Join(state, "worker-manager"),
-		OpenItems:     filepath.Join(serviceState, "open-items"),
-		Holds:         filepath.Join(serviceState, "session-holds.json"),
-		Snapshot:      filepath.Join(state, "fleet-snapshot.json"),
-		Lock:          filepath.Join(state, "fleet-reset.lock"),
+		Root:            root,
+		Sessions:        filepath.Join(root, "sessions"),
+		State:           state,
+		WorkerManager:   filepath.Join(state, "worker-manager"),
+		OpenItems:       filepath.Join(serviceState, "open-items"),
+		Holds:           filepath.Join(serviceState, "session-holds.json"),
+		Snapshot:        filepath.Join(state, "fleet-snapshot.json"),
+		Lock:            filepath.Join(state, "fleet-reset.lock"),
+		LegacyOpenItems: legacyOpenItems,
+		LegacyHolds:     legacyHolds,
 	}
 }
 
@@ -54,19 +68,6 @@ func isRealClaudeRoot(root string) bool {
 		return false
 	}
 	return filepath.Clean(root) == filepath.Clean(filepath.Join(home, ".claude"))
-}
-
-// serviceStateRoot is this service's own state root, honouring XDG_STATE_HOME as the
-// writers do.
-func serviceStateRoot() string {
-	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
-		return filepath.Join(base, "claude-supervisor")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "claude-supervisor")
 }
 
 // WaitDeps are the wait loop's seams.
