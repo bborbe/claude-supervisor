@@ -1,0 +1,486 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package answertier resolves the manager tier a headless worker's park must be
+// answered by. It is the Go home of `scripts/answer-tier.py`.
+//
+// The tiers:
+//
+//	goal        — the worker's goal manager
+//	topic       — the topic that declares the worker's goal
+//	spawner     — the manager whose spawn ledger row opened a worker with no task file
+//	fleet       — the Fleet Manager, when no tier above is live
+//	cannot-tell — the tier could not be resolved
+//
+// One JSON object on stdout:
+//
+//	{"allowed": bool, "expected": "<session id or ''>", "tier": "<tier>",
+//	 "answerer": "<session id>", "reason": "<why>"}
+//
+// Exit 0 when the answerer IS the expected tier, 1 when it is not (or the tier
+// cannot be resolved), 2 on a malformed call.
+//
+// ⚠️ **It reuses the ladder; it does not build a second one.** The chain is
+// `pkg.KeeperDetail` (goal manager → declaring topic → fleet, stopping at the
+// first live rung) over `fleetboard.VaultIndex` — the same resolver the ownership
+// verdict and the board already read.
+//
+// ⚠️ **`cannot-tell` is never folded into `fleet`.** A tier that could not be read
+// is not an absent one; reporting it as `fleet` would hand the park to the fleet
+// manager over a goal manager that may be live.
+//
+// ⚠️ **The spawn ledger is read only where the vault cannot answer.** A worker with
+// no task file has no goal and no topic by construction, so the ladder falls
+// straight to fleet. The read sits INSIDE `worker not in meta` on purpose: above
+// it, a fleet manager that happened to spawn a worker would outrank that worker's
+// own goal manager.
+package answertier
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+)
+
+// Tier values the resolver answers with.
+const (
+	// TierGoal is the worker's goal manager.
+	TierGoal = "goal"
+	// TierTopic is the topic that declares the worker's goal (or the task's own topic).
+	TierTopic = "topic"
+	// TierSpawner is the manager whose spawn ledger row opened a worker with no task file.
+	TierSpawner = "spawner"
+	// TierFleet is the Fleet Manager, the fallback when no tier above is live.
+	TierFleet = "fleet"
+	// TierCannotTell is the tier value when the chain could not be resolved.
+	TierCannotTell = "cannot-tell"
+)
+
+// Verdict is the JSON object the caller prints, and the exit code that goes with it.
+// Field order matches the Python dict order.
+type Verdict struct {
+	Allowed  bool   `json:"allowed"`
+	Expected string `json:"expected"`
+	Tier     string `json:"tier"`
+	Answerer string `json:"answerer"`
+	Reason   string `json:"reason"`
+}
+
+// Inputs are the injectable data `Resolve` reads. A nil function field means the
+// corresponding live reader is used; a nil `Roots` slice means the live vault roots.
+//
+// The ledger and liveness are functions rather than values so a caller can express
+// the three distinct answers the Python sentinel carries: an unreadable ledger
+// (`func` returning nil) falls to fleet, a read-empty ledger (returning `{}`) has no
+// row, and a nil function reads the ledger live.
+type Inputs struct {
+	// TaskIndex returns the session → task index. nil reads fleetsessions.BuildTaskIndex.
+	TaskIndex func() fleetsessions.Index
+	// Roots are the vault roots. nil reads every directory under OBSIDIAN_DIR.
+	Roots []string
+	// IndexFor returns the vault index for one vault root. nil reads
+	// fleetboard.VaultIndexFromDisk([]string{vault}).
+	IndexFor func(vault string) *fleetboard.VaultIndex
+	// Ledger returns the spawn ledger; a nil SpawnLedger means it was unreadable.
+	// nil function reads the ledger live.
+	Ledger func() pkg.SpawnLedger
+	// Liveness returns session id → (alive is true). Only true counts; false and
+	// unknown both fall to fleet. nil function reads the session registry live.
+	Liveness func() map[string]bool
+	// Probes are the ownership probes. A zero value uses pkg.DefaultOwnershipProbes.
+	Probes pkg.OwnershipProbes
+}
+
+// MainDeps are the entry point's seams.
+type MainDeps struct {
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Context  context.Context
+	Registry func() (fleetboard.Registry, bool)
+	Inputs   Inputs
+}
+
+// Main runs the answer-tier resolver.
+//
+// Exit 0 when the answerer is the expected tier, 1 when it is not (or the tier
+// cannot be resolved), 2 on a malformed call.
+func Main(argv []string, deps MainDeps) int {
+	worker, answerer, code := parseArgs(argv, deps.Stderr, deps.Stdout)
+	if code >= 0 {
+		return code
+	}
+	if strings.TrimSpace(worker) == "" || strings.TrimSpace(answerer) == "" {
+		fmt.Fprintln(deps.Stderr, "answer-tier.py: --worker and --answerer must be non-empty")
+		return 2
+	}
+	registry, ok := deps.Registry()
+	if !ok {
+		// An unreadable registry cannot prove the fleet is empty; it is cannot-tell.
+		writeVerdict(deps.Stdout, Verdict{
+			Allowed:  false,
+			Expected: "",
+			Tier:     TierCannotTell,
+			Answerer: answerer,
+			Reason:   "the session registry could not be read",
+		})
+		return 1
+	}
+	ctx := deps.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	verdict, exitCode := VerdictOf(ctx, worker, answerer, registry, deps.Inputs)
+	writeVerdict(deps.Stdout, verdict)
+	return exitCode
+}
+
+// parseArgs mirrors the Python argparse surface: `--worker` and `--answerer`,
+// required, accepting both `--flag value` and `--flag=value`. It returns
+// code >= 0 when the call should exit immediately (usage error or help).
+func parseArgs(argv []string, stderr, stdout io.Writer) (worker, answerer string, code int) {
+	var haveWorker, haveAnswerer bool
+	for index := 0; index < len(argv); index++ {
+		arg := argv[index]
+		switch {
+		case arg == "-h" || arg == "--help":
+			fmt.Fprintln(stdout, "usage: answer-tier.py --worker WORKER --answerer ANSWERER")
+			return "", "", 0
+		case arg == "--worker" || strings.HasPrefix(arg, "--worker="):
+			value, next, ok := flagValue(argv, index, "--worker")
+			if !ok {
+				fmt.Fprintf(stderr, "answer-tier.py: error: argument --worker: expected one argument\n")
+				return "", "", 2
+			}
+			worker = value
+			haveWorker = true
+			index = next
+		case arg == "--answerer" || strings.HasPrefix(arg, "--answerer="):
+			value, next, ok := flagValue(argv, index, "--answerer")
+			if !ok {
+				fmt.Fprintf(stderr, "answer-tier.py: error: argument --answerer: expected one argument\n")
+				return "", "", 2
+			}
+			answerer = value
+			haveAnswerer = true
+			index = next
+		default:
+			fmt.Fprintf(stderr, "answer-tier.py: error: unrecognized arguments: %s\n", arg)
+			return "", "", 2
+		}
+	}
+	if !haveWorker || !haveAnswerer {
+		missing := []string{}
+		if !haveWorker {
+			missing = append(missing, "--worker")
+		}
+		if !haveAnswerer {
+			missing = append(missing, "--answerer")
+		}
+		fmt.Fprintf(stderr, "answer-tier.py: error: the following arguments are required: %s\n",
+			strings.Join(missing, ", "))
+		return "", "", 2
+	}
+	return worker, answerer, -1
+}
+
+// flagValue returns the value for one flag at index, and the index of its value.
+func flagValue(argv []string, index int, name string) (value string, next int, ok bool) {
+	arg := argv[index]
+	if strings.HasPrefix(arg, name+"=") {
+		return strings.TrimPrefix(arg, name+"="), index, true
+	}
+	if index+1 >= len(argv) || strings.HasPrefix(argv[index+1], "--") {
+		return "", index, false
+	}
+	return argv[index+1], index + 1, true
+}
+
+// writeVerdict prints one JSON line to stdout.
+func writeVerdict(stdout io.Writer, verdict Verdict) {
+	encoded, err := json.Marshal(verdict)
+	if err != nil {
+		return
+	}
+	fmt.Fprintln(stdout, string(encoded))
+}
+
+// VerdictOf resolves the tier and returns the JSON object the caller prints, and
+// the exit code that goes with it.
+func VerdictOf(
+	ctx context.Context,
+	worker string,
+	answerer string,
+	registry fleetboard.Registry,
+	inputs Inputs,
+) (Verdict, int) {
+	tier, expected, reason := Resolve(ctx, worker, registry, inputs)
+	allowed := expected != "" && answerer == expected
+	code := 1
+	if allowed {
+		code = 0
+	}
+	return Verdict{
+		Allowed:  allowed,
+		Expected: expected,
+		Tier:     tier,
+		Answerer: answerer,
+		Reason:   reason,
+	}, code
+}
+
+// Resolve returns `(tier, expected_session_id, reason)` for one worker.
+//
+// The task index, vault roots, vault index, spawn ledger and liveness map are
+// injectable so a test can drive this without a live fleet. When they are omitted
+// the live readers are used; a ledger function returning nil means the ledger
+// could not be read, and falls to fleet rather than to a live read.
+func Resolve(
+	ctx context.Context,
+	worker string,
+	registry fleetboard.Registry,
+	inputs Inputs,
+) (tier, expected, reason string) {
+	index := taskIndexOf(ctx, inputs)
+	if _, found := index.Meta[worker]; !found {
+		// No task file: no goal and no topic name it. The spawn ledger is the one
+		// edge that still answers who opened it — a freshly spawned worker hits this
+		// branch while its task page still names its predecessor.
+		rows := ledgerOf(inputs)
+		// Read liveness only when the ledger actually carries rows: an empty or
+		// unreadable ledger answers fleet without a second store to consult.
+		spawner := ""
+		if len(rows) > 0 {
+			spawner = SpawnerSession(worker, livenessOf(inputs), rows)
+		}
+		if spawner != "" {
+			return TierSpawner, spawner, fmt.Sprintf(
+				"the worker has no task file, but the spawn ledger names %s as the manager that opened it",
+				spawner,
+			)
+		}
+		// No ledger row, no spawner on the row, an unreadable ledger, or a dead
+		// spawner: the fleet owns it, exactly as before the ledger was read.
+		sid := FleetManagerSession(registry)
+		if sid == "" {
+			return TierCannotTell, "", "the worker has no task file and no Fleet Manager is registered"
+		}
+		return TierFleet, sid, "the worker has no task file, so no goal or topic owns it"
+	}
+	task := index.Meta[worker]
+	vault := VaultRootFor(task.Path, rootsOf(inputs))
+	if vault == "" {
+		return TierCannotTell, "", "the worker's task file is outside every vault"
+	}
+	vaultIndex := vaultIndexFor(inputs, vault)
+	title := task.Title
+	goals := vaultIndex.GoalsOf(title)
+	managedBy, _ := vaultIndex.ManagedByOf(title)
+	taskTopics := vaultIndex.TopicsOfTask(title)
+	// Tier 1 — the task's own `managed_by`, which may name a goal OR a topic. It is
+	// resolved first and by its own kind; a topic-valued `managed_by` must reach its
+	// topic manager, not be read as a goal name and fall through.
+	if managedBy != "" {
+		kind, managedOwn := ManagedByOwner(ctx, inputs.Probes, vault, vaultIndex, managedBy)
+		if managedOwn != nil && managedOwn.IsOwner() {
+			return kind, managedOwn.SessionID, fmt.Sprintf(
+				"the %s manager owns '%s' via managed_by", kind, title)
+		}
+		if managedOwn != nil && managedOwn.IsCannotTell() {
+			return TierCannotTell, "", fmt.Sprintf(
+				"the managed_by %s rung is undecidable: %s", kind, managedOwn.Reason)
+		}
+	}
+	// Tiers 2-4 — the goal chain, then the task's own topic, then the fleet.
+	tier, own, _ := pkg.KeeperDetail(ctx, inputs.Probes, vault, goals, taskTopics, "", "")
+	if own != nil && own.IsOwner() {
+		return tier, own.SessionID, fmt.Sprintf("the %s manager owns '%s'", tier, title)
+	}
+	if own != nil && own.IsCannotTell() {
+		return TierCannotTell, "", fmt.Sprintf(
+			"the %s rung is undecidable: %s", tier, own.Reason)
+	}
+	sid := FleetManagerSession(registry)
+	if sid == "" {
+		return TierCannotTell, "",
+			"no goal or topic manager keeps the worker and no Fleet Manager is registered"
+	}
+	return TierFleet, sid, fmt.Sprintf("no goal or topic manager keeps '%s'", title)
+}
+
+// VaultRootFor returns the deepest vault root path sits under, or "".
+//
+// A task file's path names the vault it lives in; the ownership resolver needs the
+// vault ROOT, and goal titles are not namespaced across vaults, so reading the
+// wrong root would resolve a same-titled goal in another vault.
+func VaultRootFor(path string, roots []string) string {
+	best := ""
+	for _, root := range roots {
+		if path == root || strings.HasPrefix(path, root+string(os.PathSeparator)) {
+			if len(root) > len(best) {
+				best = root
+			}
+		}
+	}
+	return best
+}
+
+// FleetManagerSession returns the session id whose registry name is the Fleet
+// Manager root, or "".
+func FleetManagerSession(registry fleetboard.Registry) string {
+	ids := make([]string, 0, len(registry))
+	for sid := range registry {
+		ids = append(ids, sid)
+	}
+	sort.Strings(ids)
+	for _, sid := range ids {
+		if strings.TrimSpace(registry[sid].Name) == fleetboard.RootName {
+			return sid
+		}
+	}
+	return ""
+}
+
+// SpawnerSession returns the live manager that spawned worker, from the ledger, or "".
+//
+// ⚠️ **Liveness comes from the session identity reader, never from the ledger row
+// and never from bare registry membership.** The row's own status is not a liveness
+// source, and the registry row set keeps every entry, stale ones included — a
+// membership test would read a crashed spawner as live. Only alive=true counts;
+// false and unknown both fall to fleet.
+//
+// ⚠️ **Every unknown is "", so the caller falls to fleet.** An unreadable ledger, a
+// missing row, a row with no spawner under either spelling, a dead spawner, and a
+// spawner whose liveness cannot be proven are all "".
+func SpawnerSession(worker string, liveness map[string]bool, ledger pkg.SpawnLedger) string {
+	if len(ledger) == 0 {
+		return ""
+	}
+	spawner := pkg.SpawnerOf(ledger[worker])
+	if spawner == "" {
+		return ""
+	}
+	if !liveness[spawner] {
+		return ""
+	}
+	return spawner
+}
+
+// ManagedByOwner returns `(kind, Ownership)` for a task's `managed_by` subject, or
+// `("", nil)` when the subject names no page.
+//
+// ⚠️ **`managed_by` may name a goal OR a topic.** It is tier 1, so it is resolved
+// BEFORE the goal chain, and its kind decides which page is read: a topic-valued
+// `managed_by` passed into the goal slot would read the wrong page and fall through
+// to cannot-tell/fleet, refusing the true topic manager's answer.
+func ManagedByOwner(
+	ctx context.Context,
+	probes pkg.OwnershipProbes,
+	vault string,
+	index *fleetboard.VaultIndex,
+	managedBy string,
+) (string, *pkg.Ownership) {
+	if index == nil || managedBy == "" {
+		return "", nil
+	}
+	kind, title, ok := index.Subject(managedBy)
+	if !ok {
+		return "", nil
+	}
+	own := pkg.OfSubject(ctx, probes, vault, title, kind, "", "")
+	return kind, &own
+}
+
+// DefaultVaultRoots returns every vault directory under OBSIDIAN_DIR.
+func DefaultVaultRoots() []string {
+	root := os.Getenv("OBSIDIAN_DIR")
+	if root == "" {
+		root = "~/Documents/Obsidian"
+	}
+	root = expandHome(root)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			out = append(out, filepath.Join(root, entry.Name()))
+		}
+	}
+	return out
+}
+
+// taskIndexOf returns the injected task index, or the live one.
+func taskIndexOf(ctx context.Context, inputs Inputs) fleetsessions.Index {
+	if inputs.TaskIndex != nil {
+		return inputs.TaskIndex()
+	}
+	return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
+}
+
+// rootsOf returns the injected roots, or the live vault roots.
+func rootsOf(inputs Inputs) []string {
+	if inputs.Roots != nil {
+		return inputs.Roots
+	}
+	return DefaultVaultRoots()
+}
+
+// vaultIndexFor returns the injected vault index, or the one read from vault.
+func vaultIndexFor(inputs Inputs, vault string) *fleetboard.VaultIndex {
+	if inputs.IndexFor != nil {
+		return inputs.IndexFor(vault)
+	}
+	return fleetboard.VaultIndexFromDisk([]string{vault})
+}
+
+// ledgerOf returns the injected ledger, or the live one.
+func ledgerOf(inputs Inputs) pkg.SpawnLedger {
+	if inputs.Ledger != nil {
+		return inputs.Ledger()
+	}
+	return pkg.ReadSpawnLedger(
+		os.Getenv("ATTENTION_STORE_URL"),
+		pkg.SpawnLedgerDefaultTimeout,
+		io.Discard,
+		nil,
+	)
+}
+
+// livenessOf returns the injected liveness map, or the live session registry's
+// alive-is-true set.
+func livenessOf(inputs Inputs) map[string]bool {
+	if inputs.Liveness != nil {
+		return inputs.Liveness()
+	}
+	entries, ok := sessionidentity.NewRegistry("").Read()
+	if !ok {
+		return nil
+	}
+	out := make(map[string]bool, len(entries))
+	for sid, entry := range entries {
+		out[sid] = entry.Alive != nil && *entry.Alive
+	}
+	return out
+}
+
+// expandHome replaces a leading ~ with the user's home directory.
+func expandHome(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
+}
