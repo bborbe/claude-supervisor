@@ -45,6 +45,17 @@ func StanddownMarkerPath(stateDir, subject, branch string) string {
 	return filepath.Join(stateDir, slug(subject, branch)+".stopped")
 }
 
+// SubjectStopped reports whether this subject's stand-down marker is present —
+// the `stopped` field `--json` emits, and the one read the subject tier of the
+// open queue makes. The branch-prefixed marker wins; the pre-split twin is
+// honoured so a stand-down written before the split still stands.
+func SubjectStopped(stateDir, subject, branch string) bool {
+	if exists(filepath.Join(stateDir, slug(subject, branch)+".stopped")) {
+		return true
+	}
+	return exists(filepath.Join(stateDir, baseSlug(subject)+".stopped"))
+}
+
 // legacyBase is the unprefixed base of a branch-prefixed slug, or "" with none.
 func legacyBase(s string) string {
 	if _, base, ok := strings.Cut(s, "--"); ok {
