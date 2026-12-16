@@ -588,6 +588,11 @@ class InputTests(unittest.TestCase):
         )
         self.assertNotEqual(self.mod.digest_of(terms_today), self.mod.digest_of(terms_tomorrow))
 
+    def test_local_day_term_is_hashed(self):
+        """The UTC day misses a local-midnight date-only `defer_date` crossing."""
+        terms = self.fx.terms()
+        self.assertTrue(any(t.startswith("day-local|") for t in terms), terms)
+
 
 class CliTests(unittest.TestCase):
     """Exit codes and the fail-open direction, through the real CLI.
@@ -806,10 +811,6 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LegacyDigestFallback(unittest.TestCase):
     """The digest store moved off ~/.claude/state; a manager's first round after
     the move still compares against its own previous digest."""
@@ -917,7 +918,7 @@ class ServiceTermsTests(unittest.TestCase):
         terms = self._run(
             {"readings": [{"label": "svc", "state": "UNKNOWN"}], "outcomes": []}, 1
         )
-        self.assertEqual(["service|svc|UNKNOWN|v|T"], terms)
+        self.assertIn("service|svc|UNKNOWN|v|T", terms)
 
     def test_config_refusal_raises(self):
         with self.assertRaises(RuntimeError):
@@ -929,3 +930,18 @@ class ServiceTermsTests(unittest.TestCase):
         self._write_config("Other Task")
         after = self._run({"readings": [{"label": "svc", "state": "BREACH"}], "outcomes": []}, 0)
         self.assertNotEqual(before, after)
+
+    def test_failed_reopen_outcome_moves_the_term(self):
+        """A failed `--apply` reopen is the action the next round must retry."""
+        before = self._run(
+            {"readings": [{"label": "svc", "state": "BREACH"}], "outcomes": []}, 0
+        )
+        after = self._run(
+            {"readings": [{"label": "svc", "state": "BREACH"}],
+             "outcomes": ["service-guard: svc REOPEN FAILED — boom"]}, 0
+        )
+        self.assertNotEqual(before, after)
+
+
+if __name__ == "__main__":
+    unittest.main()

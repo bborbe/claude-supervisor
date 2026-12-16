@@ -611,6 +611,11 @@ def _service_terms() -> list[str]:
         terms.append(
             f"service|{label}|{reading.get('state')}|{vault}|{task}"
         )
+    # ⚠️ A failed `--apply` reopen (an outcome line, e.g. `REOPEN FAILED`) is the one
+    # thing the reading ACTS on and the next round must retry. The state token does not
+    # carry it, so hashing the outcomes keeps a quiet round from skipping the retry.
+    outcomes = payload.get("outcomes") or []
+    terms.append(f"service-outcomes|{_sha(chr(10).join(sorted(str(o) for o in outcomes)))}")
     return terms
 
 
@@ -705,6 +710,9 @@ def collect_inputs(
     terms.append(capacity_probe())
     terms.append(_keeper_episode_term(now_dt))
     terms.append(f"day|{now_dt.date().isoformat()}")
+    # ⚠️ The UTC day misses a LOCAL-midnight date-only `defer_date` crossing (the vault's
+    # dates are local): hash the local date too so the crossing always moves the gate.
+    terms.append(f"day-local|{now_dt.astimezone().date().isoformat()}")
     return terms
 
 
