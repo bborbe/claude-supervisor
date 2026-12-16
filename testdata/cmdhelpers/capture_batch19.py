@@ -7,7 +7,7 @@ argv it is run with. The fixture records the digest AFTER the run as well as the
 streams, because a write that silently did not land is the defect the script exists to
 prevent and stdout alone cannot show it.
 
-⚠️ The digest's mtime is preserved across a write (`fleet-digest.py` ages a round by it), so
+⚠️ The digest's mtime is preserved across a write (the attention-controller `fleet-digest-notify` tick ages a round by it), so
 each case also records whether the mtime moved.
 
 Usage: python3 testdata/cmdhelpers/capture_batch19.py > testdata/cmdhelpers/fleet_legs.json
