@@ -75,8 +75,8 @@ type Result struct {
 type VaultAPIClient interface {
 	// TaskRows returns every task row across the vaults under root.
 	TaskRows(ctx context.Context, root string) ([]TaskRow, error)
-	// TaskBody returns the body of the task page carrying id.
-	TaskBody(ctx context.Context, id string) (string, error)
+	// TaskBody returns the body of the task page carrying id in vault.
+	TaskBody(ctx context.Context, id, vault string) (string, error)
 	// Decisions returns every decision record across the vaults under root.
 	Decisions(ctx context.Context, root string) ([]DecisionRecord, error)
 }
@@ -226,7 +226,7 @@ func Resolve(ctx context.Context, client VaultAPIClient, taskPath, root string) 
 	if !ok {
 		return unresolvable(task, fmt.Sprintf("cannot read task: no task row for %s", taskPath))
 	}
-	body, err := client.TaskBody(ctx, row.ID)
+	body, err := client.TaskBody(ctx, row.ID, row.Vault)
 	if err != nil {
 		return unresolvable(task, fmt.Sprintf("cannot read task: %v", err))
 	}

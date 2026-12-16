@@ -63,7 +63,7 @@ func (f *fakeVaultAPIClient) TaskRows(
 	return f.rows, nil
 }
 
-func (f *fakeVaultAPIClient) TaskBody(_ context.Context, id string) (string, error) {
+func (f *fakeVaultAPIClient) TaskBody(_ context.Context, id, _ string) (string, error) {
 	if f.bodyErr != nil {
 		return "", f.bodyErr
 	}

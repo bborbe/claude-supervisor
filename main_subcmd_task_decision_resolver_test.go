@@ -104,7 +104,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 			"1111", "TDR Foo", "pending")))
 		gomega.Expect(rows[1].ID).To(gomega.Equal("task-2"))
 
-		body, err := client.TaskBody(ctx, "task-1")
+		body, err := client.TaskBody(ctx, "task-1", "vaultA")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(body).To(gomega.Equal("\nthe task body\n"))
 
@@ -127,7 +127,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 
 	ginkgo.It("fails closed when the task record is unavailable", func() {
 		taskBody503 = true
-		body, err := client.TaskBody(context.Background(), "task-1")
+		body, err := client.TaskBody(context.Background(), "task-1", "vaultA")
 		gomega.Expect(err).NotTo(gomega.BeNil())
 		gomega.Expect(body).To(gomega.BeEmpty())
 	})

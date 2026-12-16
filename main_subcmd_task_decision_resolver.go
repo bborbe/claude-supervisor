@@ -107,9 +107,9 @@ func (c *decisionVaultClient) TaskRows(
 	return out, nil
 }
 
-// TaskBody returns the body of the task page carrying id.
-func (c *decisionVaultClient) TaskBody(ctx context.Context, id string) (string, error) {
-	page, err := c.client.Page(ctx, "task", id)
+// TaskBody returns the body of the task page carrying id in vault.
+func (c *decisionVaultClient) TaskBody(ctx context.Context, id, vault string) (string, error) {
+	page, err := c.client.Page(ctx, "task", id, vault)
 	if err != nil {
 		return "", err
 	}
