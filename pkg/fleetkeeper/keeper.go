@@ -63,7 +63,7 @@ type Keeper struct {
 	// It is injected rather than built here because `pkg` imports this package, so
 	// this one cannot import `pkg` to reach the Go lister without a cycle.
 	Workers managerliveness.LiveWorkerLister
-	// Exec runs attention-ask.py and session-liveness.py.
+	// Exec runs attention-ask.py and liveness-oracle.py.
 	Exec Exec
 	// Restart runs the answer-gated restart: the claude-wrapper argv after the
 	// binary. Nil execs Config.WrapperBin.
@@ -450,7 +450,7 @@ func (s *run) standDown() string {
 var livenessByExit = map[int]string{0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
 
 // liveness is LIVE / ABSENT / UNKNOWN / AMBIGUOUS / MALFORMED, from the EXIT CODE
-// of `session-liveness.py --check`, never its text.
+// of `liveness-oracle.py --check`, never its text.
 func (s *run) liveness(sid string) string {
 	probeCtx, cancel := context.WithTimeout(s.ctx, ProbeTimeout)
 	defer cancel()

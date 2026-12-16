@@ -932,14 +932,11 @@ class CloserGateLintTest(unittest.TestCase):
         # § Async State Closer REQUIRES — decided the outcome. The probe is re-runnable
         # after the session ends, which is the closer contract's own test.
         for body in (
-            "⏰ Ends:   `session-liveness.py --check 345a6131-f063-45bf-a2fb-7caba6718425`"
-            " reads LIVE (background shell bnu7e6xx6)",
-            "⏰ Ends:   `session-liveness.py --check` reads LIVE for"
-            " `345a6131-f063-45bf-a2fb-7caba6718425` and"
-            " `49b471f1-a8a6-48b0-b2b2-14b9cb2437e3` (background shell bnu7e6xx6)",
-            # the name the emitted re-check command uses since PR #1465
             "⏰ Ends:   `liveness-oracle.py --check 345a6131-f063-45bf-a2fb-7caba6718425`"
             " reads LIVE (background shell bnu7e6xx6)",
+            "⏰ Ends:   `liveness-oracle.py --check` reads LIVE for"
+            " `345a6131-f063-45bf-a2fb-7caba6718425` and"
+            " `49b471f1-a8a6-48b0-b2b2-14b9cb2437e3` (background shell bnu7e6xx6)",
         ):
             with self.subTest(body=body):
                 self.assertIsNone(self.mod.session_bound_class(body))
@@ -947,15 +944,13 @@ class CloserGateLintTest(unittest.TestCase):
         # probe AND a full uuid, so either half alone still blocks.
         for body in (
             # an 8-char prefix is not re-probeable (`/supervisor:open` refuses it)
-            "⏰ Ends:   `session-liveness.py --check 345a6131` reads LIVE"
-            " (background shell bnu7e6xx6)",
             "⏰ Ends:   `liveness-oracle.py --check 345a6131` reads LIVE"
             " (background shell bnu7e6xx6)",
             # the same uuid against a non-probe script
             "⏰ Ends:   `foo.py --check 345a6131-f063-45bf-a2fb-7caba6718425` reads LIVE"
             " (background shell bnu7e6xx6)",
             # the probe with no id at all
-            "⏰ Ends:   `session-liveness.py --check` reads LIVE"
+            "⏰ Ends:   `liveness-oracle.py --check` reads LIVE"
             " (background shell bnu7e6xx6)",
             # a uuid with no probe name
             "⏰ Ends:   345a6131-f063-45bf-a2fb-7caba6718425 is the id"

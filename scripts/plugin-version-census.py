@@ -25,10 +25,10 @@ direction that looks like more evidence. The reading is therefore **the newest m
 carrying a live pid**, newest by mtime, which is the same `ls -dt … | head -1` rule the
 probe uses; `-t` is load-bearing there and it is load-bearing here.
 
-⚠️ **Liveness comes from `session-liveness.py`, never from the cache.** The cache keeps a
+⚠️ **Liveness comes from `liveness-oracle.py`, never from the cache.** The cache keeps a
 marker for every session that has ever run, so it cannot answer "is this one live"; the
 registry deletes an entry when its session exits. A second registry reader is the exact
-defect `session-liveness.py`'s own header documents, so this script shells out to it and
+defect `liveness-oracle.py`'s own header documents, so this script shells out to it and
 holds no reading of its own.
 
 ⚠️ **`unknown` is never `stale`, and it covers two different facts.** A session with no
@@ -202,7 +202,7 @@ def newest_marker(cache_dir, marketplace, plugin, pid):
 
 
 def live_sessions(liveness=LIVENESS):
-    """The live-session records, from `session-liveness.py --list --json`.
+    """The live-session records, from `liveness-oracle.py --list --json`.
 
     Returns (records, error). An unreadable probe is an error, never an empty list: the
     census would then report `live: 0 · stale: 0`, which reads as a healthy fleet.
@@ -216,20 +216,20 @@ def live_sessions(liveness=LIVENESS):
     records. The non-zero branch below still means "could not measure" and is unchanged.
     """
     if not os.path.exists(liveness):
-        return None, f"session-liveness.py not found at {liveness}"
+        return None, f"liveness-oracle.py not found at {liveness}"
     try:
         proc = subprocess.run(
             [sys.executable, liveness, "--list", "--json"],
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return None, f"could not run session-liveness.py: {exc}"
+        return None, f"could not run liveness-oracle.py: {exc}"
     if proc.returncode != 0:
-        return None, f"session-liveness.py exited {proc.returncode}: {proc.stderr.strip()}"
+        return None, f"liveness-oracle.py exited {proc.returncode}: {proc.stderr.strip()}"
     try:
         return json.loads(proc.stdout), None
     except ValueError as exc:
-        return None, f"session-liveness.py emitted unparseable JSON: {exc}"
+        return None, f"liveness-oracle.py emitted unparseable JSON: {exc}"
 
 
 def census(sessions, installed, cache_dir=DEFAULT_CACHE, marketplace=DEFAULT_MARKETPLACE,
@@ -460,7 +460,7 @@ def main(argv=None):
     parser.add_argument("--cache-dir", default=DEFAULT_CACHE)
     parser.add_argument("--installed-json", default=DEFAULT_INSTALLED)
     parser.add_argument("--sessions-json", default=None,
-                        help="read the live-session records from this file instead of session-liveness.py")
+                        help="read the live-session records from this file instead of liveness-oracle.py")
     parser.add_argument("--no-panes", action="store_true", help="skip pane resolution (no jump targets)")
     args = parser.parse_args(argv)
 

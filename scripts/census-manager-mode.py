@@ -17,7 +17,7 @@ for four spawns, came back headless, and the operator asked why the topic was no
   exit 2   the registry, the liveness probe or the vault could not be read — a refusal,
            never a clean census
 
-⚠️ **`entrypoint` is not on the liveness record.** `session-liveness.py --list --json` returns
+⚠️ **`entrypoint` is not on the liveness record.** `liveness-oracle.py --list --json` returns
 `sessionId`, `name`, `cwd`, `state` and friends — no `entrypoint` — so the join needs the
 identity registry as well. Reading it from the liveness record would silently match nothing and
 report a clean fleet, which is the failure shape this script exists to remove.

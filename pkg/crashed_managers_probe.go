@@ -19,7 +19,7 @@ import (
 // The two instruments and the poster the crashed-managers scan rests on, kept as
 // script adapters for this iteration.
 //
-// ⚠️ **Exec'd, not re-derived.** `session-liveness.py` answers whether a session
+// ⚠️ **Exec'd, not re-derived.** `liveness-oracle.py` answers whether a session
 // still exists, `claude-wrapper manager-liveness --state` answers a loop's arm record, and
 // `attention-ask.py` owns the store's dedup and card schema. Re-deriving any of
 // them in Go would put two definitions of one judgement in the fleet, and they
@@ -37,7 +37,7 @@ const (
 	crashedAttentionPostRefusedFmt = "attention-ask.py refused: %s"
 )
 
-// crashedSessionVerdicts is `session-liveness.py --check`'s documented exit-code
+// crashedSessionVerdicts is `liveness-oracle.py --check`'s documented exit-code
 // contract: the EXIT CODE, not the text, carries all five verdicts.
 var crashedSessionVerdicts = map[int]string{
 	0: "LIVE",
@@ -99,7 +99,7 @@ func crashedCadenceState(
 	return state, detail
 }
 
-// crashedSessionState answers `session-liveness.py --check` for one session id.
+// crashedSessionState answers `liveness-oracle.py --check` for one session id.
 //
 // An unrunnable or hung probe is UNKNOWN, never ABSENT — a probe failure is a fact
 // about the probe, and ABSENT is the one verdict that could authorize a resume.

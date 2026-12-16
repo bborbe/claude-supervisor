@@ -251,7 +251,7 @@ are kept alive; they are just not kept by a session.
 A loop reading `STOPPED` is **not** an owner: the session may still run, but the round that would keep its workers alive is exactly what stopped.
 A loop reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
 `EXITED` carries no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
-The session is read with `scripts/session-liveness.py --check`, the loop with
+The session is read with `scripts/liveness-oracle.py --check`, the loop with
 `claude-wrapper manager-liveness --state`.
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter

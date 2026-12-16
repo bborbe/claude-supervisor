@@ -4,7 +4,7 @@
 Two independent signals are read every time, because neither answers the other's question:
 
   1. **Is a session there?** The goal page's `claude_session_id`, probed with
-     `session-liveness.py --check`. `LIVE` (0) / `ABSENT` (1) / `UNKNOWN` (2) /
+     `liveness-oracle.py --check`. `LIVE` (0) / `ABSENT` (1) / `UNKNOWN` (2) /
      `AMBIGUOUS` (3) / `MALFORMED` (4). Only `ABSENT` licenses a resume: `UNKNOWN` and
      `AMBIGUOUS` are **cannot tell**, never dead.
   2. **Is its loop armed?** `manager-liveness --state --subject <topic> --branch topic`
@@ -59,7 +59,7 @@ distinction, and why a recorded id is only ever resumed in place, is
 `docs/session-tiers.md` § Keep-alive.
 
 ⚠️ **The cap counts only resumes that took.** A resume is recorded once
-`session-liveness.py --check` shows the resumed id live; a resume that never landed must
+`liveness-oracle.py --check` shows the resumed id live; a resume that never landed must
 not arm the cap against its own retry. `--record-resume <id>` is that write.
 
 Cap: 3 resumes per goal per 30 minutes, recorded in

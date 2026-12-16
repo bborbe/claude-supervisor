@@ -22,7 +22,7 @@ import (
 //
 // A faithful port of `scripts/spawn-ledger.py`. Two consumers need it and they must
 // not drift: `worker-sessions.py` (the fleet-wide worker counter) and
-// `session-liveness.py` (whose `unstamped()` guard needs the set of sessions that
+// `liveness-oracle.py` (whose `unstamped()` guard needs the set of sessions that
 // should be stamping). This port is the reader both will share.
 //
 // ⚠️ The ledger is the attention store's ENDPOINT, not a file. The supervisor

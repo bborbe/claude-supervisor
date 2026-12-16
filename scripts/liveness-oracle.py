@@ -559,7 +559,7 @@ def _get_json_with_retry(url, timeout=_HTTP_TIMEOUT):
 #: source moved from the attention store to the wrapper, which owns the probe now.
 ORACLE_URL_DEFAULT = "http://127.0.0.1:18090/api/1.0/liveness/oracle"
 _ORACLE_TIMEOUT = 15
-_ORACLE_CACHE = {"read": False, "rows": None}
+_ORACLE_CACHE = {"read": False, "key": (), "rows": None}
 _ORACLE_LOCK = threading.Lock()
 _EXIT_BY_STATE = {"live": LIVE, "not-live": ABSENT, "unknown": UNKNOWN,
                   "ambiguous": AMBIGUOUS, "malformed": MALFORMED}
@@ -569,25 +569,50 @@ def _oracle_url():
     return os.environ.get("WRAPPER_LIVENESS_ORACLE_URL") or ORACLE_URL_DEFAULT
 
 
-def _oracle_rows():
+def _oracle_fetch(url):
     """`{session_id: row}`, or `None` when the oracle could not be read."""
+    try:
+        with urllib.request.urlopen(
+            url, timeout=_ORACLE_TIMEOUT, context=_store_tls()._ssl_context()
+        ) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8"))
+                if isinstance(payload, list):
+                    return {r["session_id"]: r for r in payload
+                            if isinstance(r, dict) and isinstance(r.get("session_id"), str)}
+    except (urllib.error.URLError, OSError, ValueError):
+        # ⚠️ UNKNOWN, never ABSENT: an unreadable oracle is not a dead session.
+        return None
+    return None
+
+
+def _oracle_rows(session_ids=()):
+    """`{session_id: row}`, or `None` when the oracle could not be read.
+
+    With ids, the request asks the oracle for exactly those sessions (`?session=<id>`);
+    without them it reads the whole list.
+
+    ⚠️ **The whole-list read stays the fallback.** A filtered read that fails — a
+    transport error, a non-200, an older daemon that ignores the parameter and answers
+    nothing — must not turn every verdict UNKNOWN, which is the direction that hides a
+    live session. The fallback costs one extra request only on the failure path.
+
+    ⚠️ Only a full id is worth filtering on. `--check` accepts an 8-character prefix and
+    the endpoint's filter is an exact match, so a prefix sent as `?session=` would come
+    back with no rows; a short id therefore reads the whole list, exactly as it did before.
+    """
+    key = tuple(sorted({sid for sid in session_ids if sid and len(sid) >= 32}))
     with _ORACLE_LOCK:
-        if _ORACLE_CACHE["read"]:
+        if _ORACLE_CACHE["read"] and _ORACLE_CACHE["key"] == key:
             return _ORACLE_CACHE["rows"]
         rows = None
-        try:
-            with urllib.request.urlopen(
-                _oracle_url(), timeout=_ORACLE_TIMEOUT, context=_store_tls()._ssl_context()
-            ) as resp:
-                if resp.status == 200:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                    if isinstance(payload, list):
-                        rows = {r["session_id"]: r for r in payload
-                                if isinstance(r, dict) and isinstance(r.get("session_id"), str)}
-        except (urllib.error.URLError, OSError, ValueError):
-            # ⚠️ UNKNOWN, never ABSENT: an unreadable oracle is not a dead session.
-            rows = None
+        if key:
+            query = urllib.parse.urlencode([("session", sid) for sid in key])
+            rows = _oracle_fetch("%s?%s" % (_oracle_url(), query))
+        if rows is None:
+            rows = _oracle_fetch(_oracle_url())
         _ORACLE_CACHE["read"] = True
+        _ORACLE_CACHE["key"] = key
         _ORACLE_CACHE["rows"] = rows
         return rows
 
@@ -600,17 +625,18 @@ def _oracle_check(session_id, endpoint=None, timeout=_HTTP_TIMEOUT, registry_dir
     `_list_payload`, every flag and every output shape are untouched, so the fifteen
     consumers that parse them need no change.
 
-    ⚠️ **A session the oracle holds NO VERDICT for falls back to `_check`.** The suites
-    exercise the real scripts against a fixture STORE whose session ids the wrapper has
-    never seen; answering UNKNOWN for those would turn every store-backed test into a
-    false "cannot tell". The fallback is scoped to ids the wrapper does not know, so a
-    live fleet never takes it — and it is the bridge that lets this file be deleted's
-    replacement while the tests still stub a store.
+    ⚠️ **An `unknown` verdict (or an id the oracle holds no row for) falls back to
+    `_check`.** The suites exercise the real scripts against a fixture STORE whose
+    session ids the wrapper has never seen; answering UNKNOWN for those would turn every
+    store-backed test into a false "cannot tell". The wrapper's decided verdicts (live,
+    not-live, ambiguous, malformed) are returned as-is, and only "cannot tell" asks the
+    store — the same keying the shim used (2026-12-12). It is the bridge that lets this
+    file be the deleted script's replacement while the tests still stub a store.
     """
     sid = (session_id or "").strip().lower()
     if not sid:
         return UNKNOWN, "no session id given", None
-    rows = _oracle_rows()
+    rows = _oracle_rows([sid])
     if rows is None:
         return _check(session_id, endpoint, timeout, registry_dir, projects_dir)
     row = rows.get(sid)
@@ -627,6 +653,13 @@ def _oracle_check(session_id, endpoint=None, timeout=_HTTP_TIMEOUT, registry_dir
     if code is None:
         return UNKNOWN, "the liveness oracle answered an unusable state %r for %s" % (
             row.get("state"), sid), None
+    if code == UNKNOWN:
+        # ⚠️ **The bridge, and it is deliberate.** The wrapper answers `unknown` for an id
+        # it has no record of (when asked directly with `?session=`) and for a read that
+        # could not run. Answering UNKNOWN there would turn every store-backed suite case
+        # into a false "cannot tell", so a "cannot tell" verdict falls back to the store
+        # read this CLI has always done — the same keying the shim used (2026-12-12).
+        return _check(session_id, endpoint, timeout, registry_dir, projects_dir)
     return code, row.get("message") or row.get("session_id") or sid, None
 
 

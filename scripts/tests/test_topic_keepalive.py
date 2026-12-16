@@ -69,7 +69,7 @@ class KeepAliveTest(unittest.TestCase):
         self.k.flagged_path = lambda vault, subject, branch="goal": str(
             self.state / f"{branch}--{self.k.base_slug(subject)}.flagged"
         )
-        # ⚠️ The roster read shells out to `session-liveness.py --list`. A test must never
+        # ⚠️ The roster read shells out to `liveness-oracle.py --list`. A test must never
         # consult the machine's real roster: "nobody is home" would then depend on which
         # sessions happen to be running, and a live tab named `A Topic` would flip every
         # open assertion below.
