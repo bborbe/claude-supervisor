@@ -26,12 +26,10 @@ func init() {
 
 // answerTierDeps wires the entry point to the real machine.
 func answerTierDeps() answertier.MainDeps {
-	ctx := context.Background()
 	registry := sessionidentity.NewRegistry("")
 	return answertier.MainDeps{
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
-		Context: ctx,
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
 		Registry: func() (fleetboard.Registry, bool) {
 			return fleetboard.RegistryRecords(registry)
 		},
@@ -44,23 +42,16 @@ func answerTierDeps() answertier.MainDeps {
 				return fleetboard.VaultIndexFromDisk([]string{vault})
 			},
 			Ledger: func(ctx context.Context) pkg.SpawnLedger {
-				// ReadSpawnLedger takes no ctx; bound it by the probe ctx so an
-				// attention-store outage cannot stall the answer past the timeout.
-				ch := make(chan pkg.SpawnLedger, 1)
-				go func() {
-					ch <- pkg.ReadSpawnLedger(
-						spawnLedgerEndpoint(""),
-						pkg.SpawnLedgerDefaultTimeout,
-						os.Stderr,
-						nil,
-					)
-				}()
-				select {
-				case l := <-ch:
-					return l
-				case <-ctx.Done():
-					return nil
-				}
+				// Bounded by the probe ctx so an attention-store outage cannot stall
+				// the answer past the timeout; the read aborts before the probe
+				// returns instead of lingering in a detached goroutine.
+				return pkg.ReadSpawnLedgerContext(
+					ctx,
+					spawnLedgerEndpoint(""),
+					pkg.SpawnLedgerDefaultTimeout,
+					os.Stderr,
+					nil,
+				)
 			},
 			// Mirrors answertier.livenessOf, which is unexported; this copy reuses
 			// the daemon's own registry instance instead of opening a second one.
