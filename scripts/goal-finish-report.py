@@ -13,9 +13,10 @@ takeover comes down. So this leg answers two questions and nothing else:
     never a stand-down.
 
 ⚠️ **This leg does not decide the report's content and it does not send it.** The goal manager
-sends its own one-line report to the session id this prints, then runs `--apply` to write its
-own stand-down marker (`manager-liveness --stop --branch goal`, which is the marker
-`owner.py` maps to `STOPPED`). ⚠️ **The stand-down is the goal manager's own act** — no other
+sends its own one-line report to the session id this prints, then runs `--apply` to record its
+own stop (`manager-liveness --stop --branch goal` records the `.reset` epoch and writes no
+`.stopped` marker; the goal page's `running: false` is the stop signal `owner.py` maps to
+`STOPPED`). ⚠️ **The stand-down is the goal manager's own act** — no other
 tier writes it, exactly as no other tier opens a goal manager.
 
 ⚠️ **An undecidable topic is a refusal, never a target and never the fleet.** When a topic
@@ -48,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -171,6 +173,55 @@ def stand_down(goal: str) -> tuple:
     return 0, (lines or [""])[-1].strip()
 
 
+def vault_name(vault: str) -> str:
+    """The registered vault NAME for a root path — `vault-cli --vault` takes a name.
+
+    An absolute path is matched against `vault-cli config list`; a name passes through
+    unchanged. When the config cannot be read or names no match, the value is returned as
+    given so vault-cli's own refusal is the reported error.
+    """
+    if not vault or not os.path.isabs(vault):
+        return vault
+    try:
+        done = subprocess.run(
+            ["vault-cli", "config", "list", "--output", "json"],
+            check=False, capture_output=True, text=True, timeout=STOP_TIMEOUT)
+        entries = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return vault
+    target = os.path.realpath(vault)
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        path = entry.get("path")
+        if not isinstance(path, str) or not path:
+            continue
+        if os.path.realpath(path) == target:
+            name = entry.get("name")
+            return name if isinstance(name, str) and name else vault
+    return vault
+
+
+def clear_running(goal: str, vault: str) -> str:
+    """Clear the goal page's `running` field — the stop signal (no `.stopped` marker).
+
+    Returns "" on success, a reason string on failure. `--stop` records only the `.reset`
+    epoch; `running: false` is what the page-preferring reader (`owner.py`'s `loop_state`
+    through `manager-liveness --state`) reads as `STOPPED`.
+    """
+    try:
+        done = subprocess.run(
+            ["vault-cli", "--vault", vault_name(vault), "goal", "set", "--", goal,
+             "running", "false"],
+            check=False, capture_output=True, text=True, timeout=STOP_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as err:
+        return f"vault-cli could not run ({err})"
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()
+        return detail[-1] if detail else f"exit {done.returncode}"
+    return ""
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vault", required=True, help="the vault ROOT path")
@@ -178,7 +229,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--goals-dir", default="24 Goals", help="where the goal pages live")
     ap.add_argument("--topics-dir", default="", help="override the topics directory")
     ap.add_argument("--apply", action="store_true",
-                    help="write the stand-down marker once the goal reads finished")
+                    help="record the stop and clear running once the goal reads finished")
     a = ap.parse_args(argv)
 
     path = page_path(a.vault, a.goal, a.goals_dir)
@@ -220,8 +271,14 @@ def main(argv: list[str]) -> int:
         print(f"manager-liveness --stop exited {rc} ({message}); "
               "no stand-down was written")
         return 2
+    clear_error = clear_running(a.goal, a.vault)
+    if clear_error:
+        print("action: refused")
+        print(f"vault-cli could not clear running ({clear_error}); "
+              "the stop was recorded but the page was not cleared")
+        return 2
     print("action: stand-down")
-    print(f"{a.goal}: stand-down marker written; the session may now close")
+    print(f"{a.goal}: stand-down recorded; the session may now close")
     return 0
 
 if __name__ == "__main__":
