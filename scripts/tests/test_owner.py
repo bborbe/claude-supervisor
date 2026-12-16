@@ -1226,5 +1226,45 @@ class CallerAnchoredTest(unittest.TestCase):
         self.assertEqual("owner", o.verdict)
 
 
+class VaultRootTest(unittest.TestCase):
+    """`vault_root` maps a registration's vault NAME to the root path `--state` needs."""
+
+    def setUp(self):
+        self.o = load()
+        self._orig = self.o._VAULT_ROOTS
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        self.o._VAULT_ROOTS = self._orig
+
+    def test_an_absolute_path_passes_through(self):
+        self.assertEqual("/tmp/v", self.o.vault_root("/tmp/v"))
+
+    def test_a_name_maps_through_vault_cli_config(self):
+        self.o._VAULT_ROOTS = None
+        done = types.SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"name": "private-personal", "path": "/p"}]),
+        )
+        with mock.patch.object(self.o.subprocess, "run", return_value=done):
+            self.assertEqual("/p", self.o.vault_root("private-personal"))
+
+    def test_an_unknown_name_is_empty(self):
+        self.o._VAULT_ROOTS = {}
+        self.assertEqual("", self.o.vault_root("nope"))
+
+    def test_a_name_matches_case_insensitively(self):
+        self.o._VAULT_ROOTS = {"private-personal": "/p"}
+        self.assertEqual("/p", self.o.vault_root("Private-Personal"))
+
+    def test_an_empty_value_is_empty(self):
+        self.assertEqual("", self.o.vault_root(""))
+
+    def test_an_unreadable_config_maps_nothing(self):
+        self.o._VAULT_ROOTS = None
+        with mock.patch.object(self.o.subprocess, "run", side_effect=OSError("no vault-cli")):
+            self.assertEqual("", self.o.vault_root("private-personal"))
+
+
 if __name__ == "__main__":
     unittest.main()
