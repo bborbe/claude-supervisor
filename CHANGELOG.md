@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.518.0
 
 - refactor: **the legacy `answer-tier.py` fallback is removed from the answer path.** `ExecAnswerTierResolver`, `DefaultAnswerTierScript` and `RosterToolServer.AnswerTierScript` are gone — both constructors already wire the in-process `answerTierResolver`, so the fallback was dead config that still held `openPython` at `pkg/answer_tier.go:105-106`; a nil resolver now reports "the answer-tier probe is not wired". Tests rewritten to inject a fake resolver. Change set: `pkg/answer_tier.go`, `pkg/roster_mcp.go`, `pkg/answer_tier_test.go`, `pkg/answer_tier_enforce_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
