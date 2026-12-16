@@ -85,7 +85,7 @@ type CrashedManagersProbes struct {
 	// CadenceState answers `manager-liveness --state` for one subject, and its
 	// detail (`age=…s limit=…s`), which reaches the card.
 	CadenceState func(ctx context.Context, name, branch string) (state, detail string)
-	// SessionState answers `session-liveness.py --check` for one session id.
+	// SessionState answers `liveness-oracle.py --check` for one session id.
 	SessionState func(ctx context.Context, sessionID string) string
 	// Post raises one card and returns the store's line.
 	Post func(ctx context.Context, row CrashedManagersRow) (string, error)

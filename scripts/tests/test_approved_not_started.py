@@ -502,9 +502,9 @@ class UnreadableRegistry(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         task_file(self.dir, "Waiting", "approved_at: 2026-10-01T21:00:00Z\nstatus: next")
         # A readable identity registry holding one session, plus a fixture endpoint holding one
-        # LIVE row — `session-liveness.py --list` reports a list only when BOTH the endpoint
+        # LIVE row — `liveness-oracle.py --list` reports a list only when BOTH the endpoint
         # (liveness) and the registry (names) were read. ⚠️ **The endpoint row is not decoration:
-        # an EMPTY endpoint no longer requires the registry** — `session-liveness.py` decides the
+        # an EMPTY endpoint no longer requires the registry** — `liveness-oracle.py` decides the
         # empty case before it reads the registry, so a readable-but-empty store returns a clean
         # `[]` whatever the registry does. The registry-unreadable path this class probes is only
         # reachable while the endpoint actually holds a live row, which is why the fixture carries
