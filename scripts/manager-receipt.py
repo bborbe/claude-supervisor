@@ -87,8 +87,8 @@ Two more verbs carry the topic round's keep-alive, a CONDITIONAL step owed only 
 verdict the round actually read:
 
   --record-verdict --topic T --goal G --vault V --verdict resume|restart --session ID
-                                written by `topic-keepalive.py --receipt T` as it
-                                prints the verdict, never by hand.
+                                written by the round when it reads the verdict; the Go
+                                keep-alive tick writes no receipt, never record by hand.
   --record-outcome --topic T --goal G --outcome O
                                 what the round did: `executed`, `refused:<token>` or
                                 `deferred:busy-target`. `executed` resolves only
@@ -298,10 +298,10 @@ def steps_for(branch: str, tier: str = "goal") -> tuple:
 # would print `skipped: keepalive` on those rounds forever — the permanent false red this
 # file refuses elsewhere. The verdict list is what makes the debt: no verdict, nothing owed.
 #
-# ⚠️ **The verdict is written by the probe, the outcome by the round.** `topic-keepalive.py
-# --receipt <topic>` appends the entry the moment it prints `resume` / `restart`, so a
-# round cannot omit a verdict by forgetting to record it; the round then records what it
-# did with `--record-outcome`.
+# ⚠️ **The round records both the verdict and the outcome.** The Go keep-alive tick writes
+# no receipt (`--receipt` was deliberately not ported — `pkg/topic_keepalive.go`), so the
+# round records each `resume` / `restart` it read with `--record-verdict`, then what it did
+# with it with `--record-outcome`.
 KEEPALIVE = "keepalive"
 OWING_VERDICTS = ("resume", "restart")
 
@@ -1859,7 +1859,7 @@ def record_sweep_seconds(topic: str, branch: str, seconds: str) -> int:
 def record_verdict(topic: str, goal: str, vault: str, verdict: str, session: str) -> int:
     """Append one keep-alive verdict the round now owes an outcome for.
 
-    Called by `topic-keepalive.py --receipt` at the moment it prints the verdict. Lives in
+    Called by the round when it reads a `resume` / `restart` verdict. Lives in
     the receipt rather than the round's `fields`, under its own key, because a round can
     read several verdicts and every one of them is owed separately.
     """
@@ -2572,8 +2572,8 @@ def debt(topic: str, branch: str = "", now: float = None, only=None) -> int:
     sweep reader was still running in the background (06:57:39; digest recorded at
     07:05:35). The keepalive procedures read `park-event.py` and `park-nudge.py`
     (both since deleted), the worker keep-alive (`pkg/worker_keepalive_decider.go`)
-    and `topic-keepalive.py`, never the digest, so a digest owed is no reason to
-    skip them.
+    and the topic keep-alive (`pkg/topic_keepalive.go`), never the digest, so a digest
+    owed is no reason to skip them.
 
     ⚠️ **It RE-EVALUATES the round in progress, it does not merely read the file.**
     The gate runs at router rows 5 / 5b / 5c, and the tail's `--check` is row 19 — so
@@ -2724,7 +2724,7 @@ def main() -> int:
     mode.add_argument("--record-verdict", action="store_true",
                       help="topic tier: a `resume`/`restart` keep-alive verdict the round now "
                            "owes an outcome for (needs --goal --vault --verdict --session); "
-                           "topic-keepalive.py --receipt writes it")
+                           "the round writes it when it reads the verdict")
     mode.add_argument("--record-outcome", action="store_true",
                       help="topic tier: what the round did with --goal's open verdict "
                            "(needs --goal --outcome)")

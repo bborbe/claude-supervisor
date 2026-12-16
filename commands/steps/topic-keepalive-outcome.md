@@ -36,7 +36,7 @@ python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervis
 
 | outcome | when | what `--check` needs to clear it |
 |---|---|---|
-| `executed` | the resume / restart ran | **resume:** the `topic-keepalive.py --record-resume <id>` stamp **for the verdict's own session id**, written only once the liveness instrument reads that id live, inside the round window. **restart:** the relaunched pane's `kind=spawn` exit record for that session, inside the window |
+| `executed` | the resume / restart ran | **resume:** the Go tick's `--record-resume <id>` stamp (`pkg.NewTopicKeepaliveRecordResume`) **for the verdict's own session id**, written only once the liveness instrument reads that id live, inside the round window. **restart:** the relaunched pane's `kind=spawn` exit record for that session, inside the window |
 | `refused:<token>` | the command refused | nothing more — but the token must be one **that verdict's** command emits (below) |
 | `deferred:busy-target` | **restart only:** `/supervisor:restart` refused `busy-target` (mid-turn) | nothing more — wait a tick, never kill in-flight work |
 
