@@ -55,8 +55,8 @@ type GuardEnv struct {
 
 // Collect returns the ranked rows that passed the guards plus the skipped ones
 // with their reasons. `Select` applies the flag gate afterwards.
-func Collect(tasksDir string, deps CollectDeps) ([]Row, []Skipped, error) {
-	payload, err := deps.Inputs.approved(tasksDir)
+func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []Skipped, error) {
+	payload, err := deps.Inputs.approved(ctx, tasksDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,7 +81,7 @@ func Collect(tasksDir string, deps CollectDeps) ([]Row, []Skipped, error) {
 	skipped := make([]Skipped, 0)
 	for _, entry := range entries {
 		block := blocks[entry.Name]
-		reason, guardErr := Guards(block, GuardEnv{
+		reason, guardErr := Guards(ctx, block, GuardEnv{
 			Today:        deps.Today,
 			AttentionDir: attentionDir,
 			Name:         entry.Name,
@@ -130,7 +130,7 @@ func rankLess(a, b Row) bool {
 }
 
 // Guards returns the reason this row may not open, or "" when it may.
-func Guards(block *string, env GuardEnv) (string, error) {
+func Guards(ctx context.Context, block *string, env GuardEnv) (string, error) {
 	if block == nil {
 		return "unreadable task file", nil
 	}
@@ -153,7 +153,7 @@ func Guards(block *string, env GuardEnv) (string, error) {
 			return "blocked", nil
 		}
 	}
-	state, detail := deferStateOf(*block, env.Today)
+	state, detail := deferStateOf(ctx, *block, env.Today)
 	if state == string(pkg.DeferInvalid) {
 		if env.Stderr != nil {
 			fmt.Fprintf(env.Stderr, "open-queue: %s — treating as deferred\n", detail)
@@ -166,8 +166,7 @@ func Guards(block *string, env GuardEnv) (string, error) {
 }
 
 // deferStateOf returns the row's defer state and the reason when invalid.
-func deferStateOf(block string, today time.Time) (string, string) {
-	ctx := context.Background()
+func deferStateOf(ctx context.Context, block string, today time.Time) (string, string) {
 	value := pkg.FlaggedField(block, "defer_date")
 	state, _, err := pkg.DeferState(ctx, value, today)
 	if state == pkg.DeferInvalid && err != nil {

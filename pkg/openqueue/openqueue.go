@@ -48,10 +48,10 @@ type MainDeps struct {
 // opening rows on an unknown guard state.
 type Inputs struct {
 	// Approved returns the approved-but-unstarted rows for tasksDir.
-	Approved func(tasksDir string) (ApprovedPayload, error)
+	Approved func(ctx context.Context, tasksDir string) (ApprovedPayload, error)
 	// Capacity returns live workers and the target (nil = unlimited); ok false is
 	// an unreadable capacity store, never zero free slots.
-	Capacity func() (live int, target *int, ok bool)
+	Capacity func(ctx context.Context) (live int, target *int, ok bool)
 	// Stopped reports whether the subject (goal or topic) is stood down.
 	Stopped func(subject, branch string) bool
 	// DeclaredWait returns the declared-wait verdict and mechanism for one session.
@@ -137,13 +137,17 @@ func Main(argv []string, deps MainDeps) int {
 		fmt.Fprintf(stderr, "❌ tasks dir not found: %s\n", opts.tasksDir)
 		return 2
 	}
-	today, err := resolveToday(deps.Context, opts.now, deps.Inputs.now())
+	ctx := deps.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	today, err := resolveToday(ctx, opts.now, deps.Inputs.now())
 	if err != nil {
 		fmt.Fprintln(stdout, "open-queue: unknown")
 		fmt.Fprintf(stderr, "❌ bad --now: %s\n", deref(opts.now))
 		return 2
 	}
-	rows, skipped, err := Collect(opts.tasksDir, CollectDeps{
+	rows, skipped, err := Collect(ctx, opts.tasksDir, CollectDeps{
 		Today:     today,
 		TopicsDir: opts.topicsDir,
 		GoalsDir:  opts.goalsDir,
@@ -155,7 +159,7 @@ func Main(argv []string, deps MainDeps) int {
 		fmt.Fprintf(stderr, "⚠️ approved queue unreadable — %s\n", err)
 		return 2
 	}
-	live, target, ok := deps.Inputs.capacity()
+	live, target, ok := deps.Inputs.capacity(ctx)
 	if !ok {
 		fmt.Fprintln(stdout, "open-queue: unknown")
 		fmt.Fprintf(stderr, "⚠️ capacity unreadable — cannot tell free slots from a full fleet\n")
@@ -176,9 +180,6 @@ func Main(argv []string, deps MainDeps) int {
 func resolveToday(ctx context.Context, value *string, now time.Time) (time.Time, error) {
 	if value == nil || *value == "" {
 		return now.Truncate(time.Second), nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	parsed, err := pkg.AsNow(ctx, *value)
 	if err != nil {
@@ -479,20 +480,19 @@ func deref(value *string) string {
 }
 
 // capacity returns the injected capacity, or ok=false when no reader is wired.
-func (in Inputs) capacity() (int, *int, bool) {
+func (in Inputs) capacity(ctx context.Context) (int, *int, bool) {
 	if in.Capacity == nil {
 		return 0, nil, false
 	}
-	return in.Capacity()
+	return in.Capacity(ctx)
 }
 
 // approved returns the injected approved queue, or an error when none is wired.
-func (in Inputs) approved(tasksDir string) (ApprovedPayload, error) {
+func (in Inputs) approved(ctx context.Context, tasksDir string) (ApprovedPayload, error) {
 	if in.Approved == nil {
-		return ApprovedPayload{}, errors.Errorf(context.Background(),
-			"approved reader not configured")
+		return ApprovedPayload{}, errors.Errorf(ctx, "approved reader not configured")
 	}
-	return in.Approved(tasksDir)
+	return in.Approved(ctx, tasksDir)
 }
 
 // stopped returns whether the subject is stood down; a nil reader answers false.

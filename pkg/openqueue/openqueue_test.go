@@ -6,6 +6,7 @@ package openqueue_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -83,10 +84,10 @@ func fixtureNow() time.Time {
 // fixtureInputs builds injected readers over the fixture vault.
 func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 	return openqueue.Inputs{
-		Approved: func(string) (openqueue.ApprovedPayload, error) {
+		Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
 			return payload, nil
 		},
-		Capacity: func() (int, *int, bool) {
+		Capacity: func(context.Context) (int, *int, bool) {
 			target := 3
 			return 0, &target, true
 		},
@@ -111,7 +112,7 @@ func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 func collectFixture(payload openqueue.ApprovedPayload) ([]openqueue.Row, []openqueue.Skipped, string) {
 	ginkgo.GinkgoHelper()
 	var stderr bytes.Buffer
-	rows, skipped, err := openqueue.Collect(tasksDir, openqueue.CollectDeps{
+	rows, skipped, err := openqueue.Collect(context.Background(), tasksDir, openqueue.CollectDeps{
 		Today:  fixtureNow(),
 		Stderr: &stderr,
 		Inputs: fixtureInputs(payload),
@@ -182,7 +183,7 @@ var _ = ginkgo.Describe("open-queue parity with the Python oracle", func() {
 		for _, scenario := range parity.Main {
 			live, target := parseCapacity(scenario.Live, scenario.Target)
 			inputs := fixtureInputs(payload)
-			inputs.Capacity = func() (int, *int, bool) { return live, target, true }
+			inputs.Capacity = func(context.Context) (int, *int, bool) { return live, target, true }
 			var stdout, stderr bytes.Buffer
 			exit := openqueue.Main(scenario.Args, openqueue.MainDeps{
 				Stdout: &stdout,
@@ -200,7 +201,7 @@ var _ = ginkgo.Describe("open-queue parity with the Python oracle", func() {
 var _ = ginkgo.Describe("open-queue refusals", func() {
 	ginkgo.It("refuses an unreadable approved queue with exit 2 and unknown on stdout", func() {
 		inputs := fixtureInputs(openqueue.ApprovedPayload{})
-		inputs.Approved = func(string) (openqueue.ApprovedPayload, error) {
+		inputs.Approved = func(context.Context, string) (openqueue.ApprovedPayload, error) {
 			return openqueue.ApprovedPayload{}, os.ErrNotExist
 		}
 		var stdout, stderr bytes.Buffer
@@ -216,7 +217,7 @@ var _ = ginkgo.Describe("open-queue refusals", func() {
 
 	ginkgo.It("refuses an unreadable capacity with exit 2 and unknown on stdout", func() {
 		inputs := fixtureInputs(openqueue.ApprovedPayload{})
-		inputs.Capacity = func() (int, *int, bool) { return 0, nil, false }
+		inputs.Capacity = func(context.Context) (int, *int, bool) { return 0, nil, false }
 		var stdout, stderr bytes.Buffer
 		exit := openqueue.Main([]string{"--tasks-dir", tasksDir}, openqueue.MainDeps{
 			Stdout: &stdout,
@@ -246,7 +247,7 @@ var _ = ginkgo.Describe("open-queue refusals", func() {
 
 	ginkgo.It("emits the empty selection as a JSON array, not null", func() {
 		inputs := fixtureInputs(payloadWithRows())
-		inputs.Capacity = func() (int, *int, bool) {
+		inputs.Capacity = func(context.Context) (int, *int, bool) {
 			target := 30
 			return 30, &target, true
 		}
@@ -316,7 +317,7 @@ var _ = ginkgo.Describe("open-queue pure helpers", func() {
 
 	ginkgo.It("reports blocked from the declaration alone when no tasks dir is given", func() {
 		block := "status: in_progress\nflag: true\nflag_set_by: operator\nblocked_by: '[[Open Blocker]]'"
-		reason, err := openqueue.Guards(&block, openqueue.GuardEnv{
+		reason, err := openqueue.Guards(context.Background(), &block, openqueue.GuardEnv{
 			Today: fixtureNow(),
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -324,7 +325,7 @@ var _ = ginkgo.Describe("open-queue pure helpers", func() {
 	})
 
 	ginkgo.It("refuses an unreadable task file", func() {
-		reason, err := openqueue.Guards(nil, openqueue.GuardEnv{Today: fixtureNow()})
+		reason, err := openqueue.Guards(context.Background(), nil, openqueue.GuardEnv{Today: fixtureNow()})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal("unreadable task file"))
 	})
@@ -336,10 +337,10 @@ var _ = ginkgo.Describe("open-queue pure helpers", func() {
 		flagAfterStop := "status: in_progress\nflag: true\nflag_set_by: operator\n" +
 			"stopped: true\nstop_date: 2026-11-24T18:05:33+01:00\n" +
 			"flag_set_at: 2026-11-24T19:36:58.408271+01:00"
-		reason, err := openqueue.Guards(&stoppedAfterFlag, openqueue.GuardEnv{Today: fixtureNow()})
+		reason, err := openqueue.Guards(context.Background(), &stoppedAfterFlag, openqueue.GuardEnv{Today: fixtureNow()})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal("stopped"))
-		reason, err = openqueue.Guards(&flagAfterStop, openqueue.GuardEnv{Today: fixtureNow()})
+		reason, err = openqueue.Guards(context.Background(), &flagAfterStop, openqueue.GuardEnv{Today: fixtureNow()})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal(""))
 	})
@@ -392,7 +393,7 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 			{Name: "Shared Title", AgeSeconds: 60},
 		}}
 		inputs := openqueue.Inputs{
-			Approved: func(string) (openqueue.ApprovedPayload, error) {
+			Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
 				return payload, nil
 			},
 			Stopped: func(subject, branch string) bool {
@@ -400,7 +401,7 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 			},
 			AttentionDir: attention,
 		}
-		rowsA, skippedA, err := openqueue.Collect(filepath.Join(vaultA, "25 Tasks"),
+		rowsA, skippedA, err := openqueue.Collect(context.Background(), filepath.Join(vaultA, "25 Tasks"),
 			openqueue.CollectDeps{Today: fixtureNow(), Inputs: inputs})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(rowsA).To(gomega.BeEmpty())
@@ -408,7 +409,7 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 			{Name: "Shared Title", Reason: "subject stood down"},
 		}))
 
-		rowsB, skippedB, err := openqueue.Collect(filepath.Join(vaultB, "25 Tasks"),
+		rowsB, skippedB, err := openqueue.Collect(context.Background(), filepath.Join(vaultB, "25 Tasks"),
 			openqueue.CollectDeps{Today: fixtureNow(), Inputs: inputs})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(rowsB).To(gomega.HaveLen(1))
