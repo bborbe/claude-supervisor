@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"log"
+	"os"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -98,6 +99,33 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 		currentStart, stale := s.staleRecordStart(ctx, record)
 		if stale {
 			report.skip(record.ID, record.Dir, "record start time does not match the live pid")
+			continue
+		}
+		if record.Multiplexer != nil {
+			// A wrapper-owned PTY session has no stream to replay: the tmux server
+			// surviving the restart is the live session. A missing socket means the
+			// server is gone even if its pid was reused.
+			if _, statErr := os.Stat(record.Multiplexer.Socket); statErr != nil {
+				s.postExitedRecord(ctx, record)
+				if removeErr := s.store.Remove(ctx, record.ID); removeErr != nil {
+					log.Printf("WARNING: prune PTY session %s failed: %v", record.ID, removeErr)
+				}
+				report.skip(record.ID, record.Dir, "multiplexer socket is gone")
+				continue
+			}
+			c := s.adoptedPTYChild(record, currentStart)
+			s.mutex.Lock()
+			s.sessions[record.ID] = c
+			s.mutex.Unlock()
+			//nolint:gosec // the multiplexer outlives every request; there is no request ctx to inherit
+			go s.watchPTY(
+				record.ID,
+				record.Multiplexer.Socket,
+				record.Multiplexer.SessionName,
+				record.Multiplexer.ServerPID,
+				nil,
+			)
+			report.Adopted = append(report.Adopted, record.ID)
 			continue
 		}
 		files, openErr := s.store.Open(ctx, record.ID)
