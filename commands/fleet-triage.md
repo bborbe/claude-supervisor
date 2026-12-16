@@ -9,6 +9,7 @@ allowed-tools:
   - mcp__supervisor__manager_census
   - mcp__supervisor__manager_drive
   - mcp__supervisor__manager_park
+  - Bash(fleet-board:*)
   - Bash(python3:*)
   - Bash(claude-wrapper:*)
   - Bash(wezterm cli list:*)

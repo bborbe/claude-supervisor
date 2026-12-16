@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """`_VERB_BOX` must stay byte-identical to vault-cli's `storage.CheckboxRegex`.
 
-`scripts/goal-closure-read.py` mirrors `vault-cli task complete`'s gate with a
+`pkg/goalclosureread` mirrors `vault-cli task complete`'s gate with a
 **hand-copied** regex. The copy predicts the verb only for as long as the two literals
-agree, and nothing else in this repo can see the other side: vault-cli is a Go module,
-the reader is a Python script, and no import crosses that boundary. Without this check an
-upstream edit lands silently and the reader starts reporting CLOSE for pages the verb
-refuses — the failure that costs a repeated closure attempt on every tick.
+agree, and nothing else in this repo can see the other side: vault-cli is a Go module and
+no import crosses that boundary. Without this check an upstream edit lands silently and
+the reader starts reporting CLOSE for pages the verb refuses — the failure that costs a
+repeated closure attempt on every tick.
 
 **Fails closed.** An unreachable upstream is not evidence of agreement. If the fetch
 errors, times out, or returns a page carrying no `CheckboxRegex`, this check fails and
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-READER = REPO / "scripts" / "goal-closure-read.py"
+READER = REPO / "pkg" / "goalclosureread" / "goalclosureread.go"
 # Deliberately `master`, not a tag. A pinned tag would compare against a released vault-cli
 # the installed binary may not be — a guaranteed stale comparison, which is the drift this
 # check exists to catch. `master` is the right source for "does the copy still match
@@ -36,11 +36,10 @@ READER = REPO / "scripts" / "goal-closure-read.py"
 UPSTREAM = "https://raw.githubusercontent.com/bborbe/vault-cli/master/pkg/storage/base.go"
 TIMEOUT_SECONDS = 10
 
-# `_VERB_BOX = re.compile(r"…", re.M)` — the raw-string body, backslashes intact.
-# Anchored under `re.M` so a differently-named assignment cannot satisfy it: unanchored,
-# `MY_VERB_BOX = …` matches on the `_VERB_BOX` substring and the guard reports `ok` for a
-# line that is not the mirror at all.
-LOCAL = re.compile(r'^\s*_VERB_BOX\s*=\s*re\.compile\(r"([^"]*)"', re.M)
+# `checkboxRegex = `…`` — the backtick raw-string body, backslashes intact. The Go
+# compile adds `(?m)` at compile time so the literal itself matches upstream byte for
+# byte. Anchored so a differently-named assignment cannot satisfy it.
+LOCAL = re.compile(r"^\s*checkboxRegex\s*=\s*`([^`]*)`", re.M)
 # `CheckboxRegex = regexp.MustCompile(`…`)` — the backtick raw-string body, tab-indented
 # in the Go source, so `^\s*` rather than `^`.
 REMOTE = re.compile(r"^\s*CheckboxRegex\s*=\s*regexp\.MustCompile\(`([^`]*)`\)", re.M)
@@ -89,7 +88,7 @@ def main() -> int:
     local = LOCAL.search(local_text)
     if local is None:
         print(
-            "checkbox-regex-drift FAILED: no `_VERB_BOX = re.compile(r\"...\")` in "
+            "checkbox-regex-drift FAILED: no `checkboxRegex = `...`` in "
             f"{READER.name} — the mirror moved or was renamed",
             file=sys.stderr,
         )
@@ -118,15 +117,15 @@ def main() -> int:
 
     if local.group(1) != remote.group(1):
         print("checkbox-regex-drift FAILED: the copy has drifted from its source", file=sys.stderr)
-        print(f"  _VERB_BOX (scripts/goal-closure-read.py): {local.group(1)}", file=sys.stderr)
+        print(f"  checkboxRegex (pkg/goalclosureread/goalclosureread.go): {local.group(1)}", file=sys.stderr)
         print(f"  storage.CheckboxRegex (vault-cli):        {remote.group(1)}", file=sys.stderr)
         print(
-            "  Update _VERB_BOX to match, or update vault-cli if the change is intended.",
+            "  Update checkboxRegex to match, or update vault-cli if the change is intended.",
             file=sys.stderr,
         )
         return 1
 
-    print("  checkbox-regex-drift ok: _VERB_BOX matches vault-cli's storage.CheckboxRegex")
+    print("  checkbox-regex-drift ok: checkboxRegex matches vault-cli's storage.CheckboxRegex")
     return 0
 
 

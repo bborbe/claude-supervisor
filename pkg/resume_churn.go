@@ -178,8 +178,18 @@ func (t *FlaggedTick) resumeChurnFor(ctx context.Context) *resumeChurnTracker {
 // progressReading is the constant `"|"` and can never move — holding it would be
 // permanent, the same failure liveRowChanged's `row.Kind != "task"` guard exists
 // to prevent.
+//
+// ⚠️ A row whose session directory is gone is never held either, for the same
+// reason: the counter describes a conversation that no longer exists, so resuming
+// it is a fresh start rather than a repeat. The fingerprint reads the row's own
+// page, and with no session left to write one the hold could never clear — the
+// row would be permanently unopenable while its flag said otherwise.
+// progressStalledHold returns before arming its clock for exactly this case.
 func (t *FlaggedTick) resumeChurnHold(ctx context.Context, row FlaggedRow) (string, bool) {
 	if row.Kind != "task" {
+		return "", false
+	}
+	if t.sessionStoreGone(ctx, row) {
 		return "", false
 	}
 	count, held := t.resumeChurnFor(ctx).Withheld(row.Key(), progressReading(row))

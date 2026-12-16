@@ -190,7 +190,7 @@ on a healthy pane and on a parked one alike. Test each line for a **marker that 
 scan per idle headless row (3.2d) and three script calls per manager (3.6) is 50+ `Bash`
 invocations on a 28-session fleet — the price of a one-pass command that must classify every live
 session, not a defect. Each read targets a different pane, transcript or subject, `wezterm`
-exposes no bulk `get-text`, and the board read is already one `fleet-board.py --json`. If it ever
+exposes no bulk `get-text`, and the board read is already one `fleet-board --json`. If it ever
 needs to shrink, batch the pane reads into a single `python3` loop over the collected pane ids —
 never drop a read the classification depends on.
 
@@ -433,7 +433,7 @@ else:
 
 ⚠️ **`goals_dir` is read with `.get("goals_dir") or ""`, never indexed.** A registered vault that
 carries no `goals_dir` raises `KeyError` on a bare index and aborts the whole subject→vault loop
-before a later matching vault is reached — `scripts/resolve-task-file.py:111` and
+before a later matching vault is reached — `claude-wrapper resolve-task-file` and
 `scripts/session-scope.py:258` both guard it the same way,
 and `scripts/tests/test_resolve_folders.py` treats the missing key as a real shape. An empty
 value is "not this vault", so the loop continues and an unmatched subject still prints

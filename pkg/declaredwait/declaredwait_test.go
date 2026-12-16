@@ -215,3 +215,108 @@ var _ = ginkgo.Describe("EndsText", func() {
 		gomega.Expect(declaredwait.HasEnds("⏰ Ends:   ")).To(gomega.BeFalse())
 	})
 })
+
+// DeclarationVerdict pins the verdict/mechanism pair the two consumers branch on.
+//
+// It is named for the Python test class it replaces: `scripts/tests/test_declared_wait.py`
+// `TestDeclarationVerdict`, which `scripts/tests/fleet-park-replay.py` cites as its
+// coverage before that file is retired.
+var _ = ginkgo.Describe("DeclarationVerdict", func() {
+	now := time.Date(2026, time.December, 10, 19, 0, 0, 0, time.UTC)
+
+	read := func(detail string, age time.Duration) declaredwait.Record {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeLog(dir, "aaaa1111", stopRecord(float64(now.Unix()-int64(age.Seconds())), detail))
+		record, ok := declaredwait.WaitRecord(declaredwait.Config{
+			StateDir: dir, MaxAge: time.Hour, Now: now,
+		}, "aaaa1111")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		return record
+	}
+
+	ginkgo.It("declares a fresh wait and expires an old one with no future clock", func() {
+		gomega.Expect(read("⏰ Ends: the pod exits", time.Minute).Verdict).
+			To(gomega.Equal(declaredwait.VerdictDeclared))
+		gomega.Expect(read("⏰ Ends: the vendor replies", 2*time.Hour).Verdict).
+			To(gomega.Equal(declaredwait.VerdictExpired))
+	})
+
+	ginkgo.It("flags every session-bound mechanism and leaves an external one alone", func() {
+		for _, detail := range []string{
+			"⏰ Ends: (Monitor, id)",
+			"⏰ Ends: (ScheduleWakeup, id)",
+			"⏰ Ends: (CronCreate, id)",
+			"⏰ Ends: (run_in_background shell)",
+			"⏰ Ends: (harness task b1a2c3d4)",
+		} {
+			gomega.Expect(read(detail, time.Minute).Mechanism).
+				To(gomega.Equal(declaredwait.MechanismSessionBound), detail)
+		}
+		gomega.Expect(read("⏰ Ends: the vendor replies", time.Minute).Mechanism).
+			To(gomega.Equal(declaredwait.MechanismExternal))
+	})
+
+	ginkgo.It("lets a future clock hold an old declaration, a past one not", func() {
+		gomega.Expect(read("⏰ Ends: the release on 2099-12-31", 2*time.Hour).Verdict).
+			To(gomega.Equal(declaredwait.VerdictDeclared))
+		gomega.Expect(read("⏰ Ends: the release on 2026-12-01", 2*time.Hour).Verdict).
+			To(gomega.Equal(declaredwait.VerdictExpired))
+	})
+
+	ginkgo.It("holds a card wait whose clock is a re-check time, not a deadline", func() {
+		gomega.Expect(read("⏰ Ends: card 3f2a1b9c answered 2026-12-01", 2*time.Hour).Verdict).
+			To(gomega.Equal(declaredwait.VerdictDeclared))
+	})
+
+	ginkgo.It("suppresses only on a live declaration", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeLog(dir, "aaaa1111", stopRecord(float64(now.Unix())-7200, "⏰ Ends: the vendor replies"))
+		cfg := declaredwait.Config{StateDir: dir, MaxAge: time.Hour, Now: now}
+		gomega.Expect(declaredwait.DeclaredWait(cfg, "aaaa1111")).To(gomega.BeFalse())
+		gomega.Expect(declaredwait.DeclaredWaitIDs(cfg)).To(gomega.BeEmpty())
+	})
+})
+
+// TwoClocks pins `ts` (when the CURRENT wait began) against `last_ts` (the newest
+// render), which the 24 h escalation and the 1 h re-check read respectively.
+//
+// It is named for the Python test class it replaces: `TestTwoClocks`.
+var _ = ginkgo.Describe("TwoClocks", func() {
+	now := time.Date(2026, time.December, 10, 19, 0, 0, 0, time.UTC)
+
+	record := func(lines ...string) declaredwait.Record {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeLog(dir, "aaaa1111", lines...)
+		out, ok := declaredwait.WaitRecord(declaredwait.Config{
+			StateDir: dir, MaxAge: time.Hour, Now: now,
+		}, "aaaa1111")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		return out
+	}
+
+	ginkgo.It("keeps the start clock across a re-render that only moves the ETA", func() {
+		got := record(
+			stopRecord(float64(now.Unix())-7200, "⏰ Ends: the build finishes by 20:00"),
+			stopRecord(float64(now.Unix())-60, "⏰ Ends: the build finishes by 21:00"),
+		)
+		gomega.Expect(got.TS).ToNot(gomega.BeNil())
+		gomega.Expect(*got.TS).To(gomega.Equal(float64(now.Unix() - 7200)))
+		gomega.Expect(*got.LastTS).To(gomega.Equal(float64(now.Unix() - 60)))
+	})
+
+	ginkgo.It("starts a new wait when the observable changes", func() {
+		got := record(
+			stopRecord(float64(now.Unix())-7200, "⏰ Ends: the build finishes"),
+			stopRecord(float64(now.Unix())-60, "⏰ Ends: the vendor replies"),
+		)
+		gomega.Expect(*got.TS).To(gomega.Equal(float64(now.Unix() - 60)))
+	})
+
+	ginkgo.It("falls back to the newest render when the start ts is unreadable", func() {
+		got := record(
+			`{"event":"Stop","ts":"not-a-number","detail":"⏰ Ends: the build finishes"}`,
+			stopRecord(float64(now.Unix())-60, "⏰ Ends: the build finishes"),
+		)
+		gomega.Expect(*got.TS).To(gomega.Equal(float64(now.Unix() - 60)))
+	})
+})

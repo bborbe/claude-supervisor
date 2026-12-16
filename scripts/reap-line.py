@@ -140,7 +140,7 @@ def recheck_command(session, root=None):
     one matching none answers ABSENT or MALFORMED — so a shortened id can turn a
     live recipient into a moot verdict.
     """
-    return f"python3 {plugin_root(root)}/scripts/session-liveness.py --check {session}"
+    return f"python3 {plugin_root(root)}/scripts/liveness-oracle.py --check {session}"
 
 
 def stamp(now=None):

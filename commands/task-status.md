@@ -103,7 +103,7 @@ so a wrong pick is interruptable before the report runs — the same rule
 
 2. **Count the boxes per section** — `# Success Criteria`, `# Tasks`, `# Definition of
    Done`. Scope the count to the section, then use the repo's canonical checkbox shape
-   (`scripts/goal-closure-read.py` § `_BOX` — `^[ \t]*[-*+][ \t]*\[(.)\]`):
+   (`claude-wrapper goal-closure-read` § `boxPattern` — `^[ \t]*[-*+][ \t]*\[(.)\]`):
 
    ```bash
    for SEC in "Success Criteria" "Tasks" "Definition of Done"; do

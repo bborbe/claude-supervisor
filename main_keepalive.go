@@ -21,8 +21,10 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
+	"github.com/bborbe/claude-supervisor/pkg/parknudge"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
+	"github.com/bborbe/claude-supervisor/pkg/stalledtabs"
 )
 
 // startTickJobs starts the launchd-replacement lifecycle jobs and the gated
@@ -41,6 +43,17 @@ func startTickJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 ) {
+	// The topic tier's liveness probes answer from the in-process oracle, not
+	// `session-liveness.py`. The sources are the daemon's own — the same registry,
+	// heartbeat store, process table and transcript tree the `/liveness/oracle`
+	// route reads — so one definition of liveness serves both.
+	keepaliveOracleSources = pkg.OracleProbeSources{
+		Registry:   pkg.NewSessionIdentityRegistry(""),
+		Heartbeats: heartbeats,
+		PS:         pkg.NewPsReader(pkg.OraclePsTimeout),
+		Cluster:    pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
+		Transcript: pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
+	}
 	startLifecycleJobs(
 		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
 	)
@@ -49,12 +62,11 @@ func startTickJobs(
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
 //
-// Assembly reads the configured vaults through a `vault-cli config list` child
-// bounded by vaultListTimeout (2 s). That read is transiently slow right after a
-// daemon start — measured 2026-12-08: killed at the 2 s bound from the 05:55:13
-// start until 08:25, then healthy again at 08:25/08:40 — so giving up on the
-// first failure disables the whole keepalive leg (and the dead-worker resumer)
-// for the daemon's entire lifetime, long after the read recovers.
+// Assembly reads the configured vaults from vault-api. That read can be
+// transiently slow right after a daemon start — measured 2026-12-08: failing from
+// the 05:55:13 start until 08:25, then healthy again at 08:25/08:40 — so giving up
+// on the first failure disables the whole keepalive leg (and the dead-worker
+// resumer) for the daemon's entire lifetime, long after the read recovers.
 const (
 	keepaliveAssemblyRetryInitial = 15 * time.Second
 	keepaliveAssemblyRetryMax     = 2 * time.Minute
@@ -310,10 +322,39 @@ func newKeepaliveJob(
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now, logf)
 
 	return &pkg.KeepaliveJob{
-		PreSteps:   []func(context.Context) error{newPendingDrain(registry, store, now)},
+		PreSteps: []func(context.Context) error{
+			newPendingDrain(registry, store, now),
+			newRestartDeferralDrain(act, store, now, logf),
+		},
 		Procedures: procedures,
 		Logf:       logf,
 	}, nil
+}
+
+// newRestartDeferralDrain is the pre-step that re-attempts a restart whose pane
+// composer was busy when the act first ran. It is a PreStep, not a procedure,
+// because the deferral is work owed from a PRIOR tick — the same shape as the
+// pending-resume drain beside it. A successful re-attempt logs
+// `action=drain-pending result=restarted id=<uuid>`.
+func newRestartDeferralDrain(
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+	store pkg.PendingRecordStore,
+	now libtime.CurrentDateTimeGetter,
+	logf func(string),
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		restart := func(ctx context.Context, pending pkg.PendingRecord) error {
+			return act(ctx, "restart", pkg.LapsedManagerDecision{
+				Verdict:   "restart",
+				SessionID: pending.SessionID,
+				VaultPath: pending.Vault,
+				Name:      pending.Task,
+				Branch:    pending.Branch,
+			})
+		}
+		_, err := pkg.DrainRestartDeferrals(ctx, store, restart, pkg.DefaultPendingRecordMaxAge, now, logf)
+		return err
+	}
 }
 
 // newKeepaliveProcedures wires the seven keep-alive procedures.
@@ -335,6 +376,24 @@ func newKeepaliveProcedures(
 	// instance, so the run's transport counter describes this leg's downloads and
 	// not the flagged tick's.
 	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	// parkNudgeAnchor is the `sid → anchored task` join the park-nudge anchor gate
+	// needs: without it the nudge text carries the `<your anchored task>`
+	// placeholder and a session no task claims would still be nudged.
+	// The names are deduped and normalised the same way the reaper does: two
+	// families may serve the same vault, and a repeated or empty name would make
+	// the resolver list the same vault twice per tick or fail outright — which
+	// silently suppresses every park nudge for those sessions.
+	vaultNames := make([]string, 0, len(filtered))
+	seenVault := map[string]bool{}
+	for _, v := range filtered {
+		name := vaultNameOf(v.Name, v.Path)
+		if name == "" || seenVault[name] {
+			continue
+		}
+		seenVault[name] = true
+		vaultNames = append(vaultNames, name)
+	}
+	parkNudgeAnchor := pkg.NewVaultAPIAnchoredTaskResolver(keepaliveVaultAPI, vaultNames)
 	return []pkg.KeepaliveProcedure{
 		// The tick's own reading of the hold store: it acts on nothing, and exists so
 		// the port has a line that can prove it is wired. A hold gates the other
@@ -399,14 +458,14 @@ func newKeepaliveProcedures(
 			Resume:  newDueParkResume(filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
-			Nudges: newParkNudges(filtered),
+			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
 			Marker: newStoodDownMarker(registry, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(keepaliveScript("stalled-tab-restart.py"), filtered),
+			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), filtered),
 		},
 	}
 }
@@ -635,8 +694,12 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 // newTopicKeepaliveSessionProbe builds the liveness instrument the topic tier's
 // decision and its later-tick record both read. A package var so a fixture can
 // substitute a verdict without a live fleet.
+// keepaliveOracleSources is set once in startTickJobs, which is the only place
+// the daemon's registry, heartbeat store and clock are all in scope.
+var keepaliveOracleSources pkg.OracleProbeSources
+
 var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
-	return pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+	return pkg.NewInProcessSessionLivenessProbe(keepaliveOracleSources)
 }
 
 // newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
@@ -652,7 +715,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
 		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
-		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
+		pkg.NewInProcessLiveSessionNamesProbeDefault(),
 	)
 	decider.Dir = dir
 	return decider
@@ -802,32 +865,145 @@ func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pk
 	}
 }
 
-// newParkNudges runs session-activity.py then park-nudge.py (global, once).
-func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge, error) {
+// newParkNudges runs session-activity.py then the Go park-nudge decision.
+func newParkNudges(
+	filtered []pkg.Vault,
+	anchor pkg.AnchoredTaskResolver,
+	now libtime.CurrentDateTimeGetter,
+) func(context.Context) ([]pkg.ParkNudge, error) {
 	return func(ctx context.Context) ([]pkg.ParkNudge, error) {
 		if len(filtered) == 0 {
 			return nil, nil
 		}
-		activity := filepath.Join(filtered[0].Path, ".claude", "scripts", "session-activity.py")
-		out, _, runErr := pkg.NewKeepaliveScriptRunner(activity)(ctx, "--json")
+		out, _, runErr := pkg.NewKeepaliveScriptRunner(parkNudgeActivityPath())(ctx, "--json")
 		if runErr != nil {
 			return nil, runErr
 		}
-		tmp, tmpErr := os.CreateTemp("", "keepalive-activity-*.json")
-		if tmpErr != nil {
-			return nil, tmpErr
+		opts, optErr := parkNudgeOptions(ctx, anchor, now)
+		if optErr != nil {
+			return nil, optErr
 		}
-		defer os.Remove(tmp.Name())
-		if _, writeErr := tmp.WriteString(out); writeErr != nil {
-			return nil, writeErr
+		res, evalErr := parknudge.Run(ctx, []byte(out), opts, parknudge.DefaultLedgerPath(), false)
+		if evalErr != nil {
+			return nil, evalErr
 		}
-		_ = tmp.Close()
-		nudgeOut, _, nudgeErr := keepaliveScript("park-nudge.py")(ctx, "--activity", tmp.Name(), "--json")
-		if nudgeErr != nil {
-			return nil, nudgeErr
+		nudges := make([]pkg.ParkNudge, 0, len(res.Nudges))
+		for _, n := range res.Nudges {
+			nudges = append(nudges, pkg.ParkNudge{SessionID: n.SID, Name: n.Name, Message: n.Message})
 		}
-		return pkg.ParseParkNudges(ctx, nudgeOut)
+		return nudges, nil
 	}
+}
+
+// parkNudgeActivityPath is the installed `session-activity.py` probe the
+// park-nudge decision reads.
+//
+// ⚠️ Never `filtered[0].Path`: the vault-api list's first entry is `private-boss`,
+// which carries no `.claude/scripts/session-activity.py`, so the script exited
+// non-zero with empty stdout and every tick logged `result=error reason=read park
+// nudges failed: activity reading unreadable: unexpected end of JSON input`
+// (measured 2026-12-15 on v0.502.0). The installed copy is the one the fleet's
+// own install step keeps in sync (see pkg/sessioncensus).
+func parkNudgeActivityPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "bin", "session-activity.py")
+}
+
+// parkNudgeOptions assembles the park-nudge inputs: the 900 s threshold, the
+// park-event store's future watches, the manager-tier test and the anchor join.
+func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver, now libtime.CurrentDateTimeGetter) (parknudge.Options, error) {
+	opts := parknudge.Options{
+		LimitSeconds:  parkevent.ThresholdSeconds,
+		ParkEventPath: "park-event",
+		ExitScript:    parkNudgeSelfExitPath(),
+	}
+	store, storeErr := parkevent.NewStore(ctx)
+	if storeErr != nil {
+		return opts, storeErr
+	}
+	current := now.Now().Time()
+	parks := map[string]string{}
+	watches, _ := store.All()
+	for _, w := range watches {
+		if w == nil || !parkevent.IsFuture(w.RecheckAt, current) {
+			continue
+		}
+		for _, sid := range w.Sessions {
+			if sid != "" {
+				parks[sid] = w.RecheckAt
+			}
+		}
+	}
+	opts.Parks = parks
+	opts.Tier = parkNudgeTier(ctx)
+	if anchor != nil {
+		opts.Anchor = func(ctx context.Context, sid string) (*string, error) {
+			task, err := anchor.Resolve(ctx, sid)
+			if err != nil {
+				return nil, err
+			}
+			if task.Matches != 1 || task.Path == "" {
+				return nil, nil
+			}
+			name := strings.TrimSuffix(filepath.Base(task.Path), ".md")
+			return &name, nil
+		}
+	}
+	return opts, nil
+}
+
+// parkNudgeTier builds the manager-tier test's input: the armed manager sessions
+// from manager-liveness, the cadence slugs on disk, and the --slug state reader.
+func parkNudgeTier(ctx context.Context) *parknudge.Tier {
+	tier := &parknudge.Tier{Sessions: map[string]string{}, Slugs: map[string]struct{}{}}
+	if out, _, err := managerLivenessRunner()(ctx, "--json", "--sessions"); err == nil {
+		var view struct {
+			Sessions map[string]string `json:"sessions"`
+		}
+		if json.Unmarshal([]byte(out), &view) == nil && view.Sessions != nil {
+			tier.Sessions = view.Sessions
+		}
+	}
+	stateDir := os.Getenv("MANAGER_LIVENESS_STATE_DIR")
+	if stateDir == "" {
+		home, _ := os.UserHomeDir()
+		stateDir = filepath.Join(home, ".claude", "state", "sweep-gate")
+	}
+	if entries, err := os.ReadDir(stateDir); err == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".cadence") {
+				tier.Slugs[strings.TrimSuffix(e.Name(), ".cadence")] = struct{}{}
+			}
+		}
+	}
+	tier.StateOf = func(ctx context.Context, slug string) (string, string, bool) {
+		out, _, err := managerLivenessRunner()(ctx, "--json", "--slug", slug)
+		if err != nil {
+			return "", "", false
+		}
+		var view struct {
+			State  string `json:"state"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal([]byte(out), &view) != nil || view.State == "" {
+			return "", "", false
+		}
+		return view.State, view.Detail, true
+	}
+	return tier
+}
+
+// parkNudgeSelfExitPath is the `session-self-exit.py` path handed to the
+// recipient: $VAULT_CLI_SCRIPTS when it holds the file, else the vault-cli
+// marketplace clone — never a cache-version directory.
+func parkNudgeSelfExitPath() string {
+	if dir := os.Getenv("VAULT_CLI_SCRIPTS"); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, "session-self-exit.py")); err == nil {
+			return filepath.Join(dir, "session-self-exit.py")
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "plugins", "marketplaces", "vault-cli", "scripts", "session-self-exit.py")
 }
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its
@@ -868,13 +1044,18 @@ func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func
 
 // newStalledTabRows builds the stalled-tab row source: the fleet snapshot's rows
 // with stall_count >= 2, goal/topic pages excluded by resolved page kind, each
-// driven through `stalled-tab-restart.py --dry-run`.
+// driven through the in-process `stalledtabs` leg.
 //
-// ⚠️ **`--dry-run` is mandatory, not caution** — without it the script acts on any
-// row reading `idle` at call time, making the forbidden unattended restart
-// reachable through the snapshot-to-call window. ⚠️ **`--allow-busy-lapse` is NEVER
-// passed**: the operator ruled (2026-11-12) that it stays their own judgement, so
-// the script's answered path is the only call site that carries it.
+// ⚠️ **The leg's unattended path is a dry run by construction**, not by a flag —
+// `stalledtabs.act` always probes the executor with `--reason lapse --dry-run`
+// before it does anything else, so a row that flipped to `idle` between the
+// snapshot and the call cannot be restarted by a round that was only trying to
+// report a refusal. There is no `--dry-run` argument to pass: the Python script
+// this leg replaces never accepted one, and the tick's previous
+// `--dry-run` made argparse exit 2 on every stalled row, which
+// `ParseStalledTabRows` then read as `cannot-tell`. ⚠️ **`--restart-allow-busy` is
+// NEVER passed from here**: the operator ruled (2026-11-12) that it stays their
+// own judgement, so the leg's answered path is the only call site that carries it.
 func newStalledTabRows(
 	run pkg.KeepaliveScriptRunner,
 	vaults []pkg.Vault,
@@ -1000,7 +1181,6 @@ func stalledRowsForSession(
 	out, _, runErr := run(ctx,
 		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(pagePath),
 		"--session-id", sessionID, "--stall-count", strconv.Itoa(row.StallCount),
-		"--dry-run",
 	)
 	if runErr != nil {
 		return undecidable

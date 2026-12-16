@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Package | `pkg/hook` |
-| Entry point | `cmd/hook` → `~/.claude/hooks/hook` |
-| Registered | `~/.claude/settings.json` → `PreToolUse` on `*`, as `hook \|\| exit 2` |
+| Entry point | `cmd/hook` → `/opt/homebrew/bin/claude-supervisor-hook` (the `claude-wrapper` cask) |
+| Registered | `~/.claude/settings.json` → `PreToolUse` on `*`, as `claude-supervisor-hook \|\| exit 2` |
 | Fails | **closed** — a binary that cannot answer refuses every tool call |
 | Tests | `pkg/hook/*_test.go` (Ginkgo), `make precommit` |
-| Installed by | `make install-hook` (`scripts/install-hook.sh`) |
+| Installed by | `brew install --cask claude-wrapper` (dev fallback: `make install-hook` → `~/.claude/hooks/hook`) |
 
 This page is the extension guide: what decides a command, how to teach the guard a
 new shape, and how to prove the change without regressing anything.

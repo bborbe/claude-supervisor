@@ -86,7 +86,9 @@ def store_get(path):
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(f"{STORE}{path}", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=STORE_TIMEOUT) as resp:
+        with urllib.request.urlopen(
+            req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
+        ) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as err:
         if err.code == 404:
@@ -194,6 +196,9 @@ def load_sibling(filename):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+store_tls = load_sibling("store-tls.py")
 
 
 def refuse(reason, detail):

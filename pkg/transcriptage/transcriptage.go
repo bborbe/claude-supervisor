@@ -67,13 +67,12 @@ type ageReading struct {
 // project dirs — ~500 k lstat calls, the largest syscall cost of a fleet-board render.
 // One listing answers every id. The mtime itself is still read fresh per id.
 type Reader struct {
-	cfg      Config
-	dir      string
-	now      func() time.Time
-	index    map[string][]string
-	indexed  bool
-	indexNil bool
-	ages     map[string]ageReading
+	cfg     Config
+	dir     string
+	now     func() time.Time
+	index   map[string][]string
+	indexed bool
+	ages    map[string]ageReading
 }
 
 // New builds a reader.
@@ -114,6 +113,75 @@ func (r *Reader) Age(sessionID string) (float64, bool) {
 	}
 	r.ages[sessionID] = ageReading{age: age, failed: failed}
 	return age, failed
+}
+
+// TranscriptPath returns the newest transcript file for a session id.
+//
+// The board's closer readers need the FILE, not its age: `📌 Task:` and `👤 You:`
+// are read from the current turn's tail. The join must be the same one Age uses, or
+// the two readers can disagree about which file is the session's.
+func (r *Reader) TranscriptPath(sid string) (string, bool) {
+	var paths []string
+	if index := r.transcriptIndex(); index != nil {
+		paths = index[sid]
+	} else {
+		globbed, err := filepath.Glob(filepath.Join(r.dir, "*", sid+".jsonl"))
+		if err != nil {
+			return "", false
+		}
+		paths = globbed
+	}
+	best := ""
+	var newest time.Time
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if best == "" || info.ModTime().After(newest) {
+			best, newest = path, info.ModTime()
+		}
+	}
+	return best, best != ""
+}
+
+// FreshIDs returns the session ids whose transcript was written within window.
+//
+// This is the independently-derived half of the board's coverage assertion, ported
+// from `scripts/fleet-board.py`'s `transcript_fresh_ids()`. It reads the transcript
+// tree and never the registry, because a control that re-reads the source it is
+// checking proves nothing. A walk that fails returns an empty set: "no fresh id" is
+// the only answer that cannot make a dropped row look checked.
+func (r *Reader) FreshIDs(window time.Duration) map[string]bool {
+	out := map[string]bool{}
+	projects, err := os.ReadDir(r.dir)
+	if err != nil {
+		return out
+	}
+	cutoff := r.now().Add(-window)
+	for _, project := range projects {
+		if !project.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(r.dir, project.Name()))
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			if info.ModTime().After(cutoff) {
+				out[strings.TrimSuffix(name, ".jsonl")] = true
+			}
+		}
+	}
+	return out
 }
 
 // AgesRow is one `--ages` row.

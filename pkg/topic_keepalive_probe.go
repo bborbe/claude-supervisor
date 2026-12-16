@@ -26,7 +26,7 @@ const (
 	// tick. The source's own `PROBE_TIMEOUT` is the same 30 seconds.
 	topicProbeTimeout = 30 * time.Second
 	// SessionLivenessScript is the liveness instrument.
-	SessionLivenessScript = SupervisorScriptsDir + "/session-liveness.py"
+	SessionLivenessScript = SupervisorScriptsDir + "/liveness-oracle.py"
 )
 
 // sessionVerdictByExit is `session-liveness.py`'s documented contract: the EXIT

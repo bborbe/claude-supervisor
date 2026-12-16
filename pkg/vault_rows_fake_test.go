@@ -24,6 +24,10 @@ type fakeVaultTaskRows struct {
 	rows map[string][]VaultAPIRow
 	// kind is the kind `rows` is served for. "" means "task".
 	kind string
+	// byKind, when non-nil, serves a separate row set per kind and takes precedence
+	// over rows. A reader that asks several kinds (the crashed-manager scan asks
+	// goal and topic) needs this; a single-kind fixture leaves it nil.
+	byKind map[string]map[string][]VaultAPIRow
 	// err, when set, is returned for every call — the outage case a reader must
 	// fail closed on.
 	err error
@@ -51,6 +55,9 @@ func (f *fakeVaultTaskRows) ListVault(
 	served := f.kind
 	if served == "" {
 		served = "task"
+	}
+	if f.byKind != nil {
+		return f.byKind[kind][vault], nil
 	}
 	if kind != served {
 		return nil, nil

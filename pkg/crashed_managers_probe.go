@@ -31,7 +31,7 @@ const (
 	// crashedPostTimeout bounds the card post. The source's own POST_TIMEOUT is 60.
 	crashedPostTimeout = 60 * time.Second
 
-	crashedSessionLivenessScript   = SupervisorScriptsDir + "/session-liveness.py"
+	crashedSessionLivenessScript   = SupervisorScriptsDir + "/liveness-oracle.py"
 	crashedAttentionAskScript      = SupervisorScriptsDir + "/attention-ask.py"
 	crashedStateDirEnv             = "MANAGER_LIVENESS_STATE_DIR"
 	crashedAttentionPostRefusedFmt = "attention-ask.py refused: %s"

@@ -779,9 +779,19 @@ class TestCliRefusals(unittest.TestCase):
         self.assertIn("nothing was closed because nothing is running", done.stdout)
 
     def test_ambiguous_pid(self):
-        """Two registry entries claiming one session id are refused, never guessed at."""
-        self._registry(pid=4242)
-        self._registry(pid=4343)
+        """Two registry entries claiming one session id are refused, never guessed at.
+
+        ⚠️ **The pids are above both platforms' `pid_max` on purpose.** `pid_alive` probes the
+        real process table, and `resolve_owned_target` returns the single LIVE claimant as the
+        owner — so a plausible-looking fixture pid that happens to exist on the host (a busy CI
+        runner has thousands) turns "two dead claimants" into "one live owner", and the verb
+        then fails at the pane join instead of refusing `ambiguous-pid`. Measured 2026-12-13:
+        this passed locally and failed on CI with `no single live pane maps to it (wezterm cli
+        list unavailable)`. A pid beyond `pid_max` (4194304 on Linux, 99999 on macOS) can never
+        be alive, so the fixture tests the ambiguity rather than the host's process table.
+        """
+        self._registry(pid=999999999)
+        self._registry(pid=999999998)
         done = self._run()
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout.splitlines()[0], "ambiguous-pid")
@@ -1359,10 +1369,24 @@ class TestPageVerdict(unittest.TestCase):
         self.assertEqual(refusal, "task-not-terminal")
         self.assertIn("still holds it", detail)
 
-    def test_hold_is_not_a_goal_end_state(self):
-        """Unlike a task, a goal on `hold` is still its manager's — parked, not finished."""
-        refusal, _ = self._verdict(status="hold")
-        self.assertEqual(refusal, "task-not-terminal")
+    def test_hold_closes_for_goal_and_topic(self):
+        """A goal or topic on `hold` closes: it is the operator's park, not live work.
+
+        The row keeps its flag and its `running` field, so the flagged tick reopens it when
+        the hold is lifted — leaving the session alive only costs a fleet slot. Refusing it
+        was the dead branch: the tick offers the row as `reason=hold`, and a
+        `task-not-terminal` answer meant a held goal or topic was never auto-closed.
+        """
+        for kind in ("goal", "topic"):
+            with self.subTest(kind=kind):
+                self.assertIsNone(self._verdict(kind=kind, status="hold"))
+
+    def test_live_statuses_still_refuse(self):
+        """`hold` closing must not widen to the statuses that mean work is in flight."""
+        for status in ("in_progress", "next", "backlog", "planning", ""):
+            with self.subTest(status=status):
+                refusal, _ = self._verdict(status=status)
+                self.assertEqual(refusal, "task-not-terminal")
 
     def test_completed_and_aborted_pass(self):
         self.assertIsNone(self._verdict(status="completed"))

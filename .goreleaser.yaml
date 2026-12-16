@@ -22,9 +22,39 @@ builds:
     # from the embedded module info (`go version -m`). See docs/releasing-*.md.
     ldflags:
       - -s -w
+    # ⚠️ NO build-time signing hook, deliberately. It used to run
+    # `scripts/sign-darwin.sh`, which aborts when RELEASE_SIGN_ID is unset — so a
+    # builder without the login-keychain identity (every CI runner) failed the whole
+    # release and published zero assets (measured 2026-12-14, v0.485.0–v0.486.1).
+    # The identity never leaves the operator's Mac, so signing happens AFTER the
+    # cask installs the binary: see `homebrew_casks[0].hooks.post.install_steps`.
 
+  # The PreToolUse guard every Claude session runs on every tool call. It used to be
+  # a locally built file at `~/.claude/hooks/hook` (`make install-hook`), which a
+  # `~/.claude` git operation could wipe mid-session — every tool call then failed
+  # `hook || exit 2` (measured 2026-12-15). Shipping it in the same cask gives it the
+  # repo's release cadence and a versioned path outside any working tree.
+  - id: hook
+    binary: claude-supervisor-hook
+    main: ./cmd/hook
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+# ONE archive per os/arch carrying both binaries: a cask has a single url/sha256 per
+# platform, so binaries installed by one cask must live in the same archive.
 archives:
   - id: claude-wrapper
+    ids:
+      - claude-wrapper
+      - hook
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
@@ -61,11 +91,61 @@ homebrew_casks:
     commit_author:
       name: goreleaser-bot
       email: goreleaser@benjamin-borbe.de
-    # The binary is signed locally with a self-signed identity, not notarised, so
-    # strip the download quarantine or the first launch hits Gatekeeper.
+    # Both binaries ship in the same cask and archive: the daemon and the PreToolUse
+    # hook every Claude session runs on every tool call. `binaries` is the
+    # multi-binary key — every name listed is installed into the cask's bin.
+    binaries:
+      - claude-wrapper
+      - claude-supervisor-hook
+    # The binary is signed with a local self-signed identity, not notarised, so a
+    # download quarantine makes Gatekeeper refuse the exec BEFORE `main`: the process
+    # exists with a pid and a handful of descriptors, never binds its listener, and
+    # `--version` never returns. Measured 2026-12-14 on v0.484.2: EXIT=124, 7 file
+    # descriptors, no sockets, empty stdout and stderr — while the same file with the
+    # xattr removed prints and exits 0. launchd reports the job `running` throughout,
+    # so the fleet loses its supervisor while nothing looks wrong.
+    #
+    # Steps, in order, so an install can no longer end with a dead daemon and the
+    # installed binary carries the local signature:
+    #   1. strip, then ASSERT the xattr is gone. The strip's own exit code cannot be
+    #      the gate — `xattr -d` fails when there was nothing to remove, which would
+    #      fail every clean install — so the assertion on `xattr -p` decides.
+    #   2. sign with the local identity, when this Mac has it. The CI build ships
+    #      ad-hoc-signed bytes because the identity never leaves the login keychain;
+    #      signing here is what gives the installed binary the stable certificate-leaf
+    #      designated requirement that a TCC grant (Full Disk Access) is pinned to, so
+    #      an upgrade keeps the grant instead of asking for it again.
+    #      ⚠️ It SKIPS when the identity is absent, so an install on another machine
+    #      still works; it fails only when the identity IS present and codesign fails,
+    #      because a silent failure there is exactly the upgrade that loses FDA.
+    #      ⚠️ Do NOT pre-check with `security find-identity -p codesigning`: that policy
+    #      filter does not list a self-signed cert without the code-signing EKU, even
+    #      though `codesign --sign <sha1>` resolves it fine — so the check took the
+    #      "leave as shipped" branch on every install and shipped an ad-hoc binary on
+    #      the one Mac that holds the identity (measured 2026-12-14: v0.489.1 and
+    #      v0.490.0 both `Identifier=a.out`). Attempt the sign directly and branch on
+    #      its failure instead.
+    #      ⚠️ The first run may raise a keychain prompt — answer it once with
+    #      "Always Allow". The fingerprint, not the common name, is required: the
+    #      login keychain holds two certificates whose CN is `bborbe local codesign`
+    #      (one untrusted), so `codesign -s "bborbe local codesign"` is ambiguous.
+    #   3. There is deliberately no `--version` probe. It used to run the staged
+    #      binary under a 10 s bound so a binary that blocks before `main` failed the
+    #      install — but the probe executes the binary, and inside Homebrew's sandbox
+    #      step 2 cannot reach the login keychain, so the staged copy is still
+    #      ad-hoc signed. Gatekeeper then blocks that exec (a dialog, or a scan that
+    #      outlasts the bound), the bound SIGKILLs it (exit 137), and `brew upgrade`
+    #      reverts the install (measured 2026-12-14: 0.493.0 -> 0.495.1 at 19:28
+    #      and 0.495.1 -> 0.495.2 at 19:59). Signing happens after the install — the
+    #      local-autosign watcher, and the launchd shim's sign-local-binary before
+    #      exec — so the probe only ever ran on unsigned bytes. A binary that blocks
+    #      before `main` is caught by `make version-smoke` in CI instead.
     hooks:
       post:
         install_steps: |
           on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/claude-wrapper"], must_succeed: false
+            run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
+            run "/bin/sh", args: ["-c", "id=21185E9CA24A1E2B84DF37409BEF57F160CDDE60; out=$(/usr/bin/codesign --force --sign \"$id\" --identifier de.bborbe.claude-wrapper \"$1\" 2>&1); rc=$?; if [ \"$rc\" -eq 0 ]; then /usr/bin/codesign --verify --strict \"$1\" || exit 1; else case \"$out\" in *\"no identity found\"*|*\"could not be found in the keychain\"*|*\"unable to find identity\"*) echo 'release identity not present on this machine — leaving the binary as shipped'; exit 0;; *) echo \"$out\" >&2; exit 1;; esac; fi", "sh", "{{ .StagedPath }}/claude-wrapper"], must_succeed: true
+            run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{ .StagedPath }}/claude-supervisor-hook"], must_succeed: true
+            run "/bin/sh", args: ["-c", "id=21185E9CA24A1E2B84DF37409BEF57F160CDDE60; out=$(/usr/bin/codesign --force --sign \"$id\" --identifier de.bborbe.claude-supervisor-hook \"$1\" 2>&1); rc=$?; if [ \"$rc\" -eq 0 ]; then /usr/bin/codesign --verify --strict \"$1\" || exit 1; else case \"$out\" in *\"no identity found\"*|*\"could not be found in the keychain\"*|*\"unable to find identity\"*) echo 'release identity not present on this machine — leaving the binary as shipped'; exit 0;; *) echo \"$out\" >&2; exit 1;; esac; fi", "sh", "{{ .StagedPath }}/claude-supervisor-hook"], must_succeed: true
           end

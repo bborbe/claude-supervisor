@@ -182,7 +182,7 @@ LIVE, ABSENT, UNKNOWN, AMBIGUOUS = 0, 1, 2, 3
 # ⚠️ **Deliberately not 2.** argparse already exits 2 for its own usage errors (`--check` with
 # no value at all), and `_check` returns UNKNOWN (2) for a zero-length argument. Three facts,
 # three codes — reusing 2 would make a malformed VALUE indistinguishable from a missing one.
-# `scripts/inbox.py` returns 4 for its own refusal, so the code is precedented in this tree.
+# the inbox view returns 4 for its own refusal, so the code is precedented in this tree.
 MALFORMED = 4
 
 # Why a registry-live session has no LIVE row at the endpoint — a CLOSED set, because a
@@ -452,6 +452,21 @@ def _cluster_reachable():
         return None
 
 
+_STORE_TLS = None
+
+
+def _store_tls():
+    """Import `store-tls.py` once — the shared attention-store TLS resolver."""
+    global _STORE_TLS
+    if _STORE_TLS is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "store-tls.py")
+        spec = importlib.util.spec_from_file_location("store_tls", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _STORE_TLS = mod
+    return _STORE_TLS
+
+
 def _get_json(url, timeout=_HTTP_TIMEOUT):
     """`(status, payload)` for a GET. Raises `OSError`/`ValueError` when the read could not run.
 
@@ -463,7 +478,9 @@ def _get_json(url, timeout=_HTTP_TIMEOUT):
     """
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(
+            req, timeout=timeout, context=_store_tls()._ssl_context()
+        ) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw.strip() else None)
     except urllib.error.HTTPError as exc:
@@ -559,7 +576,9 @@ def _oracle_rows():
             return _ORACLE_CACHE["rows"]
         rows = None
         try:
-            with urllib.request.urlopen(_oracle_url(), timeout=_ORACLE_TIMEOUT) as resp:
+            with urllib.request.urlopen(
+                _oracle_url(), timeout=_ORACLE_TIMEOUT, context=_store_tls()._ssl_context()
+            ) as resp:
                 if resp.status == 200:
                     payload = json.loads(resp.read().decode("utf-8"))
                     if isinstance(payload, list):

@@ -39,10 +39,27 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import pathlib
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
+
+
+#: The declared-wait reader is the Go subcommand now, so every suite that drives a
+#: caller end-to-end needs a real binary. Build one once and point the callers at it;
+#: without this they resolve the installed cask, which has no such subcommand yet.
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="declared-wait-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "open-queue.py")
@@ -818,3 +835,49 @@ class PriorWaitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StanddownOrderingTest(unittest.TestCase):
+    """`open-queue`'s OWN call paths for the stop-ordering rule.
+
+    Ported from `test_standdown_order.py`'s
+    `test_open_queue_skips_the_stop_and_opens_the_reflag` and
+    `test_guards_report_stopped_only_for_the_stop_after_flag_row`. Both assert a reader
+    rather than the shared module: the reopen has to reach the PREDICATE and the
+    SELECTION surface, or a re-flagged row stays shut while the rule itself reads correct.
+
+    The two pairs are the measured 2026-11-24 case and differ ONLY in which instant is
+    later: `STOPPED_AFTER_FLAG` is a stop strictly newer than the flag (skip),
+    `FLAG_AFTER_STOP` is the operator's later word (open).
+    """
+
+    STOPPED_AFTER_FLAG = ("2026-11-24T18:05:33+01:00", "2026-11-24T17:10:00+01:00")
+    FLAG_AFTER_STOP = ("2026-11-24T18:05:33+01:00", "2026-11-24T19:36:58.408271+01:00")
+
+    @staticmethod
+    def page(stop_date, flag_set_at):
+        return (
+            "---\n"
+            "status: in_progress\n"
+            "phase: execution\n"
+            "priority: 2\n"
+            f"stopped: true\n"
+            f"stop_date: {stop_date}\n"
+            f"flag_set_at: {flag_set_at}\n"
+            "flag: true\n"
+            "flag_set_by: operator\n"
+            "---\n"
+            "Tags: [[Task]]\n"
+        )
+
+    def block(self, pair):
+        return oq.frontmatter(self.page(*pair))
+
+    def test_is_stopped_skips_the_stop_and_opens_the_reflag(self):
+        self.assertTrue(oq.is_stopped(self.block(self.STOPPED_AFTER_FLAG)))
+        self.assertFalse(oq.is_stopped(self.block(self.FLAG_AFTER_STOP)))
+
+    def test_guards_report_stopped_only_for_the_stop_after_flag_row(self):
+        today = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(oq.guards(self.block(self.STOPPED_AFTER_FLAG), today), "stopped")
+        self.assertIsNone(oq.guards(self.block(self.FLAG_AFTER_STOP), today))
