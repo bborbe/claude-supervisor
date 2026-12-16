@@ -102,6 +102,11 @@ type SpawnOptions struct {
 	// server applies. A file that cannot be read refuses the spawn rather than
 	// quietly becoming "no override".
 	Policy string `json:"policy"`
+	// Multiplexer names a PTY multiplexer the wrapper owns and runs the child
+	// under: `tmux` spawns an interactive claude in a tmux pane on a socket this
+	// daemon holds (the server is a foreground child, so its parent pid is the
+	// daemon's). Empty keeps the headless stream-json child.
+	Multiplexer string `json:"multiplexer,omitempty"`
 	// Mode is "headless" or "interactive". Empty means headless, which is what
 	// every wrapper child is today.
 	//
@@ -382,6 +387,9 @@ func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session,
 			return nil, err
 		}
 		defer s.release(id)
+	}
+	if options.Multiplexer != "" {
+		return s.spawnPTY(ctx, id, options)
 	}
 	c, err := s.startChild(ctx, id, options)
 	if err != nil {
