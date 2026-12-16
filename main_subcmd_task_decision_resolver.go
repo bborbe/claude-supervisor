@@ -6,9 +6,12 @@ package main
 
 import (
 	"context"
+	stderrors "errors"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -48,17 +51,24 @@ var decisionTaskFields = []string{
 
 // decisionVaultClient is decisionresolve's vault-api reader.
 //
-// Rows come from the task list, the task body from the typed record endpoint, and
-// each decision record from GET /api/v1/decisions/{name}. The record NAMES are the
-// one thing vault-api cannot list yet, so they are read from the `40 Decisions`
-// directories under the root — the same directory walk the resolver made, now used
-// only to learn which names to ask for.
+// Rows come from the vault-scoped task list, the task body from the typed record
+// endpoint, and each decision record from GET /api/v1/decisions/{name}. The record
+// NAMES are the one thing vault-api cannot list yet, so they are read from the
+// `40 Decisions` directories under the root — the same directory walk the resolver
+// made, now used only to learn which names to ask for.
+//
+// The vault list and the task rows are cached per root: one resolve calls TaskRows
+// twice (the session scan, then Resolve), and re-downloading the rows would double
+// the read.
 type decisionVaultClient struct {
 	client pkg.HTTPVaultAPIClient
-	// vaultsUnderRoot caches the vault names rooted under the last root asked
-	// about, so one resolve issues one vault-list read rather than one per call.
+	// vaultsRoot and vaults cache the vault names rooted under the last root
+	// asked about, sorted.
 	vaultsRoot string
-	vaults     map[string]bool
+	vaults     []string
+	// rowsRoot and rows cache the task rows for the last root asked about.
+	rowsRoot string
+	rows     []decisionresolve.TaskRow
 }
 
 // newDecisionVaultClient builds the reader pointed at the local vault-api.
@@ -79,31 +89,41 @@ func (c *decisionVaultClient) TaskRows(
 	ctx context.Context,
 	root string,
 ) ([]decisionresolve.TaskRow, error) {
-	rows, err := c.client.ListFields(ctx, "task", decisionTaskFields)
+	want := realPath(root)
+	if c.rows != nil && c.rowsRoot == want {
+		return c.rows, nil
+	}
+	vaults, err := c.vaultsUnderRoot(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	under, err := c.vaultsUnderRoot(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]decisionresolve.TaskRow, 0, len(rows))
-	for _, row := range rows {
-		if !under[row.Vault] {
-			continue
+	out := make([]decisionresolve.TaskRow, 0)
+	for _, vault := range vaults {
+		rows, err := c.client.ListVaultFields(ctx, "task", vault, decisionTaskFields)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, decisionresolve.TaskRow{
-			ID:                row.ID,
-			Title:             row.Title,
-			Path:              row.Path,
-			Vault:             row.Vault,
-			Status:            row.Status,
-			SessionID:         row.SessionID,
-			TaskIdentifier:    row.TaskIdentifier,
-			RequiredDecision:  row.RequiredDecision,
-			WideReachDecision: row.WideReachDecision,
-		})
+		for _, row := range rows {
+			out = append(out, decisionresolve.TaskRow{
+				ID:                row.ID,
+				Title:             row.Title,
+				Path:              row.Path,
+				Vault:             row.Vault,
+				Status:            row.Status,
+				SessionID:         row.SessionID,
+				TaskIdentifier:    row.TaskIdentifier,
+				RequiredDecision:  row.RequiredDecision,
+				WideReachDecision: row.WideReachDecision,
+			})
+		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Vault != out[j].Vault {
+			return out[i].Vault < out[j].Vault
+		}
+		return out[i].Path < out[j].Path
+	})
+	c.rowsRoot, c.rows = want, out
 	return out, nil
 }
 
@@ -151,11 +171,11 @@ func (c *decisionVaultClient) Decisions(
 // decisionRecordNames lists the `40 Decisions` record names under root, sorted per
 // vault directory.
 //
-// ⚠️ Only a missing decision directory is skipped: a directory that exists but
-// cannot be listed is an ERROR, never an empty record set. Skipping it would drop
-// that vault's records from the candidate set and let a task whose accepted record
-// lives there resolve to `none` (allow) on incomplete evidence — the fail-open
-// this package exists to close.
+// ⚠️ Only a MISSING decision directory is skipped: a directory that exists but
+// cannot be stat'ed or listed is an ERROR, never an empty record set. Skipping it
+// would drop that vault's records from the candidate set and let a task whose
+// accepted record lives there resolve to `none` (allow) on incomplete evidence —
+// the fail-open this package exists to close.
 func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -165,7 +185,13 @@ func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 	for _, entry := range entries {
 		dir := filepath.Join(root, entry.Name(), "40 Decisions")
 		info, statErr := os.Stat(dir)
-		if statErr != nil || !info.IsDir() {
+		if statErr != nil {
+			if stderrors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			return nil, errors.Wrapf(ctx, statErr, "cannot stat %s", dir)
+		}
+		if !info.IsDir() {
 			continue
 		}
 		files, readErr := os.ReadDir(dir)
@@ -181,7 +207,8 @@ func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 	return names, nil
 }
 
-// vaultsUnderRoot returns the vault names whose configured root lies under root.
+// vaultsUnderRoot returns the vault names whose configured root lies under root,
+// sorted.
 //
 // The task list serves every attached vault on the machine, including vaults
 // configured outside the resolver's root. The old directory walk saw only root's
@@ -190,7 +217,7 @@ func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
 func (c *decisionVaultClient) vaultsUnderRoot(
 	ctx context.Context,
 	root string,
-) (map[string]bool, error) {
+) ([]string, error) {
 	want := realPath(root)
 	if c.vaults != nil && c.vaultsRoot == want {
 		return c.vaults, nil
@@ -199,13 +226,14 @@ func (c *decisionVaultClient) vaultsUnderRoot(
 	if err != nil {
 		return nil, err
 	}
-	names := make(map[string]bool, len(list))
+	names := make([]string, 0, len(list))
 	for _, vault := range list {
 		path := realPath(vault.Path)
 		if path == want || strings.HasPrefix(path, want+string(filepath.Separator)) {
-			names[vault.Name] = true
+			names = append(names, vault.Name)
 		}
 	}
+	sort.Strings(names)
 	c.vaultsRoot, c.vaults = want, names
 	return names, nil
 }
