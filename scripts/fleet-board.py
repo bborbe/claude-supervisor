@@ -1592,7 +1592,7 @@ def main():
     # ⚠️ **A stamp in the `unknown` state is deliberately NOT a row.** That state means the
     # cluster could not be read, so neither `running` nor `idle` is true of the worker and every
     # bucket would assert something false about it. It is surfaced where it belongs:
-    # `session-liveness.py --check` returns `UNKNOWN` for it, and `UNKNOWN` is what SC4 tests.
+    # `liveness-oracle.py --check` returns `UNKNOWN` for it, and `UNKNOWN` is what SC4 tests.
     beats = _load("live_workers", "live-workers.py").read_live(
         _load("live_workers", "live-workers.py").heartbeat_dir()
     )

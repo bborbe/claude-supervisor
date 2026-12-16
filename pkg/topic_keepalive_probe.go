@@ -15,7 +15,7 @@ import (
 // The two probes the topic keep-alive decision rests on, kept as script
 // adapters for this iteration.
 //
-// ⚠️ **Exec'd, not re-derived.** `session-liveness.py` answers liveness from the
+// ⚠️ **Exec'd, not re-derived.** `liveness-oracle.py` answers liveness from the
 // attention store's heartbeat endpoint with three on-disk fallbacks, and
 // `manager-liveness --state` answers a loop's arm record against a work
 // signal. Re-deriving either in Go would put two definitions of one judgement in
@@ -26,10 +26,10 @@ const (
 	// tick. The source's own `PROBE_TIMEOUT` is the same 30 seconds.
 	topicProbeTimeout = 30 * time.Second
 	// SessionLivenessScript is the liveness instrument.
-	SessionLivenessScript = SupervisorScriptsDir + "/session-liveness.py"
+	SessionLivenessScript = SupervisorScriptsDir + "/liveness-oracle.py"
 )
 
-// sessionVerdictByExit is `session-liveness.py`'s documented contract: the EXIT
+// sessionVerdictByExit is `liveness-oracle.py`'s documented contract: the EXIT
 // CODE, not the text.
 var sessionVerdictByExit = map[int]string{
 	0: SessionVerdictLive,
@@ -45,12 +45,12 @@ var sessionVerdictByExit = map[int]string{
 // is `ABSENT`'s code and every Python traceback's code, and `ABSENT` is the one
 // verdict that authorises a resume — so a crashed instrument would read as a
 // dead manager and a second writer would be started over a live one.
-// `session-liveness.py --check` prints `ABSENT — <message>` to stderr on every
+// `liveness-oracle.py --check` prints `ABSENT — <message>` to stderr on every
 // genuine ABSENT; matched per line and on a word boundary, so `ABSENTEE` and a
 // prose mention do not count.
 var absentWord = regexp.MustCompile(`^ABSENT\b`)
 
-// NewSessionLivenessProbe answers `session-liveness.py --check <id>`.
+// NewSessionLivenessProbe answers `liveness-oracle.py --check <id>`.
 //
 // An unrunnable or hung probe is UNKNOWN, never ABSENT — the source's own rule,
 // and the one that keeps an I/O error from becoming permission to resume.
@@ -115,7 +115,7 @@ func NewLoopStateProbe(invoke ManagerLivenessInvoker) LoopStateProbe {
 	}
 }
 
-// NewLiveSessionNamesProbe answers `session-liveness.py --list --json` with the
+// NewLiveSessionNamesProbe answers `liveness-oracle.py --list --json` with the
 // names LIVE sessions carry.
 //
 // ⚠️ **An unreadable roster is `readable=false`, never an empty list.** "No live

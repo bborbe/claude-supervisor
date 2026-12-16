@@ -29,7 +29,7 @@ import (
 // pin the Go verdicts.
 //
 // The probes are stubbed rather than reimplemented because they are separate
-// ports under the same goal (`session-liveness.py`, `manager-liveness.py`); this
+// ports under the same goal (`liveness-oracle.py`, `manager-liveness.py`); this
 // task owns the decision, not the instruments.
 
 // workerParityFixture is one replayable case: a task page, an optional topic page,
@@ -187,7 +187,7 @@ var _ = ginkgo.Describe("the worker keep-alive parity", func() {
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(os.WriteFile(filepath.Join(dir, name), raw, 0o700)).To(gomega.Succeed())
 		}
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "session-liveness.py"), []byte(`#!/usr/bin/env python3
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "liveness-oracle.py"), []byte(`#!/usr/bin/env python3
 import json, os, sys
 if "--list" in sys.argv:
     names = json.loads(os.environ.get("FIXTURE_ROSTER", "[]"))

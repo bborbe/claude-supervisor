@@ -77,7 +77,7 @@ var livenessWordByState = map[LivenessState]string{
 }
 
 // NewInProcessSessionLivenessProbe answers one session's liveness word from the
-// in-process oracle, replacing the `session-liveness.py --check` exec.
+// in-process oracle, replacing the `liveness-oracle.py --check` exec.
 //
 // The word it returns is the oracle's own answer, not a second judgement: the
 // state→word mapping is the only translation, and `not-live` is the oracle's
@@ -107,7 +107,7 @@ func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe
 		rows := OracleRows(storeRows)
 		// The list route was readable and matched nothing for this id: confirm
 		// against the per-id route before the oracle may licence ABSENT — the
-		// same second look `session-liveness.py --check` pays. Without it
+		// same second look `liveness-oracle.py --check` pays. Without it
 		// OracleVerdict takes its default UNKNOWN branch ("the per-id route did
 		// not answer") and never reaches absentLicensed, whose holder scan is
 		// what answers LIVE for a live process holding an id the store holds no
@@ -220,7 +220,7 @@ type SessionIdentityReader interface {
 }
 
 // NewInProcessLiveSessionNamesProbe answers the names LIVE sessions carry from
-// the identity registry, replacing `session-liveness.py --list --json`.
+// the identity registry, replacing `liveness-oracle.py --list --json`.
 //
 // ⚠️ A live session's FORMER names are included, not only its current one. A
 // manager renamed while live still answers to the name it was spawned under, and

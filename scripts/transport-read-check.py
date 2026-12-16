@@ -72,18 +72,18 @@ SITE_LIST = {
     # holding nothing.
     ("open-items.py", "live_panes"),
     # added 2026-10-01 — the pid-identity probe's `ps -o lstart=` read. It was the first
-    # transport call `session-liveness.py` held: before the identity fix that file only globbed
+    # transport call `liveness-oracle.py` held: before the identity fix that file only globbed
     # the registry and called `os.kill`, neither of which shells out. ⚠️ **It moved with the
     # identity machinery** on 2026-10-08, when the registry read was extracted into
     # `session-identity.py` — the walk derives the site from that file now.
     ("session-identity.py", "_ps_starts"),
-    # added 2026-12-04 — `session-liveness.py`'s process-table read, the channel that licenses
+    # added 2026-12-04 — `liveness-oracle.py`'s process-table read, the channel that licenses
     # LIVE for a session a live pid holds while its record is missing or dead. It carries the
     # three-state contract for the same reason as every other `ps` read here: `None` means the
     # table could not be read (UNKNOWN, never ABSENT), `[]` means read-and-empty (the only
     # shape that may reach ABSENT), and a list means a holder exists. Collapsing `None` into
     # `[]` would turn a wedged `ps` into permission to resume onto a live conversation.
-    ("session-liveness.py", "_ps_table"),
+    ("liveness-oracle.py", "_ps_table"),
     ("stop-probe.py", "gate_processes"),
     # added 2026-11-08 — `reap-idle-headless.py`'s watcher probe: `pgrep -P` plus a
     # `ps -o args=` per child, asking whether a backgrounded command is still running.
@@ -407,7 +407,7 @@ def main():
         ("mmf", "wezterm_panes", ()), ("mmf", "pane_lines", (1,)),
         # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
         # listed. An enumeration entry nothing reaches is a false green for exactly the
-        # read it claims to protect (the `mmf` pair above was found that way), and here
+        # read it claims to protect (a deleted script's pair was found that way), and here
         # the property is load-bearing: `watchers` returning `[]` for an unreadable tree
         # would reap a worker whose background watcher was merely unobservable.
         ("rih", "watchers", (1,)), ("rih", "process_start", (1,)),
@@ -559,7 +559,7 @@ def main():
         # ⚠️ One-directional BY DESIGN, and the gap it leaves is real: the assertion
         # above reads `derived ⊆ SITE_LIST`, never `SITE_LIST ⊆ driven`. An entry
         # listed here but absent from `accessors` is never exercised and this check
-        # stays green — which is exactly how `manager-menu-footer.py`'s two reads
+        # stays green — which is exactly how the deleted menu-footer script's two reads
         # passed 41/41 while being driven by nothing (found by review 2026-10-16,
         # driven now). Closing it needs an explicit not-driven set carrying a reason
         # per entry, because most of SITE_LIST is deliberately not driven: transport
