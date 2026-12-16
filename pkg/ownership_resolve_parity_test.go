@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
 // ownershipFixtureRow is one captured row from scripts/owner.py. `files` are the
@@ -121,7 +119,7 @@ func TestOwnershipResolveParity(t *testing.T) {
 				got := OfPage(
 					context.Background(),
 					probes,
-					ownership.PageSessionID(row.Fm),
+					pageSessionID(row.Fm),
 					row.Subject,
 					row.Branch,
 					row.Vault,

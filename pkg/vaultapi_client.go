@@ -256,6 +256,29 @@ type VaultAPIPage struct {
 	Members []string `json:"members"`
 }
 
+// TopicTags returns the page's `topics:` frontmatter value as a single string.
+//
+// vault-api's goal projection does not serve `topics` yet, so this reads the
+// document's frontmatter map — the one untyped read left on the defer-teardown
+// path until vault-api serves it typed.
+func (p VaultAPIPage) TopicTags() string {
+	value, ok := p.Frontmatter["topics"]
+	if !ok || value == nil {
+		return ""
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	if items, ok := value.([]any); ok {
+		parts := make([]string, 0, len(items))
+		for _, item := range items {
+			parts = append(parts, fmt.Sprint(item))
+		}
+		return strings.Join(parts, " ")
+	}
+	return fmt.Sprint(value)
+}
+
 // VaultAPIClient answers the flagged tick's two questions: which rows are
 // eligible, and what each one's record says.
 //
