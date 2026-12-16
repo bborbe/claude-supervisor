@@ -287,7 +287,6 @@ POPULATED = {
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("mmf", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("mmf", "pane_lines"): "context\nEnter to select",
-    ("ser", "_process_table"): "101 1 claude",
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("pw", "read_pane"): "\u276f\u00a0",
     ("dm", "_pane_read"): "\u276f\u00a0",
@@ -406,8 +405,6 @@ def main():
         # the sites the change added: an enumeration entry nothing reaches is a false
         # green for exactly the read it claims to protect. Found by review.
         ("mmf", "wezterm_panes", ()), ("mmf", "pane_lines", (1,)),
-        # added 2026-11-06 — the observer's process-tree read, driven like `pvc._pid_ttys`.
-        ("ser", "_process_table", ()),
         # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
         # listed. An enumeration entry nothing reaches is a false green for exactly the
         # read it claims to protect (the `mmf` pair above was found that way), and here

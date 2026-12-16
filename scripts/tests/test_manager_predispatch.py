@@ -4376,7 +4376,7 @@ class TestRosterOwnerTruncation(Base):
         port, leaving the fleet-board floor probe as the one Python copy left to pin."""
         base = os.path.dirname(_SCRIPT)
         for filename, alias, floor_attr, norm_attr in (
-                ("fleet-board.py", "fleet_board_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name")):
+                ("fleet-board.py", "fleet_board_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),):
             with self.subTest(sibling=filename):
                 spec = importlib.util.spec_from_file_location(alias, os.path.join(base, filename))
                 mod = importlib.util.module_from_spec(spec)
