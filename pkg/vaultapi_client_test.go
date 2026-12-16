@@ -491,6 +491,36 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(VaultAPIClientFromEnv("http://localhost:9091/api/v1").GatewaySecret).
 			To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("decodes one decision record by name and escapes the name", func() {
+		serve(http.StatusOK, `{"name":"TDR Foo","related_task":"1111",
+			"acked_revision":"abc123","body":"\nthe decision text\n"}`)
+
+		decision, found, err := client.Decision(ctx, "TDR Foo")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(decision).To(gomega.Equal(VaultAPIDecision{
+			Name: "TDR Foo", RelatedTask: "1111", AckedRevision: "abc123",
+			Body: "\nthe decision text\n",
+		}))
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/decisions/TDR%20Foo?"}))
+	})
+
+	ginkgo.It("reports a missing decision record as not found, not as an outage", func() {
+		serve(http.StatusNotFound, `{"error":"not_found"}`)
+
+		_, found, err := client.Decision(ctx, "TDR Nope")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reports a 503 on the decision route as an outage", func() {
+		serve(http.StatusServiceUnavailable, `{"status":"starting"}`)
+
+		_, found, err := client.Decision(ctx, "TDR Foo")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+	})
 })
 
 var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {

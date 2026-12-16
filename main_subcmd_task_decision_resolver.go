@@ -8,8 +8,13 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/decisionresolve"
 )
 
@@ -30,6 +35,167 @@ func init() {
 	registerSubcommand("task-decision-resolver", func(argv []string) int {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
-		return decisionresolve.Run(ctx, argv, os.Stdout, os.Stderr)
+		return decisionresolve.Run(ctx, newDecisionVaultClient(), argv, os.Stdout, os.Stderr)
 	})
+}
+
+// decisionTaskFields is the projection the resolver reads off the task list: the
+// nine row fields the resolver consumes, named so the download stays small.
+var decisionTaskFields = []string{
+	"id", "title", "path", "vault", "status", "claude_session_id",
+	"task_identifier", "required_decision", "wide_reach_decision",
+}
+
+// decisionVaultClient is decisionresolve's vault-api reader.
+//
+// Rows come from the task list, the task body from the typed record endpoint, and
+// each decision record from GET /api/v1/decisions/{name}. The record NAMES are the
+// one thing vault-api cannot list yet, so they are read from the `40 Decisions`
+// directories under the root — the same directory walk the resolver made, now used
+// only to learn which names to ask for.
+type decisionVaultClient struct {
+	client pkg.HTTPVaultAPIClient
+	// vaultsUnderRoot caches the vault names rooted under the last root asked
+	// about, so one resolve issues one vault-list read rather than one per call.
+	vaultsRoot string
+	vaults     map[string]bool
+}
+
+// newDecisionVaultClient builds the reader pointed at the local vault-api.
+//
+// VAULT_API_URL overrides the index root, as it does for close-worker; the
+// subcommand runs before the daemon's flags are parsed, so it has no flag of its
+// own.
+func newDecisionVaultClient() *decisionVaultClient {
+	baseURL := strings.TrimSpace(os.Getenv("VAULT_API_URL"))
+	if baseURL == "" {
+		baseURL = pkg.DefaultVaultAPIURL
+	}
+	return &decisionVaultClient{client: pkg.VaultAPIClientFromEnv(baseURL)}
+}
+
+// TaskRows returns every task row across the vaults rooted under root.
+func (c *decisionVaultClient) TaskRows(
+	ctx context.Context,
+	root string,
+) ([]decisionresolve.TaskRow, error) {
+	rows, err := c.client.ListFields(ctx, "task", decisionTaskFields)
+	if err != nil {
+		return nil, err
+	}
+	under, err := c.vaultsUnderRoot(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]decisionresolve.TaskRow, 0, len(rows))
+	for _, row := range rows {
+		if !under[row.Vault] {
+			continue
+		}
+		out = append(out, decisionresolve.TaskRow{
+			ID:                row.ID,
+			Title:             row.Title,
+			Path:              row.Path,
+			Vault:             row.Vault,
+			Status:            row.Status,
+			SessionID:         row.SessionID,
+			TaskIdentifier:    row.TaskIdentifier,
+			RequiredDecision:  row.RequiredDecision,
+			WideReachDecision: row.WideReachDecision,
+		})
+	}
+	return out, nil
+}
+
+// TaskBody returns the body of the task page carrying id.
+func (c *decisionVaultClient) TaskBody(ctx context.Context, id string) (string, error) {
+	page, err := c.client.Page(ctx, "task", id)
+	if err != nil {
+		return "", err
+	}
+	return page.Body, nil
+}
+
+// Decisions returns every decision record across the vaults rooted under root.
+//
+// A 404 for a name is skipped: the decisions route serves only vault-api's primary
+// vault, so a record in another vault is not readable through it. Every other
+// failure is returned — a broken index must not read as "no records".
+func (c *decisionVaultClient) Decisions(
+	ctx context.Context,
+	root string,
+) ([]decisionresolve.DecisionRecord, error) {
+	names, err := decisionRecordNames(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]decisionresolve.DecisionRecord, 0, len(names))
+	for _, name := range names {
+		decision, found, err := c.client.Decision(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		out = append(out, decisionresolve.DecisionRecord{
+			Name:          decision.Name,
+			RelatedTask:   decision.RelatedTask,
+			AckedRevision: decision.AckedRevision,
+			Body:          decision.Body,
+		})
+	}
+	return out, nil
+}
+
+// decisionRecordNames lists the `40 Decisions` record names under root, sorted per
+// vault directory.
+func decisionRecordNames(ctx context.Context, root string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "cannot list %s", root)
+	}
+	var names []string
+	for _, entry := range entries {
+		files, readErr := os.ReadDir(filepath.Join(root, entry.Name(), "40 Decisions"))
+		if readErr != nil {
+			continue
+		}
+		for _, file := range files {
+			if strings.HasSuffix(file.Name(), ".md") {
+				names = append(names, strings.TrimSuffix(file.Name(), ".md"))
+			}
+		}
+	}
+	return names, nil
+}
+
+// vaultsUnderRoot returns the vault names whose configured root lies under root.
+//
+// The task list serves every attached vault on the machine, including vaults outside
+// the Obsidian root (the assistant vaults under ~/Documents/Assistant). The old
+// directory walk saw only root's own subdirectories, so the rows are scoped to the
+// same population: a title count or session match must not pick up a vault the
+// resolver was never pointed at.
+func (c *decisionVaultClient) vaultsUnderRoot(
+	ctx context.Context,
+	root string,
+) (map[string]bool, error) {
+	want := realPath(root)
+	if c.vaults != nil && c.vaultsRoot == want {
+		return c.vaults, nil
+	}
+	list, err := pkg.NewVaultAPILister(c.client).List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool, len(list))
+	for _, vault := range list {
+		path := realPath(vault.Path)
+		if path == want || strings.HasPrefix(path, want+string(filepath.Separator)) {
+			names[vault.Name] = true
+		}
+	}
+	c.vaultsRoot, c.vaults = want, names
+	return names, nil
 }

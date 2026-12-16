@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/decisionresolve"
 )
 
@@ -25,7 +27,7 @@ func TestDecisionResolve(t *testing.T) {
 }
 
 // The cases were captured from `scripts/task-decision-resolver.py` before this port: each
-// status, both refusal arms and the two CLI usage arms, over the same fixture tree.
+// status, both refusal arms and the two CLI usage arms, over the same fixture.
 type parityCase struct {
 	Name         string   `json:"name"`
 	Task         string   `json:"task"`
@@ -37,66 +39,100 @@ type parityCase struct {
 	WantExit     int      `json:"want_exit"`
 }
 
-// buildTree writes the fixture tree the Python was run against.
-func buildTree(root string) {
-	write := func(rel, content string) {
-		path := filepath.Join(root, rel)
-		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
+// fakeVaultAPIClient serves the fixture rows, task bodies and decision records, and an
+// outage on demand.
+//
+// It is the seam the resolver now reads through: a spec writes rows and records and
+// asserts the ROW answer, which is what proves the resolver no longer derives its
+// answer from a page it read off disk itself.
+type fakeVaultAPIClient struct {
+	rows         []decisionresolve.TaskRow
+	bodies       map[string]string
+	decisions    []decisionresolve.DecisionRecord
+	rowsErr      error
+	bodyErr      error
+	decisionsErr error
+}
+
+func (f *fakeVaultAPIClient) TaskRows(
+	context.Context, string,
+) ([]decisionresolve.TaskRow, error) {
+	if f.rowsErr != nil {
+		return nil, f.rowsErr
 	}
-	write("vaultA/25 Tasks/Task None.md", `---
-task_identifier: 11111111-1111-4111-8111-111111111111
-status: in_progress
----
-# Impact
-nothing marked.
-`)
-	write("vaultA/25 Tasks/Task Flagged.md", `---
-task_identifier: 22222222-2222-4222-8222-222222222222
-wide_reach_decision: pending
----
-body
-`)
-	write("vaultA/25 Tasks/Task Heading.md", `---
-task_identifier: 33333333-3333-4333-8333-333333333333
----
-# Decision
-`)
-	write("vaultA/25 Tasks/Task Accepted.md", `---
-task_identifier: 44444444-4444-4444-8444-444444444444
-required_decision: TDR Foo
----
-body of the task
-`)
-	// The ack binds to the record's own body hash, which is what makes it evidence.
-	recordText := "---\ntype: Trading Decision Record\nrelated_task: \"44444444-4444-4444-8444-444444444444\"\n---\nthe decision text\n"
-	acked := decisionresolve.BodyHash(recordText)
-	write("vaultA/40 Decisions/TDR Foo.md",
-		"---\ntype: Trading Decision Record\nrelated_task: \"44444444-4444-4444-8444-444444444444\"\nacked_revision: "+acked+"\n---\nthe decision text\n")
-	write("vaultA/25 Tasks/Task PendingRecord.md", `---
-task_identifier: 55555555-5555-4555-8555-555555555555
-required_decision: TDR Bar
----
-body
-`)
-	write("vaultA/40 Decisions/TDR Bar.md", `---
-related_task: "55555555-5555-4555-8555-555555555555"
----
-bar text
-`)
-	write("vaultA/25 Tasks/Task MissingRecord.md", `---
-task_identifier: 66666666-6666-4666-8666-666666666666
-required_decision: TDR Nope
----
-body
-`)
-	write("vaultC/25 Tasks/Bad.md", `---
-status: in_progress
----
-body
-`)
-	// The unreadable arm: chmod after writing, so the file exists and cannot be read.
-	gomega.Expect(os.Chmod(filepath.Join(root, "vaultC/25 Tasks/Bad.md"), 0o000)).To(gomega.Succeed())
+	return f.rows, nil
+}
+
+func (f *fakeVaultAPIClient) TaskBody(_ context.Context, id string) (string, error) {
+	if f.bodyErr != nil {
+		return "", f.bodyErr
+	}
+	body, ok := f.bodies[id]
+	if !ok {
+		return "", errors.New("no such task body")
+	}
+	return body, nil
+}
+
+func (f *fakeVaultAPIClient) Decisions(
+	context.Context, string,
+) ([]decisionresolve.DecisionRecord, error) {
+	if f.decisionsErr != nil {
+		return nil, f.decisionsErr
+	}
+	return f.decisions, nil
+}
+
+// The fixture bodies are the text after the closing frontmatter fence, exactly as
+// vault-api serves them (the leading newline after the fence kept).
+const (
+	taskNoneBody     = "\n# Impact\nnothing marked.\n"
+	taskFlaggedBody  = "\nbody\n"
+	taskHeadingBody  = "\n# Decision\n"
+	taskAcceptedBody = "\nbody of the task\n"
+	taskPendingBody  = "\nbody\n"
+	taskMissingBody  = "\nbody\n"
+	recordFooBody    = "\nthe decision text\n"
+	recordBarBody    = "\nbar text\n"
+)
+
+// buildFixture is the row-and-record fixture the parity cases run against. It replaces
+// the temp-dir page tree the cases were captured over: the resolver reads no page off
+// disk, so the fixture is a client, not a directory.
+func buildFixture() *fakeVaultAPIClient {
+	return &fakeVaultAPIClient{
+		rows: []decisionresolve.TaskRow{
+			{ID: "task-none", Title: "Task None", Path: "25 Tasks/Task None.md", Vault: "vaultA",
+				Status: "in_progress", TaskIdentifier: "11111111-1111-4111-8111-111111111111"},
+			{ID: "task-flagged", Title: "Task Flagged", Path: "25 Tasks/Task Flagged.md", Vault: "vaultA",
+				WideReachDecision: "pending", TaskIdentifier: "22222222-2222-4222-8222-222222222222"},
+			{ID: "task-heading", Title: "Task Heading", Path: "25 Tasks/Task Heading.md", Vault: "vaultA",
+				TaskIdentifier: "33333333-3333-4333-8333-333333333333"},
+			{ID: "task-accepted", Title: "Task Accepted", Path: "25 Tasks/Task Accepted.md", Vault: "vaultA",
+				TaskIdentifier:   "44444444-4444-4444-8444-444444444444",
+				RequiredDecision: "TDR Foo"},
+			{ID: "task-pending", Title: "Task PendingRecord", Path: "25 Tasks/Task PendingRecord.md", Vault: "vaultA",
+				TaskIdentifier:   "55555555-5555-4555-8555-555555555555",
+				RequiredDecision: "TDR Bar"},
+			{ID: "task-missing", Title: "Task MissingRecord", Path: "25 Tasks/Task MissingRecord.md", Vault: "vaultA",
+				TaskIdentifier:   "66666666-6666-4666-8666-666666666666",
+				RequiredDecision: "TDR Nope"},
+		},
+		bodies: map[string]string{
+			"task-none":     taskNoneBody,
+			"task-flagged":  taskFlaggedBody,
+			"task-heading":  taskHeadingBody,
+			"task-accepted": taskAcceptedBody,
+			"task-pending":  taskPendingBody,
+			"task-missing":  taskMissingBody,
+		},
+		decisions: []decisionresolve.DecisionRecord{
+			// The ack binds to the record's own body hash, which is what makes it evidence.
+			{Name: "TDR Foo", RelatedTask: "44444444-4444-4444-8444-444444444444",
+				AckedRevision: decisionresolve.BodyHash(recordFooBody), Body: recordFooBody},
+			{Name: "TDR Bar", RelatedTask: "55555555-5555-4555-8555-555555555555", Body: recordBarBody},
+		},
+	}
 }
 
 func loadCases() []parityCase {
@@ -114,17 +150,22 @@ func loadCases() []parityCase {
 // fixtureRoot is the root the Python was run against when the cases were captured.
 const fixtureRoot = "/tmp/tdr-root"
 
+func writePage(path, content string) {
+	gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
+}
+
 var _ = ginkgo.Describe("task-decision-resolver", func() {
 	var root string
 
 	ginkgo.BeforeEach(func() {
 		root = ginkgo.GinkgoT().TempDir()
-		buildTree(root)
 	})
 
 	ginkgo.It("resolves every captured case to the Python's own answer", func() {
 		cases := loadCases()
 		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+		client := buildFixture()
 		for _, tc := range cases {
 			ginkgo.By(tc.Name)
 			if tc.Argv != nil {
@@ -135,12 +176,12 @@ var _ = ginkgo.Describe("task-decision-resolver", func() {
 						argv[i+1] = root
 					}
 				}
-				gomega.Expect(decisionresolve.Run(context.Background(), argv, stdout, stderr)).
+				gomega.Expect(decisionresolve.Run(context.Background(), client, argv, stdout, stderr)).
 					To(gomega.Equal(tc.WantExit), tc.Name)
 				gomega.Expect(stderr.String()).To(gomega.Equal(tc.WantStderr), tc.Name)
 				continue
 			}
-			result := decisionresolve.Resolve(context.Background(), filepath.Join(root, tc.Task), root)
+			result := decisionresolve.Resolve(context.Background(), client, filepath.Join(root, tc.Task), root)
 			if tc.WantLine != "" {
 				line, err := decisionresolve.MarshalJSONLine(result)
 				gomega.Expect(err).To(gomega.BeNil())
@@ -161,38 +202,70 @@ var _ = ginkgo.Describe("task-decision-resolver", func() {
 		}
 	})
 
+	ginkgo.It("takes the client's answer over the page on disk", func() {
+		// The page on disk carries BOTH decision marks; the client's row and body say
+		// the task carries neither. The client's answer must win — a resolver that still
+		// read the page would answer pending.
+		taskPath := filepath.Join(root, "vaultA/25 Tasks/Task None.md")
+		writePage(taskPath, "---\ntask_identifier: 11111111-1111-4111-8111-111111111111\n"+
+			"wide_reach_decision: pending\n---\n# Decision\n")
+		result := decisionresolve.Resolve(context.Background(), buildFixture(), taskPath, root)
+		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusNone))
+
+		// And the other way round: the disk page carries no mark, the client's row does.
+		writePage(taskPath, "---\ntask_identifier: 22222222-2222-4222-8222-222222222222\n---\nbody\n")
+		client := buildFixture()
+		client.rows[0].WideReachDecision = "pending"
+		result = decisionresolve.Resolve(context.Background(), client, taskPath, root)
+		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusPending))
+	})
+
+	ginkgo.It("fails closed when the vault-api is unavailable", func() {
+		taskPath := filepath.Join(root, "vaultA/25 Tasks/Task Flagged.md")
+		for _, tc := range []struct {
+			name   string
+			mutate func(*fakeVaultAPIClient)
+		}{
+			{"task rows", func(f *fakeVaultAPIClient) { f.rowsErr = pkg.ErrVaultAPIUnavailable }},
+			{"task body", func(f *fakeVaultAPIClient) { f.bodyErr = pkg.ErrVaultAPIUnavailable }},
+			{"decision records", func(f *fakeVaultAPIClient) { f.decisionsErr = pkg.ErrVaultAPIUnavailable }},
+		} {
+			client := buildFixture()
+			tc.mutate(client)
+			result := decisionresolve.Resolve(context.Background(), client, taskPath, root)
+			gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusUnresolvable), tc.name)
+		}
+	})
+
 	ginkgo.It("splits no-task from scan-failed on the post path", func() {
+		client := buildFixture()
 		// No vault root at all: a machine with no tasks is `no-task`, never a refusal —
 		// refusing here would be a fleet-wide card outage on CI and fresh boxes.
 		missing := filepath.Join(root, "not-a-vault-root")
-		result := decisionresolve.ResolveForSession(context.Background(), "any-session", missing)
+		result := decisionresolve.ResolveForSession(context.Background(), client, "any-session", missing)
 		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusNoTask))
 
-		// A root that exists but holds no task directory is a failed scan, not an empty
-		// one: the answer is unknown, so the caller must refuse.
+		// A root that exists but whose task list could not be read is a failed scan,
+		// not an empty one: the answer is unknown, so the caller must refuse.
 		empty := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.MkdirAll(filepath.Join(empty, "vaultA"), 0o750)).To(gomega.Succeed())
-		result = decisionresolve.ResolveForSession(context.Background(), "any-session", empty)
+		outage := buildFixture()
+		outage.rowsErr = pkg.ErrVaultAPIUnavailable
+		result = decisionresolve.ResolveForSession(context.Background(), outage, "any-session", empty)
 		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusScanFailed))
 
-		// A session with no matching task is `no-task`; one that matches resolves.
-		// A session with no matching task is `no-task` — over a tree whose files are all
-		// readable, because one unreadable task poisons the scan into `scan-failed`.
-		clean := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.MkdirAll(filepath.Join(clean, "vaultA/25 Tasks"), 0o750)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(filepath.Join(clean, "vaultA/25 Tasks/Other.md"),
-			[]byte("---\nstatus: in_progress\n---\nbody\n"), 0o600)).To(gomega.Succeed())
-		result = decisionresolve.ResolveForSession(context.Background(), "no-such-session", clean)
+		// A session with no matching task is `no-task`.
+		result = decisionresolve.ResolveForSession(context.Background(), client, "no-such-session", root)
 		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusNoTask))
 	})
 
 	ginkgo.It("resolves through the CLI, printing the Python's line and exit code", func() {
 		// The CLI path is the one `vault-cli` will call; a spec that only exercises
 		// Resolve would leave the argument parsing and the exit mapping unproven.
+		client := buildFixture()
 		stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 		argv := []string{"resolve", "--task", filepath.Join(root, "vaultA/25 Tasks/Task Accepted.md"),
 			"--root", root}
-		gomega.Expect(decisionresolve.Run(context.Background(), argv, stdout, stderr)).
+		gomega.Expect(decisionresolve.Run(context.Background(), client, argv, stdout, stderr)).
 			To(gomega.Equal(decisionresolve.ExitAllowed))
 		gomega.Expect(stdout.String()).To(gomega.HavePrefix(`{"status": "accepted", "task": "`))
 		gomega.Expect(stdout.String()).To(gomega.HaveSuffix(`"reason": ""}` + "\n"))
@@ -201,7 +274,7 @@ var _ = ginkgo.Describe("task-decision-resolver", func() {
 		stdout.Reset()
 		argv = []string{"resolve", "--task", filepath.Join(root, "vaultA/25 Tasks/Task Flagged.md"),
 			"--root", root}
-		gomega.Expect(decisionresolve.Run(context.Background(), argv, stdout, stderr)).
+		gomega.Expect(decisionresolve.Run(context.Background(), client, argv, stdout, stderr)).
 			To(gomega.Equal(decisionresolve.ExitRefused))
 		gomega.Expect(stdout.String()).To(gomega.HavePrefix(`{"status": "pending", "task": "`))
 	})
@@ -209,37 +282,66 @@ var _ = ginkgo.Describe("task-decision-resolver", func() {
 	ginkgo.It("hashes the body the way the ack binds to it", func() {
 		// Pinned against the value the Python computed for the fixture's record, so a
 		// change to the trimming rule cannot silently invalidate every existing ack.
-		recordText := "---\ntype: Trading Decision Record\nrelated_task: \"44444444-4444-4444-8444-444444444444\"\n---\nthe decision text\n"
-		gomega.Expect(decisionresolve.BodyHash(recordText)).
+		gomega.Expect(decisionresolve.BodyHash(recordFooBody)).
 			To(gomega.Equal("720a4357c70e46da39cb92596647458c6a540d6636f0cba97acb91aa97e8dc1c"))
-		// A frontmatter edit does not move the hash; a body edit does.
-		editedFront := "---\ntype: Trading Decision Record\nreviewed: true\n---\nthe decision text\n"
-		gomega.Expect(decisionresolve.BodyHash(editedFront)).To(gomega.Equal(decisionresolve.BodyHash(recordText)))
-		editedBody := "---\ntype: Trading Decision Record\n---\nthe decision text, revised\n"
-		gomega.Expect(decisionresolve.BodyHash(editedBody)).NotTo(gomega.Equal(decisionresolve.BodyHash(recordText)))
+		// A body edit moves the hash.
+		gomega.Expect(decisionresolve.BodyHash(recordFooBody + "revised\n")).
+			NotTo(gomega.Equal(decisionresolve.BodyHash(recordFooBody)))
+	})
+
+	ginkgo.It("hashes the client body the same as the page's body on disk", func() {
+		// The client body is the text vault-api serves after the closing fence; the disk
+		// page is the whole file. The ack binds to the body, so the two must hash alike
+		// for the same page, and a frontmatter-only edit must not move the hash.
+		diskPath := filepath.Join(root, "vaultA/40 Decisions/TDR Hash.md")
+		diskBody := func() string {
+			raw, err := os.ReadFile(diskPath)
+			gomega.Expect(err).To(gomega.BeNil())
+			// The Python's own split: text.split("---", 2)[2].
+			parts := strings.SplitN(string(raw), "---", 3)
+			gomega.Expect(parts).To(gomega.HaveLen(3))
+			return parts[2]
+		}
+
+		writePage(diskPath, "---\ntype: Trading Decision Record\n"+
+			"related_task: \"44444444-4444-4444-8444-444444444444\"\n---"+recordFooBody)
+		gomega.Expect(decisionresolve.BodyHash(recordFooBody)).
+			To(gomega.Equal(decisionresolve.BodyHash(diskBody())))
+
+		// A frontmatter-only difference: same body, different header — same hash.
+		writePage(diskPath, "---\ntype: Trading Decision Record\nreviewed: true\n"+
+			"related_task: \"44444444-4444-4444-8444-444444444444\"\n---"+recordFooBody)
+		gomega.Expect(decisionresolve.BodyHash(recordFooBody)).
+			To(gomega.Equal(decisionresolve.BodyHash(diskBody())))
+
+		// A body change moves the hash.
+		writePage(diskPath, "---\ntype: Trading Decision Record\n"+
+			"related_task: \"44444444-4444-4444-8444-444444444444\"\n---"+recordFooBody+"revised\n")
+		gomega.Expect(decisionresolve.BodyHash(recordFooBody)).
+			NotTo(gomega.Equal(decisionresolve.BodyHash(diskBody())))
 	})
 
 	ginkgo.It("treats a spacing-variant Decision heading as the same mark", func() {
 		// The Python's regex is `^#\s+Decision\s*$`; an exact-literal match would resolve
 		// these to `none` and let the close path through — the fail-open this package closes.
 		for _, heading := range []string{"#  Decision", "#\tDecision", "# Decision  "} {
-			taskPath := filepath.Join(root, "vaultA/25 Tasks/Spaced.md")
-			content := "---\ntask_identifier: 77777777-7777-4777-8777-777777777777\n---\n" + heading + "\n"
-			gomega.Expect(os.WriteFile(taskPath, []byte(content), 0o600)).To(gomega.Succeed())
-			result := decisionresolve.Resolve(context.Background(), taskPath, root)
+			client := buildFixture()
+			client.rows = append(client.rows, decisionresolve.TaskRow{
+				ID: "task-spaced", Title: "Spaced", Path: "25 Tasks/Spaced.md", Vault: "vaultA",
+				TaskIdentifier: "77777777-7777-4777-8777-777777777777",
+			})
+			client.bodies["task-spaced"] = "\n" + heading + "\n"
+			result := decisionresolve.Resolve(context.Background(), client,
+				filepath.Join(root, "vaultA/25 Tasks/Spaced.md"), root)
 			gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusPending), heading)
 		}
 	})
 
 	ginkgo.It("finds the session's in-progress task and resolves through it", func() {
-		// The unreadable file poisons a session scan by design (an unreadable task might
-		// be the one this session owns), so this spec removes it to exercise the match.
-		gomega.Expect(os.Chmod(filepath.Join(root, "vaultC/25 Tasks/Bad.md"), 0o600)).To(gomega.Succeed())
-		gomega.Expect(os.Remove(filepath.Join(root, "vaultC/25 Tasks/Bad.md"))).To(gomega.Succeed())
-		taskPath := filepath.Join(root, "vaultA/25 Tasks/Task Flagged.md")
-		updated := "---\ntask_identifier: 22222222-2222-4222-8222-222222222222\nstatus: in_progress\nwide_reach_decision: pending\nclaude_session_id: sess-1\n---\nbody\n"
-		gomega.Expect(os.WriteFile(taskPath, []byte(updated), 0o600)).To(gomega.Succeed())
-		result := decisionresolve.ResolveForSession(context.Background(), "sess-1", root)
+		client := buildFixture()
+		client.rows[1].Status = "in_progress"
+		client.rows[1].SessionID = "sess-1"
+		result := decisionresolve.ResolveForSession(context.Background(), client, "sess-1", root)
 		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusPending))
 	})
 })
