@@ -485,7 +485,7 @@ func GitCheckoutAllows(values []string, roots []string) bool {
 	}
 	sep := indexOfValue(values[3:], "--")
 	if sep < 0 {
-		return false // branch switch / no pathspec separator
+		return gitCheckoutSideAllows(values[3:]) // conflict-side restore / no separator
 	}
 	before, paths := values[3:3+sep], values[4+sep:]
 	if len(paths) == 0 || len(before) > 1 {
@@ -495,6 +495,21 @@ func GitCheckoutAllows(values []string, roots []string) bool {
 		return false
 	}
 	for _, path := range paths {
+		if !gitCheckoutPathOK(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// gitCheckoutSideAllows reports whether the invocation is the no-separator
+// conflict-side restore `git checkout --theirs|--ours <paths>`. The flag is a
+// conflict-side selector, never a branch name, so it cannot switch a branch.
+func gitCheckoutSideAllows(rest []string) bool {
+	if len(rest) < 2 || (rest[0] != "--theirs" && rest[0] != "--ours") {
+		return false
+	}
+	for _, path := range rest[1:] {
 		if !gitCheckoutPathOK(path) {
 			return false
 		}
