@@ -100,7 +100,7 @@ entry survived; report it as written and do not retry.
 coordinate. On a `gate-held` refusal, hand over the jump link instead:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/jump-link.py <PANE-ID>
+claude-wrapper jump-link <PANE-ID>
 ```
 
 ## Rules
