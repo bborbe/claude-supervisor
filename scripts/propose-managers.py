@@ -1063,7 +1063,7 @@ def post(card):
     ⚠️ **The id is PARSED, never the whole stdout.** `attention-ask.py post` prints
     `ITEM_ID: <id>` and then a `POLL:` line, so returning stdout whole would hand the
     caller a two-line blob where it expects one id — and the step file tells the reader to
-    poll exactly that value. Same parse as `scripts/open-items.py`.
+    poll exactly that value. Same parse as `claude-wrapper open-items`.
     """
     ask = os.path.join(HERE, "attention-ask.py")
     cmd = [

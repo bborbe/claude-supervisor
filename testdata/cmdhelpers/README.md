@@ -116,6 +116,20 @@ deliberately — never to make a failing Go test pass.
   to `<DIR>`, and the payload carries the normalised tree snapshot alongside the runs.
   `SOURCE_REVISION` records the `scripts/fleet-sessions.py` the capture ran against.
 
+- `open_items.json` (`capture_open_items.py`) — the open-items ledger CLI, 63 cases. Each
+  case runs in a self-contained tree with `wezterm`, `vault-cli` and `python3` shims on
+  PATH and a shell `attention-ask.py` fake driven by `FAKE_ATTENTION_CONFIG`; the fake
+  also logs every argv it receives to `FAKE_ATTENTION_LOG`, pinning `--producer-kind
+  manager`, the dedup key and the option/context order. Covered: add (all three kinds,
+  task resolution/warnings, tick-summary refusals, card post success/failure), set,
+  options, answer, note, withdraw, close, card-answer, card-sync (answered /
+  not-answered / open / failed polls, post, reported), list (text and JSON, state
+  filters, all three markers, forked-ledger warnings), classify (live/gone/unknown,
+  readable and unreadable panes), migrate-on-read healing, find refusals, and the
+  argparse usage exits. Timestamps, ages, the generated add id and the temp root are
+  normalised on both sides; the fixture records input files, normalised `files_after`,
+  stdout, stderr and exit.
+
 ## Known, intentional deviations
 
 - **The usage line names the subcommand, not the script.** The Python printed
@@ -146,3 +160,13 @@ deliberately — never to make a failing Go test pass.
   '<path>'`; `[Errno N]` is the interpreter's own formatting and is not reproducible from
   Go, so the port emits `UNREADABLE: cannot read <path>: <os error>`. Exit code (2) and the
   message's prefix are pinned by the fixture; the OS text is not.
+- **`open-items`'s retired-script hints name the subcommand.** The Python's refusal hints
+  printed `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py <verb>`; the Go emits
+  `claude-wrapper open-items <verb>` because the script is deleted. The parity test
+  scrubs the retired path to the subcommand on both sides; every other stderr byte is
+  compared verbatim, and the argparse usage line names `open-items` where the Python
+  printed `open-items.py`.
+- **`open-items`'s `-h/--help` prints the usage line, not argparse's wrapped help text.**
+  The exit code (0) and the usage shape are preserved; the long option descriptions are
+  not reproduced. The parity fixture covers the usage-error exits (2) and every
+  subcommand's behaviour, not the help prose.

@@ -1,35 +1,35 @@
 ---
 name: open-items
-description: Read and write this session's open-items ledger — the operator's asks a manager session is still carrying (instructions not yet a task, questions not yet answered, tasks filed on their behalf). Use when a manager loop (/supervisor:fleet-loop, /supervisor:goal-loop, /supervisor:goal-drive) records, renders, names a task on, answers, notes, withdraws or closes an operator ask. Subcommands list | add | set | answer | note | withdraw | close | classify.
-argument-hint: "<list|add|set|answer|note|withdraw|close|classify> [flags]"
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py *)
+description: Read and write this session's open-items ledger — the operator's asks a manager session is still carrying (instructions not yet a task, questions not yet answered, tasks filed on their behalf). Use when a manager loop (/supervisor:fleet-loop, /supervisor:goal-loop, /supervisor:goal-drive) records, renders, names a task on, answers, notes, withdraws or closes an operator ask. Subcommands list | add | set | answer | note | withdraw | close | classify | options | card-sync | card-answer.
+argument-hint: "<list|add|set|answer|note|withdraw|close|classify|options|card-sync|card-answer> [flags]"
+allowed-tools: Bash(claude-wrapper open-items *)
 ---
 
 The single home of the ledger rules. Commands and agents point here instead of restating them.
 
-Storage is on disk, never in context — `~/.claude/state/open-items/<session-id>.json`, written only through the script (atomic tmp+rename, timestamps stamped by the script). Never hand-edit the file.
+Storage is on disk, never in context — `~/.claude/state/open-items/<session-id>.json`, written only through the subcommand (atomic tmp+rename, timestamps stamped by the subcommand). Never hand-edit the file.
 
 ## Invocation
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py $ARGUMENTS
+claude-wrapper open-items $ARGUMENTS
 ```
 
-Run exactly that. The script derives the session id from `$CLAUDE_CODE_SESSION_ID` — pass `--session <id>` only to read another session's ledger (a reset, a resumed session). Never use `$CLAUDE_SESSION_ID` (Claude Code does not export it) and never take the id from the newest file in `state/`.
+Run exactly that. The subcommand derives the session id from `$CLAUDE_CODE_SESSION_ID` — pass `--session <id>` only to read another session's ledger (a reset, a resumed session). Never use `$CLAUDE_SESSION_ID` (Claude Code does not export it) and never take the id from the newest file in `state/`.
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py list                                  # render
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py add --kind asked-of-me --text "<verbatim>" --task "<task>"
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py set  --id <id> --task "<the task covering it>"
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py add --kind asked-of-me --text "<verbatim>" --held-in-pane <pane-id>   # the ask lives in a worker's pane, not here — refused on asked-of-you
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py answer --id <id> --answer "<the operator's words>"
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py note   --id <id> --text "<evidence / progress>"
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py withdraw --id <id> --reason "<why — the operator's words>"
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py close  --id <id> --evidence "<the on-disk fact>"
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py classify                            # which entries' recorded origin panes are gone / live / unknown
+claude-wrapper open-items list                                  # render
+claude-wrapper open-items add --kind asked-of-me --text "<verbatim>" --task "<task>"
+claude-wrapper open-items set  --id <id> --task "<the task covering it>"
+claude-wrapper open-items add --kind asked-of-me --text "<verbatim>" --held-in-pane <pane-id>   # the ask lives in a worker's pane, not here — refused on asked-of-you
+claude-wrapper open-items answer --id <id> --answer "<the operator's words>"
+claude-wrapper open-items note   --id <id> --text "<evidence / progress>"
+claude-wrapper open-items withdraw --id <id> --reason "<why — the operator's words>"
+claude-wrapper open-items close  --id <id> --evidence "<the on-disk fact>"
+claude-wrapper open-items classify                            # which entries' recorded origin panes are gone / live / unknown
 ```
 
-`scripts/open-items.py` stays at that path on purpose: vault-cli's `/post-compact` calls it directly, and `scripts/reset.py` imports it.
+`claude-wrapper open-items` is the Go subcommand (ported from the retired `scripts/open-items.py`).
 
 ## Kinds
 
