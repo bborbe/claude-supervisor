@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the stop path writes no `.stopped` marker and no `stopped`/`stop_date` page field.** `manager-liveness --stop` records only the `.reset` epoch (the live-workers refusal stays); `claude-wrapper task-standdown` (by name and `--session`) and `scripts/goal-standdown.py` clear `running: false` only; `commands/stop.md` and the stop path's own messages no longer claim a marker. `task-standdown --dry-run` reports the reset-epoch path. Change set: `pkg/managerliveness/commands.go`, `pkg/managerliveness/store.go`, `pkg/managerliveness/effects_test.go`, `pkg/managerfleet/close_worker.go`, `pkg/standdown_marker.go`, `main_subcmd_task_standdown.go`, `main_subcmd_leaf_test.go`, `scripts/goal-standdown.py`, `scripts/tests/test_goal_standdown.py`, `commands/stop.md`, `CHANGELOG.md`. Task: 267b07f4-7314-483a-a932-5793fe3cdb5e
+
 ## v0.507.3
 
 - fix: **`ListFields` falls back to `ListAll` only on `400 unknown_filter`.** A `?fields=…` timeout, a 5xx or a transport error is now surfaced instead of triggering a second 5 s full-list read, so a projection timeout no longer doubles to ~10 s (`vault-api timed out after 5s for tasks` then the `ListAll` timeout). Tests: `pkg/vaultapi_client_fields_fallback_test.go` (one request on timeout, 5xx and transport error; two on `400 unknown_filter`). Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_fields_fallback_test.go`, `CHANGELOG.md`. Task: cab7816d-3860-4ab3-8ff6-144e4bd43426

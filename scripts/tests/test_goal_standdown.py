@@ -90,17 +90,15 @@ class GoalStanddownTest(unittest.TestCase):
 
     # -- stamp ------------------------------------------------------------
 
-    def test_the_stamp_writes_the_stop_keys_and_running_false(self):
+    def test_the_stamp_clears_running_and_writes_no_stopped_or_stop_date(self):
         code, out = self.run_main(["--subject", "A Goal", "--vault", "v"])
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\tA Goal", out[0])
-        # `running: false` is written FIRST: it is the key every current reader prefers,
-        # so a `stopped: true` written before a FAILED `running` write would sit beside a
-        # stale `running: true` that wins and the stop would read as running.
-        self.assertEqual([w[1] for w in self.writes], [gs.RUNNING, gs.STOPPED, gs.STOP_DATE])
+        # `running: false` is the stop — the key every current reader prefers. No
+        # `stopped`/`stop_date` field is written.
+        self.assertEqual([w[1] for w in self.writes], [gs.RUNNING])
         self.assertEqual(self.writes[0][2], "false")
-        self.assertEqual(self.writes[1][2], "true")
         self.assertEqual(self.writes[0][3], "v", "the vault must be passed through")
 
     def test_a_by_name_stamp_of_an_unknown_name_writes_nothing(self):
@@ -160,18 +158,6 @@ class GoalStanddownTest(unittest.TestCase):
 
         self.assertEqual(1, code)
         self.assertEqual("cannot-tell\tA Goal", out[0])
-
-    def test_a_failed_date_write_keeps_the_stop(self):
-        """`stopped` is the operative key; a missing `stop_date` must not undo it."""
-        def write(name, key, value, vault):
-            self.writes.append((name, key, value, vault))
-            return "boom" if key == gs.STOP_DATE else None
-
-        gs.set_field = write
-        code, out = self.run_main(["--subject", "A Goal"])
-
-        self.assertEqual(0, code)
-        self.assertEqual("stopped\tA Goal", out[0])
 
     # -- a stopped goal still resolves ------------------------------------
 
