@@ -281,7 +281,7 @@ stdin is the classification as JSON, keyed by the runbook's own bucket names —
 
 The key follows the source's columns. It is **not** a global rule, and the same premise ("no id column here") does not licence the same conclusion elsewhere.
 
-⚠️ **You supply the cell as text; the renderer adds the link.** Since 2026-09-24 `box-table.py` wraps a `[<sid8>]`-shaped cell in an OSC 8 hyperlink to its jump target, resolving it through `who-needs-me.py --pane-for` and `jump-link.py`. That is the renderer's act, not yours: **emit `[<sid8>]` and nothing else** — no URL, no escape, no join. Building the link here would double-wrap the cell, and it would put the jump token in your own output where the renderer keeps it inside the escape. The paragraph above still holds exactly as written: *this cell* performs no join, because the join that turns a prefix into a pane happens downstream of you.
+⚠️ **You supply the cell as text; the renderer adds the link.** Since 2026-09-24 `box-table.py` wraps a `[<sid8>]`-shaped cell in an OSC 8 hyperlink to its jump target, resolving it through `who-needs-me.py --pane-for` and `claude-wrapper jump-link`. That is the renderer's act, not yours: **emit `[<sid8>]` and nothing else** — no URL, no escape, no join. Building the link here would double-wrap the cell, and it would put the jump token in your own output where the renderer keeps it inside the escape. The paragraph above still holds exactly as written: *this cell* performs no join, because the join that turns a prefix into a pane happens downstream of you.
 
 **The frame differs by mode, and getting it wrong is the divergence this agent exists to prevent:**
 
