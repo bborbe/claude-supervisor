@@ -5,6 +5,13 @@
 #
 # prReviewer.autoApprove: when true, the pr-reviewer agent posts verdict "approve"
 # as an APPROVE review (counts toward branch-protection).
+#
+# changelog: from-commits — the release builds its version section from the
+# commit subjects since the last tag instead of renaming a hand-written
+# `## Unreleased`. Scalar on one line: the coding plugin matches
+# ^[[:space:]]*changelog:[[:space:]]*from-commits when it decides whether to
+# append a bullet.
+changelog: from-commits
 release:
   autoRelease: true
   changelogRewrite: false
