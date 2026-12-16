@@ -94,7 +94,7 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 	})
 
 	// The document's stable fields: counts, saturation and row tallies. The
-	// live-derived fields (ages, details, exit_record) are excluded.
+	// live-derived fields (ages, details) are excluded.
 	ginkgo.It("matches the JSON document's stable fields", func() {
 		dir, err := filepath.Abs("../../testdata/fleet-board/buckets")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())

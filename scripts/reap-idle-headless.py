@@ -520,7 +520,7 @@ def transcript_path(cwd, session_id, projects_dir=None):
     ⚠️ **Both `/` and `.` munge to `-`.** Claude Code escapes the cwd that way, so a
     checkout under `github.com` lands in `-repos-github-com-…`; escaping only `/` derived
     a path that never exists, and the success assertion then reported `transcript MISSING`
-    for a reap that worked. The same formula is in `manager-menu-guard.py`.
+    for a reap that worked. The same formula is in `manager-menu-guard`.
     """
     escaped = (cwd or "").replace("/", "-").replace(".", "-")
     return os.path.join(projects_dir or PROJECTS_DIR, escaped, f"{session_id}.jsonl")
