@@ -617,7 +617,6 @@ class PostTest(unittest.TestCase):
         """
         for label in (
             "drive-escalate",
-            "exit-observer-keeper",
             "fleet-keeper",
             "keeper-census",
             "sweep-gate",

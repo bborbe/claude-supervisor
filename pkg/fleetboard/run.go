@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
-	"github.com/bborbe/claude-supervisor/pkg/exitrecord"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/errors"
 )
@@ -28,7 +27,6 @@ type Sources struct {
 	LoopSlugs  func() map[string]bool
 	Signals    func() Signals
 	Ages       func(Registry) map[string]*float64
-	ExitRecord func(managers map[string]string, panes map[string]string, panesRead bool) any
 	Fresh      func() map[string]bool
 	Heartbeat  func() map[string]bool
 	Now        func() time.Time
@@ -127,43 +125,21 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	})
 	tree, order, sids := BuildTree(rows, grouping)
 
-	// The exit-record check: which managers would leave no end line. It is a side
-	// check and never takes the board down — a failure degrades to all-unknown.
-	managers := ManagersOf(namesOf(merged), grouping)
-	// The exit-record join matches a manager's name to a pane by TITLE, so the map
-	// must carry the titles — a map of ids with "" titles resolves nothing and
-	// misclassifies every manager as unknown (chunked review, 2026-12-15).
-	paneMap := signals.PaneTitles
-	if paneMap == nil {
-		paneMap = make(map[string]string, len(signals.Panes))
-		for p := range signals.Panes {
-			paneMap[p] = ""
-		}
-	}
-	exitRecord := src.ExitRecord(managers, paneMap, signals.Panes != nil)
 	// R3: a failed pane read cannot prove a pane is gone, so every row is kept on the
 	// registry's verdict alone — but the board must say so, or a board whose pane
 	// filter never ran looks identical to one that ran.
 	if signals.Panes == nil {
 		fmt.Fprintln(stderr, "fleet-board: ⚠️ `wezterm cli list` unreadable — pane data withheld. Every row is kept on the session registry's verdict alone: a pane that cannot be checked is UNKNOWN, not gone. The table below is not evidence that the fleet is quiet.")
 	}
-	// The exit-record lines are printed UNCONDITIONALLY, beside the table, exactly as
-	// the Python does. They were once nested inside the panes-unreadable branch, which
-	// made them a diagnostic for a different failure and hid them on every healthy
-	// render — the unrecorded/unknown action lines and the keeper line all went missing.
-	// Measured 2026-12-13 by the chunked review (chunk 10).
-	printExitRecord(stderr, exitRecord)
-
 	doc := BuildDoc(BuildDocInput{
-		Registry:   registry,
-		Rows:       rows,
-		Tree:       tree,
-		Order:      order,
-		URLs:       sids,
-		Details:    details,
-		Fresh:      src.Fresh(),
-		Heartbeat:  heartbeats,
-		ExitRecord: exitRecord,
+		Registry:  registry,
+		Rows:      rows,
+		Tree:      tree,
+		Order:     order,
+		URLs:      sids,
+		Details:   details,
+		Fresh:     src.Fresh(),
+		Heartbeat: heartbeats,
 	})
 
 	enc := json.NewEncoder(stdout)
@@ -288,27 +264,4 @@ func namesOf(registry Registry) map[string]string {
 		out[sid] = rec.Name
 	}
 	return out
-}
-
-// printExitRecord writes the exit-record warnings beside the table: a manager whose
-// death would leave no end line, and the unknown line when panes could not be read.
-func printExitRecord(stderr io.Writer, record any) {
-	cov, ok := record.(exitrecord.Coverage)
-	if !ok {
-		return
-	}
-	for _, row := range cov.Unrecorded {
-		fmt.Fprintln(stderr, row.Line)
-	}
-	if line, found := exitrecord.UnknownLine(cov); found {
-		fmt.Fprintln(stderr, line)
-	}
-	// The keeper that re-arms dead writers has no other reader: if it dies, the cards
-	// stop and every pane above stays unrecorded. This board is what renders it, which
-	// is the whole reason the heartbeat is a file and not a probe. It was never emitted
-	// before 2026-12-13 — the port dropped the Python's `keeper_line(keeper_health())`.
-	state, age := exitrecord.KeeperHealth(exitrecord.Config{}, clock(), "")
-	if line, found := exitrecord.KeeperLine(state, age); found {
-		fmt.Fprintln(stderr, line)
-	}
 }
