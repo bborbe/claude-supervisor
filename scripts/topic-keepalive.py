@@ -109,8 +109,8 @@ def _owner():
 def session_verdict(sid: str) -> str:
     """`LIVE` / `ABSENT` / `UNKNOWN` / `AMBIGUOUS` / `MALFORMED` — `owner.py`'s probe.
 
-    Kept as a module-level name because `worker-keepalive.py` and the suites reach it here; the
-    implementation is the resolver's, so the two tiers cannot drift apart.
+    Kept as a module-level name because the suites reach it here; the
+    implementation is the resolver's, so every tier that reads it agrees.
     """
     return _owner().session_verdict(sid)
 
@@ -153,7 +153,7 @@ def session_id(fm: str) -> str:
     ⚠️ **A thin delegate to `scripts/owner.py`'s `page_session_id`, which owns the fold.**
     The rule lives there because that module is the single reader of a page's session id;
     a second implementation here is exactly the drift `owner.py` was introduced to end.
-    Kept as a name because `worker-keepalive.py` calls it through this module.
+    Kept as a name because the keep-alive legs call it through this module.
     """
     return _owner().page_session_id(fm)
 
@@ -242,18 +242,17 @@ def live_manager_name(names, subject: str):
     return None
 
 
-#: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path because this
-#: script runs standalone out of the plugin cache, where `scripts/` is not on `sys.path`.
-_FLAG_SPEC = importlib.util.spec_from_file_location(
-    "flag_provenance", os.path.join(HERE, "flag_provenance.py"))
-flag_provenance = importlib.util.module_from_spec(_FLAG_SPEC)
-_FLAG_SPEC.loader.exec_module(flag_provenance)
-
-FLAG_TRUTHY = flag_provenance.FLAG_TRUTHY
+#: The one flag predicate — see `claude-wrapper flag-provenance`. Loaded by path because
+#: this script runs standalone out of the plugin cache, where `scripts/` is not on
+#: `sys.path`.
+_LEAF_SPEC = importlib.util.spec_from_file_location(
+    "leaf_port", os.path.join(HERE, "leaf-port.py"))
+leaf_port = importlib.util.module_from_spec(_LEAF_SPEC)
+_LEAF_SPEC.loader.exec_module(leaf_port)
 
 
 def flagged(fm: str, kind: str = "goal") -> bool:
-    """Delegates to `flag_provenance.flag_admits()` — the same predicate topic-spawn uses.
+    """Delegates to `claude-wrapper flag-provenance` — the same predicate every open path uses.
 
     ⚠️ **Provenance is read.** Until the operator's 2026-11-10 ruling (attention card
     `f8cd8b41…`) this read the flag and ignored `flag_set_by`, so a keep-alive would
@@ -261,7 +260,7 @@ def flagged(fm: str, kind: str = "goal") -> bool:
     shared predicate, so a split verdict is structurally impossible rather than merely
     asserted by a test.
     """
-    return flag_provenance.flag_admits(fm, kind)
+    return leaf_port.flag_admits(fm, kind)
 
 
 def base_slug(text: str) -> str:
@@ -576,7 +575,7 @@ def main(argv: list[str]) -> int:
     # whether it still owns it. The verdict comes from `scripts/owner.py`, which is the single
     # implementation of `docs/session-tiers.md` § Keep-alive; this file no longer combines the
     # two signals itself. The probes stay reachable here (the wrappers above) because
-    # `worker-keepalive.py` and the suites patch them at this module.
+    # the suites patch them at this module.
     sid = session_id(fm)
     loop, loop_detail = cadence_state_detail(a.subject, a.branch, a.vault)
     live = session_verdict(sid) if sid else _owner().NONE

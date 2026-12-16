@@ -39,7 +39,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # and the reason the enumeration is written as a search rather than a list.
 SITE_LIST = {
     # transport call sites — the walk's seeds
-    ("fleet-colours.py", "pane_titles"), ("fleet-colours.py", "pid_ttys"),
+    # removed 2026-12-14 — `fleet-colours.py` is ported to Go (`pkg/fleetcolours`):
+    # its `pane_titles` and `pid_ttys` reads are now the Go census and the
+    # `--pid-ttys` flag. There is no Python read left to enumerate and no
+    # replacement to point at — the deletion is the fix, exactly as with
+    # `manager-wake.py` above. ⚠️ A dead entry is not harmless in this list — it
+    # claims a mechanism exists that nothing can fail, which is the "enumerated but
+    # never driven" gap the list exists to catch.
     ("fleet-sessions.py", "live_processes"), ("jump-link.py", "pane_title"),
     ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
     ("jump.py", "current_window"), ("jump.py", "main"),
@@ -124,6 +130,13 @@ SITE_LIST = {
     # `pane_sessions`, which is already enumerated and driven.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
+    # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
+    # the daemon's `send_agent_message` cannot reach (the operator-kept Fleet Manager has
+    # no spawn-ledger row). `_pane_read` is the three-state viewport read — `None` on a
+    # failed `get-text`, never `""` — and is driven below; `_pane_send_text` is an ACTION
+    # (like `reload_pane`) returning `(ok, why)` and naming every failure, so it is listed
+    # so the mechanism and the enumeration agree.
+    ("deliver-message.py", "_pane_read"), ("deliver-message.py", "_pane_send_text"),
     # added 2026-10-14 — `who-needs-my-help.py`'s pane-viewport read: the
     # `wezterm cli get-text` the two-channel gate detector needs, and the only
     # transport read in this repo that takes a pane's VISIBLE SCREEN rather than
@@ -205,25 +218,13 @@ SITE_LIST = {
     # so the mechanism and this list agree; like `manager-wake.py`'s `wake` it is also an
     # ACTION, so it is deliberately not driven into the three states below.
     ("fleet-keeper", "wezterm"),
-    # added 2026-11-10 — `fleet-reset.py`'s three `ps` reads behind the stop leg. They are
-    # PREDICATES, not read-and-render sites, and each fails CLOSED rather than empty:
-    # `own_pids` protects this process and its parent even when the walk fails (so a broken
-    # read can never shrink the protected set to nothing), `pid_alive` answers True when the
-    # state cannot be read (so an entry is kept, never cleared over a process that may be
-    # alive), and `proc_comm` answers '' (so the process-shape guard refuses to signal).
-    # Enumerated for mechanism/list agreement; deliberately NOT driven into the three states,
-    # because their broken answer is a conservative refusal and not an empty read — driving
-    # them would assert `broken -> None`, which is the wrong contract for a fail-closed
-    # predicate. Same shape as `restart-worker.py`'s `worker_argv` above.
-    ("fleet-reset.py", "own_pids"), ("fleet-reset.py", "pid_alive"),
-    ("fleet-reset.py", "proc_comm"),
-    # added 2026-11-10 — `fleet-reset.py`'s `_pid_alive`, the strip guard's corroboration:
-    # it asks whether the identity registry's recorded pid is still running, and answers
-    # True when the read fails, so a task link is KEPT rather than stripped over a process
-    # that may still be alive. Same fail-closed predicate shape as the three above —
-    # enumerated for mechanism/list agreement, deliberately NOT driven into the three
-    # states, because its broken answer is a conservative refusal, not an empty read.
-    ("fleet-reset.py", "_pid_alive"),
+    # removed 2026-12-14 — `fleet-reset.py` is ported to Go (`pkg/fleetreset`):
+    # `own_pids` -> `OwnPids`, `pid_alive` -> `PidAlive`, `proc_comm` -> `ProcComm`,
+    # `_pid_alive` -> `PidAliveGuarded`, each with a spec in that package. The entries
+    # retire WITH the script: this check re-derives every site from the tree, so a
+    # list entry naming a file that still exists but is unlisted fails, and one naming
+    # a deleted file would degrade silently through the `load_module` helper.
+
     # added 2026-11-20 — `restart-precheck.py`'s `pid_for_session`, the reach half's pid
     # lookup: it asks whether a `claude` process carries `--resume <sid>`, and returns
     # `None` when the read fails, so the report prints `pid: unknown` rather than inventing
@@ -280,8 +281,6 @@ def _fixture_registry() -> str:
 POPULATED = {
     ("wnm", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("wnm", "live_pane_ids"): '[{"pane_id": "204", "title": "t"}]',
-    ("fc", "pane_titles"): '[{"pane_id": "204", "tty_name": "/dev/ttys001", "title": "t"}]',
-    ("fc", "pid_ttys"): "101 /dev/ttys001 claude",
     ("jmp", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("jmp", "pane_sessions"): "101 ttys001",
     ("fs", "live_processes"): "claude --settings {} --model m",
@@ -298,6 +297,7 @@ POPULATED = {
     ("ser", "_process_table"): "101 1 claude",
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("pw", "read_pane"): "\u276f\u00a0",
+    ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
 
@@ -363,7 +363,6 @@ def main():
         n: load_module(os.path.join(scripts, f), f"chk_{n.replace('-', '_')}")
         for n, f in (
             ("wnm", "who-needs-me.py"),
-            ("fc", "fleet-colours.py"),
             ("jmp", "jump.py"),
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
@@ -379,6 +378,7 @@ def main():
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
             ("pw", "pane-wake.py"),
+            ("dm", "deliver-message.py"),
         )
     }
 
@@ -399,7 +399,6 @@ def main():
     # --- the accessors: broken must be `None`, never an empty container ---------
     accessors = [
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
-        ("fc", "pane_titles", ()), ("fc", "pid_ttys", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
         ("oi", "live_panes", ()),
@@ -429,6 +428,9 @@ def main():
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
         ("pwg", "read_pane", (1,)), ("pw", "read_pane", (1,)),
+        # added 2026-12-15 — deliver-message's pane viewport read, driven like the
+        # pane wake's: a failed `get-text` must stay `None`, never `""`.
+        ("dm", "_pane_read", (1,)),
     ]
     if args.capture:
         print(f"== three-state captures — {os.path.abspath(args.tree)}")

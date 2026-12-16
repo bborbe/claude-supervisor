@@ -74,6 +74,39 @@ def write_task(directory, name, **overrides):
     return path
 
 
+def _fake_flag_provenance(blocks):
+    """Test double for `claude-wrapper flag-provenance --batch` (the Go port).
+
+    Mirrors the predicate on the shapes this suite writes: a non-empty `approved_at`
+    approves on its own; otherwise an operator/legacy flag approves, its instant read
+    from `flag_set_at`. The real rule lives in `main_subcmd_flag_provenance.go`.
+    """
+    import re as _re
+
+    def scalar(block, key):
+        m = _re.search(r"^%s:[ \t]*(.*)$" % _re.escape(key), block or "", _re.MULTILINE)
+        if not m:
+            return None
+        return _re.sub(r"\s+#.*$", "", m.group(1)).strip().strip("\"'")
+
+    out = []
+    for block in blocks:
+        flag = (scalar(block, "flag") or "").lower() in ("true", "yes", "on", "1")
+        by = scalar(block, "flag_set_by")
+        admits = flag and by in ("operator", "legacy")
+        approved_at = scalar(block, "approved_at")
+        approved = bool(approved_at) or admits
+        instant = approved_at if approved_at else ((scalar(block, "flag_set_at") or "") if admits else None)
+        out.append({
+            "flag_set": flag,
+            "admits": admits,
+            "approved": approved,
+            "refusal": None if admits or not flag else "agent-set-flag",
+            "approval_instant": instant,
+        })
+    return out
+
+
 class Fixture:
     """A temp vault + the state stores the gate reads, with its module constants patched."""
 
@@ -104,6 +137,7 @@ class Fixture:
             ("DEFAULT_CACHE", self.cache),
             ("DEFAULT_INSTALLED", self.installed),
             ("KEEPER_EPISODES", self.episodes),
+            ("_flag_provenance_batch", _fake_flag_provenance),
         ):
             self._saved[attr] = getattr(mod, attr)
             setattr(mod, attr, value)
@@ -754,3 +788,74 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyDigestFallback(unittest.TestCase):
+    """The digest store moved off ~/.claude/state; a manager's first round after
+    the move still compares against its own previous digest."""
+
+    def setUp(self):
+        self.mod = load_module()
+        self.fx = Fixture(self.mod)
+        self.tasks = self.fx.tasks
+        write_task(self.tasks, "A Row")
+        self._saved = {}
+        for attr, value in (
+            ("_live_records", lambda: []),
+            ("_service_terms", lambda: ["service|none"]),
+            ("_alerts_term", lambda vault, script: "alerts|clear|abc"),
+            ("_capacity_term", lambda root: "capacity|target=6|below=0"),
+        ):
+            self._saved[attr] = getattr(self.mod, attr)
+            setattr(self.mod, attr, value)
+
+    def tearDown(self):
+        for attr, value in self._saved.items():
+            setattr(self.mod, attr, value)
+        self.fx.close()
+
+    def _baseline(self, path):
+        """Establish a stored digest the only way the gate allows: check, then save."""
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc = self.mod.main(["--tasks-dir", self.tasks, "--state", path])
+        self.assertEqual(self.mod.EXIT_CHANGE, rc)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc = self.mod.main(["--tasks-dir", self.tasks, "--state", path, "--save"])
+        self.assertEqual(self.mod.EXIT_NOCHANGE, rc)
+
+    def test_reads_the_legacy_digest_when_the_default_store_has_none(self):
+        from unittest import mock
+        legacy_dir = os.path.join(self.fx.tmp.name, "legacy-readings")
+        current_dir = os.path.join(self.fx.tmp.name, "current-readings")
+        os.makedirs(legacy_dir)
+        session = "fleet-session-1"
+        legacy_path = os.path.join(legacy_dir, f"fleet-{session}.json")
+        self._baseline(legacy_path)
+
+        out = io.StringIO()
+        with mock.patch.object(self.mod, "DEFAULT_STATE_DIR", current_dir), \
+             mock.patch.object(self.mod, "LEGACY_STATE_DIR", legacy_dir), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = self.mod.main([
+                "--tasks-dir", self.tasks, "--session", session,
+            ])
+        self.assertEqual(self.mod.EXIT_NOCHANGE, rc)
+        self.assertEqual("NOCHANGE", out.getvalue().strip())
+
+    def test_an_explicit_state_path_does_not_read_the_legacy_digest(self):
+        from unittest import mock
+        legacy_dir = os.path.join(self.fx.tmp.name, "legacy-readings")
+        current_dir = os.path.join(self.fx.tmp.name, "current-readings")
+        os.makedirs(legacy_dir)
+        session = "fleet-session-2"
+        legacy_path = os.path.join(legacy_dir, f"fleet-{session}.json")
+        self._baseline(legacy_path)
+        out = io.StringIO()
+        with mock.patch.object(self.mod, "DEFAULT_STATE_DIR", current_dir), \
+             mock.patch.object(self.mod, "LEGACY_STATE_DIR", legacy_dir), \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = self.mod.main([
+                "--tasks-dir", self.tasks, "--session", session,
+                "--state", os.path.join(current_dir, "explicit.json"),
+            ])
+        self.assertEqual(self.mod.EXIT_CHANGE, rc)

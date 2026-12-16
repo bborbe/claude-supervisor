@@ -6,6 +6,7 @@ allowed-tools:
   - Grep
   - Glob
   - Task
+  - Bash(fleet-board:*)
   - Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/*)
   - Bash(claude-wrapper:*)
   - Bash(wezterm cli list *)
@@ -51,15 +52,17 @@ render the same.
    `S=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts`
 
    ⚠️ **The scripts are not executable** — invoke every one as `python3 "$S/<name>.py"`. A bare
-   `"$S/fleet-board.py"` fails with `permission denied`, which is a **silent zero** at the shell
-   and reads as an empty fleet.
+   `"$S/<name>.py"` fails with `permission denied`, which is a **silent zero** at the shell
+   and reads as an empty fleet. The board is the exception: it is the Go binary `fleet-board`
+   (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`),
+   named bare and resolved from `PATH`.
 
    | source | invocation | readable when |
    |---|---|---|
-   | board | `python3 "$S/fleet-board.py" --json` | exit 0 **and** stdout parses as JSON |
+   | board | `fleet-board --json` | exit 0 **and** stdout parses as JSON |
    | panes | `wezterm cli list --format json` | exit 0 and the array is non-empty |
-   | context | `python3 "$S/context-usage.py"` | exit 0 (text only — there is no `--json`) |
-   | colours | `python3 "$S/fleet-colours.py" --json` | exit 0 **and** stdout parses as JSON |
+   | context | `claude-wrapper context-usage` | exit 0 (text only — there is no `--json`) |
+   | colours | `claude-wrapper fleet-colours --json` | exit 0 **and** stdout parses as JSON |
 
    ⚠️ **`--fixture` mode swaps the source for the synthetic one named in check 2's control** — the
    fixture is fed in **as the check's own input source**, so the same predicate runs over it. A
@@ -78,12 +81,12 @@ render the same.
    box table — parse the JSON document.
 
 2. **PHANTOM PANES (read).** Every pane id a fleet script reports must exist in
-   `wezterm cli list`. `context-usage.py` reads `~/.claude/state/context/<sid>.json`, which
+   `wezterm cli list`. `claude-wrapper context-usage` reads `~/.claude/state/context/<sid>.json`, which
    **outlives the pane**, so a stale entry keeps reporting a tab that no longer exists — and it
    exits 0 while doing so, which is why it cannot self-report this. Extract the `pane N` column
    from its text output and intersect against the live pane ids; **name every id that does not
    exist**, with the session name and usage next to it. Take the live id set from
-   `wezterm cli list --format json` (`pane_id`). `fleet-colours.py --json` carries a real `pane`
+   `wezterm cli list --format json` (`pane_id`). `claude-wrapper fleet-colours --json` carries a real `pane`
    int or `null` per session and is the cleanest join for attributing an id back to a session —
    but read its `panes_read` flag first: when that is `false` the pane read itself failed, so
    every `null` means UNKNOWN rather than "headless" and the join proves nothing.
@@ -178,11 +181,11 @@ which fixture was used and the artifact the FAIL quoted.
 - **Read-only.** No task re-homed, no file authored, nothing spawned, no vault state written. Every
   finding is a report; every remedy is a suggestion for `/supervisor:fleet-loop`, `/supervisor:fleet-drive`, or the
   operator.
-- **Reuse, never reimplement.** Consume `fleet-board.py --json`, `fleet-colours.py`,
-  `context-usage.py` and `wezterm cli list` as they are. This command defines **no second
-  classification** — the bucket rule lives in `fleet-board.py`, and a second predicate here would
-  drift from it silently. `context-usage.py` has no JSON mode: parse its text, do not fork it.
-- **Sources are not executable** — always `python3 <path>`.
+- **Reuse, never reimplement.** Consume `fleet-board --json`, `claude-wrapper fleet-colours`,
+  `claude-wrapper context-usage` and `wezterm cli list` as they are. This command defines **no second
+  classification** — the bucket rule lives in `fleet-board`, and a second predicate here would
+  drift from it silently. `claude-wrapper context-usage` has no JSON mode: parse its text, do not fork it.
+- **Scripts are not executable** — always `python3 <path>`; the board is the Go binary `fleet-board`.
 - **The `needs-input` count is an upper bound, not a count.** Report it as a delta with a direction;
   never restate it as the fleet's state.
 - **No user prompts during execution** — never `AskUserQuestion` mid-run. There is nothing to

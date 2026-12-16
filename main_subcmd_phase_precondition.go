@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"io"
 	"os"
@@ -23,6 +24,10 @@ func init() {
 }
 
 // runPhasePrecondition is `phase-precondition --page <path> --branch goal|topic`.
+//
+// The page is resolved to its row through vault-api, so this command reads no
+// page off disk: the vault is derived from the path, and the row's `phase`,
+// `flag` and `flag_set_by` are what the verdict decides on.
 func runPhasePrecondition(argv []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("phase-precondition", flag.ContinueOnError)
 	flags.SetOutput(errOut)
@@ -35,5 +40,7 @@ func runPhasePrecondition(argv []string, out, errOut io.Writer) int {
 		io.WriteString(errOut, "usage: phase-precondition --page <path> --branch goal|topic\n")
 		return 2
 	}
-	return pkg.RunPhasePrecondition(*page, *branch, out, errOut)
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	lister := pkg.NewCachingVaultLister(pkg.NewVaultAPILister(client), pkg.VaultListCacheTTL)
+	return pkg.RunPhasePrecondition(context.Background(), client, lister, *page, *branch, out, errOut)
 }

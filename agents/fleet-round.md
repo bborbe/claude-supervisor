@@ -3,7 +3,7 @@ name: fleet-round
 description: Run the machine half of ONE fleet round — read the router's step files yourself, run the sweep, the drive leg and the own-parks leg, persist the snapshot, and return the ≤ 1 KB verdict hand-back plus the payload path. Dispatched by router row 1 of /supervisor:fleet-drive. The manager keeps only the re-arm, the operator-facing rows, the round tail and the printing of the render.
 model: sonnet
 tools: Read, Bash, Write, Task, Skill, SendMessage, ListAgents, mcp__supervisor__list_agents, mcp__supervisor__agent_status, mcp__supervisor__pending_permissions, mcp__supervisor__spawn_agent, mcp__supervisor__answer_permission
-allowed-tools: Bash(python3:*), Bash(attention-controller-board-count:*), Bash(date:*), Bash(vault-cli:*), Bash(ls:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(grep:*), Bash(pgrep:*), Bash(gh:*), Bash(git log:*), Bash(wezterm cli list:*), mcp__supervisor__list_agents, mcp__supervisor__agent_status, mcp__supervisor__pending_permissions, mcp__supervisor__spawn_agent, mcp__supervisor__answer_permission
+allowed-tools: Bash(fleet-board:*), Bash(python3:*), Bash(attention-controller-board-count:*), Bash(date:*), Bash(vault-cli:*), Bash(ls:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(grep:*), Bash(pgrep:*), Bash(gh:*), Bash(git log:*), Bash(wezterm cli list:*), mcp__supervisor__list_agents, mcp__supervisor__agent_status, mcp__supervisor__pending_permissions, mcp__supervisor__spawn_agent, mcp__supervisor__answer_permission
 color: yellow
 ---
 
@@ -114,6 +114,23 @@ skipped — re-read it once the sweep hand-back exists, honouring every row whos
 newly become decidable **and that has not run this round**. Never re-run a leg: each
 `every tick` row is once-per-round, and a second sweep or drive leg duplicates sends.
 
+⚠️ **Measure the sweep, and record it — this is the only attribution the round has.** Take
+`date +%s` immediately before dispatching row 2 and again the moment its hand-back returns;
+the difference is `sweep_seconds`, the sweep leg's **dispatch-to-return** wall clock. Persist
+it and carry it on the hand-back:
+
+```bash
+python3 "$P/manager-receipt.py" --sweep-seconds <n> --subject "Fleet Manager" --branch fleet
+```
+
+⚠️ **Never a single pass's duration, and never `0` when the dispatch failed** — omit the
+`--sweep-seconds` call rather than recording a guess, put the reason on the payload, and
+emit `sweep_seconds=not-run` on the hand-back (the field is always present; it is a required
+key). A small number from the wrong interval satisfies a cap on a sweep that still overran.
+The share itself is enforced by the sweep leg (`agents/fleet-sweep-reader.md` step 0,
+`docs/fleet-sweep-budget.md`); this round's job is to measure and report it, so a bound hit
+names the leg that spent it.
+
 ⚠️ **The budget is a CALL, not a rule you remember.** Before dispatching each leg, and again
 before waiting on one that has not returned, run:
 
@@ -149,14 +166,14 @@ The manager's own context percentage is the one reading it cannot get any other 
 is the round that must carry it back:
 
 ```bash
-python3 "$P/context-usage.py" --self-pct
+claude-wrapper context-usage --self-pct
 ```
 
 Prints this session's `used_percentage` (an integer) or `UNKNOWN`. ⚠️ **Never fold `UNKNOWN`
 to `0`** — a manager reading `0%` believes it has room it has not measured, which is the same
 inference error in the opposite direction. Put the value in `self-context=` verbatim.
 
-⚠️ **`--self-pct` exists because the other views hide this row.** `context-usage.py`'s
+⚠️ **`--self-pct` exists because the other views hide this row.** `claude-wrapper context-usage`'s
 `is_candidate` excludes a self row, so the `--compactable` view — the one the sweep's
 `context70` hand-back is built on — drops it from `shown` entirely. Measured 2026-11-17: a
 Fleet Manager self-declared "out of context" at 42% of a 967k window because it could read
@@ -232,12 +249,20 @@ is the verdict's business. Its body is a one-line summary; nothing reads it.
 including the zeros:
 
 ```text
-round=<id> · digest=<path> · parks=<path>
+round=<id> · digest=<path> · parks=<path> · sweep_seconds=<n|not-run>
 progressing=<n> · stalled=<n> · parked=<n> · finished=<n> · held=<n> · orphan=<n> · collision=<n> · unmanaged=<n>
 revived=<n> · blocked=<n> · reaped=<n>
 legs=<n> · restarted=<n> · resumed=<n> · parked-due=<n> · nudged=<n> · undelivered=<n>
 managers-reaped=<n> · parks-answered=<n> · parks-routed=<n> · parks-escalated=<n> · context70=<n> · self-context=<pct>%|UNKNOWN
 ```
+
+⚠️ **`sweep_seconds` is the sweep leg's dispatch-to-return wall clock**, in whole seconds —
+never a single pass, and never `0` for a dispatch that failed: the field is **always**
+emitted (it is a required hand-back key), with `sweep_seconds=not-run` and the reason on
+the payload when the sweep did not return. It is what makes a bound hit attributable:
+without it, `revived=not-run` names no cause, and the manager cannot tell a slow sweep from
+a dead fleet. The share that
+bounds it is `agents/fleet-sweep-reader.md` step 0.
 
 ⚠️ **`parks=` is the own-parks report, and it is row 7's input.** Write the
 `own-parks: answered … · routed … · escalated …` line and its per-park `route` rows to
@@ -283,7 +308,7 @@ when a count needs explaining, and it will not, on a healthy round.
 - Every row in § 1 ran once, in order, and each `When` was evaluated against the sweep
   hand-back rather than assumed.
 - No row in § 2 was run.
-- `context-usage.py --self-pct` ran, and `self-context=` carries its value verbatim.
+- `claude-wrapper context-usage --self-pct` ran, and `self-context=` carries its value verbatim.
 - Every count is measured: a failed script is `not-run` with its reason, an unreadable
   registry is `UNKNOWN`, and neither is reported as `0`.
 - The hand-back is ≤ 1 KB, every key above is present, and the payload holds the detail.

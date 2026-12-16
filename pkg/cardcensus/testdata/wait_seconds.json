@@ -1,0 +1,41 @@
+[
+  {
+    "label": "both",
+    "item": {
+      "asked_at": "2026-12-13T20:00:00Z",
+      "answered_at": "2026-12-13T20:00:30Z"
+    },
+    "out": 30.0
+  },
+  {
+    "label": "created-fallback",
+    "item": {
+      "created_at": "2026-12-13T20:00:00Z",
+      "answered_at": "2026-12-13T20:01:00Z"
+    },
+    "out": 60.0
+  },
+  {
+    "label": "unanswered",
+    "item": {
+      "asked_at": "2026-12-13T20:00:00Z"
+    },
+    "out": null
+  },
+  {
+    "label": "negative-clamped",
+    "item": {
+      "asked_at": "2026-12-13T20:01:00Z",
+      "answered_at": "2026-12-13T20:00:00Z"
+    },
+    "out": 0.0
+  },
+  {
+    "label": "unparseable",
+    "item": {
+      "asked_at": "bad",
+      "answered_at": "2026-12-13T20:00:00Z"
+    },
+    "out": null
+  }
+]

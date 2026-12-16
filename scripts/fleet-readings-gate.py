@@ -108,7 +108,15 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _PREDISPATCH = os.path.join(_HERE, "manager-predispatch.py")
 DEFAULT_PLUGIN_ROOT = os.path.dirname(_HERE)
 
-DEFAULT_STATE_DIR = os.path.expanduser("~/.claude/state/fleet-readings")
+DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-readings",
+))
+#: Where the digests lived before the move off `~/.claude/state`. Read as a fallback so
+#: a manager's first round after the move still compares against its own previous digest;
+#: the next `--save` writes to the new directory.
+LEGACY_STATE_DIR = os.path.expanduser("~/.claude/state/fleet-readings")
 DEFAULT_CACHE = os.path.expanduser("~/.claude/plugins/cache")
 DEFAULT_INSTALLED = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
 SERVICE_CONFIG = os.path.expanduser("~/.claude/state/service-guard.json")
@@ -255,28 +263,54 @@ def _parse_dt(raw: str) -> datetime | None:
 # ------------------------------------------------------------------ inputs
 
 
-def _flag_provenance():
-    return _load("flag_provenance", os.path.join(_HERE, "flag_provenance.py"))
+def _flag_provenance_batch(blocks: list[str]) -> list[dict]:
+    """`claude-wrapper flag-provenance --batch` — one process for every row.
+
+    ⚠️ The Python module this gate used to load was deleted with the Go port
+    (`main_subcmd_flag_provenance.go`); the subcommand is the one predicate
+    `approved-not-started` reads, so the gate asks the same source rather than
+    restating the rule. `--batch` takes one `{"block","kind"}` per line and answers
+    in order, so the cost is one process per round, not one per row.
+    """
+    if not blocks:
+        return []
+    payload = "\n".join(
+        json.dumps({"block": b, "kind": "task"}) for b in blocks
+    ) + "\n"
+    proc = subprocess.run(
+        ["claude-wrapper", "flag-provenance", "--batch"],
+        input=payload, capture_output=True, text=True, timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"flag-provenance --batch exited {proc.returncode}: {proc.stderr.strip()[:200]}"
+        )
+    out = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    if len(out) != len(blocks):
+        raise RuntimeError(
+            f"flag-provenance returned {len(out)} results for {len(blocks)} blocks"
+        )
+    return out
 
 
-def _approval_bucket(fm: str, mp, fp, now_dt: datetime, alive: set[str]) -> str:
+def _approval_bucket(fm: str, mp, prov: dict, now_dt: datetime, alive: set[str]) -> str:
     """`0` / `1` for an approved, non-terminal, not-live row; `-` otherwise.
 
     A row crossing the 30-min tick moves `0 -> 1`, which is exactly when
-    `approved-not-started` starts listing it. Approval is `flag_provenance`'s predicate —
-    the same one the reading uses — so a `created_date` on an unapproved row cannot mint
-    a bucket. A row whose only instant is the file mtime (no `approved_at`, `flag_set_at`
-    or `created_date`) is `-`: the mtime churns on every write, and hashing it is the
-    defect the parent row removed.
+    `approved-not-started` starts listing it. Approval is the flag-provenance
+    predicate — the same one the reading uses — so a `created_date` on an unapproved
+    row cannot mint a bucket. A row whose only instant is the file mtime (no
+    `approved_at`, `flag_set_at` or `created_date`) is `-`: the mtime churns on every
+    write, and hashing it is the defect the parent row removed.
     """
-    if not fp.is_approved(fm, "task"):
+    if not prov.get("approved"):
         return "-"
     if mp.fm_scalar(fm, "status") in TERMINAL_STATUSES:
         return "-"
     sid = mp.fm_scalar(fm, "claude_session_id").strip("'\"")
     if sid and sid in alive:
         return "-"
-    instant = fp.approval_instant(fm, "task") or mp.fm_scalar(fm, "created_date")
+    instant = prov.get("approval_instant") or mp.fm_scalar(fm, "created_date")
     dt = _parse_dt(instant)
     if dt is None:
         return "-"
@@ -285,20 +319,23 @@ def _approval_bucket(fm: str, mp, fp, now_dt: datetime, alive: set[str]) -> str:
 
 
 def _task_terms(tasks_dir: str, mp, now_dt: datetime, alive: set[str]) -> list[str]:
-    fp = _flag_provenance()
-    terms: list[str] = []
+    rows = []
     for entry in sorted(os.listdir(tasks_dir)):
         if not entry.endswith(".md"):
             continue
         text = _read(os.path.join(tasks_dir, entry))
-        fm = mp.split_frontmatter(text)
+        rows.append((entry, mp.split_frontmatter(text)))
+    provs = _flag_provenance_batch([fm for _, fm in rows if fm is not None])
+    it = iter(provs)
+    terms: list[str] = []
+    for entry, fm in rows:
         if fm is None:
             terms.append(f"task|{entry[:-3]}|nofm")
             continue
         ids = ",".join(sorted(mp.session_id_set(fm)))
         terms.append(
             f"task|{entry[:-3]}|{_sha(_strip_churn(fm, TASK_CHURN_KEYS))}|{ids}"
-            f"|{_approval_bucket(fm, mp, fp, now_dt, alive)}"
+            f"|{_approval_bucket(fm, mp, next(it), now_dt, alive)}"
         )
     return terms
 
@@ -623,6 +660,12 @@ def _default_state_path(session: str) -> str:
     return os.path.join(DEFAULT_STATE_DIR, f"fleet-{slug}.json")
 
 
+def _legacy_state_path(session: str) -> str:
+    """The pre-move digest path for `session`, under `~/.claude/state`."""
+    slug = session.strip() or "unkeyed"
+    return os.path.join(LEGACY_STATE_DIR, f"fleet-{slug}.json")
+
+
 def _stored_digest(path: str) -> str | None:
     """The stored digest, or `None` for anything unreadable — including valid JSON
     that is not an object (`[]` / `"text"` / `42` parse cleanly and then have no
@@ -740,7 +783,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--state",
         default="",
-        help="the digest store (default: one per --session under ~/.claude/state/fleet-readings)",
+        help="the digest store (default: one per --session under $XDG_STATE_HOME/claude-supervisor/fleet-readings)",
     )
     ap.add_argument("--plugin-root", default=DEFAULT_PLUGIN_ROOT)
     ap.add_argument("--alerts-script", default=None)
@@ -759,6 +802,11 @@ def main(argv: list[str]) -> int:
 
     vault = args.vault or os.path.dirname(os.path.abspath(args.tasks_dir))
     state = args.state or _default_state_path(args.session)
+    read_state = state
+    if not args.state and not os.path.exists(state):
+        legacy = _legacy_state_path(args.session)
+        if os.path.exists(legacy):
+            read_state = legacy
 
     now_dt = _parse_dt(args.now) if args.now else datetime.now(timezone.utc)
     if now_dt is None:
@@ -831,7 +879,7 @@ def main(argv: list[str]) -> int:
         # a traceback — the step treats exit 2 as fail-open and takes the readings.
         print(f"fleet-readings-gate: refused: cannot write pending digest: {exc}", file=sys.stderr)
         return EXIT_FAILED
-    stored = _stored_digest(state)
+    stored = _stored_digest(read_state)
 
     if stored is None:
         verdict, reason = "CHANGE", "no readable stored digest (first run or unreadable state)"

@@ -27,6 +27,16 @@ check-changelog:
 check-changelog-size:
 	@python3 scripts/changelog-archive.py --check
 
+# The cask's post-install guard. A quarantined, non-notarised binary is refused by
+# Gatekeeper BEFORE `main`, so the daemon holds a pid, never binds :18090, and the
+# fleet loses its supervisor while launchd still says `running` (measured 2026-12-14:
+# EXIT=124, 7 fds, no sockets). The strip used to be `must_succeed: false`, which is
+# how that install stayed silent. This fails if either step becomes optional again,
+# and on macOS it runs both steps against fixtures — clean, quarantined, unremovable
+# quarantine, working binary, hanging binary.
+check-cask-install-guard:
+	@bash scripts/check-cask-install-guard.sh
+
 # The changelog fold, caught BEFORE the push. The same script runs in CI as a
 # warning (`changelog-unreleased-fold-guard.yml`), but a blocking CI check must
 # fail the run, and a failed run mails the operator — and this repo cuts a release
@@ -139,11 +149,21 @@ check-drive-ledger-writes: $(CHECK_BIN)
 check-drive-audit-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-audit-budget
 
+check-fleet-sweep-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) fleet-sweep-budget
+
 check-topic-sweep-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-sweep-budget
 
 check-topic-act-predicate-gate: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-act-predicate-gate
+
+# Both act legs lost the pre-dispatch save's SAVED line and exit code behind `2>&1 | tail -1`
+# (measured 2026-12-13 on sessions d8c941d1 and 1057c1cf), so a failed save was indistinguishable
+# from a successful one in every round's transcript. The four save call sites must run unpiped,
+# echo SAVE_EXIT=$?, and keep the warning that forbids the discard.
+check-save-output: $(CHECK_BIN)
+	@$(CHECK_BIN) save-output
 
 check-drive-unverifiable-paste: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-unverifiable-paste
@@ -271,9 +291,9 @@ test: check check-server-deps $(TEST_WRAPPER_BIN)
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
+.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #
@@ -314,11 +334,25 @@ format:
 lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
 
-go-test:
-	go test -mod=mod -count=1 ./...
+# The Go parity specs run the Python reference, and the Python now reaches the ported
+# leaf verbs through `claude-wrapper`. Without a built binary those readers resolve a
+# stale installed wrapper — or none at all — and the parity comparison grades the
+# Python against a binary that is not this tree. Same prerequisite and env as `test`.
+go-test: $(TEST_WRAPPER_BIN)
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" go test -mod=mod -count=1 ./...
 
 build:
 	go build -o "$(INSTALL_BIN).new" .
+
+# A built binary must answer --version. This is a regression net, NOT the
+# quarantine fix: a CI artifact is never quarantined, so it stays green on a
+# binary that blocks before `main` on a user's machine — that guard lives in
+# .goreleaser.yaml and runs at install time. This one catches a build that
+# hangs on its own, which is what a startup deadlock looks like.
+VERSION_SMOKE_BIN ?= /tmp/claude-wrapper-version-smoke
+version-smoke:
+	go build -o "$(VERSION_SMOKE_BIN)" .
+	bash scripts/check-version-answers.sh "$(VERSION_SMOKE_BIN)"
 
 # The binary is signed before it is moved into place, so a rebuild never leaves
 # an ad-hoc-signed file that TCC treats as a different app on the next start.
@@ -357,6 +391,22 @@ install-close-worker:
 	codesign --verify --strict "$(CLOSE_WORKER_BIN).new"
 	mv -f "$(CLOSE_WORKER_BIN).new" "$(CLOSE_WORKER_BIN)"
 
+# install-fleet-board builds cmd/fleet-board — the Go replacement for
+# scripts/fleet-board.py — into ~/.local/bin/fleet-board, signed like the daemon.
+# The plugin ships scripts, not binaries, so a plugin update never installs this; a
+# re-pointed caller would run the OLD binary until this ran. That is why the callers
+# move in a separate change: this target is what gives them something to call.
+FLEET_BOARD_BIN ?= $(HOME)/.local/bin/fleet-board
+
+.PHONY: install-fleet-board
+install-fleet-board:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(FLEET_BOARD_BIN))"
+	go build -o "$(FLEET_BOARD_BIN).new" ./cmd/fleet-board
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.fleet-board "$(FLEET_BOARD_BIN).new"
+	codesign --verify --strict "$(FLEET_BOARD_BIN).new"
+	mv -f "$(FLEET_BOARD_BIN).new" "$(FLEET_BOARD_BIN)"
 # install-park-event builds cmd/park-event — the Go replacement for
 # scripts/park-event.py — into ~/.local/bin/park-event, signed like the daemon.
 # The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call
@@ -387,14 +437,18 @@ run:
 
 # ── Release ─────────────────────────────────────────────────────────────
 #
-# Releases are cut on this Mac, not in CI. The Darwin binaries are signed with the
-# login-keychain identity after their last modification, and this repo is public —
-# so no release signing key is ever stored in its secrets. `scripts/release.sh`
-# refuses to build when the identity is absent and requires a tagged HEAD, which
-# is what makes "identity absent → nothing is published" true rather than hopeful.
+# Releases build in CI, not on this Mac. `.github/workflows/release.yml` runs
+# goreleaser on `release: published`, attaches the assets to the Release the
+# watcher cut, and pushes the Homebrew cask.
 #
-#   make release         attach the signed assets to the published Release, push the cask
-#   make release-check   build and sign every target with --snapshot, publish nothing
+# No signing key is stored in the repo's secrets — it is public, and the operator's
+# rule (2026-12-13, card d17454b3) is that the identity never leaves the login
+# keychain. So CI ships ad-hoc-signed Darwin binaries and the cask signs the
+# INSTALLED binary on this Mac (`homebrew_casks[0].hooks.post.install_steps`), which
+# is what keeps the Full Disk Access grant pinned across an upgrade.
+#
+#   make release         FALLBACK: attach assets to an already-published Release by hand
+#   make release-check   build every target with --snapshot, publish nothing
 
 .PHONY: release-check
 release-check:

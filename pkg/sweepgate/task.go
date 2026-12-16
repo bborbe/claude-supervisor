@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/bborbe/errors"
 )
 
 const (
@@ -142,11 +140,29 @@ func SessionIDSet(fm string) []string {
 	return out
 }
 
-// UnescapeApostrophes undoes YAML's `''` escape for an apostrophe inside a
+// WikilinkTarget reduces one frontmatter list entry to the name it names.
+//
+// It is the map-side twin of FMWikilinks' per-entry handling: a caller that
+// reads a page's frontmatter as a YAML map gets `[[Name]]` (or `'[[The Fleet”s
+// …]]'`) and must arrive at the same `Name` a caller reading the raw text
+// arrives at. Without it, admission compares `[[Name]]` against `Name`, matches
+// nothing, and silently drops every row — the direction that closes sessions.
+//
+// A bare entry (no brackets) is returned trimmed and apostrophe-unescaped, which
+// is what FMWikilinks' `splitScalarList`/`bareListItem` branches produce.
+func WikilinkTarget(entry string) string {
+	trimmed := strings.TrimSpace(entry)
+	if hit := wikilinkRe.FindStringSubmatch(trimmed); hit != nil {
+		return UnescapeApostrophes(strings.TrimSpace(hit[1]))
+	}
+	return UnescapeApostrophes(strings.Trim(trimmed, `'"`))
+}
+
+// UnescapeApostrophes undoes YAML's `”` escape for an apostrophe inside a
 // single-quoted scalar.
 //
 // The vault writes frontmatter lists as `- '[[Name]]'`, and a name carrying an
-// apostrophe is stored as `- '[[The Fleet''s Deterministic Python Jobs]]'`. Both
+// apostrophe is stored as `- '[[The Fleet”s Deterministic Python Jobs]]'`. Both
 // frontmatter readers — FMWikilinks here and goalsOf in package pkg — read the
 // wikilink TARGET out of that serialized text, so without this the target comes
 // back still doubled and matches no page; "no page" is the direction that
@@ -156,7 +172,7 @@ func SessionIDSet(fm string) []string {
 // DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
 // escape and is deliberately not unescaped — the same asymmetry
 // scripts/manager-predispatch.py states. A no-op for every name carrying no
-// `''`, which is every other name in the vault.
+// `”`, which is every other name in the vault.
 func UnescapeApostrophes(name string) string {
 	return strings.ReplaceAll(name, "''", "'")
 }
@@ -234,6 +250,12 @@ func ProgressHash(text string) string {
 // It is the human-readable half of the stall signal: ProgressHash says the
 // section has not moved, and this says what it last said — so an escalation can
 // quote the wait instead of only its hash.
+//
+// The returned line is cloned out of text. A substring of the page body shares
+// the body's backing array, so retaining the tail would pin the whole page body
+// in the flagged-tick row snapshot — measured 2026-12-15 on v0.499.0 (profile
+// 11:52:25, pid 81363): 29.93 MiB of retained task page bodies under the
+// snapshot cache's taskFields path, pinned by these tail substrings.
 func ProgressTail(text string) string {
 	body, ok := cutProgressSection(text)
 	if !ok {
@@ -242,7 +264,7 @@ func ProgressTail(text string) string {
 	lines := strings.Split(body, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
-			return trimmed
+			return strings.Clone(trimmed)
 		}
 	}
 	return ""
@@ -283,33 +305,28 @@ func CheckboxCount(text, section string) string {
 	return fmt.Sprintf("%d/%d", ticked, len(boxes))
 }
 
-// DeclaredMembers reads a topic page's `## Goals` list — declared membership,
-// never inferred.
-//
-// Only `- [[...]]` list items count. A `###` sub-heading does NOT end the section;
-// the next `##` or `#` does. No `## Goals` section is an error.
-func DeclaredMembers(topicPath string) ([]string, error) {
-	ctx := context.Background()
-	raw, err := os.ReadFile(topicPath)
-	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "read topic page %s", topicPath)
-	}
-	body, ok := cutSection(string(raw), goalsHeaderRe, []string{"\n## ", "\n# "})
-	if !ok {
-		return nil, errors.Errorf(ctx, "no `## Goals` section in %s", topicPath)
-	}
-	members := make([]string, 0)
-	for _, line := range strings.Split(body, "\n") {
-		if hit := goalsItemRe.FindStringSubmatch(line); hit != nil {
-			members = append(members, strings.TrimSpace(hit[1]))
-		}
-	}
-	return members, nil
-}
-
 // Task carries the frontmatter-derived fields `read_task` returns, plus the two
 // enrichment inputs the digest reads.
 type Task struct {
+	// ID is the row's index id, which is how a body and the frontmatter fields
+	// the list projection omits are read back. Empty on a row parsed from disk
+	// (ParseTask has only the filename), and on a caller's hand-built fixture.
+	//
+	// It is deliberately NOT an input to Digest: Digest hashes what a verdict
+	// depends on, and the id is a lookup key, not a fact about the row.
+	ID string
+	// BodyDerived reports that this row already carries the body-derived fields
+	// (ProgressHash, Met) plus the frontmatter-only DeclaredWait, so a caller need
+	// not read the page.
+	//
+	// It is a flag rather than "ProgressHash != \"\"" because an empty hash is a
+	// real value and an empty Met would be read as "no checkboxes" where the text
+	// path spells "—". Inferring completeness from the values would read an index
+	// that serves neither field as one that serves both.
+	//
+	// Like ID, it is not an input to Digest: it describes how the row was read,
+	// not what the row says.
+	BodyDerived     bool
 	Name            string
 	Status          string
 	Phase           string
@@ -382,7 +399,7 @@ func ParseTaskFrontmatter(name, text string, mtime time.Time) (Task, bool) {
 		SessionIDs:      SessionIDSet(fm),
 		Goals:           FMWikilinks(fm, "goals"),
 		BlockedBy:       FMList(fm, "blocked_by"),
-		DeferDate:       strings.Trim(FMScalar(fm, "defer_date"), `'"`),
+		DeferDate:       normaliseDeferDate(FMScalar(fm, "defer_date")),
 		DeclaredWait:    strings.Trim(FMScalar(fm, "declared_wait"), `'"`),
 		Mtime:           mtime,
 	}, true
@@ -393,13 +410,11 @@ func ParseTaskFrontmatter(name, text string, mtime time.Time) (Task, bool) {
 // A value outside `interactive` / `headless` is normalised to `interactive` — the
 // fleet default — rather than passed through: the spawn layer refuses a third
 // value, so copying one through would turn a page typo into a failed spawn.
+//
+// The rule itself lives in SpawnModeValue, which the map-side readers call too:
+// one definition, so the text path and the index path cannot drift apart.
 func spawnMode(fm string) string {
-	switch mode := strings.Trim(FMScalar(fm, "mode"), `'"`); mode {
-	case "headless", "interactive":
-		return mode
-	default:
-		return "interactive"
-	}
+	return SpawnModeValue(FMScalar(fm, "mode"))
 }
 
 // ReadTask reads one task page and its mtime.
@@ -484,15 +499,11 @@ func ReadTaskShallow(ctx context.Context, path string) (Task, bool, error) {
 
 // operatorFlagged reads the operator-set flag, matching the supervisor's
 // strict YAML-boolean predicate.
+//
+// The rule itself lives in OperatorFlaggedValue, which the map-side readers call
+// too: one definition, so the text path and the index path cannot drift apart.
 func operatorFlagged(fm string) bool {
-	truthy := map[string]bool{
-		"true": true, "True": true, "TRUE": true,
-		"yes": true, "Yes": true, "YES": true,
-		"on": true, "On": true, "ON": true, "y": true, "Y": true,
-	}
-	setBy := strings.Trim(strings.TrimSpace(FMScalar(fm, "flag_set_by")), `'"`)
-	return truthy[strings.TrimSpace(FMScalar(fm, "flag"))] &&
-		(setBy == "operator" || setBy == "legacy")
+	return OperatorFlaggedValue(FMScalar(fm, "flag"), FMScalar(fm, "flag_set_by"))
 }
 
 // findScalarRest returns the raw text after `key:` on its own line.

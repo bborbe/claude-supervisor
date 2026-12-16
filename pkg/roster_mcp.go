@@ -18,6 +18,7 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
 	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
@@ -52,6 +53,7 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolFleetSetGoal           ToolName = "fleet_set_goal"
 	ToolManagerCensus          ToolName = "manager_census"
 	ToolManagerDrive           ToolName = "manager_drive"
 	ToolManagerPark            ToolName = "manager_park"
@@ -81,6 +83,7 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolFleetSetGoal,
 		ToolManagerCensus,
 		ToolManagerDrive,
 		ToolManagerPark,
@@ -176,6 +179,10 @@ type RosterToolServer struct {
 	// Now bounds the pane-send readiness and confirmation polls. Nil falls back to
 	// the system clock, which is what a test wants to override.
 	Now libtime.CurrentDateTimeGetter
+	// Sleep waits d or until ctx is done, reporting false when the context ended
+	// first. Nil uses a real timer; a test injects a fake so the 120 s
+	// manager-tier grace wait runs on a fake clock without sleeping.
+	Sleep func(ctx context.Context, d time.Duration) bool
 	// Caps enforces the fleet-wide worker cap, manager cap and start rate before
 	// a local spawn — tab or headless — creates anything. Nil disables
 	// enforcement, which is correct only for a unit test; the daemon always wires
@@ -432,6 +439,8 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolFleetSetGoal:
+		return s.fleetSetGoal(ctx, args)
 	case ToolManagerCensus:
 		return s.managerCensus(ctx)
 	case ToolManagerDrive:
@@ -523,6 +532,17 @@ func (s *RosterToolServer) spawnLocalAgent(
 		// 2026-11-11: 119 of 120 live children in `auto`, none in `acceptEdits`.
 		"permission_mode":        mode,
 		"permission_mode_source": modeSource,
+	}
+	// A child exec'd through its launcher passes no --model, so the model it runs
+	// on is reported here — the caller's explicit one, else the launcher's own —
+	// or a wrong launcher would be indistinguishable from a correct one.
+	if session.Launcher != "" {
+		reply["launcher"] = session.Launcher
+		model := strings.TrimSpace(body.Model)
+		if model == "" {
+			model = LauncherModel(session.Launcher)
+		}
+		reply["model"] = model
 	}
 	// Bind the spawned session to the task the caller named. The bind is optional:
 	// a spawn that names no task writes nothing and reports no `bind` key, so a
@@ -618,6 +638,45 @@ func (s *RosterToolServer) headlessModel(
 		return ""
 	}
 	return LauncherModel(launcher)
+}
+
+// headlessLauncher returns the absolute path of the launcher a headless child is
+// exec'd through, or "" when none resolves.
+//
+// The chain is the one headlessModel reads: the task's own `launcher:`, then the
+// vault's worker_launcher, then its claude_script. Executing the script — rather
+// than only parsing its `--model` and `--mcp-config` — is what carries the rest
+// of what a launcher sets up: the ANTHROPIC_DEFAULT_*_MODEL exports a subagent's
+// `model: sonnet` alias resolves against, the effort, the settings file. A child
+// that only borrowed the parsed model sent the literal `claude-sonnet-5-5` for
+// every pinned subagent.
+//
+// "" keeps the bare-`claude` path byte-identical to before: a spawn whose
+// launcher cannot be resolved is a degraded worker, not a refused one.
+func (s *RosterToolServer) headlessLauncher(
+	ctx context.Context,
+	body spawnAgentArgs,
+	cwd string,
+) string {
+	vault, err := s.vaultFor(ctx, body, cwd)
+	if err != nil || vault == nil {
+		return ""
+	}
+	if launcher, _ := TaskLauncher(ctx, s.VaultAPI, vault.Name, body.Task); launcher != "" {
+		// Validated like a vault launcher: the value is now EXECUTED, not only read.
+		if err := validateLauncher(ctx, launcher, "launcher", vault.Name); err == nil {
+			if resolved := ExecLauncherPath(launcher); resolved != "" {
+				return resolved
+			}
+		}
+		glog.V(2).Infof("headless launcher: task %q launcher %q unusable, trying vault %q", body.Task, launcher, vault.Name)
+	}
+	launcher, _, err := launcherForVault(ctx, vault)
+	if err != nil {
+		glog.V(2).Infof("headless launcher: vault %q has none: %v", vault.Name, err)
+		return ""
+	}
+	return ExecLauncherPath(launcher)
 }
 
 // headlessMCPConfigs returns the MCP config files a headless spawn must hand its
@@ -1302,7 +1361,8 @@ func (s *RosterToolServer) spawnAgent(
 	// The node's `spawnA2AWorker` checks the worker cap and the start rate too: a
 	// cluster worker is a different SHAPE of worker, not a different population.
 	// The manager cap stays local-only, as it is there.
-	if err := s.enforceWorkerCaps(ctx, body, ""); err != nil {
+	reservation, err := s.enforceWorkerCaps(ctx, body, "")
+	if err != nil {
 		return "", err
 	}
 	agent, err := s.A2A.Spawn(ctx, a2a.SpawnArgs{
@@ -1319,9 +1379,17 @@ func (s *RosterToolServer) spawnAgent(
 		Shipping:    body.Shipping,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
-	return marshalJSON(ctx, agent.View(s.A2A.Registry))
+	view := agent.View(s.A2A.Registry)
+	// ⚠️ Deliberately NOT bound. `agent_id`/`worker_id` are the A2A controller's
+	// own handles; the census's live set is keyed on the session id from the
+	// registry and heartbeat store, so binding to either would never match and the
+	// reservation would sit until expiry while looking released. The A2A path also
+	// writes no local ledger row, so this reservation is its ONLY accounting —
+	// leaving it unbound is what counts the worker, and the window is its bound.
+	return marshalJSON(ctx, view)
 }
 
 // sendAgentMessage sends one further turn to an existing A2A worker.
@@ -1461,7 +1529,8 @@ func (s *RosterToolServer) spawnTabAgent(
 	if err != nil {
 		return "", err
 	}
-	if err := s.enforceCaps(ctx, body, SpawnModeInteractive); err != nil {
+	reservation, err := s.enforceCaps(ctx, body, SpawnModeInteractive)
+	if err != nil {
 		return "", err
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
@@ -1476,8 +1545,11 @@ func (s *RosterToolServer) spawnTabAgent(
 		ModeSource:       resolution.Source,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
+	// Bound so the census releases the reservation once the tab's session is live.
+	bindReservation(s.Caps, reservation, result.SessionID)
 	return marshalJSON(ctx, result)
 }
 
@@ -1500,7 +1572,7 @@ func (s *RosterToolServer) enforceCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	var manager func(ctx context.Context) (kind string, roots []string)
 	if strings.TrimSpace(body.Role) == RoleManager {
 		manager = func(ctx context.Context) (string, []string) {
@@ -1512,7 +1584,6 @@ func (s *RosterToolServer) enforceCaps(
 	}
 	return enforceSpawnCaps(ctx, s.Caps, mode, manager, body.OperatorNamed)
 }
-
 // enforceWorkerCaps runs the worker cap and reserves a start slot.
 //
 // Shared with the A2A path, which the node holds to these two and not to the
@@ -1523,14 +1594,27 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	if s.Caps == nil {
-		return nil
+		return "", nil
 	}
-	if err := s.Caps.CheckWorker(ctx, mode, body.OperatorNamed); err != nil {
-		return err
+	// checkMode is the caller's resolved mode; reserveMode names the population the
+	// reservation belongs to. For the A2A path checkMode is "" (no mode sub-cap
+	// applies) but the reservation must still be charged to `a2a`, not to the
+	// interactive sub-cap it would otherwise fall into.
+	reserveMode := mode
+	if reserveMode == "" {
+		reserveMode = "a2a"
 	}
-	return s.Caps.ReserveStart(ctx)
+	reservation, err := admitWorker(ctx, s.Caps, mode, reserveMode, body.OperatorNamed)
+	if err != nil {
+		return "", err
+	}
+	if err := s.Caps.ReserveStart(ctx); err != nil {
+		releaseReservation(s.Caps, reservation)
+		return "", err
+	}
+	return reservation, nil
 }
 
 // vaultRoots returns the configured vault directories, or nil when the list
@@ -1800,6 +1884,7 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, setGoalToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, fleetSetGoalToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, managerDriveToolDefinition())
 	definitions = append(definitions, managerParkToolDefinition())

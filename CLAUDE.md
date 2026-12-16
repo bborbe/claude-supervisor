@@ -127,10 +127,10 @@ Every worker blocker — a permission prompt, a question, a stall — is a recor
 | store | keyed by | lifetime | says |
 |---|---|---|---|
 | `claude-wrapper asked-ledger` | blocked session | pruned by age + liveness | who was **asked**, and who resolved the ask |
-| `scripts/drive-ledger.py` | session | per round | nudged / reaped / unverifiable **this round** |
+| `claude-wrapper drive-ledger` | session | per round | nudged / reaped / unverifiable **this round** |
 | **the incident ledger** | `incident:<session>:<kind>` | permanent | **which blocker, whose, since when, its deadline, and how it ended** |
 
-`claude-wrapper asked-ledger` does carry `resolved_by`, but only when the resolver differs from the asker, and neither it nor `drive-ledger.py` carries an outcome or a deadline — so neither can say whether the worker ever resumed. That gap, not a missing field, is why this is a third store.
+`claude-wrapper asked-ledger` does carry `resolved_by`, but only when the resolver differs from the asker, and neither it nor `claude-wrapper drive-ledger` carries an outcome or a deadline — so neither can say whether the worker ever resumed. That gap, not a missing field, is why this is a third store.
 
 ⚠️ **A stall is a duration, not an event, and it issues no attention card.** Its `detected_by` is the drive verdict that named it (`drive:<verdict>@<round>`), its `card_id` is empty at detection, and `SUPERVISOR_INCIDENT_STALL_ROUNDS` (default 2) is the threshold. Do not fabricate a card id to fill the field — a fabricated id is a join that never resolves and it reads as provenance.
 
@@ -199,7 +199,7 @@ scripts/adopt-orphans.py                         adopts an exited manager's live
 scripts/session-scope.py                         that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store)
 commands/read-guides.md                          load every guide in docs/
 scripts/{jump,who-needs-me}.py                   their helpers
-scripts/service-guard.py                         the fleet round's standing resource guard (fifth reading, router row 15) — `phys_footprint` + CPU per launchd service against `~/.claude/state/service-guard.json`; `--apply` reopens the owning row on a breach, never restarts
+claude-wrapper service-guard                     the fleet round's standing resource guard (fifth reading, router row 15) — `phys_footprint` + CPU per launchd service against `~/.claude/state/service-guard.json`; `--apply` reopens the owning row on a breach, never restarts
 scripts/keeper-census.py                         the sixth reading (router row 15) — every live session's keeper tier and every page's, against `docs/session-tiers.md` § Keep-alive; names each unkept / double-kept row and exits 1, posts one card per red episode, never acts
 scripts/declared-wait.py                         the shared `⏰ Ends:` reader — one home for the slot `fleet-board.py`, `manager-predispatch.py` and the fleet sweep all key on (the "fourth definition of idle" guard)
 scripts/observable-reprobe.py                    the `⏰ Ends:` observable probe — parses every PR a declaration names, asks `gh` whether each cleared, and prints `resumed` / `still-blocked` / `unprobeable`; clears only when EVERY named PR has, and never on an unreadable input

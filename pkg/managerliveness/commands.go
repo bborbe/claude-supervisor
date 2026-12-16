@@ -211,6 +211,27 @@ func (r *Runner) arm(
 	beat, vault string,
 ) (int, error) {
 	s := slug(subject, branch)
+	// ⚠️ A refused resume must not write arm state or consume `.reset`: the subject
+	// would then read armed (fresh cadence, reset gone) while the exit says UNARMED.
+	// Do the page clear FIRST, before any write, and return on refusal. The clear runs
+	// only when the page actually reads as stood down (value check): an active page
+	// carrying `running: true` must never have `running` cleared off it.
+	if resume {
+		stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch)
+		if readErr != nil {
+			// An unreadable page is NOT a missing one: fail closed and keep the marker.
+			fmt.Fprintf(r.Err, "refused: page not cleared (page unreadable: %s) — the subject would still read stopped\n",
+				readErr.Error())
+			return 1, nil
+		}
+		if ok && stopped {
+			if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
+					strings.Join(reasons, "; "))
+				return 1, nil
+			}
+		}
+	}
 	if err := r.writeAtomic(ctx, r.path(s, "cadence"), fmt.Sprintf("%d\n", interval)); err != nil {
 		return 0, err
 	}
@@ -281,6 +302,7 @@ func (r *Runner) arm(
 		_ = os.Remove(resetPath)
 	}
 	if resume {
+		// The page was cleared above (page first); the marker goes after the arm state.
 		stopPath, _ := r.resolve(s, "stopped")
 		if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
 			return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
@@ -325,7 +347,7 @@ func baseName(path string) string {
 func (r *Runner) writeStanddownMarker(ctx context.Context, subject, branch string) (string, error) {
 	s := slug(subject, branch)
 	local := r.Now.Now().Time().In(time.Local)
-	if err := r.writeAtomic(ctx, r.path(s, "stopped"),
+	if err := r.writeAtomic(ctx, StanddownMarkerPath(r.Config.StateDir, subject, branch),
 		local.Format("2006-01-02T15:04:05-0700")+"\n"); err != nil {
 		return "", err
 	}
@@ -376,8 +398,31 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 // clearStanddown clears a stand-down marker WITHOUT arming anything: no cadence,
 // no arms, no session, no reset epoch. Every twin goes — the prefixed record and
 // its pre-split twin — and a subject with no marker is a success.
-func (r *Runner) clearStanddown(ctx context.Context, subject, branch string) (int, error) {
+//
+// It also clears the page's stand-down fields. A marker-only clear leaves the page
+// saying stopped, which every running-preferring reader honours — the same defect
+// the resume path fixes — so both verbs clear both halves.
+func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault string) (int, error) {
 	s := slug(subject, branch)
+	// ⚠️ The PAGE goes first. Removing the marker before a failed page clear would
+	// leave the subject stopped with its marker already gone — a reopen that reports
+	// failure and cannot be retried from the same state. The clear runs only when the
+	// page actually reads as stood down (value check): an active page carrying
+	// `running: true` must never have `running` cleared off it.
+	stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch)
+	if readErr != nil {
+		// An unreadable page is NOT a missing one: fail closed and keep the marker.
+		fmt.Fprintf(r.Err, "page not cleared (page unreadable: %s) — the subject still reads stopped\n",
+			readErr.Error())
+		return 1, nil
+	}
+	if ok && stopped {
+		if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+			fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
+				strings.Join(reasons, "; "))
+			return 1, nil
+		}
+	}
 	candidates := []string{r.path(s, "stopped")}
 	if base := legacyBase(s); base != "" {
 		candidates = append(candidates, r.path(base, "stopped"))
