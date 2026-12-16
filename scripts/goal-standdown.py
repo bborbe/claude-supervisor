@@ -51,6 +51,7 @@ STOP_DATE = "stop_date"
 # the legacy markers ever decide.
 RUNNING = "running"
 TRUTHY = ("true", "yes", "1")
+FALSY = ("false", "no", "0")
 
 
 def run(cmd, timeout=60):
@@ -347,9 +348,25 @@ def check(args):
         print("vault-cli goal show is unreadable — a verdict would be a guess",
               file=sys.stderr)
         return 1
-    stamped = fields.get(STOPPED, "").strip().lower() in TRUTHY
+    stamped = page_stopped(fields)
     print("%s\t%s" % ("would-clear" if stamped else "would-stamp", name))
     return 0
+
+
+def page_stopped(fields):
+    """Does the page read stopped? `running: false` is the stop signal; the legacy pair still counts.
+
+    `running: true` wins over a stale `stopped: true`, matching the Go readers. A leftover
+    `stop_date` counts too, so a partial clear is retried rather than skipped.
+    """
+    running = fields.get(RUNNING, "").strip().lower()
+    if running in TRUTHY:
+        return False
+    return (
+        fields.get(STOPPED, "").strip().lower() in TRUTHY
+        or running in FALSY
+        or bool(fields.get(STOP_DATE, "").strip())
+    )
 
 
 def main(argv=None):

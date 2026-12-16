@@ -232,6 +232,29 @@ class GoalStanddownTest(unittest.TestCase):
         self.assertEqual([], self.writes)
         self.assertEqual([], self.removals)
 
+    def test_check_reads_running_false_as_stopped(self):
+        """`running: false` is the stop signal; the legacy `stopped` field is optional."""
+        gs.goal_show = lambda subject, vault: ("A Goal", {"running": "false"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-clear\tA Goal", out[0])
+
+    def test_check_reads_running_true_as_not_stopped_over_a_stale_stopped(self):
+        gs.goal_show = lambda subject, vault: (
+            "A Goal", {"running": "true", "stopped": "true"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-stamp\tA Goal", out[0])
+
+    def test_check_reads_a_leftover_stop_date_as_stopped(self):
+        gs.goal_show = lambda subject, vault: ("A Goal", {"stop_date": "2026-12-16"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-clear\tA Goal", out[0])
+
     def test_check_of_an_unknown_name_is_no_goal(self):
         gs.goals = lambda vault: []
         gs.goal_show = lambda subject, vault: ("", {}, True)

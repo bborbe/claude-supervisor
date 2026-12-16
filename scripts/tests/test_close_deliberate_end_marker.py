@@ -23,7 +23,9 @@ lives; this file exercises the writer→resolver seam at the module boundary.
 Run: python3 -m unittest discover -s scripts/tests -v
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -162,6 +164,22 @@ sys.exit(0)
         o = self.own.of_session(SID)
         self.assertEqual("not-owner", o.verdict)
         self.assertEqual("loop-stopped", o.reason)
+
+    def test_a_failed_running_clear_is_reported_and_still_returns_the_slug(self):
+        self.register()
+        bad = os.path.join(self.tmp, "bad-bin")
+        os.makedirs(bad)
+        stub = os.path.join(bad, "vault-cli")
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\necho 'vault not found' >&2\nexit 1\n")
+        os.chmod(stub, 0o755)
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"PATH": bad + os.pathsep + os.environ.get("PATH", "")}):
+            with contextlib.redirect_stderr(err):
+                slug = self.cw.write_deliberate_end_marker(SID)
+        self.assertEqual("goal--some-goal", slug)
+        self.assertIn("running not cleared", err.getvalue())
+        self.assertIn("running: true", self.page_text())
 
     # ---- SC3 — the crash still reads as a crash ---------------------------------------
 

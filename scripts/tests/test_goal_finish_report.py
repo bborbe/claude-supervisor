@@ -364,6 +364,22 @@ class StandDownGateTest(Harness):
         self.assertIn("no stand-down was written", lines[-1])
         self.assertNotIn("action: stand-down", lines)
 
+    def test_a_failed_running_clear_is_reported_not_claimed(self):
+        """A vault-cli refusal must never read `action: stand-down`."""
+        self.goal()
+        self.live_topic("tm-1")
+        bad = pathlib.Path(self.tmp.name) / "bad-bin"
+        bad.mkdir()
+        stub = bad / "vault-cli"
+        stub.write_text("#!/bin/sh\necho 'vault not found' >&2\nexit 1\n", encoding="utf-8")
+        stub.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{bad}:{os.environ.get('PATH', '')}"}):
+            rc, lines = self.run_it(["--apply"])
+        self.assertEqual(2, rc)
+        self.assertEqual("refused", self.field(lines, "action"))
+        self.assertIn("vault-cli could not clear running", "\n".join(lines))
+        self.assertNotIn("action: stand-down", lines)
+
 
 class MarkerIsTheOneTheResolverReadsTest(Harness):
     """The stand-down this leg writes is the stand-down `owner.py` reads — end to end.
