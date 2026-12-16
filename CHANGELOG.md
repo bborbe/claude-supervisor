@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.509.0
 
 - feat: **a wrapper-owned PTY session's exit is recorded by the wrapper with its signal and sender.** `watchPTY` recovers the killing signal from the reaped wait status (`signalFromExitErr`) so a signalled tab exit records `signal=SIGKILL` instead of `unavailable(no-wait-status)`, and new specs pin the tab exit record (`kind=`, `signal=`, `sender=`, `writer=wrapper`, `session=<tab sid>`) for a Stop-killed and a naturally-exited PTY session. Change set: `pkg/pty_spawn.go`, `pkg/pty_exit_record_test.go`, `CHANGELOG.md`. Task: 223ff240-d8a0-430a-835c-0c26c300ee73
 
