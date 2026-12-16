@@ -879,3 +879,53 @@ class LegacyDigestFallback(unittest.TestCase):
                 "--state", os.path.join(current_dir, "explicit.json"),
             ])
         self.assertEqual(self.mod.EXIT_CHANGE, rc)
+
+
+class ServiceTermsTests(unittest.TestCase):
+    """`_service_terms` reads `claude-wrapper service-guard --json`."""
+
+    def setUp(self):
+        self.mod = load_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.config = os.path.join(self.tmp.name, "service-guard.json")
+        self._write_config("T")
+        self._saved = self.mod.SERVICE_CONFIG
+        self.mod.SERVICE_CONFIG = self.config
+
+    def tearDown(self):
+        self.mod.SERVICE_CONFIG = self._saved
+        self.tmp.cleanup()
+
+    def _write_config(self, task):
+        with open(self.config, "w", encoding="utf-8") as fh:
+            json.dump([{"label": "svc", "vault": "v", "task": task}], fh)
+
+    def _run(self, payload, rc):
+        from unittest import mock
+        proc = subprocess.CompletedProcess(
+            ["service-guard"], rc, stdout=json.dumps(payload), stderr=""
+        )
+        with mock.patch.object(self.mod.subprocess, "run", return_value=proc):
+            return self.mod._service_terms()
+
+    def test_unknown_exit_one_is_a_state_not_a_refusal(self):
+        """`service-guard` exits 1 when a reading is UNKNOWN — a hashed state, not a refusal.
+
+        Raising on the exit code made the gate refuse on every round a single service
+        was unmeasurable, so the skip never fired.
+        """
+        terms = self._run(
+            {"readings": [{"label": "svc", "state": "UNKNOWN"}], "outcomes": []}, 1
+        )
+        self.assertEqual(["service|svc|UNKNOWN|v|T"], terms)
+
+    def test_config_refusal_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._run({"readings": [], "outcomes": [], "error": "bad config"}, 1)
+
+    def test_owning_row_change_moves_the_term(self):
+        """A config edit that points a breach at another task changes `--apply`'s row."""
+        before = self._run({"readings": [{"label": "svc", "state": "BREACH"}], "outcomes": []}, 0)
+        self._write_config("Other Task")
+        after = self._run({"readings": [{"label": "svc", "state": "BREACH"}], "outcomes": []}, 0)
+        self.assertNotEqual(before, after)

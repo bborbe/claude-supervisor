@@ -575,13 +575,42 @@ def _service_terms() -> list[str]:
         raise RuntimeError(f"service-guard --json unparseable: {exc}") from exc
     if payload.get("error"):
         raise RuntimeError(f"service-guard config refused: {payload['error']}")
-    if proc.returncode != 0:
+    readings = payload.get("readings")
+    if readings is None:
         raise RuntimeError(
-            f"service-guard exited {proc.returncode}: {proc.stderr.strip()[:200]}"
+            f"service-guard --json produced no readings (exit {proc.returncode}): "
+            f"{proc.stderr.strip()[:200]}"
         )
+    # ⚠️ `service-guard` EXITS 1 when any reading is UNKNOWN (or a reopen failed) — a
+    # standing UNKNOWN is a hashed state, not a refusal. Raising on the exit code made
+    # the gate refuse on every round a single service was unmeasurable, so the skip
+    # never fired. The JSON `readings` is the answer; the exit code only distinguishes
+    # 0 from "something was UNKNOWN / a reopen failed".
+    #
+    # ⚠️ The OWNING ROW (`vault` + `task`) is hashed too: a config edit that points a
+    # breach at a different task changes which row `--apply` reopens, and the state
+    # token alone cannot see it.
+    owners: dict[str, tuple[str, str]] = {}
+    try:
+        with open(SERVICE_CONFIG, encoding="utf-8") as fh:
+            raw_services = json.load(fh)
+        for service in raw_services if isinstance(raw_services, list) else []:
+            if not isinstance(service, dict):
+                continue
+            label = service.get("label") or service.get("name") or "?"
+            owners[label] = (
+                str(service.get("vault") or ""),
+                str(service.get("task") or ""),
+            )
+    except (OSError, json.JSONDecodeError):
+        owners = {}
     terms: list[str] = []
-    for reading in payload.get("readings") or []:
-        terms.append(f"service|{reading.get('label', '?')}|{reading.get('state')}")
+    for reading in readings:
+        label = reading.get("label", "?")
+        vault, task = owners.get(label, ("", ""))
+        terms.append(
+            f"service|{label}|{reading.get('state')}|{vault}|{task}"
+        )
     return terms
 
 
