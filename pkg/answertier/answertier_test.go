@@ -388,6 +388,25 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(verdict.Expected).To(gomega.Equal("goal-mgr"))
 	})
 
+	ginkgo.It("reports cannot-tell when the probe context expires during the ledger read", func() {
+		// A ledger read cut short by the probe deadline is a READ FAILURE, not an
+		// empty ledger: falling through to fleet here would hand the park to the
+		// Fleet Manager over a live goal manager and refuse the legitimate answerer.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.Ledger = func(context.Context) pkg.SpawnLedger {
+			cancel()
+			return nil
+		}
+
+		verdict, code := answertier.VerdictOf(ctx, "w-spawned", "fleet-mgr", fleetRegistry(), inputs)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("cut short"))
+	})
+
 	ginkgo.It("walks the goal chain to the declaring topic when the goal manager is gone", func() {
 		code, verdict, _, _ := runMain(
 			[]string{"--worker", "w-goal-chain", "--answerer", "topic-mgr"},
