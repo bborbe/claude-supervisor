@@ -102,7 +102,7 @@ func runEscalationManagerCase(test escalationManagerCase, envKeys []string) {
 var _ = ginkgo.Describe("escalation-manager parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
 		envKeys := []string{
-			"HOME", "SESSIONS_DIR", "PROJECTS_DIR", "OBSIDIAN_DIR",
+			"HOME", "SESSIONS_DIR", "SUPERVISOR_SESSIONS_DIR", "PROJECTS_DIR", "OBSIDIAN_DIR",
 			"MANAGER_LIVENESS_STATE_DIR", "CLAUDE_WRAPPER_BIN", "TZ",
 		}
 		for _, test := range loadEscalationManagerCases() {

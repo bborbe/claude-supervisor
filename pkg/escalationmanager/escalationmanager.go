@@ -2,24 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package escalationmanager resolves which manager owns a task, for a blocked
-// ESCALATION row.
-//
-// Ported from `scripts/escalation-manager.py`. The rule it answers is
-// `docs/fleet-surface.md` § *Which manager owns a subject*: a worker is parented to
-// a manager whose subject is one of its declared subjects (`managed_by`, then each
-// goal), then to the goal's declaring topic manager, then to the task's own topic.
-//
-// ⚠️ **It reuses fleetboard's grouping; it does not re-derive the tiers.** Tier 3 —
-// "the goal itself before the topic whose `## Goals` lists it" — is
-// `fleetboard.ManagerOnChain`'s job, and a second implementation here is the drift
-// `agents/fleet-drive.md` forbids elsewhere.
-//
-// ⚠️ **A failed read exits non-zero. It never renders `fleet`.** That fallback is
-// tier 4's answer for a subject with no live ancestor, and it is the WRONG answer
-// for a board that could not be read: `fleet` on an unreadable board silently
-// claims the Fleet Manager owns a row it may not own. `cannot-tell` and `nobody`
-// must never render the same.
 package escalationmanager
 
 import (
@@ -36,12 +18,20 @@ import (
 // FleetManager is tier 4's answer for a subject with no live ancestor.
 const FleetManager = "fleet"
 
-// SourceChain is the source when a live manager resolved through the tiers.
-const SourceChain = "chain"
+// Source is how a resolution answered: a live manager through the tiers, or tier 4's
+// fallback.
+type Source string
 
-// SourceFleet is the source when no live ancestor resolved and tier 4's fallback
-// answered.
-const SourceFleet = "fleet"
+const (
+	// SourceChain is the source when a live manager resolved through the tiers.
+	SourceChain Source = "chain"
+	// SourceFleet is the source when no live ancestor resolved and tier 4's fallback
+	// answered.
+	SourceFleet Source = "fleet"
+)
+
+// AvailableSources is the closed set of Source values, for consumers that validate.
+var AvailableSources = []Source{SourceChain, SourceFleet}
 
 // buildGrouping and managerOnChain are the two fleetboard calls this package makes,
 // behind seams so a test can count the build and fake the chain — the Python's
@@ -58,7 +48,7 @@ type Result struct {
 	Manager string
 	// Source is `chain` when a live manager resolved through the tiers, or `fleet`
 	// for tier 4's fallback.
-	Source string
+	Source Source
 }
 
 // Inputs are the five reads the resolution needs. Each is a function so a test can

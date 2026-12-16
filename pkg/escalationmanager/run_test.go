@@ -48,7 +48,7 @@ var _ = ginkgo.Describe("escalation-manager", func() {
 			context.Background(), inputsFor(registry, index), "T")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Manager).To(gomega.Equal("Some Goal Manager"))
-		gomega.Expect(result.Source).To(gomega.Equal("chain"))
+		gomega.Expect(result.Source).To(gomega.Equal(escalationmanager.SourceChain))
 	})
 
 	ginkgo.It("renders fleet when no live ancestor resolves", func() {
@@ -63,7 +63,7 @@ var _ = ginkgo.Describe("escalation-manager", func() {
 			context.Background(), inputsFor(registry, index), "T")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Manager).To(gomega.Equal("fleet"))
-		gomega.Expect(result.Source).To(gomega.Equal("fleet"))
+		gomega.Expect(result.Source).To(gomega.Equal(escalationmanager.SourceFleet))
 	})
 
 	ginkgo.It("returns an error rather than fleet on an unreadable registry", func() {

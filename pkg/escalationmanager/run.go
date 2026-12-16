@@ -129,7 +129,7 @@ func runWithInputs(
 			fmt.Fprintf(errOut, "escalation-manager: %v\n", err)
 			return 2
 		}
-		source, err := jsonString(result.Source)
+		source, err := jsonString(string(result.Source))
 		if err != nil {
 			fmt.Fprintf(errOut, "escalation-manager: %v\n", err)
 			return 2

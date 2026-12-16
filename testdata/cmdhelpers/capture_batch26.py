@@ -7,9 +7,10 @@ live reads — the session registry, the vault index, the colour census, the swe
 loop slugs and the task index — so every case materialises a self-contained tree and
 pins the env that points at it:
 
-  * `HOME`                      — `~/.claude/sessions` and `~/.claude/projects` for the
-                                  colour census (the Go `fleet-colours` subcommand reads
-                                  the home-relative defaults, not an env override)
+  * `HOME`                      — the home-relative `.claude/sessions` and
+                                  `.claude/projects` dirs for the colour census (the Go
+                                  `fleet-colours` subcommand reads the home-relative
+                                  defaults, not an env override)
   * `SESSIONS_DIR`              — the registry, read by both `registry_records()` and
                                   the colour census
   * `PROJECTS_DIR`              — the transcript root the Go census reads
