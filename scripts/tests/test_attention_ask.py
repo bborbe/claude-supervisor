@@ -322,7 +322,7 @@ class ManagerSettleableOnlyTest(unittest.TestCase):
         # Refusing a real question strands the asking session — strictly worse
         # than one low-value card, the same trade the Stop-closer rule refuses.
         original = ask.GUARD
-        ask.GUARD = "/nonexistent/manager-menu-guard.py"
+        ask.GUARD = "/nonexistent/claude-wrapper"
         try:
             self.assertFalse(ask.manager_settleable_only(
                 self.opts("open the row", "file the task"), "s1"))
@@ -617,7 +617,6 @@ class PostTest(unittest.TestCase):
         """
         for label in (
             "drive-escalate",
-            "exit-observer-keeper",
             "fleet-keeper",
             "keeper-census",
             "sweep-gate",

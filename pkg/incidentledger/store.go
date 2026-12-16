@@ -8,10 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -21,7 +19,10 @@ func LedgerPath() string {
 	if value := os.Getenv("SUPERVISOR_INCIDENTS_LEDGER"); value != "" {
 		return value
 	}
-	home, _ := os.UserHomeDir()
+	home := os.Getenv("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
 	return filepath.Join(home, ".claude", "state", "incidents", "ledger.json")
 }
 
@@ -63,10 +64,18 @@ func ReadLedger() (map[string]any, *RefusalError) {
 
 func pythonErrText(err error) string {
 	path := LedgerPath()
-	if strings.Contains(err.Error(), "is a directory") {
-		return fmt.Sprintf("[Errno 21] Is a directory: '%s'", path)
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		switch errno {
+		case syscall.EISDIR:
+			return fmt.Sprintf("[Errno 21] Is a directory: '%s'", path)
+		case syscall.EACCES:
+			return fmt.Sprintf("[Errno 13] Permission denied: '%s'", path)
+		case syscall.ENOENT:
+			return fmt.Sprintf("[Errno 2] No such file or directory: '%s'", path)
+		}
 	}
-	return fmt.Sprintf("[Errno 13] Permission denied: '%s'", path)
+	return err.Error()
 }
 
 // WriteLedger writes the ledger via a pid-suffixed tmp and rename.
@@ -83,9 +92,14 @@ func WriteLedger(data map[string]any) error {
 		return err
 	}
 	if err := os.WriteFile(tmp, append(body, '\n'), 0o600); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // Lock holds the sidecar lock across a read-modify-write.
@@ -180,5 +194,3 @@ func NewIncident(args IncidentArgs, openedAt string) map[string]any {
 func DecodeLedgerValue(text string) (any, bool) {
 	return decodeJSON(text)
 }
-
-var _ = io.EOF
