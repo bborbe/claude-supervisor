@@ -30,7 +30,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
     Write the report the leg returned — the one you reproduce under the table, `To open` / `To resume` / `Nudged` / `Not resumed` / `Escalated` and all — to `~/.claude/state/manager-receipts/<slug>.drive`, then record it:
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+    claude-wrapper manager-receipt \
       --record --topic "<subject>" --step drive --path ~/.claude/state/manager-receipts/<slug>.drive
     ```
 
