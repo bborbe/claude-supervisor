@@ -6,6 +6,7 @@ package openitems
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,15 @@ import (
 // (`$XDG_STATE_HOME/claude-supervisor/open-items`, else
 // `~/.local/state/claude-supervisor/open-items`) — the directory
 // `scripts/open-items.py` writes after the move off `~/.claude/state`.
-var Root = filepath.Join(serviceStateDir(), "open-items")
+var Root = defaultRoot()
+
+func defaultRoot() string {
+	base := serviceStateDir()
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "open-items")
+}
 
 // LegacyRoot is the pre-move ledger directory (`~/.claude/state/open-items`), read as
 // a fallback when the moved ledger file does not exist yet. Writes always land at Root.
@@ -39,6 +48,9 @@ func serviceStateDir() string {
 
 // PathFor is the ledger file for a session.
 func PathFor(sid string) string {
+	if Root == "" {
+		return ""
+	}
 	return filepath.Join(Root, sid+".json")
 }
 
@@ -57,6 +69,9 @@ func Save(data map[string]any, now func() string) error {
 	}
 	sid, _ := data["session_id"].(string)
 	path := PathFor(sid)
+	if path == "" {
+		return fmt.Errorf("open-items root unresolved")
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -101,6 +116,9 @@ func Save(data map[string]any, now func() string) error {
 // heal that only ever reaches the render is not a heal of the store.
 func Load(sid string, now func() string) (map[string]any, error) {
 	path := PathFor(sid)
+	if path == "" {
+		return nil, fmt.Errorf("open-items root unresolved")
+	}
 	if _, statErr := os.Stat(path); os.IsNotExist(statErr) &&
 		LegacyRoot != "" && LegacyRoot != Root {
 		legacy := filepath.Join(LegacyRoot, sid+".json")

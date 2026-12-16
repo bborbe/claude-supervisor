@@ -41,7 +41,11 @@ func ReceiptsDir() string {
 	if fromEnv := os.Getenv("MANAGER_RECEIPT_STATE_DIR"); fromEnv != "" {
 		return expandHome(fromEnv)
 	}
-	return filepath.Join(stateRoot(), receiptStateSubdir)
+	root := stateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, receiptStateSubdir)
 }
 
 // expandHome resolves a leading `~/` against the home directory, as the Python's
@@ -64,7 +68,11 @@ func expandHome(path string) string {
 
 // ReadingsPath is the readings document's path for one subject.
 func ReadingsPath(subject string) string {
-	return filepath.Join(ReceiptsDir(), Slug(subject)+".readings")
+	dir := ReceiptsDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, Slug(subject)+".readings")
 }
 
 // ReadTracked reads the tracked set, one name per line.

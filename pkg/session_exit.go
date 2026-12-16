@@ -97,6 +97,11 @@ type SessionExitFileRecorder struct {
 // diagnostic file could not be appended would be the worse failure.
 func (r *SessionExitFileRecorder) Record(session Session, pid int, status ExitStatus) {
 	path := r.path(session.ID)
+	if path == "" {
+		r.logf(JobLine(SessionExitJobName, "write-failed",
+			"sid", session.ID, "error", "state dir unavailable"))
+		return
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		r.logf(JobLine(SessionExitJobName, "write-failed",
 			"sid", session.ID, "error", err.Error()))
@@ -258,7 +263,11 @@ func (r *SessionExitFileRecorder) path(sid string) string {
 	if dir == "" {
 		dir = DefaultSessionExitDir()
 	}
-	return filepath.Join(expandedDir(dir), "session-"+sid+".log")
+	dir = expandedDir(dir)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "session-"+sid+".log")
 }
 
 func (r *SessionExitFileRecorder) now() time.Time {

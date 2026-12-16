@@ -34,7 +34,11 @@ func LedgerPath(layer string) string {
 	if override := os.Getenv("SUPERVISOR_GATE_STATE"); override != "" {
 		return override
 	}
-	return filepath.Join(serviceStateDir("gate-notifications-" + layer + ".json"))
+	dir := serviceStateDir("gate-notifications-" + layer + ".json")
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir)
 }
 
 // serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
