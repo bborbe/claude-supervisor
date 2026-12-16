@@ -245,7 +245,7 @@ ROOT_NAME = "Fleet Manager"
 # goals whose slugs would collide ("A/B" and "A B") cannot share a file; they are different
 # asks with different dedup keys.
 STATE_DIR = os.path.join(
-    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"),
     "claude-supervisor",
     "manager-propose",
 )

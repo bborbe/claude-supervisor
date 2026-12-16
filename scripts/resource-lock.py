@@ -79,7 +79,7 @@ def state_dir() -> str:
     if override:
         return os.path.expanduser(override)
     return os.path.join(
-        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+        os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"),
         "claude-supervisor",
         "resource-locks",
     )

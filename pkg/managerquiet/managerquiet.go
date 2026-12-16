@@ -251,25 +251,14 @@ func ResolveStateDir(override string) string {
 // `$XDG_STATE_HOME/claude-supervisor/sweep-gate`, else DefaultStateDirParts under the
 // user's home — the directory manager-liveness owns and `manager-quiet.py` reads.
 func defaultStateDir() string {
-	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
-		return filepath.Join(base, "claude-supervisor", "sweep-gate")
+	if dir := statehome.ServiceStateDir("sweep-gate"); dir != "" {
+		return dir
 	}
-	home, err := statehome.HomeDir()
-	if err != nil {
-		return filepath.Join(DefaultStateDirParts...)
-	}
-	return filepath.Join(append([]string{home}, DefaultStateDirParts...)...)
+	return filepath.Join(DefaultStateDirParts...)
 }
 
 func expandHome(path string) string {
-	if !strings.HasPrefix(path, "~/") {
-		return path
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return path
-	}
-	return filepath.Join(home, path[2:])
+	return statehome.ExpandHome(path)
 }
 
 // QuietPath is `<state_dir>/<slug>.quiet`.

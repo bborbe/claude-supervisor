@@ -94,7 +94,7 @@ type Config struct {
 // and the scripts agree and a test can point the environment at a fixture.
 func serviceStateDir(lookup func(string) (string, bool), name string) string {
 	if base, ok := lookup("XDG_STATE_HOME"); ok && base != "" {
-		return filepath.Join(base, "claude-supervisor", name)
+		return filepath.Join(statehome.ExpandHome(base), "claude-supervisor", name)
 	}
 	home, err := statehome.HomeDir()
 	if err != nil {
