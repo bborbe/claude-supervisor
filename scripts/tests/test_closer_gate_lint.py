@@ -324,7 +324,7 @@ class CloserGateLintTest(unittest.TestCase):
         # ⚠️ One case per verb the guard's OWN predicate names, read from the loaded module
         # — so a copy of the verb list that drifts from the guard cannot pass this.
         guard = self.mod._manager_guard()
-        self.assertIsNotNone(guard, "manager-menu-guard.py must load beside the lint")
+        self.assertIsNotNone(guard, "claude-wrapper manager-menu-guard must answer beside the lint")
         self.assertTrue(guard.MANAGER_VERBS)
         for verb in guard.MANAGER_VERBS:
             with self.subTest(verb=verb):
