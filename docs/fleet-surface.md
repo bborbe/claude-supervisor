@@ -81,7 +81,7 @@ The peer's framing, verbatim: *"a worker may not spawn; a manager may not verify
 
 - **The reader that consults the page is the Go wake guard in `pkg/subject_state.go`** (and `claude-wrapper manager-liveness --state`, whose `classify()` is the Go port of the former Python): both read the page's `running` first. The tick's goal/topic `.stopped` fallback was deleted in v0.448.0 (`dae6e32c7`).
 - ⚠️ **Every Python subject-stand-down reader goes through the marker-only Go view.** `open-queue.py`, `adopt-orphans.py` and `close-worker.py` all shell `claude-wrapper manager-liveness --json`, whose `stopped` field is computed from the marker file alone (`pkg/managerliveness/json.go`). On those paths the `.stopped` marker is the **sole** source, not a fallback.
-- ⚠️ **The task tier is NOT converted.** `open-queue.py`'s `is_stopped()`, `worker-keepalive.py`'s `is_stopped()` and `close-worker.py`'s `page_stopped()` read the legacy `stopped`/`stop_date` pair through `scripts/standdown-order.py` (ordering included: an operator re-flag newer than the stop reopens the row), so that pair is **load-bearing on the task tier**.
+- ⚠️ **The task tier is NOT converted.** `open-queue.py`'s `is_stopped()`, the worker keep-alive's `is_stopped()` (`pkg/worker_keepalive_decider.go`) and `close-worker.py`'s `page_stopped()` read the legacy `stopped`/`stop_date` pair through `scripts/standdown-order.py` (ordering included: an operator re-flag newer than the stop reopens the row), so that pair is **load-bearing on the task tier**.
 - ⚠️ **The Python stop path still writes the `.stopped` marker.** Measured on the deployed v0.448.0 with a real stop cycle on a throwaway goal: `running: false` landed **and** a `.stopped` file was written (count 1). Removing it is [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]]'s job and is not done here.
 
 A **manager** also writes the `<slug>.stopped` marker (the liveness watcher reads the silence as a stop rather than a lapse) and the `<slug>.reset` epoch the next arm consumes to start a fresh cadence sample; a **worker** writes `running: false` through `scripts/task-standdown.py` plus the legacy pair, and no state file. The Go Stop endpoint (`managerfleet/stop.go`) clears `running` and the stop goes on — a failed write is a failed step, not an abort. Either way the topic's `status` is byte-identical before and after, and it never offers `/vault-cli:session-close`. ⚠️ **A manager's stop suppresses the SUBJECT's work, not only the manager's own loop.** Measured 2026-11-12: `/supervisor:stop` on a goal wrote `goal--<slug>.stopped` and `claude-wrapper manager-liveness --state` reported `STOPPED`, while the fleet round kept selecting and opening that goal's flagged tasks — the open leg, removed 2026-11-20, read only the task tier. `scripts/open-queue.py` reads the subject's stand-down for the row's goal and for the topic that lists that goal or the row (the body `## Goals` population, never the `topics:` task frontmatter) through the marker-only `claude-wrapper manager-liveness --json` view, and `scripts/adopt-orphans.py` reads the same view before adopting a stranded worker, reporting `skipped: manager <sid8> — subject "<subject>" stood down (<marker>)`. One reader, not two: a second copy of the path would drift from `stop()`'s writer and the drift would be silent. ⚠️ The Python helper `manager-liveness.is_subject_stopped()` was deleted with `scripts/manager-liveness.py`; the predicate that runs on these paths is the Go one, whose `stopped` comes from the marker alone. **Restart is the same command that started the loop** — `/supervisor:goal-loop "<subject>"`, whose step 3 arms with `--resume` — so there is no `start` verb and none is needed. ⚠️ **Only `--arm --resume` or `--clear-standdown` clears the marker** — the first arms as it clears, the second arms nothing. A plain `--arm` is the round's *reading* and leaves a stand-down standing; an arm that cleared it made taking a measurement the act that erased the evidence (measured 2026-11-07 — stood down 12:13, read 12:51, marker gone, restarted at 13:14).
@@ -141,13 +141,13 @@ loads the installed version. A restart is also the remedy when a reloaded body s
 old version path. `/reload-plugins` is a harness slash command a manager may not pull by policy —
 `commands/steps/readings.md` reserves the `--reload` lever to the operator because it is
 production-touching on live sessions — so a manager offers it **only** when the target has no
-addressable session: no live record in `scripts/session-liveness.py --list --json` for the id
+addressable session: no live record in `scripts/liveness-oracle.py --list --json` for the id
 `/supervisor:restart <sid>` would take. Such a card says so. A card offering `/reload-plugins`
 for an addressable session spends the operator's attention on a route the manager could have
 taken itself.
 
 **The fleet reading is `scripts/plugin-version-census.py` — the probe above answers "am I
-stale", this answers "who is".** It takes the live sessions from `session-liveness.py --list
+stale", this answers "who is".** It takes the live sessions from `liveness-oracle.py --list
 --json` (never from the cache — see the trap below), resolves each pid's **newest** `.in_use`
 marker, and prints one header plus one line per stale session, each carrying the jump target
 resolved through the tty join:
@@ -310,7 +310,7 @@ store key and one divergence is one card rather than one per ticker.
 5. **Respect the fleet-wide worker target.** New-session spawns answer to **two fleet-wide thresholds**, read from **`spawn.maxWorkerSoft`** (the SOFT cap) and **`spawn.maxWorkerHard`** (the HARD cap) in `~/.config/claude-supervisor/config.json` — **not** a per-manager budget, and **not** a per-sweep or rolling-window count. **The default is 20.** An absent soft key resolves to `DEFAULT_MAX_CONCURRENT` (20). **The hard default is 50** — an absent hard key resolves to `DEFAULT_MAX_CONCURRENT_HARD` (50). `0` on the soft key means **unlimited** and is the off switch, and it switches **both** thresholds off; `0` on the **hard** key is **refused** rather than read as unlimited, because it would remove the ceiling while the soft cap stayed in force; an explicit integer is that integer. ⚠️ **This reverses the 2026-09-27 ruling** (*"These limits are artificial and should be removed … For now there is no global limit"*), under which the key shipped unset and unset meant unlimited. The operator's design of 2026-10-01 reinstated one — *"keep a total worker limit so the laptop isn't overwhelmed. Target e.g. 20"* — so the reversal is recorded here rather than left with both statements standing: a reader who finds only the 2026-09-27 note concludes the fleet is unbounded, which is no longer true.
    ⚠️ **TWO THRESHOLDS SINCE 2026-10-04, ON THE OPERATOR'S RULING** — *"lets start with 30 = soft cap and 50 = hard cap"*. The **soft** cap is where the manager loops stop proposing and an **ordinary** spawn is refused; the **hard** cap is where **every** spawn is refused, including one the operator named by hand. **The band between them — `soft <= live <= hard - 1` — is where an operator-named priority task may still open**, so the fleet never refuses the operator's own named work for a reason the operator did not choose. This **reinstates** the fleet-wide limit the 2026-09-27 ruling removed — as a pair of thresholds rather than unbounded. ⚠️ **30/50 is the operator's CONFIGURED pair, not the shipped default** — the defaults are 20/50 above, and the two differ. This sentence deliberately names no number for that reason: the operator's ruling quotes his config, and a reader who takes it for the default has read one for the other.
    ⚠️ **THE OPERATOR-NAMED MARKER now lives in the wrapper's open endpoint — `bborbe/claude-wrapper` `docs/open-endpoint.md`.** The cap exemption is applied where the caps are, and `commands/open.md` is a thin caller that no longer checks it. For orientation only: a task carrying the operator-set `flag: true` (`flag_set_by: operator`) is operator-named, and the spawner passes `operator_named: true` for it. Never infer it — an agent-set flag is already refused at the `--flagged` selector (`commands/open.md` § Step B, which keeps that gate because it writes `approved_by: operator`), and a default of true would make the soft cap unenforceable.
-   ⚠️ **MANAGERS HAVE THEIR OWN PAIR — `spawn.maxManagersSoft` (soft, default 3) / `spawn.maxManagersHard` (hard, default 5)**, operator design 2026-10-10. A `role: manager` spawn answers to it **in addition to** the worker pair; same rules (`resolveMaxManagers` / `managerLimitRefusal` in `server/spawn-mode.mjs`): soft `0` disables both, hard `0` refused, hard below soft refused, operator-named opens between soft and hard, an uncountable fleet refuses. **The count is not the spawn ledger** — managers are normally started by hand and write no ledger record — it is `scripts/fleet-board.py --json`'s own manager classification (name resolves to a Topics/Goals page, or orange colour), **Fleet Manager excluded**, read per spawn (`server/manager-sessions.mjs`). This is **not** the per-manager *spawn* cap the 2026-09-27 ruling removed; that bounded workers per manager, this bounds managers. Local spawn path only — the cluster path opens task workers, not managers. A hard-cap refusal opens with `the manager fleet is FULL` and is carded exactly like the worker one below.
+   ⚠️ **MANAGERS HAVE THEIR OWN PAIR — `spawn.maxManagersSoft` (soft, default 3) / `spawn.maxManagersHard` (hard, default 5)**, operator design 2026-10-10. A `role: manager` spawn answers to it **in addition to** the worker pair; same rules (`resolveMaxManagers` / `managerLimitRefusal` in `server/spawn-mode.mjs`): soft `0` disables both, hard `0` refused, hard below soft refused, operator-named opens between soft and hard, an uncountable fleet refuses. **The count is not the spawn ledger** — managers are normally started by hand and write no ledger record — it is `fleet-board --json`'s own manager classification (the Go binary `cmd/fleet-board`, installed by `make install-fleet-board`; name resolves to a Topics/Goals page, or orange colour), **Fleet Manager excluded**, read per spawn (`server/manager-sessions.mjs`). This is **not** the per-manager *spawn* cap the 2026-09-27 ruling removed; that bounded workers per manager, this bounds managers. Local spawn path only — the cluster path opens task workers, not managers. A hard-cap refusal opens with `the manager fleet is FULL` and is carded exactly like the worker one below.
    ⚠️ **AT THE HARD CAP THE REFUSAL IS CARDED, NEVER SILENT** — the open path posts an attention-board card naming the fleet-full condition, because a refusal the operator cannot see is indistinguishable from the fleet ignoring them.
    ⚠️ **ONE PAIR, ONE RESOLVER.** Both numbers come from a single `resolveMaxConcurrent` call, so the pair cannot be held apart and a soft cap above its own ceiling **refuses** rather than running. Two keys that can disagree is the defect this repo already refused once, in the paragraph below.
    ⚠️ **THE SOFT CAP IS ALSO THE TARGET the manager loops read, and that is deliberate.** The manager loops read it to decide whether to propose work (`commands/goal-loop.md` step 4): **below** it, a tick with no ready row posts ONE card naming the next most important rows to approve; **at or above** it, no manager posts a card and no manager opens a task. Two keys — a cap and a target — were considered and rejected, because they can disagree, and a fleet capped at 20 while its managers propose against 30 is a defect with no error on it. ⚠️ **That rejected pair is `cap` + `target` — two ROLES over one population — and it is NOT the soft + hard pair above, which is two THRESHOLDS.** The distinction is the point: the soft cap **is** the target, so those two roles still ride one number and cannot disagree; the hard cap adds a second number in a role nothing proposes against, so there is no second counter to drift.
@@ -533,7 +533,7 @@ from every session. If `mcp__supervisor__*` is unavailable, use path B.
 **B — raw `wezterm cli spawn` (fallback, and the path for resuming a live session).**
 
 ```bash
-wezterm cli spawn ${WINDOW_ID:+--window-id "$WINDOW_ID"} --cwd "<cwd>" -- env SESSION_EXIT_RECORD="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/session-exit-record.py" CLAUDE_CODE_ENTRYPOINT=cli bash -lc 'unset CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION; _sx() { rc=$?; "$SESSION_EXIT_RECORD" append --session "<session_id>" --pid $$ --rc "$rc" || true; }; "$SESSION_EXIT_RECORD" append --kind spawn --session "<session_id>" --pid $$ || true; "$SESSION_EXIT_RECORD" observe --pid $$ --session "<session_id>" || true; trap _sx EXIT; "<claude_script>" --resume <session_id> -n "<title>" "/color '"$CHIP"'"'
+wezterm cli spawn ${WINDOW_ID:+--window-id "$WINDOW_ID"} --cwd "<cwd>" -- env CLAUDE_CODE_ENTRYPOINT=cli bash -lc 'unset CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION; "<claude_script>" --resume <session_id> -n "<title>" "/color '"$CHIP"'"'
 ```
 
 ⚠️ **The launcher runs as a CHILD, never behind `exec`.** `exec` replaces the pane's shell, so
@@ -572,8 +572,8 @@ own session and blocks the shell on a pipe handshake until it is there, so a gro
 immediately after the spawn cannot take it along.
 
 What each writer can and cannot name — the end-kind vocabulary, the `unknown-end` inference
-boundary, each writer's survival properties — is owned by the `scripts/session-exit-record.py`
-module docstring and is deliberately not restated here.
+boundary, each writer's survival properties — is owned by `pkg/session_exit.go` and is
+deliberately not restated here.
 
 **`--cwd` is required, and a resume does not inherit it.** The session id names a
 conversation, not a working directory, so `wezterm cli spawn` falls back to *wezterm's own*
@@ -738,7 +738,7 @@ that exists without a `cwd` is a refusal (below), never a cue to fall through:
 ⚠️ **Source 2 is not a convenience — without it the rule can never be used for the case it
 exists for.** A registry entry is **deleted when its session exits** — this repo's `CLAUDE.md`
 registry table states it for the `~/.claude/sessions/<pid>.json` row, and `scripts/who-needs-me.py`
-and `scripts/session-exit-record.py` restate it — so a **genuinely orphaned** session has no
+restate it — so a **genuinely orphaned** session has no
 record *by construction*. The auto-resume gate's own liveness clause reads *no live id on any id*
 (`agents/goal-drive.md`, step 3). A rule naming only the registry therefore demands, from
 an orphan, the one field the orphan cannot have.
@@ -937,7 +937,7 @@ an answered attention card, ships as its own task. Neither is re-implemented her
 `live=yes|no|unknown` (plus `live=none` for a watch carrying no member). `live=no` is licensed
 only by a probe that positively reports the id absent — an unreadable probe is `unknown`, never
 `no`. A round that folds any of these into "the session died" records a live worker as abandoned;
-measured 2026-11-15 on `ebd76359`, recorded dead while `session-liveness.py --check` read LIVE.
+measured 2026-11-15 on `ebd76359`, recorded dead while `liveness-oracle.py --check` read LIVE.
 `--json` carries the same verdicts as `{store, reason, due}` — never a bare list, which cannot say
 whether the store was read.
 
@@ -957,8 +957,8 @@ only from the manager's hand-back message.
 
 ⚠️ **The close is not this leg's.** `scripts/reap-idle-headless.py`, on its own
 `com.bborbe.idle-reaper` launchd tick, closes the process; this leg only resumes. The resume bound
-is the script's own `--record` counter (three per 30 minutes), because `worker-keepalive.py`'s
-verdict returns `jump` for exactly these rows and never reaches its `crash-loop` branch.
+is the script's own `--record` counter (three per 30 minutes), because the worker
+keep-alive's verdict returns `jump` for exactly these rows and never reaches its `crash-loop` branch.
 
 
 ## The session roster — `claude-wrapper fleet-sessions`
@@ -1028,7 +1028,7 @@ source is exactly the drift this pointer removes — measured 2026-09-24, both c
 
 What this file still owns is the part that is about the plugin rather than the frame:
 
-- **Build the rows with `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py --json`, render them with `claude-wrapper box-table`** —
+- **Build the rows with `fleet-board --json` (the Go binary, `make install-fleet-board` → `~/.local/bin/fleet-board`), render them with `claude-wrapper box-table`** —
   stdin `{"header": [...], "rows": [[...]], "widths": [...]}`, with the board's extra keys
   (`counts`, `sessions`, `residual`, `coverage_ok`) ignored by the renderer. **Never hand-draw the box.**
   ⚠️ The board **asserts its own coverage** and exits non-zero rather than printing a table
@@ -1109,7 +1109,7 @@ answer.
 
 | Instrument | Its question | May be concluded | Must not be concluded |
 |---|---|---|---|
-| `scripts/session-liveness.py --check <id>` | Is this session running **now**? | The liveness verdict. `LIVE` comes from the session-heartbeat endpoint — with the registry row moved aside it still answered `LIVE` (measured 2026-11-17) — and, **when that endpoint is unreadable, from the identity registry and the headless heartbeat store instead** (a union, 2026-11-18: one local process restarting used to blank the fleet for ~70 minutes). `ABSENT` is licensed by the registry and the endpoint together, which is why an expired heartbeat row or a registry entry that reads dead is required before it will say so; with the endpoint down it is licensed ONLY by a registry entry that computes death, never by a missing one. | That the session is reachable, or which task it holds. `UNKNOWN` is never `ABSENT`. |
+| `scripts/liveness-oracle.py --check <id>` | Is this session running **now**? | The liveness verdict. `LIVE` comes from the session-heartbeat endpoint — with the registry row moved aside it still answered `LIVE` (measured 2026-11-17) — and, **when that endpoint is unreadable, from the identity registry and the headless heartbeat store instead** (a union, 2026-11-18: one local process restarting used to blank the fleet for ~70 minutes). `ABSENT` is licensed by the registry and the endpoint together, which is why an expired heartbeat row or a registry entry that reads dead is required before it will say so; with the endpoint down it is licensed ONLY by a registry entry that computes death, never by a missing one. | That the session is reachable, or which task it holds. `UNKNOWN` is never `ABSENT`. |
 | The identity registry, `~/.claude/sessions/<pid>.json` | Will `SendMessage` resolve this id? | That a `SendMessage` attempt will find the session. | Liveness, either way. Claude Code deletes the row on exit, and a live session's row can be removed: a *settled* worker answered `LIVE` with its row moved aside. |
 | The wrapper roster, `GET 127.0.0.1:18090/api/1.0/sessions` (and `ListAgents`, joined on the id) | Which channel can carry a turn? | The deliverable channel — `controls: ["message"]` — plus `state`, `cwd` and `pending_turns`. | Liveness. It can read `starting` for a session already beating, and `starting` is not a dead session. |
 | The spawn ledger, the store's `/api/1.0/session-ledger` | Who spawned this, in what mode, from where? | `label`, `spawner_session_id`, `spawned_at`, `mode`, `role` — and it still resolves an id whose registry row is gone. | Liveness. Its own `status` is not a liveness source. |
@@ -1216,13 +1216,13 @@ erroring.
 Then read the owner's `claude_session_id` off its page — a goal or topic page carries the
 session id of the manager that armed it — and treat it as a **lead only**, never as a verdict.
 ⚠️ **`scripts/owner.py` turns the lead into the verdict, and this table is the ACTION a caller
-takes once it has one.** The resolver reads the session with `session-liveness.py --check` and
+takes once it has one.** The resolver reads the session with `liveness-oracle.py --check` and
 the loop with `claude-wrapper manager-liveness --state` and answers `owner` / `not-owner` / `cannot-tell`;
 only `owner` (session `LIVE` **and** loop `OK`/`STALE`) is a manager that will keep the subject
 alive. The session verdicts below remain the caller's action guide — they say what to do about a
 session, not whether it owns anything:
 
-| `session-liveness.py --check` | exit | action |
+| `liveness-oracle.py --check` | exit | action |
 |---|---|---|
 | `LIVE` | 0 | jump to it |
 | `ABSENT` | 1 | resume it by id — the conversation is what is durable, not the process. Licensed by a readable endpoint that reports the id not live **and** the identity registry not holding it non-dead: either the registry holds it dead, or it holds **no entry** (Claude Code deletes the entry when a session exits) while the endpoint serves a `live: false` record with a measured `age_seconds` — the one thing a session spawned moments ago cannot have — **or** it holds no entry **and** the endpoint holds no usable row (404, or a row with `live` and `age_seconds` null: heartbeat rows expire) **and** the session's transcript (`<config dir>/projects/*/<id>.jsonl`, newest match) has been idle for over 15 minutes. No transcript, a fresh one, or an unreadable endpoint keeps UNKNOWN |
@@ -1249,7 +1249,7 @@ is a fallback for the other. And a missing `managed_by` is **not** an error: the
 `goals:` are the documented default, tried in order, which is why a single-goal task never
 needs the field.
 
-⚠️ **A degraded liveness list is "cannot tell" — but only in the endpoint-down FALLBACK, and the signal is the WARNING, not a degraded row.** `session-liveness.py --list --json` exits 0 and prints `WARNING — the session-heartbeat endpoint at … is unreadable` when the endpoint is down; that list is built from the registry alone and omits cluster/a2a sessions, so a no-match in it does **not** mean "none is running now" and `commands/open.md` Steps 2B/2C stop on it. ⚠️ **The per-row `degraded: true` flag is NOT this signal and must never be used as one.** `_list_payload` sets it for every registry-live session the endpoint holds no `live: true` row for — the ordinary stale-plugin population that recurs at every plugin release — so a consumer stopping on any degraded row refuses to open managers in normal operation, which is the regression the 2026-10-18 per-row degrade was introduced to avoid.
+⚠️ **A degraded liveness list is "cannot tell" — but only in the endpoint-down FALLBACK, and the signal is the WARNING, not a degraded row.** `liveness-oracle.py --list --json` exits 0 and prints `WARNING — the session-heartbeat endpoint at … is unreadable` when the endpoint is down; that list is built from the registry alone and omits cluster/a2a sessions, so a no-match in it does **not** mean "none is running now" and `commands/open.md` Steps 2B/2C stop on it. ⚠️ **The per-row `degraded: true` flag is NOT this signal and must never be used as one.** `_list_payload` sets it for every registry-live session the endpoint holds no `live: true` row for — the ordinary stale-plugin population that recurs at every plugin release — so a consumer stopping on any degraded row refuses to open managers in normal operation, which is the regression the 2026-10-18 per-row degrade was introduced to avoid.
 
 ## Approval provenance
 

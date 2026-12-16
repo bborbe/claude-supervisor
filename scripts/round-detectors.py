@@ -18,8 +18,11 @@ needs the chain — so a round with no ownerless blocked row pays nothing.
   * the closer is `closer-gate-lint.py`'s single transcript scan (`last_closer_scan`),
     which also returns the whole message — the `🔴 BLOCKED` line and its `⏰ Ends:` live
     there, not in the one `👤 You:` line;
-  * `NO-CARD` is `operator-ask-card.py`'s `verdict()`, whose join is the SESSION
-    (`producer_id`), never an id parsed out of the closer;
+  * `NO-CARD` is the Go `attention-controller-operator-ask-card` binary's verdict, whose
+    join is the SESSION (`producer_id`), never an id parsed out of the closer. The
+    binary owns the verdict and the store read; the only thing mirrored here is the
+    waiting-verb pre-check (`is_waiting_ask`), so a routine closer never costs a store
+    read;
   * the routing decision and record are `blocked-row-routing.py`'s `routing()`, which
     composes `closer-gate-lint.owner_named()`; only its resolver is injected, so the
     expensive chain is built once instead of per row.
@@ -39,9 +42,13 @@ not be read.
 """
 import argparse
 import functools
+import html
 import importlib.util
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +56,64 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 NO_CARD = "NO-CARD"
 CARD = "CARD"
 UNKNOWN = "UNKNOWN"
+
+#: The Go `attention-controller-operator-ask-card` binary — `operator-ask-card.py`'s
+#: verdict and store read now live there. `OPERATOR_ASK_CARD_BIN` is the test/host
+#: override (the Makefile `test` target points it at the built binary).
+_OPERATOR_ASK_CARD_BIN_ENV = "OPERATOR_ASK_CARD_BIN"
+_OPERATOR_ASK_CARD_DEFAULT = os.path.join(
+    os.path.expanduser("~"), ".local", "bin", "attention-controller-operator-ask-card")
+
+#: The four verbs whose turn end leaves a session waiting on an operator answer — the
+#: cheap pre-check that decides whether a row needs the Go binary's verdict at all.
+#: The verdict and its rules live in `attention-controller`'s `cmd/operator-ask-card`;
+#: this mirrors its `WAITING_VERB_RE` so a routine closer never costs a store read.
+WAITING_VERB_RE = re.compile(r"^(?:pick\b|review:|approve:|you\s+run:)", re.IGNORECASE)
+_CLOSER_PREFIX_RE = re.compile(r"^\s*(?:\*\*)?\s*👤\s*You:\s*(?:\*\*)?", re.IGNORECASE)
+_LEADING_NOISE_RE = re.compile(r"^[^\w]+")
+
+
+def _operator_ask_card_bin():
+    """The binary path: the env override, else PATH, else the installed default."""
+    override = os.environ.get(_OPERATOR_ASK_CARD_BIN_ENV)
+    if override:
+        return override
+    return shutil.which("attention-controller-operator-ask-card") or _OPERATOR_ASK_CARD_DEFAULT
+
+
+def _normalize_closer(text):
+    """The closer body with `👤 You:`, HTML entities and leading markers stripped."""
+    s = html.unescape(text or "")
+    s = _CLOSER_PREFIX_RE.sub("", s)
+    return _LEADING_NOISE_RE.sub("", s)
+
+
+def is_waiting_ask(closer):
+    """Whether this closer parks the session on an operator answer."""
+    return bool(WAITING_VERB_RE.match(_normalize_closer(closer)))
+
+
+def _ask_card_verdict(closer, sid, fixture=None, store=None):
+    """`(verdict, detail)` from the Go `operator-ask-card`, or None when it cannot answer.
+
+    The binary owns the verdict (`NO-CARD` / `CARD` / `UNKNOWN`) and the store read;
+    this script never re-derives either. A failure to run it is `None` — the caller
+    renders UNKNOWN, never a NO-CARD accusation.
+    """
+    argv = [_operator_ask_card_bin(), "--closer", closer, "--session", sid]
+    if fixture:
+        argv += ["--fixture", fixture]
+    elif store:
+        argv += ["--store", store]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = (proc.stdout or "").strip().splitlines()
+    if proc.returncode != 0 or not lines or "\t" not in lines[0]:
+        return None
+    verdict, detail = lines[0].split("\t", 1)
+    return verdict, detail
 
 
 @functools.lru_cache(maxsize=None)
@@ -154,13 +219,13 @@ def routing_titles(rows):
     return titles
 
 
-def classify(rows, items, managers, chain_error=None):
+def classify(rows, managers, fixture=None, store=None, chain_error=None):
     """`(no_card, routing, unknown, carded)` for one round's rows.
 
-    `items` is the store's open items, or `None` when the read failed; `managers` maps a
-    task title to `(manager, source)` and is `None` when the chain could not be built.
+    `managers` maps a task title to `(manager, source)` and is `None` when the chain
+    could not be built. The waiting-ask verdict comes from the Go `operator-ask-card`
+    binary; `fixture` / `store` are passed through to it.
     """
-    oac = _load("operator-ask-card.py", "operator_ask_card")
     brr = _load("blocked-row-routing.py", "blocked_row_routing")
     lint = _load("closer-gate-lint.py", "closer_gate_lint")
     no_card, routing, unknown = [], [], []
@@ -169,18 +234,24 @@ def classify(rows, items, managers, chain_error=None):
         if row["unreadable"]:
             unknown.append((row, row["unreadable"]))
             continue
-        if oac.is_waiting_ask(row["closer"]):
-            if items is None:
-                unknown.append((row, "attention store unreadable"))
+        if is_waiting_ask(row["closer"]):
+            result = _ask_card_verdict(row["closer"], row["session"],
+                                       fixture=fixture, store=store)
+            if result is None:
+                unknown.append((row, "operator-ask-card unavailable"))
                 continue
-            verdict, detail = oac.verdict(row["closer"], row["session"], items)
-            if verdict == oac.NO_CARD:
+            verdict, detail = result
+            if verdict == NO_CARD:
                 no_card.append((row, detail))
-            elif verdict == oac.CARD:
+                continue
+            if verdict == CARD:
                 carded += 1
-            elif verdict == oac.UNKNOWN:
+                continue
+            if verdict == UNKNOWN:
                 unknown.append((row, detail))
-            continue
+                continue
+            # NOT-AN-ASK (or anything else) is not a parked ask: fall through to the
+            # blocked-line check rather than accusing the row.
         message = row["message"] or ""
         if not lint.BLOCKED_LINE_RE.search(message):
             continue
@@ -248,11 +319,6 @@ def render(no_card, routing, unknown, carded, total, chain_error=None):
 def detect(document, store=None, fixture=None, transcript_path=None, resolve_many=None):
     """The whole block for one round — the seam tests inject every external read through."""
     rows = session_closers(document, transcript_path=transcript_path)
-    oac = _load("operator-ask-card.py", "operator_ask_card")
-    try:
-        items = oac.load_fixture(fixture) if fixture else oac.fetch_open(store or oac.STORE)
-    except Exception:  # a store outage narrows the block; it never turns it into (none)
-        items = None
     titles = routing_titles(rows)
     managers, chain_error = None, None
     if titles:
@@ -262,7 +328,8 @@ def detect(document, store=None, fixture=None, transcript_path=None, resolve_man
             managers = resolve(titles)
         except Exception as exc:
             chain_error = str(exc)
-    no_card, routing, unknown, carded = classify(rows, items, managers, chain_error)
+    no_card, routing, unknown, carded = classify(
+        rows, managers, fixture=fixture, store=store, chain_error=chain_error)
     return render(no_card, routing, unknown, carded, len(rows), chain_error)
 
 

@@ -23,7 +23,7 @@ The population is not re-derived here
 --------------------------------------
 A row is in the queue because `scripts/approved-not-started.py` says so. This script
 **calls it** rather than re-reading `approved_at`, `status` and `claude_session_id`
-itself: two readers of one predicate is the defect `session-liveness.py`'s header
+itself: two readers of one predicate is the defect `liveness-oracle.py`'s header
 records, and it does not become acceptable by being written twice in one repo. The
 queue is `--tasks-dir` handed to that script, and its rows arrive already filtered by
 the live-session rule `readings.md` documents.
@@ -326,9 +326,9 @@ FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 NO_PRIORITY = 10**6
 
 #: The task tier's deliberate-stop marker's ORDERING rule — see `is_stopped()`.
-#: `claude-wrapper task-standdown` is the only writer; this module and
-#: `scripts/worker-keepalive.py` are the readers, and both delegate the decision to
-#: `claude-wrapper standdown-order` so the two cannot drift apart.
+#: `claude-wrapper task-standdown` is the only writer; this module and the worker
+#: keep-alive (`pkg/worker_keepalive_decider.go`) are the readers, and both delegate
+#: the decision to `claude-wrapper standdown-order` so the two cannot drift apart.
 
 
 def frontmatter(text):

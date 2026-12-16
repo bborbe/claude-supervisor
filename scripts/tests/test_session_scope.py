@@ -45,7 +45,7 @@ class _Verdict:
 class _OwnerStub:
     """`scripts/owner.py` as the scope tests need it: a verdict, no probes.
 
-    ⚠️ Injected, never left live. The real resolver spawns `session-liveness.py` and
+    ⚠️ Injected, never left live. The real resolver spawns `liveness-oracle.py` and
     `manager-liveness.py`, so an unstubbed `load()` would read this machine's state — a test
     whose result depends on whether a real goal happens to be armed asserts nothing.
 
@@ -747,7 +747,7 @@ class KeeperOf(unittest.TestCase):
 
         A topic manager that declares the FIRST goal is live too, so the two readings differ:
         the whole list answers `goal`, and `goals[0]` alone would walk up to the topic. The
-        answer is also compared with the call `worker-keepalive.py` makes for the same task
+        answer is also compared with the call the worker keep-alive makes for the same task
         — the keep-alive and the gate route must not disagree about one row.
         """
         self.live.discard(GOAL_MANAGER)

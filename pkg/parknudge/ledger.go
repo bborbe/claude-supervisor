@@ -21,13 +21,13 @@ import (
 // given: the service state root
 // `$XDG_STATE_HOME/claude-supervisor/park-nudge/ledger.json`, else
 // `~/.local/state/claude-supervisor/park-nudge/ledger.json` — the same path
-// `scripts/park-nudge.py`'s `DEFAULT_STATE` resolves. An empty string means the
+// the former `scripts/park-nudge.py`'s `DEFAULT_STATE` resolved. An empty string means the
 // home directory could not be resolved; callers must treat that as an error
 // rather than writing a relative path into the cwd.
 //
 // ⚠️ A function, not a var resolved at init, so `XDG_STATE_HOME` is honoured per
-// call and the two halves (this port and the Python script) agree whenever the
-// variable is set or changed in-process.
+// call and the two halves (this port and the former Python script) agreed
+// whenever the variable was set or changed in-process.
 func DefaultLedgerPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
 		return filepath.Join(xdg, "claude-supervisor", "park-nudge", "ledger.json")

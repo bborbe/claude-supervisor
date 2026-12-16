@@ -80,7 +80,7 @@ func (s *RosterToolServer) closeSettledCard(
 		return
 	}
 	itemID := cards[0].ItemID
-	err = s.Board.Answer(ctx, itemID, "supervisor", resolvedBy, behavior, question.RequestID, "")
+	err = s.answerAfterGrace(ctx, cards[0], "supervisor", resolvedBy, behavior, question.RequestID, "")
 	if err == nil {
 		log.Printf("attention card %q closed by answer_permission (%s, request %s)",
 			itemID, behavior, question.RequestID)
@@ -88,25 +88,19 @@ func (s *RosterToolServer) closeSettledCard(
 	}
 	// The store holds a manager-tier permission card for a grace window after the
 	// gate was asked: MANAGER_TIER_ANSWER_GRACE is a time-bounded refusal, not a
-	// terminal one. Wait out the remaining window and repost ONCE. A second refusal
-	// is reported, not looped.
+	// terminal one. answerAfterGrace already waited out the remaining window and
+	// reposted once; a second refusal is reported, not looped.
 	var grace *managerTierAnswerGraceError
 	if errors.As(err, &grace) {
-		if graceErr := s.retryAfterManagerTierGrace(
-			ctx, cards[0], resolvedBy, behavior, question.RequestID,
-		); graceErr != nil {
-			log.Printf("WARNING: attention card %q close failed after grace-window retry: %v", itemID, graceErr)
-			return
-		}
-		log.Printf("attention card %q closed by answer_permission after grace-window retry (%s, request %s)",
-			itemID, behavior, question.RequestID)
+		log.Printf("WARNING: attention card %q close failed after grace-window retry: %v", itemID, err)
 		return
 	}
 	// A claim landed between the open-list read and the POST, so the store refused the
 	// session resolver with a claim-mismatch 409. Apply the CLI path's bounded repair:
-	// re-read the item and repost ONCE naming its invocation_id. A second refusal is
-	// reported, not looped, and any refusal that is not the claim-mismatch is not
-	// retried at all.
+	// re-read the item and repost ONCE naming its invocation_id. The repost can itself
+	// hit the grace window when the claim lands inside it — answerAfterGrace waits that
+	// window out too. A second refusal is reported, not looped, and any refusal that is
+	// not the claim-mismatch is not retried at all.
 	var mismatch *claimMismatchError
 	if !errors.As(err, &mismatch) {
 		log.Printf("WARNING: attention card %q close failed: %v", itemID, err)
@@ -117,8 +111,8 @@ func (s *RosterToolServer) closeSettledCard(
 		log.Printf("WARNING: attention card %q close failed: claim mismatch and no invocation claim became releasable", itemID)
 		return
 	}
-	if retryErr := s.Board.Answer(
-		ctx, itemID, "supervisor", "", behavior, question.RequestID, fresh.InvocationID,
+	if retryErr := s.answerAfterGrace(
+		ctx, cards[0], "supervisor", resolvedBy, behavior, question.RequestID, fresh.InvocationID,
 	); retryErr != nil {
 		log.Printf("WARNING: attention card %q close failed after claim retry: %v", itemID, retryErr)
 		return
@@ -127,24 +121,45 @@ func (s *RosterToolServer) closeSettledCard(
 		itemID, behavior, question.RequestID)
 }
 
-// retryAfterManagerTierGrace waits out the remaining manager-tier grace window for
-// item and reposts the answer once. Bounded on purpose: one wait, one retry.
-func (s *RosterToolServer) retryAfterManagerTierGrace(
+// answerAfterGrace posts the answer and, when the store refuses with the
+// MANAGER_TIER_ANSWER_GRACE 409, waits out the remaining grace window for item and
+// reposts the same body once. Bounded on purpose: one wait, one retry per call.
+func (s *RosterToolServer) answerAfterGrace(
 	ctx context.Context,
 	item BoardItem,
+	answeredBy string,
 	resolvedBy string,
 	behavior string,
 	requestID string,
+	invocationID string,
 ) error {
+	err := s.Board.Answer(ctx, item.ItemID, answeredBy, resolvedBy, behavior, requestID, invocationID)
+	var grace *managerTierAnswerGraceError
+	if !errors.As(err, &grace) {
+		return err
+	}
 	remaining := managerTierGraceRemaining(item, s.currentDateTime().Now().Time())
 	if remaining > 0 && !s.sleep(ctx, remaining+graceRetryMargin) {
-		if err := ctx.Err(); err != nil {
-			return errors.Wrap(ctx, err, "grace window wait cancelled")
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.Wrap(ctx, ctxErr, "grace window wait cancelled")
 		}
 		return errors.Errorf(ctx, "grace window wait cancelled")
 	}
-	if err := s.Board.Answer(ctx, item.ItemID, "supervisor", resolvedBy, behavior, requestID, ""); err != nil {
-		return errors.Wrapf(ctx, err, "grace-window retry failed")
+	// Re-read the item after the wait: the claim that forced the invocation_id
+	// resolver can be released while the grace window runs — the worker resumes on
+	// the in-memory answer, releasing the hook's claim — so the retry picks the
+	// resolver the item carries NOW: invocation_id while a claim is live, the
+	// session resolver otherwise.
+	if fresh, getErr := s.Board.Get(ctx, item.ItemID); getErr == nil && fresh.CanRelease && fresh.InvocationID != "" {
+		if retryErr := s.Board.Answer(
+			ctx, item.ItemID, answeredBy, "", behavior, requestID, fresh.InvocationID,
+		); retryErr != nil {
+			return errors.Wrapf(ctx, retryErr, "grace-window retry failed")
+		}
+		return nil
+	}
+	if retryErr := s.Board.Answer(ctx, item.ItemID, answeredBy, resolvedBy, behavior, requestID, ""); retryErr != nil {
+		return errors.Wrapf(ctx, retryErr, "grace-window retry failed")
 	}
 	return nil
 }

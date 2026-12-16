@@ -47,7 +47,7 @@ import (
 //
 // ⚠️ **The liveness half and the id reader are REUSED, never re-derived.** The id set
 // reads in-process through `pkg/sessionids`; liveness still shells out to
-// `session-liveness.py`, which has not ported. Either way there is one definition of
+// `liveness-oracle.py`, which has not ported. Either way there is one definition of
 // each judgement in the fleet, and liveness moves in-process when it has a Go home.
 
 const (
@@ -62,7 +62,7 @@ const (
 	// A2ALivenessStopField is the field `stop_agent` writes. Named here once; the
 	// reader and the writer must agree.
 	A2ALivenessStopField = "stopped_at"
-	// a2aLivenessProbeLive and a2aLivenessProbeAbsent mirror `session-liveness.py`'s
+	// a2aLivenessProbeLive and a2aLivenessProbeAbsent mirror `liveness-oracle.py`'s
 	// own codes, so a change there fails here rather than silently re-mapping.
 	a2aLivenessProbeLive   = 0
 	a2aLivenessProbeAbsent = 1
@@ -131,7 +131,7 @@ type A2ALivenessConfig struct {
 	// rather than looked up so the decision layer has no process-environment
 	// dependency a test cannot set per case.
 	EndpointEnv string
-	// ScriptsDir holds `session-liveness.py`; empty uses the deployed marketplace
+	// ScriptsDir holds `liveness-oracle.py`; empty uses the deployed marketplace
 	// clone. The id set no longer reads from here — it is in-process.
 	ScriptsDir string
 	// Probes override the live instruments; empty builds the default wiring.
@@ -397,7 +397,7 @@ func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
 			return ids, true
 		},
 		Liveness: func(ctx context.Context, sessionID string) (int, bool) {
-			return a2aLivenessRunPythonCode(ctx, dir, "session-liveness.py", "--check", sessionID)
+			return a2aLivenessRunPythonCode(ctx, dir, "liveness-oracle.py", "--check", sessionID)
 		},
 		Ledger: func(ctx context.Context, endpoint string) ([]map[string]interface{}, bool) {
 			return a2aLivenessReadLedger(ctx, endpoint)

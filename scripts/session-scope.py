@@ -231,7 +231,7 @@ TASK_HEAD_BYTES = 1200
 #: be dropped to a manager that has just died**, so it is kept near the filter's own poll
 #: period rather than near the arm's length; the price is one resolution per distinct goal
 #: list per minute instead of per arm (two probes per rung — measured 2026-11-28 at ~0.2 s for
-#: `session-liveness.py --check` and ~0.1 s for `manager-liveness --state`).
+#: `liveness-oracle.py --check` and ~0.1 s for `manager-liveness --state`).
 KEEPER_TTL_SECONDS = 60.0
 
 
@@ -551,7 +551,7 @@ class Scope:
 
         ⚠️ **EVERY declared goal is handed over, in declaration order — not only the first.**
         `docs/fleet-surface.md` § Which manager owns a subject tries each goal in turn, and
-        `worker-keepalive.py` hands the resolver the whole list for the same reason: a task
+        the worker keep-alive hands the resolver the whole list for the same reason: a task
         whose SECOND goal has a live manager is that manager's row. Passing only `goals[0]`
         would route that row to the fleet here while the keep-alive defers it to the goal
         manager — two answers to one question.

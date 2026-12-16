@@ -2,6 +2,7 @@
 description: Read-only fleet roster — every peer Claude Code session, its live status, and its vault task mapping. Zero side effects. Ends with a blocked-by-you jump list (waiting sessions + clickable jump links).
 allowed-tools:
   - ListAgents
+  - Bash(fleet-board:*)
   - Bash(python3:*)
   - Bash(wezterm cli list:*)
   - Bash(date:*)
@@ -17,10 +18,10 @@ This is NOT `/supervisor:worker-drive`. `/supervisor:worker-drive` = what should
 
 Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
-1. `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py` — **the board**. One row per live session, read through the plugin's single liveness reader (`scripts/session-liveness.py` — the registry **and** the heartbeat store, so a headless or cluster worker is a row rather than an omission), each classified into `running` / `idle` / `needs-input` / `problem`. It performs the whole join itself — registry, attention store, transcript ages and the vault task lookup — and **asserts its own coverage**: it exits non-zero rather than printing a table that silently omits a session, because a table that renders correctly and drops a row is the exact failure this board exists to prevent.
+1. `fleet-board` — **the board**, the Go binary (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`; a plugin update does not install it). One row per live session, read through the plugin's single liveness reader (`scripts/liveness-oracle.py` — the registry **and** the heartbeat store, so a headless or cluster worker is a row rather than an omission), each classified into `running` / `idle` / `needs-input` / `problem`. It performs the whole join itself — registry, attention store, transcript ages and the vault task lookup — and **asserts its own coverage**: it exits non-zero rather than printing a table that silently omits a session, because a table that renders correctly and drops a row is the exact failure this board exists to prevent.
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py --json \
+   fleet-board --json \
      | claude-wrapper box-table
    ```
 
@@ -33,7 +34,7 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
    **No id column.** Key on the session id internally; the operator sees the name.
 
-   **The join is on the session id, not the name — and it now lives in `fleet-board.py`, not in prose here.** The board keys on the registry's `sessionId`; `claude-wrapper fleet-sessions` is a *lookup* (session id → task title), never the row set: measured 2026-09-21 it returns 2352 rows, every stamped task ever, so using it as a roster would render the table useless.
+   **The join is on the session id, not the name — and it now lives in `fleet-board`, not in prose here.** The board keys on the registry's `sessionId`; `claude-wrapper fleet-sessions` is a *lookup* (session id → task title), never the row set: measured 2026-09-21 it returns 2352 rows, every stamped task ever, so using it as a roster would render the table useless.
 
    **Why not the name.** The previous join was `ListAgents` name == `claude-wrapper fleet-sessions` `WORKING ON`, which holds only because `/rename <task title>` happens to make the two strings equal. Rename a session to anything else and the join silently drops it: its open gates stop appearing in the sweep while the session is alive and possibly blocked on an unanswered gate. Measured 2026-09-18 — the same name-match in `/supervisor:open` Step 2C spawned a **second** manager onto a live topic, and neither knew about the other. The session id is stable across `/rename`; verified 2026-09-18 on three sessions carrying `formerNames`, each holding one constant `sessionId` through every rename.
 

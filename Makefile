@@ -268,10 +268,19 @@ $(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/
 	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
 	go build -o "$(TEST_WRAPPER_BIN)" .
 
-test: check check-server-deps $(TEST_WRAPPER_BIN)
+# `fleet-board` is the Go binary the manager-cap count spawns. Same seam as `CLAUDE_WRAPPER_BIN`:
+# CI has no installed `fleet-board`, so the suite runs against a binary built from this tree and
+# `FLEET_BOARD_BIN` points the server at it.
+TEST_FLEET_BOARD_BIN ?= $(CURDIR)/.test-bin/fleet-board
+
+$(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_FLEET_BOARD_BIN))"
+	go build -o "$(TEST_FLEET_BOARD_BIN)" ./cmd/fleet-board
+
+test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
@@ -391,6 +400,22 @@ install-close-worker:
 	codesign --verify --strict "$(CLOSE_WORKER_BIN).new"
 	mv -f "$(CLOSE_WORKER_BIN).new" "$(CLOSE_WORKER_BIN)"
 
+# install-fleet-board builds cmd/fleet-board — the Go replacement for
+# scripts/fleet-board.py — into ~/.local/bin/fleet-board, signed like the daemon.
+# The plugin ships scripts, not binaries, so a plugin update never installs this; a
+# re-pointed caller would run the OLD binary until this ran. That is why the callers
+# move in a separate change: this target is what gives them something to call.
+FLEET_BOARD_BIN ?= $(HOME)/.local/bin/fleet-board
+
+.PHONY: install-fleet-board
+install-fleet-board:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(FLEET_BOARD_BIN))"
+	go build -o "$(FLEET_BOARD_BIN).new" ./cmd/fleet-board
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.fleet-board "$(FLEET_BOARD_BIN).new"
+	codesign --verify --strict "$(FLEET_BOARD_BIN).new"
+	mv -f "$(FLEET_BOARD_BIN).new" "$(FLEET_BOARD_BIN)"
 # install-park-event builds cmd/park-event — the Go replacement for
 # scripts/park-event.py — into ~/.local/bin/park-event, signed like the daemon.
 # The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call
