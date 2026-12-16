@@ -9,12 +9,12 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/boxtable"
+	"github.com/bborbe/claude-supervisor/pkg/jumplink"
 )
 
 // `claude-wrapper box-table` — renders a box table from JSON on stdin, ported from
@@ -34,17 +34,7 @@ func boxTableDeps() boxtable.JumpDeps {
 	return boxtable.JumpDeps{
 		PaneFor: boxTablePaneFor,
 		Run: func(paneID string) (string, int, error) {
-			script := pluginScriptsDir() + "/jump-link.py"
-			cmd := exec.Command("python3", script, paneID)
-			var stdout strings.Builder
-			cmd.Stdout = &stdout
-			err := cmd.Run()
-			code := 0
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				code = exitErr.ExitCode()
-				err = nil
-			}
-			return stdout.String(), code, err
+			return jumplink.Render(jumplink.DefaultDeps(), paneID, false), 0, nil
 		},
 		Cache: map[string]string{},
 	}
