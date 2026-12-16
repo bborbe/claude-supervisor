@@ -154,6 +154,48 @@ esac
 		gomega.Expect(line).To(gomega.ContainSubstring("writer=wrapper"))
 	})
 
+	ginkgo.It("records a wrapper-owned PTY session's exit after a daemon restart adopts it", func() {
+		store := NewSessionStore(ginkgo.GinkgoT().TempDir())
+		first, ok := NewSupervisor(
+			"claude",
+			libtime.NewCurrentDateTime(),
+			"http://localhost:0",
+			store,
+		).(*supervisor)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		recorder := &SessionExitFileRecorder{
+			Dir:  ginkgo.GinkgoT().TempDir(),
+			Logf: func(string) {},
+		}
+		first.SetSessionExitRecorder(recorder)
+		session, err := first.Spawn(context.Background(), SpawnOptions{
+			Cwd:         ginkgo.GinkgoT().TempDir(),
+			Multiplexer: MultiplexerTmux,
+			Label:       "pty-adopted-exit",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(session.Multiplexer).NotTo(gomega.BeNil())
+
+		successor, ok := NewSupervisor(
+			"claude",
+			libtime.NewCurrentDateTime(),
+			"http://localhost:0",
+			store,
+		).(*supervisor)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		successor.SetSessionExitRecorder(recorder)
+		report, err := successor.Adopt(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Adopted).To(gomega.ContainElement(session.ID))
+
+		time.Sleep(200 * time.Millisecond)
+		gomega.Expect(os.Remove(session.Multiplexer.Socket + ".session")).To(gomega.Succeed())
+
+		line := recordLine(recorder, session.ID)
+		gomega.Expect(line).To(gomega.ContainSubstring("session=" + session.ID))
+		gomega.Expect(line).To(gomega.ContainSubstring("writer=wrapper"))
+	})
+
 	ginkgo.It("records no exit record for a session that is still running", func() {
 		s, recorder := newRecorderSupervisor()
 		session, err := s.Spawn(context.Background(), SpawnOptions{

@@ -1554,16 +1554,19 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.arts = tempfile.TemporaryDirectory()
         self.resumes = tempfile.TemporaryDirectory()
         self.exits = tempfile.TemporaryDirectory()
+        self.sessions = tempfile.TemporaryDirectory()
         os.environ["MANAGER_RESUMES_STATE_DIR"] = self.resumes.name
         os.environ["SUPERVISOR_SESSION_EXIT_DIR"] = self.exits.name
+        os.environ["SUPERVISOR_SESSIONS_DIR"] = self.sessions.name
         self.m = load(self.tmp.name, self.live.name)
         self.topic = "Development Pipeline Throughput"
 
     def tearDown(self):
-        for t in (self.tmp, self.live, self.arts, self.resumes, self.exits):
+        for t in (self.tmp, self.live, self.arts, self.resumes, self.exits, self.sessions):
             t.cleanup()
         for k in ("MANAGER_RECEIPT_STATE_DIR", "MANAGER_LIVENESS_STATE_DIR",
-                  "MANAGER_RESUMES_STATE_DIR", "SUPERVISOR_SESSION_EXIT_DIR"):
+                  "MANAGER_RESUMES_STATE_DIR", "SUPERVISOR_SESSION_EXIT_DIR",
+                  "SUPERVISOR_SESSIONS_DIR"):
             os.environ.pop(k, None)
 
     # --- helpers ---------------------------------------------------------------
@@ -1634,11 +1637,10 @@ class KeepAliveVerdicts(unittest.TestCase):
             json.dump(document, fh)
 
     def spawn_line(self, session, epoch):
-        """The `kind=spawn` line the wrapper writes for a relaunched pane."""
-        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
-        with open(os.path.join(self.exits.name, "pane-42.log"), "a", encoding="utf-8") as fh:
-            fh.write("\t".join((ts, "kind=spawn", "pane=42", f"session={session}", "pid=1",
-                                "rc=-", "signal=-", "sender=-", "writer=-")) + "\n")
+        """A session-registry record for a session started at `epoch`."""
+        path = os.path.join(self.sessions.name, "pane-42.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"sessionId": session, "pid": 1, "startedAt": int(epoch * 1000)}, fh)
 
     # --- the four pinned fixtures ------------------------------------------------
 
@@ -1867,10 +1869,7 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.full_round()
         self.verdict("restart", session="sid-r")
         self.outcome("executed")
-        self.spawn_line("sid-r", time.time())
-        p = os.path.join(self.exits.name, "pane-42.log")
-        old = time.time() - 3600
-        os.utime(p, (old, old))
+        self.spawn_line("sid-r", time.time() - 3600)
         self.assertEqual(self.check()[0], self.m.EXIT_SKIPPED)
 
     def test_the_verbs_are_topic_tier_only(self):

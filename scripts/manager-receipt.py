@@ -93,9 +93,9 @@ verdict the round actually read:
                                 what the round did: `executed`, `refused:<token>` or
                                 `deferred:busy-target`. `executed` resolves only
                                 against the work's own record inside the round window
-                                — the `--record-resume` stamp for a resume, a
-                                `kind=spawn` exit record for a restart — so writing
-                                the word alone does not clear the step.
+                                — the `--record-resume` stamp for a resume, an
+                                in-window session-registry record for a restart — so
+                                writing the word alone does not clear the step.
 
 **A field resolves only when its artifact proves the step RAN, not that a path
 exists.** The file must sit inside the round window AND carry the producer's own
@@ -390,10 +390,10 @@ def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
     return rows
 
 
-def session_exit_dir() -> str:
-    # Same override and default as the wrapper's exit-record store (`pkg/session_exit.go`).
+def sessions_dir() -> str:
+    # Same override and default as the Claude Code session registry the sibling readers use.
     return os.path.expanduser(
-        os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
+        os.environ.get("SUPERVISOR_SESSIONS_DIR") or "~/.claude/sessions"
     )
 
 
@@ -414,45 +414,40 @@ def resume_recorded(vault: str, goal: str, session: str, started: float, now: fl
 
 
 def restart_spawned(session: str, started: float, now: float) -> bool:
-    """A `kind=spawn` line for `session` in the exit-record store, inside the round window.
+    """A session-registry record for `session` started inside the round window.
 
-    the daemon records the spawn line for the relaunched session, so the line exists only when the
-    restart actually spawned the session. Timestamps are UTC, second resolution.
+    A restart resumes the session in a new process, and Claude Code writes
+    `~/.claude/sessions/<pid>.json` carrying the session's `sessionId` and the
+    process's `startedAt` (ms since the epoch) when it starts — so an in-window
+    record exists only when the restart actually spawned the session. The
+    `kind=spawn` exit-record line this replaced was written by the retired Python
+    observer and no longer exists.
     """
     if not session:
         return False
-    directory = session_exit_dir()
+    directory = sessions_dir()
     try:
         names = os.listdir(directory)
     except OSError:
         return False
     for name in names:
-        if not (name.startswith("pane-") and name.endswith(".log")):
+        if not name.endswith(".json"):
             continue
-        p = os.path.join(directory, name)
         try:
-            # The store is append-only, so a log last written before the round opened
-            # cannot hold an in-window line — skip it rather than read the whole history.
-            if os.path.getmtime(p) < int(started):
-                continue
-            with open(p, encoding="utf-8") as fh:
-                lines = fh.readlines()
-        except OSError:
+            with open(os.path.join(directory, name), encoding="utf-8") as fh:
+                record = json.load(fh)
+        except (OSError, ValueError):
             continue
-        for line in lines:
-            fields = line.rstrip("\n").split("\t")
-            if "kind=spawn" not in fields:
-                continue
-            seen = next((f[len("session="):] for f in fields if f.startswith("session=")), "")
-            if not _same_session(session, seen):
-                continue
-            try:
-                ts = datetime.datetime.strptime(fields[0], "%Y-%m-%dT%H:%M:%SZ").replace(
-                    tzinfo=datetime.timezone.utc).timestamp()
-            except ValueError:
-                continue
-            if int(started) <= ts <= now + 1:
-                return True
+        if not isinstance(record, dict):
+            continue
+        if not _same_session(session, str(record.get("sessionId") or "")):
+            continue
+        started_at = record.get("startedAt")
+        if not isinstance(started_at, (int, float)) or isinstance(started_at, bool):
+            continue
+        ts = float(started_at) / 1000.0
+        if int(started) <= ts <= now + 1:
+            return True
     return False
 
 
@@ -479,7 +474,7 @@ def keepalive_skips(d: dict, started: float, now: float) -> list:
             proof = "no --record-resume stamp for its session"
         else:
             ok = restart_spawned(entry.get("session") or "", started, now)
-            proof = "no kind=spawn exit record for its session"
+            proof = "no session-registry record for its session"
         if not ok:
             out.append((KEEPALIVE, f"{goal}: `{verdict}` marked executed but {proof} inside the round window"))
     return out
