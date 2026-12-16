@@ -639,10 +639,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		AnswerTier: answerTierResolver{},
 	}
 	go func() {
 		defer stopDelivery()

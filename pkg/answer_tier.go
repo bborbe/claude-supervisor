@@ -121,6 +121,11 @@ func (s *RosterToolServer) answerTier(
 	worker string,
 	answerer string,
 ) (AnswerTier, string) {
+	if s.AnswerTier != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, answerTierProbeTimeout)
+		defer cancel()
+		return s.AnswerTier.Resolve(probeCtx, worker, answerer)
+	}
 	if strings.TrimSpace(s.AnswerTierScript) == "" {
 		return AnswerTier{}, "the answer-tier probe path is not configured"
 	}
