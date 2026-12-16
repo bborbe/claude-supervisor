@@ -4,7 +4,7 @@
 ⚠️ **Not a grep over the rule text.** A grep over `commands/goal-loop.md` passes on
 the day the rule is deleted from the arm a manager actually reads, and passes on a tree
 where nothing enforces it. This probe runs the *decision path* an `AskUserQuestion`
-takes — `scripts/manager-menu-guard.py`, invoked as a subprocess exactly as
+takes — `claude-wrapper manager-menu-guard`, invoked as a subprocess exactly as
 `hooks/hooks.json` invokes it on `PreToolUse` — over a fixture subject built on disk,
 and asserts on the exit code AND on the record the run leaves behind.
 
@@ -47,7 +47,11 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GUARD = HERE / "manager-menu-guard.py"
+#: The Go binary, absolute by default so a minimal PATH resolves it; the Makefile's
+#: `CLAUDE_WRAPPER_BIN` points the suite at a binary built from this tree.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 # The fixture's session ids. Deliberately not UUID-shaped and not any live id: a probe
 # that borrowed a real session id would classify against the real registry.
@@ -155,7 +159,7 @@ def guard_env(fixture: dict) -> dict:
 def run_guard(payload: dict, env: dict) -> tuple[int, str]:
     """Invoke the guard exactly as the hook does: JSON on stdin, verdict as exit code."""
     result = subprocess.run(
-        [sys.executable, str(GUARD)],
+        [CLAUDE_WRAPPER, "manager-menu-guard"],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
