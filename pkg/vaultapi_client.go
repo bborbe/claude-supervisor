@@ -805,19 +805,24 @@ func (c HTTPVaultAPIClient) Page(
 	return page, nil
 }
 
-// Decision returns one `40 Decisions` record by its filename stem.
+// Decision returns one `40 Decisions` record by its filename stem in vault.
 //
-// found is false for a 404: the vault-api serves decisions only for its primary
-// vault, so a record in another vault answers 404 here. Every other failure —
+// found is false for a 404: the record does not exist in that vault, or the vault
+// is not one the decisions route serves (the route serves only vault-api's primary
+// vault, so a record in another vault answers 404 here). Every other failure —
 // transport, 5xx, an undecodable body — remains an outage (isVaultAPIOutage:
 // ErrVaultAPIUnavailable, ErrVaultAPITimeout, ErrVaultAPIConnectionRefused or
 // ErrVaultAPIUnreachable) so a broken index cannot read as "no such record".
 func (c HTTPVaultAPIClient) Decision(
 	ctx context.Context,
-	name string,
+	name, vault string,
 ) (VaultAPIDecision, bool, error) {
+	path := "decisions/" + url.PathEscape(name)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
 	var decision VaultAPIDecision
-	ok, err := c.getOptional(ctx, "decisions/"+url.PathEscape(name), &decision)
+	ok, err := c.getOptional(ctx, path, &decision)
 	if err != nil {
 		return VaultAPIDecision{}, false, err
 	}

@@ -503,16 +503,17 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	})
 
 	ginkgo.It("decodes one decision record by name and escapes the name", func() {
-		var escapedPath string
+		var escapedPath, askedVault string
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			escapedPath = r.URL.EscapedPath()
+			askedVault = r.URL.Query().Get("vault")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"name":"TDR Foo","related_task":"1111",
 				"acked_revision":"abc123","body":"\nthe decision text\n"}`))
 		}))
 		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
 
-		decision, found, err := client.Decision(ctx, "TDR Foo")
+		decision, found, err := client.Decision(ctx, "TDR Foo", "private-personal")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(decision).To(gomega.Equal(VaultAPIDecision{
@@ -520,12 +521,13 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 			Body: "\nthe decision text\n",
 		}))
 		gomega.Expect(escapedPath).To(gomega.Equal("/api/v1/decisions/TDR%20Foo"))
+		gomega.Expect(askedVault).To(gomega.Equal("private-personal"))
 	})
 
 	ginkgo.It("reports a missing decision record as not found, not as an outage", func() {
 		serve(http.StatusNotFound, `{"error":"not_found"}`)
 
-		_, found, err := client.Decision(ctx, "TDR Nope")
+		_, found, err := client.Decision(ctx, "TDR Nope", "private-personal")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(found).To(gomega.BeFalse())
 	})
@@ -533,7 +535,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	ginkgo.It("reports a 503 on the decision route as an outage", func() {
 		serve(http.StatusServiceUnavailable, `{"status":"starting"}`)
 
-		_, found, err := client.Decision(ctx, "TDR Foo")
+		_, found, err := client.Decision(ctx, "TDR Foo", "private-personal")
 		gomega.Expect(found).To(gomega.BeFalse())
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 	})
@@ -541,7 +543,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	ginkgo.It("reports a malformed decision body as an outage, never as not found", func() {
 		serve(http.StatusOK, `not json`)
 
-		_, found, err := client.Decision(ctx, "TDR Foo")
+		_, found, err := client.Decision(ctx, "TDR Foo", "private-personal")
 		gomega.Expect(found).To(gomega.BeFalse())
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 	})

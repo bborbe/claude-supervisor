@@ -27,6 +27,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		client       *decisionVaultClient
 		askedFields  bool
 		askedVaults  []string
+		askedRecord  string
 		taskVault    string
 		decisions503 bool
 		taskBody503  bool
@@ -75,6 +76,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 			}
 			_, _ = w.Write([]byte(`{"frontmatter":{},"body":"\nthe task body\n"}`))
 		case r.URL.Path == "/api/v1/decisions/TDR Foo":
+			askedRecord = r.URL.Query().Get("vault")
 			if decisions503 {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = w.Write([]byte(`{"status":"starting"}`))
@@ -94,6 +96,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		root = ginkgo.GinkgoT().TempDir()
 		askedFields = false
 		askedVaults = nil
+		askedRecord = ""
 		taskVault = ""
 		decisions503 = false
 		taskBody503 = false
@@ -101,10 +104,8 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		for _, dir := range []string{"vaultA/40 Decisions", "vaultB/40 Decisions"} {
 			gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o750)).To(gomega.Succeed())
 		}
-		for _, name := range []string{"vaultA/40 Decisions/TDR Foo.md", "vaultB/40 Decisions/TDR Gone.md"} {
-			gomega.Expect(os.WriteFile(filepath.Join(root, name), []byte("---\n---\n"), 0o600)).
-				To(gomega.Succeed())
-		}
+		gomega.Expect(os.WriteFile(filepath.Join(root, "vaultA/40 Decisions/TDR Foo.md"),
+			[]byte("---\n---\n"), 0o600)).To(gomega.Succeed())
 		server = httptest.NewServer(http.HandlerFunc(serveDecisionVaultAPI))
 		client = &decisionVaultClient{client: pkg.VaultAPIClientFromEnv(server.URL + "/api/v1")}
 	})
@@ -134,11 +135,26 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 
 		decisions, err := client.Decisions(ctx, root)
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(decisions).To(gomega.HaveLen(1), "the 404 record is skipped")
+		gomega.Expect(decisions).To(gomega.HaveLen(1))
+		gomega.Expect(askedRecord).To(gomega.Equal("vaultA"),
+			"the decision record read must carry the vault the name came from")
 		gomega.Expect(decisions[0].Name).To(gomega.Equal("TDR Foo"))
 		gomega.Expect(decisions[0].RelatedTask).To(gomega.Equal("1111"))
 		gomega.Expect(decisions[0].AckedRevision).To(gomega.Equal("abc123"))
 		gomega.Expect(decisions[0].Body).To(gomega.Equal("\nthe decision text\n"))
+	})
+
+	ginkgo.It("fails closed when a discovered decision record answers 404", func() {
+		// A record the decisions route cannot serve (it serves only vault-api's
+		// primary vault) must be an error, never a silently skipped record: the
+		// task whose pending state rests on it would otherwise resolve to none.
+		gomega.Expect(os.WriteFile(filepath.Join(root, "vaultB/40 Decisions/TDR Hidden.md"),
+			[]byte("---\n---\n"), 0o600)).To(gomega.Succeed())
+		decisions, err := client.Decisions(context.Background(), root)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("TDR Hidden"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("vaultB"))
+		gomega.Expect(decisions).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("fails closed when the task list is unavailable", func() {
@@ -170,14 +186,14 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		gomega.Expect(decisions).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("lists the record names from the 40 Decisions directories under root", func() {
+	ginkgo.It("lists the record names from a vault's 40 Decisions directory", func() {
 		gomega.Expect(os.WriteFile(filepath.Join(root, "vaultA/40 Decisions/notes.txt"),
 			[]byte("not a record"), 0o600)).To(gomega.Succeed())
-		names, err := decisionRecordNames(context.Background(), root)
+		names, err := decisionRecordNames(context.Background(), filepath.Join(root, "vaultA"))
 		gomega.Expect(err).To(gomega.BeNil())
 		body, err := json.Marshal(names)
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(string(body)).To(gomega.Equal(`["TDR Foo","TDR Gone"]`))
+		gomega.Expect(string(body)).To(gomega.Equal(`["TDR Foo"]`))
 	})
 
 	ginkgo.It("errors on an unreadable 40 Decisions directory rather than dropping its records", func() {
@@ -188,7 +204,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		gomega.Expect(os.Chmod(dir, 0o000)).To(gomega.Succeed())
 		ginkgo.DeferCleanup(func() { _ = os.Chmod(dir, 0o750) })
 
-		names, err := decisionRecordNames(context.Background(), root)
+		names, err := decisionRecordNames(context.Background(), filepath.Join(root, "vaultA"))
 		gomega.Expect(err).NotTo(gomega.BeNil())
 		gomega.Expect(names).To(gomega.BeEmpty())
 	})
@@ -201,9 +217,17 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		gomega.Expect(os.Chmod(dir, 0o000)).To(gomega.Succeed())
 		ginkgo.DeferCleanup(func() { _ = os.Chmod(dir, 0o750) })
 
-		names, err := decisionRecordNames(context.Background(), root)
+		names, err := decisionRecordNames(context.Background(), dir)
 		gomega.Expect(err).NotTo(gomega.BeNil())
 		gomega.Expect(names).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("ignores a regular file under the root instead of failing every resolve", func() {
+		gomega.Expect(os.WriteFile(filepath.Join(root, "README.md"),
+			[]byte("a note, not a vault"), 0o600)).To(gomega.Succeed())
+		decisions, err := client.Decisions(context.Background(), root)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(decisions).To(gomega.HaveLen(1))
 	})
 
 	ginkgo.It("builds the client from VAULT_API_URL, falling back to the default", func() {

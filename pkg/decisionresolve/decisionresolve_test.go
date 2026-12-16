@@ -240,9 +240,15 @@ var _ = ginkgo.Describe("task-decision-resolver", func() {
 	ginkgo.It("splits no-task from scan-failed on the post path", func() {
 		client := buildFixture()
 		// No vault root at all: a machine with no tasks is `no-task`, never a refusal —
-		// refusing here would be a fleet-wide card outage on CI and fresh boxes.
+		// refusing here would be a fleet-wide card outage on CI and fresh boxes. The
+		// missing root is checked before the scan's own failure is reported, so an
+		// unreachable client on such a host still answers `no-task`.
 		missing := filepath.Join(root, "not-a-vault-root")
-		result := decisionresolve.ResolveForSession(context.Background(), client, "any-session", missing)
+		noRoot := buildFixture()
+		noRoot.rowsErr = pkg.ErrVaultAPIUnavailable
+		result := decisionresolve.ResolveForSession(context.Background(), noRoot, "any-session", missing)
+		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusNoTask))
+		result = decisionresolve.ResolveForSession(context.Background(), client, "any-session", missing)
 		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusNoTask))
 
 		// A root that exists but whose task list could not be read is a failed scan,
@@ -343,6 +349,36 @@ var _ = ginkgo.Describe("task-decision-resolver", func() {
 		client.rows[1].SessionID = "sess-1"
 		result := decisionresolve.ResolveForSession(context.Background(), client, "sess-1", root)
 		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusPending))
+	})
+
+	ginkgo.It("finds the session's task in the normalised next status", func() {
+		// vault-api normalises the legacy `todo` status to `next`; the session scan
+		// accepts it as the Python accepted `todo`.
+		client := buildFixture()
+		client.rows[1].Status = "next"
+		client.rows[1].SessionID = "sess-next"
+		result := decisionresolve.ResolveForSession(context.Background(), client, "sess-next", root)
+		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusPending))
+	})
+
+	ginkgo.It("joins a record by [[title]] only when the title is unique", func() {
+		client := buildFixture()
+		client.decisions = append(client.decisions, decisionresolve.DecisionRecord{
+			Name: "TDR Title", RelatedTask: "[[Task None]]", Body: recordFooBody,
+		})
+		taskPath := filepath.Join(root, "vaultA/25 Tasks/Task None.md")
+		result := decisionresolve.Resolve(context.Background(), client, taskPath, root)
+		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusPending))
+		gomega.Expect(result.Record).NotTo(gomega.BeNil())
+		gomega.Expect(*result.Record).To(gomega.Equal("TDR Title"))
+
+		// A second row with the same title makes the title ambiguous: the title join
+		// must not match, and the unmarked task resolves to none.
+		client.rows = append(client.rows, decisionresolve.TaskRow{
+			ID: "task-none-dup", Title: "Task None", Path: "25 Tasks/Task None.md", Vault: "vaultB",
+		})
+		result = decisionresolve.Resolve(context.Background(), client, taskPath, root)
+		gomega.Expect(result.Status).To(gomega.Equal(decisionresolve.StatusNone))
 	})
 })
 

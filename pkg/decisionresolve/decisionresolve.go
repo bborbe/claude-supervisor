@@ -72,6 +72,10 @@ type Result struct {
 // three reads it makes, and a fake can serve them without a server. root is the vault
 // root the resolver was given; an adapter scopes its reads to the vaults rooted under
 // it — the same population the old directory walk saw.
+//
+// The fake in decisionresolve_test.go is hand-written, matching the repo's convention
+// (no counterfeiter tooling in go.mod or the Makefile); there is deliberately no
+// //counterfeiter:generate directive.
 type VaultAPIClient interface {
 	// TaskRows returns every task row across the vaults under root.
 	TaskRows(ctx context.Context, root string) ([]TaskRow, error)
