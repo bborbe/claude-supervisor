@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **the legacy `answer-tier.py` fallback is removed from the answer path.** `ExecAnswerTierResolver`, `DefaultAnswerTierScript` and `RosterToolServer.AnswerTierScript` are gone — both constructors already wire the in-process `answerTierResolver`, so the fallback was dead config that still held `openPython` at `pkg/answer_tier.go:105-106`; a nil resolver now reports "the answer-tier probe is not wired". Tests rewritten to inject a fake resolver. Change set: `pkg/answer_tier.go`, `pkg/roster_mcp.go`, `pkg/answer_tier_test.go`, `pkg/answer_tier_enforce_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
 ## v0.517.1
 
 - feat: **`scripts/open-queue.py` is ported to Go and deleted.** `pkg/openqueue` (`Main` at `openqueue.go:122`, `Select` at `:308`, `Render` at `:346`) + the `claude-wrapper open-queue` subcommand replace the Python script; 15 Ginkgo specs; fixture vault + `python_parity.json` captured from the Python before deletion; `scripts/flagged-rows.py` and three Python tests re-pointed; `pkg/managerliveness.SubjectStopped` carries the stand-down marker read. `open_queue_deps.go` still reads the approved queue through `approved-not-started.py` until that script is ported (its own row). Change set: `pkg/openqueue/`, `main_subcmd_open_queue.go`, `open_queue_deps.go`, `pkg/managerliveness/store.go`, `scripts/open-queue.py` (deleted), `scripts/tests/test_open_queue.py` (deleted), `scripts/flagged-rows.py`, `scripts/tests/test_flag_opens_callers.py`, `scripts/tests/test_flagged_rows.py`, `scripts/tests/test_standdown_auto_reopen.py`, `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
