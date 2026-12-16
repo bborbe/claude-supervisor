@@ -262,7 +262,10 @@ def main():
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, sort_keys=True)
+        # Compact, not indented: the fixture is machine-read (as round_readings_channel.json
+        # is), and a pretty-printed 12-case tree costs ~520 lines against the 1200-line PR
+        # size gate.
+        json.dump(payload, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %s (%d cases)" % (OUT, len(cases)))
     return 0
