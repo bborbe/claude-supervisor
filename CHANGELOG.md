@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.508.2
 
 - refactor: **the last three path-keyed vault readers in claude-supervisor answer from vault-api, so no reader holds a second definition of a vault page.** `pkg/open_page.go` resolves a name through `ListVault(kind, vault)` — a task's fields from `Page("task", id)`, a goal's or topic's from the list projection — and joins the record's vault-relative path onto the configured vault path. `pkg/managerfleet/census.go`'s subject page reads `status`, `defer_date` and the operator flag from the row and drops the vault-root `os.Stat`; its stand-down reader takes the same pages client. `main_keepalive.go` takes the page kind from the matched row (`pageTypeOf`/`isManagerPage` deleted), `resolveStalledPage` joins the page path onto the vault and reports a vault-api outage as `cannot-tell` rather than "no page", and the stalled-tab leg lists each vault once per tick. Change set: `pkg/open_page.go`, `pkg/subject_state.go`, `pkg/open_executor.go`, `pkg/managerfleet/census.go`, `main_keepalive.go`, `main_reaper.go`, `main_jobs.go`, `main.go`, `CHANGELOG.md`. Task: 143ee691-3189-4611-b684-5de921b4e0fa
 
