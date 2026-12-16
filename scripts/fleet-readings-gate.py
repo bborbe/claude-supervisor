@@ -389,7 +389,7 @@ def _plan_terms(vault: str, day: datetime) -> list[str]:
     return terms
 
 
-def _manager_terms(records: list[dict]) -> list[str]:
+def _manager_terms(records: list[dict], now_dt: datetime | None = None) -> list[str]:
     """Manager-liveness state as subject → (armed, stopped, sleeping).
 
     ⚠️ The session id lives in `<slug>.session`, NOT in `.cadence`: the Go producer
@@ -402,6 +402,12 @@ def _manager_terms(records: list[dict]) -> list[str]:
     stale, not armed. Neither file's raw content is hashed — only the derived `live` bit
     — so a re-arm that keeps the same live session does not fire the gate. `.sleeping`
     is a hold `manager-liveness --state` classifies, so it moves the census too.
+
+    ⚠️ **A `.sleeping` marker carries an expiry instant** (`until` in ISO 8601), and the
+    sleep ENDS when the clock passes it — no file changes at that moment. Hashing mere
+    presence would hold `sleeping=1` past the expiry while the census reads awake: the
+    silent-skip class. The bit is therefore `now < until` — a sleep that has expired
+    reads `sleeping=0` and the crossing itself moves the digest.
     """
     if not os.path.isdir(MANAGER_STATE):
         return ["manager-state|absent"]
@@ -417,7 +423,9 @@ def _manager_terms(records: list[dict]) -> list[str]:
         elif name.endswith(".stopped"):
             subjects.setdefault(name[: -len(".stopped")], {})["stopped"] = True
         elif name.endswith(".sleeping"):
-            subjects.setdefault(name[: -len(".sleeping")], {})["sleeping"] = True
+            subjects.setdefault(name[: -len(".sleeping")], {})["sleeping"] = os.path.join(
+                MANAGER_STATE, name
+            )
     terms: list[str] = []
     for subject in sorted(subjects):
         record = subjects[subject]
@@ -426,7 +434,13 @@ def _manager_terms(records: list[dict]) -> list[str]:
             sid = _read(record["session"]).strip().strip("'\"")
             live = 1 if sid and sid in alive else 0
         stopped = 1 if record.get("stopped") else 0
-        sleeping = 1 if record.get("sleeping") else 0
+        sleeping = 0
+        if record.get("sleeping"):
+            until = _parse_dt(_read(record["sleeping"]).strip())
+            if until is None or now_dt is None:
+                sleeping = 1
+            else:
+                sleeping = 1 if now_dt < until else 0
         terms.append(
             f"manager|{subject}|live={live}|stopped={stopped}|sleeping={sleeping}"
         )
@@ -543,19 +557,31 @@ def _service_terms() -> list[str]:
     given that state; a standing `UNKNOWN` therefore does not fire the gate (a skipped
     round omits the report, and the next change round re-renders it), while a transition
     into or out of it — the actionable move — does.
+
+    ⚠️ **`service-guard.py` was deleted in the Go port** (`ccdffb095`), so the measure
+    now runs `claude-wrapper service-guard --json` — the same subcommand the reading
+    runs, with `--json` so the per-service `state` is readable. Loading the deleted
+    module made the gate refuse on every machine with a config, so the skip never fired.
     """
     if not os.path.exists(SERVICE_CONFIG):
         return ["service|no-config"]
-    sg = _load("service_guard", os.path.join(_HERE, "service-guard.py"))
-    with open(SERVICE_CONFIG, encoding="utf-8") as fh:
-        services = json.load(fh)
-    refusal = sg.validate(services)
-    if refusal:
-        raise RuntimeError(f"service-guard config refused: {refusal}")
+    proc = subprocess.run(
+        [_claude_wrapper(), "service-guard", "--json", "--config", SERVICE_CONFIG],
+        capture_output=True, text=True, timeout=180,
+    )
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"service-guard --json unparseable: {exc}") from exc
+    if payload.get("error"):
+        raise RuntimeError(f"service-guard config refused: {payload['error']}")
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"service-guard exited {proc.returncode}: {proc.stderr.strip()[:200]}"
+        )
     terms: list[str] = []
-    for service in services:
-        reading = sg.measure(service, _fast_run)
-        terms.append(f"service|{sg.display_name(service)}|{reading.state}")
+    for reading in payload.get("readings") or []:
+        terms.append(f"service|{reading.get('label', '?')}|{reading.get('state')}")
     return terms
 
 
@@ -641,7 +667,7 @@ def collect_inputs(
     terms += _task_terms(tasks_dir, mp, now_dt, alive)
     terms += _page_terms(vault, mp)
     terms += _plan_terms(vault, now_dt)
-    terms += _manager_terms(records)
+    terms += _manager_terms(records, now_dt)
     terms += _dismissal_terms()
     terms += _plugin_terms(records)
     terms += _membership_terms(records, entrypoints)

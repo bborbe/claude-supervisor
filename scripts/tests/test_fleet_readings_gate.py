@@ -392,6 +392,25 @@ class InputTests(unittest.TestCase):
             fh.write("")
         self.assertNotEqual(before, self.fx.digest(records=records))
 
+    def test_manager_sleep_expiry_moves(self):
+        """A `.sleeping` marker expires by itself when the clock passes its `until`.
+
+        No file changes at that instant, so the bit is `now < until`: an expired sleep
+        reads `sleeping=0` (the same as no marker) and a live one reads `sleeping=1`.
+        """
+        self._write_arm("goal--g", "sid")
+        records = [{"sessionId": "sid", "pid": 1, "degraded": False}]
+        sleep_path = os.path.join(self.fx.manager, "goal--g.sleeping")
+        with open(sleep_path, "w") as fh:
+            fh.write("2026-12-10T13:00:00Z\n")   # still asleep at NOW (12:00Z)
+        asleep = self.fx.digest(records=records)
+        with open(sleep_path, "w") as fh:
+            fh.write("2026-12-10T11:00:00Z\n")   # expired before NOW
+        expired = self.fx.digest(records=records)
+        self.assertNotEqual(asleep, expired)
+        os.remove(sleep_path)
+        self.assertEqual(expired, self.fx.digest(records=records))
+
     def _write_episode(self, since, item="card-1", day=0):
         with open(self.fx.episodes, "w", encoding="utf-8") as fh:
             json.dump({"red": {"since": since, "item": item, "day": day}}, fh)

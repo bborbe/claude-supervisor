@@ -10,7 +10,7 @@ When: every tick — the gate decides; on NOCHANGE skip all but next-focus
 
 ⚠️ **The gate runs FIRST and it ENFORCES the skip — of every reading whose output is a pure function of a hashed input, including the acting `service-guard --apply`, whose reopen is driven by the hashed per-service state.** Run it at the top of this step **with no mode flag and no `--save`** — the check is the gate's DEFAULT mode, and `--check` is not a flag (passing it is an unrecognised argument: exit `2`, which reads as fail-open on every round, so the skip never fires). Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)`, skip every reading below **except the next-focus consume and its block** (see below), and that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
 
-⚠️ **`next-focus` is NOT skippable, and that is deliberate.** Two things in its section are load-bearing beyond a render: `next-focus-answer.py --consume` applies the operator's answers to plan-proposal cards (a WRITE, and the attention store is deliberately unhashed so a quiet round would never fire for it), and the Next focus block is declared **never omitted** by `commands/steps/output-shape.md` item 2 (a held round, an unreadable capacity and a refused read each have their own line precisely so a suppressed round cannot render as one of them). So on a `NOCHANGE` round the consume still runs and the block still renders; only the other readings skip.
+⚠️ **`next-focus` is NOT skippable, and that is deliberate.** Two things in its section are load-bearing beyond a render: `claude-wrapper next-focus-answer --consume` applies the operator's answers to plan-proposal cards (a WRITE, and the attention store is deliberately unhashed so a quiet round would never fire for it), and the Next focus block is declared **never omitted** by `commands/steps/output-shape.md` item 2 (a held round, an unreadable capacity and a refused read each have their own line precisely so a suppressed round cannot render as one of them). So on a `NOCHANGE` round the consume still runs and the block still renders; only the other readings skip.
 
 ⚠️ **The digest now covers every input the readings render**, which is why the skip is safe where the parent's advisory gate could not skip. It hashes task pages, goal/topic/objective pages, the four current periodic plans, the manager-liveness records, the next-focus dismissals, the plugin state, the live session set and their entrypoints, each service's `OK`/`BREACH`/`UNKNOWN` state, the alert firing set, the capacity `held` state and the calendar day. **Saturation is the one excluded input, by design** — it is the registry-status churn the old gate's docstring named, and no leg acts on the ratio; a skipped round renders no saturation line and the next `CHANGE` round re-renders it. The full input table, and why the attention store is not an input to any reading, live in `scripts/fleet-readings-gate.py`'s docstring.
 
@@ -207,8 +207,8 @@ stderr rather than reporting a fleet with no headless managers. Render `2` as
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
   --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
-  --session "<this manager's session id>" \
-  ${ALERTS_SCRIPT:+--alerts-script "$ALERTS_SCRIPT"}
+  --session "<this manager's session id>"
+  # add --alerts-script "<path>" ONLY when this round overrides next-focus's alert source
 gate_rc=$?
 ```
 
@@ -220,8 +220,8 @@ gate_rc=$?
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
   --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
-  --session "<this manager's session id>" --save \
-  ${ALERTS_SCRIPT:+--alerts-script "$ALERTS_SCRIPT"}
+  --session "<this manager's session id>" --save
+  # add --alerts-script "<path>" ONLY when this round overrides next-focus's alert source
 ```
 
 ⚠️ **Forward `--alerts-script` to BOTH invocations whenever this round overrides the alert source for `next-focus`** (its section below: a round keeping the script outside the vault passes it so no vault content is executed). The digest hashes the alert state and firing set it *renders* — a round that overrides the script for the reading but not for the gate hashes the vault default instead, so a real change in the overridden firing set would be skipped: the exact suppression class this gate exists to prevent.
