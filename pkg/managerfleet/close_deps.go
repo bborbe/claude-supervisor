@@ -107,16 +107,10 @@ func NewEnvCloseDeps(
 	}
 }
 
-// envPath reads one path from the environment, falling back to the same default
-// `close-worker.py` uses — relative to the home directory.
-//
-// The fallback is load-bearing: an UNSET hold store must mean the operator's real
-// store, not "nothing is held". A closer that read an empty path would skip the
-// `held-session` guard entirely, which is the fail-open direction on the one
-// refusal that exists to protect the operator's own park.
 // holdStorePath is the hold store's default, honouring `XDG_STATE_HOME` exactly as the
 // writer (`pkg/sessionholds`) does — a divergence here fails the closer's held-session
-// guard open, and this is the only closer left.
+// guard open, and this is the only closer left. It is resolved per call, preferring the
+// moved store when it exists and the pre-move store otherwise.
 func holdStorePath() string {
 	current := statehome.ServiceStateDir("session-holds.json")
 	if current == "" {
@@ -136,19 +130,18 @@ func holdStorePath() string {
 	return current
 }
 
-// envPathDefault is envPath with an already-resolved default.
-func envPathDefault(name, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-		return value
-	}
-	return fallback
-}
-
+// envPath reads one path from the environment, falling back to the same default
+// `close-worker.py` uses — relative to the home directory.
+//
+// The fallback is load-bearing: an UNSET hold store must mean the operator's real
+// store, not "nothing is held". A closer that read an empty path would skip the
+// `held-session` guard entirely, which is the fail-open direction on the one
+// refusal that exists to protect the operator's own park.
 func envPath(name, homeRelative string) string {
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return ""
 	}

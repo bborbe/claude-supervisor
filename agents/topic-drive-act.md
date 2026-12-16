@@ -142,7 +142,7 @@ tier down. The sweep is the product; everything else is delegated.
      nine, and a round where every goal reads `FROZEN` must dispatch nothing — that is the
      point. ⚠️ **It is reachable only because the block's own `--save` (below) wrote the
      state it reads.** The predicate compares the live digest against
-     `$XDG_STATE_HOME/claude-supervisor/manager-predispatch/<slug>.json`; a goal with no `.json` reads
+     `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.json`; a goal with no `.json` reads
      `NOT-FROZEN` every tick and is swept every tick, which is the correct fail-open
      behaviour and self-heals on its first `--save`. ⚠️ **Never gate on the TOPIC subject
      here** — the topic tier never calls `--save`, so that verdict is permanently

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 )
 
 // defaultStateRoot resolves this service's own state root — deliberately outside
@@ -20,7 +21,17 @@ import (
 // `expanduser` falls back to the password database when HOME is unset; `os.UserHomeDir`
 // reads only HOME on Unix, so `userHomeDir` adds the passwd lookup to match it.
 func defaultStateRoot() string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "~" || strings.HasPrefix(base, "~/") {
+		if home, err := userHomeDir(); err == nil && home != "" {
+			if base == "~" {
+				base = home
+			} else {
+				base = filepath.Join(home, base[2:])
+			}
+		}
+	}
+	if base != "" {
 		return filepath.Join(base, "claude-supervisor")
 	}
 	home, err := userHomeDir()

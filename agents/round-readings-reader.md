@@ -66,7 +66,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
    ```
 
    It prints the path of the document it wrote under
-   `$XDG_STATE_HOME/claude-supervisor/manager-receipts/<slug>.readings`, and exits non-zero with a `REFUSED:`
+   `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-receipts/<slug>.readings`, and exits non-zero with a `REFUSED:`
    line when it cannot compute (an unreadable tracked set, an unresolvable vault). ⚠️ **Quote
    the `REFUSED:` line verbatim and stop** — a refusal is not a degradation, and a partial
    document renders a table that reads as a completed sweep.

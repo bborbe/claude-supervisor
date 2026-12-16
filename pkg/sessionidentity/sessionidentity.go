@@ -642,7 +642,17 @@ func registryDir() string {
 // to the claude-wrapper daemon) and honouring `XDG_STATE_HOME` as the Python side does,
 // so the daemon and `scripts/session-identity.py` never read different files.
 func stateRoot() string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "~" || strings.HasPrefix(base, "~/") {
+		if home, err := sessionIdentityHomeDir(); err == nil && home != "" {
+			if base == "~" {
+				base = home
+			} else {
+				base = filepath.Join(home, base[2:])
+			}
+		}
+	}
+	if base != "" {
 		return filepath.Join(base, "claude-supervisor")
 	}
 	home, err := sessionIdentityHomeDir()
