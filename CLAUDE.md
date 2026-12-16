@@ -120,7 +120,7 @@ Measured 2026-09-14: the live registry held 13 entries against 13 live processes
 
 ## The incident ledger
 
-Every worker blocker — a permission prompt, a question, a stall — is a record at `~/.claude/state/incidents/ledger.json`, written only by `scripts/incident-ledger.py` (`open | close | escalate | share | list | prune`). Override with `SUPERVISOR_INCIDENTS_LEDGER`.
+Every worker blocker — a permission prompt, a question, a stall — is a record at `~/.claude/state/incidents/ledger.json`, written only by `claude-wrapper incident-ledger` (`open | close | escalate | share | list | prune`). Override with `SUPERVISOR_INCIDENTS_LEDGER`.
 
 **An incident closes on a verified resume, never on a card close.** That is the whole point of the store, and it is why `close` requires `--resume-evidence`. A close is not a resolution: the attention store records `open` → `closed` as CLEARED with `answered_at` and `decision` unset and no answer routed (`attention-controller` `pkg/attention-store-attempt.go`), and `manager-attention-watch.py` emits `CLEARED` on a settle at `idle`, which is a transcript shape rather than proof the worker acted.
 
@@ -145,7 +145,7 @@ Every worker blocker — a permission prompt, a question, a stall — is a recor
 .claude-plugin/plugin.json               plugin manifest
 (no .mcp.json)                           deliberately absent — the plugin declares no MCP server; sessions reach `supervisor` over the daemon's HTTP endpoint (`make check` fails if the file reappears)
 skills/supervising-workers/SKILL.md
-skills/open-items/SKILL.md               the operator-asks ledger — rules + /supervisor:open-items (script stays at scripts/open-items.py)
+skills/open-items/SKILL.md               the operator-asks ledger — rules + /supervisor:open-items (`claude-wrapper open-items`)
 skills/mcp-reconnect/SKILL.md            the reconnect decision — reconnect / restart / neither, per-outcome obligations, worker-may-not, and the verification step
 commands/{goal-spawn,fleet-workers,goal-answer,goal-drain}.md
 commands/{jump,who-needs-me}.md                  find and reach a session

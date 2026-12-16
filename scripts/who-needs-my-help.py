@@ -895,7 +895,7 @@ def jump_link(pane_id):
     """The clickable jump target for a pane, from the shipped emitter."""
     try:
         r = subprocess.run(
-            [sys.executable, os.path.join(_HERE, "jump-link.py"), str(pane_id)],
+            ["claude-wrapper", "jump-link", str(pane_id)],
             capture_output=True, text=True, timeout=10,
         )
         if r.returncode == 0 and r.stdout.strip():
