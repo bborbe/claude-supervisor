@@ -454,6 +454,50 @@ def registration_vault(sid: str) -> str:
     return vault if isinstance(vault, str) else ""
 
 
+_VAULT_ROOTS = None
+
+
+def _vault_roots() -> dict:
+    """`{name: root path}` from `vault-cli config list --output json`, read once per process.
+
+    `None`/`{}` when the config cannot be read — the caller then passes no `--vault`, which
+    is the pre-existing behaviour rather than a guess at a path.
+    """
+    global _VAULT_ROOTS
+    if _VAULT_ROOTS is not None:
+        return _VAULT_ROOTS
+    try:
+        proc = subprocess.run(
+            ["vault-cli", "config", "list", "--output", "json"],
+            capture_output=True, text=True, timeout=30)
+        payload = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        payload = None
+    roots = {}
+    for entry in payload or []:
+        if isinstance(entry, dict):
+            name = (entry.get("name") or "").strip()
+            path = (entry.get("path") or "").strip()
+            if name and path:
+                roots[name] = path
+    _VAULT_ROOTS = roots
+    return roots
+
+
+def vault_root(vault: str) -> str:
+    """A vault ROOT path for `manager-liveness --state --vault` (which takes a path).
+
+    A registration records the vault NAME (`private-personal`); a path passes through. An
+    unknown name maps to `""` — the state read then runs without `--vault`, the pre-existing
+    behaviour, never a wrong root.
+    """
+    if not vault:
+        return ""
+    if os.path.isabs(vault):
+        return vault
+    return _vault_roots().get(vault, "")
+
+
 def frontmatter(text: str) -> str:
     """The page's frontmatter block, or `""` when it has none."""
     if not text.startswith("---"):
@@ -522,7 +566,7 @@ def of_session(sid: str, subject: str = "", branch: str = "goal") -> Ownership:
             return Ownership(verdict, reason, session, NONE, sid, why)
         subject = resolved
     session = session_verdict(sid)
-    loop, detail = loop_state(subject, branch, registration_vault(sid))
+    loop, detail = loop_state(subject, branch, vault_root(registration_vault(sid)))
     verdict, reason = verdict_of(session, loop)
     return Ownership(verdict, reason, session, loop, sid, detail)
 

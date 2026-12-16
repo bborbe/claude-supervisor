@@ -81,13 +81,20 @@ class Harness(unittest.TestCase):
         self.bindir.mkdir()
         fake = self.bindir / "vault-cli"
         fake.write_text("""#!/usr/bin/env python3
-import os, sys
+import json, os, sys
+VAULT_PATH = "__VAULT__"
+VAULT_NAME = "testvault"
 argv = sys.argv[1:]
+if argv[:2] == ["config", "list"]:
+    print(json.dumps([{"name": VAULT_NAME, "path": VAULT_PATH}]))
+    sys.exit(0)
 vault = ""
 if "--vault" in argv:
     i = argv.index("--vault")
     vault = argv[i + 1]
     del argv[i:i + 2]
+if vault == VAULT_NAME:
+    vault = VAULT_PATH
 if len(argv) >= 5 and argv[0] == "goal" and argv[1] == "set":
     rest = argv[2:]
     if rest and rest[0] == "--":
@@ -115,7 +122,7 @@ if len(argv) >= 5 and argv[0] == "goal" and argv[1] == "set":
     open(path, "w", encoding="utf-8").write(text)
     sys.exit(0)
 sys.exit(0)
-""", encoding="utf-8")
+""".replace("__VAULT__", str(self.vault)), encoding="utf-8")
         fake.chmod(0o755)
         env = mock.patch.dict(os.environ, {
             "MANAGER_LIVENESS_STATE_DIR": str(self.state),

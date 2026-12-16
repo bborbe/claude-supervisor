@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -172,6 +173,29 @@ def stand_down(goal: str) -> tuple:
     return 0, (lines or [""])[-1].strip()
 
 
+def vault_name(vault: str) -> str:
+    """The registered vault NAME for a root path — `vault-cli --vault` takes a name.
+
+    An absolute path is matched against `vault-cli config list`; a name passes through
+    unchanged. When the config cannot be read or names no match, the value is returned as
+    given so vault-cli's own refusal is the reported error.
+    """
+    if not vault or not os.path.isabs(vault):
+        return vault
+    try:
+        done = subprocess.run(
+            ["vault-cli", "config", "list", "--output", "json"],
+            check=False, capture_output=True, text=True, timeout=STOP_TIMEOUT)
+        entries = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return vault
+    target = os.path.realpath(vault)
+    for entry in entries or []:
+        if isinstance(entry, dict) and os.path.realpath(entry.get("path", "")) == target:
+            return entry.get("name") or vault
+    return vault
+
+
 def clear_running(goal: str, vault: str) -> str:
     """Clear the goal page's `running` field — the stop signal (no `.stopped` marker).
 
@@ -181,7 +205,8 @@ def clear_running(goal: str, vault: str) -> str:
     """
     try:
         done = subprocess.run(
-            ["vault-cli", "--vault", vault, "goal", "set", "--", goal, "running", "false"],
+            ["vault-cli", "--vault", vault_name(vault), "goal", "set", "--", goal,
+             "running", "false"],
             check=False, capture_output=True, text=True, timeout=STOP_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as err:
         return f"vault-cli could not run ({err})"
