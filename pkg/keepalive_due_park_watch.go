@@ -202,7 +202,10 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 			}
 		case taskSkipped:
 			if firstSkip == nil {
-				firstSkip = &outcome.effect
+				effect := outcome.effect
+				firstSkip = &effect
+			} else {
+				firstSkip.Reparked = append(firstSkip.Reparked, outcome.effect.Reparked...)
 			}
 		case taskReleaseFailed, taskResumeFailed:
 			// A refused resume (a parked/deferred task, or any other refusal) must
@@ -259,6 +262,18 @@ func (p *DueParkWatchProcedure) actOnTask(
 		return liveOutcome, nil
 	}
 	if resumeErr := p.Resume(ctx, task); resumeErr != nil {
+		// ⚠️ **A resume the open refused as already live is not a failure.** The
+		// open decided `live` (or `jump`) and started no session because one is
+		// already running for the row — typically the session the PREVIOUS tick
+		// resumed when that tick's re-park failed and the watch stayed due. The
+		// watch is re-parked here instead of erroring every tick: the open would
+		// keep refusing `not-opened-live` for as long as that session lives, and
+		// the watch would never be re-parked.
+		if alreadyLiveOpen(resumeErr) {
+			effect := *liveSkip(task, "live")
+			effect.Reparked = p.repark(ctx, due)
+			return taskOutcome{action: taskSkipped, effect: effect}, nil
+		}
 		return taskOutcome{action: taskResumeFailed, err: errors.Wrapf(ctx, resumeErr, "resume %s failed", task)}, nil
 	}
 	reparked := p.repark(ctx, due)
@@ -268,15 +283,27 @@ func (p *DueParkWatchProcedure) actOnTask(
 	}, nil
 }
 
+// alreadyLiveOpen reports whether a resume error is the open refusing because a
+// session is already live for the row (`not-opened-live` / `not-opened-jump`),
+// which starts no session but leaves the row served — not a resume failure.
+func alreadyLiveOpen(err error) bool {
+	reason, ok := AsOpenRefused(err)
+	if !ok {
+		return false
+	}
+	return reason == "not-opened-live" || reason == "not-opened-jump"
+}
+
 // repark re-arms every due watch that carries the resumed task, so each leaves
 // the due set until its new re-check instant. A task can be carried by several
 // watches and each watch record is re-parked on its own slug.
 //
-// ⚠️ **A failed re-park is logged and does not undo the resume.** The session
-// is open, and the watch stays due so the next tick retries it — the failure is
-// never swallowed, or the watch would sit due forever with nothing saying why.
-// The slugs that were re-armed are returned so the tick's own line carries the
-// causal artifact (`repark=<slug>`).
+// ⚠️ **A failed re-park is logged and does not undo the resume.** The session is
+// open, and the watch stays due; the next tick's open decides the row already
+// live and re-parks the watch there (see actOnTask), so a failure is never
+// swallowed and never leaves the watch due with an error every round. The slugs
+// that were re-armed are returned so the tick's own line carries the causal
+// artifact (`repark=<slug>`).
 func (p *DueParkWatchProcedure) repark(ctx context.Context, due DueParkTask) []string {
 	if p.Repark == nil || len(due.Watches) == 0 {
 		return nil

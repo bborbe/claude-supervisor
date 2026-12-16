@@ -105,6 +105,66 @@ var _ = ginkgo.Describe("DueParkWatchProcedure re-park", func() {
 		gomega.Expect((*lines)[1]).To(gomega.ContainSubstring("failed"))
 	})
 
+	// ⚠️ A failed re-park leaves the watch due; the next tick's open decides the
+	// row is already live and starts no session (`not-opened-live`). That is not
+	// a resume failure: the watch is re-parked there, so it leaves the due set
+	// instead of erroring every tick for as long as the session lives.
+	ginkgo.It("re-parks the watch when the open refuses the resume as already live", func() {
+		reparked := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]DueParkTask, error) {
+				return []DueParkTask{{
+					Task:    "my-task",
+					Live:    ParkLiveNo,
+					Watches: []DueParkWatchRef{{Slug: "watch-a", Session: "s1"}},
+				}}, nil
+			},
+			Resume: func(context.Context, string) error {
+				return &OpenRefusedError{Reason: "not-opened-live", Message: "a session is already live for the row"}
+			},
+			Repark: func(_ context.Context, slug string, _ string, _ string) error {
+				*reparked = append(*reparked, slug)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultSkipped,
+			SessionID: "my-task",
+			Reason:    "live",
+			Reparked:  []string{"watch-a"},
+		}))
+		gomega.Expect(*reparked).To(gomega.Equal([]string{"watch-a"}))
+	})
+
+	ginkgo.It("still errors on a resume refusal that is not already-live", func() {
+		reparked := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]DueParkTask, error) {
+				return []DueParkTask{{
+					Task:    "my-task",
+					Live:    ParkLiveNo,
+					Watches: []DueParkWatchRef{{Slug: "watch-a", Session: "s1"}},
+				}}, nil
+			},
+			Resume: func(context.Context, string) error {
+				return &OpenRefusedError{Reason: "parked", Message: "row is parked"}
+			},
+			Repark: func(_ context.Context, slug string, _ string, _ string) error {
+				*reparked = append(*reparked, slug)
+				return nil
+			},
+		}
+
+		_, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(*reparked).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("does not re-park when the resume fails", func() {
 		reparked := &[]string{}
 		procedure := &DueParkWatchProcedure{
@@ -177,6 +237,32 @@ var _ = ginkgo.Describe("DueParkWatchProcedure re-park", func() {
 
 		gomega.Expect(lines).To(gomega.Equal([]string{
 			"job=keepalive action=due-park-watch result=resumed id=my-task count=1 repark=watch-a,watch-b",
+		}))
+	})
+
+	ginkgo.It("renders the re-parked slug on the already-live skip's line", func() {
+		lines := []string{}
+		job := &KeepaliveJob{
+			Procedures: []KeepaliveProcedure{&DueParkWatchProcedure{
+				DueTasks: func(context.Context) ([]DueParkTask, error) {
+					return []DueParkTask{{
+						Task:    "my-task",
+						Live:    ParkLiveNo,
+						Watches: []DueParkWatchRef{{Slug: "watch-a", Session: "s1"}},
+					}}, nil
+				},
+				Resume: func(context.Context, string) error {
+					return &OpenRefusedError{Reason: "not-opened-live", Message: "a session is already live for the row"}
+				},
+				Repark: func(context.Context, string, string, string) error { return nil },
+			}},
+			Logf: func(line string) { lines = append(lines, line) },
+		}
+
+		job.TickAndLog(ctx)
+
+		gomega.Expect(lines).To(gomega.Equal([]string{
+			"job=keepalive action=due-park-watch result=skipped id=my-task reason=live repark=watch-a",
 		}))
 	})
 })
