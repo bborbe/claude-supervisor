@@ -246,7 +246,7 @@ export const config = Object.freeze({
   // stays enumerable, and no other module reads the environment.
   clusterHeartbeatCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
   // The binary the manager-cap count spawns (`cmd/fleet-board`, installed by
-  // `make install-fleet-board` into `~/.local/bin/fleet-board`). `FLEET_BOARD_BIN` is what
+  // `make install-fleet-board` at its `FLEET_BOARD_BIN` target). `FLEET_BOARD_BIN` is what
   // the Makefile sets for the suite; production resolves `fleet-board` from PATH. Read here,
   // not in `manager-sessions.mjs`, so the whole configuration surface stays enumerable.
   fleetBoardCommand: ENV.FLEET_BOARD_BIN || 'fleet-board',
