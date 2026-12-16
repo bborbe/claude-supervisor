@@ -158,6 +158,9 @@ func (i *Index) load(path, kind string) {
 	}
 	root, ok := data.(map[string]any)
 	if !ok {
+		if i.err == nil {
+			i.err = fmt.Errorf("response is not a JSON object")
+		}
 		return
 	}
 	for _, item := range mapList(root["items"]) {
@@ -202,6 +205,9 @@ func (i *Index) Frontmatter(page map[string]any) map[string]any {
 	}
 	root, ok := data.(map[string]any)
 	if !ok {
+		if i.err == nil {
+			i.err = fmt.Errorf("task response is not a JSON object")
+		}
 		return map[string]any{}
 	}
 	if fm, ok := root["frontmatter"].(map[string]any); ok {
@@ -327,7 +333,11 @@ func Act(stateDir, attentionAsk string, deps MainDeps, readRow func(string, stri
 		}
 		index := NewIndex(deps.FetchJSON, DefaultVaultAPI)
 		readRow = func(vault, name string) (map[string]any, error) {
-			return index.Get(vault, name), nil
+			page := index.Get(vault, name)
+			if err := index.Err(); err != nil {
+				return nil, err
+			}
+			return page, nil
 		}
 	}
 	if liveOf == nil {
@@ -512,6 +522,7 @@ func runClassify(argv []string, deps MainDeps) int {
 		return 2
 	}
 	if flags["census"] == "" || flags["out"] == "" {
+		fmt.Fprintln(deps.Stderr, "flagged-blockers: the following arguments are required: --census, --out")
 		return 2
 	}
 	vaultAPI := flags["vault-api"]
@@ -594,6 +605,10 @@ func runCard(argv []string, deps MainDeps) int {
 		fmt.Fprintln(deps.Stderr, "flagged-blockers: "+err.Error())
 		return 2
 	}
+	if flags["plan"] == "" || flags["part"] == "" {
+		fmt.Fprintln(deps.Stderr, "flagged-blockers: the following arguments are required: --plan, --part")
+		return 2
+	}
 	plan, err := loadPlan(flags["plan"])
 	if err != nil {
 		return 2
@@ -657,6 +672,10 @@ func runConfirm(argv []string, deps MainDeps) int {
 		fmt.Fprintln(deps.Stderr, "flagged-blockers: "+err.Error())
 		return 2
 	}
+	if flags["plan"] == "" || flags["answer"] == "" {
+		fmt.Fprintln(deps.Stderr, "flagged-blockers: the following arguments are required: --plan, --answer")
+		return 2
+	}
 	plan, err := loadPlan(flags["plan"])
 	if err != nil {
 		return 2
@@ -671,6 +690,10 @@ func runAct(argv []string, deps MainDeps) int {
 	flags, err := parseFlags(argv, map[string]bool{"state-dir": true, "attention-ask": true}, nil)
 	if err != nil {
 		fmt.Fprintln(deps.Stderr, "flagged-blockers: "+err.Error())
+		return 2
+	}
+	if flags["state-dir"] == "" || flags["attention-ask"] == "" {
+		fmt.Fprintln(deps.Stderr, "flagged-blockers: the following arguments are required: --state-dir, --attention-ask")
 		return 2
 	}
 	Act(flags["state-dir"], flags["attention-ask"], deps, nil, nil)

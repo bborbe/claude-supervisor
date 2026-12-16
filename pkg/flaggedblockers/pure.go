@@ -485,7 +485,11 @@ func Classify(census map[string]any, index PageGetter, live map[string]bool,
 	seen := map[string]bool{}
 	uniqCycles := []Cycle{}
 	for _, cycle := range cycles {
-		key := cycle.Vault + "\x00" + strings.Join(cycle.Loop, "\x00")
+		loopSet := map[string]bool{}
+		for _, name := range cycle.Loop {
+			loopSet[name] = true
+		}
+		key := cycle.Vault + "\x00" + strings.Join(sortedSet(loopSet), "\x00")
 		if seen[key] {
 			continue
 		}

@@ -7,6 +7,7 @@ package flaggedblockers_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,19 @@ var _ = Describe("flagged-blockers classify and act", func() {
 		Expect(actions["K"]).To(Equal("decide"))
 	})
 
+	It("dedupes rotated cycles by their member set", func() {
+		index := &fakeIndex{pages: map[string]map[string]any{
+			"v\x00O": {"vault": "v", "title": "O", "kind": "task", "status": "in_progress", "phase": "execution", "blocked_by": []any{"[[P]]"}},
+			"v\x00P": {"vault": "v", "title": "P", "kind": "task", "status": "in_progress", "phase": "execution", "blocked_by": []any{"[[O]]"}},
+		}}
+		census := map[string]any{"rows": []any{
+			map[string]any{"vault": "v", "name": "N", "reason": "blocked", "waiting_on": map[string]any{"blockers": []any{"[[O]]"}}},
+			map[string]any{"vault": "v", "name": "Q", "reason": "blocked", "waiting_on": map[string]any{"blockers": []any{"[[P]]"}}},
+		}}
+		plan := flaggedblockers.Classify(census, index, nil, nil, now, nil)
+		Expect(plan.Cycles).To(HaveLen(1))
+	})
+
 	It("acts on an answered row card and writes to-open.txt", func() {
 		dir := GinkgoT().TempDir()
 		plan := map[string]any{"row_card": true, "blockers": []any{map[string]any{
@@ -109,6 +123,31 @@ var _ = Describe("flagged-blockers classify and act", func() {
 		acted, err := os.ReadFile(filepath.Join(dir, "c1.acted"))
 		Expect(err).To(BeNil())
 		Expect(strings.TrimSpace(string(acted))).To(Equal("confirmed"))
+	})
+
+	It("keeps the card for retry when the row cannot be re-read", func() {
+		dir := GinkgoT().TempDir()
+		plan := map[string]any{"row_card": true, "blockers": []any{map[string]any{
+			"vault": "v", "name": "Alpha", "action": "approve", "status": "in_progress",
+			"phase": "todo", "why": "w",
+		}}}
+		rawPlan, _ := json.Marshal(plan)
+		Expect(os.WriteFile(filepath.Join(dir, "c3.plan.json"), rawPlan, 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "c3.item"), []byte("item-9999\n"), 0o600)).To(Succeed())
+		var out bytes.Buffer
+		deps := flaggedblockers.MainDeps{
+			Stdout: &out,
+			RunCommand: func(argv []string, timeout time.Duration) (string, int, error) {
+				return "ANSWERED: option: approve and open\n", 0, nil
+			},
+		}
+		done := flaggedblockers.Act(dir, "/fake/attention-ask.py", deps, func(string, string) (map[string]any, error) {
+			return nil, errors.New("vault-api down")
+		}, func() map[string]bool { return map[string]bool{} })
+		Expect(done).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("could not be re-read"))
+		_, err := os.Stat(filepath.Join(dir, "c3.acted"))
+		Expect(os.IsNotExist(err)).To(BeTrue(), "the card stays for retry")
 	})
 
 	It("drops an unmatched answer and keeps a stale row from acting", func() {
