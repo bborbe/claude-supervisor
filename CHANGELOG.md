@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.517.1
 
 - refactor: **dead Python-interpreter definitions removed from `pkg/managerliveness/effects.go`.** `defaultPython` and `pythonBinary()` had no non-test caller since the liveness scripts were ported to Go; deleting them leaves the interpreter-identifier probe clean for this file. Change set: `pkg/managerliveness/effects.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
