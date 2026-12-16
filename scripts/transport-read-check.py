@@ -145,13 +145,6 @@ SITE_LIST = {
     # gated", which is why it is driven into the three states below rather than
     # merely listed.
     ("who-needs-my-help.py", "pane_lines"),
-    # added 2026-11-06 — `session-exit-record.py`'s process-tree read, behind the observer's
-    # session-id stamp. One `ps -Ao pid=,ppid=,comm=` snapshot per heartbeat, walked to the
-    # pane's own `claude`. It returns `None` for a failed query, never `{}`: a `ps` that did
-    # not answer cannot prove the pane holds no `claude`, and the caller then keeps the id it
-    # already carries rather than reading the tree as empty. Driven into the three states
-    # below.
-    ("session-exit-record.py", "_process_table"),
     # in-repo callers that hold no transport call of their own
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
@@ -283,7 +276,6 @@ POPULATED = {
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
-    ("ser", "_process_table"): "101 1 claude",
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("pw", "read_pane"): "\u276f\u00a0",
     ("dm", "_pane_read"): "\u276f\u00a0",
@@ -362,7 +354,6 @@ def main():
             ("rw", "restart-worker.py"),
             ("oc", "orphan-candidates.py"),
             ("wnmh", "who-needs-my-help.py"),
-            ("ser", "session-exit-record.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
             ("pw", "pane-wake.py"),
@@ -397,8 +388,6 @@ def main():
         # three states are what matter — broken must be `None`, and a reachable
         # transport answering with nothing must not become a failure.
         ("wnmh", "pane_lines", (1,)),
-        # added 2026-11-06 — the observer's process-tree read, driven like `pvc._pid_ttys`.
-        ("ser", "_process_table", ()),
         # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
         # listed. An enumeration entry nothing reaches is a false green for exactly the
         # read it claims to protect (a deleted script's pair was found that way), and here

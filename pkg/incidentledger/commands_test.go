@@ -6,6 +6,7 @@ package incidentledger
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
@@ -91,4 +92,53 @@ var _ = ginkgo.Describe("incident-ledger commands", func() {
 		gomega.Expect(escalated["outcome"]).To(gomega.Equal(TIMED_OUT))
 		gomega.Expect(escalated["escalated_by"]).To(gomega.Equal("round:r1"))
 	})
+	ginkgo.It("refuses invalid enum values before touching the ledger", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "ledger.json")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_INCIDENTS_LEDGER", path)
+		var out, errOut bytes.Buffer
+		gomega.Expect(CmdOpen(OpenArgs{Session: "sid", Kind: "bogus", Owner: "mgr"}, &out, &errOut)).To(gomega.Equal(REFUSED))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("invalid kind"))
+		gomega.Expect(CmdAnswer(AnswerArgs{Session: "sid", Kind: "question", By: "robot"}, &out, &errOut)).To(gomega.Equal(REFUSED))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("invalid answer class"))
+		gomega.Expect(CmdClose(CloseArgs{Session: "sid", Kind: "question", Outcome: "done", ResumeEvidence: "x"}, &out, &errOut)).To(gomega.Equal(REFUSED))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("invalid outcome"))
+		_, err := os.Stat(path)
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("retires gone stall incidents and skips mid-command ones on escalate", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_INCIDENTS_LEDGER", filepath.Join(dir, "ledger.json"))
+		original := livenessProbe
+		defer func() { livenessProbe = original }()
+		livenessProbe = func() (int, string, string) {
+			return 0, `[{"sessionId":"aaaa1111-2222-3333-4444-555555555555","status":"busy","state":"busy","degraded":false}]`, ""
+		}
+		var out, errOut bytes.Buffer
+		gomega.Expect(CmdOpen(OpenArgs{Session: "gone-sid", Kind: "stall", Owner: "mgr"}, &out, &errOut)).To(gomega.Equal(0))
+		gomega.Expect(CmdOpen(OpenArgs{Session: "aaaa1111-2222-3333-4444-555555555555", Kind: "stall", Owner: "mgr"}, &out, &errOut)).To(gomega.Equal(0))
+		data, _ := ReadLedger()
+		for _, raw := range incidentsOf(data) {
+			incident, ok := raw.(map[string]any)
+			gomega.Expect(ok).To(gomega.BeTrue())
+			incident["deadline"] = "2026-01-01T00:00:00Z"
+		}
+		gomega.Expect(WriteLedger(data)).To(gomega.Succeed())
+		out.Reset()
+		gomega.Expect(CmdEscalate(EscalateArgs{RoundID: "r1"}, &out, &errOut)).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("retired 1 stall incident(s) for gone sessions: incident:gone-sid:stall"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("skipped 1 stall incident(s) for sessions mid-command: incident:aaaa1111-2222-3333-4444-555555555555:stall"))
+		data, _ = ReadLedger()
+		for _, raw := range incidentsOf(data) {
+			incident, ok := raw.(map[string]any)
+			gomega.Expect(ok).To(gomega.BeTrue())
+			if incident["session_id"] == "gone-sid" {
+				gomega.Expect(incident["outcome"]).To(gomega.Equal(SKIPPED_GONE))
+			} else {
+				gomega.Expect(incident["outcome"]).To(gomega.Equal(PENDING))
+			}
+		}
+	})
+
 })

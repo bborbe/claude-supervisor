@@ -533,7 +533,7 @@ from every session. If `mcp__supervisor__*` is unavailable, use path B.
 **B — raw `wezterm cli spawn` (fallback, and the path for resuming a live session).**
 
 ```bash
-wezterm cli spawn ${WINDOW_ID:+--window-id "$WINDOW_ID"} --cwd "<cwd>" -- env SESSION_EXIT_RECORD="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/session-exit-record.py" CLAUDE_CODE_ENTRYPOINT=cli bash -lc 'unset CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION; _sx() { rc=$?; "$SESSION_EXIT_RECORD" append --session "<session_id>" --pid $$ --rc "$rc" || true; }; "$SESSION_EXIT_RECORD" append --kind spawn --session "<session_id>" --pid $$ || true; "$SESSION_EXIT_RECORD" observe --pid $$ --session "<session_id>" || true; trap _sx EXIT; "<claude_script>" --resume <session_id> -n "<title>" "/color '"$CHIP"'"'
+wezterm cli spawn ${WINDOW_ID:+--window-id "$WINDOW_ID"} --cwd "<cwd>" -- env CLAUDE_CODE_ENTRYPOINT=cli bash -lc 'unset CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION; "<claude_script>" --resume <session_id> -n "<title>" "/color '"$CHIP"'"'
 ```
 
 ⚠️ **The launcher runs as a CHILD, never behind `exec`.** `exec` replaces the pane's shell, so
@@ -572,8 +572,8 @@ own session and blocks the shell on a pipe handshake until it is there, so a gro
 immediately after the spawn cannot take it along.
 
 What each writer can and cannot name — the end-kind vocabulary, the `unknown-end` inference
-boundary, each writer's survival properties — is owned by the `scripts/session-exit-record.py`
-module docstring and is deliberately not restated here.
+boundary, each writer's survival properties — is owned by `pkg/session_exit.go` and is
+deliberately not restated here.
 
 **`--cwd` is required, and a resume does not inherit it.** The session id names a
 conversation, not a working directory, so `wezterm cli spawn` falls back to *wezterm's own*
@@ -738,7 +738,7 @@ that exists without a `cwd` is a refusal (below), never a cue to fall through:
 ⚠️ **Source 2 is not a convenience — without it the rule can never be used for the case it
 exists for.** A registry entry is **deleted when its session exits** — this repo's `CLAUDE.md`
 registry table states it for the `~/.claude/sessions/<pid>.json` row, and `scripts/who-needs-me.py`
-and `scripts/session-exit-record.py` restate it — so a **genuinely orphaned** session has no
+restate it — so a **genuinely orphaned** session has no
 record *by construction*. The auto-resume gate's own liveness clause reads *no live id on any id*
 (`agents/goal-drive.md`, step 3). A rule naming only the registry therefore demands, from
 an orphan, the one field the orphan cannot have.

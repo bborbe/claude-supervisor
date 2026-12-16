@@ -17,11 +17,11 @@ The config is `~/.claude/state/service-guard.json` — one entry per service: it
 An entry names its processes with `label`, with `match`, or with **both** (`validate()` refuses an entry carrying neither, and refuses the whole list on one bad entry):
 
 - **`label`** — one launchd job, resolved by `launchctl list <label>`. The entry's own `label` is its display name.
-- **`match`** — a set of processes with no launchd job, resolved by `pgrep -f <pattern>`. This is for a per-session daemon: `session-exit-record.py` runs once per live session, so it has no single label to ask for. Such an entry carries `"match": {"pgrep": "<pattern>"}` plus a display name — `name`, or `label` when both keys are present:
+- **`match`** — a set of processes with no launchd job, resolved by `pgrep -f <pattern>`. This is for a per-session daemon: `per-session-daemon.py` runs once per live session, so it has no single label to ask for. Such an entry carries `"match": {"pgrep": "<pattern>"}` plus a display name — `name`, or `label` when both keys are present:
 
 ```json
-{"name": "session-exit-record.py",
- "match": {"pgrep": "session-exit-record.py"},
+{"name": "per-session-daemon.py",
+ "match": {"pgrep": "per-session-daemon.py"},
  "max_footprint_mb": 150, "max_cpu_pct": 5,
  "task": "<owning task title>", "vault": "private-personal"}
 ```
@@ -34,7 +34,7 @@ An entry names its processes with `label`, with `match`, or with **both** (`vali
 | `match` only | **REFUSED** (whole list) | measured | measured |
 | `label` + `match` | one entry `UNKNOWN` | **REFUSED** (whole list) | measured |
 
-The band edges are exact and were measured, not read off the code: `0.409.2` accepts a dual entry and prints `session-exit-record.py UNKNOWN — launchctl list failed`; `0.411.0` and `0.414.1` both print `REFUSED — entry 4 must carry exactly one of label / match`. Everything from `0.411.0` up to and including the release before this change carries that rule, so the upper edge moves with each release until the fleet passes it.
+The band edges are exact and were measured, not read off the code: `0.409.2` accepts a dual entry and prints `per-session-daemon.py UNKNOWN — launchctl list failed`; `0.411.0` and `0.414.1` both print `REFUSED — entry 4 must carry exactly one of label / match`. Everything from `0.411.0` up to and including the release before this change carries that rule, so the upper edge moves with each release until the fleet passes it.
 
 `REFUSED` means that session measures **nothing at all** — every entry in the file goes unguarded while it runs the guard step, so a stale session is worse than no guard. 0.411.0 introduced `match` together with the exactly-one-of rule, which is why the dual shape is rejected there and not by ≤0.410.x, which simply ignores the unknown key.
 
@@ -43,8 +43,8 @@ The band edges are exact and were measured, not read off the code: `0.409.2` acc
 The dual shape is still the target: it is the only one under which an ancient straggler reads one entry `UNKNOWN` instead of refusing everything. `label`-only is the only shape every band accepts, and it guards no pattern.
 
 ```json
-{"label": "session-exit-record.py",
- "match": {"pgrep": "session-exit-record.py"},
+{"label": "per-session-daemon.py",
+ "match": {"pgrep": "per-session-daemon.py"},
  "max_footprint_mb": 150, "max_cpu_pct": 5,
  "task": "<owning task title>", "vault": "private-personal"}
 ```

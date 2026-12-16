@@ -83,6 +83,9 @@ func withLedger(errOut io.Writer, fn func(data map[string]any) int) int {
 
 // CmdOpen opens one incident for the session/kind, idempotently.
 func CmdOpen(args OpenArgs, out, errOut io.Writer) int {
+	if !containsString(KINDS, args.Kind) {
+		return Refuse("invalid kind: "+args.Kind, errOut)
+	}
 	openedAt := Now()
 	key := DedupKey(args.Session, args.Kind)
 	return withLedger(errOut, func(data map[string]any) int {
@@ -110,6 +113,9 @@ func CmdOpen(args OpenArgs, out, errOut io.Writer) int {
 
 // CmdAnswer stamps that a blocker's card was answered, and by whom.
 func CmdAnswer(args AnswerArgs, out, errOut io.Writer) int {
+	if args.By != "manager" && args.By != "operator" {
+		return Refuse("invalid answer class: "+args.By, errOut)
+	}
 	key := DedupKey(args.Session, args.Kind)
 	return withLedger(errOut, func(data map[string]any) int {
 		incident := FindOpen(incidentsOf(data), key)
@@ -134,6 +140,9 @@ func CmdAnswer(args AnswerArgs, out, errOut io.Writer) int {
 
 // CmdClose closes an open incident on verified resume evidence.
 func CmdClose(args CloseArgs, out, errOut io.Writer) int {
+	if args.Outcome != "" && !containsString(ALL_OUTCOMES, args.Outcome) {
+		return Refuse("invalid outcome: "+args.Outcome, errOut)
+	}
 	if args.Outcome == TIMED_OUT {
 		return Refuse("`timed-out` is an escalation, not a close. Use `escalate`; a timed-out\n"+
 			"      incident has no verified resume, so it never reaches close.", errOut)
