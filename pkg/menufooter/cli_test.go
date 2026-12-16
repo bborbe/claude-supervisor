@@ -59,6 +59,20 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 		Expect(run([]string{"--fixture", missing}, menufooter.MainDeps{})).To(Equal(replacePath(fixture["missing_fixture"], "/tmp/nope.txt", missing)))
 	})
 
+	It("calls the pane list once on a failure and reports timeout wording", func() {
+		calls := 0
+		deps := menufooter.MainDeps{
+			PaneList: func() (map[string]string, string) {
+				calls++
+				return nil, "timeout"
+			},
+		}
+		got := run(nil, deps)
+		Expect(got.RC).To(Equal(1))
+		Expect(calls).To(Equal(1))
+		Expect(got.Err).To(ContainSubstring("within 120 s then 30 s"))
+	})
+
 	It("matches the live sweep and JSON render", func() {
 		dir := GinkgoT().TempDir()
 		for name, body := range map[string]string{

@@ -5,6 +5,7 @@
 package menufooter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -130,7 +131,7 @@ func Main(argv []string, deps MainDeps) int {
 				Fixture string `json:"fixture"`
 				Footer  bool   `json:"footer"`
 			}{Fixture: fixture, Footer: verdict}
-			encoded, _ := json.Marshal(payload)
+			encoded, _ := jsonNoEscape(payload)
 			fmt.Fprintln(deps.Stdout, pySpaceASCII(encoded))
 		} else {
 			word := "no"
@@ -141,9 +142,8 @@ func Main(argv []string, deps MainDeps) int {
 		}
 		return 0
 	}
-	rows, unreadable, ok := sweep(deps)
+	rows, unreadable, ok, failure := sweep(deps)
 	if !ok {
-		_, failure := deps.PaneList()
 		fmt.Fprintln(deps.Stderr, paneReadRefusal(failure))
 		return 1
 	}
@@ -197,10 +197,10 @@ func Main(argv []string, deps MainDeps) int {
 	return 0
 }
 
-func sweep(deps MainDeps) ([]SweepRow, int, bool) {
+func sweep(deps MainDeps) ([]SweepRow, int, bool, string) {
 	panes, failure := deps.PaneList()
 	if failure != "" || panes == nil {
-		return nil, 0, false
+		return nil, 0, false, failure
 	}
 	index := deps.Index()
 	byTitle := map[string]string{}
@@ -241,7 +241,8 @@ func sweep(deps MainDeps) ([]SweepRow, int, bool) {
 		}
 		found = append(found, SweepRow{SessionID: sessionID, Name: name, PaneID: paneID})
 	}
-	return Sweep(found, deps.ReadPane)
+	rows, unreadable, ok := Sweep(found, deps.ReadPane)
+	return rows, unreadable, ok, ""
 }
 
 func paneReadRefusal(failure string) string {
@@ -305,11 +306,24 @@ func pySpaceASCII(raw []byte) string {
 }
 
 func pyIndentASCII(value any) string {
-	raw, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(value); err != nil {
 		return "{}"
 	}
-	return escapeNonASCII(raw)
+	return escapeNonASCII(bytes.TrimRight(buffer.Bytes(), "\n"))
+}
+
+func jsonNoEscape(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buffer.Bytes(), "\n"), nil
 }
 
 func escapeNonASCII(raw []byte) string {
