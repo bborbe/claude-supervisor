@@ -145,15 +145,6 @@ SITE_LIST = {
     # gated", which is why it is driven into the three states below rather than
     # merely listed.
     ("who-needs-my-help.py", "pane_lines"),
-    # added 2026-10-16 — `manager-menu-footer.py`'s two reads: the pane map
-    # (`wezterm_panes`, which joins a manager session's registry name to its pane) and the
-    # pane viewport (`pane_lines`, the same `wezterm cli get-text` read the sibling takes,
-    # kept as its own function because this file must not import a whole report). ⚠️ Both
-    # return `None` for a failed read, never `{}` / `[]`: this instrument's entire output
-    # is a COUNT of manager panes carrying a modal footer, so a collapsed read would print
-    # `0 footers` from a mux socket that never answered — precisely the false green it
-    # exists to prevent. Both are driven into the three states below rather than listed.
-    ("manager-menu-footer.py", "wezterm_panes"), ("manager-menu-footer.py", "pane_lines"),
     # added 2026-11-06 — `session-exit-record.py`'s process-tree read, behind the observer's
     # session-id stamp. One `ps -Ao pid=,ppid=,comm=` snapshot per heartbeat, walked to the
     # pane's own `claude`. It returns `None` for a failed query, never `{}`: a `ps` that did
@@ -373,7 +364,6 @@ def main():
             ("rw", "restart-worker.py"),
             ("oc", "orphan-candidates.py"),
             ("wnmh", "who-needs-my-help.py"),
-            ("mmf", "manager-menu-footer.py"),
             ("ser", "session-exit-record.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
@@ -570,7 +560,7 @@ def main():
         # ⚠️ One-directional BY DESIGN, and the gap it leaves is real: the assertion
         # above reads `derived ⊆ SITE_LIST`, never `SITE_LIST ⊆ driven`. An entry
         # listed here but absent from `accessors` is never exercised and this check
-        # stays green — which is exactly how `manager-menu-footer.py`'s two reads
+        # stays green — which is exactly how the deleted menu-footer script's two reads
         # passed 41/41 while being driven by nothing (found by review 2026-10-16,
         # driven now). Closing it needs an explicit not-driven set carrying a reason
         # per entry, because most of SITE_LIST is deliberately not driven: transport
