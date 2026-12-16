@@ -341,3 +341,13 @@ var _ = ginkgo.Describe("the legacy hold store fallback", func() {
 		gomega.Expect(holdsOf(readStore(deps))).NotTo(gomega.HaveKey("sid-old"))
 	})
 })
+
+var _ = ginkgo.Describe("the default hold store path", func() {
+	ginkgo.It("tilde-expands XDG_STATE_HOME like the Python scripts", func() {
+		home := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("HOME", home)
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "~/xdg")
+		want := filepath.Join(home, "xdg", "claude-supervisor", "session-holds.json")
+		gomega.Expect(defaultStorePath()).To(gomega.Equal(want))
+	})
+})

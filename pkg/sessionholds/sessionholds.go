@@ -135,10 +135,7 @@ type Deps struct {
 // Python readers do. It must resolve to the same file `pkg/sweepgate` and
 // `pkg/managerfleet` read, or a hold stops suppressing sweeps.
 func defaultStorePath() string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", "session-holds.json")
-	}
-	return filepath.Join(homeDir(), ".local", "state", "claude-supervisor", "session-holds.json")
+	return statehome.ServiceStateDir("session-holds.json")
 }
 
 // DefaultDeps resolves every path from the environment and the home directory,
@@ -171,7 +168,11 @@ func DefaultDeps() Deps {
 // read as a fallback when the moved store does not exist yet so an operator hold set
 // before the move is not read as "not held".
 func legacyStorePath() string {
-	return filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "session-holds.json")
 }
 
 // homeDir is the operator's home, or "." when it cannot be resolved — the same
