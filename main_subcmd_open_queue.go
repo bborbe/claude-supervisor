@@ -5,7 +5,6 @@
 package main
 
 import (
-	"context"
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg/openqueue"
@@ -23,9 +22,8 @@ func init() {
 // openQueueDeps wires the entry point to the real machine.
 func openQueueDeps() openqueue.MainDeps {
 	return openqueue.MainDeps{
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
-		Context: context.Background(),
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
 		Inputs: openqueue.Inputs{
 			Approved:     openQueueApproved,
 			Capacity:     openQueueCapacity,
