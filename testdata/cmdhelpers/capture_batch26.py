@@ -48,6 +48,7 @@ SID_TOPIC_MGR = "22222222-2222-2222-2222-222222222222"
 SID_WIDGET_TOPIC_MGR = "33333333-3333-3333-3333-333333333333"
 SID_PLANT_MGR = "44444444-4444-4444-4444-444444444444"
 SID_WORKER = "55555555-5555-5555-5555-555555555555"
+SID_CAFE_MGR = "66666666-6666-6666-6666-666666666666"
 
 
 def write(path, body, mode=0o644):
@@ -100,6 +101,7 @@ REGISTRY = [
     registry_record(SID_TOPIC_MGR, "Metrics Review Manager", "orange"),
     registry_record(SID_WIDGET_TOPIC_MGR, "Widget Programme Manager", "orange"),
     registry_record(SID_PLANT_MGR, "Plant Care Manager", "orange"),
+    registry_record(SID_CAFE_MGR, "Café Goal Manager", "orange"),
     registry_record(SID_WORKER, "some worker", "green"),
 ]
 
@@ -109,7 +111,7 @@ TOPICS = {
     "Plant Care": ["Water the Plants"],
 }
 
-GOALS = ["Ship the Widget", "Report the Metric"]
+GOALS = ["Ship the Widget", "Report the Metric", "Café Goal"]
 
 TASKS = {
     "Fix the Gizmo": task_page(goals=["Ship the Widget"], session_id=SID_WORKER),
@@ -117,6 +119,7 @@ TASKS = {
     "Tend the Garden": task_page(managed_by=["Widget Programme"]),
     "Water the Plants": task_page(),
     "Unmanaged Chore": task_page(),
+    "Tend the Café": task_page(goals=["Café Goal"]),
 }
 
 
@@ -233,6 +236,9 @@ def main():
 
     one("chain — goal manager", ["Fix the Gizmo"])
     one("chain — goal manager (json)", ["--json", "Fix the Gizmo"])
+    one("chain — goal manager (json, non-ASCII name)", ["--json", "Tend the Café"])
+    one("chain — abbreviated --json", ["--js", "Fix the Gizmo"])
+    one("--json with explicit argument (usage)", ["--json=true", "Fix the Gizmo"])
     one("chain — topic manager", ["Measure the Metric"])
     one("chain — managed_by", ["Tend the Garden"])
     one("chain — task own topic", ["Water the Plants"])

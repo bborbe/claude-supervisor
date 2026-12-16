@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -36,11 +35,6 @@ type escalationManagerCase struct {
 	Stderr string            `json:"stderr"`
 	Exit   int               `json:"exit"`
 }
-
-// escalationArgparseBlock matches Python's usage block, a runtime artifact rather than
-// a contract: the program name and the wrapped option list differ by interpreter
-// version.
-var escalationArgparseBlock = regexp.MustCompile(`(?s)^usage:.*?error:.*\n`)
 
 func loadEscalationManagerCases() []escalationManagerCase {
 	body, err := os.ReadFile(filepath.Join("testdata", "cmdhelpers", "escalation_manager.json"))
@@ -102,9 +96,12 @@ func runEscalationManagerCase(test escalationManagerCase, envKeys []string) {
 	gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")
 	gomega.Expect(stdout.String()).To(gomega.Equal(test.Stdout), test.Name+": stdout")
 
+	// The only difference between the Python's stderr and the Go's is the program
+	// name: argparse printed `escalation-manager.py`, the subcommand is
+	// `escalation-manager`. The usage line and the error text are compared verbatim.
 	scrub := func(text string) string {
 		text = strings.ReplaceAll(text, dir, "<ROOT>")
-		return escalationArgparseBlock.ReplaceAllString(text, "<ARGPARSE>")
+		return strings.ReplaceAll(text, "escalation-manager.py", "escalation-manager")
 	}
 	gomega.Expect(scrub(stderr.String())).To(gomega.Equal(scrub(test.Stderr)),
 		test.Name+": stderr")
