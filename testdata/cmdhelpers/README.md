@@ -130,6 +130,18 @@ deliberately — never to make a failing Go test pass.
   normalised on both sides; the fixture records input files, normalised `files_after`,
   stdout, stderr and exit.
 
+- `propose_managers.json` (`capture_batch27.py`) — the manager-proposal helper. Every
+  external instrument is a PATH shim (`vault-cli`, `node`, `python3` for
+  `fleet-board.py` and `attention-ask.py`, and `CLAUDE_WRAPPER_BIN` for
+  `manager-liveness`), and each case records the tree before and after. Covered: the
+  qualifying threshold both ways, the slot gate at the cap and with the `hardLimit: null`
+  off switch, the cap slice and live-manager count, `--json` (with the Python's
+  `ensure_ascii` escaping), `--post` state writing and suppression, all four `--compare`
+  arms plus the unrecorded-row suppression, corrupt-state and post-failure refusals,
+  `--clear`, the `phase: todo` approve card, the abbreviated / tier-qualified / topic-hop
+  / registration-liveness manager matches, shared dedup keys, unreadable cap and board,
+  missing tasks dir, vault-cli failure shapes, `--tasks-dir` roots, priority ranking and
+  the argparse usage errors.
 ## Known, intentional deviations
 
 - **The usage line names the subcommand, not the script.** The Python printed
@@ -170,3 +182,10 @@ deliberately — never to make a failing Go test pass.
   The exit code (0) and the usage shape are preserved; the long option descriptions are
   not reproduced. The parity fixture covers the usage-error exits (2) and every
   subcommand's behaviour, not the help prose.
+
+- **`propose-managers` normalises two runtime artifacts and ignores state-file modes.**
+  The argparse usage block differs (program name and wrapping) and the unreadable-state
+  refusal's decoder prose differs (`Expecting value: …` vs Go's JSON error), so both sides
+  normalise those two spans; the exit codes, the refusal prefixes and the message tails
+  are pinned. State files written by the Go use 0600/0700 (the Python's `open` left 0644
+  and default dirs), so the fixture compares file contents and sets, not modes.
