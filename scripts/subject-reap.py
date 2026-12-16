@@ -77,6 +77,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -92,9 +93,11 @@ TERMINAL_STATUSES = ("completed", "aborted")
 # The page field the manager is recorded in, current first. See the module docstring.
 MANAGER_KEYS = ("claude_session_id", "manager_session_id")
 
-# `propose-managers.py` resolves a vault's goals dir from the vault-cli config; a bare
-# `--vault-root` has no config entry, so the same two spellings are tried here.
+# The vault-cli config resolves a vault's goals dir; a bare `--vault-root` has no
+# config entry, so the same two spellings are tried here.
 GOAL_DIRS = ("24 Goals", "23 Goals")
+TOPIC_DIRS = ("23 Topics", "22 Topics")
+FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 # `liveness-oracle.py --check` exit codes — the vocabulary this script branches on.
 LIVE, ABSENT, UNKNOWN, AMBIGUOUS, MALFORMED = 0, 1, 2, 3, 4
@@ -124,8 +127,71 @@ def _load(name, filename):
     return module
 
 
-pm = _load("propose_managers", "propose-managers.py")
 reap = _load("reap_line", "reap-line.py")
+
+
+def frontmatter(text):
+    """Return the frontmatter block, or '' when the file has none."""
+    match = FRONTMATTER.match(text)
+    return match.group(1) if match else ""
+
+
+def field(block, key):
+    """First value of a scalar frontmatter key, or None."""
+    match = re.search(rf"^{re.escape(key)}:\s*(.+)$", block, re.MULTILINE)
+    if not match:
+        return None
+    return match.group(1).strip().strip('"').strip("'")
+
+
+def vaults():
+    """Every configured vault that declares a `tasks_dir`.
+
+    A vault that cannot answer is skipped AND NAMED, never silent. A skipped vault is a
+    hole in the scan, and a hole and a clean vault must not render the same.
+    """
+    try:
+        proc = subprocess.run(
+            ["vault-cli", "config", "list", "--output", "json"],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        print(f"UNKNOWN — cannot run vault-cli to list vaults: {error}", file=sys.stderr)
+        return None
+    if proc.returncode != 0:
+        print("UNKNOWN — `vault-cli config list` failed; the vault set is unknown", file=sys.stderr)
+        return None
+    try:
+        entries = json.loads(proc.stdout)
+    except ValueError:
+        print("UNKNOWN — `vault-cli config list` did not return JSON", file=sys.stderr)
+        return None
+    if not isinstance(entries, list):
+        print("UNKNOWN — `vault-cli config list` did not return a list", file=sys.stderr)
+        return None
+
+    out, skipped = [], []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        path, tasks_dir = entry.get("path"), entry.get("tasks_dir")
+        if not path or not tasks_dir:
+            continue
+        root = os.path.join(path, tasks_dir)
+        if not os.path.isdir(root):
+            skipped.append(f"{entry.get('name') or path} ({root})")
+            continue
+        topics_dir = next((os.path.join(path, d) for d in TOPIC_DIRS
+                           if os.path.isdir(os.path.join(path, d))), None)
+        out.append({
+            "name": entry.get("name") or os.path.basename(path),
+            "tasks_dir": root,
+            "goals_dir": os.path.join(path, entry["goals_dir"]) if entry.get("goals_dir") else None,
+            "topics_dir": topics_dir,
+        })
+    for name in skipped:
+        print(f"⚠️ skipped vault with no tasks dir: {name}", file=sys.stderr)
+    return out
 
 
 def roots_from_args(raw_roots):
@@ -143,7 +209,7 @@ def roots_from_args(raw_roots):
             return None
         goals = next((os.path.join(path, d) for d in GOAL_DIRS
                       if os.path.isdir(os.path.join(path, d))), None)
-        topics = next((os.path.join(path, d) for d in pm.TOPIC_DIRS
+        topics = next((os.path.join(path, d) for d in TOPIC_DIRS
                        if os.path.isdir(os.path.join(path, d))), None)
         if goals is None and topics is None:
             # ⚠️ **A root with neither directory would scan nothing and report `terminal=0`** —
@@ -186,7 +252,7 @@ def page_rows(directory):
         path = os.path.join(directory, filename)
         try:
             with open(path, encoding="utf-8") as handle:
-                block = pm.frontmatter(handle.read())
+                block = frontmatter(handle.read())
         except (OSError, UnicodeDecodeError) as error:
             # ⚠️ **Never a silent drop.** An unreadable page could be a terminal subject
             # carrying a live manager, so skipping it would suppress exactly the reap this
@@ -205,7 +271,7 @@ def manager_id(block):
     an absent one: `claude_session_id:` with nothing after it is the same fact as no key.
     """
     for key in MANAGER_KEYS:
-        value = (pm.field(block, key) or "").strip().strip('"').strip("'")
+        value = (field(block, key) or "").strip().strip('"').strip("'")
         if value:
             return value, key
     return None, None
@@ -226,7 +292,7 @@ def subjects(roots):
                     "verdict": "unknown", "reason": "page unreadable: %s" % error,
                 })
             for name, block, path in rows:
-                status = (pm.field(block, "status") or "").strip().strip('"').strip("'").lower()
+                status = (field(block, "status") or "").strip().strip('"').strip("'").lower()
                 if status not in TERMINAL_STATUSES:
                     continue
                 session, field_name = manager_id(block)
@@ -413,7 +479,7 @@ def main(argv=None):
                         help="print the whole computation as JSON and nothing else")
     args = parser.parse_args(argv)
 
-    roots = roots_from_args(args.vault_root) if args.vault_root else pm.vaults()
+    roots = roots_from_args(args.vault_root) if args.vault_root else vaults()
     if roots is None:
         print("UNKNOWN — the vault set could not be read; nothing was scanned", file=sys.stderr)
         return 2
