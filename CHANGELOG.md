@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- refactor: **the legacy `answer-tier.py` fallback is removed from the answer path.** `ExecAnswerTierResolver`, `DefaultAnswerTierScript` and `RosterToolServer.AnswerTierScript` are gone — both constructors already wire the in-process `answerTierResolver`, so the fallback was dead config that still held `openPython` at `pkg/answer_tier.go:105-106`; a nil resolver now reports "the answer-tier probe is not wired". Tests rewritten to inject a fake resolver. Change set: `pkg/answer_tier.go`, `pkg/roster_mcp.go`, `pkg/answer_tier_test.go`, `pkg/answer_tier_enforce_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
 - refactor: **dead Python-interpreter definitions removed from `pkg/managerliveness/effects.go`.** `defaultPython` and `pythonBinary()` had no non-test caller since the liveness scripts were ported to Go; deleting them leaves the interpreter-identifier probe clean for this file. Change set: `pkg/managerliveness/effects.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
 ## v0.517.0
