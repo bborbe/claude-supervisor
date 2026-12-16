@@ -87,7 +87,7 @@ class ReapLineTest(unittest.TestCase):
         self.assertNotIn(f"--check {LIVE[:8]} ", out)
 
     def test_live_recheck_names_the_resolved_plugin_root(self):
-        self.assertIn(f"{ROOT}/scripts/session-liveness.py", self.line(M.LIVENESS_LIVE))
+        self.assertIn(f"{ROOT}/scripts/liveness-oracle.py", self.line(M.LIVENESS_LIVE))
 
     def test_live_carries_a_stamp_and_the_non_authorising_wording(self):
         out = self.line(M.LIVENESS_LIVE)

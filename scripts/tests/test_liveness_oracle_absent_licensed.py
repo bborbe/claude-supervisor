@@ -50,7 +50,7 @@ DEAD_TRANSCRIPT_IDLE_SECONDS = 600
 
 def load():
     spec = importlib.util.spec_from_file_location(
-        "session_liveness", os.path.join(os.path.dirname(_HERE), "session-liveness.py")
+        "session_liveness", os.path.join(os.path.dirname(_HERE), "liveness-oracle.py")
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -74,6 +74,11 @@ class AbsentLicensedTranscriptRecency(unittest.TestCase):
         os.makedirs(os.path.join(self.config, "projects", "-some-project"))
         self._prior_config_env = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = self.config
+        # The wrapper oracle is the verdict source in production; isolated to a dead port so
+        # this suite exercises the store read (`_check`) the fixture stubs, not the local
+        # daemon's live fleet — a real session id would otherwise decide the fixture's verdict.
+        self._prior_oracle_env = os.environ.get("WRAPPER_LIVENESS_ORACLE_URL")
+        os.environ["WRAPPER_LIVENESS_ORACLE_URL"] = dead_url()
 
     def tearDown(self):
         if self._prior_config_env is None:
@@ -84,6 +89,10 @@ class AbsentLicensedTranscriptRecency(unittest.TestCase):
             os.environ.pop("SUPERVISOR_START_CACHE", None)
         else:
             os.environ["SUPERVISOR_START_CACHE"] = self._prior_cache_env
+        if self._prior_oracle_env is None:
+            os.environ.pop("WRAPPER_LIVENESS_ORACLE_URL", None)
+        else:
+            os.environ["WRAPPER_LIVENESS_ORACLE_URL"] = self._prior_oracle_env
         self.tmp.cleanup()
 
     def plant(self, session_id, pid=DEAD_PID, **extra):
@@ -202,6 +211,11 @@ class LocalVerdictTranscriptRecency(unittest.TestCase):
         os.makedirs(os.path.join(self.config, "projects", "-some-project"))
         self._prior_config_env = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = self.config
+        # The wrapper oracle is the verdict source in production; isolated to a dead port so
+        # this suite exercises the store read (`_check`) the fixture stubs, not the local
+        # daemon's live fleet — a real session id would otherwise decide the fixture's verdict.
+        self._prior_oracle_env = os.environ.get("WRAPPER_LIVENESS_ORACLE_URL")
+        os.environ["WRAPPER_LIVENESS_ORACLE_URL"] = dead_url()
 
     def tearDown(self):
         if self._prior_config_env is None:
@@ -212,6 +226,10 @@ class LocalVerdictTranscriptRecency(unittest.TestCase):
             os.environ.pop("SUPERVISOR_START_CACHE", None)
         else:
             os.environ["SUPERVISOR_START_CACHE"] = self._prior_cache_env
+        if self._prior_oracle_env is None:
+            os.environ.pop("WRAPPER_LIVENESS_ORACLE_URL", None)
+        else:
+            os.environ["WRAPPER_LIVENESS_ORACLE_URL"] = self._prior_oracle_env
         self.tmp.cleanup()
 
     def transcript(self, session_id, idle_seconds, project="-some-project"):

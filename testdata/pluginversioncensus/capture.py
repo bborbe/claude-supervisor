@@ -8,7 +8,7 @@ parity test compares against those, not against stdout.
 
 ⚠️ **What is deliberately not captured, and why it is safe to omit:** `wezterm_panes()`,
 `_pid_ttys()`, `live_sessions()` and `panes_for_pids()` shell out to `wezterm`, `ps` and
-`session-liveness.py`. A capture cannot assume any of them answers, and stubbing them
+`liveness-oracle.py`. A capture cannot assume any of them answers, and stubbing them
 would record this script's behaviour under a fake environment rather than its own.
 
 `panes_for_pids()` is called out separately because a first attempt to capture it here
