@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Capture `transport-read-walk.py`'s behaviour into `fixtures.json`.
 
-Run before the Python is deleted. The Go port's parity test replays every case in
-`fixtures.json` against the same corpus and asserts byte-identical stdout and an
-identical exit code.
-
 The corpus is synthetic and committed, not the live `scripts/` directory: the walk
 enumerates every `.py` beside itself, so capturing against `scripts/` would pin a
-fixture that changes whenever any unrelated script is added or removed.
+fixture that changes whenever any unrelated script is added or removed. The corpus
+carries a copy of `transport-read-walk.py` itself (`corpus/transport-read-walk.py`),
+which is the script this fixture was captured from — the walk parses itself too, so
+its own functions and edges are part of the captured output.
+
+The Go port's parity test replays every case in `fixtures.json` against a staged
+copy of the corpus and asserts identical stdout, stderr and exit code.
 
 Usage:
-    python3 testdata/transportreadwalk/capture.py
+    python3 -I testdata/transportreadwalk/capture.py
 """
 
 import json
@@ -21,8 +23,6 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
-SCRIPT = os.path.join(REPO, "scripts", "transport-read-walk.py")
 CORPUS = os.path.join(HERE, "corpus")
 
 #: (name, argv) — one success per output shape, plus a refusal that argparse owns.
@@ -34,8 +34,7 @@ CASES = [
 
 
 def stage(root):
-    """Copy the script and the corpus into `root`, so the walk sees only the corpus."""
-    shutil.copy2(SCRIPT, os.path.join(root, "transport-read-walk.py"))
+    """Copy the corpus into `root`, so the walk sees only the corpus."""
     for name in sorted(os.listdir(CORPUS)):
         shutil.copy2(os.path.join(CORPUS, name), os.path.join(root, name))
 
