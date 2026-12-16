@@ -219,7 +219,7 @@ func callees(node *Node, aliases map[string]string) []callee {
 }
 
 // build parses every script in dir and returns the seeds and caller edges.
-func build(dir string) (Report, error) {
+func build(ctx context.Context, dir string) (Report, error) {
 	paths, err := sourceFiles(dir)
 	if err != nil {
 		return Report{}, err
@@ -227,9 +227,12 @@ func build(dir string) (Report, error) {
 	perFile := make([]*fileInfo, 0, len(paths))
 	index := map[string]*fileInfo{}
 	for _, path := range paths {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return Report{}, ctxErr
+		}
 		info, parseErr := parseFile(path)
 		if parseErr != nil {
-			return Report{}, errors.Wrapf(context.Background(), parseErr, "%s", filepath.Base(path))
+			return Report{}, errors.Wrapf(ctx, parseErr, "%s", filepath.Base(path))
 		}
 		perFile = append(perFile, info)
 		index[info.basename] = info
@@ -361,8 +364,8 @@ func reachedEntry(file, function string, depth int, via string, hasVia bool, too
 }
 
 // Build walks dir and returns the full report.
-func Build(dir string) (Report, error) {
-	report, err := build(dir)
+func Build(ctx context.Context, dir string) (Report, error) {
+	report, err := build(ctx, dir)
 	if err != nil {
 		return Report{}, err
 	}

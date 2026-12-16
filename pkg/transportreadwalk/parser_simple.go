@@ -71,8 +71,34 @@ func (p *parser) parseKeywordStmt(word string) (*Node, bool, error) {
 	case "global", "nonlocal":
 		p.skipToLineEnd()
 		return &Node{Kind: kindGlobal}, true, nil
+	case "type":
+		return p.parseTypeAlias()
 	}
 	return nil, false, nil
+}
+
+// parseTypeAlias parses Python 3.12's soft-keyword `type Alias = value`
+// statement. ok=false means `type` is an ordinary identifier here.
+func (p *parser) parseTypeAlias() (*Node, bool, error) {
+	if !p.looksLikeTypeAlias() {
+		return nil, false, nil
+	}
+	p.next() // type
+	p.next() // alias name
+	if err := p.expectOp("="); err != nil {
+		return nil, true, err
+	}
+	value, err := p.parseTest()
+	if err != nil {
+		return nil, true, err
+	}
+	return &Node{Kind: kindExprStmt, Children: []*Node{value}}, true, nil
+}
+
+// looksLikeTypeAlias reports whether `type` starts a type-alias statement
+// (`type Name = ...`) rather than naming a variable or a call.
+func (p *parser) looksLikeTypeAlias() bool {
+	return p.peekAt(1).kind == tokName && p.peekAt(2).kind == tokOp && p.peekAt(2).text == "="
 }
 
 // skipToLineEnd consumes tokens up to the end of the simple statement (NEWLINE,
@@ -151,11 +177,18 @@ func (p *parser) parseAssert() (*Node, bool, error) {
 // parseDelete parses `del target[, target]`.
 func (p *parser) parseDelete() (*Node, bool, error) {
 	p.next() // del
-	target, err := p.parseTestListStar()
-	if err != nil {
-		return nil, true, err
+	var targets []*Node
+	for {
+		target, err := p.parseStarOrTest()
+		if err != nil {
+			return nil, true, err
+		}
+		targets = append(targets, target)
+		if !p.acceptOp(",") {
+			break
+		}
 	}
-	return &Node{Kind: kindDelete, Children: []*Node{target}}, true, nil
+	return &Node{Kind: kindDelete, Children: targets}, true, nil
 }
 
 // atSimpleStmtEnd reports whether the current token ends a simple statement.

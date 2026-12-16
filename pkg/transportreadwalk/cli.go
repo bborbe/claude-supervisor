@@ -5,6 +5,7 @@
 package transportreadwalk
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -50,12 +51,12 @@ const scriptsDirEnv = "TRANSPORT_READ_WALK_SCRIPTS_DIR"
 // `--json` emits the machine-readable report, the default emits the
 // human-readable edge list, `-h`/`--help` prints argparse's help, and an
 // unknown argument is a usage error on stderr with exit 2.
-func Run(argv []string, out, errOut io.Writer) int {
+func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	jsonOut, done, code := parseArgs(argv, out, errOut)
 	if done {
 		return code
 	}
-	report, err := Build(scriptsDir())
+	report, err := Build(ctx, scriptsDir())
 	if err != nil {
 		fmt.Fprintf(errOut, "transport-read-walk: %s\n", err)
 		return 1

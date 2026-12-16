@@ -6,6 +6,7 @@ package transportreadwalk_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -100,7 +101,7 @@ var _ = ginkgo.Describe("parity with the captured Python fixture", func() {
 			// Empty PATH: the Go home must not need an interpreter or any subprocess.
 			ginkgo.GinkgoT().Setenv("PATH", "")
 			var stdout, stderr bytes.Buffer
-			exit := transportreadwalk.Run(fixture.Args, &stdout, &stderr)
+			exit := transportreadwalk.Run(context.Background(), fixture.Args, &stdout, &stderr)
 			gomega.Expect(exit).To(gomega.Equal(fixture.Exit), "exit code")
 			gomega.Expect(stderr.String()).To(gomega.Equal(fixture.Stderr), "stderr")
 			if fixture.Name != "json" {
@@ -120,7 +121,7 @@ var _ = ginkgo.Describe("parity with the captured Python fixture", func() {
 var _ = ginkgo.Describe("argument handling", func() {
 	run := func(argv ...string) (int, string, string) {
 		var stdout, stderr bytes.Buffer
-		exit := transportreadwalk.Run(argv, &stdout, &stderr)
+		exit := transportreadwalk.Run(context.Background(), argv, &stdout, &stderr)
 		return exit, stdout.String(), stderr.String()
 	}
 
@@ -158,7 +159,7 @@ var _ = ginkgo.Describe("walk semantics", func() {
 			path := filepath.Join(dir, name)
 			gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
 		}
-		report, err := transportreadwalk.Build(dir)
+		report, err := transportreadwalk.Build(context.Background(), dir)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		return report
 	}
@@ -306,6 +307,51 @@ var _ = ginkgo.Describe("walk semantics", func() {
 		})
 		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
 			{FromFile: "a.py", FromFunction: "gen", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("parses f-strings with a format-spec # and the debug = suffix", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"def caller():\n" +
+				"    return f\"{helper():#x} {helper()=} {255:#x}\"\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("parses a parenthesized with statement", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"def caller():\n" +
+				"    with (open(\"a\") as fh, open(\"b\") as gh):\n" +
+				"        return helper()\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("parses except*, PEP 695 type parameters and type aliases", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"type Alias = list[int]\n" +
+				"def generic[T](value: T) -> T:\n" +
+				"    return helper()\n" +
+				"class Box[T]:\n" +
+				"    def method(self):\n" +
+				"        try:\n" +
+				"            return helper()\n" +
+				"        except* ValueError:\n" +
+				"            return None\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "generic", ToFile: "a.py", ToFunction: "helper"},
+			{FromFile: "a.py", FromFunction: "method", ToFile: "a.py", ToFunction: "helper"},
 		}))
 	})
 })

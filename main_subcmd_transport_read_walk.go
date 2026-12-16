@@ -5,7 +5,10 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/bborbe/claude-supervisor/pkg/transportreadwalk"
 )
@@ -15,6 +18,8 @@ import (
 // Ported from `scripts/transport-read-walk.py`: same arguments, stdout, stderr and exit codes.
 func init() {
 	registerSubcommand("transport-read-walk", func(argv []string) int {
-		return transportreadwalk.Run(argv, os.Stdout, os.Stderr)
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer cancel()
+		return transportreadwalk.Run(ctx, argv, os.Stdout, os.Stderr)
 	})
 }

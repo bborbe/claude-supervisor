@@ -248,6 +248,9 @@ func (p *parser) parseDef(decorators []*Node) (*Node, error) {
 	if name.kind != tokName {
 		return nil, errors.Errorf(context.Background(), "expected function name, got %q", name.text)
 	}
+	if err := p.skipTypeParams(); err != nil {
+		return nil, err
+	}
 	args, err := p.parseParameters(true)
 	if err != nil {
 		return nil, err
@@ -275,12 +278,42 @@ func (p *parser) parseDef(decorators []*Node) (*Node, error) {
 	return &Node{Kind: kindFunctionDef, Name: name.text, Body: body, Children: children}, nil
 }
 
+// skipTypeParams skips a PEP 695 type-parameter list (`def f[T]`, `class C[T]`).
+func (p *parser) skipTypeParams() error {
+	if !p.isOp("[") {
+		return nil
+	}
+	depth := 0
+	for {
+		tok := p.peek()
+		if tok.kind == tokEOF {
+			return errors.Errorf(context.Background(), "unterminated type parameters")
+		}
+		p.next()
+		if tok.kind != tokOp {
+			continue
+		}
+		switch tok.text {
+		case "[", "(", "{":
+			depth++
+		case "]", ")", "}":
+			depth--
+			if depth == 0 {
+				return nil
+			}
+		}
+	}
+}
+
 // parseClass parses a class definition.
 func (p *parser) parseClass(decorators []*Node) (*Node, error) {
 	p.next() // class
 	name := p.next()
 	if name.kind != tokName {
 		return nil, errors.Errorf(context.Background(), "expected class name, got %q", name.text)
+	}
+	if err := p.skipTypeParams(); err != nil {
+		return nil, err
 	}
 	children, err := p.parseClassBases()
 	if err != nil {
@@ -478,16 +511,9 @@ func (p *parser) parseLoopOrelse() ([]*Node, error) {
 // parseWith parses a with statement.
 func (p *parser) parseWith() (*Node, error) {
 	p.next() // with
-	var items []*Node
-	for {
-		item, err := p.parseWithItem()
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-		if !p.acceptOp(",") {
-			break
-		}
+	items, err := p.parseWithClause()
+	if err != nil {
+		return nil, err
 	}
 	if err := p.expectOp(":"); err != nil {
 		return nil, err
@@ -499,6 +525,52 @@ func (p *parser) parseWith() (*Node, error) {
 	children := append([]*Node{}, items...)
 	children = append(children, body...)
 	return &Node{Kind: kindWith, Children: children}, nil
+}
+
+// parseWithClause parses the with items, including Python 3.10's parenthesized
+// form `with (a as x, b as y):`.
+func (p *parser) parseWithClause() ([]*Node, error) {
+	if p.isOp("(") {
+		saved := p.pos
+		if items, ok := p.tryParenWithItems(); ok {
+			return items, nil
+		}
+		p.pos = saved
+	}
+	return p.parseWithItems(":")
+}
+
+// tryParenWithItems attempts the parenthesized with-item form; ok=false leaves
+// the caller to parse the parentheses as an ordinary expression.
+func (p *parser) tryParenWithItems() ([]*Node, bool) {
+	p.next() // (
+	items, err := p.parseWithItems(")")
+	if err != nil {
+		return nil, false
+	}
+	if !p.acceptOp(")") || !p.isOp(":") {
+		return nil, false
+	}
+	return items, true
+}
+
+// parseWithItems parses comma-separated with items up to the closing token.
+func (p *parser) parseWithItems(closing string) ([]*Node, error) {
+	var items []*Node
+	for {
+		item, err := p.parseWithItem()
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+		if !p.acceptOp(",") {
+			break
+		}
+		if p.isOp(closing) {
+			break
+		}
+	}
+	return items, nil
 }
 
 // parseWithItem parses one `context_expr [as target]` item.
@@ -554,7 +626,8 @@ func (p *parser) parseTry() (*Node, error) {
 
 // parseExceptHandler parses one except clause.
 func (p *parser) parseExceptHandler() (*Node, error) {
-	p.next() // except
+	p.next()        // except
+	p.acceptOp("*") // Python 3.11 `except*` groups
 	children, err := p.parseExceptType()
 	if err != nil {
 		return nil, err

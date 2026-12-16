@@ -193,7 +193,7 @@ func scanFStringField(body string, start int) (string, string, int, error) {
 	exprEnd, specStart := -1, -1
 	for i := start; i < len(body); {
 		c := body[i]
-		if c == '#' {
+		if c == '#' && specStart < 0 {
 			i = skipFieldComment(body, i)
 			continue
 		}
@@ -265,23 +265,58 @@ func scanFieldChar(
 		if *depth == 0 {
 			return i, true
 		}
+	case ':', '!', '=':
+		return scanFieldDelimiter(body, i, depth, parens, exprEnd, specStart)
+	}
+	return i + 1, false
+}
+
+// scanFieldDelimiter handles the characters that can end a field's expression:
+// the format-spec colon, a `!` conversion, or the debug `=` suffix.
+func scanFieldDelimiter(
+	body string,
+	i int,
+	depth, parens, exprEnd, specStart *int,
+) (int, bool) {
+	if *depth != 1 || *parens != 0 || *specStart >= 0 {
+		return i + 1, false
+	}
+	switch body[i] {
 	case ':':
-		if *depth == 1 && *parens == 0 && *specStart < 0 {
-			if *exprEnd < 0 {
-				*exprEnd = i
-			}
-			*specStart = i + 1
+		if *exprEnd < 0 {
+			*exprEnd = i
 		}
+		*specStart = i + 1
 	case '!':
-		if *depth == 1 && *parens == 0 && *specStart < 0 &&
-			(i+1 >= len(body) || body[i+1] != '=') {
+		if i+1 >= len(body) || body[i+1] != '=' {
 			if *exprEnd < 0 {
 				*exprEnd = i
 			}
 			return i + 2, false
 		}
+	case '=':
+		if *exprEnd < 0 && isDebugAssign(body, i) {
+			*exprEnd = i
+		}
 	}
 	return i + 1, false
+}
+
+// isDebugAssign reports whether the `=` at i is an f-string debug suffix
+// (`f"{expr=}"`) rather than part of an operator such as `==`, `!=`, `<=` or
+// `>=`.
+func isDebugAssign(body string, i int) bool {
+	if i+1 < len(body) && body[i+1] == '=' {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	switch body[i-1] {
+	case '=', '!', '<', '>', ':':
+		return false
+	}
+	return true
 }
 
 // skipFieldIdentifier skips an identifier in a replacement field and, when the
