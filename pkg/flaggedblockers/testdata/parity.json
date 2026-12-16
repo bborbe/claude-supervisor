@@ -1,0 +1,735 @@
+{
+ "strip_link": [
+  {
+   "in": "[[Foo]]",
+   "out": "Foo"
+  },
+  {
+   "in": "[[Foo|bar]]",
+   "out": "Foo"
+  },
+  {
+   "in": " [[Foo]] ",
+   "out": "Foo"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": "Foo",
+   "out": "Foo"
+  },
+  {
+   "in": "[[24 Goals/Foo#x|y]]",
+   "out": "24 Goals/Foo#x"
+  }
+ ],
+ "normalise_goal_link": [
+  {
+   "in": "[[24 Goals/Foo|bar#baz]]",
+   "out": "Foo"
+  },
+  {
+   "in": "24 Goals/Foo",
+   "out": "Foo"
+  },
+  {
+   "in": "[[Foo]]",
+   "out": "Foo"
+  },
+  {
+   "in": "#x",
+   "out": ""
+  },
+  {
+   "in": "a/b/c",
+   "out": "c"
+  },
+  {
+   "in": "",
+   "out": ""
+  }
+ ],
+ "action_for": [
+  {
+   "name": "none",
+   "action": "check",
+   "why": "no open page of that name in vault-api, while the census reads it open"
+  },
+  {
+   "name": "goal",
+   "action": "goal",
+   "why": "a goal page; its own manager drives it"
+  },
+  {
+   "name": "aborted",
+   "action": "drop blocker",
+   "why": "aborted, so it can never complete; remove the edge (the round never does)"
+  },
+  {
+   "name": "hold",
+   "action": "decide",
+   "why": "status hold; scheduling it is yours"
+  },
+  {
+   "name": "backlog",
+   "action": "decide",
+   "why": "status backlog; scheduling it is yours"
+  },
+  {
+   "name": "next",
+   "action": "decide",
+   "why": "status next; scheduling it is yours"
+  },
+  {
+   "name": "live",
+   "action": "open",
+   "why": "approved (phase execution) with no live session"
+  },
+  {
+   "name": "stalled",
+   "action": "stalled",
+   "why": "flagged, opened, and its progress stalled; the wrapper's stall card owns it"
+  },
+  {
+   "name": "flag",
+   "action": "approval card",
+   "why": "flagged and awaiting approval; approve it on the flagged batch card"
+  },
+  {
+   "name": "approved_todo",
+   "action": "check",
+   "why": "carries an approval but is still at phase todo"
+  },
+  {
+   "name": "approve",
+   "action": "approve",
+   "why": "unapproved at phase todo"
+  },
+  {
+   "name": "needs_manager",
+   "action": "needs manager",
+   "why": "no live manager for (no goal)"
+  },
+  {
+   "name": "ai_review",
+   "action": "decide",
+   "why": "phase ai_review; it waits on a review, not a session"
+  },
+  {
+   "name": "human_review",
+   "action": "decide",
+   "why": "phase human_review; it waits on a review, not a session"
+  },
+  {
+   "name": "done",
+   "action": "check",
+   "why": "phase done while its status is still open"
+  },
+  {
+   "name": "open",
+   "action": "open",
+   "why": "approved (phase execution) with no live session"
+  },
+  {
+   "name": "parked_future",
+   "action": "parked",
+   "why": "deferred until 2026-12-01"
+  },
+  {
+   "name": "parked_invalid",
+   "action": "parked",
+   "why": "defer_date 'not-a-date' is unreadable \u2014 withheld"
+  }
+ ],
+ "row_card_options": [
+  {
+   "name": "A",
+   "options": [
+    "approve and open",
+    "not now"
+   ],
+   "recommended": "approve and open"
+  },
+  {
+   "name": "B",
+   "options": [
+    "start now",
+    "leave as hold"
+   ],
+   "recommended": "start now"
+  },
+  {
+   "name": "C",
+   "options": [
+    "start now",
+    "leave as ai_review"
+   ],
+   "recommended": "start now"
+  }
+ ],
+ "slot_free": [
+  {
+   "slot": {
+    "count": 1,
+    "target": 2
+   },
+   "out": true
+  },
+  {
+   "slot": {
+    "count": 2,
+    "target": 2
+   },
+   "out": false
+  },
+  {
+   "slot": {
+    "count": null,
+    "target": 2
+   },
+   "out": false
+  },
+  {
+   "slot": {
+    "count": 1,
+    "target": "unlimited"
+   },
+   "out": true
+  },
+  {
+   "slot": {
+    "count": 1,
+    "target": null
+   },
+   "out": false
+  }
+ ],
+ "slot_line": [
+  {
+   "slot": {
+    "count": 1,
+    "target": 2
+   },
+   "recommended": "go",
+   "out": "A session slot is free (1 of 2 workers), so `go` is recommended."
+  },
+  {
+   "slot": {
+    "count": 2,
+    "target": 2
+   },
+   "recommended": "go",
+   "out": "No session slot is free (2 of 2 workers), so nothing is recommended."
+  },
+  {
+   "slot": {
+    "count": null,
+    "target": 2
+   },
+   "recommended": "go",
+   "out": "The worker count or target could not be read, so nothing is recommended."
+  },
+  {
+   "slot": {
+    "count": 1,
+    "target": "unlimited"
+   },
+   "recommended": "go",
+   "out": "A session slot is free (1 of unlimited workers), so `go` is recommended."
+  }
+ ],
+ "row_card_payload": [
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "why": "w",
+    "frees": [
+     "B",
+     "C"
+    ],
+    "frees_live": [
+     "C"
+    ],
+    "freed_managers": [
+     "s1"
+    ]
+   },
+   "slot": {
+    "count": 1,
+    "target": 2
+   },
+   "out": "A \u2014 approve: w.\n`approve and open` approves it and opens it, which unblocks 2 rows: C (running, cannot continue without it), B (flagged, waiting).\n`not now` leaves the row and its 2 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `approve and open` is recommended."
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "B",
+    "action": "decide",
+    "status": "hold",
+    "phase": "",
+    "why": "w",
+    "frees": [
+     "D"
+    ],
+    "frees_live": [],
+    "freed_managers": []
+   },
+   "slot": {
+    "count": 1,
+    "target": 2
+   },
+   "out": "B \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 1 row: D (flagged, waiting).\n`leave as hold` leaves the row and its 1 blocked row as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended."
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "C",
+    "action": "decide",
+    "status": "in_progress",
+    "phase": "ai_review",
+    "why": "w",
+    "frees": [],
+    "frees_live": [],
+    "freed_managers": []
+   },
+   "slot": {
+    "count": 1,
+    "target": 2
+   },
+   "out": "C \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 0 rows.\n`leave as ai_review` leaves the row and its 0 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended."
+  }
+ ],
+ "row_card_key": [
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "why": "w",
+    "frees": [
+     "B",
+     "C"
+    ],
+    "frees_live": [
+     "C"
+    ],
+    "freed_managers": [
+     "s1"
+    ]
+   },
+   "out": "flagged-row-card:d6f13fcf38434417"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "B",
+    "action": "decide",
+    "status": "hold",
+    "phase": "",
+    "why": "w",
+    "frees": [
+     "D"
+    ],
+    "frees_live": [],
+    "freed_managers": []
+   },
+   "out": "flagged-row-card:8b45a56aa6b2b4f7"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "C",
+    "action": "decide",
+    "status": "in_progress",
+    "phase": "ai_review",
+    "why": "w",
+    "frees": [],
+    "frees_live": [],
+    "freed_managers": []
+   },
+   "out": "flagged-row-card:5afdd0fc299f8cba"
+  }
+ ],
+ "row_cards": [
+  {
+   "out": [
+    {
+     "vault": "v",
+     "name": "A",
+     "action": "approve",
+     "status": "in_progress",
+     "phase": "todo",
+     "options": [
+      "approve and open",
+      "not now"
+     ],
+     "recommend": "approve and open",
+     "payload": "A \u2014 approve: w.\n`approve and open` approves it and opens it, which unblocks 2 rows: C (running, cannot continue without it), B (flagged, waiting).\n`not now` leaves the row and its 2 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `approve and open` is recommended.",
+     "frees": [
+      "B",
+      "C"
+     ],
+     "dedup_key": "flagged-row-card:d6f13fcf38434417",
+     "liveness_ref": "owner:s1",
+     "subject_page": "task:v:A"
+    },
+    {
+     "vault": "v",
+     "name": "B",
+     "action": "decide",
+     "status": "hold",
+     "phase": "",
+     "options": [
+      "start now",
+      "leave as hold"
+     ],
+     "recommend": "start now",
+     "payload": "B \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 1 row: D (flagged, waiting).\n`leave as hold` leaves the row and its 1 blocked row as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended.",
+     "frees": [
+      "D"
+     ],
+     "dedup_key": "flagged-row-card:8b45a56aa6b2b4f7",
+     "liveness_ref": "",
+     "subject_page": "task:v:B"
+    },
+    {
+     "vault": "v",
+     "name": "C",
+     "action": "decide",
+     "status": "in_progress",
+     "phase": "ai_review",
+     "options": [
+      "start now",
+      "leave as ai_review"
+     ],
+     "recommend": "start now",
+     "payload": "C \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 0 rows.\n`leave as ai_review` leaves the row and its 0 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended.",
+     "frees": [],
+     "dedup_key": "flagged-row-card:5afdd0fc299f8cba",
+     "liveness_ref": "",
+     "subject_page": "task:v:C"
+    }
+   ]
+  }
+ ],
+ "routing": [
+  {
+   "out": {
+    "open": [],
+    "message": [],
+    "fallback": [],
+    "silent": [],
+    "render_only": []
+   }
+  }
+ ],
+ "check_lines": [
+  {
+   "out": []
+  }
+ ],
+ "render_lines": [
+  {
+   "out": [
+    "flagged drive: 3 operator card(s), 0 open request(s), 0 message(s), 0 fallback card(s), 0 check row(s)",
+    "  cycle, no action: A -> B -> A"
+   ]
+  }
+ ],
+ "interpret": [
+  {
+   "plan": "act",
+   "answer": "y",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha",
+    "Beta"
+   ]
+  },
+  {
+   "plan": "act",
+   "answer": "yes",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha",
+    "Beta"
+   ]
+  },
+  {
+   "plan": "act",
+   "answer": "1",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha"
+   ]
+  },
+  {
+   "plan": "act",
+   "answer": "Alpha",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha"
+   ]
+  },
+  {
+   "plan": "act",
+   "answer": "not Alpha",
+   "verdict": "declined",
+   "rows": []
+  },
+  {
+   "plan": "act",
+   "answer": "no",
+   "verdict": "declined",
+   "rows": []
+  },
+  {
+   "plan": "act",
+   "answer": "skip",
+   "verdict": "declined",
+   "rows": []
+  },
+  {
+   "plan": "act",
+   "answer": "option: y",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha",
+    "Beta"
+   ]
+  },
+  {
+   "plan": "act",
+   "answer": "text: Beta",
+   "verdict": "confirmed",
+   "rows": [
+    "Beta"
+   ]
+  },
+  {
+   "plan": "act",
+   "answer": "nothing",
+   "verdict": "declined",
+   "rows": []
+  },
+  {
+   "plan": "act",
+   "answer": "",
+   "verdict": "unmatched",
+   "rows": []
+  },
+  {
+   "plan": "card",
+   "answer": "approve and open",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha"
+   ]
+  },
+  {
+   "plan": "card",
+   "answer": "not now",
+   "verdict": "declined",
+   "rows": []
+  },
+  {
+   "plan": "card",
+   "answer": "y",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha"
+   ]
+  },
+  {
+   "plan": "card",
+   "answer": "no",
+   "verdict": "declined",
+   "rows": []
+  },
+  {
+   "plan": "card",
+   "answer": "Alpha",
+   "verdict": "confirmed",
+   "rows": [
+    "Alpha"
+   ]
+  },
+  {
+   "plan": "card",
+   "answer": "something",
+   "verdict": "unmatched",
+   "rows": []
+  }
+ ],
+ "parse_poll": [
+  {
+   "in": "ANSWERED: option: y\nANSWERED_BY: operator\n",
+   "state": "answered",
+   "answer": "option: y"
+  },
+  {
+   "in": "DECLINED: x",
+   "state": "declined",
+   "answer": ""
+  },
+  {
+   "in": "HIDDEN: x",
+   "state": "declined",
+   "answer": ""
+  },
+  {
+   "in": "FAILED: no such item",
+   "state": "gone",
+   "answer": ""
+  },
+  {
+   "in": "OPEN: waiting",
+   "state": "open",
+   "answer": ""
+  },
+  {
+   "in": "",
+   "state": "unreadable",
+   "answer": ""
+  }
+ ],
+ "stale_reason": [
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "assignee": ""
+   },
+   "page": null,
+   "live": [],
+   "out": "the row no longer resolves open"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "assignee": ""
+   },
+   "page": {
+    "status": "in_progress",
+    "phase": "todo",
+    "claude_session_id": "s1"
+   },
+   "live": [
+    "s1"
+   ],
+   "out": "it now has a live session"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "assignee": ""
+   },
+   "page": {
+    "status": "in_progress",
+    "phase": "todo",
+    "flag": true
+   },
+   "live": [],
+   "out": "it is now flagged, so the flagged batch card owns its approval"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "assignee": ""
+   },
+   "page": {
+    "status": "in_progress",
+    "phase": "planning"
+   },
+   "live": [],
+   "out": "its phase is now planning"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "approve",
+    "status": "in_progress",
+    "phase": "todo",
+    "assignee": ""
+   },
+   "page": {
+    "status": "in_progress",
+    "phase": "todo"
+   },
+   "live": [],
+   "out": ""
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "decide",
+    "status": "hold",
+    "phase": "",
+    "assignee": ""
+   },
+   "page": {
+    "status": "next",
+    "phase": ""
+   },
+   "live": [],
+   "out": "its status is now next"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "decide",
+    "status": "hold",
+    "phase": "",
+    "assignee": ""
+   },
+   "page": {
+    "status": "hold",
+    "phase": "planning"
+   },
+   "live": [],
+   "out": "its phase is now planning"
+  },
+  {
+   "row": {
+    "vault": "v",
+    "name": "A",
+    "action": "decide",
+    "status": "hold",
+    "phase": "",
+    "assignee": ""
+   },
+   "page": {
+    "status": "hold",
+    "phase": ""
+   },
+   "live": [],
+   "out": ""
+  }
+ ]
+}

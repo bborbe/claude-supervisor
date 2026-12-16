@@ -455,7 +455,15 @@ func newKeepaliveProcedures(
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
 			Release: pkg.NewParkEventRelease(parkEventRunner()),
-			Resume:  newDueParkResume(filtered, act),
+			// A resumed watch is re-armed on its own slug so it leaves the due
+			// set until its new re-check instant. Without this the resume
+			// consumes nothing and the same watch fires every tick.
+			Repark: pkg.NewParkEventRepark(
+				parkEventRunner(),
+				dueParkRecheck(now),
+				dueParkVaultName(filtered),
+			),
+			Resume: newDueParkResume(filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
@@ -532,7 +540,10 @@ func newPendingDrain(
 				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
 			)
 		case "worker":
-			return pkg.NewWorkerRecordResume(keepaliveScript("worker-keepalive.py"))(ctx, pending.Vault, pending.Task, pending.SessionID)
+			return pkg.RecordWorkerResume(
+				ctx, pending.Vault, pending.Task, pending.Dir, pending.SessionID,
+				newTopicKeepaliveSessionProbe(), now.Now().Time(),
+			)
 		case "decision-park":
 			if pending.VaultPath == "" {
 				// A record written before VaultPath existed (the old adapter set only
@@ -559,16 +570,17 @@ func newPendingDrain(
 // the open surface validates a row against the configured vault NAMES — to its
 // configured PATH.
 //
-// ⚠️ The keep-alive scripts (`topic-keepalive.py`, `worker-keepalive.py`) open the
-// vault DIRECTORY: each does `os.path.abspath(os.path.expanduser(--vault))`, so a
-// bare name resolves against the daemon's own cwd, the directory does not exist,
-// and every decision comes back `cannot-tell` — measured 2026-11-24: 364
-// `lapsed-topic-manager` and 363 `dead-worker` lines, every one `cannot-tell`, so
-// the tick had never acted on a manager or a worker. Passing the name where a
-// path is wanted fails silently, which is the whole defect class.
+// ⚠️ Every keep-alive reader takes the vault DIRECTORY: the still-Python
+// `topic-keepalive.py` does `os.path.abspath(os.path.expanduser(--vault))`, and
+// the native worker decider joins it with `25 Tasks`. So a bare name resolves
+// against the daemon's own cwd, the directory does not exist, and every decision
+// comes back `cannot-tell` — measured 2026-11-24: 364 `lapsed-topic-manager` and
+// 363 `dead-worker` lines, every one `cannot-tell`, so the tick had never acted
+// on a manager or a worker. Passing the name where a path is wanted fails
+// silently, which is the whole defect class.
 //
 // A name that is not configured is returned unchanged rather than dropped: the
-// script then reports its own `cannot-tell`, which is visible, where an empty
+// reader then reports its own `cannot-tell`, which is visible, where an empty
 // argument would be a different failure the caller could not read.
 func keepaliveVaultPath(vaults []pkg.Vault, name string) string {
 	for _, vault := range vaults {
@@ -721,66 +733,77 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 	return decider
 }
 
-// newWorkerDecisions runs worker-keepalive.py per task page.
-func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf func(string)) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
+// newWorkerDecide builds the decider for one task page. A package var so a
+// fixture can substitute or inspect the decider without a vault on disk.
+var newWorkerDecide = func(
+	vaultPath, task string,
+	session pkg.SessionLivenessProbe,
+	owner pkg.OwnerContext,
+) *pkg.WorkerKeepaliveDecider {
+	return pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
+}
+
+// newWorkerDecisions decides each task page with the native Go decider
+// (`pkg.WorkerKeepaliveDecider`), replacing the former script exec.
+func newWorkerDecisions(
+	lister *pkg.KeepaliveLister,
+	vaults []pkg.Vault,
+	logf func(string),
+) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
+	// ⚠️ Only the TASKS folder is resolved: the decider's ownership walk reads each
+	// subject's own page and loop state, never a goal page directly, so a vault
+	// that keeps its goals in `23 Goals` needs no `--goals-dir` equivalent here.
 	tasksFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
-	goalsFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "goals_dir")
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
 			return nil, err
 		}
+		// One topic scan per vault per tick — not per row.
+		topicOf := make(map[string]map[string]string, len(vaults))
+		topicErr := make(map[string]error, len(vaults))
+		probe := newTopicKeepaliveSessionProbe()
+		// ⚠️ Resolve each vault's tasks folder ONCE per tick, not once per page:
+		// `resolve-folders.py` shells out to `vault-cli`, and the answer cannot change
+		// within one tick.
+		tasksDirCache := make(map[string]string, len(vaults))
+		tasksDirFor := func(vaultName string) string {
+			if dir, ok := tasksDirCache[vaultName]; ok {
+				return dir
+			}
+			dir := keepaliveResolvedFolder(ctx, tasksFolderFor, vaults, vaultName, "worker-decide")
+			tasksDirCache[vaultName] = dir
+			return dir
+		}
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
-		// ⚠️ Resolve each vault's folders ONCE per tick, not once per page. The lister
-		// already resolved `tasks_dir` to enumerate these pages, but it does not expose
-		// the result, and `resolve-folders.py` shells out to `vault-cli` — so resolving
-		// per page would add two subprocess calls for EVERY page, up to 40 a tick at the
-		// 20-per-vault cap, for an answer that cannot change within one tick.
-		//
-		// `--goals-dir` feeds the OWNERSHIP walk, not the page lookup: with the default
-		// `24 Goals` a vault whose goals live in `23 Goals` reads as goal-less, so the
-		// row falls to the fleet leg and is resumed even though its own goal manager
-		// owns it. Forwarding `--dir` alone leaves that in place.
-		type vaultFolders struct{ tasks, goals string }
-		resolved := make(map[string]vaultFolders, len(vaults))
-		foldersFor := func(vaultName string) vaultFolders {
-			if f, ok := resolved[vaultName]; ok {
-				return f
-			}
-			f := vaultFolders{
-				tasks: keepaliveResolvedFolder(ctx, tasksFolderFor, vaults, vaultName, "worker-decide"),
-				goals: keepaliveResolvedFolder(ctx, goalsFolderFor, vaults, vaultName, "worker-decide"),
-			}
-			resolved[vaultName] = f
-			return f
-		}
 		for _, ref := range refs {
 			vaultPath := keepaliveVaultPath(vaults, ref.Vault)
-			folders := foldersFor(ref.Vault)
-			tasksDir, goalsDir := folders.tasks, folders.goals
-			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir, "goals", keepaliveFolderLabel(goalsDir))
-			args := []string{"--vault", vaultPath, "--task", ref.Name}
-			if tasksDir != "" {
-				args = append(args, "--dir", tasksDir)
+			if _, ok := topicOf[ref.Vault]; !ok {
+				topicOf[ref.Vault], topicErr[ref.Vault] = pkg.WorkerTopicOf(ctx, vaultPath)
 			}
-			if goalsDir != "" {
-				args = append(args, "--goals-dir", goalsDir)
+			tasksDir := tasksDirFor(ref.Vault)
+			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
+			decider := newWorkerDecide(
+				vaultPath, ref.Name, probe,
+				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
+			)
+			decider.Dir = tasksDir
+			decision, decideErr := decider.Decide(ctx)
+			if decideErr != nil {
+				return nil, decideErr
 			}
-			out, _, runErr := keepaliveScript("worker-keepalive.py")(ctx, args...)
-			if runErr != nil {
-				return nil, runErr
-			}
-			verdict, parseErr := pkg.ParseTopicKeepaliveVerdict(ctx, out)
-			if parseErr != nil {
-				return nil, parseErr
+			sessionID := decision.SessionID
+			if sessionID == "" {
+				sessionID = ref.SessionID
 			}
 			decisions = append(decisions, pkg.DeadWorkerDecision{
 				Vault:     ref.Vault,
 				VaultPath: vaultPath,
 				Task:      ref.Name,
-				SessionID: ref.SessionID,
-				Verdict:   verdict,
+				Dir:       tasksDir,
+				SessionID: sessionID,
+				Verdict:   decision.Verdict,
 			})
 			// The LAST page evaluated for this vault becomes its cursor, so the
 			// next tick starts after it. Without this the selection restarts at
@@ -862,6 +885,35 @@ func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pk
 			}
 		}
 		return errors.Errorf(ctx, "due-park task %q found in no vault", task)
+	}
+}
+
+// dueParkRecheck is the instant a resumed watch is re-parked to: the park
+// threshold from now. `register --recheck` is required and `--repark` sets the
+// instant unconditionally, so the tick computes it from the one threshold home.
+func dueParkRecheck(now libtime.CurrentDateTimeGetter) func() string {
+	return func() string {
+		return parkevent.Iso(now.Now().Time().Add(time.Duration(parkevent.ThresholdSeconds) * time.Second))
+	}
+}
+
+// dueParkVaultName resolves the vault NAME holding the task by the same
+// first-hit scan newDueParkResume opens it with, so a re-park's vault writes
+// (the task's `defer_date` and park record) land in that vault rather than
+// vault-cli's default.
+func dueParkVaultName(filtered []pkg.Vault) func(context.Context, string) (string, error) {
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+	return func(ctx context.Context, task string) (string, error) {
+		for _, vault := range filtered {
+			dir, err := folderFor(ctx, vault)
+			if err != nil || dir == "" {
+				continue
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, task+".md")); statErr == nil {
+				return vault.Name, nil
+			}
+		}
+		return "", errors.Errorf(ctx, "due-park task %q found in no vault for re-park", task)
 	}
 }
 
