@@ -127,7 +127,7 @@ func askTimeout() time.Duration {
 }
 
 // postCard posts this entry's ask as a board card and returns its item id, or nil.
-func postCard(item *ordered, sid string, errOut io.Writer) *string {
+func postCard(ctx context.Context, item *ordered, sid string, errOut io.Writer) *string {
 	options := listStrings(item.Get("card_options"))
 	if len(options) < minCardOptions {
 		return nil
@@ -149,9 +149,9 @@ func postCard(item *ordered, sid string, errOut io.Writer) *string {
 	if recommend := item.Get("card_recommend"); pythonTruthy(recommend) {
 		args = append(args, "--recommend", pythonStr(recommend))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), askTimeout())
+	runCtx, cancel := context.WithTimeout(ctx, askTimeout())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", args...)
+	cmd := exec.CommandContext(runCtx, "python3", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -189,10 +189,10 @@ func errorsAsExit(err error, target **exec.ExitError) bool {
 }
 
 // pollCard reads one board card's state as (state, content).
-func pollCard(itemID string, errOut io.Writer) (string, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), askTimeout())
+func pollCard(ctx context.Context, itemID string, errOut io.Writer) (string, string) {
+	runCtx, cancel := context.WithTimeout(ctx, askTimeout())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", attentionAskScript(), "poll", itemID)
+	cmd := exec.CommandContext(runCtx, "python3", attentionAskScript(), "poll", itemID)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -275,10 +275,10 @@ func warnUnresolvableTask(task any, taskPath any, dirs []string, errOut io.Write
 }
 
 // configuredTaskDirs reads every configured vault's task directory from vault-cli.
-func configuredTaskDirs() []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func configuredTaskDirs(ctx context.Context) []string {
+	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "vault-cli", "--output", "json", "config", "list")
+	cmd := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
@@ -301,14 +301,14 @@ func configuredTaskDirs() []string {
 }
 
 // taskDirsFor resolves the task dirs to search: --tasks-dir when given, else every vault.
-func taskDirsFor(explicit []string) []string {
+func taskDirsFor(ctx context.Context, explicit []string) []string {
 	candidates := []string{}
 	if len(explicit) > 0 {
 		for _, dir := range explicit {
 			candidates = append(candidates, expandHome(dir))
 		}
 	} else {
-		candidates = configuredTaskDirs()
+		candidates = configuredTaskDirs(ctx)
 	}
 	dirs := []string{}
 	for _, dir := range candidates {
@@ -320,10 +320,10 @@ func taskDirsFor(explicit []string) []string {
 }
 
 // livePanes is the set of live WezTerm pane ids, or (nil, false) when the query failed.
-func livePanes() (map[string]bool, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func livePanes(ctx context.Context) (map[string]bool, bool) {
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "wezterm", "cli", "list", "--format", "json")
+	cmd := exec.CommandContext(runCtx, "wezterm", "cli", "list", "--format", "json")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {

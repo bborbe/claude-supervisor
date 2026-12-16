@@ -83,7 +83,7 @@ func saveLedger(doc *ordered, now func() string) error {
 	doc.SetDefault("origin_session_id", doc.Get("session_id"))
 	sid, _ := doc.Get("session_id").(string)
 	path := PathFor(sid)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	content := marshalPy(doc, 0) + "\n"

@@ -146,7 +146,7 @@ func runAdd(globals globalArgs, out, errOut io.Writer) int {
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
-	dirs := taskDirsFor(globals.tasksDir)
+	dirs := taskDirsFor(globals.ctx, globals.tasksDir)
 	item := newOrdered()
 	id := uuidHex8()
 	item.Set("id", id)
@@ -207,7 +207,7 @@ func runAdd(globals globalArgs, out, errOut io.Writer) int {
 	}
 	warnUnresolvableTask(taskValue, taskPath, dirs, errOut)
 	if kind == "asked-of-you" {
-		posted := postCard(item, sid, errOut)
+		posted := postCard(globals.ctx, item, sid, errOut)
 		if posted != nil {
 			item.Set("card_item_id", *posted)
 			if err := saveLedger(doc, nowString); err != nil {
@@ -268,7 +268,7 @@ func runSet(globals globalArgs, out, errOut io.Writer) int {
 				"  An empty close condition is one nothing can check. Omit the flag to leave\n"+
 				"  the entry's existing condition unchanged.")
 	}
-	dirs := taskDirsFor(globals.tasksDir)
+	dirs := taskDirsFor(globals.ctx, globals.tasksDir)
 	previous := item.Get("task")
 	item.Set("task", task)
 	var taskPath any
@@ -331,7 +331,7 @@ func runOptions(globals globalArgs, out, errOut io.Writer) int {
 	if err := saveLedger(doc, nowString); err != nil {
 		return exitMessage(errOut, err.Error())
 	}
-	posted := postCard(item, sid, errOut)
+	posted := postCard(globals.ctx, item, sid, errOut)
 	if posted != nil {
 		item.Set("card_item_id", *posted)
 		if err := saveLedger(doc, nowString); err != nil {
@@ -450,7 +450,7 @@ func runCardSync(globals globalArgs, out, errOut io.Writer) int {
 				reported = append(reported, item)
 				continue
 			}
-			got := postCard(item, sid, errOut)
+			got := postCard(globals.ctx, item, sid, errOut)
 			if got != nil {
 				item.Set("card_item_id", *got)
 				posted = append(posted, postedRow{entryID: entryID, itemID: *got})
@@ -460,7 +460,7 @@ func runCardSync(globals globalArgs, out, errOut io.Writer) int {
 			continue
 		}
 		cardID := strOf(item.Get("card_item_id"))
-		state, content := pollCard(cardID, errOut)
+		state, content := pollCard(globals.ctx, cardID, errOut)
 		if state != "answered" {
 			continue
 		}
@@ -706,7 +706,7 @@ func runList(globals globalArgs, out, errOut io.Writer) int {
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
-	dirs := taskDirsFor(globals.tasksDir)
+	dirs := taskDirsFor(globals.ctx, globals.tasksDir)
 	for _, warning := range forkedFrom(sid, doc) {
 		fmt.Fprintf(errOut, "⚠️  FORKED LEDGER: %s\n", warning)
 	}
@@ -787,7 +787,7 @@ func runClassify(globals globalArgs, out, errOut io.Writer) int {
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
-	panes, panesOK := livePanes()
+	panes, panesOK := livePanes(globals.ctx)
 	state := flags.str("--state")
 	if state == "" {
 		state = "all"

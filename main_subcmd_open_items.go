@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg/openitems"
@@ -17,6 +18,6 @@ import (
 // init registers the helper with the subcommand dispatcher.
 func init() {
 	registerSubcommand("open-items", func(argv []string) int {
-		return openitems.Run(argv, os.Stdout, os.Stderr)
+		return openitems.Run(context.Background(), argv, os.Stdout, os.Stderr)
 	})
 }

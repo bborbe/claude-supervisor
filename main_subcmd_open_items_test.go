@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -163,7 +164,7 @@ func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
 		argv[index] = strings.ReplaceAll(arg, "<ROOT>", dir)
 	}
 	var stdout, stderr bytes.Buffer
-	exit := openitems.Run(argv, &stdout, &stderr)
+	exit := openitems.Run(context.Background(), argv, &stdout, &stderr)
 
 	gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")
 	gomega.Expect(normalizeOpenItemsStdout(stdout.String(), dir)).

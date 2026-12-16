@@ -5,6 +5,7 @@
 package openitems
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -42,11 +43,12 @@ var knownSubcommands = []string{
 }
 
 // Run is `claude-wrapper open-items <subcommand> …`.
-func Run(argv []string, out, errOut io.Writer) int {
+func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	globals, code, ok := parseGlobal(argv, out, errOut)
 	if !ok {
 		return code
 	}
+	globals.ctx = ctx
 	switch globals.cmd {
 	case "add":
 		return runAdd(globals, out, errOut)
@@ -76,6 +78,7 @@ func Run(argv []string, out, errOut io.Writer) int {
 }
 
 type globalArgs struct {
+	ctx      context.Context
 	session  *string
 	tasksDir []string
 	cmd      string
