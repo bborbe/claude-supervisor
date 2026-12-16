@@ -134,50 +134,6 @@ func Plan(rows []Row, live map[string]bool, caller string) []Row {
 	return todo
 }
 
-// Frontmatter is the page's top-level frontmatter keys and its body.
-//
-// ⚠️ **Only top-level keys count.** A line starting with a space, a tab or `-` is nested (a
-// list item under a key, or an indented child), and reading it as a key would invent fields the
-// page never declared. A page with no frontmatter returns an empty map and the whole text as its
-// body — never an error, because a page without frontmatter is a page, not a failure.
-//
-// A nested line is **folded into its parent key's value** rather than dropped, so a list key
-// reads as its items: `topics:` followed by `- '[[AI Character Studio]]'` gives
-// `fm["topics"] == "[[AI Character Studio]]"`. Without the fold a list key reads as an empty
-// string and the topic discovery that matches on `topics:` would never match anything.
-func Frontmatter(text string) (map[string]string, string) {
-	if !strings.HasPrefix(text, "---\n") {
-		return map[string]string{}, text
-	}
-	end := strings.Index(text[4:], "\n---")
-	if end < 0 {
-		return map[string]string{}, text
-	}
-	end += 4
-	fm := map[string]string{}
-	current := ""
-	for _, line := range strings.Split(text[4:end], "\n") {
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "-") {
-			if current == "" {
-				continue
-			}
-			item := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
-			item = strings.Trim(item, `'"`)
-			if item != "" {
-				fm[current] = strings.TrimSpace(fm[current] + " " + item)
-			}
-			continue
-		}
-		key, value, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		current = strings.TrimSpace(key)
-		fm[current] = strings.Trim(strings.TrimSpace(value), `'"`)
-	}
-	return fm, text[end+4:]
-}
-
 // LinkTargets is the wikilink targets in a frontmatter value, trimmed.
 func LinkTargets(value string) []string {
 	var out []string
@@ -197,24 +153,6 @@ func NamesTopic(value, topic string) bool {
 	return false
 }
 
-// SubjectDirs are the vault directories each subject kind lives in.
-var SubjectDirs = map[string][]string{
-	"goal":  {"24 Goals", "23 Goals", "goals"},
-	"topic": {"23 Topics", "topics"},
-	"task":  {"25 Tasks", "24 Tasks", "tasks"},
-}
-
-// FindPage is the page path for a subject, or "" when no directory holds it.
-func FindPage(root, kind, name string, isFile func(string) bool) string {
-	for _, dir := range SubjectDirs[kind] {
-		path := root + "/" + dir + "/" + name + ".md"
-		if isFile(path) {
-			return path
-		}
-	}
-	return ""
-}
-
 // Terminal are the statuses that end a row's life; a terminal page is never in the tree.
 var Terminal = map[string]bool{"completed": true, "aborted": true}
 
@@ -228,17 +166,39 @@ type TreeNode struct {
 	ParentGoals map[string]bool
 }
 
+// PageReader answers the vault reads the teardown makes.
+type PageReader interface {
+	// Page returns the named subject's fields. found is false when the vault
+	// holds no such page.
+	Page(kind, name string) (PageInfo, bool)
+	// PageNames returns every page name of one kind.
+	PageNames(kind string) []string
+	// SessionTasks returns every task page carrying a claude_session_id.
+	SessionTasks() []SessionTask
+}
+
+// PageInfo is the subset of a page the teardown reads.
+type PageInfo struct {
+	SessionID string
+	Status    string
+	Topics    string
+	Body      string
+}
+
+// SessionTask is the minimum a task page must expose to resolve a session's
+// subject: its name, the session it records, and its status.
+type SessionTask struct {
+	Name      string
+	SessionID string
+	Status    string
+}
+
 // topicGoals is a topic's member subjects: the `## Goals` links plus every goal whose frontmatter
 // `topics:` names the topic, each name once.
 //
 // The order is declared-first so a `## Goals` task link (a topic may name a task directly) keeps
 // its place ahead of the frontmatter-only goals.
-func topicGoals(
-	name, body string,
-	find func(kind, name string) string,
-	readPage func(path string) (map[string]string, string),
-	listPages func(kind string) []string,
-) []string {
+func topicGoals(name, body string, pages PageReader) []string {
 	declared := SectionLinks(body, "## Goals")
 	seen := make(map[string]bool, len(declared))
 	out := make([]string, 0, len(declared))
@@ -249,19 +209,15 @@ func topicGoals(
 		seen[link] = true
 		out = append(out, link)
 	}
-	if listPages == nil {
-		return out
-	}
-	for _, candidate := range listPages("goal") {
+	for _, candidate := range pages.PageNames("goal") {
 		if seen[candidate] {
 			continue
 		}
-		path := find("goal", candidate)
-		if path == "" {
+		info, ok := pages.Page("goal", candidate)
+		if !ok {
 			continue
 		}
-		fm, _ := readPage(path)
-		if NamesTopic(fm["topics"], name) {
+		if NamesTopic(info.Topics, name) {
 			seen[candidate] = true
 			out = append(out, candidate)
 		}
@@ -277,30 +233,23 @@ func topicGoals(
 // and it is exactly the case that goes unclosed when only the links are read — measured
 // 2026-12-13, the VYRMA song goal kept a live manager working through a whole-topic park because
 // it is tagged in frontmatter and never listed under `## Goals`. A goal found both ways is in the
-// tree once. A nil listPages disables the frontmatter half.
-func BuildTree(
-	vaultRoot, branch, name string,
-	find func(kind, name string) string,
-	readPage func(path string) (map[string]string, string),
-	listPages func(kind string) []string,
-) []TreeNode {
+// tree once.
+func BuildTree(branch, name string, pages PageReader) []TreeNode {
 	type raw struct {
 		tier, page, sid, parent string
 	}
 	var rows []raw
 
-	var add func(kind, page, tier, parent string) string
-	add = func(kind, page, tier, parent string) string {
-		path := find(kind, page)
-		if path == "" {
-			return ""
+	var add func(kind, page, tier, parent string) (string, bool)
+	add = func(kind, page, tier, parent string) (string, bool) {
+		info, ok := pages.Page(kind, page)
+		if !ok {
+			return "", false
 		}
-		fm, body := readPage(path)
-		sid := fm["claude_session_id"]
-		if sid != "" && !Terminal[fm["status"]] {
-			rows = append(rows, raw{tier: tier, page: page, sid: sid, parent: parent})
+		if info.SessionID != "" && !Terminal[info.Status] {
+			rows = append(rows, raw{tier: tier, page: page, sid: info.SessionID, parent: parent})
 		}
-		return body
+		return info.Body, true
 	}
 	goalTasks := func(goal, body string) {
 		for _, task := range SectionLinks(body, "# Tasks") {
@@ -312,13 +261,14 @@ func BuildTree(
 	case "task":
 		add("task", name, "worker", "")
 	case "goal":
-		goalTasks(name, add("goal", name, "goal-manager", ""))
+		body, _ := add("goal", name, "goal-manager", "")
+		goalTasks(name, body)
 	case "topic":
-		body := add("topic", name, "topic-manager", "")
-		for _, link := range topicGoals(name, body, find, readPage, listPages) {
-			if find("goal", link) != "" {
-				goalTasks(link, add("goal", link, "goal-manager", ""))
-			} else if find("task", link) != "" {
+		body, _ := add("topic", name, "topic-manager", "")
+		for _, link := range topicGoals(name, body, pages) {
+			if goalBody, ok := add("goal", link, "goal-manager", ""); ok {
+				goalTasks(link, goalBody)
+			} else {
 				add("task", link, "worker", "")
 			}
 		}
@@ -481,17 +431,16 @@ const ManagerDirEnv = "SUPERVISOR_MANAGER_DIR"
 
 // ResolveSubject is `(branch, name, source)` or nil.
 //
-// ⚠️ **A manager registration wins over the vault scan**, and the scan runs only over the TASK
-// directories: a goal or topic page carrying the session id is not the subject the session
+// ⚠️ **A manager registration wins over the vault scan**, and the scan runs only over TASK
+// pages: a goal or topic page carrying the session id is not the subject the session
 // *owns*, it is a page it happened to write.
 //
 // ⚠️ **Two hits is nil, not the first.** Two anchored tasks means the session owns two subjects,
 // and guessing one would tear down the wrong tree.
 func ResolveSubject(
-	sessionID, vaultRoot string,
+	sessionID string,
 	readRegistration func(sessionID string) map[string]any,
-	listTasks func(dir string) []string,
-	readPage func(path string) (map[string]string, string),
+	pages PageReader,
 ) []string {
 	if readRegistration != nil {
 		if rec := readRegistration(sessionID); rec != nil {
@@ -503,15 +452,9 @@ func ResolveSubject(
 		}
 	}
 	var hits []string
-	for _, dir := range SubjectDirs["task"] {
-		for _, file := range listTasks(vaultRoot + "/" + dir) {
-			if !strings.HasSuffix(file, ".md") {
-				continue
-			}
-			fm, _ := readPage(vaultRoot + "/" + dir + "/" + file)
-			if fm["claude_session_id"] == sessionID && !Terminal[fm["status"]] {
-				hits = append(hits, strings.TrimSuffix(file, ".md"))
-			}
+	for _, task := range pages.SessionTasks() {
+		if task.SessionID == sessionID && !Terminal[task.Status] {
+			hits = append(hits, task.Name)
 		}
 	}
 	if len(hits) == 1 {

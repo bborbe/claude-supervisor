@@ -20,14 +20,8 @@ type MainDeps struct {
 	Now    func() time.Time
 	// ResolveSubject is the subject the session owns, or nil.
 	ResolveSubject func(sessionID, vaultRoot string) []string
-	// Find and ReadPage back the tree walk. Find takes the vault root because a page path is
-	// only resolvable against it: a closure with a hardcoded root resolved nothing and made the
-	// whole teardown inert (measured 2026-12-14, every dry-run returned an empty tree).
-	Find     func(root, kind, name string) string
-	ReadPage func(path string) (map[string]string, string)
-	// ListPages enumerates the page names in a kind's directory, for the frontmatter `topics:`
-	// scan. Nil disables it.
-	ListPages func(root, kind string) []string
+	// Pages returns the reader for the vault rooted at vaultRoot.
+	Pages func(vaultRoot string) PageReader
 	// IsLive is the liveness oracle; the second return says whether it answered.
 	IsLive func(sessionID string) (bool, bool)
 	// Close closes one session.
@@ -117,12 +111,16 @@ func closeCommand(argv []string, deps MainDeps) int {
 	for _, name := range keepList {
 		keep[name] = true
 	}
-	find := func(kind, name string) string { return deps.Find(*vaultRoot, kind, name) }
-	var list func(kind string) []string
-	if deps.ListPages != nil {
-		list = func(kind string) []string { return deps.ListPages(*vaultRoot, kind) }
+	pages := deps.Pages(*vaultRoot)
+	tree := BuildTree(*branch, *subject, pages)
+	// A failed vault-api read must not read as "no page": the teardown would
+	// walk an empty tree and report `all closed` with exit 0. Fail closed.
+	if failing, ok := pages.(interface{ Err() error }); ok {
+		if err := failing.Err(); err != nil {
+			_, _ = fmt.Fprintf(deps.Stderr, "defer-teardown: %v\n", err)
+			return 2
+		}
 	}
-	tree := BuildTree(*vaultRoot, *branch, *subject, find, deps.ReadPage, list)
 	rows := make([]Row, 0, len(tree))
 	for _, node := range tree {
 		rows = append(rows, Row{
