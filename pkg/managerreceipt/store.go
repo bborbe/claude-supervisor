@@ -6,7 +6,6 @@ package managerreceipt
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -62,8 +61,7 @@ func baseSlug(subject string) string {
 // slug returns the state slug, carrying the branch exactly as manager-liveness does.
 func slug(ctx context.Context, subject, branch string) (string, error) {
 	if !contains(Branches, branch) {
-		return "", errors.Wrapf(ctx,
-			fmt.Errorf("invalid branch"), "branch must be one of (%s), got %s",
+		return "", errors.Errorf(ctx, "branch must be one of (%s), got %s",
 			pyReprList(Branches), pyRepr(branch))
 	}
 	base := baseSlug(subject)
@@ -322,7 +320,8 @@ func (r *Runner) readDurations(s string) [][2]int {
 		}
 		first, err1 := strconv.ParseFloat(parts[0], 64)
 		second, err2 := strconv.ParseFloat(parts[1], 64)
-		if err1 != nil || err2 != nil {
+		if err1 != nil || err2 != nil || math.IsInf(first, 0) || math.IsNaN(first) ||
+			math.IsInf(second, 0) || math.IsNaN(second) {
 			continue
 		}
 		out = append(out, [2]int{int(first), int(second)})
@@ -512,18 +511,4 @@ func (r *Runner) prevFile(subject, tier string) string {
 // trackedPath returns the tracked set path the predispatch gate writes.
 func (r *Runner) trackedPath(subject string) string {
 	return filepath.Join(r.cfg.PredispatchDir, baseSlug(subject)+".tracked.txt")
-}
-
-// decodeReceiptNumber returns a receipt value as float64 when it is numeric.
-func decodeReceiptNumber(value any) (float64, bool) {
-	return asFloat(value)
-}
-
-// jsonNumberFloat parses a json.Number as float64.
-func jsonNumberFloat(value json.Number) (float64, bool) {
-	parsed, err := value.Float64()
-	if err != nil {
-		return 0, false
-	}
-	return parsed, true
 }

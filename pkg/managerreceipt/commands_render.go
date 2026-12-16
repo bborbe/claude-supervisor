@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -296,9 +295,4 @@ func recordEpoch(record map[string]any) (float64, bool) {
 		}
 	}
 	return 0, false
-}
-
-// filepathBase is a small helper kept for parity readability.
-func filepathBase(path string) string {
-	return filepath.Base(path)
 }

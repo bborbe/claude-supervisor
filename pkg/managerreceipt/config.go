@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -71,6 +72,10 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 	if value, ok := lookup("SUPERVISOR_SESSIONS_DIR"); ok && value != "" {
 		sessions = expandUser(value)
 	}
+	wrapper := expandUser("/opt/homebrew/bin/claude-wrapper")
+	if value, ok := lookup("CLAUDE_WRAPPER_BIN"); ok && value != "" {
+		wrapper = value
+	}
 	return Config{
 		StateDir:         pick("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts"),
 		HandbackDir:      pick("MANAGER_HANDBACK_STATE_DIR", "~/.claude/state/fleet-handback"),
@@ -78,7 +83,7 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		SessionsDir:      sessions,
 		ProjectsRoot:     pick("MANAGER_RECEIPT_PROJECTS_ROOT", "~/.claude/projects"),
 		PredispatchDir:   pick("MANAGER_PREDISPATCH_STATE_DIR", "~/.claude/state/manager-predispatch"),
-		WrapperBin:       pick("CLAUDE_WRAPPER_BIN", "/opt/homebrew/bin/claude-wrapper"),
+		WrapperBin:       wrapper,
 	}
 }
 
@@ -232,6 +237,12 @@ func decodeJSON(text string) (any, error) {
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("extra data")
+		}
 		return nil, err
 	}
 	return value, nil

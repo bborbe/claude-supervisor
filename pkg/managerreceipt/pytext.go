@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/bborbe/errors"
 )
 
 // pyRepr renders a string the way Python's `repr(str)` does.
@@ -84,9 +86,9 @@ func pyFloat(value float64) string {
 // state file can hit.
 func pyOSError(err error, path string) string {
 	switch {
-	case os.IsPermission(err):
+	case errors.Is(err, os.ErrPermission):
 		return fmt.Sprintf("[Errno 13] Permission denied: %s", pyRepr(path))
-	case os.IsNotExist(err):
+	case errors.Is(err, os.ErrNotExist):
 		return fmt.Sprintf("[Errno 2] No such file or directory: %s", pyRepr(path))
 	case strings.Contains(err.Error(), "is a directory"):
 		return fmt.Sprintf("[Errno 21] Is a directory: %s", pyRepr(path))
