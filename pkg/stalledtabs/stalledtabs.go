@@ -492,8 +492,12 @@ func readState(deps Deps, options Options) (state, string) {
 		os.Getenv("SUPERVISOR_STALLED_TAB_STATE") == "" &&
 		deps.StateDir == serviceStateDir("stalled-tab") {
 		if legacy := legacyStatePath(options); legacy != "" {
-			if legacyRaw, legacyErr := os.ReadFile(legacy); legacyErr == nil {
+			legacyRaw, legacyErr := os.ReadFile(legacy)
+			switch {
+			case legacyErr == nil:
 				raw, err = legacyRaw, nil
+			case !os.IsNotExist(legacyErr):
+				return state{}, fmt.Sprintf("state unreadable: %v", legacyErr)
 			}
 		}
 	}

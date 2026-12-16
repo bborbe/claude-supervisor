@@ -63,7 +63,11 @@ func defaultOwnershipClaimsPath() string {
 	if path := os.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS"); path != "" {
 		return path
 	}
-	return filepath.Join(defaultStateRoot(), "ownership-claims.json")
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "ownership-claims.json")
 }
 
 // legacyOwnershipClaimsPath is the pre-move store (`~/.claude/state/ownership-claims.json`),

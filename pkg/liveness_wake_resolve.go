@@ -38,7 +38,15 @@ const (
 
 // DefaultSessionMarkerDir holds the per-subject arm markers. Resolved at init rather
 // than declared a const so it honours `XDG_STATE_HOME` as the Python side does.
-var DefaultSessionMarkerDir = filepath.Join(defaultStateRoot(), "sweep-gate")
+var DefaultSessionMarkerDir = defaultSessionMarkerDir()
+
+func defaultSessionMarkerDir() string {
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "sweep-gate")
+}
 
 // wakeSessionIDShape is the uuid shape a registration's filename must carry. The
 // directory also holds `last-<vault>.json` and other non-session records.

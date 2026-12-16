@@ -896,10 +896,13 @@ def clear_state(goal):
     """
     removed = False
     for key in (dedup_key(goal), approve_dedup_key(goal)):
-        path = state_path(key)
-        if os.path.exists(path):
-            os.remove(path)
-            removed = True
+        paths = [state_path(key)]
+        if STATE_DIR == _DEFAULT_STATE_DIR:
+            paths.append(os.path.join(LEGACY_STATE_DIR, key_slug(key) + ".json"))
+        for path in paths:
+            if os.path.exists(path):
+                os.remove(path)
+                removed = True
     return removed
 
 

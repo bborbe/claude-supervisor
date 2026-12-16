@@ -63,7 +63,7 @@ func NewStores(root string) Stores {
 // isRealClaudeRoot reports whether root names the real `~/.claude` tree (compared
 // cleaned, so a trailing slash or a `..` segment is the same root).
 func isRealClaudeRoot(root string) bool {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return false
 	}

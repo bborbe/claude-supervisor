@@ -43,7 +43,11 @@ const (
 // belongs to the claude-wrapper daemon, and honours `XDG_STATE_HOME` so the daemon and
 // the Python writers resolve one directory.
 func DefaultSessionExitDir() string {
-	return filepath.Join(defaultStateRoot(), "session-exit")
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "session-exit")
 }
 
 // ExitStatus is how a child left: the code it exited with, the signal that
