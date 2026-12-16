@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the stalled-tab and keeper-census attention cards declare `producer_kind: cron`.** `stalledtabs` `postCard` now passes `--producer-kind cron` (it omitted the flag, so `attention-ask.py` defaulted it to `session`), and `scripts/keeper-census.py` posts `cron` instead of `manager` — both are cron ticks, not sessions. Without it attention-controller refused the delivery to a non-session target (`stalled-tab:<slug>`, `keeper-census`) as `failed` instead of `not_deliverable`, and held the operator's answer open so the producer's poll never read it (measured 2026-12-16: 85 stalled-tab cards open with `restart it`, the stalled-tabs tick logged `reason=restart` 0 times in 2,441 ticks). Change set: `pkg/stalledtabs/stalledtabs.go`, `pkg/stalledtabs/testdata/parity.json`, `scripts/keeper-census.py`, `scripts/tests/test_keeper_census.py`, `CHANGELOG.md`. Task: 87562712-d876-480e-b668-dbaa828e28f0
+
 ## v0.508.0
 
 - feat: **`manager-menu-footer.py` deleted — the manager-pane modal-footer instrument is Go (`claude-wrapper manager-menu-footer`).** `pkg/menufooter` now carries the CLI (live sweep, `--fixture`, `--self-test`, `--json`) and `pkg/managerrule` carries the manager-arm rule shared by the sweep; existing pure helpers reused. Parity on real input: Python and Go produce byte-identical self-test, fixture (text and JSON), live sweep and JSON outputs, including the unreadable-mux refusal and exit 1; fixture captured from Python before deletion at `pkg/menufooter/testdata/cli.json`. No path-anchored mentions outside CHANGELOG remain. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
