@@ -402,7 +402,7 @@ func openTestString(value any) string {
 
 func (p *openFakePages) Page(
 	_ context.Context,
-	kind, id string,
+	kind, id, _ string,
 ) (pkg.VaultAPIPage, error) {
 	if p.err != nil {
 		return pkg.VaultAPIPage{}, p.err

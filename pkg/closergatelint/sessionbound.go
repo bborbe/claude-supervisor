@@ -79,7 +79,7 @@ var durableClasses = []struct {
 			`|\b(?:files?|mtime)\b`)},
 	{"card-id", regexp.MustCompile(`(?i)\b[0-9a-f]{32}\b`)},
 	{"liveness-probe", regexp.MustCompile(
-		`(?i)\bsession-liveness\.py\b[^\n]*?` +
+		`(?i)\b(?:session-liveness|liveness-oracle)\.py\b[^\n]*?` +
 			`\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b`)},
 	{"task-field-read", regexp.MustCompile(
 		`(?i)\bvault-cli\b[^\n]*?\btask\s+get\b[^\n]*?["'][^"']+["']\s+` +

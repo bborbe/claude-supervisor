@@ -305,10 +305,7 @@ func paneFailureFor(ctxErr error) PaneFailure {
 	return PaneFailUnreadable
 }
 
-// parsePaneList reads pane id -> title. The TITLE is kept because the exit-record
-// check joins a manager's registry name to its pane by title (exitrecord.ResolvePane)
-// — a map of ids alone makes every manager unresolvable there (chunked review,
-// 2026-12-15).
+// parsePaneList reads pane id -> title.
 func parsePaneList(out []byte) (map[string]string, bool) {
 	var recs []struct {
 		PaneID *int   `json:"pane_id"`

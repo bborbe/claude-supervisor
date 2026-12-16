@@ -148,7 +148,7 @@ func (p *vaultAPIPages) Page(kind, name string) (deferteardown.PageInfo, bool) {
 		if row.Title != name {
 			continue
 		}
-		doc, err := p.client.Page(p.ctx, kind, row.ID)
+		doc, err := p.client.Page(p.ctx, kind, row.ID, row.Vault)
 		if err != nil {
 			p.fail(err)
 			return deferteardown.PageInfo{}, false

@@ -43,7 +43,7 @@ func startTickJobs(
 	vaultProbeInterval time.Duration,
 ) {
 	// The topic tier's liveness probes answer from the in-process oracle, not
-	// `session-liveness.py`. The sources are the daemon's own — the same registry,
+	// `liveness-oracle.py`. The sources are the daemon's own — the same registry,
 	// heartbeat store, process table and transcript tree the `/liveness/oracle`
 	// route reads — so one definition of liveness serves both.
 	keepaliveOracleSources = pkg.OracleProbeSources{

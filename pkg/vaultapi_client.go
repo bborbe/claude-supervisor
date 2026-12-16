@@ -299,8 +299,9 @@ type VaultAPIClient interface {
 	// ListRunning returns every row of one kind carrying `running: true`, in full.
 	// Whole rows because the union hands them to rowForItem.
 	ListRunning(ctx context.Context, kind string) ([]VaultAPIRow, error)
-	// Page returns one record's frontmatter and body.
-	Page(ctx context.Context, kind, id string) (VaultAPIPage, error)
+	// Page returns one record's frontmatter and body. vault scopes the read to
+	// one vault (empty leaves the qualifier off).
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
 }
 
 // vaultAPIKindPath maps a row kind to its endpoint segment.
@@ -475,11 +476,14 @@ func (c HTTPVaultAPIClient) ListFields(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?fields="+strings.Join(fields, ","), &payload); err != nil {
-		// A vault-api that predates the projection answers 400 unknown_filter.
-		// Falling back keeps the tick reading while the two services roll out
-		// independently — the cost is exactly the whole-row decode this change
-		// exists to remove, which is the right trade against a dead tick. A genuine
-		// outage fails the fallback too, so its error still reaches the caller.
+		// Fall back ONLY when vault-api says the projection is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api projection unsupported for %s, falling back to the full list: %v",
 			kind,
@@ -757,9 +761,14 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 // `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
 // route, which serves the same two fields plus `members` for a topic; the record
 // endpoint answers the list projection, which has neither.
+//
+// vault adds `?vault=<name>` to the request, so a goal or topic id held by more
+// than one vault is resolved to the vault the caller asked for instead of the
+// 409 an unqualified colliding read answers. An empty vault leaves the qualifier
+// off, which is what every task caller that does not know its vault passes.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
-	kind, id string,
+	kind, id, vault string,
 ) (VaultAPIPage, error) {
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
@@ -768,6 +777,9 @@ func (c HTTPVaultAPIClient) Page(
 	path := segment + "/" + url.PathEscape(id)
 	if kind != "task" {
 		path += "/content"
+	}
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
 	}
 	var page VaultAPIPage
 	if err := c.get(ctx, path, &page); err != nil {

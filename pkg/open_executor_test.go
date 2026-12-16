@@ -972,7 +972,7 @@ func (p *executorFakePages) ListVault(
 
 func (p *executorFakePages) Page(
 	_ context.Context,
-	kind, id string,
+	kind, id, _ string,
 ) (VaultAPIPage, error) {
 	if p.err != nil {
 		return VaultAPIPage{}, p.err

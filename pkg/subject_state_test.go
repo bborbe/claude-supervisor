@@ -366,7 +366,7 @@ func (p subjectStatePages) ListVault(
 
 func (p subjectStatePages) Page(
 	_ context.Context,
-	kind, id string,
+	kind, id, _ string,
 ) (VaultAPIPage, error) {
 	folder, ok := subjectStateFolderFor(kind)
 	if !ok {

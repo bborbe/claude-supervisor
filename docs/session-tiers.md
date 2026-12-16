@@ -210,8 +210,8 @@ that touches it points here and carries only its own commands, flags and thresho
 `agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `pkg/open_tab.go`'s topic ceiling,
-and the docstrings of `scripts/topic-keepalive.py`, the worker decider
-(`pkg/worker_keepalive_decider.go`) and `scripts/owner.py`.
+the worker decider (`pkg/worker_keepalive_decider.go`), the topic keep-alive
+(`pkg/topic_keepalive.go`) and `scripts/owner.py`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,
 its keeper resumes the same `claude_session_id`.** It never opens a second session on that
@@ -251,7 +251,7 @@ are kept alive; they are just not kept by a session.
 A loop reading `STOPPED` is **not** an owner: the session may still run, but the round that would keep its workers alive is exactly what stopped.
 A loop reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
 `EXITED` carries no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
-The session is read with `scripts/session-liveness.py --check`, the loop with
+The session is read with `scripts/liveness-oracle.py --check`, the loop with
 `claude-wrapper manager-liveness --state`.
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter

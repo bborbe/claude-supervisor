@@ -76,7 +76,7 @@ func readOpenPage(
 	if kind != OpenKindTask {
 		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(row)}
 	}
-	page, err := pages.Page(ctx, "task", row.ID)
+	page, err := pages.Page(ctx, "task", row.ID, vault.Name)
 	if err != nil {
 		return OpenPage{Found: true, Path: pagePath, ReadErr: err}
 	}

@@ -82,7 +82,7 @@ func PluginRoot(override string) string {
 // The full session id, never a prefix: a shortened id can turn a live recipient
 // into a moot verdict.
 func RecheckCommand(session, root string) string {
-	return "python3 " + PluginRoot(root) + "/scripts/session-liveness.py --check " + session
+	return "python3 " + PluginRoot(root) + "/scripts/liveness-oracle.py --check " + session
 }
 
 // Stamp renders the emission moment, ISO-8601 in UTC, second precision, Z-suffixed.
