@@ -257,6 +257,12 @@ func Resolve(
 		// edge that still answers who opened it — a freshly spawned worker hits this
 		// branch while its task page still names its predecessor.
 		rows := ledgerOf(ctx, inputs)
+		// A ledger read cut short by the probe deadline is a READ FAILURE, not an
+		// empty ledger: falling through to fleet here would hand the park to the
+		// Fleet Manager over a live goal manager and refuse the legitimate answerer.
+		if ctx.Err() != nil {
+			return TierCannotTell, "", "the spawn ledger read was cut short by the probe deadline"
+		}
 		// Read liveness only when the ledger actually carries rows: an empty or
 		// unreadable ledger answers fleet without a second store to consult.
 		spawner := ""
