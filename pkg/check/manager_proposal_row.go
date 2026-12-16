@@ -14,10 +14,10 @@ import (
 	"strings"
 )
 
-// managerProposalStep/managerProposalScript name the banned step file and script.
+// managerProposalStep/managerProposalScript name the banned step file and subcommand.
 const (
 	managerProposalStep   = "propose-manager.md"
-	managerProposalScript = "propose-managers.py"
+	managerProposalScript = "propose-managers"
 )
 
 // managerProposalFlag matches the posting flag, token-bounded: `--postpone`/`--post-x`

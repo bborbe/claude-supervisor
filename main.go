@@ -766,10 +766,7 @@ func installParkWaker(
 		// Wake the manager that MUST answer, not the spawner: the answer path
 		// refuses a non-tier caller, so the spawner's wake would leave the expected
 		// tier unwoken and strand the worker on the 15-minute deny.
-		ExpectedTier: &pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		ExpectedTier: answerTierResolver{},
 	})
 }
 
@@ -1533,8 +1530,8 @@ func newRosterServer(
 		TierRefusalRecorder: &pkg.FileRefusalRecorder{Path: pkg.TierRefusalRecordPath("")},
 		// The expected manager tier for a worker's park: answer_permission records
 		// which tier must answer and whether the caller is it (observation, not a
-		// gate — see RosterToolServer.AnswerTierScript).
-		AnswerTierScript: expandHome(pkg.DefaultAnswerTierScript),
+		// gate — see RosterToolServer.AnswerTier).
+		AnswerTier: answerTierResolver{},
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},
