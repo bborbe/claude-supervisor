@@ -23,6 +23,6 @@ cases are **exit-code-only**: Go's `flag` package cannot reproduce argparse's us
 1. **The exit code is not uniform.** `subject-page-malformed` exits **1**; the rest **2**.
 2. **The refusal stream is not uniform.** `subject-page-malformed` writes `REFUSED` to **stderr**; the rest to **stdout**.
 
-`manager_guard()` loads `manager-menu-guard.py` **before** `--subject-page` is validated,
+`manager_guard()` resolves `claude-wrapper manager-menu-guard` **before** `--subject-page` is validated,
 so a missing guard module prepends its fail-open warning to that case's stderr.
 Regenerate: `python3 testdata/attentionaskpost/inputs/capture.py > testdata/attentionaskpost/inputs/fixtures.json`
