@@ -48,13 +48,15 @@ CALLER_PREDICATES = ("flag_provenance", "leaf_flag_admits", "leaf_port")
 #: Every importable open path, and the attribute that must point at the shared module.
 CALLERS = (
     ("flagged_rows", "flagged-rows.py"),
-    ("open_queue", "open-queue.py"),
     # `topic-spawn.py` left this table on 2026-12-10: the ceiling is in-process
     # (`pkg/open_tab.go` `runTopicCeiling`) and reads the flag through
     # `pkg/flagprovenance.go`, so there is no Python path left to agree with.
     # `topic-keepalive.py` left on 2026-12-16 with the file: the topic keepalive is the
     # wrapper's tick (`pkg/topic_keepalive.go:153`), which reads the flag through
     # `pkg/flagged_refused.go` `FlagAdmits`.
+    # `open-queue.py` left on 2026-12-16 with the file: the open queue is the wrapper's
+    # subcommand (`pkg/openqueue`, `main_subcmd_open_queue.go`), which reads the task
+    # admission through `pkg/flagged_refused.go` `FlagAdmits`.
 )
 
 #: The pages a path is asked about. `task` is strict, `goal`/`topic` tolerant, so each
@@ -90,7 +92,6 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
     def test_every_path_agrees_on_the_verdict(self):
         """The behavioural half, over all three kinds, through each module's own entry."""
         rows = _load("flagged_rows", "flagged-rows.py")
-        queue = _load("open_queue", "open-queue.py")
         shared = _load("leaf_port", "leaf-port.py")
 
         for kind in ("task", "goal", "topic"):
@@ -99,10 +100,6 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
                     want = shared.flag_admits(block, kind)
                     self.assertEqual(rows.flag_admits(block, kind), want,
                                      "flagged-rows disagreed on %r" % block)
-                    if kind == "task":
-                        # `open-queue.is_flagged()` is the round's task admission.
-                        self.assertEqual(queue.is_flagged(block), want,
-                                         "open-queue disagreed on %r" % block)
 
     def test_the_control_rows_are_not_vacuous(self):
         """Guard against a table where every row refuses — that would pass the loop above

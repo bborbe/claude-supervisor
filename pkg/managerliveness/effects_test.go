@@ -84,14 +84,14 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 			gomega.Expect(stderr.String()).To(gomega.ContainSubstring("mgr-0002 still has 1 live worker(s)"))
 		})
 
-		ginkgo.It("writes the marker and warns when liveness cannot be counted", func() {
+		ginkgo.It("writes the reset epoch and no `.stopped` marker, and warns when liveness cannot be counted", func() {
 			env["CLAUDE_CODE_SESSION_ID"] = "mgr-0001"
 			runner.Workers = fakeWorkers{known: false}
 			gomega.Expect(runner.Run(ctx, stop)).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.Equal(
 				"warning: liveness-unknown — mgr-0001's live workers could not be counted; " +
-					"writing the stand-down marker unverified\n"))
-			gomega.Expect(filepath.Join(state, "goal--my-goal.stopped")).To(gomega.BeAnExistingFile())
+					"recording the stop's reset epoch unverified\n"))
+			gomega.Expect(filepath.Join(state, "goal--my-goal.stopped")).NotTo(gomega.BeAnExistingFile())
 			gomega.Expect(filepath.Join(state, "goal--my-goal.reset")).To(gomega.BeAnExistingFile())
 		})
 
@@ -100,6 +100,8 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 			gomega.Expect(runner.Run(ctx, stop)).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.BeEmpty())
 			gomega.Expect(stdout.String()).To(gomega.Equal("stopped goal--my-goal\n"))
+			gomega.Expect(filepath.Join(state, "goal--my-goal.stopped")).NotTo(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(state, "goal--my-goal.reset")).To(gomega.BeAnExistingFile())
 		})
 	})
 
