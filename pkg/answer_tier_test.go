@@ -103,4 +103,49 @@ var _ = ginkgo.Describe("answer-tier resolver", func() {
 			}.Mismatch()).To(gomega.BeFalse())
 		})
 	})
+
+	ginkgo.Describe("RosterToolServer.answerTier", func() {
+		ginkgo.It("prefers the injected resolver over the script", func() {
+			scripts := &fakeScriptRunner{results: map[string]ScriptResult{}}
+			server := &RosterToolServer{
+				Scripts:          scripts,
+				AnswerTierScript: answerTierTestScript,
+				AnswerTier: fakeAnswerTier{tier: AnswerTier{
+					Allowed: true, Expected: "m1", Tier: "goal", Answerer: "m1",
+				}},
+			}
+
+			out, failure := server.answerTier(ctx, "w1", "m1")
+
+			gomega.Expect(failure).To(gomega.BeEmpty())
+			gomega.Expect(out.Expected).To(gomega.Equal("m1"))
+			gomega.Expect(out.Tier).To(gomega.Equal("goal"))
+			gomega.Expect(scripts.calls).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("falls back to the script when no resolver is injected", func() {
+			scripts := &fakeScriptRunner{results: map[string]ScriptResult{
+				answerTierTestScript: {
+					Stdout: `{"allowed":true,"expected":"m1","tier":"goal"}`,
+				},
+			}}
+			server := &RosterToolServer{
+				Scripts:          scripts,
+				AnswerTierScript: answerTierTestScript,
+			}
+
+			out, failure := server.answerTier(ctx, "w1", "m1")
+
+			gomega.Expect(failure).To(gomega.BeEmpty())
+			gomega.Expect(out.Expected).To(gomega.Equal("m1"))
+			gomega.Expect(scripts.calls).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("reports an unconfigured probe when neither resolver nor script is set", func() {
+			out, failure := (&RosterToolServer{}).answerTier(ctx, "w1", "m1")
+
+			gomega.Expect(out).To(gomega.Equal(AnswerTier{}))
+			gomega.Expect(failure).To(gomega.ContainSubstring("not configured"))
+		})
+	})
 })
