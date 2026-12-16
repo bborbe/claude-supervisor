@@ -8,6 +8,7 @@
 package progresswindow
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -70,6 +71,13 @@ func ParseTS(value any) (*time.Time, error) {
 		return nil, nil
 	case float64:
 		stamp := time.UnixMilli(int64(v)).UTC()
+		return &stamp, nil
+	case json.Number:
+		value, err := v.Float64()
+		if err != nil {
+			return nil, err
+		}
+		stamp := time.UnixMilli(int64(value)).UTC()
 		return &stamp, nil
 	case int:
 		stamp := time.UnixMilli(int64(v)).UTC()
@@ -392,8 +400,8 @@ func RuledOut(paths, ruled []string) bool {
 
 // Blocked is the anchor's own operator-gate marker.
 type Blocked struct {
-	Class  string
-	Reason string
+	Class  string `json:"class"`
+	Reason string `json:"reason"`
 }
 
 // BlockedState reads the anchor's own operator-gate markers, or nil.
