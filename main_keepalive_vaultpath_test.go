@@ -51,24 +51,22 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 	}
 
 	var (
-		scriptName        string
-		gotArgs           []string
 		capturedVaultPath string
 		capturedSubject   string
 		capturedBranch    string
 		capturedDir       string
 		resolvedFolders   string
 		logLines          []string
+		workerDeciders    []*pkg.WorkerKeepaliveDecider
 	)
 
 	ginkgo.BeforeEach(func() {
-		scriptName = ""
-		gotArgs = nil
 		capturedVaultPath = ""
 		capturedSubject = ""
 		capturedBranch = ""
 		capturedDir = ""
 		logLines = nil
+		workerDeciders = nil
 		// `resolve-folders.py` prints `TOPICS_DIR|GOALS_DIR|TASKS_DIR|VAULT_NAME`.
 		resolvedFolders = "/Users/x/Obsidian/private-personal/23 Topics|" +
 			"/Users/x/Obsidian/private-personal/24 Goals|" +
@@ -96,11 +94,17 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		}
 		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
 
+		originalWorkerDecide := newWorkerDecide
+		newWorkerDecide = func(vaultPath, task string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
+			decider := pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
+			workerDeciders = append(workerDeciders, decider)
+			return decider
+		}
+		ginkgo.DeferCleanup(func() { newWorkerDecide = originalWorkerDecide })
+
 		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
-				scriptName = name
-				gotArgs = args
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
@@ -145,7 +149,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		gomega.Expect(capturedBranch).To(gomega.Equal("topic"))
 	})
 
-	ginkgo.It("hands worker-keepalive.py the vault PATH, never its name", func() {
+	ginkgo.It("carries the vault PATH on the worker decision, never its name", func() {
 		lister := &pkg.KeepaliveLister{
 			Source: func(context.Context) ([]pkg.KeepalivePage, error) {
 				return []pkg.KeepalivePage{{
@@ -160,16 +164,15 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
+		// A nil registry folds to an unanswerable owner probe, which keeps the row
+		// and never resumes — the safe direction for a fixture with no fleet.
 		decisions, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decisions).To(gomega.HaveLen(1))
 		// The claim and the pending record take the PATH, so the decision must carry it.
 		gomega.Expect(decisions[0].VaultPath).To(gomega.Equal("/Users/x/Obsidian/private-personal"))
-		gomega.Expect(scriptName).To(gomega.Equal("worker-keepalive.py"))
-		gomega.Expect(argValue(gotArgs, "--vault")).
-			To(gomega.Equal("/Users/x/Obsidian/private-personal"))
-		gomega.Expect(argValue(gotArgs, "--vault")).NotTo(gomega.Equal("private-personal"))
+		gomega.Expect(decisions[0].VaultPath).NotTo(gomega.Equal("private-personal"))
 	})
 
 	// ⚠️ The defect this fixture guards: a vault that renames its folders was
@@ -182,7 +185,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 	// distinguishes them. `private-starcitizen` renames both (`23 Goals`,
 	// `24 Tasks`), and `private-personal` below carries the default names, so a
 	// hardcoded constant fails one of the two.
-	ginkgo.It("forwards the resolved --dir and --goals-dir for a vault whose folders are renamed", func() {
+	ginkgo.It("hands the worker decider the resolved tasks folder for a renamed vault", func() {
 		resolvedFolders = "/Users/x/Obsidian/private-starcitizen/23 Goals|" +
 			"/Users/x/Obsidian/private-starcitizen/23 Goals|" +
 			"/Users/x/Obsidian/private-starcitizen/24 Tasks|private-starcitizen"
@@ -205,13 +208,12 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		}, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(argValue(gotArgs, "--dir")).
+		gomega.Expect(workerDeciders).To(gomega.HaveLen(1))
+		gomega.Expect(workerDeciders[0].Dir).
 			To(gomega.Equal("/Users/x/Obsidian/private-starcitizen/24 Tasks"))
-		gomega.Expect(argValue(gotArgs, "--goals-dir")).
-			To(gomega.Equal("/Users/x/Obsidian/private-starcitizen/23 Goals"))
 	})
 
-	ginkgo.It("forwards the default folders unchanged, so a hardcoded constant fails", func() {
+	ginkgo.It("forwards the default tasks folder unchanged, so a hardcoded constant fails", func() {
 		lister := &pkg.KeepaliveLister{
 			Source: func(context.Context) ([]pkg.KeepalivePage, error) {
 				return []pkg.KeepalivePage{{
@@ -229,10 +231,9 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		_, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(argValue(gotArgs, "--dir")).
+		gomega.Expect(workerDeciders).To(gomega.HaveLen(1))
+		gomega.Expect(workerDeciders[0].Dir).
 			To(gomega.Equal("/Users/x/Obsidian/private-personal/25 Tasks"))
-		gomega.Expect(argValue(gotArgs, "--goals-dir")).
-			To(gomega.Equal("/Users/x/Obsidian/private-personal/24 Goals"))
 	})
 
 	ginkgo.It("hands the topic decider the resolved topics folder", func() {
