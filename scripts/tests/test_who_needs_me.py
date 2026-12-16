@@ -1958,7 +1958,7 @@ def run_feed(panes, records, argv=(), full_registry=None, pid_ttys=None,
         # did -- so a zero-arg stub would fail on a caller that mirrors the real
         # signature rather than on the code under test.
         mock.patch.object(wnm, "read_registry", lambda *_a, **_k: dict(registry)),
-        # `liveness_rows()` shells out to `session-liveness.py`, which reads the
+        # `liveness_rows()` shells out to `liveness-oracle.py`, which reads the
         # heartbeat endpoint over HTTP. Default `None` = "could not read", so no test
         # buys a subprocess or a network round trip by accident; the pane-free cases
         # pass `live_rows` explicitly.

@@ -33,7 +33,7 @@ joined, a map otherwise** — and never the first collapsed into the second. The
 prints "no panes" per stale row, so a collapse would report a failure as a measurement.
 
 Likewise `wezterm_panes()`, `_pid_ttys()` and `live_sessions()` shell out to `wezterm`,
-`ps` and `session-liveness.py`. Stubbing them would record this script's behaviour under
+`ps` and `liveness-oracle.py`. Stubbing them would record this script's behaviour under
 a fake environment rather than its own.
 
 ## Re-capture

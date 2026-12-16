@@ -47,7 +47,7 @@ import { readRegistry } from './liveness.mjs'
 // "a local process that parks its gates on this server", which is exactly what it is not.
 //
 // Consumers read this field tolerantly — `fleet-sessions.py`'s `spawn_mode` passes it through and
-// `session-liveness.py` does not read it — and `unobservedPatch` answers the generic
+// `liveness-oracle.py` does not read it — and `unobservedPatch` answers the generic
 // non-interactive reason for every mode but `interactive`, so a new value inherits a correct-if-
 // coarse reason rather than a wrong one. Checked before adding, not assumed.
 export const MODES = ['interactive', 'headless', 'cluster', 'a2a']

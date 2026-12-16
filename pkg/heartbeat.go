@@ -69,7 +69,7 @@ type HeartbeatReader interface {
 }
 
 // HeartbeatRowReader reads ONE heartbeat row by session id — the per-id route
-// `session-liveness.py --check` confirms a list miss against before licensing
+// `liveness-oracle.py --check` confirms a list miss against before licensing
 // ABSENT.
 //
 // A 404 is `found=false` with a nil error: the store answered and holds no row
