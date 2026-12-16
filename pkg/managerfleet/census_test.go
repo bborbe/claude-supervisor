@@ -98,7 +98,7 @@ func (r *indexRows) ListVault(
 // Page serves one record's typed frontmatter, as the task record endpoint does.
 func (r *indexRows) Page(
 	_ context.Context,
-	kind, id string,
+	kind, id, _ string,
 ) (pkg.VaultAPIPage, error) {
 	if r.err != nil {
 		return pkg.VaultAPIPage{}, r.err

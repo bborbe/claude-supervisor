@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/session-liveness.py — the endpoint-only liveness instrument.
+"""Tests for scripts/liveness-oracle.py — the endpoint-only liveness instrument.
 
 Liveness is answered by the attention store's `session-heartbeat` endpoint alone (since
 2026-10-08; the registry read moved to `session-identity.py`, whose own suite is
@@ -51,7 +51,7 @@ DEAD_PID = 4194303
 
 def load():
     spec = importlib.util.spec_from_file_location(
-        "session_liveness", os.path.join(os.path.dirname(_HERE), "session-liveness.py")
+        "session_liveness", os.path.join(os.path.dirname(_HERE), "liveness-oracle.py")
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -59,16 +59,16 @@ def load():
 
 
 def load_from(directory):
-    """Load a COPY of `session-liveness.py` placed alone in `directory`.
+    """Load a COPY of `liveness-oracle.py` placed alone in `directory`.
 
     The sibling imports (`live-workers.py`, `session-identity.py`) resolve against the script's
     OWN directory, so a copy in an otherwise empty directory is how a case makes one of them
     unimportable without touching the real tree — the same isolation rule the fixture, registry
     and heartbeat store follow.
     """
-    with open(os.path.join(os.path.dirname(_HERE), "session-liveness.py"), encoding="utf-8") as src:
+    with open(os.path.join(os.path.dirname(_HERE), "liveness-oracle.py"), encoding="utf-8") as src:
         text = src.read()
-    dst = os.path.join(directory, "session-liveness.py")
+    dst = os.path.join(directory, "liveness-oracle.py")
     with open(dst, "w", encoding="utf-8") as out:
         out.write(text)
     spec = importlib.util.spec_from_file_location("session_liveness_isolated", dst)
@@ -111,6 +111,11 @@ class SessionLiveness(unittest.TestCase):
         os.makedirs(os.path.join(self.config, "projects", "-some-project"))
         self._prior_config_env = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = self.config
+        # The wrapper oracle is the verdict source in production; isolated to a dead port so
+        # this suite exercises the store read (`_check`) the fixture stubs, not the local
+        # daemon's live fleet — a real session id would otherwise decide the fixture's verdict.
+        self._prior_oracle_env = os.environ.get("WRAPPER_LIVENESS_ORACLE_URL")
+        os.environ["WRAPPER_LIVENESS_ORACLE_URL"] = dead_url()
 
     def transcript(self, session_id, idle_seconds, project="-some-project"):
         """A transcript for `session_id`, last written `idle_seconds` ago."""
@@ -136,6 +141,10 @@ class SessionLiveness(unittest.TestCase):
             os.environ.pop("SUPERVISOR_HEARTBEAT_DIR", None)
         else:
             os.environ["SUPERVISOR_HEARTBEAT_DIR"] = self._prior_heartbeat_env
+        if self._prior_oracle_env is None:
+            os.environ.pop("WRAPPER_LIVENESS_ORACLE_URL", None)
+        else:
+            os.environ["WRAPPER_LIVENESS_ORACLE_URL"] = self._prior_oracle_env
         self.tmp.cleanup()
 
     def plant(self, session_id, pid=None, name="synth", **extra):

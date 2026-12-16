@@ -43,7 +43,7 @@ func startTickJobs(
 	vaultProbeInterval time.Duration,
 ) {
 	// The topic tier's liveness probes answer from the in-process oracle, not
-	// `session-liveness.py`. The sources are the daemon's own — the same registry,
+	// `liveness-oracle.py`. The sources are the daemon's own — the same registry,
 	// heartbeat store, process table and transcript tree the `/liveness/oracle`
 	// route reads — so one definition of liveness serves both.
 	keepaliveOracleSources = pkg.OracleProbeSources{
@@ -454,7 +454,15 @@ func newKeepaliveProcedures(
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
 			Release: pkg.NewParkEventRelease(parkEventRunner()),
-			Resume:  newDueParkResume(keepaliveVaultAPI, filtered, act),
+			// A resumed watch is re-armed on its own slug so it leaves the due
+			// set until its new re-check instant. Without this the resume
+			// consumes nothing and the same watch fires every tick.
+			Repark: pkg.NewParkEventRepark(
+				parkEventRunner(),
+				dueParkRecheck(now),
+				dueParkVaultName(filtered),
+			),
+			Resume: newDueParkResume(keepaliveVaultAPI, filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
@@ -894,6 +902,35 @@ func newDueParkResume(
 			return errors.Wrapf(ctx, lookupErr, "due-park task %q could not be looked up", task)
 		}
 		return errors.Errorf(ctx, "due-park task %q found in no vault", task)
+	}
+}
+
+// dueParkRecheck is the instant a resumed watch is re-parked to: the park
+// threshold from now. `register --recheck` is required and `--repark` sets the
+// instant unconditionally, so the tick computes it from the one threshold home.
+func dueParkRecheck(now libtime.CurrentDateTimeGetter) func() string {
+	return func() string {
+		return parkevent.Iso(now.Now().Time().Add(time.Duration(parkevent.ThresholdSeconds) * time.Second))
+	}
+}
+
+// dueParkVaultName resolves the vault NAME holding the task by the same
+// first-hit scan newDueParkResume opens it with, so a re-park's vault writes
+// (the task's `defer_date` and park record) land in that vault rather than
+// vault-cli's default.
+func dueParkVaultName(filtered []pkg.Vault) func(context.Context, string) (string, error) {
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+	return func(ctx context.Context, task string) (string, error) {
+		for _, vault := range filtered {
+			dir, err := folderFor(ctx, vault)
+			if err != nil || dir == "" {
+				continue
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, task+".md")); statErr == nil {
+				return vault.Name, nil
+			}
+		}
+		return "", errors.Errorf(ctx, "due-park task %q found in no vault for re-park", task)
 	}
 }
 

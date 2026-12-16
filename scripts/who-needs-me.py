@@ -2794,8 +2794,8 @@ def pane_read_refusal(subject="record can be proven live",
 
     `subject` and `consequence` are the only parts that differ between callers — the
     sentence itself is one definition, so a wording fix cannot leave a sibling asserting
-    the claim this exists to retire. `who-needs-my-help.py` and `manager-menu-footer.py`
-    both call this rather than carrying a copy.
+    the claim this exists to retire. `who-needs-my-help.py` and the menu-footer consumer both call this rather than
+    carrying a copy.
     """
     kind = pane_read_failure()
     if kind == PANE_FAIL_TIMEOUT:
@@ -3077,7 +3077,7 @@ def main():
         # in-process SDK headless worker holds no registry entry at all (this file's
         # own `current_session_name()` says so: "0 of 21 in the registry"), so a
         # `CLOSERS` section built from the registry alone still carried no row for
-        # exactly the sessions this channel exists for. `session-liveness.py --list`
+        # exactly the sessions this channel exists for. `liveness-oracle.py --list`
         # is the plugin's one reader over that store and lists endpoint-only rows
         # too, so it is the population source. Paid only here, inside the opt-in
         # section: the default render must not buy a subprocess and an HTTP read.

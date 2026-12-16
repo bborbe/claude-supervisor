@@ -63,7 +63,7 @@
       }
     },
     "owner_live": {
-      "description": "Producer: `session-liveness.py --list`. Null is 'not asked' — a fleet sentinel has no manager to ask about, and a subject with no live manager is null, not false.",
+      "description": "Producer: `liveness-oracle.py --list`. Null is 'not asked' — a fleet sentinel has no manager to ask about, and a subject with no live manager is null, not false.",
       "type": [
         "boolean",
         "null"
@@ -147,7 +147,7 @@
       "minLength": 1
     },
     "liveness": {
-      "description": "Producer: `GET /api/1.0/liveness` (`live` -> LIVE, `not-live` -> ABSENT; a session the endpoint does not list, or a failed read, is UNKNOWN, never ABSENT), plus `none` for a row that carries no session id at all. AMBIGUOUS and MALFORMED retired 2026-11-19 with the `session-liveness.py --check` subprocess they decoded.",
+      "description": "Producer: `GET /api/1.0/liveness` (`live` -> LIVE, `not-live` -> ABSENT; a session the endpoint does not list, or a failed read, is UNKNOWN, never ABSENT), plus `none` for a row that carries no session id at all. AMBIGUOUS and MALFORMED retired 2026-11-19 with the `liveness-oracle.py --check` subprocess they decoded.",
       "enum": [
         "LIVE",
         "ABSENT",

@@ -30,7 +30,7 @@ python3 "$P/subject-reap.py" --post-cards
 It scans every configured vault's `goals_dir` and `topics_dir`, keeps the pages whose
 `status` is `completed` or `aborted`, joins each to the manager recorded on it
 (`claude_session_id`, falling back to the retired `manager_session_id`), and probes that id
-with `session-liveness.py --check`. The three-read order and the fail-closed split live in
+with `liveness-oracle.py --check`. The three-read order and the fail-closed split live in
 that script's header — do not restate them here and do not re-implement the probe.
 
 ⚠️ **One reap line per candidate, and `SUMMARY reap=<n>` is the round's reading.** Paste
@@ -41,7 +41,7 @@ name**.
 ⚠️ **The script resolves the roster name; never compose one.** `SendMessage` takes the
 exact name the live roster reports, and a manager's name is not derivable from its page —
 the page title, the subject title and the session name are three different strings and only
-the last is deliverable. `subject-reap.py` therefore reads `session-liveness.py --list
+the last is deliverable. `subject-reap.py` therefore reads `liveness-oracle.py --list
 --json` once and puts the name in the line's `SendMessage <name>:` slot. ⚠️ **A line whose
 slot still holds a session id is UNaddressable** — the roster read failed, so report the
 row as unaddressable and send nothing; a name guessed from the page is a reap that lands

@@ -32,7 +32,7 @@ func (f *openPageIndex) ListVault(
 
 func (f *openPageIndex) Page(
 	_ context.Context,
-	kind, id string,
+	kind, id, _ string,
 ) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err

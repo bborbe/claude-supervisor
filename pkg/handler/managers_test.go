@@ -45,7 +45,7 @@ func (r fixedRows) ListVault(
 
 // Page answers an empty record: the census reads a subject's fields from the row,
 // so no spec here needs a page body.
-func (r fixedRows) Page(_ context.Context, _, _ string) (pkg.VaultAPIPage, error) {
+func (r fixedRows) Page(_ context.Context, _, _, _ string) (pkg.VaultAPIPage, error) {
 	return pkg.VaultAPIPage{}, nil
 }
 
