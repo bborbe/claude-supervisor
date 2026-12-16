@@ -9,19 +9,12 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/closeline"
 	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
-
-// supervisorScriptsRel is the plugin clone's scripts directory, relative to the
-// home directory. The clone is NOT installed in the YOLO container, so every
-// test that would spawn one of these scripts injects a fake ExitRunner instead.
-const supervisorScriptsRel = ".claude/plugins/marketplaces/claude-supervisor/scripts"
 
 // ExitRunner runs one command and reports its stdout and its exit code.
 //
@@ -48,15 +41,6 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 		return stdout.Bytes(), exitErr.ExitCode(), nil
 	}
 	return stdout.Bytes(), -1, err
-}
-
-// scriptsDir resolves the supervisor scripts directory once per call.
-func scriptsDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, supervisorScriptsRel)
 }
 
 // CloserOf returns the session's newest-closer verdict in the closer vocabulary:
