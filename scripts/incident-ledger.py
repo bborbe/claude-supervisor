@@ -240,7 +240,7 @@ def _live_rows():
     # ⚠️ **`degraded=` is NOT a veto, and treating it as one disables the gate.** The
     # producer marks a row `degraded` when the session IS in the identity registry but
     # the endpoint holds NO live heartbeat row for it (`degraded: not row` on the
-    # registry loop, `False` on the endpoint-only loop, `session-liveness.py`
+    # registry loop, `False` on the endpoint-only loop, `liveness-oracle.py`
     # `_list_payload`). The row is therefore PRESENT and its session is live, merely
     # uncorroborated — so the count says nothing about a session MISSING from the set.
     # Measured 2026-10-29 on a healthy fleet: `rows=45 registry_live=43 degraded=7` —

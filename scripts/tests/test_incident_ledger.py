@@ -873,7 +873,7 @@ class TestStall(Base):
     which a self-counting implementation turns into 2 and opens on.
 
     ⚠️ **The liveness probe is stubbed, and the default is "these sessions are
-    live".** `live_sessions()` shells out to `session-liveness.py`, so an unstubbed
+    live".** `live_sessions()` shells out to `liveness-oracle.py`, so an unstubbed
     run would answer from the host's real fleet — a test whose verdict depends on
     which sessions happen to be running. The default set keeps the pre-existing
     cases on the filter's happy path, and the gone/absent cases set it themselves.
@@ -1095,7 +1095,7 @@ class TestLiveSessions(Base):
 
     ⚠️ **This suite exists because the stall tests stub `live_sessions` wholesale**,
     so the parse had no coverage at all. That is the worst place to have none: a
-    change in `session-liveness.py`'s output shape makes the function return `None`,
+    change in `liveness-oracle.py`'s output shape makes the function return `None`,
     the caller fails OPEN, and the gate is silently off while every other test stays
     green.
 

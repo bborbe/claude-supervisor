@@ -48,7 +48,7 @@ def _spawn_ledger():
 
     ⚠️ **The ledger moved to the attention store's endpoint on 2026-10-14, and this module
     DELEGATES rather than reading the store itself.** `spawn-ledger.py` was extracted so
-    `worker-sessions.py` and `session-liveness.py` could share one reader; this module
+    `worker-sessions.py` and `liveness-oracle.py` could share one reader; this module
     must not grow a second endpoint client, which would recreate exactly the drift the
     extraction removed. What it does NOT adopt is that module's `None`-on-unreadable
     answer — see `load_ledger_checked` for why the two callers need different ones.

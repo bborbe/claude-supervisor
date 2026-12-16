@@ -953,7 +953,7 @@ class FourStateTest(Base):
     def test_an_unprovable_shell_session_is_not_a_bare_shell(self):
         # `alive: None` is "cannot tell" — the pid is occupied but the record
         # carries no usable `procStart`, so identity cannot be established. That
-        # is never death (`session-liveness.py`: UNKNOWN != ABSENT), so the row
+        # is never death (`liveness-oracle.py`: UNKNOWN != ABSENT), so the row
         # must not be handed to the operator as a close candidate.
         self.fleet.add("s-shell-unknown", 322, "", status="shell", alive=None,
                        name="Unknown Shell")

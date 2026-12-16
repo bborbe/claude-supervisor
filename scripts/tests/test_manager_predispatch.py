@@ -146,7 +146,7 @@ DISPOSITION_MARKER = "Non-bucket dispositions"
 def live_proc_start(pid):
     """`pid`'s real start time as the registry writes `procStart` — ctime, UTC.
 
-    A planted record needs this to be realistic. `session-liveness.py` now proves the pid
+    A planted record needs this to be realistic. `liveness-oracle.py` now proves the pid
     belongs to the recorded session by comparing `procStart` against the live holder's
     `ps -o lstart=`, so a fixture that omits the field is UNKNOWN by design — the
     missing-field path, not the live one these tests mean to exercise.

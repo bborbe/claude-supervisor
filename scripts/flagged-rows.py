@@ -368,7 +368,7 @@ def template_role(text, template_root):
 
 #: The wrapper's authoritative per-session liveness route.
 #:
-#: This replaced `session-liveness.py --list`/`--check`: the wrapper owns the
+#: This replaced `liveness-oracle.py --list`/`--check`: the wrapper owns the
 #: registry, its own child table and the heartbeat store, so it is the single
 #: derivation. Overridable so a test can point the consumer at a stub — the
 #: follow-the-endpoint test is what proves this consumer reads it.
@@ -426,7 +426,7 @@ def live_sessions():
 
     ⚠️ **The name comes from the verdict itself.** `/api/1.0/liveness` carries `name`
     (from the registry's tab title) since `bborbe/claude-wrapper#131`, so this no
-    longer needs `session-liveness.py --list` for the identity map. A child-table
+    longer needs `liveness-oracle.py --list` for the identity map. A child-table
     verdict carries no name (the registry is the only source), so it contributes no
     entry to the name set — which is correct: `live_session_names` skips empties, and
     a name is an identity match, so inventing one would be a false match.
@@ -862,7 +862,7 @@ def subject_sid(ctx, vault, kind, name):
 def subject_liveness(ctx, vault, kind, name):
     """`true` / `false` / `null` for one subject's recorded manager session.
 
-    `session-liveness.py --check` on the owner page's `claude_session_id` — the
+    `liveness-oracle.py --check` on the owner page's `claude_session_id` — the
     section's own "treat it as a lead only, never as a verdict" table: `true` or
     `false` when it answers, `null` when it answers UNKNOWN / AMBIGUOUS / MALFORMED.
     A subject with NO recorded manager session is `false` — absence is a fact, an
@@ -969,7 +969,7 @@ def resolve_branch(kind, role, sid, live, pane, chain_live, block,
     """The ordered predicate list — first match wins, so the set is a partition.
 
     `unknown` outranks everything: an unanswerable probe must never be folded into
-    "not live", which is the double-writer `session-liveness.py` forbids.
+    "not live", which is the double-writer `liveness-oracle.py` forbids.
 
     `degraded` is the one exception to that ranking, and it does not weaken it. When
     the registry read SUCCEEDED (`registry_ok`), the owner is known even though the
