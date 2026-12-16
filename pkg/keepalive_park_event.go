@@ -63,6 +63,25 @@ type DueParkTask struct {
 	// Live is the strongest liveness word across the watch members naming the
 	// task: `yes` > `unknown` > `no`. `unknown` when no word was recorded.
 	Live string
+	// Watches are the due watches that carry this task, sorted by slug, one
+	// entry per watch. A watch whose several member sessions name the task
+	// appears once, with its lowest-sorted member session.
+	Watches []DueParkWatchRef
+}
+
+// DueParkWatchRef names one due watch that carries a task and one of the
+// watch's member sessions that named it.
+//
+// ⚠️ **A task can be carried by several watches** — several sessions parked on
+// the same task — and a re-park is per watch record, so the tick needs each
+// watch's own slug. The slug cannot be re-derived from the task name: it is a
+// digest of the event description.
+type DueParkWatchRef struct {
+	// Slug is the watch's own name (`due --json`'s `slug`).
+	Slug string
+	// Session is a member session of that watch that names the task; the
+	// re-park passes it as `--session`, so the watch's membership is unchanged.
+	Session string
 }
 
 // DueTasks returns the distinct task names across every due watch, sorted.
@@ -85,7 +104,7 @@ func (d ParkEventDue) DueTasks() []string {
 }
 
 // DueTaskRows returns every due task with the liveness word of its parked
-// member sessions, sorted by task name.
+// member sessions and the watches that carry it, sorted by task name.
 //
 // ⚠️ **A task carried by several watches takes the STRONGEST liveness word** —
 // `yes` outranks `unknown` outranks `no` — so one live member withholds the
@@ -96,16 +115,35 @@ func (d ParkEventDue) DueTasks() []string {
 // ⚠️ **An absent or unrecognised word reads `unknown`, never `no`.** Only a
 // positive `no` authorises a resume; folding a missing word into `no` is the
 // liveness-contract violation that records a live session as abandoned.
+//
+// ⚠️ **Each watch's own slug rides along** (`Watches`), one entry per watch
+// that carries the task: the tick re-parks every such watch on its own slug
+// after the resume, and a slug cannot be re-derived from the task name.
 func (d ParkEventDue) DueTaskRows() []DueParkTask {
 	live := map[string]string{}
+	watches := map[string][]DueParkWatchRef{}
 	seen := map[string]struct{}{}
 	for _, watch := range d.Due {
+		members := map[string][]string{}
 		for session, task := range watch.Tasks {
 			if task == "" {
 				continue
 			}
+			members[task] = append(members[task], session)
+		}
+		tasks := make([]string, 0, len(members))
+		for task := range members {
+			tasks = append(tasks, task)
+		}
+		sort.Strings(tasks)
+		for _, task := range tasks {
 			seen[task] = struct{}{}
-			live[task] = foldLiveness(live[task], watch.Live[session])
+			sessions := members[task]
+			sort.Strings(sessions)
+			watches[task] = append(watches[task], DueParkWatchRef{Slug: watch.Slug, Session: sessions[0]})
+			for _, session := range sessions {
+				live[task] = foldLiveness(live[task], watch.Live[session])
+			}
 		}
 	}
 	names := make([]string, 0, len(seen))
@@ -115,7 +153,9 @@ func (d ParkEventDue) DueTaskRows() []DueParkTask {
 	sort.Strings(names)
 	rows := make([]DueParkTask, 0, len(names))
 	for _, task := range names {
-		rows = append(rows, DueParkTask{Task: task, Live: live[task]})
+		refs := watches[task]
+		sort.Slice(refs, func(i, j int) bool { return refs[i].Slug < refs[j].Slug })
+		rows = append(rows, DueParkTask{Task: task, Live: live[task], Watches: refs})
 	}
 	return rows
 }
