@@ -244,11 +244,15 @@ ROOT_NAME = "Fleet Manager"
 # filesystem-safe slug of the goal. The slug carries a digest of the exact goal name so two
 # goals whose slugs would collide ("A/B" and "A B") cannot share a file; they are different
 # asks with different dedup keys.
-STATE_DIR = os.path.join(
+_DEFAULT_STATE_DIR = os.path.join(
     os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"),
     "claude-supervisor",
     "manager-propose",
 )
+STATE_DIR = _DEFAULT_STATE_DIR
+#: Where the declined-ask state lived before the move off `~/.claude/state`. Read as a
+#: fallback when the moved file does not exist yet; writes always land at STATE_DIR.
+LEGACY_STATE_DIR = os.path.expanduser("~/.claude/state/manager-propose")
 
 # Where the tier resolution records which manager a session is — `subject`, `branch` and
 # `vault`, written at spawn by the same code that decides the tier. Resolved the way
@@ -834,6 +838,10 @@ def load_state(key):
     step file does not enumerate. Same contract, same reason, as `pkg/undertargetstate`.
     """
     path = state_path(key)
+    if not os.path.exists(path) and STATE_DIR == _DEFAULT_STATE_DIR:
+        legacy = os.path.join(LEGACY_STATE_DIR, key_slug(key) + ".json")
+        if os.path.exists(legacy):
+            path = legacy
     if not os.path.exists(path):
         return None, None
     try:
