@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/deferteardown"
 )
 
@@ -38,7 +42,7 @@ func deferTeardownDeps() deferteardown.MainDeps {
 		Now:    time.Now,
 		ResolveSubject: func(sessionID, vaultRoot string) []string {
 			return deferteardown.ResolveSubject(
-				sessionID, vaultRoot,
+				sessionID,
 				func(sid string) map[string]any {
 					dir := os.Getenv(deferteardown.ManagerDirEnv)
 					if dir == "" {
@@ -54,61 +58,11 @@ func deferTeardownDeps() deferteardown.MainDeps {
 					}
 					return rec
 				},
-				func(dir string) []string {
-					entries, err := os.ReadDir(dir)
-					if err != nil {
-						return nil
-					}
-					names := make([]string, 0, len(entries))
-					for _, entry := range entries {
-						names = append(names, entry.Name())
-					}
-					return names
-				},
-				func(path string) (map[string]string, string) {
-					raw, err := os.ReadFile(path)
-					if err != nil {
-						return map[string]string{}, ""
-					}
-					return deferteardown.Frontmatter(string(raw))
-				},
+				newVaultAPIPages(vaultRoot),
 			)
 		},
-		// ⚠️ **The root is the caller's, never a constant.** This closure used to pass "/", which
-		// built "//25 Tasks/<name>.md" for every lookup: nothing resolved, the tree was always
-		// empty, and every teardown closed nothing while reporting `all closed`. Measured
-		// 2026-12-14 — a dry-run over a topic with seven session-carrying rows returned none.
-		Find: func(root, kind, name string) string {
-			return deferteardown.FindPage(root, kind, name, func(path string) bool {
-				info, err := os.Stat(path)
-				return err == nil && !info.IsDir()
-			})
-		},
-		ListPages: func(root, kind string) []string {
-			for _, dir := range deferteardown.SubjectDirs[kind] {
-				entries, err := os.ReadDir(filepath.Join(root, dir))
-				if err != nil {
-					continue
-				}
-				names := make([]string, 0, len(entries))
-				for _, entry := range entries {
-					if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-						continue
-					}
-					names = append(names, strings.TrimSuffix(entry.Name(), ".md"))
-				}
-				if len(names) > 0 {
-					return names
-				}
-			}
-			return nil
-		},
-		ReadPage: func(path string) (map[string]string, string) {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return map[string]string{}, ""
-			}
-			return deferteardown.Frontmatter(string(raw))
+		Pages: func(vaultRoot string) deferteardown.PageReader {
+			return newVaultAPIPages(vaultRoot)
 		},
 		IsLive: func(sessionID string) (bool, bool) {
 			return deferteardown.IsLive(func(sid string) (string, string, error) {
@@ -144,4 +98,157 @@ func deferTeardownDeps() deferteardown.MainDeps {
 			return deferteardown.ClassifyClose(stdout.String(), stderr.String(), code, dryRun)
 		},
 	}
+}
+
+// vaultAPIPages is the defer-teardown's vault reader, backed by vault-api.
+//
+// Rows are listed once per kind and cached for the run; each resolved page is
+// fetched as its typed document, so no frontmatter fence is parsed on this side.
+type vaultAPIPages struct {
+	client    pkg.HTTPVaultAPIClient
+	vaultRoot string
+	ctx       context.Context
+
+	rowsByKind    map[string][]pkg.VaultAPIRow
+	vaultResolved bool
+	vaultName     string
+	vaultErr      error
+	err           error
+}
+
+// Err reports the first vault-api failure this reader hit.
+//
+// A read that failed must never read as "no page": the teardown would then
+// walk an empty tree and report `all closed` with exit 0. closeCommand checks
+// this after the tree walk and fails closed.
+func (p *vaultAPIPages) Err() error { return p.err }
+
+func (p *vaultAPIPages) fail(err error) {
+	if err != nil && p.err == nil {
+		p.err = err
+	}
+}
+
+func newVaultAPIPages(vaultRoot string) *vaultAPIPages {
+	return &vaultAPIPages{
+		client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		vaultRoot:  vaultRoot,
+		ctx:        context.Background(),
+		rowsByKind: map[string][]pkg.VaultAPIRow{},
+	}
+}
+
+// Page returns the named subject's fields.
+func (p *vaultAPIPages) Page(kind, name string) (deferteardown.PageInfo, bool) {
+	rows, err := p.rows(kind)
+	if err != nil {
+		return deferteardown.PageInfo{}, false
+	}
+	for _, row := range rows {
+		if row.Title != name {
+			continue
+		}
+		doc, err := p.client.Page(p.ctx, kind, row.ID)
+		if err != nil {
+			p.fail(err)
+			return deferteardown.PageInfo{}, false
+		}
+		return deferteardown.PageInfo{
+			SessionID: row.SessionID,
+			Status:    row.Status,
+			Topics:    doc.TopicTags(),
+			Body:      doc.Body,
+		}, true
+	}
+	return deferteardown.PageInfo{}, false
+}
+
+// PageNames returns every page name of one kind.
+func (p *vaultAPIPages) PageNames(kind string) []string {
+	rows, err := p.rows(kind)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Title)
+	}
+	return names
+}
+
+// SessionTasks returns every task page that records a claude_session_id.
+func (p *vaultAPIPages) SessionTasks() []deferteardown.SessionTask {
+	rows, err := p.rows("task")
+	if err != nil {
+		return nil
+	}
+	out := make([]deferteardown.SessionTask, 0, len(rows))
+	for _, row := range rows {
+		if row.SessionID == "" {
+			continue
+		}
+		out = append(out, deferteardown.SessionTask{
+			Name:      row.Title,
+			SessionID: row.SessionID,
+			Status:    row.Status,
+		})
+	}
+	return out
+}
+
+func (p *vaultAPIPages) rows(kind string) ([]pkg.VaultAPIRow, error) {
+	if cached, ok := p.rowsByKind[kind]; ok {
+		return cached, nil
+	}
+	vault, err := p.vaultNameForRoot()
+	if err != nil {
+		p.fail(err)
+		return nil, err
+	}
+	rows, err := p.client.ListVault(p.ctx, kind, vault)
+	if err != nil {
+		p.fail(err)
+		return nil, err
+	}
+	p.rowsByKind[kind] = rows
+	return rows, nil
+}
+
+// vaultNameForRoot resolves the vault NAME for the --vault-root PATH.
+//
+// ListVault filters on a vault name, so passing the path straight through
+// returns an empty row set that reads as "no page here" — which would silently
+// disarm the teardown. An unmatched root is an error, never an empty vault.
+func (p *vaultAPIPages) vaultNameForRoot() (string, error) {
+	if p.vaultResolved {
+		return p.vaultName, p.vaultErr
+	}
+	p.vaultResolved = true
+	vaults, err := pkg.NewVaultAPILister(p.client).List(p.ctx)
+	if err != nil {
+		p.vaultErr = err
+		return "", err
+	}
+	want := realPath(p.vaultRoot)
+	for _, vault := range vaults {
+		if realPath(vault.Path) == want {
+			p.vaultName = vault.Name
+			return p.vaultName, nil
+		}
+	}
+	p.vaultErr = errors.Errorf(p.ctx, "no configured vault is rooted at %q", p.vaultRoot)
+	return "", p.vaultErr
+}
+
+// realPath resolves a path through symlinks so a vault configured under ~ or a
+// symlinked root still matches the path a caller passed.
+func realPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	return abs
 }

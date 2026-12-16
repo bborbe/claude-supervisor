@@ -49,7 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: `scripts/drive-ledger.py` on 2026-12-14. An ABSOLUTE default, never a bare name: a
 #: launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
 #: `claude-wrapper` does not resolve. `CLAUDE_WRAPPER_BIN` is the seam a test (or a host
-#: with a non-standard install) overrides — the same convention `flagged-blockers.py`
+#: with a non-standard install) overrides — the same convention `flagged-blockers`
 #: and `fleet-keeper` use.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"

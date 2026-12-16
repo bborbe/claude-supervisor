@@ -66,14 +66,6 @@ def load(receipt_dir, liveness_dir):
     return mod
 
 
-def load_module(name, path):
-    """Import a sibling script by path — the producers are hyphenated, not packages."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def render_table(header, rows):
     """A frame rendered by the real producer, `box-table.py`, over its own stdin contract."""
     return subprocess.run(
@@ -1886,97 +1878,6 @@ class KeepAliveVerdicts(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.cli("--record-verdict", "--subject", "Fleet Manager", "--branch", "fleet",
                      "--goal", "g", "--vault", "/v", "--verdict", "resume")
-
-    # --- the producer ------------------------------------------------------------
-
-    def test_the_probe_writes_the_verdict_onto_the_receipt(self):
-        self.full_round()
-        k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        err = io.StringIO()
-        with redirect_stderr(err):
-            k.record_on_receipt(self.topic, self.GOAL, self.VAULT, "resume", "sid-1")
-        self.assertEqual(err.getvalue(), "")
-        rc, out = self.check()
-        self.assertEqual(rc, self.m.EXIT_SKIPPED)
-        self.assertIn("`resume` verdict has no outcome", out)
-
-    def test_a_receipt_fault_warns_and_never_raises(self):
-        # No `--start`: the write is refused, and the probe must still answer its verdict.
-        k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        err = io.StringIO()
-        with redirect_stderr(err):
-            k.record_on_receipt(self.topic, self.GOAL, self.VAULT, "resume", "sid-1")
-        self.assertIn("not recorded", err.getvalue())
-
-    def test_probe_and_receipt_agree_on_the_resume_path(self):
-        # The Python probe writes at `state_path`; the receipt proves the stamp through the
-        # Go helper. One store, one path — a stamp the probe wrote must be the one the
-        # receipt reads.
-        k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        p = k.state_path(self.VAULT, self.GOAL, "goal")
-        with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"resumes": [1.0], "sessions": [[1.0, "sid-1"]]}, fh)
-        self.assertEqual(self.m.keepalive_resume_rows(self.VAULT, self.GOAL), [(1.0, "sid-1")])
-
-    def test_a_symlinked_vault_spelling_is_the_same_store(self):
-        k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        real = os.path.join(self.arts.name, "private-personal")
-        os.makedirs(real)
-        link = os.path.join(self.arts.name, "Personal")
-        os.symlink(real, link)
-        self.assertEqual(k.resume_path(link, self.GOAL), k.resume_path(real, self.GOAL))
-
-    # --- the probe's own CLI, end to end in-process ----------------------------------
-
-    def probe(self, liveness, loop, stamps=0, sid="sid-9"):
-        """Run `topic-keepalive.py main(... --receipt)` against a one-topic vault.
-
-        The receipt is the TOPIC round's own: a goal manager owes its own goal's outcome
-        through its own round, so this probe's subject is the topic itself.
-        """
-        k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        vault = os.path.join(self.arts.name, "vault")
-        os.makedirs(os.path.join(vault, "23 Topics"), exist_ok=True)
-        with open(os.path.join(vault, "23 Topics", f"{self.topic}.md"), "w", encoding="utf-8") as fh:
-            fh.write(f"---\nclaude_session_id: {sid}\n---\nbody\n")
-        if stamps:
-            p = k.state_path(vault, self.topic, "topic")
-            with open(p, "w", encoding="utf-8") as fh:
-                json.dump({"resumes": [time.time() - 60] * stamps}, fh)
-        k.session_verdict = lambda _sid: liveness
-        k.cadence_state_detail = lambda _subject, _branch="goal", _vault="": (loop, "")
-        out = io.StringIO()
-        with redirect_stdout(out):
-            rc = k.main(["--vault", vault, "--subject", self.topic, "--branch", "topic",
-                         "--receipt", self.topic])
-        return rc, out.getvalue().splitlines()
-
-    def owed(self):
-        return self.m.read_receipt(self.m.slug(self.topic)).get("keepalive") or []
-
-    def test_the_probe_owes_a_resume_and_keeps_its_two_line_output(self):
-        self.full_round()
-        rc, lines = self.probe("ABSENT", "STALE")
-        self.assertEqual((rc, lines[0], len(lines)), (0, "resume", 2))
-        self.assertEqual([(e["verdict"], e["session"]) for e in self.owed()], [("resume", "sid-9")])
-        self.assertEqual(self.check()[0], self.m.EXIT_SKIPPED)
-
-    def test_the_probe_owes_a_restart(self):
-        self.full_round()
-        rc, lines = self.probe("LIVE", "STALE")
-        self.assertEqual((lines[0], len(lines)), ("restart", 2))
-        self.assertEqual([e["verdict"] for e in self.owed()], ["restart"])
-
-    def test_jump_leave_and_crash_loop_owe_nothing(self):
-        for liveness, loop, stamps, verdict in (("LIVE", "OK", 0, "jump"),
-                                               ("ABSENT", "STOPPED", 0, "leave"),
-                                               ("ABSENT", "STALE", 3, "crash-loop")):
-            with self.subTest(verdict=verdict):
-                self.full_round()
-                _rc, lines = self.probe(liveness, loop, stamps)
-                self.assertEqual(lines[0], verdict)
-                self.assertEqual(self.owed(), [])
-                self.assertEqual(self.check(), (0, ""))
 
 
 class RearmShapeReadsEpochsOnly(unittest.TestCase):

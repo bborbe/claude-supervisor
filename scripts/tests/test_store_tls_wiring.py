@@ -31,7 +31,7 @@ CLIENTS = (
     "pod-attention.py",
     "reap-idle-headless.py",
     "restart-precheck.py",
-    "session-liveness.py",
+    "liveness-oracle.py",
     "session-role.py",
     "spawn-ledger.py",
     "who-needs-me.py",

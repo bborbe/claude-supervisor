@@ -55,8 +55,15 @@ type Tick struct {
 	Fleet  FleetSource
 	// Kills reads the startup-kill count; nil, or a nil result, omits the
 	// series rather than publishing a zero.
-	Kills  func() *int
-	Pusher Pusher
+	Kills func() *int
+	// KillsPath is the wrapper log the startup-kill counter reads when Kills is
+	// nil. The tick reads it incrementally through a StartupKillReader: only the
+	// bytes appended since the previous tick are parsed, instead of re-scanning
+	// the multi-gigabyte log on every tick.
+	KillsPath string
+	// killsReader is the lazily built incremental reader for KillsPath.
+	killsReader *StartupKillReader
+	Pusher      Pusher
 	// Buffer holds the rendered payloads a failed push could not land. Nil
 	// disables buffering: a failed push is then lost, exactly as before.
 	Buffer *Buffer
@@ -231,10 +238,16 @@ func (t *Tick) fleet(ctx context.Context) (*Fleet, int, string) {
 
 // kills reads the startup-kill count, or nil when it is not wired.
 func (t *Tick) kills() *int {
-	if t.Kills == nil {
+	if t.Kills != nil {
+		return t.Kills()
+	}
+	if t.KillsPath == "" {
 		return nil
 	}
-	return t.Kills()
+	if t.killsReader == nil {
+		t.killsReader = &StartupKillReader{Path: t.KillsPath}
+	}
+	return t.killsReader.Count(t.now())
 }
 
 // partialReason composes the partial marker and its reason: the snapshot's own

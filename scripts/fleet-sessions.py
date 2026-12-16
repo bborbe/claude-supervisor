@@ -45,7 +45,7 @@ HOME = Path.home()
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # Both ambient roots resolve PER CALL rather than at import, the way
-# `session-liveness.py`'s `_start_cache_path()` does. The documented run command
+# `liveness-oracle.py`'s `_start_cache_path()` does. The documented run command
 # (`python3 -m unittest discover -s scripts/tests`) loads every test module into ONE
 # process, so an import-time read is already fixed by the time any suite could isolate
 # it — and a suite that reads the machine's real roots answers for the host rather than

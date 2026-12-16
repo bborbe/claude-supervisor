@@ -36,7 +36,7 @@ export const HEARTBEAT_PATH = '/api/1.0/session-heartbeat'
 // the observed tail and refused healthy spawns fleet-wide, so it is 15 s.
 //
 // ⚠️ **Kept EQUAL to `session-ledger.mjs`'s `SESSION_LEDGER_TIMEOUT_MS` and to
-// `session-liveness.py`'s `_HTTP_TIMEOUT` (and `spawn-ledger.py`'s).** The two halves of one count
+// `liveness-oracle.py`'s `_HTTP_TIMEOUT` (and `spawn-ledger.py`'s).** The two halves of one count
 // giving up at different points makes the failure depend on which store was slower, and the
 // refusal then names a channel for a reason that is only about timing.
 export const HEARTBEAT_TIMEOUT_MS = 15000
@@ -44,7 +44,7 @@ export const HEARTBEAT_TIMEOUT_MS = 15000
 // Every row the store serves, or `null` when the read could not run.
 //
 // `endpoint` is resolved from `config.attentionStoreUrl` — the same variable and default
-// `scripts/session-liveness.py` carries (`ATTENTION_STORE_URL`, else `http://localhost:18080`)
+// `scripts/liveness-oracle.py` carries (`ATTENTION_STORE_URL`, else `http://localhost:18080`)
 // — so a store moved once moves everywhere and this file gains no second convention to drift.
 //
 // ⚠️ **`off` is a `null` endpoint, and here that means the cap cannot be counted.** The config

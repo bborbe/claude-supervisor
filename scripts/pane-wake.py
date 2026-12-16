@@ -18,7 +18,7 @@ Per session, in order (the first refusal wins, and every refusal is reported):
   skip:fleet-manager     the session registered as `Fleet Manager`
   skip:pusher            another session registered as `Fleet Pusher…` or `Fleet Triage…`
                          (runs a fleet command; idle between rounds by design)
-  skip:not-live          the session is not in `session-liveness.py --list` as alive
+  skip:not-live          the session is not in `liveness-oracle.py --list` as alive
   skip:no-pane           no pane joins to its pid (headless, or the join failed)
   skip:open-card         an open attention card names it — it is waiting on the operator
   <guard verdict>        any `skip:*` / `error:*` from `pane-wake-guard.py`, including
@@ -306,7 +306,7 @@ def plan(session_ids, *, records, panes, pid_ttys, read, card, state, reason=Non
     its inputs — every read is passed in, so the target selection is testable without a
     fleet.
 
-    `records`: the `session-liveness.py --list --json` rows. `panes`: `{pane_id: {"tty"}}`.
+    `records`: the `liveness-oracle.py --list --json` rows. `panes`: `{pane_id: {"tty"}}`.
     `pid_ttys`: `{pid: tty}`. `read(pane_id)` → screen text. `card(session_id)` → card or None.
     `state(session_id)` → a state string; `guard.STATE_UNREADABLE` when a subject resolved
     but the read failed (refused); or None when NO subject resolved (screen decides).
