@@ -181,11 +181,10 @@ var _ = ginkgo.Describe("DueParkWatchProcedure re-park", func() {
 	})
 })
 
-// ⚠️ SC1's fixture: the whole leg over a real watch store in a temp
-// `PARK_EVENT_STATE_DIR` — the tick reads `due --json`, resumes, and the
-// `register --repark` call moves the watch's `recheck_at` forward and
-// increments `repark_count` by exactly 1, so a subsequent `due --json` no
-// longer lists the watch.
+// ⚠️ The whole leg over a real watch store in a temp `PARK_EVENT_STATE_DIR`:
+// the tick reads `due --json`, resumes, and the `register --repark` call moves
+// the watch's `recheck_at` forward and increments `repark_count` by exactly 1,
+// so a subsequent `due --json` no longer lists the watch.
 var _ = ginkgo.Describe("DueParkWatchProcedure re-park over a fixture watch store", func() {
 	ctx := context.Background()
 
