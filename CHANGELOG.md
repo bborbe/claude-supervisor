@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.507.4
 
 - fix: **the manager-cap count runs the Go `fleet-board` binary instead of `python3 scripts/fleet-board.py`.** `server/manager-sessions.mjs` resolves the binary through `config.fleetBoardCommand` (`FLEET_BOARD_BIN`, else `fleet-board` on PATH), drops the `python3` prefix from the argv, and reports the reader as `fleet-board` in every count-failure message; `server/spawn-mode.mjs` and the manager-cap tests name the Go binary too, and the `ROOT_NAME` parity test reads `pkg/fleetboard/grouping.go`. The Makefile test target builds `cmd/fleet-board` into `.test-bin/fleet-board` and points `FLEET_BOARD_BIN` at it. Task: 5801f547-ccba-47a3-8fb9-7907a531625d
 
