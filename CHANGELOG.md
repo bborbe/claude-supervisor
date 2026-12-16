@@ -10,7 +10,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **`ListFields` falls back to `ListAll` only on `400 unknown_filter`.** A `?fields=…` timeout, a 5xx or a transport error is now surfaced instead of triggering a second 5 s full-list read, so a projection timeout no longer doubles to ~10 s (`vault-api timed out after 5s for tasks` then the `ListAll` timeout). Tests: `pkg/vaultapi_client_fields_fallback_test.go` (one request on timeout, 5xx and transport error; two on `400 unknown_filter`). Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_fields_fallback_test.go`, `CHANGELOG.md`. Task: cab7816d-3860-4ab3-8ff6-144e4bd43426
 - feat: **`manager-menu-footer.py` deleted — the manager-pane modal-footer instrument is Go (`claude-wrapper manager-menu-footer`).** `pkg/menufooter` now carries the CLI (live sweep, `--fixture`, `--self-test`, `--json`) and `pkg/managerrule` carries the manager-arm rule shared by the sweep; existing pure helpers reused. Parity on real input: Python and Go produce byte-identical self-test, fixture (text and JSON), live sweep and JSON outputs, including the unreadable-mux refusal and exit 1; fixture captured from Python before deletion at `pkg/menufooter/testdata/cli.json`. No path-anchored mentions outside CHANGELOG remain. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+
 
 ## v0.507.2
 
