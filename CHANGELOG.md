@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.513.0
 
 - feat: **`escalation-manager` is a `claude-wrapper` subcommand.** `pkg/escalationmanager` resolves which manager owns a task for a blocked `ESCALATION` row, reusing `fleetboard`'s grouping (`BuildGrouping` + `ManagerOnChain`) and `fleetsessions.BuildTaskIndex` rather than re-deriving the tiers. `claude-wrapper escalation-manager [--json] <task title>` keeps the Python's arguments, stdout and exit codes: the manager's registry name or `fleet`, `{"manager": …, "source": …}` for `--json`, and exit 2 with a stderr line that ends `the manager is UNKNOWN, not fleet` on an unreadable registry or a nameless manager session — a failed read never renders `fleet`. Twelve parity cases captured from `scripts/escalation-manager.py` before deletion (`testdata/cmdhelpers/capture_batch26.py` → `escalation_manager.json`) pin the goal manager, topic manager, `managed_by`, task-own-topic, fleet fallback, JSON output, the unreadable-registry refusal and the usage errors. ⚠️ `scripts/escalation-manager.py` and `scripts/tests/test_escalation_manager.py` are NOT deleted yet: `scripts/blocked-row-routing.py` and `scripts/round-detectors.py` still load the Python module, and those callers belong to their own owner tasks. Change set: `pkg/escalationmanager/`, `main_subcmd_escalation_manager.go`, `main_subcmd_escalation_manager_test.go`, `testdata/cmdhelpers/capture_batch26.py`, `testdata/cmdhelpers/escalation_manager.json`, `CHANGELOG.md`. Task: 1e6aeb59-c612-4b0a-b797-c3702b4bbd42
 
