@@ -72,7 +72,7 @@ func (c *fixtureTaskClient) ListVault(
 }
 
 func (c *fixtureTaskClient) Page(
-	_ context.Context, _, id string,
+	_ context.Context, _, id, _ string,
 ) (pkg.VaultAPIPage, error) {
 	body, err := os.ReadFile(filepath.Join(c.root, "25 Tasks", id))
 	if err != nil {
