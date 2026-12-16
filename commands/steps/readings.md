@@ -165,7 +165,7 @@ fixes it.
 
 ## The manager-mode reading
 
-Every tick runs `python3 $P/census-manager-mode.py --vault "<vault>"` and prints its lines. It
+Every tick runs `attention-controller-census-manager-mode --vault "<vault>"` and prints its lines. It
 is the detector for `docs/fleet-surface.md` § Spawn a worker item 6's other half — *"A manager
 row never resumes headless"* — which that block states and this reading observes. It reads and
 never acts.

@@ -18,8 +18,9 @@
 //   - **A bare `dead-workers` number is refused.** The scan cannot finish inside its own
 //     timeout, so the author must say `--floor` or `--exact`; a bare number reads as a
 //     measurement.
-//   - **A write preserves the digest's mode AND mtime.** `fleet-digest.py` ages a round by
-//     that mtime, so a leg write that bumped it would make a lapsed round read fresh to the
+//   - **A write preserves the digest's mode AND mtime.** The attention-controller
+//     `fleet-digest-notify` tick ages a round by that mtime, so a leg write that bumped it
+//     would make a lapsed round read fresh to the
 //     staleness watcher — a leg must not be able to silence the check that reports a dead
 //     loop.
 //
@@ -345,8 +346,9 @@ func StatusLine(digest string) (string, int) {
 
 // WriteAtomic replaces the digest, preserving the mode and mtime of the file it replaces.
 //
-// ⚠️ **The mtime is not cosmetic.** `fleet-digest.py` ages a round by this file's mtime
-// whenever its `snapshot written:` line names no parseable baseline, so a leg rewrite that
+// ⚠️ **The mtime is not cosmetic.** The attention-controller `fleet-digest-notify` tick
+// ages a round by this file's mtime whenever its `snapshot written:` line names no
+// parseable baseline, so a leg rewrite that
 // bumped the mtime would make a lapsed round read fresh to the staleness watcher.
 func WriteAtomic(path string, lines []string, keep os.FileInfo) error {
 	directory := filepath.Dir(path)

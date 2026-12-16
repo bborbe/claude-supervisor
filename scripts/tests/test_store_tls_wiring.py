@@ -23,7 +23,6 @@ _SCRIPTS = os.path.dirname(_HERE)
 CLIENTS = (
     "attention-ask.py",
     "attention-card-lookup.py",
-    "attention-store.py",
     "closer-gate-lint.py",
     "gate-admit.py",
     "gate-answer-check.py",
