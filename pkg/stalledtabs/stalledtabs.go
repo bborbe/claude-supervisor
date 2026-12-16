@@ -729,6 +729,12 @@ func postCard(
 		"--dedup-key", cardKey(options.Task, entry),
 		// A stable producer id: the poster is not always the session that polls.
 		"--producer-id", "stalled-tab:"+slugFor(options.Task),
+		// ⚠️ This producer is the wrapper keepalive tick, not a session: declaring
+		// `cron` is what makes attention-controller derive the card's delivery as
+		// `not_deliverable` instead of `failed` (the target is not a session id) and
+		// keeps the answer from being held open waiting for a delivery arm that can
+		// never run, so `poll` returns ANSWERED.
+		"--producer-kind", "cron",
 		"--payload", fmt.Sprintf(
 			"STALLED TAB WORKER: %s (%s) has made no progress for 2+ sweeps. %s "+
 				"Restart it now? This starts a FRESH session bound to this task.",
