@@ -31,7 +31,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
 
     ```bash
     python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
-      --record --topic "<subject>" --step drive --path $XDG_STATE_HOME/claude-supervisor/manager-receipts/<slug>.drive
+      --record --topic "<subject>" --step drive --path ${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-receipts/<slug>.drive
     ```
 
     ⚠️ **The file must carry the leg's own headers, not a summary you wrote.** `drive_shape()` accepts a report that names any of `To open`, `To resume`, `Not resumed`, `Escalated`, `Nudged` or `Reaped`; an arbitrary non-empty string, a `touch`ed file and a round-written stub all fail, exactly as they do for every other step. ⚠️ **A leg that found nothing still reports** — it says so under `To open` / `To resume` with no rows — so the predicate deliberately does not require a non-empty row set. A predicate that did would report `skipped: drive` on a healthy quiet round, which is the permanent false red this whole check exists to avoid. ⚠️ **No usable report → record nothing and let the tail say so.** An unrecorded `drive` is the honest verdict; a stub written to turn the check green is the defect.

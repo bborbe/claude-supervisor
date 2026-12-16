@@ -107,6 +107,16 @@ ROOT = os.path.expanduser(os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR") or os.path
     "claude-supervisor",
     "open-items",
 ))
+#: The store's default path (without an env override), compared against ROOT so the
+#: legacy fallback only fires on the real default.
+_DEFAULT_ROOT = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "open-items",
+))
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback so
+#: pre-move entries stay visible; writes always land at ROOT.
+LEGACY_ROOT = os.path.expanduser("~/.claude/state/open-items")
 
 # A manager-loop tick summary filed as a `pushed` entry. Such a log is the manager's own
 # record, not a task filed on the operator's behalf, and it names no task — so `pushed`'s
@@ -423,7 +433,11 @@ def marker_for(item, state):
 def load(sid):
     path = path_for(sid)
     if not os.path.exists(path):
-        return {"session_id": sid, "updated_at": None, "items": []}
+        legacy = os.path.join(LEGACY_ROOT, "%s.json" % sid)
+        if ROOT == _DEFAULT_ROOT and os.path.exists(legacy):
+            path = legacy
+        else:
+            return {"session_id": sid, "updated_at": None, "items": []}
     with open(path) as f:
         data = json.load(f)
     # The FILENAME is the authority for whose ledger this is, never the stored field: a
@@ -533,7 +547,14 @@ def forked_from(sid, data):
     # and still printed the warning on every read.
     mine = {i["id"] for i in data.get("items", []) if i.get("state") == "open"}
     if mine:
-        for other in glob.glob(os.path.join(ROOT, "*.json")):
+        paths = glob.glob(os.path.join(ROOT, "*.json"))
+        if ROOT == _DEFAULT_ROOT:
+            seen = {os.path.basename(p) for p in paths}
+            paths += [
+                p for p in glob.glob(os.path.join(LEGACY_ROOT, "*.json"))
+                if os.path.basename(p) not in seen
+            ]
+        for other in paths:
             other_sid = os.path.basename(other)[:-5]
             if other_sid == sid:
                 continue

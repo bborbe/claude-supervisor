@@ -962,6 +962,17 @@ OPEN_ITEMS_DIR = os.path.expanduser(
         "open-items",
     )
 )
+#: The open-items default path (without an env override), compared against
+#: OPEN_ITEMS_DIR so the legacy fallback only fires on the real default.
+_DEFAULT_OPEN_ITEMS_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "open-items",
+))
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback
+#: when the moved ledger file does not exist yet, so a pre-move asked-of-you entry is
+#: not invisible.
+LEGACY_OPEN_ITEMS_DIR = os.path.expanduser("~/.claude/state/open-items")
 CADENCE_INTERVAL_SECONDS = 15 * 60
 FROZEN_INTERVALS = 2
 
@@ -976,8 +987,13 @@ def open_asked_of_you(session_id: str = "") -> list[dict]:
     sid = session_id or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
         return []
+    path = os.path.join(OPEN_ITEMS_DIR, f"{sid}.json")
+    if OPEN_ITEMS_DIR == _DEFAULT_OPEN_ITEMS_DIR and not os.path.exists(path):
+        legacy = os.path.join(LEGACY_OPEN_ITEMS_DIR, f"{sid}.json")
+        if os.path.exists(legacy):
+            path = legacy
     try:
-        with open(os.path.join(OPEN_ITEMS_DIR, f"{sid}.json"), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             d = json.load(fh)
     except (OSError, ValueError):
         return []

@@ -88,7 +88,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
-     --record --topic "<subject>" --step sweep --path $XDG_STATE_HOME/claude-supervisor/manager-receipts/<slug>.sweep
+     --record --topic "<subject>" --step sweep --path ${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-receipts/<slug>.sweep
    ```
 
    ⚠️ **Without this call the topic tuple cannot honestly carry `sweep`.** The topic round sweeps every tick (router row 3), so dropping the step from the tuple would let a round that skipped its sweep report complete — the very defect the receipt exists to catch. The record call is what makes keeping it honest. ⚠️ **A delegation that failed leaves no payload** — record nothing and let the tail print `skipped: sweep`; a table rendered through the `box-table.py` fallback is still the leg's output and is recorded normally.
@@ -98,7 +98,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py \
      --vault "<vault root>" --subject "<subject>" --save \
-     --payload $XDG_STATE_HOME/claude-supervisor/manager-receipts/<slug>.sweep < /dev/null
+     --payload ${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-receipts/<slug>.sweep < /dev/null
    echo "SAVE_EXIT=$?"
    ```
 

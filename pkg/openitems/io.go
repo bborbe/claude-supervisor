@@ -19,6 +19,18 @@ import (
 // `scripts/open-items.py` writes after the move off `~/.claude/state`.
 var Root = filepath.Join(serviceStateDir(), "open-items")
 
+// LegacyRoot is the pre-move ledger directory (`~/.claude/state/open-items`), read as
+// a fallback when the moved ledger file does not exist yet. Writes always land at Root.
+var LegacyRoot = legacyRoot()
+
+func legacyRoot() string {
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "open-items")
+}
+
 // serviceStateDir is this service's own state root, honouring XDG_STATE_HOME as the
 // Python scripts do.
 func serviceStateDir() string {
@@ -89,6 +101,13 @@ func Save(data map[string]any, now func() string) error {
 // heal that only ever reaches the render is not a heal of the store.
 func Load(sid string, now func() string) (map[string]any, error) {
 	path := PathFor(sid)
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) &&
+		LegacyRoot != "" && LegacyRoot != Root {
+		legacy := filepath.Join(LegacyRoot, sid+".json")
+		if _, lerr := os.Stat(legacy); lerr == nil {
+			path = legacy
+		}
+	}
 	empty := func() map[string]any {
 		return map[string]any{"session_id": sid, "updated_at": nil, "items": []any{}}
 	}

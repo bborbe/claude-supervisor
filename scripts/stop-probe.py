@@ -75,6 +75,12 @@ OPEN_ITEMS_DIR = os.path.expanduser(
         "open-items",
     )
 )
+_DEFAULT_OPEN_ITEMS_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "open-items",
+))
+LEGACY_OPEN_ITEMS_DIR = os.path.expanduser("~/.claude/state/open-items")
 
 #: The gate-loop tree belongs to attention-controller, whose notify job writes it.
 GATE_LOOP_DIR = os.path.expanduser(
@@ -274,6 +280,10 @@ def main() -> int:
         print(f"gateledger ABSENT {gateledger}".rstrip())
 
     ledger = os.path.join(OPEN_ITEMS_DIR, f"{sid}.json")
+    if OPEN_ITEMS_DIR == _DEFAULT_OPEN_ITEMS_DIR and not os.path.exists(ledger):
+        legacy = os.path.join(LEGACY_OPEN_ITEMS_DIR, f"{sid}.json")
+        if os.path.exists(legacy):
+            ledger = legacy
     items = read_json(ledger).get("items", [])
     opened = sum(1 for i in items if i.get("state") == "open")
     print(f"ledger   {ledger}  open {opened} of {len(items)}")

@@ -20,7 +20,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
 
     ```bash
     python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
-      --record --topic "<topic>" --tier topic --step drive --path $XDG_STATE_HOME/claude-supervisor/manager-receipts/<topic-slug>.drive
+      --record --topic "<topic>" --tier topic --step drive --path ${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-receipts/<topic-slug>.drive
     ```
 
     ⚠️ **`--tier topic` is required** — the topic tail grades `TOPIC_STEPS`, which now carries `drive`; a goal-tier record would leave the topic round reporting `skipped: drive` while it drove. ⚠️ **The file must carry the leg's own headers** (`To open` / `To resume` / `Not resumed` / `Escalated` / `Nudged` / `Reaped`), not a summary; a leg that found nothing still reports. ⚠️ **No usable report → record nothing and let the tail say so**; a stub written to turn the check green is the defect.

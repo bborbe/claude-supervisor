@@ -66,6 +66,19 @@ func defaultOwnershipClaimsPath() string {
 	return filepath.Join(defaultStateRoot(), "ownership-claims.json")
 }
 
+// legacyOwnershipClaimsPath is the pre-move store (`~/.claude/state/ownership-claims.json`),
+// read as a fallback when the moved store does not exist yet. Empty on an explicit override.
+func legacyOwnershipClaimsPath() string {
+	if os.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS") != "" {
+		return ""
+	}
+	home, err := userHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "ownership-claims.json")
+}
+
 // Holder returns the manager that holds worker, or "" when it is unclaimed.
 func (s *FileClaimStore) Holder(ctx context.Context, worker string) (string, error) {
 	data, err := s.read(ctx)
@@ -105,7 +118,17 @@ func (s *FileClaimStore) Claim(
 // write that follows repairs it.
 func (s *FileClaimStore) read(ctx context.Context) (claimFile, error) {
 	empty := claimFile{Version: 1, Claims: map[string]claimEntry{}}
-	raw, err := os.ReadFile(s.Path)
+	path := s.Path
+	if s.Path == defaultOwnershipClaimsPath() {
+		if legacy := legacyOwnershipClaimsPath(); legacy != "" {
+			if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+				if _, lerr := os.Stat(legacy); lerr == nil {
+					path = legacy
+				}
+			}
+		}
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return empty, nil
