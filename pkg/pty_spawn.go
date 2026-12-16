@@ -122,11 +122,46 @@ func ptyInnerCommand(bin string, id string, options SpawnOptions) string {
 			builder.WriteString(shellQuote(options.Model))
 		}
 	}
+	if len(options.AllowedTools) > 0 {
+		builder.WriteString(" --allowedTools ")
+		builder.WriteString(shellQuote(strings.Join(options.AllowedTools, ",")))
+	}
+	// Under a launcher the script brings its own MCP config, the same rule
+	// buildArgs applies to a headless child.
+	if options.Launcher == "" && len(options.MCPConfigs) > 0 {
+		builder.WriteString(" --mcp-config")
+		for _, config := range options.MCPConfigs {
+			builder.WriteString(" ")
+			builder.WriteString(shellQuote(config))
+		}
+	}
 	if options.Label != "" {
 		builder.WriteString(" --name ")
 		builder.WriteString(shellQuote(options.Label))
 	}
 	return builder.String()
+}
+
+// validatePTYOptions refuses spawn options an interactive PTY child cannot
+// honour, so a caller is told rather than having the option silently dropped.
+func validatePTYOptions(ctx context.Context, options SpawnOptions) error {
+	if options.Policy != "" {
+		return errors.Wrapf(
+			ctx,
+			ErrInvalidSpawnOptions,
+			"policy reaches a headless worker only — an interactive PTY child answers its "+
+				"own prompts, so a policy handed to one would never be consulted",
+		)
+	}
+	if options.PermissionPrompt != "" {
+		return errors.Wrapf(
+			ctx,
+			ErrInvalidSpawnOptions,
+			"permission_prompt reaches a headless worker only — an interactive PTY child "+
+				"answers its own prompts",
+		)
+	}
+	return nil
 }
 
 // validateMultiplexer refuses a multiplexer the wrapper cannot own.
@@ -165,6 +200,9 @@ func (s *supervisor) spawnPTY(ctx context.Context, id string, options SpawnOptio
 		return nil, err
 	}
 	if err := validateArgv(ctx, options); err != nil {
+		return nil, err
+	}
+	if err := validatePTYOptions(ctx, options); err != nil {
 		return nil, err
 	}
 	if options.Launcher == "" {
@@ -211,7 +249,7 @@ func (s *supervisor) spawnPTY(ctx context.Context, id string, options SpawnOptio
 		_, _ = server.Process.Wait()
 		_ = s.store.Remove(ctx, id)
 	}
-	if err := waitForTmuxServer(ctx, socket, s.now); err != nil {
+	if err := waitForTmuxServer(ctx, socket, server.Process.Pid, s.now); err != nil {
 		cleanup()
 		return nil, err
 	}
@@ -337,7 +375,7 @@ func (s *supervisor) watchPTY(
 			// unrelated process, while a dead socket fails harmlessly.
 			// #nosec G204 -- tmuxBin is a package constant and socket is in the
 			// daemon's own state directory.
-			_ = exec.Command(tmuxBin, "-S", socket, "kill-server").Run()
+			_ = exec.Command(tmuxBin, "-N", "-S", socket, "kill-server").Run()
 			break
 		}
 	}
@@ -358,24 +396,44 @@ func (s *supervisor) watchPTY(
 	}
 }
 
-// waitForTmuxServer polls the socket until the foreground server answers.
+// waitForTmuxServer polls the socket until the foreground server answers and
+// proves it is the server this spawn started.
+//
+// `-N` is load-bearing: without it a client command against a socket whose
+// server never came up auto-starts a NEW daemonized server, so the probe would
+// report success against a process the wrapper does not own and whose pid is not
+// the recorded ServerPID. The process-alive check and the pid equality check are
+// the two halves of the proof.
 func waitForTmuxServer(
 	ctx context.Context,
 	socket string,
+	serverPID int,
 	now libtime.CurrentDateTimeGetter,
 ) error {
 	deadline := now.Now().Time().Add(ptyServerStartDeadline)
 	for {
+		if !processAlive(serverPID) {
+			return errors.Errorf(
+				ctx,
+				"tmux server pid %d exited before answering on %s",
+				serverPID,
+				socket,
+			)
+		}
 		// #nosec G204 -- tmuxBin is a package constant and socket is a path in
 		// the daemon's own state directory.
-		if output, err := exec.Command(tmuxBin, "-S", socket, "display-message", "-p", "#{pid}").
-			Output(); err == nil && strings.TrimSpace(string(output)) != "" {
-			return nil
+		if output, err := exec.Command(
+			tmuxBin, "-N", "-S", socket, "display-message", "-p", "#{pid}",
+		).Output(); err == nil {
+			if pid, convErr := strconv.Atoi(strings.TrimSpace(string(output))); convErr == nil && pid == serverPID {
+				return nil
+			}
 		}
 		if now.Now().Time().After(deadline) {
 			return errors.Errorf(
 				ctx,
-				"tmux server did not answer on %s within %s",
+				"tmux server pid %d did not answer on %s within %s",
+				serverPID,
 				socket,
 				ptyServerStartDeadline,
 			)
@@ -391,7 +449,7 @@ func waitForTmuxServer(
 // tmuxNewSession creates the detached tmux session on the wrapper-owned server.
 func tmuxNewSession(ctx context.Context, socket, sessionName, cwd, inner string) error {
 	args := []string{
-		"-S", socket,
+		"-N", "-S", socket,
 		"new-session", "-d",
 		"-s", sessionName,
 		"-x", strconv.Itoa(ptySessionWidth),
@@ -417,5 +475,5 @@ func tmuxNewSession(ctx context.Context, socket, sessionName, cwd, inner string)
 func tmuxHasSession(socket, sessionName string) bool {
 	// #nosec G204 -- tmuxBin is a package constant; socket is in the daemon's own
 	// state directory and sessionName is "cw-" + an internally generated uuid.
-	return exec.Command(tmuxBin, "-S", socket, "has-session", "-t", sessionName).Run() == nil
+	return exec.Command(tmuxBin, "-N", "-S", socket, "has-session", "-t", sessionName).Run() == nil
 }
