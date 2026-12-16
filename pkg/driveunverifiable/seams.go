@@ -31,7 +31,7 @@ type Runner func(name string, args []string) (stdout, stderr string, code int, e
 func ReadLedger(run Runner, script string) (map[string]any, string) {
 	name, args := "claude-wrapper", []string{"drive-ledger", "read"}
 	if script != "" {
-		name, args = "python3", []string{script, "read"}
+		name, args = script, []string{"read"}
 	}
 	stdout, stderr, code, err := run(name, args)
 	if err != nil || code != 0 {
@@ -61,23 +61,6 @@ func PaneText(run Runner, pane string) *string {
 	return &stdout
 }
 
-// RenderLink is the clickable jump target for a pane, or "" when none can be rendered.
-//
-// ⚠️ **"" here means the pane id itself was empty, not that the link server is down** — every
-// failure path inside `jump-link.py` already degrades to the `/supervisor:jump <N>` fallback.
-func RenderLink(run Runner, script, pane string) string {
-	if pane == "" {
-		return ""
-	}
-	stdout, _, code, err := run("python3", []string{script, pane})
-	if err != nil || code != 0 {
-		return ""
-	}
-	last := ""
-	for _, line := range strings.Split(stdout, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			last = trimmed
-		}
-	}
-	return last
-}
+// RenderLink is gone: the jump target is rendered in-process by `pkg/jumplink`
+// (the port of `scripts/jump-link.py`), wired at the command layer.
+
