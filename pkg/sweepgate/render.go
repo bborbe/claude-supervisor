@@ -8,12 +8,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/jumplink"
 )
 
 // sessionCellRe matches a cell that is exactly a `[<sid8>]` token. Only that
@@ -269,7 +270,6 @@ func linkResolver(ctx context.Context, cfg Config, prepared Prepared) func(strin
 	if noLinksValues[strings.ToLower(strings.TrimSpace(os.Getenv("BOX_TABLE_NO_LINKS")))] {
 		return func(string) string { return "" }
 	}
-	runner := ExecRunner{}
 	resolver := &PaneResolver{
 		RegistryDir: cfg.RegistryDir,
 		Records:     recordedPanes(prepared.Feed),
@@ -284,7 +284,7 @@ func linkResolver(ctx context.Context, cfg Config, prepared Prepared) func(strin
 		if url, ok := cache[sid]; ok {
 			return url
 		}
-		url := resolveJumpURL(ctx, runner, resolver, sid)
+		url := resolveJumpURL(ctx, resolver, sid)
 		cache[sid] = url
 		return url
 	}
@@ -307,10 +307,10 @@ func recordedPanes(feed map[string]FeedRecord) []RecordedPane {
 }
 
 // resolveJumpURL turns a session-id prefix into a jump URL in two hops: the
-// ported pane resolution, then jump-link.py <pane>.
+// ported pane resolution, then the in-process jump-link port (`pkg/jumplink`,
+// the port of `scripts/jump-link.py`).
 func resolveJumpURL(
 	ctx context.Context,
-	runner ExitRunner,
 	resolver *PaneResolver,
 	sid string,
 ) string {
@@ -321,11 +321,7 @@ func resolveJumpURL(
 	if _, convErr := strconv.Atoi(pane); convErr != nil {
 		return ""
 	}
-	linkOut, linkExit, err := runner.Run(ctx, filepath.Join(scriptsDir(), "jump-link.py"), pane)
-	if err != nil || linkExit != 0 {
-		return ""
-	}
-	url := strings.TrimSpace(string(linkOut))
+	url := strings.TrimSpace(jumplink.Render(jumplink.DefaultDeps(), pane, false))
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 		return ""
 	}
