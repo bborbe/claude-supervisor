@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the sweep gate's subject page reads send the vault qualifier to vault-api.** `VaultAPISubjectSource.Page` resolved the vault name from `vaultPath` and then dropped it, calling `HTTPVaultAPIClient.Page(ctx, kind, id)` with no vault; with vault-api now refusing an unqualified colliding goal/topic id with `409 ambiguous_name`, the sweep gate could not read a colliding page at all. `HTTPVaultAPIClient.Page` now takes the vault and appends `?vault=<name>` to the request, `VaultAPISubjectSource.Page` forwards it, and the other `Page` callers pass the vault they know (task rows pass their row's vault). Tests: `pkg/subject_source_vaultapi_test.go` (the request URL carries `?vault=<name>` for topic and goal reads), `pkg/vaultapi_client_test.go` (goal content read sends the qualifier). Change set: `pkg/vaultapi_client.go`, `pkg/subject_source_vaultapi.go`, `pkg/terminal_task_vaultapi.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/task_source_vaultapi.go`, `pkg/managerfleet/vault_anchor.go`, `main_round_readings_reader.go`, `main_subcmd_defer_teardown.go`, `pkg/subject_source_vaultapi_test.go`, `pkg/vaultapi_client_test.go`, test fakes, `CHANGELOG.md`. Task: 2c1fcf4d-d72c-40e2-aa8a-12d027f10190
+
 ## v0.508.0
 
 - feat: **`manager-menu-footer.py` deleted — the manager-pane modal-footer instrument is Go (`claude-wrapper manager-menu-footer`).** `pkg/menufooter` now carries the CLI (live sweep, `--fixture`, `--self-test`, `--json`) and `pkg/managerrule` carries the manager-arm rule shared by the sweep; existing pure helpers reused. Parity on real input: Python and Go produce byte-identical self-test, fixture (text and JSON), live sweep and JSON outputs, including the unreadable-mux refusal and exit 1; fixture captured from Python before deletion at `pkg/menufooter/testdata/cli.json`. No path-anchored mentions outside CHANGELOG remain. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
