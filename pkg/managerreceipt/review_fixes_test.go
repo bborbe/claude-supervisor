@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -45,6 +46,17 @@ func TestPyOSErrorUnwrapsWrappedPermissionError(t *testing.T) {
 	want := "[Errno 13] Permission denied: '/tmp/debt'"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestRecordEpochNaiveUsesLocalTime(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("TST", 3600)
+	defer func() { time.Local = saved }()
+	got, ok := recordEpoch(map[string]any{"timestamp": "2025-10-09T01:12:00"})
+	want := float64(time.Date(2025, 10, 9, 1, 12, 0, 0, time.Local).Unix())
+	if !ok || got != want {
+		t.Fatalf("got (%v, %v), want (%v, true)", got, ok, want)
 	}
 }
 

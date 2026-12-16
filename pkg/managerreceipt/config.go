@@ -141,6 +141,9 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer, opts ...Opti
 // program name.
 func (r *Runner) Run(ctx context.Context, argv []string) int {
 	r.cfg = ConfigFromEnv(r.lookup)
+	if hasHelp(argv) {
+		return printHelp(r.Out)
+	}
 	opts, err := parseArgs(argv)
 	if err != nil {
 		return r.usageFail(err.Error())

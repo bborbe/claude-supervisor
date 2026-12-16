@@ -264,6 +264,8 @@ def cases():
         out.append(run_case(MODULE_PATH, name, argv, before or {}, env=env, dirs=dirs))
 
     # ---- usage errors -------------------------------------------------------
+    add("help: --help", ["--help"])
+    add("help: -h", ["-h"])
     add("usage: no mode", [])
     add("usage: two modes", ["--check", "--start", "--subject", "X"])
     add("usage: unknown flag", ["--check", "--bogus", "--subject", "X"])
@@ -904,16 +906,16 @@ def cases():
     tokens_receipt = receipt(
         SUBJECT, round_started_at=NOW - 10.0,
         previous_round_started_at=NOW - 100.0, previous_round_ended_at=NOW - 50.0)
-    # NOW is 2025-10-09T01:13:20Z; the window is NOW-100 .. NOW-50 = 01:11:40..01:12:30.
+    # NOW is 2025-10-09T08:53:20Z; the window is NOW-100 .. NOW-50 = 08:51:40..08:52:30.
     # Use timestamps inside that window for the Go/Python parity.
     transcript = "\n".join([
-        json.dumps({"timestamp": "2025-10-09T01:12:00Z",
+        json.dumps({"timestamp": "2025-10-09T08:52:00Z",
                     "message": {"id": "m1", "usage": {"output_tokens": 10}}}),
-        json.dumps({"timestamp": "2025-10-09T01:12:01Z",
+        json.dumps({"timestamp": "2025-10-09T08:52:01Z",
                     "message": {"id": "m1", "usage": {"output_tokens": 10}}}),
-        json.dumps({"timestamp": "2025-10-09T01:12:02Z",
+        json.dumps({"timestamp": "2025-10-09T08:52:02Z",
                     "message": {"id": "m2", "usage": {"output_tokens": 7}}}),
-        json.dumps({"timestamp": "2025-10-09T01:00:00Z",
+        json.dumps({"timestamp": "2025-10-09T08:40:00Z",
                     "message": {"id": "old", "usage": {"output_tokens": 99}}}),
     ]) + "\n"
     add("tokens: sums deduped window", ["--tokens", "--topic", SUBJECT, "--session",
@@ -921,7 +923,7 @@ def cases():
         {"state/" + SLUG + ".json": tokens_receipt,
          "projects/proj/sess-12345678.jsonl": f(transcript, NOW - 100),
          "projects/proj/sess-12345678/subagents/a.jsonl": f(json.dumps({
-             "timestamp": "2025-10-09T01:12:10Z",
+             "timestamp": "2025-10-09T08:52:10Z",
              "message": {"id": "m3", "usage": {"output_tokens": 5}}}) + "\n", NOW - 100)})
     add("tokens: baseline", ["--tokens", "--topic", SUBJECT, "--session", "s"],
         {"state/" + SLUG + ".json": receipt(SUBJECT)})

@@ -1,0 +1,119 @@
+usage: manager-receipt [-h] (--start | --finish | --record |
+                       --sweep-seconds N | --handback | --check | --budget |
+                       --debt | --abandon | --gate | --render-cached |
+                       --tokens | --snapshot | --count | --record-verdict |
+                       --record-outcome) [--goal GOAL] [--vault VAULT]
+                       [--verdict {resume,restart}] [--session SESSION]
+                       [--outcome OUTCOME] [--topic TOPIC] [--subject SUBJECT]
+                       [--branch BRANCH] [--tier {goal,topic}]
+                       [--step {needs-you,sweep,readings,drive,re-arm,digest}]
+                       [--path PATH] [--force] [--reason REASON] [--text TEXT]
+                       [--round ROUND] [--only STEP]
+
+Per-round receipt for manager loops.
+
+options:
+  -h, --help            show this help message and exit
+  --start               begin a round (manager, tick head); opens the artifact
+                        window at the previous round's end
+  --finish              close the round: stamp round_ended_at (manager, round
+                        tail); refuses with exit 13 while the round is in
+                        flight (no <round>.round hand-back)
+  --record              record a step's artifact
+  --sweep-seconds N     record the sweep leg's own dispatch-to-return wall
+                        clock, in seconds, on this round's receipt (a
+                        measurement, not an artifact: it sits at the receipt's
+                        top level and --start clears it with the rest of the
+                        round's bookkeeping)
+  --handback            fleet only: write a round's `<round>.round` hand-back
+                        file (the delegate's completion signal) and print its
+                        path; needs --round, the id the delegate was
+                        dispatched with
+  --check               validate the round (manager, tail)
+  --budget              the delegate's brake: prints the time left in the
+                        round and exits 14 once it is spent, so the delegate
+                        stops dispatching legs and hands back with the rest
+                        `not-run`
+  --debt                print the open debt; exits 12 while any step is
+                        unpaid, 0 when clear
+  --abandon             pay ONE skipped step (needs --step): removes it from
+                        the debt and records it in <slug>.abandoned, which
+                        --check honours for the round it was paid in and no
+                        later one
+  --gate                record that the frozen-tree predicate suppressed ONE
+                        step (needs --step): writes <slug>.gated, which
+                        --check honours for THIS round only, so the round
+                        reports complete instead of carrying debt for a leg it
+                        never owed. A different claim from --abandon: that one
+                        pays an owed leg, this one records that the leg was
+                        not owed. Only the predicate may call it
+  --render-cached       print the cached sweep payload with a FRESH
+                        timestamped marker for this tick — the gated tick's
+                        table, per the operator's 2026-09-15 and 2026-09-20
+                        rulings. The payload's own first line is stale and is
+                        replaced, never replayed. With no payload to replay it
+                        still prints the marker plus a full box built from the
+                        tracked set, naming the absence — never a silent empty
+                        tick
+  --tokens              print the COMPLETED PREVIOUS round's output-token
+                        spend: parent transcript plus subagents/*.jsonl,
+                        windowed previous_round_started_at →
+                        previous_round_ended_at (one-tick lag), deduped by
+                        message.id; n/a (baseline) on the first tick; refuses
+                        when the receipt carries no previous round end
+  --snapshot            copy the tier's sweep payload to <payload>.prev — run
+                        at the sweep leg's HEAD, before the leg rewrites the
+                        payload
+  --count               print the moved-row count: goal rows whose
+                        Status/Phase/Met changed since <payload>.prev; `n/a
+                        (baseline)` on the first tick
+  --record-verdict      topic tier: a `resume`/`restart` keep-alive verdict
+                        the round now owes an outcome for (needs --goal
+                        --vault --verdict --session); the round writes it when
+                        it reads the verdict
+  --record-outcome      topic tier: what the round did with --goal's open
+                        verdict (needs --goal --outcome)
+  --goal GOAL           with --record-verdict/--record-outcome: the goal
+  --vault VAULT         with --record-verdict: the vault root the probe read
+  --verdict {resume,restart}
+                        with --record-verdict
+  --session SESSION     with --record-verdict: the recorded id; with --tokens:
+                        the transcript's session (defaults to
+                        $CLAUDE_CODE_SESSION_ID)
+  --outcome OUTCOME     with --record-outcome: `executed`, `refused:<token>`
+                        or `deferred:busy-target`
+  --topic TOPIC
+  --subject SUBJECT     alias for --topic; the fleet tier's name for it
+  --branch BRANCH       the session tier; `fleet` selects the fleet round's
+                        steps
+  --tier {goal,topic}   which round owes which steps: `goal` (the default,
+                        owes `drive`) or `topic` (owes no drive leg). Selects
+                        the step tuple only and never reaches the state slug,
+                        so it cannot orphan a receipt
+  --step {needs-you,sweep,readings,drive,re-arm,digest}
+  --path PATH           the artifact the step produced
+  --force               with --finish --branch fleet: close a round whose
+                        delegate is GONE (crashed turn). Needs --reason; the
+                        close is recorded on the receipt as forced_finish
+  --reason REASON       with --finish --force: why the round is closed without
+                        a hand-back
+  --text TEXT           with --handback: the file's body (a one-line summary)
+  --round ROUND         with --handback: the delegate's OWN round id, taken
+                        from the dispatch inputs — never the current
+                        receipt's, which a stale delegate would mislabel
+  --only STEP           with --debt: gate only on this step (repeatable). The
+                        debt file still records every owed step; only the exit
+                        code and the printed lines are scoped
+
+A skipped round prints `INCOMPLETE ROUND — skipped: <step> — <why>` and exits
+11; on the fleet tier the skipped steps are also written to `<slug>.debt`
+beside the receipt. A leg whose upstream producer refused (`<TOOL>-REFUSED:`)
+is not a skip: it prints `REFUSED LEG — refused: <step> — <token>` and, when
+it is the only unresolved leg, exits 15 — a complete, correct round is never
+reported as `INCOMPLETE ROUND`. `--debt` exits 12 while that file is non-
+empty, so a leg chained `--debt && <leg>` cannot run ahead of the step that is
+owed. `--start` does not clear it: the debt outlives the round that caused it.
+`--abandon --step <step>` is the one recovery verb — it pays a step the round
+genuinely will not do and records it in `<slug>.abandoned`, which `--check`
+honours for the round it was paid in and no later one, so re-running that same
+round's `--check` exits 0 while an old payment cannot excuse the step forever.

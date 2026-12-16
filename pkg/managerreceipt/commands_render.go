@@ -277,19 +277,24 @@ func recordEpoch(record map[string]any) (float64, bool) {
 		return 0, false
 	}
 	text := strings.ReplaceAll(pyStr(ts), "Z", "+00:00")
-	layouts := []string{
+	zoned := []string{
 		time.RFC3339Nano,
 		"2006-01-02T15:04:05.999999999-07:00",
-		"2006-01-02T15:04:05.999999999",
-		"2006-01-02T15:04:05",
 		"2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02",
 	}
-	for _, layout := range layouts {
+	for _, layout := range zoned {
 		if parsed, err := time.Parse(layout, text); err == nil {
 			return float64(parsed.UnixNano()) / 1e9, true
 		}
+	}
+	naive := []string{
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range naive {
 		if parsed, err := time.ParseInLocation(layout, text, time.Local); err == nil {
 			return float64(parsed.UnixNano()) / 1e9, true
 		}
