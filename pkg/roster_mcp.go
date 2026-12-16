@@ -245,6 +245,9 @@ type RosterToolServer struct {
 	// expected tier. ⚠️ It is deliberately NOT a gate: refusing the spawner without
 	// a delivery path would strand the worker on the 15-minute deny.
 	AnswerTierScript string
+	// AnswerTier is the in-process resolver replacing the answer-tier.py exec.
+	// When non-nil it is used instead of AnswerTierScript.
+	AnswerTier AnswerTierResolver
 	// Runner runs the `vault-cli` bind of a spawned session to its task. Nil means
 	// a task-bearing spawn reports a failed bind and writes nothing — the correct
 	// degradation for a daemon started without a runner.
