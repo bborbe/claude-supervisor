@@ -45,6 +45,12 @@ type DueParkWatchProcedure struct {
 	// stops being due. It is required whenever Index is wired: a terminal task
 	// with no release seam would be skipped forever and the watch would stay due.
 	Release func(ctx context.Context, task string) error
+	// Repark re-arms one due watch after its task was resumed, so the watch
+	// leaves the due set until its new re-check instant. It receives the watch's
+	// slug, a member session that carries the task, and the task name. nil means
+	// no re-park — the pre-fix behaviour, wired only by a caller with no watch
+	// store to re-arm.
+	Repark func(ctx context.Context, slug string, session string, task string) error
 	// Resume opens the task BY NAME through the open surface (`OpenRow{Kind: task,
 	// Vault, Name}` — the vault resolved by first hit across the filtered vault
 	// list). It takes the TASK, not a session id: the watch names a task, and the
@@ -183,6 +189,8 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 			if firstResume == nil {
 				effect := outcome.effect
 				firstResume = &effect
+			} else {
+				firstResume.Reparked = append(firstResume.Reparked, outcome.effect.Reparked...)
 			}
 			if resumed >= budget {
 				firstResume.Count = resumed
@@ -253,10 +261,37 @@ func (p *DueParkWatchProcedure) actOnTask(
 	if resumeErr := p.Resume(ctx, task); resumeErr != nil {
 		return taskOutcome{action: taskResumeFailed, err: errors.Wrapf(ctx, resumeErr, "resume %s failed", task)}, nil
 	}
+	reparked := p.repark(ctx, due)
 	return taskOutcome{
 		action: taskResumed,
-		effect: KeepaliveEffect{Result: KeepaliveResultResumed, SessionID: task},
+		effect: KeepaliveEffect{Result: KeepaliveResultResumed, SessionID: task, Reparked: reparked},
 	}, nil
+}
+
+// repark re-arms every due watch that carries the resumed task, so each leaves
+// the due set until its new re-check instant. A task can be carried by several
+// watches and each watch record is re-parked on its own slug.
+//
+// ⚠️ **A failed re-park is logged and does not undo the resume.** The session
+// is open, and the watch stays due so the next tick retries it — the failure is
+// never swallowed, or the watch would sit due forever with nothing saying why.
+// The slugs that were re-armed are returned so the tick's own line carries the
+// causal artifact (`repark=<slug>`).
+func (p *DueParkWatchProcedure) repark(ctx context.Context, due DueParkTask) []string {
+	if p.Repark == nil || len(due.Watches) == 0 {
+		return nil
+	}
+	reparked := make([]string, 0, len(due.Watches))
+	for _, watch := range due.Watches {
+		if err := p.Repark(ctx, watch.Slug, watch.Session, due.Task); err != nil {
+			if p.Logf != nil {
+				p.Logf("due-park-watch: repark %s for %q failed: %v", watch.Slug, due.Task, err)
+			}
+			continue
+		}
+		reparked = append(reparked, watch.Slug)
+	}
+	return reparked
 }
 
 // liveSkipOutcome reports whether the task's liveness withholds the resume.
