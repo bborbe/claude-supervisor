@@ -673,13 +673,14 @@ class TestCliRefusals(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertIn("would close", done.stdout)
 
-    def test_a_manager_close_writes_the_deliberate_end_marker(self):
-        """SC1: a close writes the `.stopped` stand-down marker at `--stop`'s path and shape.
+    def test_a_manager_close_records_the_stop_reset_epoch(self):
+        """SC1: a close records the stop's `.reset` epoch and writes no `.stopped` marker.
 
-        Without it a deliberately closed manager reads exactly like a crashed one — both an
-        `ABSENT` session with no marker — so the fleet reopens what the operator ended. The
-        registration is the manager's own subject record, the same source `owner.py` resolves
-        a session's loop from, so the marker is keyed exactly as the resolver reads it.
+        Without a stop record a deliberately closed manager reads exactly like a crashed one —
+        both an `ABSENT` session — so the fleet reopens what the operator ended. The stop path
+        writes no `.stopped` marker; the stop signal is the subject page's `running: false`,
+        cleared through the vault the registration names. The registration is the manager's own
+        subject record, the same source `owner.py` resolves a session's loop from.
         """
         self._registry(pid=999999, entrypoint="sdk-cli")
         self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
@@ -687,7 +688,7 @@ class TestCliRefusals(unittest.TestCase):
             json.dump({"subject": "Some Goal", "branch": "goal", "vault": "/v"}, fh)
         done = self._run()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertTrue(
+        self.assertFalse(
             os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped")),
             done.stdout + done.stderr,
         )

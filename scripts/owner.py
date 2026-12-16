@@ -432,6 +432,28 @@ def registration(sid: str) -> tuple:
     return subject, branch, ""
 
 
+def registration_vault(sid: str) -> str:
+    """The vault a manager's registration names, or "" — the vault the stop's page write reads.
+
+    A stop is the page's `running: false` (no `.stopped` marker), so a resolver reading a
+    session's loop needs the vault its page lives in. Same path guards as `registration()`.
+    """
+    if not isinstance(sid, str) or not sid:
+        return ""
+    if sid in (".", "..") or "/" in sid or "\\" in sid or "\x00" in sid:
+        return ""
+    path = os.path.join(MANAGER_DIR, f"{sid}.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    vault = record.get("vault")
+    return vault if isinstance(vault, str) else ""
+
+
 def frontmatter(text: str) -> str:
     """The page's frontmatter block, or `""` when it has none."""
     if not text.startswith("---"):
@@ -500,7 +522,7 @@ def of_session(sid: str, subject: str = "", branch: str = "goal") -> Ownership:
             return Ownership(verdict, reason, session, NONE, sid, why)
         subject = resolved
     session = session_verdict(sid)
-    loop, detail = loop_state(subject, branch)
+    loop, detail = loop_state(subject, branch, registration_vault(sid))
     verdict, reason = verdict_of(session, loop)
     return Ownership(verdict, reason, session, loop, sid, detail)
 

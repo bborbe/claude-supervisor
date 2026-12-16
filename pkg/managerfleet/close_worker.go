@@ -122,6 +122,10 @@ type CloseDeps struct {
 	// where nothing will read it, because a manager closed without the stop record
 	// is later indistinguishable from one that crashed.
 	Marker StanddownMarker
+	// RunningClearer clears the closed manager's subject page `running` field —
+	// the stop signal (no `.stopped` marker). Nil skips the page write; the stop
+	// record still stands.
+	RunningClearer RunningClearer
 	// WorkerManagerDir holds the per-session manager registrations the marker is
 	// keyed from. Empty means no registration can be read, so no marker is written.
 	WorkerManagerDir string
@@ -421,7 +425,17 @@ func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) 
 		return []string{fmt.Sprintf("   ⚠️ stop reset epoch not recorded for %q (%s): %v",
 			record.Subject, record.Branch, err)}
 	}
-	return []string{"   🛑 stop reset epoch: " + slug}
+	lines := []string{"   🛑 stop reset epoch: " + slug}
+	if deps.RunningClearer != nil && record.Vault != "" {
+		if err := deps.RunningClearer.ClearRunning(
+			ctx, record.Branch, record.Vault, record.Subject,
+		); err != nil {
+			lines = append(lines, fmt.Sprintf(
+				"   ⚠️ running not cleared for %q (%s): %v",
+				record.Subject, record.Branch, err))
+		}
+	}
+	return lines
 }
 
 // inProcessCloser runs the Go close path in-process.

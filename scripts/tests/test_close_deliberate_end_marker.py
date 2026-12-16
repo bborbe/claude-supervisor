@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Tests for the deliberate-end marker `/supervisor:close` writes.
+"""Tests for the deliberate-end stop `/supervisor:close` records.
 
-A closed manager and a crashed one both end as an `ABSENT` session with no marker, so every
-keeper and crash detector reads them the same — the fleet can reopen what the operator
-deliberately ended and burn a start slot against the cap. `close-worker.py` now writes the same
-`.stopped` stand-down marker `manager-liveness.py --stop` writes, and `owner.py` already reads
-it. These tests pin the four properties the fix must hold:
+A closed manager and a crashed one both end as an `ABSENT` session, so without a stop record
+every keeper and crash detector reads them the same — the fleet can reopen what the operator
+deliberately ended and burn a start slot against the cap. `close-worker.py` records the stop
+(`manager-liveness --stop` for the `.reset` epoch, then clears the subject page's `running`
+field — no `.stopped` marker) and `owner.py` reads the page. These tests pin the four
+properties the fix must hold:
 
   * SC2 — the resolver reads what the writer wrote: a manager closed through the close path
     resolves `not-owner / loop-stopped`, not `session-absent`.
-  * SC3 — the crash still reads as a crash: the same fixture with NO marker resolves
-    `session-absent`, so the marker does not swallow legitimate recovery.
-  * SC4 — a missing marker fails open (no deliberate end recorded, still recoverable), and an
-    unreadable marker keeps the module's documented fail-closed policy (treated as a stand-down).
+  * SC3 — the crash still reads as a crash: the same fixture with NO stop record resolves
+    `session-absent`, so the stop does not swallow legitimate recovery.
+  * SC4 — a missing stop record fails open (no deliberate end recorded, still recoverable), and
+    an unreadable legacy marker keeps the module's documented fail-closed policy (treated as a
+    stand-down).
 
-SC1 (close writes the marker) is asserted through the whole CLI in `test_close_worker.py`
-(`test_a_manager_close_writes_the_deliberate_end_marker`), where the close harness already
+SC1 (close records the stop) is asserted through the whole CLI in `test_close_worker.py`
+(`test_a_manager_close_records_the_stop_reset_epoch`), where the close harness already
 lives; this file exercises the writer→resolver seam at the module boundary.
 
 Run: python3 -m unittest discover -s scripts/tests -v
@@ -52,8 +54,55 @@ class DeliberateEndSeamTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="deliberate-end-")
         self.state = os.path.join(self.tmp, "sweep-gate")
         self.manager_dir = os.path.join(self.tmp, "worker-manager")
+        self.vault = os.path.join(self.tmp, "vault")
+        self.bindir = os.path.join(self.tmp, "bin")
         os.makedirs(self.state)
         os.makedirs(self.manager_dir)
+        os.makedirs(os.path.join(self.vault, "24 Goals"))
+        os.makedirs(self.bindir)
+        with open(os.path.join(self.vault, "24 Goals", SUBJECT + ".md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nrunning: true\n---\n")
+        # A fake `vault-cli` that applies the `running: false` write to the temp page — CI has
+        # no vault-cli on PATH, and a missing binary is a reported failure by design.
+        fake = os.path.join(self.bindir, "vault-cli")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write("""#!/usr/bin/env python3
+import os, sys
+argv = sys.argv[1:]
+vault = ""
+if "--vault" in argv:
+    i = argv.index("--vault")
+    vault = argv[i + 1]
+    del argv[i:i + 2]
+if len(argv) >= 5 and argv[0] == "goal" and argv[1] == "set":
+    rest = argv[2:]
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    name, key, value = rest[0], rest[1], rest[2]
+    path = os.path.join(vault, "24 Goals", name + ".md")
+    text = open(path, encoding="utf-8").read()
+    lines = text.splitlines(True)
+    if lines and lines[0].strip() == "---":
+        body, seen, closed = [], False, False
+        for ln in lines[1:]:
+            if not closed and ln.strip() == "---":
+                if not seen:
+                    body.append(f"{key}: {value}\\n")
+                body.append(ln)
+                closed = True
+            elif not closed and ln.startswith(key + ":"):
+                body.append(f"{key}: {value}\\n")
+                seen = True
+            else:
+                body.append(ln)
+        text = lines[0] + "".join(body)
+    else:
+        text = f"---\\n{key}: {value}\\n---\\n" + text
+    open(path, "w", encoding="utf-8").write(text)
+    sys.exit(0)
+sys.exit(0)
+""")
+        os.chmod(fake, 0o755)
         # Fresh modules per test so `STATE_DIR` / `MANAGER_DIR` are this test's, never the
         # operator's real state — a stray marker in the real liveness state dir would stand a
         # real subject down.
@@ -64,7 +113,10 @@ class DeliberateEndSeamTest(unittest.TestCase):
         # `loop_state` spawns `claude-wrapper manager-liveness --state`; the child reads the
         # state dir from the environment, not from this process's module globals.
         patcher = mock.patch.dict(
-            os.environ, {"MANAGER_LIVENESS_STATE_DIR": self.state}, clear=False
+            os.environ,
+            {"MANAGER_LIVENESS_STATE_DIR": self.state,
+             "PATH": self.bindir + os.pathsep + os.environ.get("PATH", "")},
+            clear=False,
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -87,7 +139,14 @@ class DeliberateEndSeamTest(unittest.TestCase):
 
     def register(self, sid=SID, subject=SUBJECT, branch="goal"):
         with open(os.path.join(self.manager_dir, f"{sid}.json"), "w", encoding="utf-8") as fh:
-            json.dump({"subject": subject, "branch": branch, "vault": "/v"}, fh)
+            json.dump({"subject": subject, "branch": branch, "vault": self.vault}, fh)
+
+    def page(self):
+        return os.path.join(self.vault, "24 Goals", SUBJECT + ".md")
+
+    def page_text(self):
+        with open(self.page(), encoding="utf-8") as fh:
+            return fh.read()
 
     # ---- SC2 — the resolver reads what the writer wrote --------------------------------
 
@@ -95,6 +154,9 @@ class DeliberateEndSeamTest(unittest.TestCase):
         self.register()
         slug = self.cw.write_deliberate_end_marker(SID)
         self.assertEqual(slug, "goal--some-goal")
+        # No `.stopped` marker is written — the page's `running: false` is the stop signal.
+        self.assertFalse(os.path.exists(os.path.join(self.state, "goal--some-goal.stopped")))
+        self.assertIn("running: false", self.page_text())
         # The session is gone: that is what a close leaves behind.
         self.own.session_verdict = lambda sid: "ABSENT"
         o = self.own.of_session(SID)

@@ -75,10 +75,53 @@ class Harness(unittest.TestCase):
         # the real verb, and without the override it would mark a goal in this machine's own
         # `~/.claude/state/sweep-gate`.
         self.state = root / "state" / "sweep-gate"
+        # A fake `vault-cli` that applies the `running: false` write to the temp goal page —
+        # CI has no vault-cli on PATH, and a missing binary is a reported failure by design.
+        self.bindir = root / "bin"
+        self.bindir.mkdir()
+        fake = self.bindir / "vault-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import os, sys
+argv = sys.argv[1:]
+vault = ""
+if "--vault" in argv:
+    i = argv.index("--vault")
+    vault = argv[i + 1]
+    del argv[i:i + 2]
+if len(argv) >= 5 and argv[0] == "goal" and argv[1] == "set":
+    rest = argv[2:]
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    name, key, value = rest[0], rest[1], rest[2]
+    path = os.path.join(vault, "24 Goals", name + ".md")
+    text = open(path, encoding="utf-8").read()
+    lines = text.splitlines(True)
+    if lines and lines[0].strip() == "---":
+        body, seen, closed = [], False, False
+        for ln in lines[1:]:
+            if not closed and ln.strip() == "---":
+                if not seen:
+                    body.append(f"{key}: {value}\\n")
+                body.append(ln)
+                closed = True
+            elif not closed and ln.startswith(key + ":"):
+                body.append(f"{key}: {value}\\n")
+                seen = True
+            else:
+                body.append(ln)
+        text = lines[0] + "".join(body)
+    else:
+        text = f"---\\n{key}: {value}\\n---\\n" + text
+    open(path, "w", encoding="utf-8").write(text)
+    sys.exit(0)
+sys.exit(0)
+""", encoding="utf-8")
+        fake.chmod(0o755)
         env = mock.patch.dict(os.environ, {
             "MANAGER_LIVENESS_STATE_DIR": str(self.state),
             "MANAGER_GATE_LOOP_STATE_DIR": str(root / "state" / "gate-loop"),
             "MANAGER_TRANSCRIPT_PROJECTS_DIR": str(root / "state" / "projects"),
+            "PATH": str(self.bindir) + os.pathsep + os.environ.get("PATH", ""),
         })
         env.start()
         self.addCleanup(env.stop)
@@ -132,6 +175,9 @@ class Harness(unittest.TestCase):
 
     def marker(self):
         return self.state / "goal--a-goal.stopped"
+
+    def goal_page_text(self):
+        return (self.vault / "24 Goals" / "A Goal.md").read_text(encoding="utf-8")
 
     def assert_nothing_written(self):
         written = sorted(p.name for p in self.state.iterdir()) if self.state.exists() else []
@@ -246,7 +292,8 @@ class UndecidableTopicTest(Harness):
         rc, lines = self.run_it(["--apply"])
         self.assertEqual(0, rc)
         self.assertEqual("stand-down", self.field(lines, "action"))
-        self.assertTrue(self.marker().exists())
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
 
 
 class StandDownGateTest(Harness):
@@ -290,7 +337,8 @@ class StandDownGateTest(Harness):
         rc, lines = self.run_it(["--apply"])
         self.assertEqual(0, rc)
         self.assertEqual("stand-down", self.field(lines, "action"))
-        self.assertTrue(self.marker().exists())
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
 
     def test_a_missing_goal_page_is_a_refusal(self):
         rc, _ = self.run_it()
@@ -332,6 +380,8 @@ class MarkerIsTheOneTheResolverReadsTest(Harness):
         rc, lines = self.run_it(["--apply"])
         self.assertEqual(0, rc, lines)
         self.assertEqual("stand-down", self.field(lines, "action"))
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
 
         self.assertEqual("STOPPED", self.o.loop_state("A Goal", "goal", vault)[0])
         tier, own, fell = self.o.keeper_detail(vault, goals=["A Goal"])
@@ -361,7 +411,8 @@ class MarkerIsTheOneTheResolverReadsTest(Harness):
         self.assertEqual("report-to: fleet", lines[0])
         self.assertEqual("action: stand-down", lines[4])
         self.assertFalse([line for line in lines if line.startswith("stopped ")], lines)
-        self.assertTrue(self.marker().exists())
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
         state = subprocess.run(
             [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
              "manager-liveness", "--state",

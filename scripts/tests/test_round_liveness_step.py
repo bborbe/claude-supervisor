@@ -139,6 +139,9 @@ class RoundLivenessStep(unittest.TestCase):
     def test_stopped_never_arms(self):
         self.liveness("--arm", "--subject", FULL, "--branch", "goal", "--interval", "900")
         self.liveness("--stop", "--subject", FULL, "--branch", "goal")
+        # A stop is the page's `running: false` — the stop path writes no `.stopped` marker.
+        with open(os.path.join(self.vault, "24 Goals", FULL + ".md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nrunning: false\n---\n")
         self.assertNotIn(ARMED, self.run_block(FULL, "goal"))
 
     def test_sleeping_never_arms(self):
