@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/openitems"
 	"github.com/bborbe/claude-supervisor/pkg/reset"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // `claude-wrapper reset` — re-discovers a manager's state from disk; never deletes.
@@ -122,7 +124,11 @@ func resetDeps() reset.MainDeps {
 			})
 		},
 		Digest: func(subject, vault string, dry bool) ([]string, error) {
-			return reset.ResetDigest(gateLoopStateDir(), subject, vault, dry, time.Now())
+			dir, err := gateLoopStateDir()
+			if err != nil {
+				return nil, err
+			}
+			return reset.ResetDigest(dir, subject, vault, dry, time.Now())
 		},
 		Revalidate: func(sid string, dry bool) ([]string, error) {
 			return reset.Revalidate(sid, dry, reset.RevalidateDeps{
@@ -159,15 +165,15 @@ func resetDeps() reset.MainDeps {
 
 // gateLoopStateDir is the sweep-gate loop's state directory: the controller's own root
 // (its notify job writes the folder), or MANAGER_GATE_LOOP_STATE_DIR when set.
-func gateLoopStateDir() string {
+func gateLoopStateDir() (string, error) {
 	if dir := os.Getenv("MANAGER_GATE_LOOP_STATE_DIR"); dir != "" {
-		return expandHome(dir)
+		return expandHome(dir), nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return "", errors.New("resolve home dir failed")
 	}
-	return filepath.Join(home, "Library", "Application Support", "attention-controller", "sweep-gate-loop")
+	return filepath.Join(home, "Library", "Application Support", "attention-controller", "sweep-gate-loop"), nil
 }
 
 // equalFold is a case-insensitive compare without the strings import churn.
