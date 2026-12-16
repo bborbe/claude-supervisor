@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // receiptStateSubdir is the folder's name under this service's own state root.
@@ -19,10 +21,7 @@ const receiptStateSubdir = "manager-receipts"
 // Python side does, so an operator who sets it does not get the daemon reading one
 // directory while `scripts/manager-receipt.py` writes another.
 func stateRoot() string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor")
-	}
-	return filepath.Join(os.Getenv("HOME"), ".local", "state", "claude-supervisor")
+	return statehome.ServiceStateRoot()
 }
 
 // slugSeparators matches every run of characters a slug cannot carry. Anything
@@ -53,7 +52,7 @@ func expandHome(path string) string {
 	if path != "~" && !strings.HasPrefix(path, "~/") {
 		return path
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return path
 	}

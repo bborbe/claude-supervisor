@@ -16,6 +16,8 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // storeReadTimeout bounds one attention-store read.
@@ -116,18 +118,14 @@ func NewEnvCloseDeps(
 // writer (`pkg/sessionholds`) does — a divergence here fails the closer's held-session
 // guard open, and this is the only closer left.
 func holdStorePath() string {
-	var current string
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		current = filepath.Join(base, "claude-supervisor", "session-holds.json")
-	} else if home, err := os.UserHomeDir(); err != nil {
+	current := statehome.ServiceStateDir("session-holds.json")
+	if current == "" {
 		return filepath.Join("~", ".local", "state", "claude-supervisor", "session-holds.json")
-	} else {
-		current = filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")
 	}
 	if _, err := os.Stat(current); err == nil {
 		return current
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil || home == "" {
 		return current
 	}

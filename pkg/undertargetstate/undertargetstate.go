@@ -41,6 +41,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -105,14 +107,7 @@ type state struct {
 // serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
 // exactly as the Python script does.
 func serviceStateDir(name string) string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", name)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
+	return statehome.ServiceStateDir(name)
 }
 
 // Run is `under-target-state key|write|read|clear|compare|suppress …`.

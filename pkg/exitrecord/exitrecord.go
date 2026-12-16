@@ -45,6 +45,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // PrefixFloor is the shortest shared prefix that counts as a match; anything shorter
@@ -66,10 +68,7 @@ const KeeperStaleSeconds = 300
 // stateRoot is this service's own state root, outside `~/.claude/state` (which belongs
 // to the claude-wrapper daemon) and honouring `XDG_STATE_HOME` as the Python side does.
 func stateRoot() string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor")
-	}
-	return filepath.Join(os.Getenv("HOME"), ".local", "state", "claude-supervisor")
+	return statehome.ServiceStateRoot()
 }
 
 // DefaultStoreDir is where the per-pane record logs live.

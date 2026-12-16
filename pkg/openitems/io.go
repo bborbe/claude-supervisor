@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Root is where session ledgers live: this service's own state root
@@ -20,10 +22,7 @@ var Root = filepath.Join(serviceStateDir(), "open-items")
 // serviceStateDir is this service's own state root, honouring XDG_STATE_HOME as the
 // Python scripts do.
 func serviceStateDir() string {
-	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
-		return filepath.Join(base, "claude-supervisor")
-	}
-	return filepath.Join(homeDir(), ".local", "state", "claude-supervisor")
+	return statehome.ServiceStateRoot()
 }
 
 // PathFor is the ledger file for a session.
@@ -125,7 +124,7 @@ func Load(sid string, now func() string) (map[string]any, error) {
 
 // homeDir is the operator's home, or "" when unavailable.
 func homeDir() string {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return ""
 	}

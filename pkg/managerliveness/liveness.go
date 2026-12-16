@@ -33,6 +33,8 @@ import (
 	"sync"
 
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -94,7 +96,7 @@ func serviceStateDir(lookup func(string) (string, bool), name string) string {
 	if base, ok := lookup("XDG_STATE_HOME"); ok && base != "" {
 		return filepath.Join(base, "claude-supervisor", name)
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return ""
 	}

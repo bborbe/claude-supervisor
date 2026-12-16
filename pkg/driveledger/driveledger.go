@@ -31,6 +31,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refused is the exit code for a ledger this tool will not touch: unparseable on disk,
@@ -83,14 +85,7 @@ func LedgerPath() string {
 // serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
 // exactly as the Python scripts do.
 func serviceStateDir(name string) string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", name)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
+	return statehome.ServiceStateDir(name)
 }
 
 func lockPath(ledger string) string { return ledger + ".lock" }

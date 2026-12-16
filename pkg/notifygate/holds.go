@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // HoldsPath is the operator's session-hold store.
@@ -34,7 +36,7 @@ func HoldsPath() string {
 // legacyHoldsPath is the pre-move hold store, read only when the moved store does not
 // exist yet so an operator hold set before the move is not read as "not held".
 func legacyHoldsPath() string {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil || home == "" {
 		return ""
 	}

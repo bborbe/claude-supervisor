@@ -53,6 +53,8 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // QuietTicksToStandDown is how many CONSECUTIVE quiet ticks mean the subject has
@@ -252,7 +254,7 @@ func defaultStateDir() string {
 	if base := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); base != "" {
 		return filepath.Join(base, "claude-supervisor", "sweep-gate")
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return filepath.Join(DefaultStateDirParts...)
 	}

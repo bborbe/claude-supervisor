@@ -33,6 +33,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refused is the exit code for a refusal or an unreadable read.
@@ -168,14 +170,7 @@ func locked(path string, body func() error) error {
 // serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
 // exactly as the Python script does.
 func serviceStateDir(name string) string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", name)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
+	return statehome.ServiceStateDir(name)
 }
 
 // Run is `task-claim claim|start|release|list …`.

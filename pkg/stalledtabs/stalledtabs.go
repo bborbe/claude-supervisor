@@ -56,6 +56,8 @@ import (
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // The six verdicts, spelled exactly as the Python's are.
@@ -141,10 +143,7 @@ type Deps struct {
 // exactly as the Python script does, so the daemon and the scripts never read different
 // trees.
 func serviceStateDir(name string) string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", name)
-	}
-	return filepath.Join(homeDir(), ".local", "state", "claude-supervisor", name)
+	return statehome.ServiceStateDir(name)
 }
 
 func DefaultDeps() Deps {
@@ -176,7 +175,7 @@ func DefaultDeps() Deps {
 
 // homeDir is the operator's home, or "." when it cannot be resolved.
 func homeDir() string {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return "."
 	}

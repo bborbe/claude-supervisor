@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
@@ -179,7 +180,11 @@ func (r *sweepGateParkReader) stateDirectory(ctx context.Context) (string, error
 	if r.stateDir != "" {
 		return r.stateDir, nil
 	}
-	return filepath.Join(defaultStateRoot(), "sweep-gate"), nil
+	root := defaultStateRoot()
+	if root == "" {
+		return "", errors.Errorf(ctx, "resolve state root failed: home directory unavailable")
+	}
+	return filepath.Join(root, "sweep-gate"), nil
 }
 
 // SleepUntil implements SleepMarkerReader: the `.sleeping` marker's instant, or

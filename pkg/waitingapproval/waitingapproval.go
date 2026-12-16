@@ -32,6 +32,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Placeholder is the literal the drive leg handed over at ticks 90 and 91
@@ -76,11 +78,7 @@ type Config struct {
 // `~/.claude/state`, which belongs to the claude-wrapper daemon — honouring
 // `XDG_STATE_HOME` exactly as the Python it replaced did.
 func DefaultStateDir() string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", "manager-waiting-approval")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "claude-supervisor", "manager-waiting-approval")
+	return statehome.ServiceStateDir("manager-waiting-approval")
 }
 
 // CanonicalKey is the one derivation: membership and topic, so a re-ranking that names

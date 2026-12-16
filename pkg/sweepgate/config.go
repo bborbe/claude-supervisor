@@ -14,6 +14,8 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -290,7 +292,7 @@ func legacyHoldsFallback(current string) string {
 	if _, err := os.Stat(current); err == nil {
 		return current
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil || home == "" {
 		return current
 	}
@@ -302,14 +304,7 @@ func legacyHoldsFallback(current string) string {
 }
 
 func serviceStateDir(name string) string {
-	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "claude-supervisor", name)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
+	return statehome.ServiceStateDir(name)
 }
 
 // expandHome resolves a leading `~` with os.UserHomeDir, the way

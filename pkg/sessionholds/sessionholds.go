@@ -39,6 +39,8 @@ import (
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Exit codes, identical to the Python's.
@@ -175,7 +177,7 @@ func legacyStorePath() string {
 // homeDir is the operator's home, or "." when it cannot be resolved — the same
 // degradation the Python's expanduser gives a machine with no HOME.
 func homeDir() string {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return "."
 	}
