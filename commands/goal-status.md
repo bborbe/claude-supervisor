@@ -88,10 +88,10 @@ Goal: <status> · <n>/<m> SC          ← goal branch only
 Tracked (N): <task> · <task> …
 ```
 
-⚠️ **Write the set you just printed to a file — through `manager-predispatch.py --write-tracked`, never a shell redirect — and carry its *path* from here on, never the names.**
+⚠️ **Write the set you just printed to a file — through `claude-wrapper manager-predispatch --write-tracked`, never a shell redirect — and carry its *path* from here on, never the names.**
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --write-tracked <<'TRACKED'
+claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" --write-tracked <<'TRACKED'
 <the names you just resolved, one per line>
 TRACKED
 ```
@@ -99,7 +99,7 @@ TRACKED
 It prints the path it wrote (`~/.claude/state/manager-predispatch/<slug>.tracked.txt`) and refuses an empty stdin rather than clobbering a good set. ⚠️ **The first token is `python3` so the call matches this command's `Bash(python3:*)` grant and raises no prompt** — **`Write` is granted by none of the three commands**, so a bare redirect or heredoc would prompt. The printed `Tracked (N):` line is for the operator; **the file is what the dispatch below carries.** It must be produced by **this run's own scan** — never reconstructed from the roster, a checkpoint, or a previous snapshot. A recalled list is indistinguishable from the right one at the point of use, and a measured one omitted **46%** of the tracked set while every probe passed. ⚠️ **Then compare that set against the gate's own membership before dispatching** — the two are derived by different code from the same declarations, so each reads as self-consistent while they disagree:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --compare-tracked
+claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" --compare-tracked
 ```
 
 It prints **both counts**, and on a disagreement a **named cause** rather than one undifferentiated line. Exit **0** = identical **or** the known healthy asymmetry; **10** = a divergence **or** the snapshot could not be read; **11** = `caller-format` — **the two sets share no name at all**, and this is a hard stop: report it, dispatch no round, sweep nothing. **2** = usage error. ⚠️ **Read the label, not the counts — two causally different cases can share them.** `✅ COMPARE healthy` (caller-only within the page's declared membership, gate-only empty) is what a *correct* tick renders: not a warning, no action. `caller-scan-suspect` (gate-only present while caller-only stayed within the declaration) means **your own scan dropped something**. `caller-overshoot` (caller-only beyond the declaration, gate-only empty) means the scan is too large **or** the gate's snapshot is a refresh behind. `both-sides-moved` exonerates neither side. `caller-format` (the two sets share **no** name at all) is a caller-side format error. ⚠️ **A heuristic, not a proof** — a label names the side to check *first*, never the side already convicted. Full rationale and limits: `scripts/manager-predispatch.py` § `classify_divergence`. ⚠️ **Never collapse the two 10s** — "I could not check" must not read as "they match", and an unreadable *declaration* renders `unclassified` for the same reason. ⚠️ **Report a divergence, never reconcile it here:** the case that motivated the check was one name differing only by a capital `The` against a case-sensitive membership compare, invisible to every other probe because APFS is case-insensitive. Print it; reconciling the sources is a separate task's.
