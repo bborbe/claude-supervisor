@@ -90,7 +90,7 @@ func sourceFiles(dir string) ([]string, error) {
 		}
 		path := filepath.Join(dir, name)
 		info, statErr := os.Stat(path)
-		if statErr != nil || info.IsDir() {
+		if statErr != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		paths = append(paths, path)
@@ -369,6 +369,9 @@ func Build(ctx context.Context, dir string) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Report{}, ctxErr
+	}
 	report.Reached = walkToClosure(report.Seeds, report.Edges)
 	return report, nil
 }
@@ -421,19 +424,20 @@ func sortedReached(reached []Reached) []Reached {
 }
 
 // writeText prints the human-readable edge list.
-func writeText(out io.Writer, report Report) {
-	fmt.Fprintf(out, "== transport call sites (seeds): %d\n", len(report.Seeds))
+func writeText(out io.Writer, report Report) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "== transport call sites (seeds): %d\n", len(report.Seeds))
 	for _, seed := range sortedSeeds(report.Seeds) {
-		fmt.Fprintf(out, "  %s:%s  [%s]\n", seed.File, seed.Function, strings.Join(seed.Tools, ", "))
+		fmt.Fprintf(&b, "  %s:%s  [%s]\n", seed.File, seed.Function, strings.Join(seed.Tools, ", "))
 	}
-	fmt.Fprintln(out)
-	fmt.Fprintf(out, "== caller edges: %d\n", len(report.Edges))
+	fmt.Fprintln(&b)
+	fmt.Fprintf(&b, "== caller edges: %d\n", len(report.Edges))
 	for _, edge := range sortedEdges(report.Edges) {
-		fmt.Fprintf(out, "  %s:%s -> %s:%s\n",
+		fmt.Fprintf(&b, "  %s:%s -> %s:%s\n",
 			edge.FromFile, edge.FromFunction, edge.ToFile, edge.ToFunction)
 	}
-	fmt.Fprintln(out)
-	fmt.Fprintf(out, "== closure from the seeds: %d functions\n", len(report.Reached))
+	fmt.Fprintln(&b)
+	fmt.Fprintf(&b, "== closure from the seeds: %d functions\n", len(report.Reached))
 	for _, item := range sortedReached(report.Reached) {
 		via := ""
 		if item.ReachedVia != nil {
@@ -443,8 +447,10 @@ func writeText(out io.Writer, report Report) {
 		if len(item.Tools) > 0 {
 			tools = " [" + strings.Join(item.Tools, ", ") + "]"
 		}
-		fmt.Fprintf(out, "  d%d  %s:%s%s%s\n", item.Depth, item.File, item.Function, tools, via)
+		fmt.Fprintf(&b, "  d%d  %s:%s%s%s\n", item.Depth, item.File, item.Function, tools, via)
 	}
+	_, err := io.WriteString(out, b.String())
+	return err
 }
 
 // writeJSON prints the machine-readable report in Python's json.dumps(indent=2)

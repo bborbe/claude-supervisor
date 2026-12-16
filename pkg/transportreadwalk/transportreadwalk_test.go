@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -367,5 +368,30 @@ var _ = ginkgo.Describe("walk semantics", func() {
 		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
 			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
 		}))
+	})
+
+	ginkgo.It("treats quotes inside an f-string format spec as literal text", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"def caller():\n" +
+				"    return f\"{helper():'>10}\"\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("ignores a non-regular .py entry such as a named pipe", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "a.py"), []byte("def f():\n    return 1\n"), 0o600)).
+			To(gomega.Succeed())
+		fifo := filepath.Join(dir, "pipe.py")
+		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+			ginkgo.Skip("mkfifo unsupported: " + err.Error())
+		}
+		report, err := transportreadwalk.Build(context.Background(), dir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Edges).To(gomega.BeEmpty())
 	})
 })

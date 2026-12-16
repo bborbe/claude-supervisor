@@ -192,25 +192,14 @@ func scanFStringField(body string, start int) (string, string, int, error) {
 	depth, parens := 1, 0
 	exprEnd, specStart := -1, -1
 	for i := start; i < len(body); {
-		c := body[i]
-		if c == '#' && specStart < 0 {
+		if body[i] == '#' && specStart < 0 {
 			i = skipFieldComment(body, i)
 			continue
 		}
-		if c == '\'' || c == '"' {
-			end, err := skipNestedString(body, i)
-			if err != nil {
-				return "", "", 0, err
-			}
-			i = end
-			continue
-		}
-		if isIdentStart(c) {
-			end, err := skipFieldIdentifier(body, i)
-			if err != nil {
-				return "", "", 0, err
-			}
-			i = end
+		if next, handled, err := skipFieldLiteral(body, i, specStart); err != nil {
+			return "", "", 0, err
+		} else if handled {
+			i = next
 			continue
 		}
 		next, done := scanFieldChar(body, i, &depth, &parens, &exprEnd, &specStart)
@@ -224,6 +213,25 @@ func scanFStringField(body string, start int) (string, string, int, error) {
 		i = next
 	}
 	return "", "", 0, errors.Errorf(context.Background(), "unterminated f-string field")
+}
+
+// skipFieldLiteral skips a nested string literal or identifier in a
+// replacement field's expression part. A format spec is literal text, so
+// quotes and identifiers there are not special. handled=false means the
+// character is neither.
+func skipFieldLiteral(body string, i, specStart int) (int, bool, error) {
+	if specStart >= 0 {
+		return i, false, nil
+	}
+	switch {
+	case body[i] == '\'' || body[i] == '"':
+		end, err := skipNestedString(body, i)
+		return end, true, err
+	case isIdentStart(body[i]):
+		end, err := skipFieldIdentifier(body, i)
+		return end, true, err
+	}
+	return i, false, nil
 }
 
 // skipFieldComment skips a `#` comment inside a replacement field, up to the

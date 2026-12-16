@@ -68,7 +68,10 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 		}
 		return 0
 	}
-	writeText(out, report)
+	if writeErr := writeText(out, report); writeErr != nil {
+		fmt.Fprintf(errOut, "transport-read-walk: %s\n", writeErr)
+		return 1
+	}
 	return 0
 }
 
