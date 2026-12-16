@@ -1,0 +1,42 @@
+{
+ "self_test": {
+  "out": "manager-menu-footer self-test:\n  positive control (a rendered footer)      -> True  (must be True)\n  negative control (bare tool name only)    -> False  (must be False)\n  mid-line token (prose about a modal)      -> False  (must be False)\n  empty screen                              -> False  (must be False)\nPASS\n",
+  "err": "",
+  "rc": 0
+ },
+ "fixture_yes": {
+  "out": "fixture /tmp/mmf-yes.txt: footer=yes\n",
+  "err": "",
+  "rc": 0
+ },
+ "fixture_yes_json": {
+  "out": "{\"fixture\": \"/tmp/mmf-yes.txt\", \"footer\": true}\n",
+  "err": "",
+  "rc": 0
+ },
+ "fixture_no": {
+  "out": "fixture /tmp/mmf-no.txt: footer=no\n",
+  "err": "",
+  "rc": 0
+ },
+ "fixture_no_json": {
+  "out": "{\"fixture\": \"/tmp/mmf-no.txt\", \"footer\": false}\n",
+  "err": "",
+  "rc": 0
+ },
+ "missing_fixture": {
+  "out": "",
+  "err": "unreadable fixture /tmp/nope.txt: [Errno 2] No such file or directory: '/tmp/nope.txt'\n",
+  "rc": 2
+ },
+ "live": {
+  "out": "manager panes read: 3\n  modal footers:    2   (required: 0)\n    FOOTER  Foo Topic Manager (pane 101)\n    FOOTER  Other Manager (pane 103)\n",
+  "err": "",
+  "rc": 0
+ },
+ "live_json": {
+  "out": "{\n  \"manager_panes\": 3,\n  \"with_footer\": 2,\n  \"unreadable\": 0,\n  \"rows\": [\n    {\n      \"session_id\": \"s1\",\n      \"name\": \"Foo Topic Manager\",\n      \"pane_id\": \"101\",\n      \"footer\": true\n    },\n    {\n      \"session_id\": \"s2\",\n      \"name\": \"Bar Goal Manager\",\n      \"pane_id\": \"102\",\n      \"footer\": false\n    },\n    {\n      \"session_id\": \"s3\",\n      \"name\": \"Other Manager\",\n      \"pane_id\": \"103\",\n      \"footer\": true\n    }\n  ]\n}\n",
+  "err": "",
+  "rc": 0
+ }
+}
