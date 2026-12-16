@@ -53,7 +53,7 @@ var _ = Describe("manager-menu-guard parity", func() {
 				if len(fields) == 0 || fields[0] != "alpha" {
 					return false
 				}
-				return strings.HasPrefix(lowered, "alpha task")
+				return strings.HasPrefix(lowered, "alpha widget")
 			}
 			verb, ok := NamesManagerOwnedAction(tc.Label, tc.PageTitles, taskAtHead)
 			if tc.Verb == nil {

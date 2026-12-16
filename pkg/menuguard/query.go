@@ -60,9 +60,20 @@ func VaultPageTitles() []string {
 	return out
 }
 
+// LazyTaskTitleMatcher builds the task-title matcher on first use.
+func LazyTaskTitleMatcher(load func() map[string]string) func(string) bool {
+	var matcher func(string) bool
+	return func(head string) bool {
+		if matcher == nil {
+			matcher = TaskTitleIndex(load())
+		}
+		return matcher(head)
+	}
+}
+
 // CheckLabels returns the manager-owned verb for each label, or nil.
 func CheckLabels(labels []string, pageTitles []string) []any {
-	taskAtHead := TaskTitleIndex(managerrule.TaskPageTitles())
+	taskAtHead := LazyTaskTitleMatcher(managerrule.TaskPageTitles)
 	out := make([]any, len(labels))
 	for i, label := range labels {
 		if verb, ok := NamesManagerOwnedAction(label, pageTitles, taskAtHead); ok {

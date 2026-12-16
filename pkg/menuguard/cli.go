@@ -49,7 +49,6 @@ const (
 	colourCap      = 8388608
 	recordCapBytes = 262144
 	recordKeep     = 200
-	storeURLEnv    = "ATTENTION_STORE_URL"
 	storeURLDef    = "http://localhost:18080"
 	storeProbePath = "/healthz"
 	storeTimeout   = time.Second
@@ -147,8 +146,7 @@ func sessionIDFrom(payload map[string]any, getenv func(string) string) string {
 	return strings.TrimSpace(getenv("CLAUDE_CODE_SESSION_ID"))
 }
 
-func boolPtr(value bool) *bool       { return &value }
-func stringPtr(value string) *string { return &value }
+func boolPtr(value bool) *bool { return &value }
 func armPtr(arm string) *string {
 	if arm == "" {
 		return nil
@@ -164,165 +162,167 @@ func optionalString(value string) *string {
 
 // Evaluate returns the whole verdict for one invocation.
 func Evaluate(payload map[string]any, deps Deps) (int, string, Record) {
-	sessionID := sessionIDFrom(payload, deps.Getenv)
-	var prompt *PromptInfo
-	knownSet := false
-	knownManager := false
-	knownArm := ""
-
-	verdict := func(code int, reason string, manager *bool, arm *string, verbs []string, text string) (int, string, Record) {
-		if verbs == nil {
-			verbs = []string{}
-		}
-		return code, text, Record{
-			Decision: func() string {
-				if code != 0 {
-					return DecisionDeny
-				}
-				return DecisionAllow
-			}(),
-			Manager:    manager,
-			ManagerArm: arm,
-			Prompt:     prompt,
-			Reason:     reason,
-			SessionID:  optionalString(sessionID),
-			TS:         deps.Now().UTC().Format(time.RFC3339Nano),
-			Verbs:      verbs,
-		}
+	e := &evaluation{
+		deps:      deps,
+		payload:   payload,
+		sessionID: sessionIDFrom(payload, deps.Getenv),
 	}
-
 	if strings.ToLower(strings.TrimSpace(deps.Getenv(killSwitchEnv))) == "off" {
-		return verdict(0, ReasonKillSwitch, nil, nil, nil, "")
+		return e.verdict(0, ReasonKillSwitch, nil, nil, nil, "")
 	}
-	toolInput := payload["tool_input"]
-	if sessionID != "" {
-		roundEntry := deps.RegistryEntry(sessionID)
-		if roundEntry != nil {
-			roundTopics, roundGoals := deps.VaultPageNames()
-			if len(roundTopics) > 0 || len(roundGoals) > 0 {
-				roundArm := deps.ManagerArm(roundEntry, roundTopics, roundGoals)
-				knownSet = true
-				knownManager = roundArm != ""
-				knownArm = string(roundArm)
-				if roundArm != "" {
-					hinted, _ := payload["transcript_path"].(string)
-					path := ""
-					if hinted != "" && deps.IsFile(hinted) {
-						path = hinted
-					} else {
-						path = deps.TranscriptPath(roundEntry)
-					}
-					found := deps.TurnPrompt(path)
-					if found != nil {
-						prompt = found
-					}
-					if found != nil && found.Kind == promptKindRound {
-						if !deps.StoreReachable() {
-							return verdict(0, ReasonRoundStoreDown, boolPtr(true), armPtr(string(roundArm)), nil, "")
-						}
-						name := strings.TrimSpace(textOf(roundEntry["name"]))
-						if name == "" {
-							name = sessionID
-						}
-						return verdict(2, ReasonRoundAsk, boolPtr(true), armPtr(string(roundArm)), nil, RoundAskReason(name, found.Label))
-					}
-				}
-			}
-		}
+	if code, text, record, handled := e.roundRule(); handled {
+		return code, text, record
 	}
+	return e.menuRule()
+}
+
+type evaluation struct {
+	deps         Deps
+	payload      map[string]any
+	sessionID    string
+	prompt       *PromptInfo
+	knownSet     bool
+	knownManager bool
+	knownArm     string
+}
+
+func (e *evaluation) verdict(code int, reason string, manager *bool, arm *string, verbs []string, text string) (int, string, Record) {
+	if verbs == nil {
+		verbs = []string{}
+	}
+	decision := DecisionAllow
+	if code != 0 {
+		decision = DecisionDeny
+	}
+	return code, text, Record{
+		Decision:   decision,
+		Manager:    manager,
+		ManagerArm: arm,
+		Prompt:     e.prompt,
+		Reason:     reason,
+		SessionID:  optionalString(e.sessionID),
+		TS:         e.deps.Now().UTC().Format(time.RFC3339Nano),
+		Verbs:      verbs,
+	}
+}
+
+func (e *evaluation) roundRule() (int, string, Record, bool) {
+	if e.sessionID == "" {
+		return 0, "", Record{}, false
+	}
+	entry := e.deps.RegistryEntry(e.sessionID)
+	if entry == nil {
+		return 0, "", Record{}, false
+	}
+	topics, goals := e.deps.VaultPageNames()
+	if len(topics) == 0 && len(goals) == 0 {
+		return 0, "", Record{}, false
+	}
+	arm := e.deps.ManagerArm(entry, topics, goals)
+	e.knownSet = true
+	e.knownManager = arm != ""
+	e.knownArm = string(arm)
+	if arm == "" {
+		return 0, "", Record{}, false
+	}
+	found := e.deps.TurnPrompt(e.transcriptPath(entry))
+	if found != nil {
+		e.prompt = found
+	}
+	if found == nil || found.Kind != PromptKindRound {
+		return 0, "", Record{}, false
+	}
+	if !e.deps.StoreReachable() {
+		code, text, record := e.verdict(0, ReasonRoundStoreDown, boolPtr(true), armPtr(string(arm)), nil, "")
+		return code, text, record, true
+	}
+	name := entryName(entry, e.sessionID)
+	code, text, record := e.verdict(2, ReasonRoundAsk, boolPtr(true), armPtr(string(arm)), nil, RoundAskReason(name, found.Label))
+	return code, text, record, true
+}
+
+func (e *evaluation) transcriptPath(entry map[string]any) string {
+	hinted, _ := e.payload["transcript_path"].(string)
+	if hinted != "" && e.deps.IsFile(hinted) {
+		return hinted
+	}
+	return e.deps.TranscriptPath(entry)
+}
+
+func (e *evaluation) menuRule() (int, string, Record) {
+	toolInput := e.payload["tool_input"]
 	labels := OptionLabels(toolInput)
-	reloadOffered := false
-	restartOffered := false
-	leadingVerb := false
-	for _, label := range labels {
-		if reloadRouteRe.MatchString(label) {
-			reloadOffered = true
-		}
-		if restartRouteRe.MatchString(label) {
-			restartOffered = true
-		}
-		if _, _, ok := LeadingManagerVerb(label); ok {
-			leadingVerb = true
-		}
-	}
+	reloadOffered, restartOffered, leadingVerb := scanLabels(labels)
 	if !reloadOffered && !leadingVerb {
 		var manager *bool
 		var arm *string
-		if knownSet {
-			manager = boolPtr(knownManager)
-			arm = armPtr(knownArm)
+		if e.knownSet {
+			manager = boolPtr(e.knownManager)
+			arm = armPtr(e.knownArm)
 		}
-		return verdict(0, ReasonNoAction, manager, arm, nil, "")
+		return e.verdict(0, ReasonNoAction, manager, arm, nil, "")
 	}
-	if sessionID == "" {
-		return verdict(0, FailOpenNoSession, nil, nil, nil, "")
+	if e.sessionID == "" {
+		return e.verdict(0, FailOpenNoSession, nil, nil, nil, "")
 	}
-	entry := deps.RegistryEntry(sessionID)
+	entry := e.deps.RegistryEntry(e.sessionID)
 	if entry == nil {
-		return verdict(0, FailOpenUnknownSession, nil, nil, nil, "")
+		return e.verdict(0, FailOpenUnknownSession, nil, nil, nil, "")
 	}
-	topics, goals := deps.VaultPageNames()
+	topics, goals := e.deps.VaultPageNames()
 	if len(topics) == 0 && len(goals) == 0 {
-		return verdict(0, FailOpenNoVault, nil, nil, nil, "")
+		return e.verdict(0, FailOpenNoVault, nil, nil, nil, "")
 	}
-	pageTitles := make([]string, 0, len(topics)+len(goals))
-	for _, title := range topics {
-		pageTitles = append(pageTitles, title)
-	}
-	for _, title := range goals {
-		pageTitles = append(pageTitles, title)
-	}
-	var taskIndex map[string][]string
-	taskAtHead := func(head string) bool {
-		if taskIndex == nil {
-			taskIndex = map[string][]string{}
-			for lowered := range deps.TaskPageTitles() {
-				fields := strings.Fields(lowered)
-				first := ""
-				if len(fields) > 0 {
-					first = fields[0]
-				}
-				taskIndex[first] = append(taskIndex[first], lowered)
-			}
-		}
-		if head == "" {
-			return false
-		}
-		lowered := strings.ToLower(head)
-		fields := strings.Fields(lowered)
-		if len(fields) == 0 {
-			return false
-		}
-		for _, title := range taskIndex[fields[0]] {
-			if strings.HasPrefix(lowered, title) {
-				return true
-			}
-		}
-		return false
-	}
-	verbs := ManagerOwnedActionsIn(toolInput, pageTitles, taskAtHead)
-	arm := deps.ManagerArm(entry, topics, goals)
+	taskAtHead := LazyTaskTitleMatcher(e.deps.TaskPageTitles)
+	verbs := ManagerOwnedActionsIn(toolInput, pageTitleList(topics, goals), taskAtHead)
+	arm := e.deps.ManagerArm(entry, topics, goals)
 	if reloadOffered && !restartOffered {
 		if arm == "" {
-			return verdict(0, ReasonNonManager, boolPtr(false), nil, nil, "")
+			return e.verdict(0, ReasonNonManager, boolPtr(false), nil, nil, "")
 		}
-		name := strings.TrimSpace(textOf(entry["name"]))
-		if name == "" {
-			name = sessionID
-		}
-		return verdict(2, ReasonReloadRoute, boolPtr(true), armPtr(string(arm)), nil, ReloadRouteReason(name))
+		return e.verdict(2, ReasonReloadRoute, boolPtr(true), armPtr(string(arm)), nil, ReloadRouteReason(entryName(entry, e.sessionID)))
 	}
 	if len(verbs) == 0 {
-		return verdict(0, ReasonNoAction, boolPtr(arm != ""), armPtr(string(arm)), nil, "")
+		return e.verdict(0, ReasonNoAction, boolPtr(arm != ""), armPtr(string(arm)), nil, "")
 	}
 	if arm == "" {
-		return verdict(0, ReasonNonManager, boolPtr(false), nil, verbs, "")
+		return e.verdict(0, ReasonNonManager, boolPtr(false), nil, verbs, "")
 	}
+	return e.verdict(2, ReasonManagerOwned, boolPtr(true), armPtr(string(arm)), verbs, DenyReason(entryName(entry, e.sessionID), verbs))
+}
+
+func scanLabels(labels []string) (reload, restart, leading bool) {
+	for _, label := range labels {
+		if reloadRouteRe.MatchString(label) {
+			reload = true
+		}
+		if restartRouteRe.MatchString(label) {
+			restart = true
+		}
+		if _, _, ok := LeadingManagerVerb(label); ok {
+			leading = true
+		}
+	}
+	return reload, restart, leading
+}
+
+func pageTitleList(topics, goals map[string]string) []string {
+	out := make([]string, 0, len(topics)+len(goals))
+	for _, title := range topics {
+		out = append(out, title)
+	}
+	for _, title := range goals {
+		out = append(out, title)
+	}
+	return out
+}
+
+func entryName(entry map[string]any, fallback string) string {
 	name := strings.TrimSpace(textOf(entry["name"]))
 	if name == "" {
-		name = sessionID
+		return fallback
 	}
-	return verdict(2, ReasonManagerOwned, boolPtr(true), armPtr(string(arm)), verbs, DenyReason(name, verbs))
+	return name
 }
 
 // DenyReason is the stderr text for a manager-owned menu option.
@@ -374,7 +374,7 @@ func WriteRecord(record Record, directory string) string {
 	if directory == "" {
 		directory = defaultStateDir()
 	}
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return ""
 	}
 	sessionID := ""
@@ -388,7 +388,7 @@ func WriteRecord(record Record, directory string) string {
 	if err := encoder.Encode(record); err != nil {
 		return ""
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return ""
 	}
@@ -418,7 +418,7 @@ func trimRecords(path string, cap int, keep int) {
 		lines = lines[len(lines)-keep:]
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "")), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "")), 0o600); err != nil {
 		return
 	}
 	_ = os.Rename(tmp, path)

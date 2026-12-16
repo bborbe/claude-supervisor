@@ -140,6 +140,9 @@ func ManagerArmWithPages(entry map[string]any, topics, goals map[string]string) 
 // BoundedLastColour returns the last agent-color record in path, reading at most
 // cap bytes backwards in window-sized chunks.
 func BoundedLastColour(path string, window, cap int) (string, bool) {
+	if window <= 0 || cap <= 0 {
+		return "", false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return "", false

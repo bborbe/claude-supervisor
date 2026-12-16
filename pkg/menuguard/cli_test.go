@@ -60,6 +60,9 @@ var _ = Describe("menuguard record and probe", func() {
 		Expect(stderr.String()).To(Equal(""))
 		data, err := os.ReadFile(filepath.Join(dir, "unknown-session.jsonl"))
 		Expect(err).NotTo(HaveOccurred())
+		info, err := os.Stat(filepath.Join(dir, "unknown-session.jsonl"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 		var record map[string]any
 		Expect(json.Unmarshal([]byte(strings.TrimSpace(string(data))), &record)).To(Succeed())
 		Expect(record["decision"]).To(Equal("allow"))
@@ -94,6 +97,70 @@ var _ = Describe("menuguard record and probe", func() {
 		defer failing.Close()
 		Expect(StoreReachable(context.Background(), failing.URL)).To(BeFalse())
 		Expect(StoreReachable(context.Background(), "http://127.0.0.1:1")).To(BeFalse())
+	})
+
+	It("pins the hooks.json PreToolUse AskUserQuestion wiring", func() {
+		data, err := os.ReadFile(filepath.Join("..", "..", "hooks", "hooks.json"))
+		Expect(err).NotTo(HaveOccurred())
+		var manifest struct {
+			Hooks map[string][]struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
+					Timeout int      `json:"timeout"`
+				} `json:"hooks"`
+			} `json:"hooks"`
+		}
+		Expect(json.Unmarshal(data, &manifest)).To(Succeed())
+		found := false
+		for _, group := range manifest.Hooks["PreToolUse"] {
+			if group.Matcher != "AskUserQuestion" {
+				continue
+			}
+			for _, hook := range group.Hooks {
+				if hook.Command == "claude-wrapper" && len(hook.Args) > 0 && hook.Args[0] == "manager-menu-guard" {
+					found = true
+					Expect(hook.Timeout).To(Equal(5))
+				}
+			}
+		}
+		Expect(found).To(BeTrue(), "hooks.json must wire claude-wrapper manager-menu-guard on AskUserQuestion")
+		Expect(string(data)).NotTo(ContainSubstring("manager-menu-guard.py"))
+	})
+
+	It("answers manager classification and predicate queries", func() {
+		root := GinkgoT().TempDir()
+		for _, dir := range []string{
+			filepath.Join(root, "sessions"),
+			filepath.Join(root, "obsidian", "Personal", "23 Topics"),
+			filepath.Join(root, "obsidian", "Personal", "25 Tasks"),
+			filepath.Join(root, "projects", "-tmp-x"),
+		} {
+			Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
+		}
+		Expect(os.WriteFile(filepath.Join(root, "sessions", "1.json"),
+			[]byte(`{"pid":1,"sessionId":"manager-1","name":"Sentry Agent Manager","cwd":"/tmp/x"}`), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "obsidian", "Personal", "23 Topics", "Sentry Agent.md"), []byte(""), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "obsidian", "Personal", "25 Tasks", "Alpha Widget.md"), []byte(""), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "projects", "-tmp-x", "manager-1.jsonl"),
+			[]byte(`{"type":"agent-color","agentColor":"orange"}`+"\n"), 0o644)).To(Succeed())
+		GinkgoT().Setenv("CLAUDE_SESSIONS_DIR", filepath.Join(root, "sessions"))
+		GinkgoT().Setenv("OBSIDIAN_DIR", filepath.Join(root, "obsidian"))
+		GinkgoT().Setenv("CLAUDE_PROJECTS_DIR", filepath.Join(root, "projects"))
+
+		info := IsManager("manager-1")
+		Expect(info["entry_found"]).To(BeTrue())
+		Expect(info["manager"]).To(BeTrue())
+		Expect(info["arm"]).To(Equal("name"))
+		missing := IsManager("ghost")
+		Expect(missing["entry_found"]).To(BeFalse())
+		Expect(missing["manager"]).To(BeFalse())
+		Expect(missing["arm"]).To(BeNil())
+		Expect(ManagerArmForEntry(map[string]any{"name": "Fleet Manager"})).To(Equal("root"))
+		Expect(VaultPageNames()["topics"]).To(HaveKey("sentry agent"))
+		Expect(CheckLabels([]string{"Open the approved row", "Resume tomorrow", "open alpha widget"}, nil)).
+			To(Equal([]any{"open", nil, "open"}))
 	})
 
 	It("matches every manager verb's own name and canonical spelling", func() {

@@ -203,10 +203,7 @@ func NamesManagerOwnedAction(label string, pageTitles []string, taskTitleAtHead 
 	if !ok {
 		return "", false
 	}
-	window := rest
-	if len(window) > objectWindow {
-		window = window[:objectWindow]
-	}
+	window := firstRunes(rest, objectWindow)
 	if managerObjectRe.MatchString(window) {
 		return verb, true
 	}
@@ -251,6 +248,14 @@ func ManagerOwnedActionsIn(toolInput any, pageTitles []string, taskTitleAtHead f
 	return found
 }
 
+func firstRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit])
+}
+
 func containsString(list []string, want string) bool {
 	for _, value := range list {
 		if value == want {
@@ -260,17 +265,22 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
-// PromptInfo is the classified prompt that started the current turn.
-type PromptInfo struct {
-	Kind  string `json:"kind"`
-	Label string `json:"label"`
-}
+// PromptKind is the classification of a turn-starting prompt.
+type PromptKind string
 
 const (
-	promptKindRound    = "round"
-	promptKindOperator = "operator"
-	promptLabelMax     = 60
+	// PromptKindRound is an unattended manager round prompt.
+	PromptKindRound PromptKind = "round"
+	// PromptKindOperator is an operator-typed prompt.
+	PromptKindOperator PromptKind = "operator"
+	promptLabelMax                = 60
 )
+
+// PromptInfo is the classified prompt that started the current turn.
+type PromptInfo struct {
+	Kind  PromptKind `json:"kind"`
+	Label string     `json:"label"`
+}
 
 var roundCommandRe = regexp.MustCompile(`^/supervisor:(?:fleet|goal|topic)-(?:drive|loop)$`)
 var commandNameRe = regexp.MustCompile(`<command-name>([^<]*)</command-name>`)
@@ -326,14 +336,14 @@ func promptText(record map[string]any) (string, bool) {
 }
 
 // ClassifyPrompt returns kind and label for one turn-starting prompt.
-func ClassifyPrompt(text string) (string, string) {
+func ClassifyPrompt(text string) (PromptKind, string) {
 	if strings.HasPrefix(text, "<command-") {
 		if match := commandNameRe.FindStringSubmatch(text); match != nil {
 			command := strings.TrimSpace(match[1])
 			if roundCommandRe.MatchString(command) {
-				return promptKindRound, command
+				return PromptKindRound, command
 			}
-			return promptKindOperator, command
+			return PromptKindOperator, command
 		}
 	}
 	fields := strings.Fields(text)
@@ -342,11 +352,11 @@ func ClassifyPrompt(text string) (string, string) {
 		first = fields[0]
 	}
 	if roundCommandRe.MatchString(first) {
-		return promptKindRound, first
+		return PromptKindRound, first
 	}
 	for _, prefix := range roundTextPrefixes {
 		if strings.HasPrefix(text, prefix) {
-			return promptKindRound, prefix
+			return PromptKindRound, prefix
 		}
 	}
 	label := strings.Join(fields, " ")
@@ -354,7 +364,7 @@ func ClassifyPrompt(text string) (string, string) {
 	if len(runes) > promptLabelMax {
 		label = string(runes[:promptLabelMax])
 	}
-	return promptKindOperator, label
+	return PromptKindOperator, label
 }
 
 // TurnPrompt returns the classified prompt that started the current turn, or nil.
