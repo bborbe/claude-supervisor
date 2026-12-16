@@ -62,6 +62,8 @@ func answerTierDeps() answertier.MainDeps {
 					return nil
 				}
 			},
+			// Mirrors answertier.livenessOf, which is unexported; this copy reuses
+			// the daemon's own registry instance instead of opening a second one.
 			Liveness: func(ctx context.Context) map[string]bool {
 				entries, ok := registry.Read()
 				if !ok {

@@ -20,9 +20,14 @@ const answerTierProbeTimeout = 10 * time.Second
 // DefaultAnswerTierScript resolves the manager tier a worker's park must be
 // answered by. It lives beside permission-tier.py and answer-path-check.py — the
 // same claude-supervisor scripts directory the other answer-path probes read.
+//
+// ⚠️ Legacy fallback only: the Python script it names was deleted when the
+// resolver was ported to Go, and the live path is the in-process AnswerTier
+// resolver. This constant is kept for ExecAnswerTierResolver callers that still
+// wire a script path.
 const DefaultAnswerTierScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/answer-tier.py"
 
-// AnswerTier is answer-tier.py's verdict: which manager session must answer a
+// AnswerTier is the answer-tier resolver's verdict: which manager session must answer a
 // worker's park, and whether the caller is that session.
 //
 // ⚠️ **It is an OBSERVATION, not a gate.** Refusing the spawner here would strand

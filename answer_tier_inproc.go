@@ -14,15 +14,22 @@ import (
 // answerTierResolver adapts the in-process answertier port to pkg.AnswerTierResolver,
 // replacing the answer-tier.py exec the port deletes. It lives in package main
 // because pkg/answertier imports pkg and so pkg cannot import it.
-type answerTierResolver struct{}
+type answerTierResolver struct {
+	// deps overrides answerTierDeps in tests; nil uses the live wiring.
+	deps func() answertier.MainDeps
+}
 
 // Resolve implements pkg.AnswerTierResolver.
-func (answerTierResolver) Resolve(
+func (r answerTierResolver) Resolve(
 	ctx context.Context,
 	worker string,
 	answerer string,
 ) (pkg.AnswerTier, string) {
-	deps := answerTierDeps()
+	depsFn := answerTierDeps
+	if r.deps != nil {
+		depsFn = r.deps
+	}
+	deps := depsFn()
 	registry, ok := deps.Registry()
 	if !ok {
 		return pkg.AnswerTier{}, "the session registry could not be read"

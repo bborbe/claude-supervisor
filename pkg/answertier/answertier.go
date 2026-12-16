@@ -121,7 +121,7 @@ func Main(argv []string, deps MainDeps) int {
 		return code
 	}
 	if strings.TrimSpace(worker) == "" || strings.TrimSpace(answerer) == "" {
-		fmt.Fprintln(deps.Stderr, "answer-tier.py: --worker and --answerer must be non-empty")
+		fmt.Fprintln(deps.Stderr, "answer-tier: --worker and --answerer must be non-empty")
 		return 2
 	}
 	registry, ok := deps.Registry()
@@ -154,12 +154,12 @@ func parseArgs(argv []string, stderr, stdout io.Writer) (worker, answerer string
 		arg := argv[index]
 		switch {
 		case arg == "-h" || arg == "--help":
-			fmt.Fprintln(stdout, "usage: answer-tier.py --worker WORKER --answerer ANSWERER")
+			fmt.Fprintln(stdout, "usage: answer-tier --worker WORKER --answerer ANSWERER")
 			return "", "", 0
 		case arg == "--worker" || strings.HasPrefix(arg, "--worker="):
 			value, next, ok := flagValue(argv, index, "--worker")
 			if !ok {
-				fmt.Fprintf(stderr, "answer-tier.py: error: argument --worker: expected one argument\n")
+				fmt.Fprintf(stderr, "answer-tier: error: argument --worker: expected one argument\n")
 				return "", "", 2
 			}
 			worker = value
@@ -168,14 +168,14 @@ func parseArgs(argv []string, stderr, stdout io.Writer) (worker, answerer string
 		case arg == "--answerer" || strings.HasPrefix(arg, "--answerer="):
 			value, next, ok := flagValue(argv, index, "--answerer")
 			if !ok {
-				fmt.Fprintf(stderr, "answer-tier.py: error: argument --answerer: expected one argument\n")
+				fmt.Fprintf(stderr, "answer-tier: error: argument --answerer: expected one argument\n")
 				return "", "", 2
 			}
 			answerer = value
 			haveAnswerer = true
 			index = next
 		default:
-			fmt.Fprintf(stderr, "answer-tier.py: error: unrecognized arguments: %s\n", arg)
+			fmt.Fprintf(stderr, "answer-tier: error: unrecognized arguments: %s\n", arg)
 			return "", "", 2
 		}
 	}
@@ -187,7 +187,7 @@ func parseArgs(argv []string, stderr, stdout io.Writer) (worker, answerer string
 		if !haveAnswerer {
 			missing = append(missing, "--answerer")
 		}
-		fmt.Fprintf(stderr, "answer-tier.py: error: the following arguments are required: %s\n",
+		fmt.Fprintf(stderr, "answer-tier: error: the following arguments are required: %s\n",
 			strings.Join(missing, ", "))
 		return "", "", 2
 	}
@@ -402,6 +402,9 @@ func ManagedByOwner(
 }
 
 // DefaultVaultRoots returns every vault directory under OBSIDIAN_DIR.
+//
+// ⚠️ It mirrors fleetboard's vaultRoots, which is unexported, so the copy lives
+// here rather than importing it.
 func DefaultVaultRoots() []string {
 	root := os.Getenv("OBSIDIAN_DIR")
 	if root == "" {
@@ -446,6 +449,9 @@ func vaultIndexFor(inputs Inputs, vault string) *fleetboard.VaultIndex {
 }
 
 // ledgerOf returns the injected ledger, or the live one.
+//
+// ⚠️ The env lookup mirrors main's spawnLedgerEndpoint, which is unexported in
+// package main and cannot be imported from here.
 func ledgerOf(ctx context.Context, inputs Inputs) pkg.SpawnLedger {
 	if inputs.Ledger != nil {
 		return inputs.Ledger(ctx)

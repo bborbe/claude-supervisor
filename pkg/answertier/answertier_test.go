@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +95,7 @@ func (f *fixture) taskIndex(context.Context) fleetsessions.Index {
 	add("w-managed-goal", "Task Three")
 	add("w-goal-chain", "Task Four")
 	add("w-direct-topic", "Task Direct")
+	add("w-dangling", "Task Dangling")
 	return fleetsessions.Index{Titles: map[string][]string{}, Meta: meta}
 }
 
@@ -339,6 +341,53 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("via managed_by"))
 	})
 
+	ginkgo.It("reports cannot-tell when managed_by resolves to an undecidable rung", func() {
+		code, verdict, _, _ := runMain(
+			[]string{"--worker", "w-managed-topic", "--answerer", "topic2-mgr"},
+			readable(fleetRegistry()),
+			f.inputs(f.probes(nil, map[string]bool{"Topic Two": true})),
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("the managed_by topic rung is undecidable"))
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("loop-unreadable"))
+	})
+
+	ginkgo.It("falls through to the goal chain when managed_by names no page", func() {
+		code, verdict, _, _ := runMain(
+			[]string{"--worker", "w-dangling", "--answerer", "goal-mgr"},
+			readable(fleetRegistry()),
+			f.inputs(f.probes(nil, nil)),
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Allowed).To(gomega.BeTrue())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierGoal))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("goal-mgr"))
+		gomega.Expect(verdict.Reason).To(gomega.Equal("the goal manager owns 'Task Dangling'"))
+	})
+
+	ginkgo.It("never lets the spawn ledger override a worker with an indexed task file", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.Ledger = func(context.Context) pkg.SpawnLedger {
+			return pkg.SpawnLedger{
+				"w-task": {"spawner_session_id": "spawner-mgr"},
+			}
+		}
+		inputs.Liveness = func(context.Context) map[string]bool { return map[string]bool{"spawner-mgr": true} }
+
+		code, verdict, _, _ := runMain(
+			[]string{"--worker", "w-task", "--answerer", "goal-mgr"},
+			readable(fleetRegistry()),
+			inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Allowed).To(gomega.BeTrue())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierGoal))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("goal-mgr"))
+	})
+
 	ginkgo.It("walks the goal chain to the declaring topic when the goal manager is gone", func() {
 		code, verdict, _, _ := runMain(
 			[]string{"--worker", "w-goal-chain", "--answerer", "topic-mgr"},
@@ -393,6 +442,52 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
 		gomega.Expect(verdict.Reason).To(gomega.Equal("the worker's task file is outside every vault"))
+	})
+})
+
+var _ = ginkgo.Describe("Python parity", func() {
+	type parityCase struct {
+		Worker   string             `json:"worker"`
+		Answerer string             `json:"answerer"`
+		Code     int                `json:"code"`
+		Verdict  answertier.Verdict `json:"verdict"`
+	}
+
+	ginkgo.It("matches every recorded Python verdict on the fixture vault", func() {
+		body, err := os.ReadFile(filepath.Join("testdata", "python_parity.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []parityCase
+		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+
+		f := newFixture()
+		probes := f.probes(nil, nil)
+		probes.SessionVerdict = func(context.Context, string) (string, error) {
+			return pkg.SessionVerdictAbsent, nil
+		}
+		inputs := f.inputs(probes)
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			meta := map[string]fleetsessions.TaskMeta{}
+			add := func(sid, title string) {
+				meta[sid] = fleetsessions.TaskMeta{
+					Title: title,
+					Path:  filepath.Join(f.vault, "25 Tasks", title+".md"),
+				}
+			}
+			add("w-one-goal", "Task One")
+			add("w-one-wrong", "Task One")
+			add("w-managed-topic", "Task Managed")
+			add("w-direct", "Task Direct")
+			return fleetsessions.Index{Titles: map[string][]string{}, Meta: meta}
+		}
+		registry := fleetboard.Registry{"fleet": {Name: "Fleet Manager"}}
+
+		for _, c := range cases {
+			got, code := answertier.VerdictOf(
+				context.Background(), c.Worker, c.Answerer, registry, inputs)
+			gomega.Expect(code).To(gomega.Equal(c.Code), c.Worker+": code")
+			gomega.Expect(got).To(gomega.Equal(c.Verdict), c.Worker+": verdict")
+		}
 	})
 })
 
