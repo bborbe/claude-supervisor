@@ -77,17 +77,18 @@ func filterRowsByVault(rows []VaultAPIRow, vault string) []VaultAPIRow {
 
 // Page returns one page's raw markdown by its vault-relative path.
 //
-// The vault path is checked but not used in the request: `/pages/{path}` is
-// addressed by the path relative to the vault root, and the index resolves which
-// vault from the path's own first segment's siblings. Passing the vault keeps the
-// signature uniform with ListSubjects and catches an empty vault path, which
-// would otherwise send a request for a page in whichever vault the index
-// defaults to.
+// The vault path resolves to a vault name, and that name is sent as the
+// request's `?vault=<name>` qualifier: a goal or topic id can exist in more than
+// one vault, and an unqualified read of a colliding id is refused by vault-api
+// (409 ambiguous_name) rather than served from whichever vault the index
+// reached first. The vault path is also still checked for emptiness, which would
+// otherwise send an unqualified request.
 func (s *VaultAPISubjectSource) Page(
 	ctx context.Context,
 	vaultPath, relPath string,
 ) (sweepgate.PageDocument, bool, error) {
-	if _, err := vaultNameFromPath(ctx, vaultPath); err != nil {
+	vault, err := vaultNameFromPath(ctx, vaultPath)
+	if err != nil {
 		return sweepgate.PageDocument{}, false, err
 	}
 	if strings.TrimSpace(relPath) == "" {
@@ -98,7 +99,7 @@ func (s *VaultAPISubjectSource) Page(
 		return sweepgate.PageDocument{}, false, errors.Wrapf(
 			ctx, sweepgate.ErrNoSubjectSource, "not a goal or topic page: %q", relPath)
 	}
-	page, err := s.Client.Page(ctx, kind, id)
+	page, err := s.Client.Page(ctx, kind, id, vault)
 	if err != nil {
 		return sweepgate.PageDocument{}, false, err
 	}

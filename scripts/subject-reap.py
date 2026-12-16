@@ -96,7 +96,7 @@ MANAGER_KEYS = ("claude_session_id", "manager_session_id")
 # `--vault-root` has no config entry, so the same two spellings are tried here.
 GOAL_DIRS = ("24 Goals", "23 Goals")
 
-# `session-liveness.py --check` exit codes — the vocabulary this script branches on.
+# `liveness-oracle.py --check` exit codes — the vocabulary this script branches on.
 LIVE, ABSENT, UNKNOWN, AMBIGUOUS, MALFORMED = 0, 1, 2, 3, 4
 VERDICT_WORD = {
     LIVE: "LIVE",

@@ -120,7 +120,7 @@ CANNOT_TELL = "cannot-tell"
 #: "read and unknown".
 NONE = "NONE"
 
-#: `scripts/session-liveness.py`'s documented contract is the EXIT CODE, not the text:
+#: `scripts/liveness-oracle.py`'s documented contract is the EXIT CODE, not the text:
 #: `LIVE` (0) / `ABSENT` (1) / `UNKNOWN` (2) / `AMBIGUOUS` (3) / `MALFORMED` (4).
 VERDICT_BY_EXIT = {0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
 UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
@@ -128,7 +128,7 @@ UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
 #: `ABSENT` is believed only when the instrument also says so in words. ⚠️ Exit 1 is `ABSENT`'s
 #: code and every Python traceback's code, and `ABSENT` is the one verdict that authorises a
 #: resume — so a crashed instrument would read as a dead manager and a second writer would be
-#: started over a live one. `session-liveness.py --check` prints `ABSENT — <message>` to stderr
+#: started over a live one. `liveness-oracle.py --check` prints `ABSENT — <message>` to stderr
 #: on every genuine `ABSENT`; matched per LINE and on a word boundary, so `ABSENTEE` and a prose
 #: mention do not count.
 _ABSENT_WORD = re.compile(r"ABSENT\b")
@@ -540,7 +540,7 @@ def of_caller(sid: str, vault: str, subject: str, branch: str = "goal", director
     anchor = page_session_id(fm)
     if not anchor:
         return Ownership(CANNOT_TELL, "page records no session", NONE, NONE, sid, page)
-    # A caller may pass a prefix (`sid8`, a roster `[ref]`), exactly as `session-liveness.py`
+    # A caller may pass a prefix (`sid8`, a roster `[ref]`), exactly as `liveness-oracle.py`
     # accepts one. A unique 6+ char prefix resolves; anything shorter is not an identity claim.
     if anchor == sid or (len(sid) >= 6 and anchor.startswith(sid)):
         return Ownership(OWNER, "caller-anchored", NONE, NONE, anchor, page)

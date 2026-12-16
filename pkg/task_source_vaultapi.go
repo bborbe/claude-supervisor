@@ -68,10 +68,11 @@ func (s *VaultAPITaskSource) TaskByID(
 	vaultPath string,
 	shallow sweepgate.Task,
 ) (sweepgate.Task, bool, error) {
-	if _, err := vaultNameFromPath(ctx, vaultPath); err != nil {
+	vault, err := vaultNameFromPath(ctx, vaultPath)
+	if err != nil {
 		return sweepgate.Task{}, false, err
 	}
-	page, err := s.Client.Page(ctx, "task", shallow.ID)
+	page, err := s.Client.Page(ctx, "task", shallow.ID, vault)
 	if err != nil {
 		return sweepgate.Task{}, false, err
 	}

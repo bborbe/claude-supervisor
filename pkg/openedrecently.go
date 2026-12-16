@@ -22,7 +22,7 @@ import (
 // ⚠️ The ledger is a candidate list, not a liveness answer. A record reads
 // `result: null, ended_at: null, status: running` whether its worker is alive or
 // four hours dead. This answers "was it opened" and nothing else; liveness stays
-// with `session-liveness.py`.
+// with `liveness-oracle.py`.
 //
 // ⚠️ An unreadable ledger is exit 2, never "not opened". Collapsing the two would
 // let a failed read authorise a duplicate spawn — `{}` is a fact, nil is the

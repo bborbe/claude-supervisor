@@ -422,7 +422,7 @@ class SessionVerdictTest(unittest.TestCase):
 
         The exit-code read is right, but on its own it turned a crashed instrument into a
         confident `ABSENT` — the one verdict that authorises a resume, so a broken install
-        would resume a manager that is already running. `session-liveness.py`'s `--check`
+        would resume a manager that is already running. `liveness-oracle.py`'s `--check`
         path prints `ABSENT — <message>` to stderr on every genuine ABSENT, so the exit code
         is corroborated by the word before it is believed. Same rule as `UNKNOWN` for an
         undocumented code: cannot-tell is never death.
@@ -452,7 +452,7 @@ class SessionVerdictTest(unittest.TestCase):
     def test_the_probe_is_bounded_by_probe_timeout(self):
         """⚠️ Deleting `timeout=PROBE_TIMEOUT` must turn this red.
 
-        The hung-child guard is the one thing between a wedged `session-liveness.py` and a
+        The hung-child guard is the one thing between a wedged `liveness-oracle.py` and a
         keep-alive tick that never returns. Before this test the kwargs were never asserted,
         so the bound could be dropped and every other test stayed green — the guard was
         covered by nothing. Asserted on the keyword, not on a `PROBE_TIMEOUT` import, so the
@@ -495,7 +495,7 @@ class SessionVerdictTest(unittest.TestCase):
 
 
 class SessionLivenessTableTest(unittest.TestCase):
-    """`VERDICT_BY_EXIT` must equal the exit codes `session-liveness.py` actually emits.
+    """`VERDICT_BY_EXIT` must equal the exit codes `liveness-oracle.py` actually emits.
 
     ⚠️ **The class name is NOT `VerdictTableTest`.** This file already defines one — the
     ownership table above — and a second class of that name silently REBINDS the module
@@ -515,10 +515,10 @@ class SessionLivenessTableTest(unittest.TestCase):
         self.k = load()
 
     def _instrument(self):
-        # ⚠️ `session-liveness.py` is hyphenated, so it cannot be `import`ed by name —
+        # ⚠️ `liveness-oracle.py` is hyphenated, so it cannot be `import`ed by name —
         # `spec_from_file_location` is the only route, and it is the same one `load()` uses.
         spec = importlib.util.spec_from_file_location(
-            "session_liveness", str(_HERE.parent / "session-liveness.py")
+            "session_liveness", str(_HERE.parent / "liveness-oracle.py")
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -739,7 +739,7 @@ class PageResolutionTest(unittest.TestCase):
 
         ⚠️ This is the single fold every consumer reads through, so the `null` shape is
         pinned here rather than only at the scripts that call it. Measured 2026-11-08:
-        `scalar()` returned the four characters `null`, `session-liveness.py` accepted it as
+        `scalar()` returned the four characters `null`, `liveness-oracle.py` accepted it as
         a legal id (it admits any lowercase prefix by design), the probe answered `ABSENT`,
         and the worker keep-alive printed `resume` for a session that was never named.
         """
@@ -1200,7 +1200,7 @@ class CallerAnchoredTest(unittest.TestCase):
 
     def test_a_short_prefix_of_the_anchor_resolves(self):
         # Callers pass `sid8` and roster `[ref]` prefixes; a 6+ char unique prefix is an
-        # identity claim, exactly as `session-liveness.py --check` accepts one.
+        # identity claim, exactly as `liveness-oracle.py --check` accepts one.
         self.page("A Goal", "claude_session_id: 30fae0ae-1111-2222-3333-444455556666\n")
         o = self.o.of_caller("30fae0ae", str(self.vault), "A Goal")
         self.assertEqual("owner", o.verdict)

@@ -45,7 +45,7 @@ class _Verdict:
 class _OwnerStub:
     """`scripts/owner.py` as the scope tests need it: a verdict, no probes.
 
-    ⚠️ Injected, never left live. The real resolver spawns `session-liveness.py` and
+    ⚠️ Injected, never left live. The real resolver spawns `liveness-oracle.py` and
     `manager-liveness.py`, so an unstubbed `load()` would read this machine's state — a test
     whose result depends on whether a real goal happens to be armed asserts nothing.
 

@@ -792,7 +792,7 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	ctx context.Context,
 	item VaultAPIRow,
 ) (taskFields, error) {
-	page, err := s.Client.Page(ctx, "task", item.ID)
+	page, err := s.Client.Page(ctx, "task", item.ID, item.Vault)
 	if err != nil {
 		return taskFields{}, err
 	}
