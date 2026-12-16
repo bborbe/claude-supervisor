@@ -247,6 +247,13 @@ func (c *decisionVaultClient) vaultsUnderRoot(
 			vaults = append(vaults, vaultRoot{Name: vault.Name, Path: path})
 		}
 	}
+	// An existing root with NO configured vault under it is an incomplete scan, not
+	// an empty vault: returning zero rows would make ResolveForSession answer
+	// `no-task` (allow) where the old directory walk answered `scan-failed`
+	// (refuse) — the fail-open this package exists to close.
+	if len(vaults) == 0 {
+		return nil, errors.Errorf(ctx, "incomplete scan: no configured vault under %s", want)
+	}
 	sort.Slice(vaults, func(i, j int) bool { return vaults[i].Name < vaults[j].Name })
 	c.vaultsRoot, c.vaults = want, vaults
 	return vaults, nil

@@ -22,16 +22,17 @@ import (
 
 var _ = ginkgo.Describe("decisionVaultClient", func() {
 	var (
-		root         string
-		server       *httptest.Server
-		client       *decisionVaultClient
-		askedFields  bool
-		askedVaults  []string
-		askedRecord  string
-		taskVault    string
-		decisions503 bool
-		taskBody503  bool
-		vaults503    bool
+		root          string
+		server        *httptest.Server
+		client        *decisionVaultClient
+		askedFields   bool
+		askedVaults   []string
+		askedRecord   string
+		taskVault     string
+		decisions503  bool
+		taskBody503   bool
+		vaults503     bool
+		vaultsOutside bool
 	)
 
 	// serveDecisionVaultAPI answers the vault-api reads the adapter makes: the
@@ -45,6 +46,11 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 			if vaults503 {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = w.Write([]byte(`{"status":"starting"}`))
+				return
+			}
+			if vaultsOutside {
+				_, _ = w.Write([]byte(`{"items":[` +
+					`{"name":"outside","path":"/elsewhere/outside"}]}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"items":[` +
@@ -101,6 +107,7 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		decisions503 = false
 		taskBody503 = false
 		vaults503 = false
+		vaultsOutside = false
 		for _, dir := range []string{"vaultA/40 Decisions", "vaultB/40 Decisions"} {
 			gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o750)).To(gomega.Succeed())
 		}
@@ -169,6 +176,14 @@ var _ = ginkgo.Describe("decisionVaultClient", func() {
 		vaults503 = true
 		rows, err := client.TaskRows(context.Background(), root)
 		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("fails closed when no configured vault lies under the root", func() {
+		vaultsOutside = true
+		rows, err := client.TaskRows(context.Background(), root)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("incomplete scan"))
 		gomega.Expect(rows).To(gomega.BeEmpty())
 	})
 
