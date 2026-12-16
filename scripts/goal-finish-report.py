@@ -191,8 +191,14 @@ def vault_name(vault: str) -> str:
         return vault
     target = os.path.realpath(vault)
     for entry in entries or []:
-        if isinstance(entry, dict) and os.path.realpath(entry.get("path", "")) == target:
-            return entry.get("name") or vault
+        if not isinstance(entry, dict):
+            continue
+        path = entry.get("path")
+        if not isinstance(path, str) or not path:
+            continue
+        if os.path.realpath(path) == target:
+            name = entry.get("name")
+            return name if isinstance(name, str) and name else vault
     return vault
 
 
@@ -269,7 +275,7 @@ def main(argv: list[str]) -> int:
     if clear_error:
         print("action: refused")
         print(f"vault-cli could not clear running ({clear_error}); "
-              "no stand-down was written")
+              "the stop was recorded but the page was not cleared")
         return 2
     print("action: stand-down")
     print(f"{a.goal}: stand-down recorded; the session may now close")

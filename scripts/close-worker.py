@@ -344,9 +344,11 @@ def _stopped(subject, branch):
 
 
 def _stop(subject, branch):
-    """Record the stop via the Go `--stop` (the `.reset` epoch); return the slug, or None.
+    """Record the stop via the Go `--stop` (the `.reset` epoch); return `(ok, slug)`.
 
-    No `.stopped` marker is written — the page's `running: false` is the stop signal.
+    No `.stopped` marker is written — the page's `running: false` is the stop signal. `ok` is
+    False only when the verb failed or refused; a failed `--json` read-back leaves `slug` empty
+    but does not hide a stop that landed (the page clear still runs).
     """
     try:
         proc = subprocess.run(
@@ -354,11 +356,19 @@ def _stop(subject, branch):
              "--subject", subject, "--branch", branch],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return None
+        return False, ""
     if proc.returncode != 0:
-        return None
-    view = _liveness_json("--subject", subject, "--branch", branch)
-    return view.get("slug") if view else None
+        return False, ""
+    slug = ""
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "stopped":
+            slug = parts[1]
+            break
+    if not slug:
+        view = _liveness_json("--subject", subject, "--branch", branch)
+        slug = (view.get("slug") or "") if view else ""
+    return True, slug
 
 
 def _clear_running(kind, vault, subject):
@@ -443,12 +453,12 @@ def write_deliberate_end_marker(sid):
     if not subject or not branch:
         return None
     try:
-        slug = _stop(subject, branch)
+        ok, slug = _stop(subject, branch)
     except Exception as error:  # noqa: BLE001 — the close already happened; never undo it
         print(f"   ⚠️ deliberate-end stop failed for {subject!r} ({branch}): {error}",
               file=sys.stderr)
         return None
-    if slug:
+    if ok:
         vault = ""
         try:
             vault = _owner().registration_vault(sid)
@@ -458,7 +468,7 @@ def write_deliberate_end_marker(sid):
         if reason:
             print(f"   ⚠️ running not cleared for {subject!r} ({branch}): {reason}",
                   file=sys.stderr)
-    return slug
+    return slug or None
 
 
 def frontmatter(path):
