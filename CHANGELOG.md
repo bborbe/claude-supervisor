@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`scripts/open-queue.py` is ported to Go and deleted.** `pkg/openqueue` (`Main` at `openqueue.go:122`, `Select` at `:308`, `Render` at `:346`) + the `claude-wrapper open-queue` subcommand replace the Python script; 15 Ginkgo specs; fixture vault + `python_parity.json` captured from the Python before deletion; `scripts/flagged-rows.py` and three Python tests re-pointed; `pkg/managerliveness.SubjectStopped` carries the stand-down marker read. `open_queue_deps.go` still reads the approved queue through `approved-not-started.py` until that script is ported (its own row). Change set: `pkg/openqueue/`, `main_subcmd_open_queue.go`, `open_queue_deps.go`, `pkg/managerliveness/store.go`, `scripts/open-queue.py` (deleted), `scripts/tests/test_open_queue.py` (deleted), `scripts/flagged-rows.py`, `scripts/tests/test_flag_opens_callers.py`, `scripts/tests/test_flagged_rows.py`, `scripts/tests/test_standdown_auto_reopen.py`, `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
+
 ## v0.515.0
 
 - feat: **`scripts/answer-tier.py` is ported to Go and deleted.** `pkg/answertier` + the `claude-wrapper answer-tier` subcommand replace the Python script; the callers (`main.go` ExpectedTier, `main_jobs.go` AnswerTier, `RosterToolServer.AnswerTier`) use the in-process `answerTierResolver` (`answer_tier_inproc.go`) instead of exec'ing it, with `AnswerTierScript` kept as a fallback. 26 Ginkgo specs; fixture vault + `python_parity.json` captured from the Python before deletion. Change set: `pkg/answertier/`, `main_subcmd_answer_tier.go`, `answer_tier_inproc.go`, `main.go`, `main_jobs.go`, `pkg/answer_tier.go`, `pkg/roster_mcp.go`, `scripts/answer-tier.py`, `scripts/tests/test_answer_tier.py`, `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
