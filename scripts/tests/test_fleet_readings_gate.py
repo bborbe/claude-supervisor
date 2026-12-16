@@ -596,6 +596,7 @@ class CliTests(unittest.TestCase):
             ("_service_terms", lambda: ["service|none"]),
             ("_alerts_term", lambda vault, script: "alerts|clear|abc"),
             ("_capacity_term", lambda root: "capacity|target=6|below=0"),
+            ("_flag_provenance_batch", _fake_flag_provenance),
         ):
             self._saved[attr] = getattr(self.mod, attr)
             setattr(self.mod, attr, value)

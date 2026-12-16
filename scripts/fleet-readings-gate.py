@@ -263,6 +263,17 @@ def _parse_dt(raw: str) -> datetime | None:
 # ------------------------------------------------------------------ inputs
 
 
+def _claude_wrapper() -> str:
+    """The wrapper binary, as `flagged-rows.py` resolves it.
+
+    CI has no installed wrapper: the suite runs against a binary built from this tree
+    and points every script at it through `CLAUDE_WRAPPER_BIN`.
+    """
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+        "/opt/homebrew/bin/claude-wrapper"
+    )
+
+
 def _flag_provenance_batch(blocks: list[str]) -> list[dict]:
     """`claude-wrapper flag-provenance --batch` — one process for every row.
 
@@ -278,7 +289,7 @@ def _flag_provenance_batch(blocks: list[str]) -> list[dict]:
         json.dumps({"block": b, "kind": "task"}) for b in blocks
     ) + "\n"
     proc = subprocess.run(
-        ["claude-wrapper", "flag-provenance", "--batch"],
+        [_claude_wrapper(), "flag-provenance", "--batch"],
         input=payload, capture_output=True, text=True, timeout=60,
     )
     if proc.returncode != 0:
