@@ -311,8 +311,13 @@ def fleet_session():
 
 def notify(dedup_key, payload, options, context=""):
     """Post one attention card. Returns its item id, or `None` when the post failed."""
+    # ⚠️ This is a cron script, not a manager session: `--producer-kind cron` is
+    # what makes attention-controller derive the card's delivery as
+    # `not_deliverable` instead of `failed` (the target `keeper-census` is not a
+    # session id) and keeps the answer from being held open waiting for a
+    # delivery arm that can never run.
     argv = [sys.executable, ATTENTION_ASK, "post",
-            "--producer-id", PRODUCER_ID, "--producer-kind", "manager",
+            "--producer-id", PRODUCER_ID, "--producer-kind", "cron",
             "--dedup-key", dedup_key, "--payload", payload]
     if context:
         argv += ["--context", context]
