@@ -81,7 +81,7 @@ func (f *fixture) probes(absent, unreadableLoops map[string]bool) pkg.OwnershipP
 }
 
 // taskIndex maps fixture session ids to their fixture task pages.
-func (f *fixture) taskIndex() fleetsessions.Index {
+func (f *fixture) taskIndex(context.Context) fleetsessions.Index {
 	meta := map[string]fleetsessions.TaskMeta{}
 	add := func(sid, title string) {
 		meta[sid] = fleetsessions.TaskMeta{
@@ -106,8 +106,8 @@ func (f *fixture) inputs(probes pkg.OwnershipProbes) answertier.Inputs {
 		IndexFor: func(vault string) *fleetboard.VaultIndex {
 			return fleetboard.VaultIndexFromDisk([]string{vault})
 		},
-		Ledger:   func() pkg.SpawnLedger { return nil },
-		Liveness: func() map[string]bool { return nil },
+		Ledger:   func(context.Context) pkg.SpawnLedger { return nil },
+		Liveness: func(context.Context) map[string]bool { return nil },
 		Probes:   probes,
 	}
 }
@@ -250,12 +250,12 @@ var _ = ginkgo.Describe("Main", func() {
 
 	ginkgo.It("resolves the spawner tier when a worker with no task file has a live spawner", func() {
 		inputs := f.inputs(f.probes(nil, nil))
-		inputs.Ledger = func() pkg.SpawnLedger {
+		inputs.Ledger = func(context.Context) pkg.SpawnLedger {
 			return pkg.SpawnLedger{
 				"w-spawned": {"spawner_session_id": "spawner-mgr"},
 			}
 		}
-		inputs.Liveness = func() map[string]bool { return map[string]bool{"spawner-mgr": true} }
+		inputs.Liveness = func(context.Context) map[string]bool { return map[string]bool{"spawner-mgr": true} }
 
 		code, verdict, _, _ := runMain(
 			[]string{"--worker", "w-spawned", "--answerer", "spawner-mgr"},
@@ -271,12 +271,12 @@ var _ = ginkgo.Describe("Main", func() {
 
 	ginkgo.It("falls to fleet when the spawner is not alive", func() {
 		inputs := f.inputs(f.probes(nil, nil))
-		inputs.Ledger = func() pkg.SpawnLedger {
+		inputs.Ledger = func(context.Context) pkg.SpawnLedger {
 			return pkg.SpawnLedger{
 				"w-spawned": {"parent_session": "spawner-mgr"},
 			}
 		}
-		inputs.Liveness = func() map[string]bool { return map[string]bool{"spawner-mgr": false} }
+		inputs.Liveness = func(context.Context) map[string]bool { return map[string]bool{"spawner-mgr": false} }
 
 		code, verdict, _, _ := runMain(
 			[]string{"--worker", "w-spawned", "--answerer", "spawner-mgr"},
@@ -377,7 +377,7 @@ var _ = ginkgo.Describe("Main", func() {
 
 	ginkgo.It("reports cannot-tell when the task file is outside every vault", func() {
 		inputs := f.inputs(f.probes(nil, nil))
-		inputs.TaskIndex = func() fleetsessions.Index {
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
 			return fleetsessions.Index{
 				Titles: map[string][]string{},
 				Meta: map[string]fleetsessions.TaskMeta{

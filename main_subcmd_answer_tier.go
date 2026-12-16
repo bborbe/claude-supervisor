@@ -36,22 +36,33 @@ func answerTierDeps() answertier.MainDeps {
 			return fleetboard.RegistryRecords(registry)
 		},
 		Inputs: answertier.Inputs{
-			TaskIndex: func() fleetsessions.Index {
+			TaskIndex: func(ctx context.Context) fleetsessions.Index {
 				return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
 			},
 			Roots: answertier.DefaultVaultRoots(),
 			IndexFor: func(vault string) *fleetboard.VaultIndex {
 				return fleetboard.VaultIndexFromDisk([]string{vault})
 			},
-			Ledger: func() pkg.SpawnLedger {
-				return pkg.ReadSpawnLedger(
-					spawnLedgerEndpoint(""),
-					pkg.SpawnLedgerDefaultTimeout,
-					os.Stderr,
-					nil,
-				)
+			Ledger: func(ctx context.Context) pkg.SpawnLedger {
+				// ReadSpawnLedger takes no ctx; bound it by the probe ctx so an
+				// attention-store outage cannot stall the answer past the timeout.
+				ch := make(chan pkg.SpawnLedger, 1)
+				go func() {
+					ch <- pkg.ReadSpawnLedger(
+						spawnLedgerEndpoint(""),
+						pkg.SpawnLedgerDefaultTimeout,
+						os.Stderr,
+						nil,
+					)
+				}()
+				select {
+				case l := <-ch:
+					return l
+				case <-ctx.Done():
+					return nil
+				}
 			},
-			Liveness: func() map[string]bool {
+			Liveness: func(ctx context.Context) map[string]bool {
 				entries, ok := registry.Read()
 				if !ok {
 					return nil

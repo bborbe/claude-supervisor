@@ -86,7 +86,7 @@ type Verdict struct {
 // row, and a nil function reads the ledger live.
 type Inputs struct {
 	// TaskIndex returns the session → task index. nil reads fleetsessions.BuildTaskIndex.
-	TaskIndex func() fleetsessions.Index
+	TaskIndex func(context.Context) fleetsessions.Index
 	// Roots are the vault roots. nil reads every directory under OBSIDIAN_DIR.
 	Roots []string
 	// IndexFor returns the vault index for one vault root. nil reads
@@ -94,10 +94,10 @@ type Inputs struct {
 	IndexFor func(vault string) *fleetboard.VaultIndex
 	// Ledger returns the spawn ledger; a nil SpawnLedger means it was unreadable.
 	// nil function reads the ledger live.
-	Ledger func() pkg.SpawnLedger
+	Ledger func(context.Context) pkg.SpawnLedger
 	// Liveness returns session id → (alive is true). Only true counts; false and
 	// unknown both fall to fleet. nil function reads the session registry live.
-	Liveness func() map[string]bool
+	Liveness func(context.Context) map[string]bool
 	// Probes are the ownership probes. A zero value uses pkg.DefaultOwnershipProbes.
 	Probes pkg.OwnershipProbes
 }
@@ -256,12 +256,12 @@ func Resolve(
 		// No task file: no goal and no topic name it. The spawn ledger is the one
 		// edge that still answers who opened it — a freshly spawned worker hits this
 		// branch while its task page still names its predecessor.
-		rows := ledgerOf(inputs)
+		rows := ledgerOf(ctx, inputs)
 		// Read liveness only when the ledger actually carries rows: an empty or
 		// unreadable ledger answers fleet without a second store to consult.
 		spawner := ""
 		if len(rows) > 0 {
-			spawner = SpawnerSession(worker, livenessOf(inputs), rows)
+			spawner = SpawnerSession(worker, livenessOf(ctx, inputs), rows)
 		}
 		if spawner != "" {
 			return TierSpawner, spawner, fmt.Sprintf(
@@ -424,7 +424,7 @@ func DefaultVaultRoots() []string {
 // taskIndexOf returns the injected task index, or the live one.
 func taskIndexOf(ctx context.Context, inputs Inputs) fleetsessions.Index {
 	if inputs.TaskIndex != nil {
-		return inputs.TaskIndex()
+		return inputs.TaskIndex(ctx)
 	}
 	return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
 }
@@ -446,9 +446,9 @@ func vaultIndexFor(inputs Inputs, vault string) *fleetboard.VaultIndex {
 }
 
 // ledgerOf returns the injected ledger, or the live one.
-func ledgerOf(inputs Inputs) pkg.SpawnLedger {
+func ledgerOf(ctx context.Context, inputs Inputs) pkg.SpawnLedger {
 	if inputs.Ledger != nil {
-		return inputs.Ledger()
+		return inputs.Ledger(ctx)
 	}
 	return pkg.ReadSpawnLedger(
 		os.Getenv("ATTENTION_STORE_URL"),
@@ -460,9 +460,9 @@ func ledgerOf(inputs Inputs) pkg.SpawnLedger {
 
 // livenessOf returns the injected liveness map, or the live session registry's
 // alive-is-true set.
-func livenessOf(inputs Inputs) map[string]bool {
+func livenessOf(ctx context.Context, inputs Inputs) map[string]bool {
 	if inputs.Liveness != nil {
-		return inputs.Liveness()
+		return inputs.Liveness(ctx)
 	}
 	entries, ok := sessionidentity.NewRegistry("").Read()
 	if !ok {
