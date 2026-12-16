@@ -493,8 +493,14 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	})
 
 	ginkgo.It("decodes one decision record by name and escapes the name", func() {
-		serve(http.StatusOK, `{"name":"TDR Foo","related_task":"1111",
-			"acked_revision":"abc123","body":"\nthe decision text\n"}`)
+		var escapedPath string
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			escapedPath = r.URL.EscapedPath()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"name":"TDR Foo","related_task":"1111",
+				"acked_revision":"abc123","body":"\nthe decision text\n"}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
 
 		decision, found, err := client.Decision(ctx, "TDR Foo")
 		gomega.Expect(err).To(gomega.BeNil())
@@ -503,7 +509,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 			Name: "TDR Foo", RelatedTask: "1111", AckedRevision: "abc123",
 			Body: "\nthe decision text\n",
 		}))
-		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/decisions/TDR%20Foo?"}))
+		gomega.Expect(escapedPath).To(gomega.Equal("/api/v1/decisions/TDR%20Foo"))
 	})
 
 	ginkgo.It("reports a missing decision record as not found, not as an outage", func() {
