@@ -2,13 +2,13 @@
 """Capture `liveness-oracle.py`'s verdict mapping into `fixtures.json`.
 
 ⚠️ **This script is a 227-line shim over a 1,822-line one.** It loads
-`session-liveness.py`, replaces that module's `check()` with a call to the Go
+`liveness-oracle.py`, replaces that module's `check()` with a call to the Go
 oracle endpoint, and hands the rest of the CLI — `--list`, `--list --json`, the
 `--endpoint` / `--dir` / `--heartbeat-dir` overrides — to the original `main()`.
 
 So this capture pins the only behaviour the shim itself owns: mapping an oracle
 row's `state` to the original's exit code, and the ambiguous / malformed
-branches. Everything else is `session-liveness.py`'s contract, and capturing it
+branches. Everything else is `liveness-oracle.py`'s contract, and capturing it
 needs a fixture attention store — a separate harness, not this file.
 
 Usage:
