@@ -142,6 +142,7 @@ var _ = ginkgo.Describe("argument handling", func() {
 	})
 
 	ginkgo.It("accepts an unambiguous long-option prefix as argparse does", func() {
+		ginkgo.GinkgoT().Setenv("TRANSPORT_READ_WALK_SCRIPTS_DIR", stageCorpus())
 		exit, stdout, stderr := run("--j")
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(stderr).To(gomega.BeEmpty())
