@@ -185,7 +185,7 @@ docs/session-tiers.md                            session tiers + command → tie
 docs/subject-resolution.md                      the four-source subject chain the eight manager commands share
 claude-wrapper phase-precondition             its phase precondition as one verdict — `arm` / `run-gate` (operator-flagged subject at `todo`/`planning`: the manager runs the level's gate) / `refuse`
 pkg/open_tab.go                                  the topic manager ceiling check, in-process since 2026-12-10 (`scripts/topic-spawn.py` deleted) — the goal start gate and its refusals retired with the per-goal-manager slot
-scripts/topic-keepalive.py                       the topic tier's keep-alive — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
+pkg/topic_keepalive.go                           the topic tier's keep-alive (in-process in the wrapper's tick; `scripts/topic-keepalive.py` deleted 2026-12-16) — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
 scripts/topicless-goal-keepalive.py              the keeper for a goal manager whose goal no topic declares — answers `jump` / `resume` / `leave` / `absent` / `cannot-tell`, refuses a declared goal with `not-topicless`, never opens
 scripts/goal-finish-report.py                    a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`claude-wrapper manager-liveness --stop --branch goal`) before closing
 scripts/owner.py                                 THE ownership definition (`docs/session-tiers.md` § Keep-alive) as code — owner / not-owner / cannot-tell from session liveness + loop state; every keeper and filter resolves through it

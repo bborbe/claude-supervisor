@@ -210,8 +210,8 @@ that touches it points here and carries only its own commands, flags and thresho
 `agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `pkg/open_tab.go`'s topic ceiling,
-and the docstrings of `scripts/topic-keepalive.py`, the worker decider
-(`pkg/worker_keepalive_decider.go`) and `scripts/owner.py`.
+the worker decider (`pkg/worker_keepalive_decider.go`), the topic keep-alive
+(`pkg/topic_keepalive.go`) and `scripts/owner.py`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,
 its keeper resumes the same `claude_session_id`.** It never opens a second session on that
