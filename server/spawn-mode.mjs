@@ -678,7 +678,7 @@ export function managerLimitRefusal({ limits, liveCount, countError = null, oper
       `past a limit that cannot be counted. ` +
       (countError
         ? `The count failed: ${countError}.`
-        : `The count comes from scripts/fleet-board.py --json, which must run and parse.`) +
+        : `The count comes from fleet-board --json, which must run and parse.`) +
       ` The limit now in effect is ${limits.limit} (source: ${limits.source}) — the count is what ` +
       `failed, not the limit.`
     )

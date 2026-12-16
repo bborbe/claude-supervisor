@@ -133,7 +133,7 @@ _UNSET = object()
 EXIT_DEADLINE = 8.0
 
 WRAPPER_URL = os.environ.get("SUPERVISOR_WRAPPER_URL") or "http://localhost:18090"
-#: The attention store — **the repo's own name for it**, not a second one. `session-liveness.py`,
+#: The attention store — **the repo's own name for it**, not a second one. `liveness-oracle.py`,
 #: `attention-ask.py`, `restart-precheck.py` and `server/config.mjs` all resolve it from
 #: `ATTENTION_STORE_URL` (the server additionally honours `SUPERVISOR_ATTENTION_STORE`), and
 #: the rule in `server/config.mjs` is explicit: an operator who moves the store must not have
