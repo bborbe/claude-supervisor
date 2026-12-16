@@ -1061,7 +1061,7 @@ What this file still owns is the part that is about the plugin rather than the f
 - Below the box, only the non-empty action lines: the **blocked-by-you jump list**,
   `⚠️ ORPHANED: <task> — <why>`, and `⚠️ ACTION NEEDED: <the human decision>`. **Names lead**;
   the `[ref]` and pane id are secondary. Each `jump:` target is the one-line output of
-  `scripts/jump-link.py <PANEID>` — a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…`
+  `claude-wrapper jump-link <PANEID>` — a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…`
   link when the local fleet-jump server is configured, and the `/supervisor:jump <N>` command
   when it is not. **Never hand-write the URL**: the token lives in a 0600 file outside every
   repo, so a hand-built link is either broken or leaks it. ⚠️ **Hand over a pane id, never a
