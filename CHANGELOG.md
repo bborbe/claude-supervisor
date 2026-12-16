@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.507.1
 
 - refactor: **the defer-teardown reader reads the vault through vault-api and the dead ownership parser is deleted.** `main_subcmd_defer_teardown.go` no longer parses frontmatter off raw files: the `Find`/`ReadPage`/`ListPages` seams become one `deferteardown.PageReader` backed by `ListVault` plus the typed `Page` document, the session id and status come off the typed row, and `deferteardown.Frontmatter` is deleted. `pkg/ownership/pure.go` (dead since `00eb6e09a3`) is deleted with its `pure_test.go` and `owner_pure_golden.jsonl`; the parity test's session-id fold now uses the existing `pageSessionID` helper, and `pkg/ownership/suite_test.go` keeps the ginkgo entrypoint alive for the remaining specs. ⚠️ `topics:` is not served on vault-api's goal projection, so `VaultAPIPage.TopicTags()` still reads the document's frontmatter map — the one untyped read left on this path until vault-api serves the field. Change set: `main_subcmd_defer_teardown.go`, `pkg/deferteardown/{main,pure,pure_test}.go`, `pkg/vaultapi_client.go`, `pkg/ownership_resolve_parity_test.go`, `pkg/ownership/{pure.go,pure_test.go,suite_test.go,testdata/owner_pure_golden.jsonl}` (deleted/added), `CHANGELOG.md`. Task: e2f0ff2b-6f95-4084-a7f7-6a6f54d9963a
 
