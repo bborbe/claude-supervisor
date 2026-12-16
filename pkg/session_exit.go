@@ -24,8 +24,8 @@ import (
 // long after the process was gone — a killed session and one that was never
 // started looked identical from every surface the fleet reads.
 //
-// ⚠️ **Keyed by session, not by pane.** `session-exit-record.py` writes
-// `pane-<pane_id>.log`, which it can do because it runs inside a pane shell. The
+// ⚠️ **Keyed by session, not by pane.** The retired Python observer wrote
+// `pane-<pane_id>.log`, which it could do because it ran inside a pane shell. The
 // daemon spawns headless children that have no pane and it retains no pane id,
 // so the only key it holds is the session id. Both families live in the same
 // directory and a reader globs it.
@@ -76,8 +76,8 @@ type SessionExitRecorder interface {
 // SessionExitFileRecorder appends one line per ended session to
 // `<dir>/session-<sid>.log`.
 //
-// It replaces the `append`/`observe` writers of `session-exit-record.py` for the
-// children the daemon owns: the daemon is the parent, so it observes the exit
+// It replaces the retired `append`/`observe` writers for the children the daemon
+// owns: the daemon is the parent, so it observes the exit
 // directly and needs neither an EXIT trap nor a detached kqueue observer.
 type SessionExitFileRecorder struct {
 	// Dir holds the per-session files. Empty means DefaultSessionExitDir.

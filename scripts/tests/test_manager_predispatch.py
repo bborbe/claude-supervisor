@@ -4385,20 +4385,12 @@ class TestRosterOwnerTruncation(Base):
         sweep reader and the pane join disagree about whether a name resolves, which is
         the one thing all four exist to answer the same way.
 
-        ⚠️ **The fourth reader is `exit-record-coverage.py`, and it is a late addition.**
-        It carries the same floor as `PREFIX_FLOOR` while joining PANE TITLES rather than
-        task names, so only the constant is shared: it has no `_norm_session_name`, and
-        its `normalize()` is a different transform (leading-glyph strip, not the task-name
-        normalizer). It is therefore pinned on the floor alone — a name-only loop over the
-        original two would leave this copy unpinned and let the pane join drift away from
-        the task-name join without a single failing test."""
+        The retired Python exit-record coverage reader carried the same floor while
+        joining PANE TITLES rather than task names; it is gone with the Go exitrecord
+        port, leaving the fleet-board floor probe as the one Python copy left to pin."""
         base = os.path.dirname(_SCRIPT)
         for filename, alias, floor_attr, norm_attr in (
-                ("fleet-board.py", "fleet_board_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),
-                # `resolve-task-file.py` left this loop with the stop/close switchover: the
-                # resolver is `claude-wrapper resolve-task-file` now, so there is no Python
-                # copy left to pin. Two readers remain, not three.
-                ("exit-record-coverage.py", "exit_record_coverage_floor_probe", "PREFIX_FLOOR", None)):
+                ("fleet-board.py", "fleet_board_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),):
             with self.subTest(sibling=filename):
                 spec = importlib.util.spec_from_file_location(alias, os.path.join(base, filename))
                 mod = importlib.util.module_from_spec(spec)
