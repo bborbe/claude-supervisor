@@ -126,7 +126,7 @@ var _ = Describe("menuguard record and probe", func() {
 			}
 		}
 		Expect(found).To(BeTrue(), "hooks.json must wire claude-wrapper manager-menu-guard on AskUserQuestion")
-		Expect(string(data)).NotTo(ContainSubstring("manager-menu-guard.py"))
+		Expect(string(data)).NotTo(ContainSubstring("manager-menu-guard" + ".py"))
 	})
 
 	It("answers manager classification and predicate queries", func() {
