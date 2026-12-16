@@ -142,6 +142,12 @@ type KeepaliveEffect struct {
 	// rendered as `count=`, so a per-run resume count is readable from the tick's
 	// own line, which is the only evidence a drain bound can be checked against.
 	Count int
+	// Reparked names the park watches this effect re-armed — the watch slugs, in
+	// the order they were re-parked. It is the causal artifact a resumed watch
+	// leaving the due set is proven from: rendered as `repark=<slug>[,<slug>…]`
+	// on the tick's own line, so a store reading alone cannot be mistaken for a
+	// tick re-park. Empty when the procedure re-parked nothing.
+	Reparked []string
 }
 
 // KeepaliveProcedure is one of the seven keep-alive acts.
@@ -247,6 +253,9 @@ func (j *KeepaliveJob) runOne(ctx context.Context, procedure KeepaliveProcedure)
 	}
 	if effect.Count > 0 {
 		kv = append(kv, "count", strconv.Itoa(effect.Count))
+	}
+	if len(effect.Reparked) > 0 {
+		kv = append(kv, "repark", strings.Join(effect.Reparked, ","))
 	}
 	return JobLine(KeepaliveJobName, procedure.Name(), kv...)
 }
