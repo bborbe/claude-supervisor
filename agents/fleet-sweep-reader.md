@@ -90,10 +90,10 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
 7b. **Render the jump link on every row the caller hands over — this is what keeps the per-row pane read out of the manager's context.** The manager used to resolve one pane per `ESCALATION` row itself (`${CLAUDE_PLUGIN_ROOT}/commands/steps/drive.md` Step 3b, `commands/fleet-drive.md` step 5); that read now happens here, once, using the same two scripts the sweep already has.
 
    ```bash
-   python3 $P/jump-link.py "$(python3 $P/who-needs-me.py --pane-for <sid8>)"   # → the rendered link
+   claude-wrapper jump-link "$(python3 $P/who-needs-me.py --pane-for <sid8>)"   # → the rendered link
    ```
 
-   `who-needs-me.py --pane-for <sid8>` prints the bare pane id on success and exits non-zero with a reason on failure; `jump-link.py` turns that id into the one-line rendered link (a clickable URL, or the `/supervisor:jump <N>` fallback when the token is absent). ⚠️ **Never pass `--label`** — it costs an extra pane-list query per row.
+   `who-needs-me.py --pane-for <sid8>` prints the bare pane id on success and exits non-zero with a reason on failure; `claude-wrapper jump-link` turns that id into the one-line rendered link (a clickable URL, or the `/supervisor:jump <N>` fallback when the token is absent). ⚠️ **Never pass `--label`** — it costs an extra pane-list query per row.
 
    Three cases, and the reason string is **never** emitted without an attempt:
 

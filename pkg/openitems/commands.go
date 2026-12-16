@@ -217,7 +217,7 @@ func validateAdd(kind, text string, held *string, errOut io.Writer) (int, bool) 
 				"  never receives them, and the entry would sit open forever.\n"+
 				"  Surface the gate and hand over the pane instead, saying a direct go is\n"+
 				"  needed — the jump link, never a relay:\n"+
-				"    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/jump-link.py %s\n"+
+				"    claude-wrapper jump-link %s\n"+
 				"  Omit --held-in-pane for a question this session CAN receive the answer to:\n"+
 				"  a relayable non-gate question, or a headless worker's gate answered over\n"+
 				"  the supervisor's permission channel. Those close normally.",
