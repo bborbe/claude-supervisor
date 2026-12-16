@@ -111,42 +111,52 @@ func runAdd(globals globalArgs, out, errOut io.Writer) int {
 	kind := flags.str("--kind")
 	text := flags.str("--text")
 	held := flags.ptr("--held-in-pane")
-	if kind == "asked-of-you" && held != nil && *held != "" {
-		return exitMessage(errOut, fmt.Sprintf(
-			"error: an `asked-of-you` held in pane %s is not a ledger entry — nothing "+
-				"written.\n"+
-				"  Its only close path is `answer`, which needs THIS session to receive the\n"+
-				"  operator's words. A gate in a worker's pane is released by the operator's\n"+
-				"  own keystroke there, and a relay never releases a gate — so this session\n"+
-				"  never receives them, and the entry would sit open forever.\n"+
-				"  Surface the gate and hand over the pane instead, saying a direct go is\n"+
-				"  needed — the jump link, never a relay:\n"+
-				"    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/jump-link.py %s\n"+
-				"  Omit --held-in-pane for a question this session CAN receive the answer to:\n"+
-				"  a relayable non-gate question, or a headless worker's gate answered over\n"+
-				"  the supervisor's permission channel. Those close normally.",
-			*held, *held))
-	}
-	if kind == "pushed" && tickSummaryRE.MatchString(tickSummaryText(text)) {
-		return exitMessage(errOut,
-			"error: a manager-loop tick summary is not a `pushed` entry — nothing "+
-				"written.\n"+
-				"  `pushed` is for a task this manager filed or spawned on the operator's\n"+
-				"  behalf, and it resolves when that task reads `status: completed`. A tick\n"+
-				"  summary names no task, so that condition can never fire and the entry\n"+
-				"  would sit open forever — indistinguishable from an ask still outstanding.\n"+
-				"  The tick's record belongs in the sweep output, not in the ledger. If the\n"+
-				"  tick DID file a task, add an entry whose text is that task:\n"+
-				"    claude-wrapper open-items add --kind pushed \\\n"+
-				"      --text \"<the task>\" --task \"<the task>\"\n"+
-				"  An operator instruction that happens to quote a tick is `asked-of-me`,\n"+
-				"  which this guard deliberately does not touch.")
+	if code, ok := validateAdd(kind, text, held, errOut); !ok {
+		return code
 	}
 	doc, err := loadLedger(sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
 	dirs := taskDirsFor(globals.ctx, globals.tasksDir)
+	task := flags.ptr("--task")
+	item, taskPath := buildAddItem(flags, kind, text, held, sid, dirs, task)
+	id := strOf(item.Get("id"))
+	items := itemsOf(doc)
+	items = append(items, item)
+	doc.Set("items", items)
+	if err := saveLedger(doc, nowString); err != nil {
+		return exitMessage(errOut, err.Error())
+	}
+	fmt.Fprintf(out, "added %s [%s] %s\n", id, kind, text)
+	var taskValue any
+	if task != nil {
+		taskValue = *task
+	}
+	warnUnresolvableTask(taskValue, taskPath, dirs, errOut)
+	if kind == "asked-of-you" {
+		posted := postCard(globals.ctx, item, sid, errOut)
+		if posted != nil {
+			item.Set("card_item_id", *posted)
+			if err := saveLedger(doc, nowString); err != nil {
+				return exitMessage(errOut, err.Error())
+			}
+			fmt.Fprintf(out, "card %s posted for entry %s\n", *posted, id)
+		} else {
+			warnNoCard(item, errOut)
+		}
+	}
+	return 0
+}
+
+func buildAddItem(
+	flags *parsedFlags,
+	kind, text string,
+	held *string,
+	sid string,
+	dirs []string,
+	task *string,
+) (*ordered, any) {
 	item := newOrdered()
 	id := uuidHex8()
 	item.Set("id", id)
@@ -162,7 +172,6 @@ func runAdd(globals globalArgs, out, errOut io.Writer) int {
 		resolvesOn = nil
 	}
 	item.Set("resolves_on", resolvesOn)
-	task := flags.ptr("--task")
 	item.Set("task", optionalAny(task))
 	var taskPath any
 	if task != nil && *task != "" {
@@ -194,31 +203,42 @@ func runAdd(globals globalArgs, out, errOut io.Writer) int {
 		item.Set("card_options", nil)
 		item.Set("card_recommend", nil)
 	}
-	items := itemsOf(doc)
-	items = append(items, item)
-	doc.Set("items", items)
-	if err := saveLedger(doc, nowString); err != nil {
-		return exitMessage(errOut, err.Error())
+	return item, taskPath
+}
+
+func validateAdd(kind, text string, held *string, errOut io.Writer) (int, bool) {
+	if kind == "asked-of-you" && held != nil && *held != "" {
+		return exitMessage(errOut, fmt.Sprintf(
+			"error: an `asked-of-you` held in pane %s is not a ledger entry — nothing "+
+				"written.\n"+
+				"  Its only close path is `answer`, which needs THIS session to receive the\n"+
+				"  operator's words. A gate in a worker's pane is released by the operator's\n"+
+				"  own keystroke there, and a relay never releases a gate — so this session\n"+
+				"  never receives them, and the entry would sit open forever.\n"+
+				"  Surface the gate and hand over the pane instead, saying a direct go is\n"+
+				"  needed — the jump link, never a relay:\n"+
+				"    python3 ${CLAUDE_PLUGIN_ROOT}/scripts/jump-link.py %s\n"+
+				"  Omit --held-in-pane for a question this session CAN receive the answer to:\n"+
+				"  a relayable non-gate question, or a headless worker's gate answered over\n"+
+				"  the supervisor's permission channel. Those close normally.",
+			*held, *held)), false
 	}
-	fmt.Fprintf(out, "added %s [%s] %s\n", id, kind, text)
-	var taskValue any
-	if task != nil {
-		taskValue = *task
+	if kind == "pushed" && tickSummaryRE.MatchString(tickSummaryText(text)) {
+		return exitMessage(errOut,
+			"error: a manager-loop tick summary is not a `pushed` entry — nothing "+
+				"written.\n"+
+				"  `pushed` is for a task this manager filed or spawned on the operator's\n"+
+				"  behalf, and it resolves when that task reads `status: completed`. A tick\n"+
+				"  summary names no task, so that condition can never fire and the entry\n"+
+				"  would sit open forever — indistinguishable from an ask still outstanding.\n"+
+				"  The tick's record belongs in the sweep output, not in the ledger. If the\n"+
+				"  tick DID file a task, add an entry whose text is that task:\n"+
+				"    claude-wrapper open-items add --kind pushed \\\n"+
+				"      --text \"<the task>\" --task \"<the task>\"\n"+
+				"  An operator instruction that happens to quote a tick is `asked-of-me`,\n"+
+				"  which this guard deliberately does not touch."), false
 	}
-	warnUnresolvableTask(taskValue, taskPath, dirs, errOut)
-	if kind == "asked-of-you" {
-		posted := postCard(globals.ctx, item, sid, errOut)
-		if posted != nil {
-			item.Set("card_item_id", *posted)
-			if err := saveLedger(doc, nowString); err != nil {
-				return exitMessage(errOut, err.Error())
-			}
-			fmt.Fprintf(out, "card %s posted for entry %s\n", *posted, id)
-		} else {
-			warnNoCard(item, errOut)
-		}
-	}
-	return 0
+	return 0, true
 }
 
 func runSet(globals globalArgs, out, errOut io.Writer) int {
@@ -418,28 +438,22 @@ func runCardAnswer(globals globalArgs, out, errOut io.Writer) int {
 	return 0
 }
 
-func runCardSync(globals globalArgs, out, errOut io.Writer) int {
-	flags, code, ok := parseSub("card-sync", globals.rest, nil, out, errOut)
-	if !ok {
-		return code
-	}
-	_ = flags
-	sid, code, ok := sessionID(globals, errOut)
-	if !ok {
-		return code
-	}
-	doc, err := loadLedger(sid, nowString)
-	if err != nil {
-		return exitMessage(errOut, err.Error())
-	}
+type postedRow struct{ entryID, itemID string }
+
+type closedRow struct{ entryID, itemID, content string }
+
+func syncAskedCards(
+	globals globalArgs,
+	doc *ordered,
+	sid string,
+	errOut io.Writer,
+) ([]*ordered, []postedRow, []closedRow, []*ordered) {
 	asked := []*ordered{}
 	for _, item := range itemsOf(doc) {
 		if strOf(item.Get("kind")) == "asked-of-you" && strOf(item.Get("state")) == "open" {
 			asked = append(asked, item)
 		}
 	}
-	type postedRow struct{ entryID, itemID string }
-	type closedRow struct{ entryID, itemID, content string }
 	posted := []postedRow{}
 	reported := []*ordered{}
 	closed := []closedRow{}
@@ -472,6 +486,24 @@ func runCardSync(globals globalArgs, out, errOut io.Writer) int {
 		item.Set("closed_evidence", fmt.Sprintf("operator answered on card %s: %s", cardID, content))
 		closed = append(closed, closedRow{entryID: entryID, itemID: cardID, content: content})
 	}
+	return asked, posted, closed, reported
+}
+
+func runCardSync(globals globalArgs, out, errOut io.Writer) int {
+	flags, code, ok := parseSub("card-sync", globals.rest, nil, out, errOut)
+	if !ok {
+		return code
+	}
+	_ = flags
+	sid, code, ok := sessionID(globals, errOut)
+	if !ok {
+		return code
+	}
+	doc, err := loadLedger(sid, nowString)
+	if err != nil {
+		return exitMessage(errOut, err.Error())
+	}
+	asked, posted, closed, reported := syncAskedCards(globals, doc, sid, errOut)
 	if len(posted) > 0 || len(closed) > 0 {
 		if err := saveLedger(doc, nowString); err != nil {
 			return exitMessage(errOut, err.Error())
@@ -720,28 +752,37 @@ func runList(globals globalArgs, out, errOut io.Writer) int {
 	}
 	items := filterItems(itemsOf(doc), state, flags.flag("--include-closed"))
 	if format == "json" {
-		rendered := []*ordered{}
-		for _, item := range items {
-			taskState, path := TargetState(item.Map(), dirs, OsExists)
-			row := cloneOrdered(item)
-			row.Set("task_state", string(taskState))
-			if path == "" {
-				row.Set("task_path", nil)
-			} else {
-				row.Set("task_path", path)
-			}
-			rendered = append(rendered, row)
-		}
-		payload := newOrdered()
-		payload.Set("session_id", sid)
-		payload.Set("items", rendered)
-		fmt.Fprintln(out, marshalPy(payload, 0))
+		renderListJSON(out, sid, items, dirs)
 		return 0
 	}
 	if len(items) == 0 {
 		fmt.Fprintln(out, "(none open)")
 		return 0
 	}
+	renderListText(out, items, dirs)
+	return 0
+}
+
+func renderListJSON(out io.Writer, sid string, items []*ordered, dirs []string) {
+	rendered := []*ordered{}
+	for _, item := range items {
+		taskState, path := TargetState(item.Map(), dirs, OsExists)
+		row := cloneOrdered(item)
+		row.Set("task_state", string(taskState))
+		if path == "" {
+			row.Set("task_path", nil)
+		} else {
+			row.Set("task_path", path)
+		}
+		rendered = append(rendered, row)
+	}
+	payload := newOrdered()
+	payload.Set("session_id", sid)
+	payload.Set("items", rendered)
+	fmt.Fprintln(out, marshalPy(payload, 0))
+}
+
+func renderListText(out io.Writer, items []*ordered, dirs []string) {
 	for _, item := range items {
 		taskState, _ := TargetState(item.Map(), dirs, OsExists)
 		marker := markerFor(item, taskState)
@@ -771,7 +812,6 @@ func runList(globals globalArgs, out, errOut io.Writer) int {
 			fmt.Fprintf(out, "  (%s)\n", strOf(item.Get("id")))
 		}
 	}
-	return 0
 }
 
 func runClassify(globals globalArgs, out, errOut io.Writer) int {

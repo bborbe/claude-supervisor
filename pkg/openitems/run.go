@@ -270,70 +270,19 @@ func parseSub(
 			extras = append(extras, argv[index+1:]...)
 			break
 		}
-		if argument == "-h" || argument == "--help" {
-			fmt.Fprint(out, usage)
-			return result, 0, false
-		}
-		if strings.HasPrefix(argument, "-h=") {
-			return result, usageError(errOut, usage, subProg,
-				"argument -h/--help: ignored explicit argument '"+
-					strings.TrimPrefix(argument, "-h=")+"'"), false
+		if done, code, ok := parseSubHelp(argument, out, errOut, usage, subProg); done {
+			return result, code, ok
 		}
 		if strings.HasPrefix(argument, "--") {
-			name, value, hasValue := strings.Cut(argument, "=")
-			matched, ambiguous := matchLong(name, names)
-			if ambiguous {
-				return result, usageError(errOut, usage, subProg,
-					"ambiguous option: "+name), false
+			next, handled, done, code, ok := applySubLong(
+				argument, argv, index, names, specByName, result, out, errOut, usage, subProg)
+			if done {
+				return result, code, ok
 			}
-			if matched == "--help" {
-				if hasValue {
-					return result, usageError(errOut, usage, subProg,
-						"argument -h/--help: ignored explicit argument '"+value+"'"), false
-				}
-				fmt.Fprint(out, usage)
-				return result, 0, false
-			}
-			spec, found := specByName[matched]
-			if !found {
-				extras = append(extras, argument)
-				index++
+			if handled {
+				index = next
 				continue
 			}
-			switch spec.kind {
-			case optionFlag:
-				if hasValue {
-					return result, usageError(errOut, usage, subProg,
-						fmt.Sprintf("argument %s: ignored explicit argument '%s'",
-							spec.name, value)), false
-				}
-				result.flags[spec.name] = true
-				result.present[spec.name] = true
-			default:
-				if !hasValue {
-					index++
-					if index >= len(argv) {
-						return result, usageError(errOut, usage, subProg,
-							fmt.Sprintf("argument %s: expected one argument", spec.name)), false
-					}
-					value = argv[index]
-				}
-				if len(spec.choices) > 0 && !containsString(spec.choices, value) {
-					return result, usageError(errOut, usage, subProg,
-						fmt.Sprintf("argument %s: invalid choice: '%s' (choose from %s)",
-							spec.name, value, quotedChoices(spec.choices))), false
-				}
-				result.present[spec.name] = true
-				if spec.kind == optionAppend {
-					result.lists[spec.name] = append(result.lists[spec.name], value)
-				} else {
-					result.values[spec.name] = value
-				}
-			}
-			index++
-			continue
-		}
-		if strings.HasPrefix(argument, "-") && argument != "-" {
 			extras = append(extras, argument)
 			index++
 			continue
@@ -341,6 +290,106 @@ func parseSub(
 		extras = append(extras, argument)
 		index++
 	}
+	return finishSubParse(result, extras, specs, errOut, usage, subProg)
+}
+
+func parseSubHelp(argument string, out, errOut io.Writer, usage, subProg string) (bool, int, bool) {
+	if argument == "-h" || argument == "--help" {
+		fmt.Fprint(out, usage)
+		return true, 0, false
+	}
+	if strings.HasPrefix(argument, "-h=") {
+		return true, usageError(errOut, usage, subProg,
+			"argument -h/--help: ignored explicit argument '"+
+				strings.TrimPrefix(argument, "-h=")+"'"), false
+	}
+	return false, 0, false
+}
+
+func applySubLong(
+	argument string,
+	argv []string,
+	index int,
+	names []string,
+	specByName map[string]optionSpec,
+	result *parsedFlags,
+	out, errOut io.Writer,
+	usage, subProg string,
+) (int, bool, bool, int, bool) {
+	name, value, hasValue := strings.Cut(argument, "=")
+	matched, ambiguous := matchLong(name, names)
+	if ambiguous {
+		return index, true, true, usageError(errOut, usage, subProg,
+			"ambiguous option: "+name), false
+	}
+	if matched == "--help" {
+		if hasValue {
+			return index, true, true, usageError(errOut, usage, subProg,
+				"argument -h/--help: ignored explicit argument '"+value+"'"), false
+		}
+		fmt.Fprint(out, usage)
+		return index, true, true, 0, false
+	}
+	spec, found := specByName[matched]
+	if !found {
+		return index, false, false, 0, false
+	}
+	next, code, ok := applySubSpec(spec, value, hasValue, argv, index, result, errOut, usage, subProg)
+	if !ok {
+		return next, true, true, code, false
+	}
+	return next, true, false, 0, true
+}
+
+func applySubSpec(
+	spec optionSpec,
+	value string,
+	hasValue bool,
+	argv []string,
+	index int,
+	result *parsedFlags,
+	errOut io.Writer,
+	usage, subProg string,
+) (int, int, bool) {
+	if spec.kind == optionFlag {
+		if hasValue {
+			return index, usageError(errOut, usage, subProg,
+				fmt.Sprintf("argument %s: ignored explicit argument '%s'",
+					spec.name, value)), false
+		}
+		result.flags[spec.name] = true
+		result.present[spec.name] = true
+		return index + 1, 0, true
+	}
+	if !hasValue {
+		index++
+		if index >= len(argv) {
+			return index, usageError(errOut, usage, subProg,
+				fmt.Sprintf("argument %s: expected one argument", spec.name)), false
+		}
+		value = argv[index]
+	}
+	if len(spec.choices) > 0 && !containsString(spec.choices, value) {
+		return index, usageError(errOut, usage, subProg,
+			fmt.Sprintf("argument %s: invalid choice: '%s' (choose from %s)",
+				spec.name, value, quotedChoices(spec.choices))), false
+	}
+	result.present[spec.name] = true
+	if spec.kind == optionAppend {
+		result.lists[spec.name] = append(result.lists[spec.name], value)
+	} else {
+		result.values[spec.name] = value
+	}
+	return index + 1, 0, true
+}
+
+func finishSubParse(
+	result *parsedFlags,
+	extras []string,
+	specs []optionSpec,
+	errOut io.Writer,
+	usage, subProg string,
+) (*parsedFlags, int, bool) {
 	if len(extras) > 0 {
 		return result, usageError(errOut, globalUsage, progName,
 			"unrecognized arguments: "+strings.Join(extras, " ")), false
@@ -358,7 +407,6 @@ func parseSub(
 	return result, 0, true
 }
 
-// sessionID resolves --session, then CLAUDE_CODE_SESSION_ID, then CLAUDE_SESSION_ID.
 func sessionID(globals globalArgs, errOut io.Writer) (string, int, bool) {
 	sid := ""
 	if globals.session != nil {
