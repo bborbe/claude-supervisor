@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.513.1
 
 - fix: **the flagged tick keeps ticking when one body outlasts its interval.** `Run` called `tickAndLog` synchronously before its `select`, and `time.NewTicker` buffers one tick and drops the rest, so a body that blocked for minutes coalesced every tick behind it and the tick went dark for as long as one body ran. Measured 2026-12-12 over 24 h: five tick-less gaps over 5 minutes, with `read_duration=1s` throughout because the read runs on the refresh goroutine and cannot see the body's cost. Each gap began within 0–4 s of `read failed: … vault-api unavailable`, and through the gap the daemon kept writing thousands of lines a minute, so the tick goroutine alone was stuck — not the process, not the OS, not the log writer. The body now runs under `BodyBudget` (default: one interval). ⚠️ A cancelled body is already an accounted-for outcome at the open batch: a row admitted but never opened is reported `unconsidered` rather than dropped, so a budget that fires costs an open attempt, never a row. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_body_budget_test.go`, `CHANGELOG.md`. Task: eabb159c-9ae2-4e6b-a310-bacaec2e9507
 
