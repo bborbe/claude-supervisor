@@ -52,8 +52,9 @@ type managerAllowlistEntry struct {
 	confine string
 }
 
-// runManagerAllowlist ports check-manager-allowlist.mjs: the doc and the JSON describe the same
-// entries (tool, exact, confine), and the doc's operator-only forms equal the fixture's forms.
+// runManagerAllowlist is the Go port of the manager-allowlist check: the doc and the JSON
+// describe the same entries (tool, exact, confine), and the doc's operator-only forms equal the
+// fixture's forms.
 func runManagerAllowlist(root string, _ []string, stdout, stderr io.Writer) int {
 	docPath := filepath.Join(root, managerAllowlistDocRel)
 	jsonPath := filepath.Join(root, managerAllowlistJSONRel)
