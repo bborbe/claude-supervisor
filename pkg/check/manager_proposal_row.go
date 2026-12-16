@@ -14,10 +14,10 @@ import (
 	"strings"
 )
 
-// managerProposalStep/managerProposalScript name the banned step file and script.
+// managerProposalStep/managerProposalCommand name the banned step file and command.
 const (
-	managerProposalStep   = "propose-manager.md"
-	managerProposalScript = "propose-managers.py"
+	managerProposalStep    = "propose-manager.md"
+	managerProposalCommand = "claude-wrapper propose-managers"
 )
 
 // managerProposalFlag matches the posting flag, token-bounded: `--postpone`/`--post-x`
@@ -73,7 +73,7 @@ func runManagerProposalRow(root string, _ []string, stdout, stderr io.Writer) in
 				failures = append(failures, fmt.Sprintf(
 					"%s: row %s (%s) runs `%s --post` inline.\n"+
 						"      The fleet round must not propose managers. Remove the row.",
-					rel, row.number, row.step, managerProposalScript))
+					rel, row.number, row.step, managerProposalCommand))
 			}
 		}
 	}
@@ -180,8 +180,8 @@ func managerProposalNamesStep(fileCell string) bool {
 	return false
 }
 
-// managerProposalRunsScript reports whether an inline row runs the banned script with --post.
+// managerProposalRunsScript reports whether an inline row runs the banned command with --post.
 func managerProposalRunsScript(textCells ...string) bool {
 	joined := strings.Join(textCells, " ")
-	return strings.Contains(joined, managerProposalScript) && managerProposalFlag.MatchString(joined)
+	return strings.Contains(joined, managerProposalCommand) && managerProposalFlag.MatchString(joined)
 }

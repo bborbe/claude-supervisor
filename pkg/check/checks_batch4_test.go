@@ -37,12 +37,12 @@ var _ = ginkgo.Describe("manager-proposal-row", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("routes steps/propose-manager.md"))
 	})
 
-	ginkgo.It("fails an inline row that runs the banned script", func() {
+	ginkgo.It("fails an inline row that runs the banned command", func() {
 		writeFixture(root, "commands/router.md",
-			"# R\n\n"+header+"| 1 | Propose | `python3 $P/propose-managers.py --post` | *inline* |\n")
+			"# R\n\n"+header+"| 1 | Propose | `claude-wrapper propose-managers --post` | *inline* |\n")
 		_, stderr, code := runCheck(runManagerProposalRow, root)
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("propose-managers.py --post` inline"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("claude-wrapper propose-managers --post` inline"))
 	})
 
 	ginkgo.It("fails a vacuous run with no router rows", func() {

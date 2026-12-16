@@ -1,0 +1,2399 @@
+{
+  "now": "2026-12-16T10:00:00+00:00",
+  "cases": [
+    {
+      "name": "dry-run-default",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n(dry run — pass --post to put these on the board)\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "json-default",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--json"
+          ],
+          "stdout": "{\n  \"cap\": {\n    \"soft\": 4,\n    \"hard\": 6,\n    \"source\": \"config\",\n    \"hardSource\": \"config\"\n  },\n  \"liveManagers\": 4,\n  \"free\": 2,\n  \"qualifying\": [\n    {\n      \"goal\": \"Beta Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 4,\n      \"tasks\": [\n        \"Beta Task One\",\n        \"Beta Task Three\",\n        \"Beta Task Two\",\n        \"Shared Task\"\n      ],\n      \"rows\": [\n        \"Beta Task One\",\n        \"Beta Task Three\",\n        \"Beta Task Two\",\n        \"Shared Task\"\n      ],\n      \"startability\": {\n        \"Beta Task One\": \"startable\",\n        \"Beta Task Three\": \"startable\",\n        \"Beta Task Two\": \"startable\",\n        \"Shared Task\": \"startable\"\n      },\n      \"priority\": 1,\n      \"phase\": \"execution\"\n    },\n    {\n      \"goal\": \"Delta Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 4,\n      \"tasks\": [\n        \"Delta Task Four\",\n        \"Delta Task One\",\n        \"Delta Task Three\",\n        \"Delta Task Two\"\n      ],\n      \"rows\": [\n        \"Delta Task Four\",\n        \"Delta Task One\",\n        \"Delta Task Three\",\n        \"Delta Task Two\"\n      ],\n      \"startability\": {\n        \"Delta Task Four\": \"startable\",\n        \"Delta Task One\": \"startable\",\n        \"Delta Task Three\": \"startable\",\n        \"Delta Task Two\": \"startable\"\n      },\n      \"priority\": 2,\n      \"phase\": \"planning\"\n    },\n    {\n      \"goal\": \"Alpha Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 3,\n      \"tasks\": [\n        \"Alpha Task One\",\n        \"Alpha Task Two\",\n        \"Shared Task\"\n      ],\n      \"rows\": [\n        \"Alpha Parked Task\",\n        \"Alpha Task One\",\n        \"Alpha Task Two\",\n        \"Shared Task\"\n      ],\n      \"startability\": {\n        \"Alpha Parked Task\": \"unstartable\",\n        \"Alpha Task One\": \"startable\",\n        \"Alpha Task Two\": \"startable\",\n        \"Shared Task\": \"startable\"\n      },\n      \"priority\": 2,\n      \"phase\": \"planning\"\n    },\n    {\n      \"goal\": \"Todo Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 2,\n      \"tasks\": [\n        \"Todo Task One\",\n        \"Todo Task Two\"\n      ],\n      \"rows\": [\n        \"Todo Parked Task\",\n        \"Todo Task One\",\n        \"Todo Task Two\"\n      ],\n      \"startability\": {\n        \"Todo Parked Task\": \"unstartable\",\n        \"Todo Task One\": \"startable\",\n        \"Todo Task Two\": \"startable\"\n      },\n      \"priority\": 3,\n      \"phase\": \"todo\"\n    },\n    {\n      \"goal\": \"Stale Registered Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 2,\n      \"tasks\": [\n        \"Stale Task One\",\n        \"Stale Task Two\"\n      ],\n      \"rows\": [\n        \"Stale Task One\",\n        \"Stale Task Two\"\n      ],\n      \"startability\": {\n        \"Stale Task One\": \"startable\",\n        \"Stale Task Two\": \"startable\"\n      },\n      \"priority\": null,\n      \"phase\": null\n    }\n  ],\n  \"cards\": [\n    {\n      \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n      \"payload\": \"Goal \\\"Beta Goal\\\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 4 \\u00b7 priority: 1 \\u00b7 manager slots free: 2 of 6 \\u00b7 tasks: Beta Task One; Beta Task Three; Beta Task Two; \\u2026\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    },\n    {\n      \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n      \"payload\": \"Goal \\\"Delta Goal\\\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 4 \\u00b7 priority: 2 \\u00b7 manager slots free: 2 of 6 \\u00b7 tasks: Delta Task Four; Delta Task One; Delta Task Three; \\u2026\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    }\n  ],\n  \"compare\": [\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Beta Goal'\",\n      \"item_id\": null\n    },\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Delta Goal'\",\n      \"item_id\": null\n    }\n  ]\n}\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "compare-no-state",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--compare"
+          ],
+          "stdout": "compare: Beta Goal — NOSTATE: no declined snapshot recorded for 'Beta Goal'\ncompare: Delta Goal — NOSTATE: no declined snapshot recorded for 'Delta Goal'\n",
+          "stderr": "",
+          "exit": 3,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "post-suppress-clear-sequence",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--post",
+            "--now",
+            "2026-12-16T10:00:00+00:00"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n  posted: id-1\n  posted: id-2\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [
+            {
+              "dedup_key": "fleet-propose-manager:Beta Goal",
+              "payload": "Goal \"Beta Goal\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 4 · priority: 1 · manager slots free: 2 of 6 · tasks: Beta Task One; Beta Task Three; Beta Task Two; …",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            },
+            {
+              "dedup_key": "fleet-propose-manager:Delta Goal",
+              "payload": "Goal \"Delta Goal\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 4 · priority: 2 · manager slots free: 2 of 6 · tasks: Delta Task Four; Delta Task One; Delta Task Three; …",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            }
+          ],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--post",
+            "--now",
+            "2026-12-16T10:00:00+00:00"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n  SUPPRESS: declined ask id-1 withheld — every row is unchanged and can start\n  SUPPRESS: declined ask id-2 withheld — every row is unchanged and can start\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--compare"
+          ],
+          "stdout": "compare: Beta Goal — SUPPRESS: declined ask id-1 withheld — every row is unchanged and can start\ncompare: Delta Goal — SUPPRESS: declined ask id-2 withheld — every row is unchanged and can start\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--clear",
+            "--goal",
+            "Beta Goal"
+          ],
+          "stdout": "cleared Beta Goal\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--clear",
+            "--goal",
+            "Beta Goal"
+          ],
+          "stdout": "no state for Beta Goal\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--post",
+            "--now",
+            "2026-12-16T10:00:00+00:00"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n  posted: id-1\n  SUPPRESS: declined ask id-2 withheld — every row is unchanged and can start\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [
+            {
+              "dedup_key": "fleet-propose-manager:Beta Goal",
+              "payload": "Goal \"Beta Goal\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 4 · priority: 1 · manager slots free: 2 of 6 · tasks: Beta Task One; Beta Task Three; Beta Task Two; …",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            }
+          ],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--clear"
+          ],
+          "stdout": "",
+          "stderr": "UNKNOWN — --clear needs --goal\n",
+          "exit": 2,
+          "posted": [],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "repost-sequence",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--post",
+            "--now",
+            "2026-12-16T10:00:00+00:00"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n  posted: id-1\n  posted: id-2\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [
+            {
+              "dedup_key": "fleet-propose-manager:Beta Goal",
+              "payload": "Goal \"Beta Goal\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 4 · priority: 1 · manager slots free: 2 of 6 · tasks: Beta Task One; Beta Task Three; Beta Task Two; …",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            },
+            {
+              "dedup_key": "fleet-propose-manager:Delta Goal",
+              "payload": "Goal \"Delta Goal\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 4 · priority: 2 · manager slots free: 2 of 6 · tasks: Delta Task Four; Delta Task One; Delta Task Three; …",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            }
+          ],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--tasks-dir",
+            "$REPOST_TASKS",
+            "--compare"
+          ],
+          "stdout": "compare: Beta Goal — REPOST: the candidate set is not a subset of the declined set — 'Extra Beta Task' was not in the declined batch\ncompare: Delta Goal — REPOST: the candidate set is not a subset of the declined set — 'Delta Unknown Task' was not in the declined batch\n",
+          "stderr": "",
+          "exit": 10,
+          "posted": [],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--tasks-dir",
+            "$REPOST_TASKS",
+            "--post",
+            "--now",
+            "2026-12-16T10:00:00+00:00"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 5 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n  REPOST: the candidate set is not a subset of the declined set — 'Extra Beta Task' was not in the declined batch\n  posted: id-1\n  REPOST: the candidate set is not a subset of the declined set — 'Delta Unknown Task' was not in the declined batch\n  posted: id-2\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [
+            {
+              "dedup_key": "fleet-propose-manager:Beta Goal",
+              "payload": "Goal \"Beta Goal\" (vault) holds 5 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 5 · priority: 1 · manager slots free: 2 of 6 · tasks: Beta Task One; Beta Task Three; Beta Task Two; … · reposted: the candidate set is not a subset of the declined set — 'Extra Beta Task' was not in the declined batch",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            },
+            {
+              "dedup_key": "fleet-propose-manager:Delta Goal",
+              "payload": "Goal \"Delta Goal\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+              "context": "approved: 4 · priority: 2 · manager slots free: 2 of 6 · tasks: Delta Task Four; Delta Task One; Delta Task Three; … · reposted: the candidate set is not a subset of the declined set — 'Delta Unknown Task' was not in the declined batch",
+              "options": [
+                "start manager",
+                "not now"
+              ],
+              "recommend": "start manager"
+            }
+          ],
+          "state_files": {
+            "fleet-propose-manager-beta-goal-216ef0f3.json": "{\n  \"goal\": \"Beta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"Beta Task One\",\n    \"Beta Task Three\",\n    \"Beta Task Two\",\n    \"Extra Beta Task\",\n    \"Shared Task\"\n  ],\n  \"startability\": {\n    \"Beta Task One\": \"startable\",\n    \"Beta Task Three\": \"startable\",\n    \"Beta Task Two\": \"startable\",\n    \"Extra Beta Task\": \"startable\",\n    \"Shared Task\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n",
+            "fleet-propose-manager-delta-goal-2eab82b0.json": "{\n  \"goal\": \"Delta Goal\",\n  \"vault\": \"vault\",\n  \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n  \"card_item_id\": \"id-2\",\n  \"row_set\": [\n    \"Delta Task Four\",\n    \"Delta Task One\",\n    \"Delta Task Three\",\n    \"Delta Task Two\",\n    \"Delta Unknown Task\"\n  ],\n  \"startability\": {\n    \"Delta Task Four\": \"startable\",\n    \"Delta Task One\": \"startable\",\n    \"Delta Task Three\": \"startable\",\n    \"Delta Task Two\": \"startable\",\n    \"Delta Unknown Task\": \"unknown\"\n  },\n  \"posted_at\": \"2026-12-16T10:00:00+00:00\"\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "name": "at-manager-cap",
+      "cap": {
+        "soft": 4,
+        "hard": 4,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS"
+          ],
+          "stdout": "managers: 4 live / 4 hard cap (soft 4, source: config)\nqualifying goals: 5 · free slots: 0\nno card — at the manager cap\n",
+          "stderr": "",
+          "exit": 3,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "unlimited-cap",
+      "cap": {
+        "soft": null,
+        "hard": null,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS"
+          ],
+          "stdout": "managers: 4 live / unlimited hard cap (soft unlimited, source: config)\nqualifying goals: 5 · free slots: unlimited\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Alpha Goal — Alpha Goal (vault, 3 approved)\n  card: fleet-approve-manager:Todo Goal — Todo Goal (vault, 2 approved)\n  card: fleet-propose-manager:Stale Registered Goal — Stale Registered Goal (vault, 2 approved)\n(dry run — pass --post to put these on the board)\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {}
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--json"
+          ],
+          "stdout": "{\n  \"cap\": {\n    \"soft\": null,\n    \"hard\": null,\n    \"source\": \"config\",\n    \"hardSource\": \"config\"\n  },\n  \"liveManagers\": 4,\n  \"free\": null,\n  \"qualifying\": [\n    {\n      \"goal\": \"Beta Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 4,\n      \"tasks\": [\n        \"Beta Task One\",\n        \"Beta Task Three\",\n        \"Beta Task Two\",\n        \"Shared Task\"\n      ],\n      \"rows\": [\n        \"Beta Task One\",\n        \"Beta Task Three\",\n        \"Beta Task Two\",\n        \"Shared Task\"\n      ],\n      \"startability\": {\n        \"Beta Task One\": \"startable\",\n        \"Beta Task Three\": \"startable\",\n        \"Beta Task Two\": \"startable\",\n        \"Shared Task\": \"startable\"\n      },\n      \"priority\": 1,\n      \"phase\": \"execution\"\n    },\n    {\n      \"goal\": \"Delta Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 4,\n      \"tasks\": [\n        \"Delta Task Four\",\n        \"Delta Task One\",\n        \"Delta Task Three\",\n        \"Delta Task Two\"\n      ],\n      \"rows\": [\n        \"Delta Task Four\",\n        \"Delta Task One\",\n        \"Delta Task Three\",\n        \"Delta Task Two\"\n      ],\n      \"startability\": {\n        \"Delta Task Four\": \"startable\",\n        \"Delta Task One\": \"startable\",\n        \"Delta Task Three\": \"startable\",\n        \"Delta Task Two\": \"startable\"\n      },\n      \"priority\": 2,\n      \"phase\": \"planning\"\n    },\n    {\n      \"goal\": \"Alpha Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 3,\n      \"tasks\": [\n        \"Alpha Task One\",\n        \"Alpha Task Two\",\n        \"Shared Task\"\n      ],\n      \"rows\": [\n        \"Alpha Parked Task\",\n        \"Alpha Task One\",\n        \"Alpha Task Two\",\n        \"Shared Task\"\n      ],\n      \"startability\": {\n        \"Alpha Parked Task\": \"unstartable\",\n        \"Alpha Task One\": \"startable\",\n        \"Alpha Task Two\": \"startable\",\n        \"Shared Task\": \"startable\"\n      },\n      \"priority\": 2,\n      \"phase\": \"planning\"\n    },\n    {\n      \"goal\": \"Todo Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 2,\n      \"tasks\": [\n        \"Todo Task One\",\n        \"Todo Task Two\"\n      ],\n      \"rows\": [\n        \"Todo Parked Task\",\n        \"Todo Task One\",\n        \"Todo Task Two\"\n      ],\n      \"startability\": {\n        \"Todo Parked Task\": \"unstartable\",\n        \"Todo Task One\": \"startable\",\n        \"Todo Task Two\": \"startable\"\n      },\n      \"priority\": 3,\n      \"phase\": \"todo\"\n    },\n    {\n      \"goal\": \"Stale Registered Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 2,\n      \"tasks\": [\n        \"Stale Task One\",\n        \"Stale Task Two\"\n      ],\n      \"rows\": [\n        \"Stale Task One\",\n        \"Stale Task Two\"\n      ],\n      \"startability\": {\n        \"Stale Task One\": \"startable\",\n        \"Stale Task Two\": \"startable\"\n      },\n      \"priority\": null,\n      \"phase\": null\n    }\n  ],\n  \"cards\": [\n    {\n      \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n      \"payload\": \"Goal \\\"Beta Goal\\\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 4 \\u00b7 priority: 1 \\u00b7 manager slots free: unlimited of unlimited \\u00b7 tasks: Beta Task One; Beta Task Three; Beta Task Two; \\u2026\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    },\n    {\n      \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n      \"payload\": \"Goal \\\"Delta Goal\\\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 4 \\u00b7 priority: 2 \\u00b7 manager slots free: unlimited of unlimited \\u00b7 tasks: Delta Task Four; Delta Task One; Delta Task Three; \\u2026\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    },\n    {\n      \"dedup_key\": \"fleet-propose-manager:Alpha Goal\",\n      \"payload\": \"Goal \\\"Alpha Goal\\\" (vault) holds 3 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 3 \\u00b7 priority: 2 \\u00b7 manager slots free: unlimited of unlimited \\u00b7 tasks: Alpha Task One; Alpha Task Two; Shared Task\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    },\n    {\n      \"dedup_key\": \"fleet-approve-manager:Todo Goal\",\n      \"payload\": \"Goal \\\"Todo Goal\\\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?\",\n      \"context\": \"approved: 2 \\u00b7 phase: todo (approval inbox) \\u00b7 priority: 3 \\u00b7 tasks: Todo Task One; Todo Task Two \\u00b7 approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \\\"Todo Goal\\\"\",\n      \"options\": [\n        \"approve\",\n        \"not now\"\n      ],\n      \"recommend\": \"approve\"\n    },\n    {\n      \"dedup_key\": \"fleet-propose-manager:Stale Registered Goal\",\n      \"payload\": \"Goal \\\"Stale Registered Goal\\\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 2 \\u00b7 priority: unset \\u00b7 manager slots free: unlimited of unlimited \\u00b7 tasks: Stale Task One; Stale Task Two\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    }\n  ],\n  \"compare\": [\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Beta Goal'\",\n      \"item_id\": null\n    },\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Delta Goal'\",\n      \"item_id\": null\n    },\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Alpha Goal'\",\n      \"item_id\": null\n    },\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Todo Goal'\",\n      \"item_id\": null\n    },\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Stale Registered Goal'\",\n      \"item_id\": null\n    }\n  ]\n}\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "unreadable-cap",
+      "cap": null,
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS"
+          ],
+          "stdout": "",
+          "stderr": "",
+          "exit": 2,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "unreadable-board",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": null,
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS"
+          ],
+          "stdout": "",
+          "stderr": "UNKNOWN — the live-manager count could not be taken (fleet-board.py --json)\n",
+          "exit": 2,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "collision",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [],
+        "registrations": []
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$COLLISION_A_TASKS",
+            "--tasks-dir",
+            "$COLLISION_B_TASKS"
+          ],
+          "stdout": "",
+          "stderr": "UNKNOWN — dedup key fleet-propose-manager:Collision Goal is shared by 2 goals (Collision Goal, Collision Goal); the key carries no vault, so one card would be silently swallowed\n",
+          "exit": 2,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "threshold-one",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--threshold",
+            "1",
+            "--json"
+          ],
+          "stdout": "{\n  \"cap\": {\n    \"soft\": 4,\n    \"hard\": 6,\n    \"source\": \"config\",\n    \"hardSource\": \"config\"\n  },\n  \"liveManagers\": 4,\n  \"free\": 2,\n  \"qualifying\": [\n    {\n      \"goal\": \"Beta Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 4,\n      \"tasks\": [\n        \"Beta Task One\",\n        \"Beta Task Three\",\n        \"Beta Task Two\",\n        \"Shared Task\"\n      ],\n      \"rows\": [\n        \"Beta Task One\",\n        \"Beta Task Three\",\n        \"Beta Task Two\",\n        \"Shared Task\"\n      ],\n      \"startability\": {\n        \"Beta Task One\": \"startable\",\n        \"Beta Task Three\": \"startable\",\n        \"Beta Task Two\": \"startable\",\n        \"Shared Task\": \"startable\"\n      },\n      \"priority\": 1,\n      \"phase\": \"execution\"\n    },\n    {\n      \"goal\": \"Delta Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 4,\n      \"tasks\": [\n        \"Delta Task Four\",\n        \"Delta Task One\",\n        \"Delta Task Three\",\n        \"Delta Task Two\"\n      ],\n      \"rows\": [\n        \"Delta Task Four\",\n        \"Delta Task One\",\n        \"Delta Task Three\",\n        \"Delta Task Two\"\n      ],\n      \"startability\": {\n        \"Delta Task Four\": \"startable\",\n        \"Delta Task One\": \"startable\",\n        \"Delta Task Three\": \"startable\",\n        \"Delta Task Two\": \"startable\"\n      },\n      \"priority\": 2,\n      \"phase\": \"planning\"\n    },\n    {\n      \"goal\": \"Alpha Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 3,\n      \"tasks\": [\n        \"Alpha Task One\",\n        \"Alpha Task Two\",\n        \"Shared Task\"\n      ],\n      \"rows\": [\n        \"Alpha Parked Task\",\n        \"Alpha Task One\",\n        \"Alpha Task Two\",\n        \"Shared Task\"\n      ],\n      \"startability\": {\n        \"Alpha Parked Task\": \"unstartable\",\n        \"Alpha Task One\": \"startable\",\n        \"Alpha Task Two\": \"startable\",\n        \"Shared Task\": \"startable\"\n      },\n      \"priority\": 2,\n      \"phase\": \"planning\"\n    },\n    {\n      \"goal\": \"Todo Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 2,\n      \"tasks\": [\n        \"Todo Task One\",\n        \"Todo Task Two\"\n      ],\n      \"rows\": [\n        \"Todo Parked Task\",\n        \"Todo Task One\",\n        \"Todo Task Two\"\n      ],\n      \"startability\": {\n        \"Todo Parked Task\": \"unstartable\",\n        \"Todo Task One\": \"startable\",\n        \"Todo Task Two\": \"startable\"\n      },\n      \"priority\": 3,\n      \"phase\": \"todo\"\n    },\n    {\n      \"goal\": \"Stale Registered Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 2,\n      \"tasks\": [\n        \"Stale Task One\",\n        \"Stale Task Two\"\n      ],\n      \"rows\": [\n        \"Stale Task One\",\n        \"Stale Task Two\"\n      ],\n      \"startability\": {\n        \"Stale Task One\": \"startable\",\n        \"Stale Task Two\": \"startable\"\n      },\n      \"priority\": null,\n      \"phase\": null\n    },\n    {\n      \"goal\": \"Below Threshold Goal\",\n      \"vault\": \"vault\",\n      \"approved\": 1,\n      \"tasks\": [\n        \"Below Threshold Task\"\n      ],\n      \"rows\": [\n        \"Below Threshold Task\"\n      ],\n      \"startability\": {\n        \"Below Threshold Task\": \"startable\"\n      },\n      \"priority\": null,\n      \"phase\": null\n    }\n  ],\n  \"cards\": [\n    {\n      \"dedup_key\": \"fleet-propose-manager:Beta Goal\",\n      \"payload\": \"Goal \\\"Beta Goal\\\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 4 \\u00b7 priority: 1 \\u00b7 manager slots free: 2 of 6 \\u00b7 tasks: Beta Task One; Beta Task Three; Beta Task Two; \\u2026\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    },\n    {\n      \"dedup_key\": \"fleet-propose-manager:Delta Goal\",\n      \"payload\": \"Goal \\\"Delta Goal\\\" (vault) holds 4 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 4 \\u00b7 priority: 2 \\u00b7 manager slots free: 2 of 6 \\u00b7 tasks: Delta Task Four; Delta Task One; Delta Task Three; \\u2026\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    }\n  ],\n  \"compare\": [\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Beta Goal'\",\n      \"item_id\": null\n    },\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Delta Goal'\",\n      \"item_id\": null\n    }\n  ]\n}\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {}
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--threshold",
+            "1"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 6 · free slots: 2\n  card: fleet-propose-manager:Beta Goal — Beta Goal (vault, 4 approved)\n  card: fleet-propose-manager:Delta Goal — Delta Goal (vault, 4 approved)\n(dry run — pass --post to put these on the board)\n",
+          "stderr": "",
+          "exit": 0,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "no-candidates",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--threshold",
+            "99"
+          ],
+          "stdout": "managers: 4 live / 6 hard cap (soft 4, source: config)\nqualifying goals: 0 · free slots: 2\nno card — no qualifying goal\n",
+          "stderr": "",
+          "exit": 3,
+          "posted": [],
+          "state_files": {}
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--threshold",
+            "99",
+            "--compare"
+          ],
+          "stdout": "compare: no qualifying goal — nothing to compare\n",
+          "stderr": "",
+          "exit": 3,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    },
+    {
+      "name": "flag-refusals",
+      "cap": {
+        "soft": 4,
+        "hard": 6,
+        "source": "config",
+        "hardSource": "config"
+      },
+      "live": {
+        "labels": [
+          "Gamma Topic Manager",
+          "Read CDB Data Through Weldall Manager",
+          "Vault API Manager",
+          "Stale Goal Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "vault"
+          ],
+          [
+            "Stale Registered Goal",
+            "goal",
+            "vault"
+          ]
+        ]
+      },
+      "liveness": {
+        "Typed Vault REST API for Agents and Tools": true,
+        "Stale Registered Goal": false
+      },
+      "steps": [
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--json",
+            "--post"
+          ],
+          "stdout": "",
+          "stderr": "UNKNOWN — --json implies a dry run and cannot be combined with --post\n",
+          "exit": 2,
+          "posted": [],
+          "state_files": {}
+        },
+        {
+          "args": [
+            "--tasks-dir",
+            "$VAULT_TASKS",
+            "--post",
+            "--compare"
+          ],
+          "stdout": "",
+          "stderr": "UNKNOWN — --compare posts nothing and cannot be combined with --post\n",
+          "exit": 2,
+          "posted": [],
+          "state_files": {}
+        }
+      ]
+    }
+  ],
+  "pure": {
+    "key_slugs": {
+      "fleet-propose-manager:Alpha Goal": "fleet-propose-manager-alpha-goal-1390da16",
+      "fleet-approve-manager:Alpha Goal": "fleet-approve-manager-alpha-goal-9e2a0820",
+      "fleet-propose-manager:A/B": "fleet-propose-manager-a-b-906f6621",
+      "fleet-propose-manager:A B": "fleet-propose-manager-a-b-3d9a08c7",
+      "fleet-propose-manager:Some Goal": "fleet-propose-manager-some-goal-428831b3",
+      "fleet-propose-manager:Read CDB Data Through Weldall (MVP)": "fleet-propose-manager-read-cdb-data-through-weldall-mvp-8b2f9b90"
+    },
+    "classify": [
+      {
+        "phase": null,
+        "token": "unstartable"
+      },
+      {
+        "phase": "",
+        "token": "unknown"
+      },
+      {
+        "phase": " ",
+        "token": "unknown"
+      },
+      {
+        "phase": "planning",
+        "token": "startable"
+      },
+      {
+        "phase": "Planning",
+        "token": "startable"
+      },
+      {
+        "phase": "execution",
+        "token": "startable"
+      },
+      {
+        "phase": "  execution  ",
+        "token": "startable"
+      },
+      {
+        "phase": "todo",
+        "token": "unstartable"
+      },
+      {
+        "phase": "done",
+        "token": "unstartable"
+      }
+    ],
+    "goal_names": [
+      {
+        "link": "[[Some Goal]]",
+        "goal": "Some Goal"
+      },
+      {
+        "link": "'[[Some Goal]]'",
+        "goal": "Some Goal"
+      },
+      {
+        "link": "\"[[Some Goal]]\"",
+        "goal": "Some Goal"
+      },
+      {
+        "link": " Some Goal ",
+        "goal": "Some Goal"
+      },
+      {
+        "link": "[[A|B]]",
+        "goal": "A|B"
+      },
+      {
+        "link": "[[A]] [[B]]",
+        "goal": "A]] [[B"
+      }
+    ],
+    "card_for": [
+      {
+        "candidate": {
+          "goal": "Ready",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": 2,
+          "phase": "planning"
+        },
+        "free": null,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Ready",
+          "payload": "Goal \"Ready\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: 2 · manager slots free: unlimited of unlimited · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Ready",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": 2,
+          "phase": "planning"
+        },
+        "free": null,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Ready",
+          "payload": "Goal \"Ready\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: 2 · manager slots free: unlimited of 5 · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Ready",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": 2,
+          "phase": "planning"
+        },
+        "free": 0,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Ready",
+          "payload": "Goal \"Ready\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: 2 · manager slots free: 0 of unlimited · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Ready",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": 2,
+          "phase": "planning"
+        },
+        "free": 0,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Ready",
+          "payload": "Goal \"Ready\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: 2 · manager slots free: 0 of 5 · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Ready",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": 2,
+          "phase": "planning"
+        },
+        "free": 2,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Ready",
+          "payload": "Goal \"Ready\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: 2 · manager slots free: 2 of unlimited · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Ready",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": 2,
+          "phase": "planning"
+        },
+        "free": 2,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Ready",
+          "payload": "Goal \"Ready\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: 2 · manager slots free: 2 of 5 · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Unphased",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": null
+        },
+        "free": null,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Unphased",
+          "payload": "Goal \"Unphased\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: unset · manager slots free: unlimited of unlimited · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Unphased",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": null
+        },
+        "free": null,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Unphased",
+          "payload": "Goal \"Unphased\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: unset · manager slots free: unlimited of 5 · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Unphased",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": null
+        },
+        "free": 0,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Unphased",
+          "payload": "Goal \"Unphased\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: unset · manager slots free: 0 of unlimited · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Unphased",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": null
+        },
+        "free": 0,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Unphased",
+          "payload": "Goal \"Unphased\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: unset · manager slots free: 0 of 5 · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Unphased",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": null
+        },
+        "free": 2,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Unphased",
+          "payload": "Goal \"Unphased\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: unset · manager slots free: 2 of unlimited · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Unphased",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": null
+        },
+        "free": 2,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-propose-manager:Unphased",
+          "payload": "Goal \"Unphased\" (vault) holds 2 approved tasks in planning/execution and has no live manager. Start a manager for it?",
+          "context": "approved: 2 · priority: unset · manager slots free: 2 of 5 · tasks: a; b",
+          "options": [
+            "start manager",
+            "not now"
+          ],
+          "recommend": "start manager"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "priority": 1,
+          "phase": "todo"
+        },
+        "free": null,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 2 · phase: todo (approval inbox) · priority: 1 · tasks: a; b; c; … · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "priority": 1,
+          "phase": "todo"
+        },
+        "free": null,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 2 · phase: todo (approval inbox) · priority: 1 · tasks: a; b; c; … · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "priority": 1,
+          "phase": "todo"
+        },
+        "free": 0,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 2 · phase: todo (approval inbox) · priority: 1 · tasks: a; b; c; … · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "priority": 1,
+          "phase": "todo"
+        },
+        "free": 0,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 2 · phase: todo (approval inbox) · priority: 1 · tasks: a; b; c; … · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "priority": 1,
+          "phase": "todo"
+        },
+        "free": 2,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 2 · phase: todo (approval inbox) · priority: 1 · tasks: a; b; c; … · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 2,
+          "tasks": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "priority": 1,
+          "phase": "todo"
+        },
+        "free": 2,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 2 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 2 · phase: todo (approval inbox) · priority: 1 · tasks: a; b; c; … · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 5,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": "todo"
+        },
+        "free": null,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 5 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 5 · phase: todo (approval inbox) · priority: unset · tasks: a; b · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 5,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": "todo"
+        },
+        "free": null,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 5 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 5 · phase: todo (approval inbox) · priority: unset · tasks: a; b · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 5,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": "todo"
+        },
+        "free": 0,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 5 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 5 · phase: todo (approval inbox) · priority: unset · tasks: a; b · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 5,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": "todo"
+        },
+        "free": 0,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 5 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 5 · phase: todo (approval inbox) · priority: unset · tasks: a; b · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 5,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": "todo"
+        },
+        "free": 2,
+        "cap": null,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 5 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 5 · phase: todo (approval inbox) · priority: unset · tasks: a; b · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      },
+      {
+        "candidate": {
+          "goal": "Queued",
+          "vault": "vault",
+          "approved": 5,
+          "tasks": [
+            "a",
+            "b"
+          ],
+          "priority": null,
+          "phase": "todo"
+        },
+        "free": 2,
+        "cap": 5,
+        "card": {
+          "dedup_key": "fleet-approve-manager:Queued",
+          "payload": "Goal \"Queued\" (vault) holds 5 approved tasks in planning/execution, sits at phase: todo, and has no live manager. Approve it for management?",
+          "context": "approved: 5 · phase: todo (approval inbox) · priority: unset · tasks: a; b · approving records approved_by/approved_at and flips it to planning: vault-cli goal approve \"Queued\"",
+          "options": [
+            "approve",
+            "not now"
+          ],
+          "recommend": "approve"
+        }
+      }
+    ],
+    "verdict": [
+      {
+        "name": "arm1-new-row",
+        "snapshot": {
+          "row_set": [
+            "a"
+          ],
+          "startability": {
+            "a": "startable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable"
+        },
+        "token": "repost",
+        "reason": "the candidate set is not a subset of the declined set — 'b' was not in the declined batch"
+      },
+      {
+        "name": "arm2-unknown",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "startable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b",
+          "c"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable",
+          "c": "unknown"
+        },
+        "token": "repost",
+        "reason": "the candidate set is not a subset of the declined set — 'c' was not in the declined batch"
+      },
+      {
+        "name": "arm3-became-unstartable",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b",
+            "c"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "startable",
+            "c": "startable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b",
+          "c"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable",
+          "c": "unstartable"
+        },
+        "token": "repost",
+        "reason": "'c' was startable in the declined snapshot and cannot start now — a set that is not the ask the operator declined re-posts"
+      },
+      {
+        "name": "arm4-became-startable",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b",
+            "c"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "startable",
+            "c": "unstartable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b",
+          "c"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable",
+          "c": "startable"
+        },
+        "token": "repost",
+        "reason": "'c' was unstartable in the declined snapshot and can start now — a set that is not the ask the operator declined re-posts"
+      },
+      {
+        "name": "suppress-unchanged",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "startable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable"
+        },
+        "token": "suppress",
+        "reason": "declined ask id-1 withheld — every row is unchanged and can start"
+      },
+      {
+        "name": "suppress-fewer-rows",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b",
+            "c"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "startable",
+            "c": "startable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable"
+        },
+        "token": "suppress",
+        "reason": "declined ask id-1 withheld — every row is unchanged and can start"
+      },
+      {
+        "name": "suppress-unrecorded",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b"
+          ],
+          "startability": {
+            "a": "startable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable"
+        },
+        "token": "suppress",
+        "reason": "declined ask id-1 withheld — no row changed, and 'b' carries no recorded startability, so no change can be shown"
+      },
+      {
+        "name": "suppress-moved-unknown",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "unknown"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable"
+        },
+        "token": "suppress",
+        "reason": "declined ask id-1 withheld — 'b' was recorded UNKNOWN in the declined snapshot and reads startable now; the bound re-posts on a row that was UNSTARTABLE then, so this fails closed"
+      },
+      {
+        "name": "suppress-permanently-parked",
+        "snapshot": {
+          "row_set": [
+            "a",
+            "b",
+            "c"
+          ],
+          "startability": {
+            "a": "startable",
+            "b": "startable",
+            "c": "unstartable"
+          },
+          "card_item_id": "id-1"
+        },
+        "rows": [
+          "a",
+          "b",
+          "c"
+        ],
+        "startability": {
+          "a": "startable",
+          "b": "startable",
+          "c": "unstartable"
+        },
+        "token": "suppress",
+        "reason": "declined ask id-1 withheld — every row is unchanged and can start"
+      },
+      {
+        "name": "suppress-no-item-id",
+        "snapshot": {
+          "row_set": [
+            "a"
+          ],
+          "startability": {
+            "a": "startable"
+          }
+        },
+        "rows": [
+          "a"
+        ],
+        "startability": {
+          "a": "startable"
+        },
+        "token": "suppress",
+        "reason": "declined ask  withheld — every row is unchanged and can start"
+      }
+    ],
+    "managed": [
+      {
+        "name": "abbreviated-label",
+        "titles": [
+          "Read CDB Data Through Weldall (MVP)"
+        ],
+        "labels": [
+          "Read CDB Data Through Weldall Manager"
+        ],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": true
+      },
+      {
+        "name": "decoration",
+        "titles": [
+          "Some Goal"
+        ],
+        "labels": [
+          "⚙ Some Goal Manager"
+        ],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": true
+      },
+      {
+        "name": "tier-qualified",
+        "titles": [
+          "Some Goal"
+        ],
+        "labels": [
+          "⚙ Some Goal Goal Manager"
+        ],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": true
+      },
+      {
+        "name": "unrelated",
+        "titles": [
+          "Read CDB Data Through Weldall (MVP)"
+        ],
+        "labels": [
+          "Cluster Workers Manager"
+        ],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": false
+      },
+      {
+        "name": "short-prefix",
+        "titles": [
+          "Cluster Workers and More"
+        ],
+        "labels": [
+          "Cluster Workers Manager"
+        ],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": false
+      },
+      {
+        "name": "topic",
+        "titles": [
+          "CDB in Weldall"
+        ],
+        "labels": [
+          "CDB in Weldall Manager"
+        ],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": true
+      },
+      {
+        "name": "no-labels",
+        "titles": [
+          "Some Goal"
+        ],
+        "labels": [],
+        "registrations": [],
+        "vault": null,
+        "liveness": {},
+        "managed": false
+      },
+      {
+        "name": "registration-live",
+        "titles": [
+          "Typed Vault REST API for Agents and Tools"
+        ],
+        "labels": [
+          "Vault API Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "private-personal"
+          ]
+        ],
+        "vault": "private-personal",
+        "liveness": {
+          "Typed Vault REST API for Agents and Tools": true
+        },
+        "managed": true
+      },
+      {
+        "name": "registration-stale",
+        "titles": [
+          "Typed Vault REST API for Agents and Tools"
+        ],
+        "labels": [
+          "Vault API Manager"
+        ],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "private-personal"
+          ]
+        ],
+        "vault": "private-personal",
+        "liveness": {
+          "Typed Vault REST API for Agents and Tools": false
+        },
+        "managed": false
+      },
+      {
+        "name": "registration-other-vault",
+        "titles": [
+          "Typed Vault REST API for Agents and Tools"
+        ],
+        "labels": [],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            "seibert-brogrammers"
+          ]
+        ],
+        "vault": "private-personal",
+        "liveness": {
+          "Typed Vault REST API for Agents and Tools": true
+        },
+        "managed": false
+      },
+      {
+        "name": "registration-no-vault",
+        "titles": [
+          "Typed Vault REST API for Agents and Tools"
+        ],
+        "labels": [],
+        "registrations": [
+          [
+            "Typed Vault REST API for Agents and Tools",
+            "goal",
+            ""
+          ]
+        ],
+        "vault": null,
+        "liveness": {
+          "Typed Vault REST API for Agents and Tools": true
+        },
+        "managed": false
+      },
+      {
+        "name": "registration-vault-case-space",
+        "titles": [
+          "Some Goal"
+        ],
+        "labels": [],
+        "registrations": [
+          [
+            "Some Goal",
+            "goal",
+            "  Private-Personal "
+          ]
+        ],
+        "vault": "private-personal",
+        "liveness": {
+          "Some Goal": true
+        },
+        "managed": true
+      },
+      {
+        "name": "registration-other-goal",
+        "titles": [
+          "Typed Vault REST API for Agents and Tools"
+        ],
+        "labels": [],
+        "registrations": [
+          [
+            "Cluster Workers",
+            "goal",
+            "private-personal"
+          ]
+        ],
+        "vault": "private-personal",
+        "liveness": {
+          "Cluster Workers": true
+        },
+        "managed": false
+      }
+    ],
+    "cap_cards": [
+      {
+        "free": null,
+        "goals": [
+          "G0",
+          "G1",
+          "G2",
+          "G3",
+          "G4"
+        ]
+      },
+      {
+        "free": 0,
+        "goals": []
+      },
+      {
+        "free": -2,
+        "goals": []
+      },
+      {
+        "free": 2,
+        "goals": [
+          "G0",
+          "G1"
+        ]
+      },
+      {
+        "free": 9,
+        "goals": [
+          "G0",
+          "G1",
+          "G2",
+          "G3",
+          "G4"
+        ]
+      }
+    ],
+    "key_collisions": [
+      {
+        "name": "same-title-two-vaults",
+        "candidates": [
+          {
+            "goal": "G",
+            "vault": "a"
+          },
+          {
+            "goal": "G",
+            "vault": "b"
+          }
+        ],
+        "collisions": {
+          "fleet-propose-manager:G": [
+            "G",
+            "G"
+          ]
+        }
+      },
+      {
+        "name": "distinct",
+        "candidates": [
+          {
+            "goal": "A",
+            "vault": "v"
+          },
+          {
+            "goal": "B",
+            "vault": "v"
+          }
+        ],
+        "collisions": {}
+      },
+      {
+        "name": "approve-vs-propose",
+        "candidates": [
+          {
+            "goal": "G",
+            "vault": "a",
+            "phase": "todo"
+          },
+          {
+            "goal": "G",
+            "vault": "b",
+            "phase": "planning"
+          }
+        ],
+        "collisions": {}
+      }
+    ],
+    "scan": [
+      {
+        "goal": "Alpha Goal",
+        "title": "Alpha Parked Task",
+        "phase": "todo",
+        "startability": "unstartable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Alpha Goal",
+        "title": "Alpha Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Alpha Goal",
+        "title": "Alpha Task Two",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Below Threshold Goal",
+        "title": "Below Threshold Task",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Beta Goal",
+        "title": "Beta Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Beta Goal",
+        "title": "Beta Task Three",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Beta Goal",
+        "title": "Beta Task Two",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Read CDB Data Through Weldall (MVP)",
+        "title": "CDB Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Read CDB Data Through Weldall (MVP)",
+        "title": "CDB Task Two",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Delta Goal",
+        "title": "Delta Task Four",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Delta Goal",
+        "title": "Delta Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Delta Goal",
+        "title": "Delta Task Three",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Delta Goal",
+        "title": "Delta Task Two",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Alpha Goal",
+        "title": "Shared Task",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Beta Goal",
+        "title": "Shared Task",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Stale Registered Goal",
+        "title": "Stale Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Stale Registered Goal",
+        "title": "Stale Task Two",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Todo Goal",
+        "title": "Todo Parked Task",
+        "phase": "todo",
+        "startability": "unstartable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Todo Goal",
+        "title": "Todo Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Todo Goal",
+        "title": "Todo Task Two",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Topic Owned Goal",
+        "title": "Topic Owned Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Topic Owned Goal",
+        "title": "Topic Owned Task Two",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Typed Vault REST API for Agents and Tools",
+        "title": "Typed Task One",
+        "phase": "planning",
+        "startability": "startable",
+        "vault": "vault"
+      },
+      {
+        "goal": "Typed Vault REST API for Agents and Tools",
+        "title": "Typed Task Two",
+        "phase": "execution",
+        "startability": "startable",
+        "vault": "vault"
+      }
+    ],
+    "topics": {
+      "Topic Owned Goal": [
+        "Gamma Topic"
+      ]
+    },
+    "live_manager_labels": [
+      {
+        "name": "managers-and-worker",
+        "board": "{\"sessions\": [{\"label\": \"Fleet Manager\", \"role\": \"manager\"}, {\"label\": \"Cluster Workers Manager\", \"role\": \"manager\"}, {\"label\": \"some worker\", \"role\": \"worker\"}]}",
+        "labels": [
+          "Cluster Workers Manager"
+        ],
+        "ok": true
+      },
+      {
+        "name": "unreadable-empty",
+        "board": "",
+        "labels": null,
+        "ok": false
+      },
+      {
+        "name": "unreadable-not-json",
+        "board": "not json",
+        "labels": null,
+        "ok": false
+      },
+      {
+        "name": "unreadable-object",
+        "board": "{}",
+        "labels": null,
+        "ok": false
+      },
+      {
+        "name": "unreadable-sessions-null",
+        "board": "{\"sessions\": null}",
+        "labels": null,
+        "ok": false
+      },
+      {
+        "name": "readable-empty",
+        "board": "{\"sessions\": []}",
+        "labels": [],
+        "ok": true
+      }
+    ],
+    "live_registrations": [
+      {
+        "name": "manager-registration",
+        "board": "{\"sessions\": [{\"role\": \"manager\", \"session_id\": \"sid-1\"}]}",
+        "registrations": [
+          [
+            "A Goal",
+            "goal",
+            "private-personal"
+          ]
+        ]
+      },
+      {
+        "name": "fleet-manager-excluded",
+        "board": "{\"sessions\": [{\"role\": \"manager\", \"session_id\": \"root\", \"label\": \"Fleet Manager\"}]}",
+        "registrations": []
+      },
+      {
+        "name": "worker-row",
+        "board": "{\"sessions\": [{\"role\": \"worker\", \"session_id\": \"sid-1\"}]}",
+        "registrations": []
+      },
+      {
+        "name": "unknown-registration",
+        "board": "{\"sessions\": [{\"role\": \"manager\", \"session_id\": \"unknown\"}]}",
+        "registrations": []
+      },
+      {
+        "name": "non-string-subject",
+        "board": "{\"sessions\": [{\"role\": \"manager\", \"session_id\": \"typed\"}]}",
+        "registrations": []
+      },
+      {
+        "name": "non-object-registration",
+        "board": "{\"sessions\": [{\"role\": \"manager\", \"session_id\": \"odd\"}]}",
+        "registrations": []
+      },
+      {
+        "name": "non-object-session-row",
+        "board": "{\"sessions\": [\"junk\", {\"role\": \"manager\", \"session_id\": \"sid-1\"}]}",
+        "registrations": [
+          [
+            "A Goal",
+            "goal",
+            "private-personal"
+          ]
+        ]
+      }
+    ],
+    "registration_by_id": [
+      {
+        "session_id": "sid-1",
+        "registration": [
+          "A Goal",
+          "goal",
+          "private-personal"
+        ]
+      },
+      {
+        "session_id": "root",
+        "registration": [
+          "Fleet Manager",
+          "fleet",
+          ""
+        ]
+      },
+      {
+        "session_id": "typed",
+        "registration": null
+      },
+      {
+        "session_id": "odd",
+        "registration": null
+      },
+      {
+        "session_id": "missing",
+        "registration": null
+      },
+      {
+        "session_id": "../secrets",
+        "registration": null
+      },
+      {
+        "session_id": "a/b",
+        "registration": null
+      },
+      {
+        "session_id": "a\\b",
+        "registration": null
+      },
+      {
+        "session_id": ".",
+        "registration": null
+      },
+      {
+        "session_id": "..",
+        "registration": null
+      },
+      {
+        "session_id": "",
+        "registration": null
+      },
+      {
+        "session_id": null,
+        "registration": null
+      },
+      {
+        "session_id": 7,
+        "registration": null
+      }
+    ]
+  }
+}
