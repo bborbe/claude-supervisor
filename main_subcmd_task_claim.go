@@ -48,7 +48,7 @@ func runTaskClaim(argv []string, out, errOut *os.File) int {
 // taskClaimManagerFor asks `manager-for.py` which live manager owns a goal.
 //
 // ⚠️ **Exec'd, not re-derived.** `manager-for.py` is the one ownership rule
-// (`manager_for_goal` via `session-liveness.py`), and a second definition here would
+// (`manager_for_goal` via `liveness-oracle.py`), and a second definition here would
 // disagree with the approval gate's. A non-zero exit is UNKNOWN, never "no manager".
 func taskClaimManagerFor(goal, vault string) (string, bool, string) {
 	script := expandHome(pkg.SupervisorScriptsDir + "/manager-for.py")

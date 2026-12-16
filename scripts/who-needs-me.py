@@ -3077,7 +3077,7 @@ def main():
         # in-process SDK headless worker holds no registry entry at all (this file's
         # own `current_session_name()` says so: "0 of 21 in the registry"), so a
         # `CLOSERS` section built from the registry alone still carried no row for
-        # exactly the sessions this channel exists for. `session-liveness.py --list`
+        # exactly the sessions this channel exists for. `liveness-oracle.py --list`
         # is the plugin's one reader over that store and lists endpoint-only rows
         # too, so it is the population source. Paid only here, inside the opt-in
         # section: the default render must not buy a subprocess and an HTTP read.

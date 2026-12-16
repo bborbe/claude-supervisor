@@ -14,8 +14,6 @@ allowed-tools:
   - Bash(python3:*)
   - Bash(claude-wrapper:*)
   - Bash(attention-controller-board-count:*)
-  - Bash(attention-controller-store:*)
-  - Bash(attention-controller-census-manager-mode:*)
   - Bash(date:*)
   - Bash(vault-cli:*)
   - Bash(ls:*)

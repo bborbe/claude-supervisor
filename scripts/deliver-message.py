@@ -56,7 +56,7 @@ WRAPPER_DEFAULT = "http://127.0.0.1:18090"
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
-# Every verdict `session-liveness.py --check` can print. AMBIGUOUS and MALFORMED are
+# Every verdict `liveness-oracle.py --check` can print. AMBIGUOUS and MALFORMED are
 # refusals about the ID, not about the instrument, and reading only the first three turned
 # them into "instrument could not be read" — the wrong direction, since it sends the reader
 # to look at the heartbeat store instead of at the id they typed.
