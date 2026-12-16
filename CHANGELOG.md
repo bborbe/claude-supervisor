@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.506.2
 
 - fix: **the session census counts startup kills incrementally — only the bytes appended to the wrapper log since the previous tick.** `StartupKillReader` remembers the file identity and the byte offset of the last complete line and resumes there, instead of re-scanning the whole 2.3 GB wrapper log on every 60 s tick (`sessioncensus.StartupKills` was 19.53 % of a 60 s CPU profile, 2026-12-14 profile 003). A replaced or truncated log re-reads from byte 0, a new local day restarts the count, and a trailing line with no newline yet stays unread at the offset until it is complete. `Tick.KillsPath` wires the incremental reader; the pure `StartupKills` stays the full-scan reference. Change set: `pkg/sessioncensus/startup_kills.go`, `pkg/sessioncensus/tick.go`, `main_jobs.go`, their tests, `docs/session-census.md`, `CHANGELOG.md`. Task: b402797c-29a0-48ae-af1a-360adc00c2cc
 
