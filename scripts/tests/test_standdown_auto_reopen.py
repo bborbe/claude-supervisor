@@ -19,8 +19,9 @@ absence, and an absence passes on a leg that opens nothing:
     an unmarked control row is still selected.
   * **SC5 — the keepalive restart path still leaves a stood-down subject alone**
     (regression). It passes before this change: the guard is TRANSITIVE, through
-    `topic-keepalive.py` → `owner.py` → `manager-liveness.py --state`. It is here so the
-    new goal/topic reads cannot break it while every other box goes green.
+    `owner.py` → `manager-liveness.py --state`. ⚠️ Its probe moved to Go with the
+    topic keepalive (`pkg/topic_keepalive_test.go` "leaves a stopped manager alone") —
+    `topic-keepalive.py` is gone, and this file no longer loads it.
   * **SC6 — the marker read is ONE resolver.** Two copies would drift from `stop()`'s
     writer, and the drift would be silent.
   * **SC7 — same-titled tasks in different vaults do not collide.** The marker is keyed by
@@ -402,75 +403,6 @@ class OneResolverTest(unittest.TestCase):
                 body = handle.read()
                 self.assertIn("manager-liveness", body, consumer)
                 self.assertIn('"stopped"', body, consumer)
-
-
-class KeepaliveStillLeavesTest(Base):
-    """SC5 — the restart path keeps not restarting a stood-down subject (regression).
-
-    ⚠️ **Asserted on the decision output, never by spawning a session.** The verdict is
-    the guard; a real restart would touch the live fleet.
-
-    The loop state is read for real, through `manager-liveness.py --state` against the
-    fixture state dir, so the marker reaches this path exactly as it does in production.
-    Only the SESSION probe is stubbed: a fabricated id cannot read LIVE, and a `leave` on
-    a `restart`-shaped fixture would pass for the wrong reason.
-    """
-
-    TOPIC_PAGE = """---
-page_type: topic
-status: in_progress
-phase: execution
-claude_session_id: sid-1
----
-## Goals
-- [[A Goal]]
-"""
-
-    def setUp(self):
-        super().setUp()
-        self.vault = pathlib.Path(self.root) / "vault"
-        (self.vault / "23 Topics").mkdir(parents=True)
-        (self.vault / "23 Topics" / "A Topic.md").write_text(self.TOPIC_PAGE, encoding="utf-8")
-        # A cadence record aged past the stale limit: the manager reads as LAPSED, which is
-        # what makes `restart` the verdict once the marker is gone.
-        cadence = os.path.join(self.state, "topic--a-topic.cadence")
-        with open(cadence, "w", encoding="utf-8") as handle:
-            handle.write("300\n")
-        old = time.time() - 86_400
-        os.utime(cadence, (old, old))
-
-        spec = importlib.util.spec_from_file_location(
-            "topic_keepalive_standdown", os.path.join(SCRIPTS, "topic-keepalive.py")
-        )
-        self.k = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.k)
-        self._saved_verdict = self.k.session_verdict
-        self.k.session_verdict = lambda sid: "LIVE"
-        self.addCleanup(self._restore_keepalive)
-
-    def _restore_keepalive(self):
-        self.k.session_verdict = self._saved_verdict
-
-    def verdict(self):
-        out = io.StringIO()
-        with redirect_stdout(out):
-            rc = self.k.main(
-                ["--vault", str(self.vault), "--subject", "A Topic", "--branch", "topic",
-                 "--now", str(time.time())]
-            )
-        self.assertEqual(0, rc)
-        return out.getvalue().splitlines()[0]
-
-    def test_a_stood_down_subject_is_left_alone(self):
-        self.marker("topic--a-topic.stopped")
-
-        self.assertEqual("leave", self.verdict())
-
-    def test_clearing_the_marker_lets_the_lapse_be_restarted(self):
-        self.marker("topic--a-topic.stopped")
-        self.clear("topic--a-topic.stopped")
-
-        self.assertEqual("restart", self.verdict())
 
 
 if __name__ == "__main__":

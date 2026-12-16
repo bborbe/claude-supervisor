@@ -6,6 +6,7 @@ package sweepgate
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ var _ = ginkgo.Describe("IsOpenGate parity with who-needs-me.py", func() {
 	for _, one := range loadIsOpenGateGolden() {
 		one := one
 		ginkgo.It("matches the Python on: "+one.Name, func() {
-			gomega.Expect(IsOpenGate(one.Record, gateContextFor(one))).
+			gomega.Expect(IsOpenGate(context.Background(), one.Record, gateContextFor(one))).
 				To(gomega.Equal(one.Want), one.Note)
 		})
 	}
@@ -88,8 +89,8 @@ var _ = ginkgo.Describe("each ported branch is load-bearing", func() {
 		}
 		completed := func(FeedRecord) string { return "completed" }
 		live := func(FeedRecord) string { return "in_progress" }
-		gomega.Expect(IsOpenGate(rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
-		gomega.Expect(IsOpenGate(rec, GateContext{TaskStatus: live})).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: live})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("names_peer_gate flips on the open pane set", func() {
@@ -101,8 +102,8 @@ var _ = ginkgo.Describe("each ported branch is load-bearing", func() {
 		}
 		peerOpen := map[string]struct{}{"285": {}}
 		otherOpen := map[string]struct{}{"300": {}}
-		gomega.Expect(IsOpenGate(rec, GateContext{Panes: peerOpen})).To(gomega.BeFalse())
-		gomega.Expect(IsOpenGate(rec, GateContext{Panes: otherOpen})).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{Panes: peerOpen})).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{Panes: otherOpen})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("include_panels flips on a rendered Stop panel", func() {
@@ -112,8 +113,8 @@ var _ = ginkgo.Describe("each ported branch is load-bearing", func() {
 			Event:  "Stop",
 			Detail: "👤 You: pick — 1. ship it · 2. hold",
 		}
-		gomega.Expect(IsOpenGate(rec, GateContext{})).To(gomega.BeFalse())
-		gomega.Expect(IsOpenGate(rec, GateContext{IncludePanels: true})).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{})).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{IncludePanels: true})).To(gomega.BeTrue())
 	})
 })
 
@@ -148,20 +149,20 @@ var _ = ginkgo.Describe("per-call-site verdict diff", func() {
 	zeroContext := func() GateContext { return GateContext{} }
 
 	cardContext := func() GateContext {
-		return GateContext{Panes: openPanes(fixture, GateContext{})}
+		return GateContext{Panes: openPanes(context.Background(), fixture, GateContext{})}
 	}
 
 	parkContext := func() GateContext {
 		status := map[string]string{"reap": "completed"}
 		return GateContext{
-			Panes:      openPanes(fixture, GateContext{TaskStatus: func(rec FeedRecord) string { return status[rec.SessionID] }}),
+			Panes:      openPanes(context.Background(), fixture, GateContext{TaskStatus: func(rec FeedRecord) string { return status[rec.SessionID] }}),
 			TaskStatus: func(rec FeedRecord) string { return status[rec.SessionID] },
 		}
 	}
 
 	ginkgo.It("keeps the three zero-context sites identical to the old rule", func() {
 		for _, rec := range fixture {
-			gomega.Expect(IsOpenGate(rec, zeroContext())).To(gomega.Equal(oldIsOpenGate(rec)),
+			gomega.Expect(IsOpenGate(context.Background(), rec, zeroContext())).To(gomega.Equal(oldIsOpenGate(rec)),
 				"record "+rec.SessionID)
 		}
 	})
@@ -169,7 +170,7 @@ var _ = ginkgo.Describe("per-call-site verdict diff", func() {
 	ginkgo.It("moves exactly the peer-gate row at the card site", func() {
 		moved := map[string]bool{}
 		for _, rec := range fixture {
-			if IsOpenGate(rec, cardContext()) != oldIsOpenGate(rec) {
+			if IsOpenGate(context.Background(), rec, cardContext()) != oldIsOpenGate(rec) {
 				moved[rec.SessionID] = true
 			}
 		}
@@ -179,7 +180,7 @@ var _ = ginkgo.Describe("per-call-site verdict diff", func() {
 	ginkgo.It("moves exactly the peer-gate and reapable rows at the parks site", func() {
 		moved := map[string]bool{}
 		for _, rec := range fixture {
-			if IsOpenGate(rec, parkContext()) != oldIsOpenGate(rec) {
+			if IsOpenGate(context.Background(), rec, parkContext()) != oldIsOpenGate(rec) {
 				moved[rec.SessionID] = true
 			}
 		}
@@ -216,6 +217,51 @@ var _ = ginkgo.Describe("closerLine", func() {
 			Detail: "👤 You: approve: /vault-cli:session-close",
 		}
 		completed := func(FeedRecord) string { return "completed" }
-		gomega.Expect(IsOpenGate(rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+})
+
+// A multi-line panel detail still feeds both the closer-line branch (reapable)
+// and the whole-detail branches (parked verb, peer pane).
+var _ = ginkgo.Describe("multi-line Detail", func() {
+	ginkgo.It("makes a multi-line close gate reapable on a completed task", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "some prose\n👤 You: approve: /vault-cli:session-close",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("still sees a peer pane named outside the closer line", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Pane:   "17",
+			Detail: "👤 You: review: first\nsee pane 285 for the approval",
+		}
+		open := map[string]struct{}{"285": {}}
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{Panes: open})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("keeps a detail that starts with the parked verb parked", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "later (on CI): wait\n👤 You: approve: /vault-cli:session-close",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("does not let the appended detail leak into a pick menu's first option", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "👤 You: pick — 1. keep working\nsee /vault-cli:session-close elsewhere",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), rec, GateContext{TaskStatus: completed})).To(gomega.BeTrue())
 	})
 })
