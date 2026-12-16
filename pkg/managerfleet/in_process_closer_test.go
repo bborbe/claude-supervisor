@@ -108,7 +108,8 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		managerDir := filepath.Join(root, "worker-manager")
 		gomega.Expect(os.MkdirAll(managerDir, 0o755)).To(gomega.Succeed())
 		registration, err := json.Marshal(map[string]any{
-			"subject": "Waiting Goal", "branch": "goal", "vault": "/v",
+			"subject": "Waiting Goal", "branch": "goal",
+			"vault": "/Users/x/Documents/Obsidian/Private-Personal",
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(os.WriteFile(filepath.Join(managerDir, sessionID+".json"), registration, 0o600)).To(gomega.Succeed())
@@ -135,7 +136,7 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		gomega.Expect(closeErr).To(gomega.BeNil())
 		gomega.Expect(refusal).To(gomega.BeEmpty(), "detail: %s", detail)
 		gomega.Expect(marker.written).To(gomega.Equal([]string{"Waiting Goal/goal"}))
-		gomega.Expect(clearer.calls).To(gomega.Equal([]string{"goal//v/Waiting Goal"}))
+		gomega.Expect(clearer.calls).To(gomega.Equal([]string{"goal/private-personal/Waiting Goal"}))
 		<-waited
 	})
 

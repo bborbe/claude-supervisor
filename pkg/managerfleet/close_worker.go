@@ -426,22 +426,24 @@ func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) 
 			record.Subject, record.Branch, err)}
 	}
 	lines := []string{"   🛑 stop reset epoch: " + slug}
-	if deps.RunningClearer != nil {
-		switch {
-		case record.Vault == "":
-			if record.Branch != "fleet" {
-				lines = append(lines, fmt.Sprintf(
-					"   ⚠️ running not cleared for %q (%s): registration names no vault",
-					record.Subject, record.Branch))
-			}
-		default:
-			if err := deps.RunningClearer.ClearRunning(
-				ctx, record.Branch, record.Vault, record.Subject,
-			); err != nil {
-				lines = append(lines, fmt.Sprintf(
-					"   ⚠️ running not cleared for %q (%s): %v",
-					record.Subject, record.Branch, err))
-			}
+	if deps.RunningClearer != nil && record.Branch != "fleet" {
+		// Fold the registration's vault the way every sweepgate reader does: it may
+		// spell a path, a retired name or a display-case name, while vault-cli's
+		// `--vault` wants the registered NAME.
+		vault := sweepgate.VaultName(record.Vault)
+		if vault == "(none)" {
+			vault = ""
+		}
+		if vault == "" {
+			lines = append(lines, fmt.Sprintf(
+				"   ⚠️ running not cleared for %q (%s): registration names no vault",
+				record.Subject, record.Branch))
+		} else if err := deps.RunningClearer.ClearRunning(
+			ctx, record.Branch, vault, record.Subject,
+		); err != nil {
+			lines = append(lines, fmt.Sprintf(
+				"   ⚠️ running not cleared for %q (%s): %v",
+				record.Subject, record.Branch, err))
 		}
 	}
 	return lines
