@@ -45,7 +45,7 @@ var _ = ginkgo.Describe("BuildTabInner", func() {
 	ginkgo.It("installs the exit hook when a record script is given", func() {
 		inner := BuildTabInner(TabSpawnOptions{
 			Cwd: "/work", Launcher: "/scripts/cc-x", TabName: "⚙ t", Prompt: "hello",
-			ExitRecord: "/scripts/session-exit-record.py",
+			ExitRecord: "/scripts/session-exit.py",
 		})
 		gomega.Expect(inner).To(gomega.ContainSubstring("trap _sx EXIT;"))
 		gomega.Expect(inner).To(gomega.ContainSubstring(`"$SESSION_EXIT_RECORD" append --kind spawn`))
