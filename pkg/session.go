@@ -204,9 +204,12 @@ type Session struct {
 	Role string `json:"role,omitempty"`
 	// Launcher is the launcher script the child was exec'd through, or empty for
 	// a bare `claude` child.
-	Launcher  string    `json:"launcher,omitempty"`
-	StartedAt time.Time `json:"started_at"`
-	ExitCode  *int      `json:"exit_code"`
+	Launcher string `json:"launcher,omitempty"`
+	// Multiplexer names the wrapper-owned PTY multiplexer this session runs
+	// under (socket + server pid), or nil for a headless stream-json child.
+	Multiplexer *MultiplexerRecord `json:"multiplexer,omitempty"`
+	StartedAt   time.Time          `json:"started_at"`
+	ExitCode    *int               `json:"exit_code"`
 	// LastEventAgeSeconds is how long the child's stream has been silent.
 	//
 	// It is reported so a caller can tell a genuinely idle child from one that
