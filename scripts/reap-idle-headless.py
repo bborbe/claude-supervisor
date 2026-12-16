@@ -133,7 +133,7 @@ _UNSET = object()
 EXIT_DEADLINE = 8.0
 
 WRAPPER_URL = os.environ.get("SUPERVISOR_WRAPPER_URL") or "http://localhost:18090"
-#: The attention store — **the repo's own name for it**, not a second one. `session-liveness.py`,
+#: The attention store — **the repo's own name for it**, not a second one. `liveness-oracle.py`,
 #: `attention-ask.py`, `restart-precheck.py` and `server/config.mjs` all resolve it from
 #: `ATTENTION_STORE_URL` (the server additionally honours `SUPERVISOR_ATTENTION_STORE`), and
 #: the rule in `server/config.mjs` is explicit: an operator who moves the store must not have
@@ -520,7 +520,7 @@ def transcript_path(cwd, session_id, projects_dir=None):
     ⚠️ **Both `/` and `.` munge to `-`.** Claude Code escapes the cwd that way, so a
     checkout under `github.com` lands in `-repos-github-com-…`; escaping only `/` derived
     a path that never exists, and the success assertion then reported `transcript MISSING`
-    for a reap that worked. The same formula is in `manager-menu-guard.py`.
+    for a reap that worked. The same formula is in `manager-menu-guard`.
     """
     escaped = (cwd or "").replace("/", "-").replace(".", "-")
     return os.path.join(projects_dir or PROJECTS_DIR, escaped, f"{session_id}.jsonl")

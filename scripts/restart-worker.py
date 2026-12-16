@@ -26,11 +26,6 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The exit-record writer, which sits beside this script. Passed to the spawned pane as an
-# absolute path through `env`, because the pane cannot resolve `$CLAUDE_PLUGIN_ROOT` for a
-# script this file already knows the location of.
-RECORD_SCRIPT = os.path.join(HERE, "session-exit-record.py")
-
 # The registry. `SUPERVISOR_SESSIONS_DIR` first so a drill can point at a fixture tree;
 # never a hardcoded home path in committed content.
 SESSIONS_DIR = os.path.expanduser(

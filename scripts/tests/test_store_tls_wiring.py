@@ -22,23 +22,18 @@ _SCRIPTS = os.path.dirname(_HERE)
 #: Every attention-store client converted to the shared resolver.
 CLIENTS = (
     "attention-ask.py",
-    "attention-card-lookup.py",
     "attention-store.py",
     "closer-gate-lint.py",
     "gate-admit.py",
     "gate-answer-check.py",
-    "operator-ask-card.py",
     "pod-attention.py",
     "reap-idle-headless.py",
     "restart-precheck.py",
-    "session-liveness.py",
+    "liveness-oracle.py",
     "session-role.py",
     "spawn-ledger.py",
     "who-needs-me.py",
 )
-
-#: Clients whose request goes through an opener rather than `urlopen`.
-OPENER_CLIENTS = ("manager-menu-guard.py",)
 
 
 def _source(filename):
@@ -91,12 +86,6 @@ class StoreTlsWiringTest(unittest.TestCase):
             with self.subTest(script=filename):
                 source = _source(filename)
                 self.assertIn("_ssl_context()", source, filename)
-
-    def test_the_opener_client_uses_the_resolver(self):
-        for filename in OPENER_CLIENTS:
-            with self.subTest(script=filename):
-                source = _source(filename)
-                self.assertIn("HTTPSHandler(context=store_tls._ssl_context())", source)
 
     def test_the_resolver_exists_in_exactly_one_file(self):
         found = []

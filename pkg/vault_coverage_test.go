@@ -59,7 +59,7 @@ func (f fakeCoverageClient) ListRunning(
 }
 
 func (f fakeCoverageClient) Page(
-	ctx context.Context, kind, id string,
+	ctx context.Context, kind, id, vault string,
 ) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err

@@ -163,7 +163,7 @@ func (f fakeVaultAPI) ListRunning(_ context.Context, kind string) ([]VaultAPIRow
 	return out, nil
 }
 
-func (f fakeVaultAPI) Page(_ context.Context, _, id string) (VaultAPIPage, error) {
+func (f fakeVaultAPI) Page(_ context.Context, _, id, _ string) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err
 	}

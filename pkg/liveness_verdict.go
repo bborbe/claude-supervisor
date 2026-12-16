@@ -112,7 +112,7 @@ type LivenessVerdict struct {
 	// it. It is reported so a consumer can match a verdict to a SUBJECT by name
 	// without a second read of the registry: `flagged-rows.py` decides "is this
 	// subject's manager live?" by name, and before this field it had to shell out
-	// to `session-liveness.py --list` for the identity map while taking the
+	// to `liveness-oracle.py --list` for the identity map while taking the
 	// verdicts from here — two derivations of the same fact.
 	//
 	// Empty when the registry does not list the session (a child-table or
