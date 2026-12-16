@@ -41,7 +41,7 @@ the deliverable/moot vocabulary and the non-authorising evidence rule in ONE pla
 second script would be a second copy of the rule that decides whether a message may be sent.
 
 `--liveness` is the caller's own verdict, taken this run — the caller owns it and
-this script never re-derives it. `scripts/session-liveness.py` is the instrument,
+this script never re-derives it. `scripts/liveness-oracle.py` is the instrument,
 and its five verdicts map onto this script's four inputs:
 
   LIVE (0)       → live     → the reap line, exit 0
@@ -60,7 +60,7 @@ about liveness — and it certainly does not name a recipient.
 it is runnable.** The close half is owed to a session that is live-but-parked;
 the reap half is moot for one already accounted for by an open gate. The caller
 supplies `parked` only when **the sweep classified the session parked** — it is
-never a `session-liveness.py` verdict.
+never a `liveness-oracle.py` verdict.
 
 ⚠️ **The exit code does not split delivered from moot.** A moot reap is a normal
 outcome, not an error — the row is terminal and its recipient is gone — so both
@@ -133,14 +133,14 @@ def plugin_root(override=None):
 def recheck_command(session, root=None):
     """The exact command a reader runs to re-settle the recipient's liveness.
 
-    The full session id, never a prefix: `session-liveness.py` accepts an 8-char
+    The full session id, never a prefix: `liveness-oracle.py` accepts an 8-char
     prefix for its own convenience, but the id embedded here is the one the
     caller holds, and shortening it would hand the reader a weaker probe than the
     caller had. A prefix matching more than one session answers AMBIGUOUS, and
     one matching none answers ABSENT or MALFORMED — so a shortened id can turn a
     live recipient into a moot verdict.
     """
-    return f"python3 {plugin_root(root)}/scripts/session-liveness.py --check {session}"
+    return f"python3 {plugin_root(root)}/scripts/liveness-oracle.py --check {session}"
 
 
 def stamp(now=None):

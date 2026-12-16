@@ -13,7 +13,7 @@ import {
   resolveMaxManagers,
   unknownKeyWarnings,
 } from './spawn-mode.mjs'
-import { ROOT_NAME, describeCountFailure, managerSessions } from './manager-sessions.mjs'
+import { BOARD, ROOT_NAME, describeCountFailure, managerSessions } from './manager-sessions.mjs'
 import { defaultRun } from './cluster-heartbeat.mjs'
 
 const CFG = '/cfg.json'
@@ -99,8 +99,8 @@ test('an unreadable or malformed board is unknown (null), never zero', async () 
 })
 
 test('ROOT_NAME agrees with the board that owns it', () => {
-  const py = readFileSync(new URL('../scripts/fleet-board.py', import.meta.url), 'utf8')
-  assert.match(py, new RegExp(`^ROOT_NAME = "${ROOT_NAME}"$`, 'm'))
+  const go = readFileSync(new URL('../pkg/fleetboard/grouping.go', import.meta.url), 'utf8')
+  assert.match(go, new RegExp(`^\\s*RootName = "${ROOT_NAME}"$`, 'm'))
 })
 
 test('the spawn path consults the manager cap for a manager role', () => {
@@ -135,6 +135,18 @@ test('SC2 — the count runs with a bound above the board’s observed wall time
   )
 })
 
+test('SC2 — the count runs the Go binary directly, not through python3', async () => {
+  let seen
+  await managerSessions({
+    run: async (argv) => {
+      seen = argv
+      return { status: 0, stdout: JSON.stringify({ sessions: [] }) }
+    },
+  })
+
+  assert.deepEqual(seen, [BOARD, '--json'], 'the argv must name the binary itself, never python3')
+})
+
 // The real spawn path, not an injected `run` — `defaultRun` is what actually runs the board,
 // and the failure detail has to come out of its own result shape (status / signal / stderr),
 // which is precisely what `managerSessions` throws away today.
@@ -155,12 +167,12 @@ test('SC2 — an uncountable fleet names the real cause, never the limit alone',
   const msg = managerLimitRefusal({
     limits: limits({ maxManagers: 10, maxManagersHard: 15 }),
     liveCount: null,
-    countError: 'scripts/fleet-board.py timed out after 120000 ms (signal: SIGTERM)',
+    countError: 'fleet-board timed out after 120000 ms (signal: SIGTERM)',
     configFile: CFG,
   })
 
   assert.match(msg, /timed out/, 'the refusal must carry the failure it actually hit')
-  assert.match(msg, /fleet-board\.py/, 'and name the reader that failed')
+  assert.match(msg, /fleet-board/, 'and name the reader that failed')
 })
 
 test('SC3 — the manager limit is resolved from the LIVE config, not the boot snapshot', () => {

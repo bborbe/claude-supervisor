@@ -2060,13 +2060,13 @@ def parked_names(tracked: list[dict]) -> list[str]:
     row render `⌛ waiting-on-human` whatever its bucket, while a live one keeps its
     ordinary bucket — so a `live` <-> `parked` flip moves the Status cell. The Session
     cell does NOT move with it: step 7 is explicit that `parked` is ALIVE and therefore
-    takes the live-shaped `[<sid8>]` delimiter, and `session-liveness.py` never reads the
+    takes the live-shaped `[<sid8>]` delimiter, and `liveness-oracle.py` never reads the
     registry's `status` field, so a parked session probes LIVE.
 
     Read from `liveness`, which `enrich_liveness` has already populated on every row.
 
     ⚠️ **This reads THIS script's `liveness_of`, while the cell it protects is rendered by
-    the caller's sweep reader from a different input** — `session-liveness.py --check` over
+    the caller's sweep reader from a different input** — `liveness-oracle.py --check` over
     the row's id set (`agents/goal-sweep-reader.md` input 10). The repo's two-renderer
     rule keeps those two verdicts independent on purpose, and this clause does not close
     that gap: a row the reader renders `⌛ waiting-on-human` while the gate reads `live`
@@ -2174,7 +2174,7 @@ def digest_of(tracked: list[dict]) -> str:
     ⚠️ **The cell that goes stale is the STATUS cell, never the Session cell** — named
     because the two were conflated in the caveats that clause replaced. `agents/goal-sweep-reader.md`
     step 7 makes a parked session take the LIVE-shaped `[<sid8>]` delimiter, and
-    `session-liveness.py` never reads the registry's `status` field, so a `live` <-> `parked`
+    `liveness-oracle.py` never reads the registry's `status` field, so a `live` <-> `parked`
     flip renders the SAME Session cell on both sides. The Session cell's own stale routes
     — a row whose ids live only in `metrics_sessions`, gaining its first id without moving
     any digest input — are NOT covered by this clause and remain open.
