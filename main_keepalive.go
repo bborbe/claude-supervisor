@@ -885,7 +885,7 @@ func newDueParkResume(
 			if ctx.Err() != nil {
 				break
 			}
-			_, found, err := pkg.RowByTitle(ctx, pages, "task", vault.Name, task)
+			_, found, err := pkg.RowByTitle(ctx, pages, "task", vaultNameOf(vault.Name, vault.Path), task)
 			if err != nil {
 				// An index outage is not "the task is in no vault": remember it and
 				// report it rather than silently no-oping the resume.
@@ -895,7 +895,7 @@ func newDueParkResume(
 				continue
 			}
 			if found {
-				return act(ctx, "resume", pkg.LapsedManagerDecision{Verdict: "resume", Vault: vault.Name, Name: task})
+				return act(ctx, "resume", pkg.LapsedManagerDecision{Verdict: "resume", Vault: vaultNameOf(vault.Name, vault.Path), Name: task})
 			}
 		}
 		if lookupErr != nil {
@@ -928,7 +928,7 @@ func dueParkVaultName(
 			if ctx.Err() != nil {
 				break
 			}
-			_, found, err := pkg.RowByTitle(ctx, pages, "task", vault.Name, task)
+			_, found, err := pkg.RowByTitle(ctx, pages, "task", vaultNameOf(vault.Name, vault.Path), task)
 			if err != nil {
 				if lookupErr == nil {
 					lookupErr = err
@@ -936,7 +936,7 @@ func dueParkVaultName(
 				continue
 			}
 			if found {
-				return vault.Name, nil
+				return vaultNameOf(vault.Name, vault.Path), nil
 			}
 		}
 		if lookupErr != nil {
@@ -1284,7 +1284,7 @@ func resolveStalledPage(
 			if ctx.Err() != nil {
 				return pkg.VaultAPIRow{}, "", "", false, ctx.Err()
 			}
-			row, found, err := pkg.RowByTitle(ctx, pages, kind, vault.Name, name)
+			row, found, err := pkg.RowByTitle(ctx, pages, kind, vaultNameOf(vault.Name, vault.Path), name)
 			if err != nil {
 				// Remember the outage: it is "cannot tell", not "no page", and the
 				// caller must not read it as a healthy tab.
@@ -1300,7 +1300,7 @@ func resolveStalledPage(
 				if !filepath.IsAbs(row.Path) && strings.TrimSpace(vault.Path) != "" {
 					row.Path = filepath.Join(vault.Path, row.Path)
 				}
-				return row, kind, vault.Name, true, nil
+				return row, kind, vaultNameOf(vault.Name, vault.Path), true, nil
 			}
 		}
 	}
