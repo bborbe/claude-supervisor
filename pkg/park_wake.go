@@ -306,7 +306,9 @@ func (w *ParkWake) resolveManager(
 	// for the fleet rung rather than against it.
 	fleetFallback := ""
 	if w.ExpectedTier != nil {
-		tier, readFailure := w.ExpectedTier.Resolve(ctx, parkedSessionID, parkedSessionID)
+		probeCtx, cancel := context.WithTimeout(ctx, answerTierProbeTimeout)
+		tier, readFailure := w.ExpectedTier.Resolve(probeCtx, parkedSessionID, parkedSessionID)
+		cancel()
 		if readFailure == "" && tier.Expected != "" {
 			if tier.Tier != AnswerTierFleet {
 				return tier.Expected, "", "", nil
