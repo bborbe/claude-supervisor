@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.516.0
 
 - feat: **`jump-link` is a `claude-wrapper` subcommand and its four Go call sites render in-process.** `pkg/jumplink` ports `scripts/jump-link.py` (token path, host/port validation, URL encoding, `/supervisor:jump` fallback, `--label` with the WezTerm title and glyph strip) with 15 Ginkgo specs; `main_subcmd_jump_link.go` registers `claude-wrapper jump-link` with the script's arguments, stdout and exit codes; `main_subcmd_box_table.go`, `main_subcmd_parked_lever.go`, `main_subcmd_drive_unverifiable.go` and `pkg/sweepgate/render.go` call `jumplink.Render` instead of spawning `python3`, and `pkg/driveunverifiable`'s `RenderLink` + `python3` test seam are gone. The script stays until its markdown and Python callers are re-pointed (deletion gate). Change set: `pkg/jumplink/`, `main_subcmd_jump_link.go`, `main_subcmd_box_table.go`, `main_subcmd_parked_lever.go`, `main_subcmd_drive_unverifiable.go`, `pkg/driveunverifiable/seams.go`, `pkg/driveunverifiable/pure_test.go`, `pkg/sweepgate/render.go`, `pkg/sweepgate/actions.go`, `pkg/sweepgate/panefor_parity_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
