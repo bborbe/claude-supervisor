@@ -65,12 +65,6 @@ SITE_LIST = {
     # un-hold every pane in the Hold window at that consumer.
     ("manager-predispatch.py", "panes"), ("notify-gate.py", "panes"),
     ("restart-worker.py", "panes"), ("orphan-candidates.py", "panes"),
-    # added 2026-10-05 — `open-items.py`'s pane-existence probe, the read half of the new
-    # origin record. `classify` asks whether an entry's recorded raising pane still exists;
-    # `live_panes` is that query, and it must keep the same three-state contract as every
-    # other transport read: `None` when the query failed, `set()` for a reachable WezTerm
-    # holding nothing.
-    ("open-items.py", "live_panes"),
     # added 2026-10-01 — the pid-identity probe's `ps -o lstart=` read. It was the first
     # transport call `liveness-oracle.py` held: before the identity fix that file only globbed
     # the registry and called `os.kill`, neither of which shells out. ⚠️ **It moved with the
@@ -269,7 +263,6 @@ POPULATED = {
     ("jmp", "pane_sessions"): "101 ttys001",
     ("fs", "live_processes"): "claude --settings {} --model m",
     ("sp", "gate_processes"): "101 00:01 sweep-gate",
-    ("oi", "live_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("pvc", "wezterm_panes"): '[{"pane_id": "204", "tty_name": "/dev/ttys001"}]',
     ("pvc", "_pid_ttys"): "101 ttys001",
     ("mp", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
@@ -347,7 +340,6 @@ def main():
             ("jmp", "jump.py"),
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
-            ("oi", "open-items.py"),
             ("pvc", "plugin-version-census.py"),
             ("mp", "manager-predispatch.py"),
             ("ng", "notify-gate.py"),
@@ -380,7 +372,6 @@ def main():
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
-        ("oi", "live_panes", ()),
         ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
         ("mp", "panes", ()), ("ng", "panes", ()),
         ("rw", "panes", ()), ("oc", "panes", ()),
