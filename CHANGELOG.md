@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **the worker record-resume half is parity-tested against the pre-deletion Python reference.** `pkg/worker_keepalive_record_parity_test.go` replays a `RecordWorkerResume` ledger through `b92cd90a9:scripts/worker-keepalive.py --record-resume` (materialised from git history with its siblings and the probes stubbed) and through the Go writer, asserting the same ledger — the progress-reset rule and the append path included — and goes red when the record half is broken. Task: 363d206c-f21c-414c-bd63-08d228b84491
+
 ## v0.506.2
 
 - fix: **the CI `test` job's `timeout-minutes` is raised from 10 to 15** so the ~10m15s Go + precommit run no longer cancels at the bound (PR runs `49616262633`, `49630432497`, `49640674359`, `49657034612` cancelled at 10m12s–10m16s; master runs `49683493172`/`49682130832` passed in 9m53s/9m49s and `49679363399`/`49733984115` cancelled at 10m12s/10m15s). Change set: `.github/workflows/ci.yml`, `CHANGELOG.md`. Task: 9c5f77dc-2c2f-4eb9-aff2-5a19f5d0997c
