@@ -92,14 +92,15 @@ func NewEnvCloseDeps(
 	}
 	storeBase := pkg.SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
 	return CloseDeps{
-		RegistryDir:   os.Getenv("SUPERVISOR_SESSIONS_DIR"),
-		HoldStore:     strings.TrimSpace(os.Getenv("SUPERVISOR_SESSION_HOLDS")),
-		ProjectsDir:   envPath("PROJECTS_DIR", ".claude/projects"),
-		SelfSessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
-		Store:         NewHTTPStoreGetter(storeBase, nil),
-		Anchor:        &VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)},
-		Lister:        pkg.NewEnvLiveWorkerLister(),
-		Marker:        pkg.NewStanddownMarkerWriter(),
+		RegistryDir:    os.Getenv("SUPERVISOR_SESSIONS_DIR"),
+		HoldStore:      strings.TrimSpace(os.Getenv("SUPERVISOR_SESSION_HOLDS")),
+		ProjectsDir:    envPath("PROJECTS_DIR", ".claude/projects"),
+		SelfSessionID:  os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		Store:          NewHTTPStoreGetter(storeBase, nil),
+		Anchor:         &VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)},
+		Lister:         pkg.NewEnvLiveWorkerLister(),
+		Marker:         pkg.NewStanddownMarkerWriter(),
+		RunningClearer: VaultCLIRunningClearer{},
 		WorkerManagerDir: envPath(
 			"WORKER_MANAGER_STATE_DIR", ".claude/state/worker-manager",
 		),

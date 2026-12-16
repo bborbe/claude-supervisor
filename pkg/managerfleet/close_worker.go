@@ -117,11 +117,15 @@ type CloseDeps struct {
 	// Pane resolves a session's pid to the pane it runs in. Nil refuses a
 	// pane-backed close rather than reporting one that did not happen.
 	Pane PaneResolver
-	// Marker writes the deliberate-end stand-down marker for a closed MANAGER. Nil
-	// skips it — and skipping is only honest where nothing will read it, because a
-	// manager closed without a marker is later indistinguishable from one that
-	// crashed.
+	// Marker runs the stop path for a closed MANAGER (records the `.reset` epoch;
+	// no `.stopped` marker is written). Nil skips it — and skipping is only honest
+	// where nothing will read it, because a manager closed without the stop record
+	// is later indistinguishable from one that crashed.
 	Marker StanddownMarker
+	// RunningClearer clears the closed manager's subject page `running` field —
+	// the stop signal (no `.stopped` marker). Nil skips the page write; the stop
+	// record still stands.
+	RunningClearer RunningClearer
 	// WorkerManagerDir holds the per-session manager registrations the marker is
 	// keyed from. Empty means no registration can be read, so no marker is written.
 	WorkerManagerDir string
@@ -140,9 +144,9 @@ type CloseDeps struct {
 	OperatorStop bool
 }
 
-// StanddownMarker writes the deliberate-end marker for one manager.
+// StanddownMarker runs the stop path for one manager.
 type StanddownMarker interface {
-	// WriteStanddown writes the marker and returns its slug.
+	// WriteStanddown runs the stop path (records the reset epoch) and returns its slug.
 	WriteStanddown(ctx context.Context, subject, branch string) (string, error)
 }
 
@@ -395,16 +399,17 @@ func taskGuards(
 		ExitCode: 1}, false
 }
 
-// deliberateEndMarker is `write_deliberate_end_marker()`: the stand-down marker for
-// a session that has a manager REGISTRATION, and nothing for a worker.
+// deliberateEndMarker is `write_deliberate_end_marker()`: the stop path for a
+// session that has a manager REGISTRATION, and nothing for a worker. It records the
+// `.reset` epoch the next arm consumes; no `.stopped` marker is written.
 //
-// A worker owns no loop to stand down, so a fabricated marker would suppress a
+// A worker owns no loop to stand down, so a fabricated stop record would suppress a
 // legitimate restart of the task it was working. A failed lookup or an unreadable
-// registration writes nothing for the same reason — no marker is "no deliberate end
+// registration writes nothing for the same reason — no record is "no deliberate end
 // recorded", which keeps the crashed case recoverable.
 //
 // The registration is the source the manager tier itself resolved at arm time, so
-// the marker is keyed exactly as the resolver reads it, never re-derived from a page
+// the record is keyed exactly as the resolver reads it, never re-derived from a page
 // name.
 func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) []string {
 	if deps.Marker == nil || strings.TrimSpace(deps.WorkerManagerDir) == "" {
@@ -416,11 +421,32 @@ func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) 
 	}
 	slug, err := deps.Marker.WriteStanddown(ctx, record.Subject, record.Branch)
 	if err != nil {
-		// The close already happened; a marker failure is REPORTED and never undoes it.
-		return []string{fmt.Sprintf("   ⚠️ deliberate-end marker not written for %q (%s): %v",
+		// The close already happened; a stop-record failure is REPORTED and never undoes it.
+		return []string{fmt.Sprintf("   ⚠️ stop reset epoch not recorded for %q (%s): %v",
 			record.Subject, record.Branch, err)}
 	}
-	return []string{"   🛑 deliberate-end marker: " + slug}
+	lines := []string{"   🛑 stop reset epoch: " + slug}
+	if deps.RunningClearer != nil && record.Branch != "fleet" {
+		// Fold the registration's vault the way every sweepgate reader does: it may
+		// spell a path, a retired name or a display-case name, while vault-cli's
+		// `--vault` wants the registered NAME.
+		vault := sweepgate.VaultName(record.Vault)
+		if vault == "(none)" {
+			vault = ""
+		}
+		if vault == "" {
+			lines = append(lines, fmt.Sprintf(
+				"   ⚠️ running not cleared for %q (%s): registration names no vault",
+				record.Subject, record.Branch))
+		} else if err := deps.RunningClearer.ClearRunning(
+			ctx, record.Branch, vault, record.Subject,
+		); err != nil {
+			lines = append(lines, fmt.Sprintf(
+				"   ⚠️ running not cleared for %q (%s): %v",
+				record.Subject, record.Branch, err))
+		}
+	}
+	return lines
 }
 
 // inProcessCloser runs the Go close path in-process.

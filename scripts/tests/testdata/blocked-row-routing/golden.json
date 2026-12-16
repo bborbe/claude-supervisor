@@ -1,0 +1,157 @@
+{
+  "cases": [
+    {
+      "name": "closer-naming-no-owner-is-routed",
+      "closer_body": "waiting on the build",
+      "row_text": "",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "error": null
+    },
+    {
+      "name": "closer-naming-a-card-id-is-not-routed",
+      "closer_body": "approve: reply `go` — card 7e55adaf7e55adaf7e55adaf7e55adaf",
+      "row_text": "approve: reply `go` — card 7e55adaf7e55adaf7e55adaf7e55adaf",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "closer-naming-a-manager-is-not-routed",
+      "closer_body": "escalate to the manager",
+      "row_text": "escalate to the manager",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "closer-naming-a-supervisor-is-not-routed",
+      "closer_body": "the supervisor is handling it",
+      "row_text": "the supervisor is handling it",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "closer-declaring-an-ends-observable-is-not-routed",
+      "closer_body": "blocked on the release",
+      "row_text": "blocked on the release\n⏰ Ends: v0.295.0 tagged",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "waiting-on-someone-is-treated-as-no-owner",
+      "closer_body": "waiting on someone",
+      "row_text": "waiting on someone",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "error": null
+    },
+    {
+      "name": "hex-wait-commit-sha-is-a-known-false-no-route",
+      "closer_body": "waiting on commit 64b708ab",
+      "row_text": "waiting on commit 64b708ab",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "hex-wait-date-is-a-known-false-no-route",
+      "closer_body": "waiting on 20261112 nightly",
+      "row_text": "waiting on 20261112 nightly",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "hex-wait-short-hex-is-a-known-false-no-route",
+      "closer_body": "waiting on abc12345",
+      "row_text": "waiting on abc12345",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": null,
+      "error": null
+    },
+    {
+      "name": "ends-marker-without-observable-routes",
+      "closer_body": "waiting on the build",
+      "row_text": "waiting on the build\n⏰ Ends:",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "error": null
+    },
+    {
+      "name": "empty-closer-routes",
+      "closer_body": "",
+      "row_text": "",
+      "task_title": "Some Blocked Subject",
+      "resolver": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "route": {
+        "manager": "Topic Manager",
+        "source": "chain"
+      },
+      "error": null
+    },
+    {
+      "name": "unresolvable-manager-propagates",
+      "closer_body": "waiting on the build",
+      "row_text": "",
+      "task_title": "Some Blocked Subject",
+      "resolver": null,
+      "route": null,
+      "error": "the registry could not be read"
+    }
+  ]
+}

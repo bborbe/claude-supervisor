@@ -10,17 +10,18 @@ live manager and then closes itself. Three targets, one per test:
 
 ⚠️ **The goal's OWN manager is never the answer.** A report to itself is no report at all, so
 the walk starts one rung up (`owner.keeper_above`). And a goal that is not finished is a
-REFUSAL — no stand-down marker is written — which is the half that would otherwise let a
-manager close itself over unfinished work.
+REFUSAL — no stand-down is recorded and no page is cleared — which is the half that would
+otherwise let a manager close itself over unfinished work.
 
-⚠️ **Nothing between the page and the marker is faked.** The resolver is the real
+⚠️ **Nothing between the page and the stop is faked.** The resolver is the real
 `scripts/owner.py` over a real temp vault, with only its two probes injected
-(`session_verdict`, `loop_state`); the stand-down is the real `manager-liveness.py --stop
---branch goal`, writing into a temp state dir through that script's own override. An earlier
-version replaced `keeper_above()` with a stub that returned whatever the test set and
-`stand_down()` with a list append, so "the topic is not running" was the stub's default, an
-undecidable topic was never produced at all, and nothing showed that the marker this leg
-writes is the one `owner.py` reads back as `STOPPED`.
+(`session_verdict`, `loop_state`); the stand-down is the real `manager-liveness --stop
+--branch goal` (recording the `.reset` epoch, no `.stopped` marker) plus the page clear of
+`running: false`, writing into a temp state dir through that script's own override. An
+earlier version replaced `keeper_above()` with a stub that returned whatever the test set
+and `stand_down()` with a list append, so "the topic is not running" was the stub's default,
+an undecidable topic was never produced at all, and nothing showed that the stop this leg
+records is the one `owner.py` reads back as `STOPPED`.
 """
 
 import importlib.util
@@ -75,10 +76,60 @@ class Harness(unittest.TestCase):
         # the real verb, and without the override it would mark a goal in this machine's own
         # `~/.claude/state/sweep-gate`.
         self.state = root / "state" / "sweep-gate"
+        # A fake `vault-cli` that applies the `running: false` write to the temp goal page —
+        # CI has no vault-cli on PATH, and a missing binary is a reported failure by design.
+        self.bindir = root / "bin"
+        self.bindir.mkdir()
+        fake = self.bindir / "vault-cli"
+        fake.write_text("""#!/usr/bin/env python3
+import json, os, sys
+VAULT_PATH = "__VAULT__"
+VAULT_NAME = "testvault"
+argv = sys.argv[1:]
+if argv[:2] == ["config", "list"]:
+    print(json.dumps([{"name": VAULT_NAME, "path": VAULT_PATH}]))
+    sys.exit(0)
+vault = ""
+if "--vault" in argv:
+    i = argv.index("--vault")
+    vault = argv[i + 1]
+    del argv[i:i + 2]
+if vault == VAULT_NAME:
+    vault = VAULT_PATH
+if len(argv) >= 5 and argv[0] == "goal" and argv[1] == "set":
+    rest = argv[2:]
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    name, key, value = rest[0], rest[1], rest[2]
+    path = os.path.join(vault, "24 Goals", name + ".md")
+    text = open(path, encoding="utf-8").read()
+    lines = text.splitlines(True)
+    if lines and lines[0].strip() == "---":
+        body, seen, closed = [], False, False
+        for ln in lines[1:]:
+            if not closed and ln.strip() == "---":
+                if not seen:
+                    body.append(f"{key}: {value}\\n")
+                body.append(ln)
+                closed = True
+            elif not closed and ln.startswith(key + ":"):
+                body.append(f"{key}: {value}\\n")
+                seen = True
+            else:
+                body.append(ln)
+        text = lines[0] + "".join(body)
+    else:
+        text = f"---\\n{key}: {value}\\n---\\n" + text
+    open(path, "w", encoding="utf-8").write(text)
+    sys.exit(0)
+sys.exit(0)
+""".replace("__VAULT__", str(self.vault)), encoding="utf-8")
+        fake.chmod(0o755)
         env = mock.patch.dict(os.environ, {
             "MANAGER_LIVENESS_STATE_DIR": str(self.state),
             "MANAGER_GATE_LOOP_STATE_DIR": str(root / "state" / "gate-loop"),
             "MANAGER_TRANSCRIPT_PROJECTS_DIR": str(root / "state" / "projects"),
+            "PATH": str(self.bindir) + os.pathsep + os.environ.get("PATH", ""),
         })
         env.start()
         self.addCleanup(env.stop)
@@ -132,6 +183,9 @@ class Harness(unittest.TestCase):
 
     def marker(self):
         return self.state / "goal--a-goal.stopped"
+
+    def goal_page_text(self):
+        return (self.vault / "24 Goals" / "A Goal.md").read_text(encoding="utf-8")
 
     def assert_nothing_written(self):
         written = sorted(p.name for p in self.state.iterdir()) if self.state.exists() else []
@@ -246,7 +300,8 @@ class UndecidableTopicTest(Harness):
         rc, lines = self.run_it(["--apply"])
         self.assertEqual(0, rc)
         self.assertEqual("stand-down", self.field(lines, "action"))
-        self.assertTrue(self.marker().exists())
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
 
 
 class StandDownGateTest(Harness):
@@ -290,7 +345,8 @@ class StandDownGateTest(Harness):
         rc, lines = self.run_it(["--apply"])
         self.assertEqual(0, rc)
         self.assertEqual("stand-down", self.field(lines, "action"))
-        self.assertTrue(self.marker().exists())
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
 
     def test_a_missing_goal_page_is_a_refusal(self):
         rc, _ = self.run_it()
@@ -307,6 +363,22 @@ class StandDownGateTest(Harness):
         self.assertEqual(2, rc)
         self.assertEqual("refused", self.field(lines, "action"))
         self.assertIn("no stand-down was written", lines[-1])
+        self.assertNotIn("action: stand-down", lines)
+
+    def test_a_failed_running_clear_is_reported_not_claimed(self):
+        """A vault-cli refusal must never read `action: stand-down`."""
+        self.goal()
+        self.live_topic("tm-1")
+        bad = pathlib.Path(self.tmp.name) / "bad-bin"
+        bad.mkdir()
+        stub = bad / "vault-cli"
+        stub.write_text("#!/bin/sh\necho 'vault not found' >&2\nexit 1\n", encoding="utf-8")
+        stub.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{bad}:{os.environ.get('PATH', '')}"}):
+            rc, lines = self.run_it(["--apply"])
+        self.assertEqual(2, rc)
+        self.assertEqual("refused", self.field(lines, "action"))
+        self.assertIn("vault-cli could not clear running", "\n".join(lines))
         self.assertNotIn("action: stand-down", lines)
 
 
@@ -332,6 +404,8 @@ class MarkerIsTheOneTheResolverReadsTest(Harness):
         rc, lines = self.run_it(["--apply"])
         self.assertEqual(0, rc, lines)
         self.assertEqual("stand-down", self.field(lines, "action"))
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
 
         self.assertEqual("STOPPED", self.o.loop_state("A Goal", "goal", vault)[0])
         tier, own, fell = self.o.keeper_detail(vault, goals=["A Goal"])
@@ -361,7 +435,8 @@ class MarkerIsTheOneTheResolverReadsTest(Harness):
         self.assertEqual("report-to: fleet", lines[0])
         self.assertEqual("action: stand-down", lines[4])
         self.assertFalse([line for line in lines if line.startswith("stopped ")], lines)
-        self.assertTrue(self.marker().exists())
+        self.assertFalse(self.marker().exists())
+        self.assertIn("running: false", self.goal_page_text())
         state = subprocess.run(
             [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
              "manager-liveness", "--state",
