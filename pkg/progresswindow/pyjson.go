@@ -120,6 +120,11 @@ func pyEncode(value any, indent bool, level int, sortKeys, ensureASCII bool) str
 		return "false"
 	case string:
 		return pyString(v, ensureASCII)
+	case *string:
+		if v == nil {
+			return "null"
+		}
+		return pyString(*v, ensureASCII)
 	case json.Number:
 		return v.String()
 	case float64:
@@ -143,6 +148,12 @@ func pyEncode(value any, indent bool, level int, sortKeys, ensureASCII bool) str
 		return encodeObject(keys, func(key string) any { return v[key] }, indent, level, sortKeys, ensureASCII)
 	case []any:
 		return encodeArray(v, indent, level, sortKeys, ensureASCII)
+	case []string:
+		items := make([]any, len(v))
+		for i, item := range v {
+			items[i] = item
+		}
+		return encodeArray(items, indent, level, sortKeys, ensureASCII)
 	default:
 		return pyString(fmt.Sprint(v), ensureASCII)
 	}
