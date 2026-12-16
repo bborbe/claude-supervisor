@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"context"
+	"os"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/answertier"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+)
+
+// `claude-wrapper answer-tier` — resolve the manager tier a worker's park must be
+// answered by.
+
+func init() {
+	registerSubcommand("answer-tier", func(argv []string) int {
+		return answertier.Main(argv, answerTierDeps())
+	})
+}
+
+// answerTierDeps wires the entry point to the real machine.
+func answerTierDeps() answertier.MainDeps {
+	ctx := context.Background()
+	registry := sessionidentity.NewRegistry("")
+	return answertier.MainDeps{
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		Context: ctx,
+		Registry: func() (fleetboard.Registry, bool) {
+			return fleetboard.RegistryRecords(registry)
+		},
+		Inputs: answertier.Inputs{
+			TaskIndex: func() fleetsessions.Index {
+				return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
+			},
+			Roots: answertier.DefaultVaultRoots(),
+			IndexFor: func(vault string) *fleetboard.VaultIndex {
+				return fleetboard.VaultIndexFromDisk([]string{vault})
+			},
+			Ledger: func() pkg.SpawnLedger {
+				return pkg.ReadSpawnLedger(
+					spawnLedgerEndpoint(""),
+					pkg.SpawnLedgerDefaultTimeout,
+					os.Stderr,
+					nil,
+				)
+			},
+			Liveness: func() map[string]bool {
+				entries, ok := registry.Read()
+				if !ok {
+					return nil
+				}
+				out := make(map[string]bool, len(entries))
+				for sid, entry := range entries {
+					out[sid] = entry.Alive != nil && *entry.Alive
+				}
+				return out
+			},
+			Probes: pkg.DefaultOwnershipProbes(),
+		},
+	}
+}
