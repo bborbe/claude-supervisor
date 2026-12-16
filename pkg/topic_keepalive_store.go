@@ -42,12 +42,20 @@ const (
 // service's own state root — outside `~/.claude/state`, which belongs to the
 // claude-wrapper daemon — and honours `XDG_STATE_HOME` as the Python side does.
 func defaultManagerResumesDir() string {
-	return filepath.Join(defaultStateRoot(), "manager-resumes")
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "manager-resumes")
 }
 
 // defaultManagerFlaggedDir is the stand-down marker root unless overridden.
 func defaultManagerFlaggedDir() string {
-	return filepath.Join(defaultStateRoot(), "manager-flagged")
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "manager-flagged")
 }
 
 // claimTokenPattern is the safe filename set for a session id used as a path

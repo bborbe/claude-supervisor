@@ -179,7 +179,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 <output_format>
 **Two artifacts, two shapes.** The **payload** is the render below, written to disk; the **hand-back** is the ≤ 1 KB verdict summary the caller receives.
 
-**Payload** — write the fenced render below to `$XDG_STATE_HOME/claude-supervisor/fleet-handback/<round timestamp>.drive` (default `$XDG_STATE_HOME/claude-supervisor/fleet-handback/`), verbatim and byte-for-byte: `mkdir -p` the directory, write `<path>.tmp`, then `mv` it over. It sits beside the `.digest` the sweep reader wrote for this same round — **sanitize the round timestamp by the rule `agents/fleet-sweep-reader.md` § `<output_format>` states; that clause is its single home**, so the filenames cannot drift apart. The caller reads it for the `REAPS` / `NUDGES` text and the `Waiting on your keystroke` list.
+**Payload** — write the fenced render below to `$XDG_STATE_HOME/claude-supervisor/fleet-handback/<round timestamp>.drive` (default `~/.local/state/claude-supervisor/fleet-handback/`), verbatim and byte-for-byte: `mkdir -p` the directory, write `<path>.tmp`, then `mv` it over. It sits beside the `.digest` the sweep reader wrote for this same round — **sanitize the round timestamp by the rule `agents/fleet-sweep-reader.md` § `<output_format>` states; that clause is its single home**, so the filenames cannot drift apart. The caller reads it for the `REAPS` / `NUDGES` text and the `Waiting on your keystroke` list.
 
 Return exactly this in the payload, each section `(none)` rather than dropped:
 
