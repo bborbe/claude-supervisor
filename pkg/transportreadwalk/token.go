@@ -5,8 +5,10 @@
 package transportreadwalk
 
 import (
-	"fmt"
+	"context"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // tokenKind classifies one Python token the walk's parser needs.
@@ -36,13 +38,14 @@ type token struct {
 // lines, bracket continuation, string prefixes (including f-strings) and
 // comments — and nothing else.
 type tokenizer struct {
-	src     string
-	pos     int
-	line    int
-	indent  []int
-	pending []token
-	atBOL   bool
-	paren   int
+	src      string
+	pos      int
+	line     int
+	indent   []int
+	pending  []token
+	atBOL    bool
+	paren    int
+	lastKind tokenKind
 }
 
 // tokenize turns Python source into the token stream the parser consumes.
@@ -55,6 +58,7 @@ func tokenize(src string) ([]token, error) {
 			return nil, err
 		}
 		out = append(out, tok)
+		t.lastKind = tok.kind
 		if tok.kind == tokEOF {
 			return out, nil
 		}
@@ -127,8 +131,14 @@ func (t *tokenizer) consumeTrivia() (token, bool) {
 	return token{}, false
 }
 
-// eof flushes the remaining DEDENTs, then EOF.
+// eof flushes a pending logical line end, the remaining DEDENTs, then EOF.
+// Python's tokenizer emits a synthetic NEWLINE before the DEDENTs when the file
+// ends inside an indented block with no trailing newline.
 func (t *tokenizer) eof() token {
+	if t.lastKind != tokNewline && t.lastKind != tokIndent && t.lastKind != tokDedent &&
+		t.lastKind != tokEOF {
+		return token{kind: tokNewline}
+	}
 	if len(t.indent) > 1 {
 		t.indent = t.indent[:len(t.indent)-1]
 		return token{kind: tokDedent}
@@ -191,7 +201,7 @@ func (t *tokenizer) dedent(col int) (token, bool, error) {
 		for lineEnd < len(t.src) && t.src[lineEnd] != '\n' && lineEnd < t.pos+60 {
 			lineEnd++
 		}
-		return token{}, false, fmt.Errorf("inconsistent indentation at line %d offset %d (col %d, top %d): %q",
+		return token{}, false, errors.Errorf(context.Background(), "inconsistent indentation at line %d offset %d (col %d, top %d): %q",
 			t.line, t.pos, col, t.indent[len(t.indent)-1], t.src[t.pos:lineEnd])
 	}
 	for index := 1; index < count; index++ {
@@ -300,14 +310,14 @@ func (t *tokenizer) scanPlainBody(q byte, triple bool) error {
 			return nil
 		}
 		if !triple && (c == '\n' || c == '\r') {
-			return fmt.Errorf("unterminated string literal")
+			return errors.Errorf(context.Background(), "unterminated string literal")
 		}
 		if c == '\n' {
 			t.line++
 		}
 		t.pos++
 	}
-	return fmt.Errorf("unterminated string literal")
+	return errors.Errorf(context.Background(), "unterminated string literal")
 }
 
 // scanFStringBody advances past the body of an f-string, skipping replacement
@@ -333,14 +343,14 @@ func (t *tokenizer) scanFStringBody(q byte, triple bool) error {
 			continue
 		}
 		if !triple && (c == '\n' || c == '\r') {
-			return fmt.Errorf("unterminated f-string")
+			return errors.Errorf(context.Background(), "unterminated f-string")
 		}
 		if c == '\n' {
 			t.line++
 		}
 		t.pos++
 	}
-	return fmt.Errorf("unterminated f-string")
+	return errors.Errorf(context.Background(), "unterminated f-string")
 }
 
 // scanQuoteRun advances past a quote character inside an f-string body. It
@@ -391,7 +401,7 @@ func (t *tokenizer) scanFStringExpr() error {
 			return nil
 		}
 	}
-	return fmt.Errorf("unterminated f-string expression at line %d: %q", t.line, t.snippet(t.pos))
+	return errors.Errorf(context.Background(), "unterminated f-string expression at line %d: %q", t.line, t.snippet(t.pos))
 }
 
 // snippet returns up to n bytes of source from pos, for error messages.
@@ -533,7 +543,7 @@ func (t *tokenizer) lexOperator() (token, error) {
 			return token{kind: tokOp, text: op}, nil
 		}
 	}
-	return token{}, fmt.Errorf("unexpected character %q", t.src[t.pos])
+	return token{}, errors.Errorf(context.Background(), "unexpected character %q", t.src[t.pos])
 }
 
 // trackBrackets updates the bracket depth so newlines inside brackets are ignored.

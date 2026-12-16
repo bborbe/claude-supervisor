@@ -4,7 +4,11 @@
 
 package transportreadwalk
 
-import "fmt"
+import (
+	"context"
+
+	"github.com/bborbe/errors"
+)
 
 // parser is a recursive-descent parser over the token stream. It produces the
 // AST-lite the walk analyses; it does not validate Python's grammar beyond the
@@ -26,7 +30,7 @@ func parseSource(src string) (*Node, error) {
 		return nil, err
 	}
 	if p.peek().kind != tokEOF {
-		return nil, fmt.Errorf("unexpected token %q", p.peek().text)
+		return nil, errors.Errorf(context.Background(), "unexpected token %q", p.peek().text)
 	}
 	return &Node{Kind: kindModule, Children: body}, nil
 }
@@ -80,14 +84,14 @@ func (p *parser) expectOp(text string) error {
 	if p.acceptOp(text) {
 		return nil
 	}
-	return fmt.Errorf("expected %q, got %q", text, p.peek().text)
+	return errors.Errorf(context.Background(), "expected %q, got %q", text, p.peek().text)
 }
 
 func (p *parser) expectName(text string) error {
 	if p.acceptName(text) {
 		return nil
 	}
-	return fmt.Errorf("expected %q, got %q", text, p.peek().text)
+	return errors.Errorf(context.Background(), "expected %q, got %q", text, p.peek().text)
 }
 
 // expectLineEnd consumes the logical line terminator (NEWLINE, or EOF at the
@@ -100,7 +104,7 @@ func (p *parser) expectLineEnd() error {
 	if p.peek().kind == tokEOF {
 		return nil
 	}
-	return fmt.Errorf("expected end of line, got %q", p.peek().text)
+	return errors.Errorf(context.Background(), "expected end of line, got %q", p.peek().text)
 }
 
 // parseBlock parses statements until EOF or (when untilDedent) a DEDENT.
@@ -113,7 +117,7 @@ func (p *parser) parseBlock(untilDedent bool) ([]*Node, error) {
 		}
 		if tok.kind == tokDedent {
 			if !untilDedent {
-				return nil, fmt.Errorf("unexpected dedent")
+				return nil, errors.Errorf(context.Background(), "unexpected dedent")
 			}
 			p.next()
 			return out, nil
@@ -155,7 +159,7 @@ func (p *parser) parseStatement() ([]*Node, error) {
 func (p *parser) parseCompound(word string) (*Node, bool, error) {
 	switch word {
 	case "def":
-		node, err := p.parseDef(false, nil)
+		node, err := p.parseDef(nil)
 		return node, true, err
 	case "class":
 		node, err := p.parseClass(nil)
@@ -191,7 +195,7 @@ func (p *parser) parseCompound(word string) (*Node, bool, error) {
 func (p *parser) parseAsync(decorators []*Node) (*Node, error) {
 	p.next()
 	if p.isName("def") {
-		return p.parseDef(true, decorators)
+		return p.parseDef(decorators)
 	}
 	if p.isName("for") {
 		return p.parseFor()
@@ -199,7 +203,7 @@ func (p *parser) parseAsync(decorators []*Node) (*Node, error) {
 	if p.isName("with") {
 		return p.parseWith()
 	}
-	return nil, fmt.Errorf("unexpected token after async: %q", p.peek().text)
+	return nil, errors.Errorf(context.Background(), "unexpected token after async: %q", p.peek().text)
 }
 
 // parseDecorated parses decorators followed by a def or class.
@@ -219,13 +223,13 @@ func (p *parser) parseDecorated() ([]*Node, error) {
 	var err error
 	switch {
 	case p.isName("def"):
-		node, err = p.parseDef(false, decorators)
+		node, err = p.parseDef(decorators)
 	case p.isName("class"):
 		node, err = p.parseClass(decorators)
 	case p.isName("async"):
 		node, err = p.parseAsync(decorators)
 	default:
-		return nil, fmt.Errorf("expected def or class after decorator")
+		return nil, errors.Errorf(context.Background(), "expected def or class after decorator")
 	}
 	if err != nil {
 		return nil, err
@@ -234,17 +238,15 @@ func (p *parser) parseDecorated() ([]*Node, error) {
 }
 
 // parseDef parses a function definition, including its parameters, return
-// annotation and body.
-func (p *parser) parseDef(async bool, decorators []*Node) (*Node, error) {
-	if async && !p.acceptName("async") {
-		return nil, fmt.Errorf("expected async")
-	}
+// annotation and body. The caller has already consumed `def` (and `async`, when
+// the definition is an async one).
+func (p *parser) parseDef(decorators []*Node) (*Node, error) {
 	if err := p.expectName("def"); err != nil {
 		return nil, err
 	}
 	name := p.next()
 	if name.kind != tokName {
-		return nil, fmt.Errorf("expected function name, got %q", name.text)
+		return nil, errors.Errorf(context.Background(), "expected function name, got %q", name.text)
 	}
 	args, err := p.parseParameters(true)
 	if err != nil {
@@ -278,7 +280,7 @@ func (p *parser) parseClass(decorators []*Node) (*Node, error) {
 	p.next() // class
 	name := p.next()
 	if name.kind != tokName {
-		return nil, fmt.Errorf("expected class name, got %q", name.text)
+		return nil, errors.Errorf(context.Background(), "expected class name, got %q", name.text)
 	}
 	children, err := p.parseClassBases()
 	if err != nil {
@@ -304,7 +306,7 @@ func (p *parser) parseClassBases() ([]*Node, error) {
 	}
 	for !p.isOp(")") {
 		if p.peek().kind == tokEOF {
-			return nil, fmt.Errorf("unterminated class bases")
+			return nil, errors.Errorf(context.Background(), "unterminated class bases")
 		}
 		node, err := p.parseClassBase()
 		if err != nil {
@@ -326,6 +328,13 @@ func (p *parser) parseClassBase() (*Node, error) {
 	if p.acceptOp("**") {
 		return p.parseTest()
 	}
+	if p.acceptOp("*") {
+		operand, err := p.parseTest()
+		if err != nil {
+			return nil, err
+		}
+		return &Node{Kind: kindStarred, Children: []*Node{operand}}, nil
+	}
 	expr, err := p.parseTest()
 	if err != nil {
 		return nil, err
@@ -342,7 +351,7 @@ func (p *parser) parseSuite() ([]*Node, error) {
 	if p.peek().kind == tokNewline {
 		p.next()
 		if p.peek().kind != tokIndent {
-			return nil, fmt.Errorf("expected indented block")
+			return nil, errors.Errorf(context.Background(), "expected indented block")
 		}
 		p.next()
 		return p.parseBlock(true)
@@ -574,7 +583,7 @@ func (p *parser) parseExceptType() ([]*Node, error) {
 	children := []*Node{typ}
 	if p.acceptName("as") {
 		if p.peek().kind != tokName {
-			return nil, fmt.Errorf("expected except target")
+			return nil, errors.Errorf(context.Background(), "expected except target")
 		}
 		p.next()
 	}
@@ -621,7 +630,7 @@ func (p *parser) parseMatch() (*Node, error) {
 		p.next()
 	}
 	if p.peek().kind != tokIndent {
-		return nil, fmt.Errorf("expected indented match cases")
+		return nil, errors.Errorf(context.Background(), "expected indented match cases")
 	}
 	p.next()
 	children := []*Node{subject}
@@ -633,7 +642,7 @@ func (p *parser) parseMatch() (*Node, error) {
 		children = append(children, child)
 	}
 	if p.peek().kind != tokDedent {
-		return nil, fmt.Errorf("expected end of match statement")
+		return nil, errors.Errorf(context.Background(), "expected end of match statement")
 	}
 	p.next()
 	return &Node{Kind: kindMatch, Children: children}, nil
@@ -671,7 +680,7 @@ func (p *parser) skipPattern() error {
 	for {
 		tok := p.peek()
 		if tok.kind == tokEOF || tok.kind == tokNewline {
-			return fmt.Errorf("unterminated match pattern")
+			return errors.Errorf(context.Background(), "unterminated match pattern")
 		}
 		if tok.kind == tokOp {
 			switch tok.text {

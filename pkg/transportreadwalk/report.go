@@ -16,6 +16,7 @@
 package transportreadwalk
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // Seed is one transport call site: a function whose own subprocess call names a
@@ -226,7 +229,7 @@ func build(dir string) (Report, error) {
 	for _, path := range paths {
 		info, parseErr := parseFile(path)
 		if parseErr != nil {
-			return Report{}, fmt.Errorf("%s: %w", filepath.Base(path), parseErr)
+			return Report{}, errors.Wrapf(context.Background(), parseErr, "%s", filepath.Base(path))
 		}
 		perFile = append(perFile, info)
 		index[info.basename] = info

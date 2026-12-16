@@ -5,10 +5,12 @@
 package transportreadwalk
 
 import (
-	"fmt"
+	"context"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/bborbe/errors"
 )
 
 // stringLiteral is one string token split into its prefix and body.
@@ -87,7 +89,7 @@ func parseStringLiteral(text string) (stringLiteral, error) {
 		index++
 	}
 	if index >= len(text) {
-		return lit, fmt.Errorf("malformed string literal")
+		return lit, errors.Errorf(context.Background(), "malformed string literal")
 	}
 	lit.prefix = text[:index]
 	lit.isRaw = strings.ContainsAny(lit.prefix, "rR")
@@ -179,7 +181,7 @@ func parseFStringExpr(src string) (*Node, error) {
 		return nil, err
 	}
 	if len(module.Children) != 1 || module.Children[0].Kind != kindExprStmt {
-		return nil, fmt.Errorf("invalid f-string expression")
+		return nil, errors.Errorf(context.Background(), "invalid f-string expression")
 	}
 	return module.Children[0].Children[0], nil
 }
@@ -191,6 +193,10 @@ func scanFStringField(body string, start int) (string, string, int, error) {
 	exprEnd, specStart := -1, -1
 	for i := start; i < len(body); {
 		c := body[i]
+		if c == '#' {
+			i = skipFieldComment(body, i)
+			continue
+		}
 		if c == '\'' || c == '"' {
 			end, err := skipNestedString(body, i)
 			if err != nil {
@@ -217,7 +223,16 @@ func scanFStringField(body string, start int) (string, string, int, error) {
 		}
 		i = next
 	}
-	return "", "", 0, fmt.Errorf("unterminated f-string field")
+	return "", "", 0, errors.Errorf(context.Background(), "unterminated f-string field")
+}
+
+// skipFieldComment skips a `#` comment inside a replacement field, up to the
+// newline (Python 3.12 allows comments in multiline f-string expressions).
+func skipFieldComment(body string, i int) int {
+	for i < len(body) && body[i] != '\n' {
+		i++
+	}
+	return i
 }
 
 // fieldExprEnd returns the expression's end index (the field end when no
@@ -252,7 +267,9 @@ func scanFieldChar(
 		}
 	case ':':
 		if *depth == 1 && *parens == 0 && *specStart < 0 {
-			*exprEnd = i
+			if *exprEnd < 0 {
+				*exprEnd = i
+			}
 			*specStart = i + 1
 		}
 	case '!':
@@ -307,7 +324,7 @@ func skipNestedString(body string, start int) (int, error) {
 		}
 		i++
 	}
-	return 0, fmt.Errorf("unterminated nested string in f-string")
+	return 0, errors.Errorf(context.Background(), "unterminated nested string in f-string")
 }
 
 // decodeString decodes a non-raw Python string body's escape sequences.

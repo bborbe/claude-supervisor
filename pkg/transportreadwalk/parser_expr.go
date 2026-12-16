@@ -4,7 +4,11 @@
 
 package transportreadwalk
 
-import "fmt"
+import (
+	"context"
+
+	"github.com/bborbe/errors"
+)
 
 // parseTest parses a Python `test` expression: lambda, conditional expression,
 // walrus expression or the or-test chain.
@@ -263,7 +267,7 @@ func (p *parser) parsePrimary() (*Node, error) {
 func (p *parser) parseAttribute(value *Node) (*Node, error) {
 	name := p.next()
 	if name.kind != tokName {
-		return nil, fmt.Errorf("expected attribute name, got %q", name.text)
+		return nil, errors.Errorf(context.Background(), "expected attribute name, got %q", name.text)
 	}
 	return &Node{Kind: kindAttribute, Name: name.text, Children: []*Node{value}}, nil
 }
@@ -274,7 +278,7 @@ func (p *parser) parseCall(fn *Node) (*Node, error) {
 	children := []*Node{fn}
 	for !p.isOp(")") {
 		if p.peek().kind == tokEOF {
-			return nil, fmt.Errorf("unterminated call")
+			return nil, errors.Errorf(context.Background(), "unterminated call")
 		}
 		arg, err := p.parseCallArg()
 		if err != nil {
@@ -438,7 +442,7 @@ func (p *parser) parseAtom() (*Node, error) {
 			return &Node{Kind: kindConstant}, nil
 		}
 	}
-	return nil, fmt.Errorf("unexpected token %q", tok.text)
+	return nil, errors.Errorf(context.Background(), "unexpected token %q", tok.text)
 }
 
 // parseNameAtom parses a name, literal keyword or yield expression.
@@ -478,6 +482,7 @@ func (p *parser) parseParen() (*Node, error) {
 		return &Node{Kind: kindTuple}, nil
 	}
 	if p.isName("yield") {
+		p.next() // yield — parseYield expects the keyword already consumed
 		node, err := p.parseYield()
 		if err != nil {
 			return nil, err
@@ -853,7 +858,7 @@ func (p *parser) parseLambdaParams() (*Node, error) {
 	args := &Node{Kind: kindArguments}
 	for !p.isOp(":") {
 		if p.peek().kind == tokEOF {
-			return nil, fmt.Errorf("unterminated lambda parameters")
+			return nil, errors.Errorf(context.Background(), "unterminated lambda parameters")
 		}
 		if err := p.parseOneParam(args, false); err != nil {
 			return nil, err
@@ -874,7 +879,7 @@ func (p *parser) parseParameters(annotations bool) (*Node, error) {
 	args := &Node{Kind: kindArguments}
 	for !p.isOp(")") {
 		if p.peek().kind == tokEOF {
-			return nil, fmt.Errorf("unterminated parameter list")
+			return nil, errors.Errorf(context.Background(), "unterminated parameter list")
 		}
 		if err := p.parseOneParam(args, annotations); err != nil {
 			return nil, err
@@ -909,7 +914,7 @@ func (p *parser) parseOneParam(args *Node, annotations bool) error {
 // parseParamName parses a parameter name with its optional annotation and default.
 func (p *parser) parseParamName(args *Node, annotations bool) error {
 	if p.peek().kind != tokName {
-		return fmt.Errorf("expected parameter name, got %q", p.peek().text)
+		return errors.Errorf(context.Background(), "expected parameter name, got %q", p.peek().text)
 	}
 	p.next()
 	if annotations && p.acceptOp(":") {

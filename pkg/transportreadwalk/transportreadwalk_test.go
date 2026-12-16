@@ -262,4 +262,50 @@ var _ = ginkgo.Describe("walk semantics", func() {
 		})
 		gomega.Expect(report.Edges).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("parses a conversion and a format spec in one f-string field", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"def caller():\n" +
+				"    return f\"{helper()!r:>10}\"\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("parses async def and its body", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"async def caller():\n" +
+				"    return helper()\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("parses a file ending inside an indented block with no trailing newline", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n    return 1\ndef caller():\n    return helper()",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
+
+	ginkgo.It("parses parenthesized yield expressions", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"def gen():\n" +
+				"    x = (yield helper())\n" +
+				"    return (yield)\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "gen", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
 })
