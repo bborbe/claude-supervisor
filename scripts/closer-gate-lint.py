@@ -105,6 +105,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -266,7 +267,7 @@ GATE_OR_HANDLE_RE = re.compile(r"^(?:approve|review|you run|pick)\b", re.IGNOREC
 # in its own turn, naming the offending option. It does NOT change the guard's decision.
 #
 # ⚠️ The VERB classification is NOT reimplemented here — it is LOADED from
-# `manager-menu-guard.py`'s `names_manager_owned_action`, the same predicate
+# `manager-menu-guard`'s `names_manager_owned_action`, the same predicate
 # `attention-log.py` loads, so the lint and the guard cannot drift. Only the `pick` option
 # PARSING is local: the closer line is the sole carrier of the menu, and the patterns mirror
 # `attention-log.py`'s `pick_options`.
@@ -276,32 +277,52 @@ _PICK_ITEM = re.compile(r"^(\d+)\.\s+(.+)$")
 _PICK_SEP = "·"
 _PICK_REC = re.compile(r"^(.*?)\s*\(recommended(?:\s*[—–-]\s*(.*?))?\)\s*$", re.I | re.S)
 
-# The guard module sits beside this script — a same-repo sibling, not a cache path.
-_MANAGER_GUARD_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "manager-menu-guard.py")
+#: The Go `manager-menu-guard` subcommand owns the predicate. An absolute default so a
+#: launchd job's minimal PATH resolves it; CLAUDE_WRAPPER_BIN overrides in tests.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 _guard_module = None
 _guard_loaded = False
 
 
-def _manager_guard():
-    """The canonical guard module, or `None` when it is not installed.
+def _manager_guard_query(args, payload=None):
+    proc = subprocess.run(
+        [CLAUDE_WRAPPER, "manager-menu-guard", *args],
+        input=None if payload is None else json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or "").strip() or "manager-menu-guard refused")
+    return json.loads(proc.stdout)
 
-    Import-safe: the guard's own side effects sit behind its `if __name__ == "__main__"`
-    block. Cached so a Stop hook pays the import once per process. Fail-OPEN by
-    construction — `None` makes the manager-owned check a no-op, so a missing module can
-    never block a turn.
+
+class _GoManagerGuard:
+    def __init__(self, verbs):
+        self.MANAGER_VERBS = verbs
+
+    def names_manager_owned_action(self, label, page_titles=()):
+        args = ["--check-labels"]
+        if page_titles:
+            args.append("--page-titles")
+        return _manager_guard_query(args, [label])[0]
+
+
+def _manager_guard():
+    """The canonical predicate, or `None` when the Go binary is not installed.
+
+    Cached so a Stop hook pays the query once per process. Fail-OPEN by construction —
+    `None` makes the manager-owned check a no-op, so a missing binary can never block a
+    turn.
     """
     global _guard_module, _guard_loaded
     if not _guard_loaded:
         _guard_loaded = True
         try:
-            spec = importlib.util.spec_from_file_location(
-                "manager_menu_guard", _MANAGER_GUARD_PATH)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                if hasattr(mod, "names_manager_owned_action"):
-                    _guard_module = mod
+            verbs = _manager_guard_query(["--manager-verbs"])
+            _guard_module = _GoManagerGuard(verbs)
         except Exception:
             _guard_module = None
     return _guard_module
@@ -350,8 +371,11 @@ def manager_owned_pick_option(body):
         label = rec.group(1).strip()
         if not label:
             return None
-        if guard.names_manager_owned_action(label):
-            return label
+        try:
+            if guard.names_manager_owned_action(label):
+                return label
+        except Exception:
+            return None
         if single:
             # The first marker is operator-only; a later marker is stripped by
             # `answer_options` and never reaches the guard.
