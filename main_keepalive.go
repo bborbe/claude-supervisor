@@ -460,7 +460,7 @@ func newKeepaliveProcedures(
 			Repark: pkg.NewParkEventRepark(
 				parkEventRunner(),
 				dueParkRecheck(now),
-				dueParkVaultName(filtered),
+				dueParkVaultName(keepaliveVaultAPI, filtered),
 			),
 			Resume: newDueParkResume(keepaliveVaultAPI, filtered, act),
 		},
@@ -918,17 +918,29 @@ func dueParkRecheck(now libtime.CurrentDateTimeGetter) func() string {
 // first-hit scan newDueParkResume opens it with, so a re-park's vault writes
 // (the task's `defer_date` and park record) land in that vault rather than
 // vault-cli's default.
-func dueParkVaultName(filtered []pkg.Vault) func(context.Context, string) (string, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+func dueParkVaultName(
+	pages pkg.VaultTaskRows,
+	filtered []pkg.Vault,
+) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, task string) (string, error) {
+		var lookupErr error
 		for _, vault := range filtered {
-			dir, err := folderFor(ctx, vault)
-			if err != nil || dir == "" {
+			if ctx.Err() != nil {
+				break
+			}
+			_, found, err := pkg.RowByTitle(ctx, pages, "task", vault.Name, task)
+			if err != nil {
+				if lookupErr == nil {
+					lookupErr = err
+				}
 				continue
 			}
-			if _, statErr := os.Stat(filepath.Join(dir, task+".md")); statErr == nil {
+			if found {
 				return vault.Name, nil
 			}
+		}
+		if lookupErr != nil {
+			return "", errors.Wrapf(ctx, lookupErr, "due-park task %q could not be looked up for re-park", task)
 		}
 		return "", errors.Errorf(ctx, "due-park task %q found in no vault for re-park", task)
 	}
