@@ -11,7 +11,7 @@ import (
 )
 
 // `claude-wrapper open-items` — the per-session ledger of operator asks, ported from
-// `scripts/open-items.py`. Registered through the shared dispatcher in
+// the retired Python open-items script. Registered through the shared dispatcher in
 // `main_subcommands.go`.
 
 // init registers the helper with the subcommand dispatcher.

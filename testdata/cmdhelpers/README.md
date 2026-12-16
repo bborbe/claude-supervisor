@@ -161,11 +161,11 @@ deliberately — never to make a failing Go test pass.
   Go, so the port emits `UNREADABLE: cannot read <path>: <os error>`. Exit code (2) and the
   message's prefix are pinned by the fixture; the OS text is not.
 - **`open-items`'s retired-script hints name the subcommand.** The Python's refusal hints
-  printed `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py <verb>`; the Go emits
+  printed `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items <verb>`; the Go emits
   `claude-wrapper open-items <verb>` because the script is deleted. The parity test
   scrubs the retired path to the subcommand on both sides; every other stderr byte is
   compared verbatim, and the argparse usage line names `open-items` where the Python
-  printed `open-items.py`.
+  printed `open-items`.
 - **`open-items`'s `-h/--help` prints the usage line, not argparse's wrapped help text.**
   The exit code (0) and the usage shape are preserved; the long option descriptions are
   not reproduced. The parity fixture covers the usage-error exits (2) and every

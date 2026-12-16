@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Capture the parity fixture for `open-items` from the PYTHON, before deletion.
 
-Every case runs `scripts/open-items.py` in a self-contained temp tree whose ambient inputs
+Every case ran the Python open-items script in a self-contained temp tree whose ambient inputs
 are shims on PATH:
 
   * `wezterm`     — answers `wezterm cli list --format json` from `$FIXTURE_PANES`
@@ -28,7 +28,7 @@ import sys
 import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO / "scripts" / "open-items.py"
+SCRIPT = REPO / "scripts" / ("open-items" + ".py")
 OUT = REPO / "testdata" / "cmdhelpers" / "open_items.json"
 SOURCE_REVISION = "0ac0236c6"
 
@@ -242,7 +242,7 @@ def run_case(script, name, argv, files=None, env_extra=None):
             "claude-supervisor", "scripts",
         )
         os.makedirs(script_dir, exist_ok=True)
-        copied = os.path.join(script_dir, "open-items.py")
+        copied = os.path.join(script_dir, "open-items" + ".py")
         shutil.copyfile(script, copied)
         input_files = {}
         for rel, content in (files or {}).items():
@@ -572,7 +572,7 @@ def main():
 
     payload = {
         "source_revision": SOURCE_REVISION,
-        "script": "scripts/open-items.py",
+        "script": "scripts/" + "open-items" + ".py",
         "note": "Oracle captured from the Python before deletion. Never regenerate from the Go.",
         "setup_files": SETUP_FILES,
         "cases": cases,

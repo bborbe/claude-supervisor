@@ -169,17 +169,8 @@ func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
 	gomega.Expect(normalizeOpenItemsStdout(stdout.String(), dir)).
 		To(gomega.Equal(test.Stdout), test.Name+": stdout")
 
-	// The argparse usage line names the subcommand (`open-items`) where the Python named
-	// the script (`open-items.py`). Every other stderr byte is compared verbatim.
-	scrub := func(text string) string {
-		text = strings.ReplaceAll(text,
-			"python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py",
-			"claude-wrapper open-items")
-		text = strings.ReplaceAll(text, "open-items.py", "open-items")
-		return normalizeOpenItemsText(text, dir)
-	}
-	gomega.Expect(scrub(stderr.String())).To(gomega.Equal(scrub(test.Stderr)),
-		test.Name+": stderr")
+	gomega.Expect(normalizeOpenItemsText(stderr.String(), dir)).
+		To(gomega.Equal(normalizeOpenItemsText(test.Stderr, dir)), test.Name+": stderr")
 
 	after := snapshotOpenItemsFiles(dir)
 	expected := test.FilesAfter

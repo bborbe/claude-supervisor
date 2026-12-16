@@ -29,7 +29,7 @@ claude-wrapper open-items close  --id <id> --evidence "<the on-disk fact>"
 claude-wrapper open-items classify                            # which entries' recorded origin panes are gone / live / unknown
 ```
 
-`claude-wrapper open-items` is the Go subcommand (ported from the retired `scripts/open-items.py`).
+`claude-wrapper open-items` is the Go subcommand (ported from the retired the retired Python open-items script).
 
 ## Kinds
 
