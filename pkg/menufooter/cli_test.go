@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
+	"github.com/bborbe/claude-supervisor/pkg/managerrule"
 	"github.com/bborbe/claude-supervisor/pkg/menufooter"
 )
 
@@ -65,7 +66,7 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 			ReadPane:    func(string) ([]string, bool) { return nil, true },
 			Index:       func() *fleetboard.VaultIndex { return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{}) },
 			SessionsDir: func() string { return GinkgoT().TempDir() },
-			ManagerArm:  func(map[string]any, *fleetboard.VaultIndex) string { return "" },
+			ManagerArm:  func(map[string]any, *fleetboard.VaultIndex) managerrule.Arm { return "" },
 		}
 		got := run(nil, deps)
 		Expect(got.RC).To(Equal(0))
@@ -124,12 +125,12 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 			},
 			Index:       func() *fleetboard.VaultIndex { return index },
 			SessionsDir: func() string { return dir },
-			ManagerArm: func(entry map[string]any, _ *fleetboard.VaultIndex) string {
+			ManagerArm: func(entry map[string]any, _ *fleetboard.VaultIndex) managerrule.Arm {
 				switch entry["name"] {
 				case "Foo Topic Manager", "Bar Goal Manager":
-					return "name"
+					return managerrule.ArmName
 				case "Other Manager":
-					return "colour"
+					return managerrule.ArmColour
 				}
 				return ""
 			},

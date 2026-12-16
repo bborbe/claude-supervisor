@@ -16,11 +16,17 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/fleetcolours"
 )
 
+// Arm is which manager rule made a session a manager.
+type Arm string
+
 // The manager arms.
 const (
-	ArmRoot   = "root"
-	ArmName   = "name"
-	ArmColour = "colour"
+	// ArmRoot is the exact fleet-manager label.
+	ArmRoot Arm = "root"
+	// ArmName is a name resolving to a topic or goal page.
+	ArmName Arm = "name"
+	// ArmColour is the transcript's agent-colour marker.
+	ArmColour Arm = "colour"
 )
 
 // RootName is the fleet manager's registry label, matched exactly.
@@ -97,7 +103,7 @@ func TranscriptPath(entry map[string]any) string {
 }
 
 // ManagerArm returns which arm made this session a manager: root, name, colour, or "".
-func ManagerArm(entry map[string]any, index *fleetboard.VaultIndex) string {
+func ManagerArm(entry map[string]any, index *fleetboard.VaultIndex) Arm {
 	name := strings.TrimSpace(strOf(entry["name"]))
 	if name != "" && name == RootName {
 		return ArmRoot

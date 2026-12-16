@@ -6,16 +6,13 @@ package menufooter
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
@@ -30,33 +27,7 @@ type MainDeps struct {
 	ReadPane    func(string) ([]string, bool)
 	Index       func() *fleetboard.VaultIndex
 	SessionsDir func() string
-	ManagerArm  func(map[string]any, *fleetboard.VaultIndex) string
-}
-
-// DefaultMainDeps wires the real system.
-func DefaultMainDeps() MainDeps {
-	return MainDeps{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-		PaneList: func() (map[string]string, string) {
-			panes, failure := fleetboard.WeztermPanes(context.Background())
-			return panes, string(failure)
-		},
-		ReadPane: func(paneID string) ([]string, bool) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			out, err := exec.CommandContext(ctx, "wezterm", "cli", "get-text", "--pane-id", paneID).Output()
-			if err != nil {
-				return nil, false
-			}
-			return splitLines(string(out)), true
-		},
-		Index: func() *fleetboard.VaultIndex {
-			return fleetboard.VaultIndexFromDisk(nil)
-		},
-		SessionsDir: managerrule.SessionsDir,
-		ManagerArm:  managerrule.ManagerArm,
-	}
+	ManagerArm  func(map[string]any, *fleetboard.VaultIndex) managerrule.Arm
 }
 
 // Main runs the verb and returns its exit code.
@@ -66,22 +37,6 @@ func Main(argv []string, deps MainDeps) int {
 	}
 	if deps.Stderr == nil {
 		deps.Stderr = os.Stderr
-	}
-	defaults := DefaultMainDeps()
-	if deps.PaneList == nil {
-		deps.PaneList = defaults.PaneList
-	}
-	if deps.ReadPane == nil {
-		deps.ReadPane = defaults.ReadPane
-	}
-	if deps.Index == nil {
-		deps.Index = defaults.Index
-	}
-	if deps.SessionsDir == nil {
-		deps.SessionsDir = defaults.SessionsDir
-	}
-	if deps.ManagerArm == nil {
-		deps.ManagerArm = defaults.ManagerArm
 	}
 	fixture := ""
 	selfTest := false
