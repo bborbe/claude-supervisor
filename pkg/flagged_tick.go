@@ -186,6 +186,11 @@ const (
 	// is retried on the next tick, up to transientOpenRetryLimit attempts, and
 	// only then named in the broken count.
 	reasonTransientRetry = "transient-retry"
+	// reasonBodyBudgetExpired marks a row the tick's own budget cut short. The
+	// body runs under `BodyBudget`; a row it did not reach before the deadline is
+	// named for the expiry rather than reported as a caps or daemon refusal —
+	// those reasons would blame a store that was never asked.
+	reasonBodyBudgetExpired = "body budget expired"
 	reasonRowBudget      = "row budget"
 	reasonCapsRefused    = "caps refused"
 	reasonRateRefused    = "rate refused"
@@ -681,6 +686,11 @@ type FlaggedTick struct {
 	// has landed a live read, defaulting to firstReadRetry. A field for the same
 	// reason as ReadTimeout: a test drives the retry path in milliseconds.
 	FirstReadRetry time.Duration
+	// BodyBudget bounds one tick body, defaulting to half the interval. It exists because
+	// the ticker coalesces missed ticks: a body that blocks for minutes stops the
+	// tick entirely, and `read_duration` cannot see it (the read runs elsewhere).
+	// A field, so a spec drives the bound without waiting a production interval.
+	BodyBudget time.Duration
 	// Logf defaults to log.Printf.
 	Logf func(format string, args ...any)
 
@@ -1032,7 +1042,23 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		t.tickAndLog(ctx, cache)
+		// The body runs under its own budget. `time.NewTicker` buffers one tick
+		// and drops the rest, so a body that outlasts the interval coalesces every
+		// tick behind it and the loop does not iterate again until the body
+		// returns — the tick goes dark for as long as one body blocks.
+		//
+		// Measured 2026-12-12: five tick-less gaps over 5 minutes in 24 h, with
+		// `read_duration=1s` throughout because the read runs on the refresh
+		// goroutine and never sees the body's cost. Each gap began within 0–4 s of
+		// `read failed: … vault-api unavailable`, and through the gap the daemon
+		// kept writing thousands of lines a minute — the tick goroutine alone was
+		// stuck, not the process. Bounding the body keeps the loop returning
+		// within one interval for every ctx-aware call in it. The spawn path is
+		// not one: `openBatch` hands each in-flight row `context.WithoutCancel`,
+		// so a slow spawn still outlasts the budget by design.
+		bodyCtx, cancelBody := context.WithTimeout(ctx, t.bodyBudget(interval))
+		t.tickAndLog(bodyCtx, cache)
+		cancelBody()
 		select {
 		case <-ctx.Done():
 			<-refreshDone
@@ -1041,6 +1067,29 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 		case <-firstLive:
 		}
 	}
+}
+
+// bodyBudget bounds one tick body, defaulting to half the interval.
+//
+// The body does sequential network work (ledger, child liveness, task registry,
+// per-row gates, the open batch), so when a store it reads is unavailable each
+// call burns its own timeout and the total outlasts the interval. Half the
+// interval leaves the loop slack: a body that hits the budget returns before the
+// next tick is due, instead of colliding with it.
+//
+// A cancelled body is not a lost one. `openBatch` stops before the next row and
+// the tick's summary still runs, so the rows it never reached are reported as
+// `body budget expired` rather than dropped; a row already mid-open finishes on
+// its detached context and returns a real verdict. A budget that fires therefore
+// costs an open attempt, never a row.
+//
+// A field rather than only a constant, for the same reason as ReadTimeout: a
+// spec drives the path in milliseconds instead of waiting a production interval.
+func (t *FlaggedTick) bodyBudget(interval time.Duration) time.Duration {
+	if t.BodyBudget > 0 {
+		return t.BodyBudget
+	}
+	return interval / 2
 }
 
 // flaggedCacheDir resolves the directory the row set is persisted in.
@@ -1624,6 +1673,14 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// answer without running gateRow a second time.
 	gates := make(map[string]openableGate, len(ordered))
 	for _, row := range ordered {
+		// A body whose budget expired must not keep deciding on a dead context:
+		// the rows it did not reach are named for the expiry, never as a caps or
+		// daemon refusal the expired context would fabricate.
+		if ctx.Err() != nil {
+			halted = reasonUnconsidered
+			result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
+			continue
+		}
 		reason, action, halt, retryNotLanded := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted,
 			len(pending)+len(result.Nudged), false, taskLive,
@@ -1657,14 +1714,27 @@ func (t *FlaggedTick) tickFromRowsWith(
 		if t.Open == nil {
 			if err := t.Caps.ReserveStart(ctx); err != nil {
 				halted = reasonUnconsidered
-				result.Refused = append(result.Refused, row.Key()+": "+reasonRateRefused+": "+err.Error())
+				reason := reasonRateRefused
+				if ctx.Err() != nil {
+					reason = reasonBodyBudgetExpired
+				}
+				result.Refused = append(result.Refused, row.Key()+": "+reason+": "+err.Error())
 				continue
 			}
 		}
 		pending = append(pending, row)
 		pendingRetry = append(pendingRetry, retryNotLanded)
 	}
-	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+	if ctx.Err() != nil {
+		// The budget expired before the batch could open: name the expiry on each
+		// admitted row instead of handing a dead context to the executor, where it
+		// would read as a daemon-unreadable refusal.
+		for _, row := range pending {
+			result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
+		}
+	} else {
+		t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+	}
 	// Publish the per-row verdicts now that the whole pass has run, so the
 	// read-only route answers from them instead of re-running the gate.
 	t.publishOpenableGates(gates)
