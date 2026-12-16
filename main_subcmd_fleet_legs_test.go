@@ -25,9 +25,9 @@ import (
 // ⚠️ The fixture is the oracle and is never regenerated from this code.
 //
 // It records the digest AFTER the run and whether the mtime moved, because a write that
-// silently did not land is the defect the script exists to prevent, and `fleet-digest.py`
-// ages a round by that mtime — a leg write must not be able to make a lapsed round read
-// fresh.
+// silently did not land is the defect the script exists to prevent, and the
+// attention-controller `fleet-digest-notify` tick ages a round by that mtime — a leg
+// write must not be able to make a lapsed round read fresh.
 
 // fleetLegsCase is one fixture case.
 type fleetLegsCase struct {
