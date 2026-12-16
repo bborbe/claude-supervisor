@@ -9,10 +9,21 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 )
 
 const progName = "open-items"
+
+var negativeNumberRE = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
+
+// looksLikeOption mirrors argparse's _parse_optional token test.
+func looksLikeOption(token string) bool {
+	if strings.Contains(token, " ") {
+		return false
+	}
+	return len(token) > 1 && strings.HasPrefix(token, "-") && token != "-" && !negativeNumberRE.MatchString(token)
+}
 
 const globalUsage = "usage: open-items [-h] [--session SESSION] [--tasks-dir TASKS_DIR]\n" +
 	"                     {add,set,answer,note,withdraw,close,list,classify,options,card-sync,card-answer} ...\n"
@@ -91,6 +102,22 @@ func parseGlobal(argv []string, out, errOut io.Writer) (globalArgs, int, bool) {
 	index := 0
 	for index < len(argv) {
 		argument := argv[index]
+		if argument == "--" {
+			index++
+			if index >= len(argv) {
+				return result, usageError(errOut, globalUsage, progName,
+					"the following arguments are required: cmd"), false
+			}
+			argument = argv[index]
+			if !containsString(knownSubcommands, argument) {
+				return result, usageError(errOut, globalUsage, progName,
+					fmt.Sprintf("argument cmd: invalid choice: '%s' (choose from %s)",
+						argument, quotedChoices(knownSubcommands))), false
+			}
+			result.cmd = argument
+			result.rest = argv[index+1:]
+			return result, 0, true
+		}
 		if argument == "-h" || argument == "--help" {
 			fmt.Fprint(out, globalUsage)
 			return result, 0, false
@@ -113,7 +140,7 @@ func parseGlobal(argv []string, out, errOut io.Writer) (globalArgs, int, bool) {
 			case "--session":
 				if !hasValue {
 					index++
-					if index >= len(argv) {
+					if index >= len(argv) || looksLikeOption(argv[index]) {
 						return result, usageError(errOut, globalUsage, progName,
 							"argument --session: expected one argument"), false
 					}
@@ -124,7 +151,7 @@ func parseGlobal(argv []string, out, errOut io.Writer) (globalArgs, int, bool) {
 			case "--tasks-dir":
 				if !hasValue {
 					index++
-					if index >= len(argv) {
+					if index >= len(argv) || looksLikeOption(argv[index]) {
 						return result, usageError(errOut, globalUsage, progName,
 							"argument --tasks-dir: expected one argument"), false
 					}
@@ -363,7 +390,7 @@ func applySubSpec(
 	}
 	if !hasValue {
 		index++
-		if index >= len(argv) {
+		if index >= len(argv) || looksLikeOption(argv[index]) {
 			return index, usageError(errOut, usage, subProg,
 				fmt.Sprintf("argument %s: expected one argument", spec.name)), false
 		}
