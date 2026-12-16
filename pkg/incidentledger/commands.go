@@ -44,11 +44,11 @@ type EscalateArgs struct {
 	DryRun  bool
 }
 
-func getDefault(data map[string]any, key string, def any) any {
+func getDefault(data map[string]any, key string) any {
 	if value, ok := data[key]; ok {
 		return value
 	}
-	return def
+	return "?"
 }
 
 func getString(data map[string]any, key string) string {
@@ -92,8 +92,8 @@ func CmdOpen(args OpenArgs, out, errOut io.Writer) int {
 		incidents := incidentsOf(data)
 		if existing := FindOpen(incidents, key); existing != nil {
 			fmt.Fprintf(out, "already open %s (owner %s, opened %s, deadline %s)\n",
-				key, pyStr(getDefault(existing, "owner", "?")), pyStr(getDefault(existing, "opened_at", "?")),
-				pyStr(getDefault(existing, "deadline", "?")))
+				key, pyStr(getDefault(existing, "owner")), pyStr(getDefault(existing, "opened_at")),
+				pyStr(getDefault(existing, "deadline")))
 			return 0
 		}
 		incident := NewIncident(IncidentArgs(args), openedAt)
