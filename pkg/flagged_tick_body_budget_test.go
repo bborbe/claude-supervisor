@@ -69,10 +69,10 @@ var _ = ginkgo.Describe("flagged tick body budget", func() {
 		gomega.Eventually(done, time.Second).Should(gomega.Receive())
 	})
 
-	ginkgo.It("defaults the budget to one interval", func() {
-		// The default is one interval, so a body that returns promptly is not
-		// truncated by a budget it never needed.
-		gomega.Expect((&FlaggedTick{}).bodyBudget(2 * time.Minute)).To(gomega.Equal(2 * time.Minute))
+	ginkgo.It("defaults the budget to half the interval", func() {
+		// Half the interval leaves the loop slack: a body that hits the budget
+		// returns before the next tick is due.
+		gomega.Expect((&FlaggedTick{}).bodyBudget(2 * time.Minute)).To(gomega.Equal(time.Minute))
 		gomega.Expect((&FlaggedTick{BodyBudget: 30 * time.Second}).bodyBudget(2 * time.Minute)).
 			To(gomega.Equal(30 * time.Second))
 	})
