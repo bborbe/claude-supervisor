@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.507.1
 
 - test: **the worker record-resume half is parity-tested against the pre-deletion Python reference.** `pkg/worker_keepalive_record_parity_test.go` replays a `RecordWorkerResume` ledger through `b92cd90a9:scripts/worker-keepalive.py --record-resume` (materialised from git history with its siblings and the probes stubbed; the Python leg is skipped when the commit is absent from a shallow clone) and through the Go writer, asserting the same ledger — the progress-reset rule and the append path included — and goes red when the record half is broken. Task: 363d206c-f21c-414c-bd63-08d228b84491
 
