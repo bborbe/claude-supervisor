@@ -5,6 +5,7 @@
 package openitems
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func itemsOf(doc *ordered) []*ordered {
 }
 
 // loadLedger reads a session's ledger, healing legacy entries and persisting the heal.
-func loadLedger(sid string, now func() string) (*ordered, error) {
+func loadLedger(ctx context.Context, sid string, now func() string) (*ordered, error) {
 	path := PathFor(sid)
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
@@ -53,7 +54,7 @@ func loadLedger(sid string, now func() string) (*ordered, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := parseOrderedJSON(raw)
+	doc, err := parseOrderedJSON(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -87,11 +88,30 @@ func saveLedger(doc *ordered, now func() string) error {
 		return err
 	}
 	content := marshalPy(doc, 0) + "\n"
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // migrateDefaultsOrder is the order Python's `migrate` adds missing keys with setdefault.

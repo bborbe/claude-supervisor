@@ -114,7 +114,7 @@ func runAdd(globals globalArgs, out, errOut io.Writer) int {
 	if code, ok := validateAdd(kind, text, held, errOut); !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -250,7 +250,7 @@ func runSet(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -331,7 +331,7 @@ func runOptions(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -374,7 +374,7 @@ func runCardAnswer(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -499,7 +499,7 @@ func runCardSync(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -554,7 +554,7 @@ func runAnswer(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -594,7 +594,7 @@ func runNote(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -622,7 +622,7 @@ func runWithdraw(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -684,7 +684,7 @@ func runClose(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
@@ -734,12 +734,12 @@ func runList(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}
 	dirs := taskDirsFor(globals.ctx, globals.tasksDir)
-	for _, warning := range forkedFrom(sid, doc) {
+	for _, warning := range forkedFrom(globals.ctx, sid, doc) {
 		fmt.Fprintf(errOut, "⚠️  FORKED LEDGER: %s\n", warning)
 	}
 	state := flags.str("--state")
@@ -823,7 +823,7 @@ func runClassify(globals globalArgs, out, errOut io.Writer) int {
 	if !ok {
 		return code
 	}
-	doc, err := loadLedger(sid, nowString)
+	doc, err := loadLedger(globals.ctx, sid, nowString)
 	if err != nil {
 		return exitMessage(errOut, err.Error())
 	}

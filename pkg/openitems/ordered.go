@@ -6,12 +6,15 @@ package openitems
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // ordered is a JSON object that keeps its insertion order.
@@ -91,21 +94,22 @@ func (o *ordered) Map() map[string]any {
 }
 
 // parseOrderedJSON parses one JSON object, preserving key order at every level.
-func parseOrderedJSON(raw []byte) (*ordered, error) {
+func parseOrderedJSON(ctx context.Context, raw []byte) (*ordered, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	value, err := parseJSONValue(decoder)
+	decoder.UseNumber()
+	value, err := parseJSONValue(ctx, decoder)
 	if err != nil {
 		return nil, err
 	}
 	object, ok := value.(*ordered)
 	if !ok {
-		return nil, fmt.Errorf("expected a JSON object")
+		return nil, errors.Errorf(ctx, "expected a JSON object")
 	}
 	return object, nil
 }
 
 // parseJSONValue reads one value from the decoder, returning *ordered for objects.
-func parseJSONValue(decoder *json.Decoder) (any, error) {
+func parseJSONValue(ctx context.Context, decoder *json.Decoder) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -124,9 +128,9 @@ func parseJSONValue(decoder *json.Decoder) (any, error) {
 			}
 			key, ok := keyToken.(string)
 			if !ok {
-				return nil, fmt.Errorf("object key is not a string")
+				return nil, errors.Errorf(ctx, "object key is not a string")
 			}
-			value, err := parseJSONValue(decoder)
+			value, err := parseJSONValue(ctx, decoder)
 			if err != nil {
 				return nil, err
 			}
@@ -139,7 +143,7 @@ func parseJSONValue(decoder *json.Decoder) (any, error) {
 	case '[':
 		items := []any{}
 		for decoder.More() {
-			value, err := parseJSONValue(decoder)
+			value, err := parseJSONValue(ctx, decoder)
 			if err != nil {
 				return nil, err
 			}
@@ -150,7 +154,7 @@ func parseJSONValue(decoder *json.Decoder) (any, error) {
 		}
 		return items, nil
 	}
-	return nil, fmt.Errorf("unexpected delimiter %v", delim)
+	return nil, errors.Errorf(ctx, "unexpected delimiter %v", delim)
 }
 
 // marshalPy renders value the way Python's `json.dumps(value, indent=2)` does:
@@ -198,16 +202,13 @@ func marshalPy(value any, level int) string {
 		if math.IsNaN(typed) || math.IsInf(typed, 0) {
 			return "null"
 		}
-		if typed == math.Trunc(typed) && math.Abs(typed) < 1e15 {
-			return strconv.FormatInt(int64(typed), 10)
-		}
-		return strconv.FormatFloat(typed, 'g', -1, 64)
+		return pyFloatRepr(typed)
 	case int:
 		return strconv.Itoa(typed)
 	case int64:
 		return strconv.FormatInt(typed, 10)
 	case json.Number:
-		return typed.String()
+		return pyNumberString(typed.String())
 	default:
 		encoded, err := json.Marshal(typed)
 		if err != nil {
@@ -312,12 +313,11 @@ func pythonStr(value any) string {
 		}
 		return "False"
 	case float64:
-		if typed == math.Trunc(typed) && math.Abs(typed) < 1e15 {
-			return strconv.FormatInt(int64(typed), 10)
-		}
-		return strconv.FormatFloat(typed, 'g', -1, 64)
+		return pyFloatRepr(typed)
 	case int:
 		return strconv.Itoa(typed)
+	case json.Number:
+		return pyNumberString(typed.String())
 	default:
 		return fmt.Sprint(typed)
 	}
@@ -336,6 +336,9 @@ func pythonTruthy(value any) bool {
 		return typed != 0
 	case int:
 		return typed != 0
+	case json.Number:
+		value, err := strconv.ParseFloat(typed.String(), 64)
+		return err == nil && value != 0
 	case []any:
 		return len(typed) > 0
 	case []string:
@@ -347,6 +350,74 @@ func pythonTruthy(value any) bool {
 	default:
 		return true
 	}
+}
+
+// pyNumberString renders a JSON number the way Python's json.loads/dumps round-trip does.
+func pyNumberString(text string) string {
+	if !strings.ContainsAny(text, ".eE") {
+		return text
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return text
+	}
+	return pyFloatRepr(value)
+}
+
+// pyFloatRepr is CPython's repr(float).
+func pyFloatRepr(value float64) string {
+	switch {
+	case value != value:
+		return "NaN"
+	case value > math.MaxFloat64:
+		return "Infinity"
+	case value < -math.MaxFloat64:
+		return "-Infinity"
+	case value == 0:
+		if strconv.FormatFloat(value, 'f', -1, 64) == "-0" {
+			return "-0.0"
+		}
+		return "0.0"
+	}
+	scientific := strconv.FormatFloat(value, 'e', -1, 64)
+	mantissa, exponentText, found := strings.Cut(scientific, "e")
+	if !found {
+		return scientific
+	}
+	exponent, err := strconv.Atoi(exponentText)
+	if err != nil {
+		return scientific
+	}
+	negative := strings.HasPrefix(mantissa, "-")
+	mantissa = strings.TrimPrefix(mantissa, "-")
+	digits := strings.Replace(mantissa, ".", "", 1)
+	point := exponent + 1
+	var rendered string
+	if point <= -4 || point > 16 {
+		rendered = digits[:1]
+		if len(digits) > 1 {
+			rendered += "." + digits[1:]
+		}
+		sign := "+"
+		if exponent < 0 {
+			sign = "-"
+			exponent = -exponent
+		}
+		rendered += fmt.Sprintf("e%s%02d", sign, exponent)
+	} else {
+		switch {
+		case point <= 0:
+			rendered = "0." + strings.Repeat("0", -point) + digits
+		case point >= len(digits):
+			rendered = digits + strings.Repeat("0", point-len(digits)) + ".0"
+		default:
+			rendered = digits[:point] + "." + digits[point:]
+		}
+	}
+	if negative {
+		return "-" + rendered
+	}
+	return rendered
 }
 
 // pythonRepr renders a string the way Python's `repr` does.

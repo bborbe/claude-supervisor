@@ -330,7 +330,9 @@ func livePanes(ctx context.Context) (map[string]bool, bool) {
 		return nil, false
 	}
 	var raw any
-	if err := json.Unmarshal(stdout.Bytes(), &raw); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil {
 		return nil, false
 	}
 	list, ok := raw.([]any)
@@ -368,7 +370,7 @@ func classifyOrigin(item *ordered, panes map[string]bool, panesOK bool) string {
 }
 
 // forkedFrom detects a ledger copied to a new session id instead of started fresh.
-func forkedFrom(sid string, doc *ordered) []string {
+func forkedFrom(ctx context.Context, sid string, doc *ordered) []string {
 	warnings := []string{}
 	origin := doc.Get("origin_session_id")
 	if pythonTruthy(origin) && pythonStr(origin) != sid {
@@ -403,7 +405,7 @@ func forkedFrom(sid string, doc *ordered) []string {
 		if err != nil {
 			continue
 		}
-		otherDoc, err := parseOrderedJSON(raw)
+		otherDoc, err := parseOrderedJSON(ctx, raw)
 		if err != nil {
 			continue
 		}
