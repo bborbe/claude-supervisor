@@ -561,3 +561,21 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
 	})
 })
+
+var _ = ginkgo.Describe("VaultAPIPage.TopicTags", func() {
+	ginkgo.It("returns the topics value as a string", func() {
+		page := VaultAPIPage{Frontmatter: map[string]any{"topics": "[[T]]"}}
+		gomega.Expect(page.TopicTags()).To(gomega.Equal("[[T]]"))
+	})
+
+	ginkgo.It("joins a list topics value with spaces", func() {
+		page := VaultAPIPage{Frontmatter: map[string]any{"topics": []any{"[[T]]", "[[Other]]"}}}
+		gomega.Expect(page.TopicTags()).To(gomega.Equal("[[T]] [[Other]]"))
+	})
+
+	ginkgo.It("returns an empty string when the page has no topics", func() {
+		gomega.Expect(VaultAPIPage{}.TopicTags()).To(gomega.Equal(""))
+		gomega.Expect(VaultAPIPage{Frontmatter: map[string]any{"topics": nil}}.TopicTags()).
+			To(gomega.Equal(""))
+	})
+})
