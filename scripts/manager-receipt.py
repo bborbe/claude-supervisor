@@ -391,7 +391,7 @@ def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
 
 
 def session_exit_dir() -> str:
-    # Same override and default as `scripts/session-exit-record.py:state_dir()`.
+    # Same override and default as the wrapper's exit-record store (`pkg/session_exit.go`).
     return os.path.expanduser(
         os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
     )
@@ -416,8 +416,7 @@ def resume_recorded(vault: str, goal: str, session: str, started: float, now: fl
 def restart_spawned(session: str, started: float, now: float) -> bool:
     """A `kind=spawn` line for `session` in the exit-record store, inside the round window.
 
-    `restart-worker.py` wires `session-exit-record.py append --kind spawn --session <id>`
-    into the relaunched pane before the launcher runs, so the line exists only when the
+    the daemon records the spawn line for the relaunched session, so the line exists only when the
     restart actually spawned the session. Timestamps are UTC, second resolution.
     """
     if not session:

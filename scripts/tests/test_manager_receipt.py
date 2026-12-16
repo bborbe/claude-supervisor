@@ -1642,7 +1642,7 @@ class KeepAliveVerdicts(unittest.TestCase):
             json.dump(document, fh)
 
     def spawn_line(self, session, epoch):
-        """The `kind=spawn` line `session-exit-record.py` writes for a relaunched pane."""
+        """The `kind=spawn` line the wrapper writes for a relaunched pane."""
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
         with open(os.path.join(self.exits.name, "pane-42.log"), "a", encoding="utf-8") as fh:
             fh.write("\t".join((ts, "kind=spawn", "pane=42", f"session={session}", "pid=1",

@@ -154,13 +154,6 @@ SITE_LIST = {
     # `0 footers` from a mux socket that never answered — precisely the false green it
     # exists to prevent. Both are driven into the three states below rather than listed.
     ("manager-menu-footer.py", "wezterm_panes"), ("manager-menu-footer.py", "pane_lines"),
-    # added 2026-11-06 — `session-exit-record.py`'s process-tree read, behind the observer's
-    # session-id stamp. One `ps -Ao pid=,ppid=,comm=` snapshot per heartbeat, walked to the
-    # pane's own `claude`. It returns `None` for a failed query, never `{}`: a `ps` that did
-    # not answer cannot prove the pane holds no `claude`, and the caller then keeps the id it
-    # already carries rather than reading the tree as empty. Driven into the three states
-    # below.
-    ("session-exit-record.py", "_process_table"),
     # in-repo callers that hold no transport call of their own
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
@@ -374,7 +367,6 @@ def main():
             ("oc", "orphan-candidates.py"),
             ("wnmh", "who-needs-my-help.py"),
             ("mmf", "manager-menu-footer.py"),
-            ("ser", "session-exit-record.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
             ("pw", "pane-wake.py"),

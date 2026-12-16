@@ -5,9 +5,9 @@
 // Package exitrecord answers which live manager panes run without the exit recorder,
 // so their death would leave no record.
 //
-// Ported from `scripts/exit-record-coverage.py`.
+// Ported from the retired Python exit-record coverage reader.
 //
-// `session-exit-record.py` records how a pane ended, but only for a pane whose spawn
+// The exit-record store records how a session ended, but only for a session whose spawn
 // installed the writer. A manager opened by hand runs with no writer, and until this
 // reader nothing read the store, so the absence was invisible until the manager died
 // and left nothing to attribute — measured 2026-11-01, when the fleet manager died at
