@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.509.1
 
 - chore: **the last two store-HTTP client scripts are deleted and their callers use the Go binaries.** `scripts/attention-card-lookup.py` and `scripts/operator-ask-card.py` (with their tests and the `operator-ask-card` fixtures) are gone: `agents/goal-drive.md` now invokes `attention-controller-card-lookup` (with the matching `Bash(attention-controller-card-lookup:*)` grant), and `scripts/round-detectors.py` delegates each waiting-ask verdict to the `attention-controller-operator-ask-card` binary instead of importing the deleted module — the only logic it keeps is the waiting-verb pre-check, so a routine closer never costs a store read. `scripts/tests/test_round_detectors.py` builds that binary from the pinned `github.com/bborbe/attention-controller` module (bumped v0.122.0 → v0.139.0), and `scripts/tests/test_store_tls_wiring.py` drops the two deleted clients from its list. Change set: `scripts/attention-card-lookup.py`, `scripts/operator-ask-card.py`, `scripts/tests/test_attention_card_lookup.py`, `scripts/tests/test_operator_ask_card.py`, `scripts/tests/fixtures/operator-ask-card/`, `scripts/round-detectors.py`, `scripts/tests/test_round_detectors.py`, `scripts/tests/test_store_tls_wiring.py`, `agents/goal-drive.md`, `scripts/budget-baseline.json`, `go.mod`, `go.sum`, `CHANGELOG.md`. Task: 8873a117-f1e3-471e-89fe-266f646a5c19
 
