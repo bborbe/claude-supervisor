@@ -50,6 +50,29 @@ var _ = ginkgo.Describe("answerTierResolver", func() {
 			"the worker has no task file, so no goal or topic owns it"))
 	})
 
+	ginkgo.It("reports an expired probe context as a read failure", func() {
+		adapter := answerTierResolver{deps: func() answertier.MainDeps {
+			return answertier.MainDeps{
+				Registry: func() (fleetboard.Registry, bool) {
+					return fleetboard.Registry{
+						"fleet-mgr": {Name: "Fleet Manager"},
+					}, true
+				},
+				Inputs: answertier.Inputs{
+					TaskIndex: emptyTaskIndex,
+					Ledger:    func(context.Context) pkg.SpawnLedger { return nil },
+				},
+			}
+		}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		out, failure := adapter.Resolve(ctx, "w-nofile", "fleet-mgr")
+
+		gomega.Expect(out).To(gomega.Equal(pkg.AnswerTier{}))
+		gomega.Expect(failure).To(gomega.ContainSubstring("could not run"))
+	})
+
 	ginkgo.It("reports an unreadable registry as a read failure", func() {
 		adapter := answerTierResolver{deps: func() answertier.MainDeps {
 			return answertier.MainDeps{

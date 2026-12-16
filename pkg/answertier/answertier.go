@@ -251,6 +251,12 @@ func Resolve(
 	registry fleetboard.Registry,
 	inputs Inputs,
 ) (tier, expected, reason string) {
+	// A probe whose deadline already expired cannot resolve the tier: an
+	// interrupted read would answer from partial state, and a confident tier
+	// from it would be read as a mismatch and refuse the legitimate answerer.
+	if ctx.Err() != nil {
+		return TierCannotTell, "", "the answer-tier probe was cut short by the probe deadline"
+	}
 	index := taskIndexOf(ctx, inputs)
 	if _, found := index.Meta[worker]; !found {
 		// No task file: no goal and no topic name it. The spawn ledger is the one

@@ -407,6 +407,19 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("cut short"))
 	})
 
+	ginkgo.It("reports cannot-tell when the probe context is already expired", func() {
+		// An expired probe must not resolve from partial state: a confident tier
+		// would be read as a mismatch and refuse the legitimate answerer.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		verdict, code := answertier.VerdictOf(ctx, "w-task", "fleet-mgr", fleetRegistry(), f.inputs(f.probes(nil, nil)))
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("cut short"))
+	})
+
 	ginkgo.It("walks the goal chain to the declaring topic when the goal manager is gone", func() {
 		code, verdict, _, _ := runMain(
 			[]string{"--worker", "w-goal-chain", "--answerer", "topic-mgr"},

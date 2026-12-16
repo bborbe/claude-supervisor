@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/answertier"
@@ -35,6 +36,13 @@ func (r answerTierResolver) Resolve(
 		return pkg.AnswerTier{}, "the session registry could not be read"
 	}
 	v, _ := answertier.VerdictOf(ctx, worker, answerer, registry, deps.Inputs)
+	// A probe cut short by its deadline is a READ FAILURE, never a verdict: a
+	// resolver interrupted mid-read can still resolve a tier from the partial
+	// state, and a Mismatch() on that tier would refuse the legitimate answerer.
+	// The exec path returned the same failure when RunScript killed the script.
+	if ctx.Err() != nil {
+		return pkg.AnswerTier{}, fmt.Sprintf("the answer-tier probe could not run: %v", ctx.Err())
+	}
 	return pkg.AnswerTier{
 		Allowed:  v.Allowed,
 		Expected: v.Expected,
