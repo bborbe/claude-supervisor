@@ -77,7 +77,7 @@ import subprocess
 import sys
 
 LEDGER = os.environ.get("SUPERVISOR_INCIDENTS_LEDGER") or os.path.join(
-    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"),
     "claude-supervisor",
     "incidents",
     "ledger.json",

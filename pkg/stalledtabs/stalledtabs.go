@@ -466,6 +466,18 @@ func absPath(path string) string {
 	return absolute
 }
 
+// legacyStatePath is the pre-move store (`~/.claude/state/stalled-tab/<key>/<slug>.json`),
+// read as a fallback when the moved store does not exist yet so existing restart-cap
+// and decline state is not lost. Empty when home cannot be resolved.
+func legacyStatePath(options Options) string {
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	key := sha1Hex(absPath(options.Vault))[:10]
+	return filepath.Join(home, ".claude", "state", "stalled-tab", key, slugFor(options.Task)+".json")
+}
+
 // readState returns the store and "", or a zero state and the reason it could not
 // be read.
 //
@@ -474,7 +486,17 @@ func absPath(path string) string {
 // direction: the cap exists to stop a restart loop, and a loop is exactly what a
 // silently-reset counter permits. Absence is genuinely fresh.
 func readState(deps Deps, options Options) (state, string) {
-	raw, err := os.ReadFile(statePath(deps, options))
+	path := statePath(deps, options)
+	raw, err := os.ReadFile(path)
+	if err != nil && os.IsNotExist(err) &&
+		os.Getenv("SUPERVISOR_STALLED_TAB_STATE") == "" &&
+		deps.StateDir == serviceStateDir("stalled-tab") {
+		if legacy := legacyStatePath(options); legacy != "" {
+			if legacyRaw, legacyErr := os.ReadFile(legacy); legacyErr == nil {
+				raw, err = legacyRaw, nil
+			}
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return freshState(), ""

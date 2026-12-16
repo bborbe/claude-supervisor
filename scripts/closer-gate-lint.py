@@ -796,7 +796,7 @@ def state_dir():
     """The record's directory, read at call time so a test can redirect it."""
     return (os.environ.get(STATE_DIR_ENV)
             or os.path.join(
-                os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"),
                 "claude-supervisor",
                 STATE_SUBDIR,
             ))
