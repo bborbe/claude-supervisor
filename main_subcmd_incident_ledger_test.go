@@ -19,7 +19,7 @@ import (
 )
 
 // Parity test for `incident-ledger`, asserted against the fixture captured from the
-// Python (`testdata/cmdhelpers/capture_batch27.py`) before deletion. Never regenerate it.
+// Python (`testdata/cmdhelpers/capture_batch28.py`) before deletion. Never regenerate it.
 
 type incidentLedgerCase struct {
 	Name    string            `json:"name"`
