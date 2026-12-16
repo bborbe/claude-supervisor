@@ -954,7 +954,7 @@ def resolve_tracked(vault: str, members: list[str]) -> list[dict]:
 # `open_asked_of_you()` returns `[]` on every call and the predicate silently collapses
 # to mtime-only. That is precisely the failure the gate exists to prevent, and it fails
 # silently: a missing ledger is a legitimate empty answer, so nothing distinguishes it.
-# The ledger's home is `open-items.py`'s: `~/.local/state/claude-supervisor/open-items`.
+# The ledger's home is `claude-wrapper open-items`'s: `~/.local/state/claude-supervisor/open-items`.
 OPEN_ITEMS_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR") or os.path.join(
         os.environ.get("XDG_STATE_HOME") or "~/.local/state",
