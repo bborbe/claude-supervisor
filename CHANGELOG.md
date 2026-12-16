@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.507.3
 
 - fix: **`ListFields` falls back to `ListAll` only on `400 unknown_filter`.** A `?fields=…` timeout, a 5xx or a transport error is now surfaced instead of triggering a second 5 s full-list read, so a projection timeout no longer doubles to ~10 s (`vault-api timed out after 5s for tasks` then the `ListAll` timeout). Tests: `pkg/vaultapi_client_fields_fallback_test.go` (one request on timeout, 5xx and transport error; two on `400 unknown_filter`). Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_fields_fallback_test.go`, `CHANGELOG.md`. Task: cab7816d-3860-4ab3-8ff6-144e4bd43426
 
