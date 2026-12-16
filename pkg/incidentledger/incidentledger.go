@@ -143,7 +143,7 @@ func IDKeys(sessionID any) []string {
 var livenessProbe = defaultLivenessProbe
 
 func defaultLivenessProbe() (int, string, string) {
-	script := filepath.Join(pkg.SupervisorScriptsDir, "liveness-oracle.py")
+	script := expandHome(filepath.Join(pkg.SupervisorScriptsDir, "liveness-oracle.py"))
 	cmd := exec.Command(pkg.PythonBin, script, "--list", "--json") //nolint:gosec // fixed interpreter, fixed script
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -170,6 +170,17 @@ func defaultLivenessProbe() (int, string, string) {
 		<-done
 		return 1, "", ""
 	}
+}
+
+func expandHome(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		home := os.Getenv("HOME")
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		return filepath.Join(home, path[2:])
+	}
+	return path
 }
 
 // LiveRows returns the probe's parsed rows, or nil when the read could not run.

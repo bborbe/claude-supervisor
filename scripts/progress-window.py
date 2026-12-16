@@ -292,7 +292,7 @@ def commits_between(root, since, until, rel=None):
 # --- anchor -----------------------------------------------------------------------------
 
 # ⚠️ This is a third spelling for the vault root: the repo already reads it as
-# OBSIDIAN_DIR (fleet-board.py, fleet-sessions.py, manager-menu-guard.py) and as
+# OBSIDIAN_DIR (fleet-board.py, fleet-sessions.py, manager-menu-guard) and as
 # SUPERVISOR_VAULTS_ROOT (session-scope.py, close-worker.py). Setting either of
 # those established names has no effect here — only OBSIDIAN_ROOT moves this walk.
 OBSIDIAN_ROOT = os.environ.get("OBSIDIAN_ROOT") or os.path.expanduser("~/Documents/Obsidian")

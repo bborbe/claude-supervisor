@@ -220,7 +220,6 @@ server/supervisor.mjs                    the DEPRECATED MCP server — drill scr
 server/policy.json                       bundled approval rules (see README § The approval policy)
 launchd/com.bborbe.fleet-keeper.plist    the fleet keeper — one tick a minute, no Claude session as its parent
 launchd/com.bborbe.rebase-agent.plist    the rebase agent
-launchd/com.bborbe.session-exit-daily.plist  the daily session exit
 docs/fleet-pusher.md                     the cheap wake cadence — now in-process in `bborbe/claude-wrapper`
 ```
 
