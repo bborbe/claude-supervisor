@@ -7,8 +7,8 @@ equivalent can be asserted byte-for-byte rather than "looks right".
 
 | File | What it is |
 |---|---|
-| `corpus/` | A synthetic `scripts/` directory — the walk enumerates every `.py` beside itself, so a fixture taken against the live `scripts/` would change whenever any unrelated script is added or removed. |
-| `capture.py` | Re-runs the Python over a temp copy of the corpus and rewrites `fixtures.json`. Run it before the `.py` is deleted; after that the fixture is the only record. |
+| `corpus/` | A synthetic `scripts/` directory — the walk enumerates every `.py` beside itself, so a fixture taken against the live `scripts/` would change whenever any unrelated script is added or removed. It includes `corpus/transport-read-walk.py`, a copy of the script itself: the walk parses itself too, so its own functions and edges are part of the captured output. |
+| `capture.py` | Re-runs the Python over a temp copy of the corpus and rewrites `fixtures.json`. After `scripts/transport-read-walk.py` is deleted, the corpus copy is the reference. |
 | `fixtures.json` | One case per output shape: `text`, `json`, and a `refusal-unknown-flag` case that argparse owns (exit 2). |
 
 ## What the corpus exercises
