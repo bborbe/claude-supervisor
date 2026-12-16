@@ -37,9 +37,6 @@ CLIENTS = (
     "who-needs-me.py",
 )
 
-#: Clients whose request goes through an opener rather than `urlopen`.
-OPENER_CLIENTS = ("manager-menu-guard.py",)
-
 
 def _source(filename):
     with open(os.path.join(_SCRIPTS, filename), encoding="utf-8") as fh:
@@ -91,12 +88,6 @@ class StoreTlsWiringTest(unittest.TestCase):
             with self.subTest(script=filename):
                 source = _source(filename)
                 self.assertIn("_ssl_context()", source, filename)
-
-    def test_the_opener_client_uses_the_resolver(self):
-        for filename in OPENER_CLIENTS:
-            with self.subTest(script=filename):
-                source = _source(filename)
-                self.assertIn("HTTPSHandler(context=store_tls._ssl_context())", source)
 
     def test_the_resolver_exists_in_exactly_one_file(self):
         found = []

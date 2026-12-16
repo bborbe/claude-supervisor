@@ -171,7 +171,7 @@ def vault_root(vault, root=None):
     vault NAME included) resolves against the caller's cwd"), and `manager-liveness`
     would resolve it against the cwd. Passing the name through unchanged would therefore
     make every read fail and every wake refuse — the fail-closed direction, but wrong.
-    Resolved under `~/Documents/Obsidian`, the convention `manager-menu-guard.py` and
+    Resolved under `~/Documents/Obsidian`, the convention `manager-menu-guard` and
     `who-needs-me.py` already use, with `OBSIDIAN_DIR` as the override.
     """
     if not vault:
