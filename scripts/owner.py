@@ -495,7 +495,14 @@ def vault_root(vault: str) -> str:
         return ""
     if os.path.isabs(vault):
         return vault
-    return _vault_roots().get(vault, "")
+    roots = _vault_roots()
+    if vault in roots:
+        return roots[vault]
+    folded = vault.strip().lower()
+    for name, path in roots.items():
+        if name.strip().lower() == folded:
+            return path
+    return ""
 
 
 def frontmatter(text: str) -> str:

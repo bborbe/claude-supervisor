@@ -1253,6 +1253,10 @@ class VaultRootTest(unittest.TestCase):
         self.o._VAULT_ROOTS = {}
         self.assertEqual("", self.o.vault_root("nope"))
 
+    def test_a_name_matches_case_insensitively(self):
+        self.o._VAULT_ROOTS = {"private-personal": "/p"}
+        self.assertEqual("/p", self.o.vault_root("Private-Personal"))
+
     def test_an_empty_value_is_empty(self):
         self.assertEqual("", self.o.vault_root(""))
 
