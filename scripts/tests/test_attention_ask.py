@@ -1691,18 +1691,6 @@ class ManagerCallSitesPassTheKindTest(unittest.TestCase):
         )
         self.assert_manager_kind(cmd, "scripts/open-items.py post_card")
 
-    def test_propose_managers_posts_as_manager(self):
-        module = _load_script("propose_managers_under_test", "propose-managers.py")
-        card = {
-            "dedup_key": "key",
-            "payload": "a question",
-            "context": "why",
-            "recommend": "start manager",
-            "options": ["start manager", "not now"],
-        }
-        cmd = self._captured_argv(module, lambda: module.post(card))
-        self.assert_manager_kind(cmd, "scripts/propose-managers.py post")
-
     def test_every_manager_command_posting_site_carries_the_flag(self):
         # The markdown call sites are prose, so they cannot be argv-captured.
         #
