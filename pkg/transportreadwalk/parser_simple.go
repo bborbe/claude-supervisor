@@ -85,6 +85,9 @@ func (p *parser) parseTypeAlias() (*Node, bool, error) {
 	}
 	p.next() // type
 	p.next() // alias name
+	if err := p.skipTypeParams(); err != nil {
+		return nil, true, err
+	}
 	if err := p.expectOp("="); err != nil {
 		return nil, true, err
 	}
@@ -96,9 +99,50 @@ func (p *parser) parseTypeAlias() (*Node, bool, error) {
 }
 
 // looksLikeTypeAlias reports whether `type` starts a type-alias statement
-// (`type Name = ...`) rather than naming a variable or a call.
+// (`type Name = ...` or `type Name[T] = ...`) rather than naming a variable or
+// a call.
 func (p *parser) looksLikeTypeAlias() bool {
-	return p.peekAt(1).kind == tokName && p.peekAt(2).kind == tokOp && p.peekAt(2).text == "="
+	if p.peekAt(1).kind != tokName {
+		return false
+	}
+	offset := 2
+	if p.isOpAt(2, "[") {
+		offset = p.afterBracket(2)
+		if offset < 0 {
+			return false
+		}
+	}
+	return p.isOpAt(offset, "=")
+}
+
+// isOpAt reports whether the token at offset is the given operator.
+func (p *parser) isOpAt(offset int, text string) bool {
+	tok := p.peekAt(offset)
+	return tok.kind == tokOp && tok.text == text
+}
+
+// afterBracket returns the offset just past the bracket group starting at
+// offset, or -1 when it is unterminated.
+func (p *parser) afterBracket(offset int) int {
+	depth := 0
+	for {
+		tok := p.peekAt(offset)
+		if tok.kind == tokEOF {
+			return -1
+		}
+		if tok.kind == tokOp {
+			switch tok.text {
+			case "[", "(", "{":
+				depth++
+			case "]", ")", "}":
+				depth--
+				if depth == 0 {
+					return offset + 1
+				}
+			}
+		}
+		offset++
+	}
 }
 
 // skipToLineEnd consumes tokens up to the end of the simple statement (NEWLINE,
@@ -185,6 +229,9 @@ func (p *parser) parseDelete() (*Node, bool, error) {
 		}
 		targets = append(targets, target)
 		if !p.acceptOp(",") {
+			break
+		}
+		if p.atSimpleStmtEnd() {
 			break
 		}
 	}

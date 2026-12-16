@@ -341,6 +341,7 @@ var _ = ginkgo.Describe("walk semantics", func() {
 			"a.py": "def helper():\n" +
 				"    return 1\n" +
 				"type Alias = list[int]\n" +
+				"type GenericAlias[T] = list[T]\n" +
 				"def generic[T](value: T) -> T:\n" +
 				"    return helper()\n" +
 				"class Box[T]:\n" +
@@ -348,7 +349,9 @@ var _ = ginkgo.Describe("walk semantics", func() {
 				"        try:\n" +
 				"            return helper()\n" +
 				"        except* ValueError:\n" +
-				"            return None\n",
+				"            return None\n" +
+				"        finally:\n" +
+				"            del a,\n",
 		})
 		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
 			{FromFile: "a.py", FromFunction: "generic", ToFile: "a.py", ToFunction: "helper"},
