@@ -79,7 +79,11 @@ func LedgerPath() string {
 	if value := os.Getenv("SUPERVISOR_DRIVE_LEDGER"); value != "" {
 		return value
 	}
-	return filepath.Join(serviceStateDir("fleet-drive"), "ledger.json")
+	dir := serviceStateDir("fleet-drive")
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "ledger.json")
 }
 
 // serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME

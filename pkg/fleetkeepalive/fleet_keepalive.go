@@ -24,19 +24,27 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // DefaultLedger is the digest ledger the fleet round appends to.
 //
 // The folder belongs to attention-controller, whose notify job writes it, so the path is
 // that service's own state root — not this one's, and not the shared `~/.claude/state`
-// tree that belongs to the claude-wrapper daemon.
-var DefaultLedger = expandHome(
-	"~/Library/Application Support/attention-controller/fleet-digest/ledger.txt",
-)
+// tree that belongs to the claude-wrapper daemon. `FLEET_DIGEST_STATE_DIR` is the same
+// override `scripts/fleet-digest.py` honours and still wins.
+func DefaultLedger() string {
+	dir := os.Getenv("FLEET_DIGEST_STATE_DIR")
+	if dir == "" {
+		dir = "~/Library/Application Support/attention-controller/fleet-digest"
+	}
+	return filepath.Join(expandHome(dir), "ledger.txt")
+}
 
 var (
 	agePattern    = regexp.MustCompile(`\bage=(\d+)s\b`)
@@ -66,7 +74,7 @@ type Runner struct {
 
 // Run parses args, prints the verdict and returns the exit code.
 func (r *Runner) Run(ctx context.Context, args []string) int {
-	ledger := DefaultLedger
+	ledger := DefaultLedger()
 	for index := 0; index < len(args); index++ {
 		if err := ctx.Err(); err != nil {
 			fmt.Fprintln(r.Out, "unknown")
@@ -188,7 +196,7 @@ func expandHome(path string) string {
 	if !strings.HasPrefix(path, "~/") {
 		return path
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return path
 	}

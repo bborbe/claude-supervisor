@@ -85,9 +85,32 @@ func Key(vault, task string) string {
 	return name + "/" + strings.Join(strings.Fields(task), " ")
 }
 
+// legacyLedgerPath is the pre-move ledger (`~/.claude/state/task-claims.json`), read
+// as a fallback when the moved ledger does not exist yet. Empty on an explicit override.
+func legacyLedgerPath() string {
+	if os.Getenv(LedgerEnv) != "" {
+		return ""
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "task-claims.json")
+}
+
 // Read loads the ledger. An absent file is the empty ledger; a file that exists and
-// does not parse is a LedgerReadError — never an empty map.
+// does not parse is a LedgerReadError — never an empty map. When the moved ledger does
+// not exist yet the pre-move ledger is read instead, so pre-move claims stay visible.
 func Read(path string) (*Ledger, error) {
+	if path == serviceStateDir("task-claims.json") {
+		if legacy := legacyLedgerPath(); legacy != "" {
+			if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+				if _, lerr := os.Stat(legacy); lerr == nil {
+					path = legacy
+				}
+			}
+		}
+	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {

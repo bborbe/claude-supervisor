@@ -97,11 +97,15 @@ SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
 # The task-claim ledger, written only by `claude-wrapper task-claim`. An absent file is the
 # empty ledger; one that exists and will not parse is UNKNOWN, never "no claims".
-TASK_CLAIMS = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.join(
+_DEFAULT_TASK_CLAIMS = os.path.join(
     os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
     "claude-supervisor",
     "task-claims.json",
 )
+TASK_CLAIMS = os.environ.get("SUPERVISOR_TASK_CLAIMS") or _DEFAULT_TASK_CLAIMS
+#: Where the ledger lived before the move off `~/.claude/state`. Read as a fallback so
+#: pre-move claims stay visible; writes never target this path.
+LEGACY_TASK_CLAIMS = os.path.expanduser("~/.claude/state/task-claims.json")
 
 
 
@@ -173,8 +177,15 @@ def load_claims(tasks_dir):
     to catch. Entries are filtered to this vault by basename, so a same-titled task in
     another vault's ledger can never answer for this one.
     """
+    path = TASK_CLAIMS
+    if (
+        path == _DEFAULT_TASK_CLAIMS
+        and not os.path.exists(path)
+        and os.path.exists(LEGACY_TASK_CLAIMS)
+    ):
+        path = LEGACY_TASK_CLAIMS
     try:
-        with open(TASK_CLAIMS, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except FileNotFoundError:
         return {}
