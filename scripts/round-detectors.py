@@ -61,8 +61,8 @@ UNKNOWN = "UNKNOWN"
 #: verdict and store read now live there. `OPERATOR_ASK_CARD_BIN` is the test/host
 #: override (the Makefile `test` target points it at the built binary).
 _OPERATOR_ASK_CARD_BIN_ENV = "OPERATOR_ASK_CARD_BIN"
-_OPERATOR_ASK_CARD_DEFAULT = os.path.expanduser(
-    "~/.local/bin/attention-controller-operator-ask-card")
+_OPERATOR_ASK_CARD_DEFAULT = os.path.join(
+    os.path.expanduser("~"), ".local", "bin", "attention-controller-operator-ask-card")
 
 #: The four verbs whose turn end leaves a session waiting on an operator answer — the
 #: cheap pre-check that decides whether a row needs the Go binary's verdict at all.
