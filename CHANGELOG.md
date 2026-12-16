@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.515.0
 
 - feat: **`scripts/answer-tier.py` is ported to Go and deleted.** `pkg/answertier` + the `claude-wrapper answer-tier` subcommand replace the Python script; the callers (`main.go` ExpectedTier, `main_jobs.go` AnswerTier, `RosterToolServer.AnswerTier`) use the in-process `answerTierResolver` (`answer_tier_inproc.go`) instead of exec'ing it, with `AnswerTierScript` kept as a fallback. 26 Ginkgo specs; fixture vault + `python_parity.json` captured from the Python before deletion. Change set: `pkg/answertier/`, `main_subcmd_answer_tier.go`, `answer_tier_inproc.go`, `main.go`, `main_jobs.go`, `pkg/answer_tier.go`, `pkg/roster_mcp.go`, `scripts/answer-tier.py`, `scripts/tests/test_answer_tier.py`, `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
 
