@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **dead Python-interpreter definitions removed from `pkg/managerliveness/effects.go`.** `defaultPython` and `pythonBinary()` had no non-test caller since the liveness scripts were ported to Go; deleting them leaves the interpreter-identifier probe clean for this file. Change set: `pkg/managerliveness/effects.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
 ## v0.517.0
 
 - feat: **`scripts/jump-link.py` is deleted — every caller now runs `claude-wrapper jump-link`.** The markdown commands, agents, docs, `scripts/who-needs-my-help.py` invokes the Go subcommand instead of `python3 .../scripts/jump-link.py`; `scripts/jump-link.py` and `scripts/tests/test_jump_link.py` are deleted, `scripts/transport-read-check.py` drops its retired `jump-link.py` site, and the README row names the subcommand. Change set: `commands/`, `agents/`, `docs/`, `llms.txt`, `README.md`, `skills/open-items/SKILL.md`, `scripts/who-needs-my-help.py`, `scripts/transport-read-check.py`, `scripts/jump-link.py` (deleted), `scripts/tests/test_jump_link.py` (deleted), `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
