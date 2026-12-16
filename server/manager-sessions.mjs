@@ -6,7 +6,8 @@
 // absent and the cap would never bind. `scripts/gate-owner-filter.py`'s `is_manager()` reads a
 // session with no ledger record AS a manager for the same reason.
 //
-// **The producer is `scripts/fleet-board.py --json`**, which already classifies every
+// **The producer is `fleet-board --json`** (the Go binary `cmd/fleet-board`, installed by
+// `make install-fleet-board`), which already classifies every
 // registry session as manager / worker / unmanaged (rule 1: a name resolving to a
 // `23 Topics` / `24 Goals` page, OR an orange tab colour). Reusing it keeps ONE definition of
 // "manager" for the fleet board and for this cap; a second classifier here would drift from
@@ -20,15 +21,16 @@
 //
 // ⚠️ Read per call, never cached: a spawn decided against a count taken minutes earlier is a
 // decision against a fleet that no longer exists.
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
+import { config } from './config.mjs'
 import { defaultRun } from './cluster-heartbeat.mjs'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-export const BOARD = join(HERE, '..', 'scripts', 'fleet-board.py')
+// ⚠️ The binary comes from `config`, never from `process.env` here: `config.test.mjs` asserts
+// that no module but `config.mjs` reads the environment, so the configuration surface stays
+// enumerable. `fleetBoardCommand` resolves `FLEET_BOARD_BIN` first and falls back to
+// `fleet-board` on PATH, the same resolution `answerPathCommand` uses.
+export const BOARD = config.fleetBoardCommand
 
-// The root's registry name. Mirrors `ROOT_NAME` in `scripts/fleet-board.py`, which owns it.
+// The root's registry name. Mirrors `RootName` in `pkg/fleetboard/grouping.go`, which owns it.
 export const ROOT_NAME = 'Fleet Manager'
 
 // ⚠️ NOT `RUN_TIMEOUT_MS`'s 20 s, and the difference is the whole of one defect. The board walks
@@ -46,28 +48,28 @@ export const COUNT_TIMEOUT_MS = 120_000
 // Why the count could not be taken, in the operator's terms — the cause, never the limit.
 //
 // ⚠️ `managerSessions` used to return a bare `null` and discard `stderr`, so every failure —
-// a timeout, a missing interpreter, a Python traceback — reached the operator as the same
+// a timeout, a missing binary, a crashed reader — reached the operator as the same
 // "the count could not be taken", beside a limit that was usually the stale one. The stderr is
 // the only place the reason lives; dropping it is what made this misdiagnose for hours.
 export function describeCountFailure(proc) {
-  if (!proc) return 'scripts/fleet-board.py could not be started'
+  if (!proc) return 'fleet-board could not be started'
   if (proc.error) {
     // `defaultRun` reports a kill as `status: null` + SIGTERM, so the signal is what tells a
     // timeout apart from a reader that died on its own.
     if (proc.status === null && proc.signal) {
-      return `scripts/fleet-board.py timed out after ${COUNT_TIMEOUT_MS} ms (signal: ${proc.signal})`
+      return `fleet-board timed out after ${COUNT_TIMEOUT_MS} ms (signal: ${proc.signal})`
     }
-    return `scripts/fleet-board.py failed: ${proc.error.message}`
+    return `fleet-board failed: ${proc.error.message}`
   }
   if (proc.status !== 0) {
     const stderr = (proc.stderr || '').trim()
     return (
-      `scripts/fleet-board.py exited with code ${proc.status}` +
+      `fleet-board exited with code ${proc.status}` +
       (proc.signal ? ` (signal: ${proc.signal})` : '') +
       (stderr ? `: ${stderr}` : ' — it wrote nothing to stderr')
     )
   }
-  return 'scripts/fleet-board.py ran but produced no session list'
+  return 'fleet-board ran but produced no session list'
 }
 
 // The live managers' session ids, Fleet Manager excluded — `{ ids, error }`, where `ids: null`
@@ -78,7 +80,7 @@ export function describeCountFailure(proc) {
 // it — a failure the caller cannot describe is one it can only misreport, which is how a 20 s
 // timeout reached the operator as a limit problem.
 export async function managerSessions({ board = BOARD, run = defaultRun } = {}) {
-  const proc = await run(['python3', board, '--json'], { timeoutMs: COUNT_TIMEOUT_MS })
+  const proc = await run([board, '--json'], { timeoutMs: COUNT_TIMEOUT_MS })
   if (!proc || proc.status !== 0) return { ids: null, error: describeCountFailure(proc) }
 
   let parsed

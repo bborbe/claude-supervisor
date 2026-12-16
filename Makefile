@@ -268,10 +268,19 @@ $(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/
 	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
 	go build -o "$(TEST_WRAPPER_BIN)" .
 
-test: check check-server-deps $(TEST_WRAPPER_BIN)
+# `fleet-board` is the Go binary the manager-cap count spawns. Same seam as `CLAUDE_WRAPPER_BIN`:
+# CI has no installed `fleet-board`, so the suite runs against a binary built from this tree and
+# `FLEET_BOARD_BIN` points the server at it.
+TEST_FLEET_BOARD_BIN ?= $(CURDIR)/.test-bin/fleet-board
+
+$(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_FLEET_BOARD_BIN))"
+	go build -o "$(TEST_FLEET_BOARD_BIN)" ./cmd/fleet-board
+
+test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
