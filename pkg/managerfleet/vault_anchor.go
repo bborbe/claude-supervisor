@@ -53,6 +53,7 @@ var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
 type anchorRow struct {
 	id        string
 	kind      string
+	vault     string
 	status    string
 	stopped   bool
 	deferDate string
@@ -61,7 +62,7 @@ type anchorRow struct {
 // anchorFields is the projection load() asks vault-api for. Every field the
 // anchor reads must be named here — a projected row carries only the fields
 // requested, and a missing field arrives empty with no error.
-var anchorFields = []string{"id", "status", "claude_session_id", "defer_date", "stopped"}
+var anchorFields = []string{"id", "vault", "status", "claude_session_id", "defer_date", "stopped"}
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
 //
@@ -145,7 +146,7 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	if !ok || row.kind == "" {
 		return false
 	}
-	page, err := a.Client.Page(ctx, row.kind, row.id)
+	page, err := a.Client.Page(ctx, row.kind, row.id, row.vault)
 	if err != nil {
 		return false
 	}
@@ -179,6 +180,7 @@ func (a *VaultAnchor) load() {
 				a.rows[row.SessionID] = anchorRow{
 					id:        row.ID,
 					kind:      kind,
+					vault:     row.Vault,
 					status:    row.Status,
 					stopped:   row.Stopped,
 					deferDate: row.DeferDate,

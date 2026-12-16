@@ -21,7 +21,7 @@ import (
 // the tree for a call only this resolver makes.
 type VaultScopedTaskLister interface {
 	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
-	Page(ctx context.Context, kind string, id string) (VaultAPIPage, error)
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
 }
 
 // NewVaultAPIAnchoredTaskResolver resolves the anchored task through vault-api
@@ -157,7 +157,7 @@ func (r *vaultAPIAnchoredTaskResolver) resolveFrom(
 			result.Status = row.Status
 			result.DeferDate = row.DeferDate
 			result.Progress = ""
-			page, pageErr := r.client.Page(ctx, "task", row.ID)
+			page, pageErr := r.client.Page(ctx, "task", row.ID, read.vault)
 			if pageErr != nil {
 				continue
 			}

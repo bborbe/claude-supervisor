@@ -316,8 +316,9 @@ type VaultAPIClient interface {
 	// ListRunning returns every row of one kind carrying `running: true`, in full.
 	// Whole rows because the union hands them to rowForItem.
 	ListRunning(ctx context.Context, kind string) ([]VaultAPIRow, error)
-	// Page returns one record's frontmatter and body.
-	Page(ctx context.Context, kind, id string) (VaultAPIPage, error)
+	// Page returns one record's frontmatter and body. vault scopes the read to
+	// one vault (empty leaves the qualifier off).
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
 }
 
 // vaultAPIKindPath maps a row kind to its endpoint segment.
@@ -777,9 +778,14 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 // `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
 // route, which serves the same two fields plus `members` for a topic; the record
 // endpoint answers the list projection, which has neither.
+//
+// vault adds `?vault=<name>` to the request, so a goal or topic id held by more
+// than one vault is resolved to the vault the caller asked for instead of the
+// 409 an unqualified colliding read answers. An empty vault leaves the qualifier
+// off, which is what every task caller that does not know its vault passes.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
-	kind, id string,
+	kind, id, vault string,
 ) (VaultAPIPage, error) {
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
@@ -788,6 +794,9 @@ func (c HTTPVaultAPIClient) Page(
 	path := segment + "/" + url.PathEscape(id)
 	if kind != "task" {
 		path += "/content"
+	}
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
 	}
 	var page VaultAPIPage
 	if err := c.get(ctx, path, &page); err != nil {
