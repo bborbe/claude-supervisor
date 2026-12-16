@@ -38,7 +38,7 @@ export const SESSION_LEDGER_TIMEOUT_MS = 15000
 // Every row the store serves, or `null` when the read could not run.
 //
 // `endpoint` is resolved from `config.attentionStoreUrl` — the same variable and default
-// `session-heartbeat.mjs` and `scripts/session-liveness.py` carry (`ATTENTION_STORE_URL`,
+// `session-heartbeat.mjs` and `scripts/liveness-oracle.py` carry (`ATTENTION_STORE_URL`,
 // else `http://localhost:18080`) — so a store moved once moves everywhere and this file
 // gains no second convention to drift.
 //

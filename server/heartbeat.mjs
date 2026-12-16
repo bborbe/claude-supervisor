@@ -119,9 +119,9 @@ export function stampRecord(dir, { sessionId, pid, mode, source, task, vault, lo
   // rather than vanish.
   //
   // ⚠️ **The list was FOUR readers and is now two, corrected 2026-10-09.** It also cited
-  // `worker-sessions.py:166` and `session-liveness.py:663/693/803`; both files have since left
+  // `worker-sessions.py:166` and `liveness-oracle.py:663/693/803`; both files have since left
   // the raw-stamp path entirely — `worker-sessions.py` reads the session-heartbeat endpoint and
-  // no longer parses a stamp at all, and `session-liveness.py`'s verdict is the endpoint's. The
+  // no longer parses a stamp at all, and `liveness-oracle.py`'s verdict is the endpoint's. The
   // reservation still holds and is still worth the rename; the citations are what rotted, which
   // is why this list is checked against the grep rather than carried forward.
   //

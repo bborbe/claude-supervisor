@@ -13,14 +13,14 @@ disk, refused them, and spawned nothing; applied, the auto-resume gate would hav
 HOLDING and two resumes would have landed on two live conversations.
 
 ⚠️ **This module is the ONE reader of that directory, and it is not the liveness authority.**
-The verdict "is this session id live?" moved to `session-liveness.py`, which reads the
+The verdict "is this session id live?" moved to `liveness-oracle.py`, which reads the
 attention store's `session-heartbeat` endpoint — a session that holds a socket and one that
 holds none (a headless worker, a cluster pod) answer through the same channel there — and
 falls back to **this registry** and the headless heartbeat store when that endpoint is
 unreadable, so a single local process restarting no longer blanks the fleet.
 What stays here is the question the registry is actually good at: **identity** — the name a
 session holds, the names it used to hold, the `cwd` to resume it into, and the pid its socket
-sits on. `session-liveness.py --list --json` imports these functions to join that identity
+sits on. `liveness-oracle.py --list --json` imports these functions to join that identity
 onto the endpoint's live rows, and `restart-worker.py` reads the raw list shape to refuse a
 resume onto the wrong claimant of two.
 
@@ -77,7 +77,7 @@ def _record_start_epoch(proc_start):
 # both far cheaper and bounded.
 #
 # ⚠️ **The cache is PERSISTENT — a file, not a per-process dict — and that is what makes it
-# work.** Every caller is a short-lived process (`session-liveness.py --check` from a manager
+# work.** Every caller is a short-lived process (`liveness-oracle.py --check` from a manager
 # loop, `who-needs-me.py`, `fleet-board.py`), so an in-process dict starts empty on every
 # call and saves nothing at all. Measured 2026-10-04 before this change: ~3 probe processes
 # per second, each making one `ps` that lived ~45 s under load, held **~134 concurrent `ps`

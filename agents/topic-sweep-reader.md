@@ -26,7 +26,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
   boundary violation the split forbids.
 - **Never widen the declared membership.** A goal the caller did not pass you is not yours
   to add, however much it looks like it belongs.
-- **Never probe liveness.** `session-liveness.py` is the caller's read, and the verdicts
+- **Never probe liveness.** `liveness-oracle.py` is the caller's read, and the verdicts
   arrive as an input. A subagent inherits the caller's ancestor chain, so a probe here would
   read a false empty for the caller's own session.
 - **Never act.** No spawning, no resuming, no messaging, no TTS, no nudging.
@@ -50,7 +50,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
    4. **`timestamp`** — the wall-clock string for a tick marker, supplied by the caller.
       **You must not read the clock yourself.**
    5. **The manager verdicts**, as `<topic> → LIVE | ABSENT | UNKNOWN`, from the caller's
-      `session-liveness.py --check` over the **topic page's** `claude_session_id`.
+      `liveness-oracle.py --check` over the **topic page's** `claude_session_id`.
       ⚠️ **Goal managers exist and are an ownership source (2026-11-28), but this slot carries
       only the TOPIC manager's verdict.** A goal's own manager is resolved per goal by
       `takeover-leg.py` at the act leg, never by a blanket probe here — so a goal page's

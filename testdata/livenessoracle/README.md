@@ -5,15 +5,15 @@ Captured from `scripts/liveness-oracle.py` before it is ported.
 ## ⚠️ Read this before estimating the port
 
 **`liveness-oracle.py` is a 227-line shim, not a script.** It loads the 1,822-line
-`session-liveness.py`, replaces that module's `check()` with one that asks the Go
+`liveness-oracle.py`, replaces that module's `check()` with one that asks the Go
 oracle endpoint, and hands the rest of the CLI — `--list`, `--list --json`, the
 `--endpoint` / `--dir` / `--heartbeat-dir` overrides — to the original `main()`.
 Its own docstring says PR 4 deletes both files and the suites then stub the wrapper
 endpoint directly.
 
-**Scope settled in the owning task: re-point, do not port `session-liveness.py`.**
+**Scope settled in the owning task: re-point, do not port `liveness-oracle.py`.**
 The Go subcommand serves the verdict path (`--check`) from the oracle. `--list` and
-`--list --json` stay on `session-liveness.py` and belong to whichever task ports that
+`--list --json` stay on `liveness-oracle.py` and belong to whichever task ports that
 file. So this fixture pins the whole of what a re-point has to preserve, and nothing
 about `--list`.
 
@@ -44,9 +44,9 @@ honours the `?session=` filter. Five rows: one `live`, one `not-live`, one
 `malformed`, and two sharing the `dddddddd` prefix so the 8-character `--check`
 exercises the ambiguous branch.
 
-The fallback path — an UNKNOWN oracle verdict delegating to `session-liveness.py`'s
+The fallback path — an UNKNOWN oracle verdict delegating to `liveness-oracle.py`'s
 own store read — is **not** captured here. It cannot be made deterministic without a
-store fixture, and it is `session-liveness.py`'s behaviour rather than the shim's.
+store fixture, and it is `liveness-oracle.py`'s behaviour rather than the shim's.
 A re-point that drops the fallback is a behaviour change and must say so in the PR.
 
 ## Re-capture
