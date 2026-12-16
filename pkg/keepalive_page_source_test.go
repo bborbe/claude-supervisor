@@ -161,6 +161,6 @@ func (l *twoVaultLister) ListVault(_ context.Context, _, vault string) ([]VaultA
 	return l.good, nil
 }
 
-func (l *twoVaultLister) Page(context.Context, string, string) (VaultAPIPage, error) {
+func (l *twoVaultLister) Page(context.Context, string, string, string) (VaultAPIPage, error) {
 	return VaultAPIPage{}, nil
 }
