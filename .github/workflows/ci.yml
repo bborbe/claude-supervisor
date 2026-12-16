@@ -9,7 +9,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Go suite (~3m40s) + precommit (~5m45s) run ~10m15s end-to-end; 10 min cancelled
+    # the job at the bound. 15 min leaves ~4m45s of headroom.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       # The server suites import the Agent SDK, so `node --test server/*.test.mjs` cannot

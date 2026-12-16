@@ -2,14 +2,15 @@
 
 ## Verdict
 
-**Feasible, with the wrapper-owned spawn path unproven.** A WezTerm tab can attach to an
-interactive `claude` running in a PTY held by a multiplexer the wrapper does not own (a hand-run
-`tmux` session), a turn typed through the tab is visible to the wrapper through the transcript and
-the registry, a message written to the PTY while the child is generating is queued by the TUI and
-lands only after the turn closes, and `generating`/`idle` can be derived from the transcript's last
-turn marker. What is **not** proven is the wrapper itself spawning the multiplexer and holding the
-master side — the prototype ran a hand-run `tmux` session, not a wrapper-spawned one. That arm is
-the first follow-up.
+**Feasible — the wrapper-owned spawn path is measured (2026-12-16).** A WezTerm tab can attach to an
+interactive `claude` running in a PTY held by a multiplexer the wrapper owns and spawned, a turn
+typed through the tab is visible to the wrapper through the transcript and the registry, a message
+written to the PTY while the child is generating is queued by the TUI and lands only after the turn
+closes, and `generating`/`idle` can be derived from the transcript's last turn marker. The
+wrapper-owned arm was measured on 2026-12-16 (see § Wrapper-owned spawn path): `Spawn` with
+`"multiplexer":"tmux"` starts a foreground `tmux -D -S <socket>` server as the daemon's child, the
+session appears on the roster, a WezTerm tab attaches to it, and a turn typed through the tab lands
+in the session-id-bound transcript.
 
 ## Evidence
 
@@ -21,6 +22,34 @@ Measured on 2026-12-15 on this machine: tmux 3.8a (`/opt/homebrew/bin/tmux`), We
 - `tmux new-session -d -s pty-spike -x 200 -y 50 -c /tmp/pty-spike "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_EXECPATH -u CLAUDE_CODE_FORCE_SESSION_PERSISTENCE claude --permission-mode default"` — the interactive TUI rendered in the tmux pane.
 - `wezterm cli spawn --window-id 1 --cwd /tmp/pty-spike -- tmux attach -t pty-spike` — created pane 105 (window 1, tab 77) attached to the tmux session and showing the TUI. A first attempt with `--window-id 2` was refused by the `spawn-route-guard` hook: window 2 is the role map's `Hold` window; window 1 is `Direct`.
 - A turn typed through the attached tab — `wezterm cli send-text --pane-id 105 --no-paste 'Reply with only the word OK'`, Enter sent with `tmux send-keys -t pty-spike Enter` — landed in the transcript `~/.claude/projects/-private-tmp-pty-spike/9dd7d964-4b44-4724-b969-9b14009951fb.jsonl`: `user` at 2026-12-15T18:11:22.596Z, `assistant` "OK" at 18:11:30.660Z.
+
+### Wrapper-owned spawn path (measured 2026-12-16)
+
+Measured on a second daemon (`/tmp/cw-pty-bin -listen localhost:18099 -state-dir /tmp/cw-pty-state
+-attention-url ""`, all ticks disabled), spawned by `POST /api/1.0/sessions` with
+`{"cwd":"/tmp/pty-spike","multiplexer":"tmux","label":"pty-probe"}`.
+
+- **Spawn and parent pid.** `201 Created` returned session `9e08d7c7-f9d0-4b6c-a6b6-9bead92347df`
+  with `multiplexer: {kind: tmux, socket: /tmp/cw-pty-state/<id>/mux.sock, server_pid: 15718,
+  session_name: cw-<id>}`. `ps -o pid,ppid -p 15718` → `15718 11993` (`tmux -D -S <socket>`), and
+  11993 is the daemon pid. A daemonizing `tmux new-session -d` server reparents to pid 1 and fails
+  this check; the foreground server (`-D`, exit-empty off) keeps the daemon as parent.
+- **Roster and record.** `GET /api/1.0/sessions` listed the id; `GET /api/1.0/sessions/<id>` answered
+  `200`; `/tmp/cw-pty-state/<id>/record.json` carried `child_pid: 15718` and the same
+  `multiplexer` object (socket + server_pid + session_name). The pane ran `claude` 2.1.346
+  (`--session-id <id>`).
+- **WezTerm attach and typed turn.** `wezterm cli spawn --window-id 1 --cwd /tmp/pty-spike --
+  tmux -S <socket> attach -t cw-<id>` created pane 22 showing the TUI. `tmux list-clients` showed
+  client pid 23197 (`tmux … attach`) on the session, whose parent is `wezterm-gui` pid 20089;
+  `tmux display-message -p '#{pid}'` returned 15718, the recorded server_pid.
+  `wezterm cli send-text --pane-id 22 --no-paste 'Reply with only the word OK'` plus
+  `tmux -S <socket> send-keys -t cw-<id> Enter` landed in
+  `~/.claude/projects/-private-tmp-pty-spike/9e08d7c7-f9d0-4b6c-a6b6-9bead92347df.jsonl`:
+  `user` at 2026-12-15T23:05:47.398Z, `assistant` "OK" at 23:05:50.442Z.
+- **Lifecycle.** `DELETE /api/1.0/sessions/<id>` answered 204 and killed the multiplexer server;
+  `Adopt` re-registers a surviving PTY record from the same socket/server pid after a daemon
+  restart. State derivation for PTY children is the transcript-watcher follow-up; until it lands
+  the session reads `idle` once the pane exists.
 
 ### What the wrapper can see
 
@@ -52,7 +81,7 @@ The wrapper's headless design rests on the child's stream-json event stream; a T
 | `result`-driven sequencer | No — `Run` refuses unless `PendingTurns == 0` and state is `idle`/`starting`, subscribes to the child's event stream, and advances on `isTurnClosed(event, expected)` (a `result` event). No event stream → no advance signal. | `pkg/macros.go` 189, 222 `Run` |
 | inbox turn-boundary queue | No — `inboxDeliverableLocked` requires `State == StateIdle && pendingTurns == 0` and writes at a turn boundary driven by `applyResult`. | `pkg/supervisor_inbox.go` 232, 271 |
 
-The spawn path itself is headless-only: `Spawn` → `startChild` → `buildArgs` execs `claude` with `--print --verbose --input-format stream-json --output-format stream-json --include-partial-messages`, a daemon-held stdin FIFO and an events file (`pkg/supervisor.go` 377, 946, 1233). Tab spawns today go through `wezterm cli spawn` (`pkg/tab_spawn.go`), where WezTerm owns the PTY; the sanctioned `POST /api/1.0/open` opens task/goal/topic rows (`docs/open-endpoint.md`), not a tab attached to a foreign PTY. Hand-run `wezterm cli spawn` is refused for the role map's `Hold` window by the `spawn-route-guard` hook.
+The spawn path was headless-only: `Spawn` → `startChild` → `buildArgs` execs `claude` with `--print --verbose --input-format stream-json --output-format stream-json --include-partial-messages`, a daemon-held stdin FIFO and an events file (`pkg/supervisor.go` 377, 946, 1233). `SpawnOptions.Multiplexer` now routes to `spawnPTY` (`pkg/pty_spawn.go`): a foreground `tmux -D -S <socket>` server (Setsid, parent pid the daemon) plus `tmux new-session -d` running the interactive launcher/claude with `--session-id <id>`, recorded in `SessionRecord.Multiplexer` and registered in `s.sessions`. Tab spawns still go through `wezterm cli spawn` (`pkg/tab_spawn.go`), where WezTerm owns the PTY; the sanctioned `POST /api/1.0/open` opens task/goal/topic rows (`docs/open-endpoint.md`), not a tab attached to a foreign PTY. Hand-run `wezterm cli spawn` is refused for the role map's `Hold` window by the `spawn-route-guard` hook.
 
 ## Cost
 

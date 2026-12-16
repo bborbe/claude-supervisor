@@ -1118,11 +1118,9 @@ func newSessionCensusTickWith(
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
 		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
-		Kills: func() *int {
-			return sessioncensus.StartupKills(
-				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
-			)
-		},
+		// The startup-kill counter reads the wrapper log incrementally: only the
+		// bytes appended since the previous tick are parsed, not the whole log.
+		KillsPath: expandHome("~/Library/Logs/claude-wrapper/stderr.log"),
 		Pusher: sessioncensus.PushgatewayPusher{
 			URL: *flags.pushgateway,
 			Credentials: sessioncensus.TeamVaultCredentials{
