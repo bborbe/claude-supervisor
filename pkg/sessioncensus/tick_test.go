@@ -258,6 +258,30 @@ var _ = ginkgo.Describe("partial: a bounded read degrades to a marked partial pu
 		gomega.Expect(body).NotTo(gomega.ContainSubstring(`claude_fleet_rows{`))
 	})
 
+	ginkgo.It("publishes the same startup-kill count as the full scan from the incremental reader", func() {
+		logPath := filepath.Join(ginkgo.GinkgoT().TempDir(), "census.log")
+		pusher := &recordingPusher{}
+		wrapperLog := filepath.Join(ginkgo.GinkgoT().TempDir(), "wrapper.log")
+		writeStartupKillLines(wrapperLog, 50, 10)
+		tick := &Tick{
+			Source: snapshotFunc(func(_ context.Context) (Snapshot, error) {
+				return censusSnapshot("s1"), nil
+			}),
+			Tokens:      fastTokenReader(),
+			Pusher:      pusher,
+			LogPath:     logPath,
+			KillsPath:   wrapperLog,
+			Now:         fixedGetter(),
+			Interval:    DefaultInterval,
+			PushTimeout: time.Second,
+		}
+
+		gomega.Expect(tick.Tick(context.Background())).To(gomega.Succeed())
+		gomega.Expect(pusher.count()).To(gomega.Equal(1))
+		gomega.Expect(pusher.body(0)).To(gomega.ContainSubstring("claude_fleet_startup_kills 5"))
+		gomega.Expect(*StartupKills(wrapperLog, fixedCensusClock)).To(gomega.Equal(5))
+	})
+
 	ginkgo.It("does not start when the interval is zero", func() {
 		calls := 0
 		tick := &Tick{
