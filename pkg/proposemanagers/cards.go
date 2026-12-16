@@ -185,7 +185,11 @@ func (r *runner) runPost(cards []candidate, free *int, capLimit *int, now string
 		}
 		itemID := r.postCard(built)
 		if itemID != "" {
-			_, _ = r.writeState(item, itemID, now)
+			if _, err := r.writeState(item, itemID, now); err != nil {
+				fmt.Fprintf(r.errOut, "  ❌ %s: %v\n", item.Goal, err)
+				failed++
+				continue
+			}
 			posted++
 			fmt.Fprintf(r.out, "  posted: %s\n", itemID)
 		} else {
