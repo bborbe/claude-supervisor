@@ -10,8 +10,8 @@
 // process is left to `waitpid` and the session's exit status stops existing by
 // construction — `137` is a value only a *parent* can read.
 //
-// ⚠️ The Python exit-record observer (`session-exit-record.py`) is retired and the wrapper
-// records exits itself, so the inner command carries no exit trap, start marker or observer.
+// ⚠️ The Python per-pane exit observer is retired and the wrapper records exits itself, so
+// the inner command carries no exit trap, start marker or observer.
 
 import { shellEnvExports, shellQuote } from './spawn-mode.mjs'
 
