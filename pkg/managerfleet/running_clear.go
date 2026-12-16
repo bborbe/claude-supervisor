@@ -47,6 +47,13 @@ func (c VaultCLIRunningClearer) ClearRunning(
 		// A leading dash would be parsed as an option by vault-cli's flag parser.
 		return errors.Wrapf(ctx, os.ErrInvalid, "subject must not start with '-'")
 	}
+	if strings.TrimSpace(vault) == "" {
+		return errors.Wrapf(ctx, os.ErrInvalid, "empty vault")
+	}
+	if strings.HasPrefix(vault, "-") {
+		// The vault reaches argv as a flag value; a leading dash would be parsed as an option.
+		return errors.Wrapf(ctx, os.ErrInvalid, "vault must not start with '-'")
+	}
 	binary := c.Binary
 	if binary == "" {
 		binary = "vault-cli"

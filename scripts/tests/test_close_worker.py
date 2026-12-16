@@ -697,6 +697,40 @@ class TestCliRefusals(unittest.TestCase):
             done.stdout + done.stderr,
         )
 
+    def test_a_manager_close_clears_running_on_the_subject_page(self):
+        """The stop signal is the page's `running: false` — no `.stopped` marker."""
+        vault = os.path.join(self.tmp, "goal-vault")
+        os.makedirs(os.path.join(vault, "24 Goals"))
+        page = os.path.join(vault, "24 Goals", "Some Goal.md")
+        with open(page, "w", encoding="utf-8") as fh:
+            fh.write("---\nrunning: true\n---\n")
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        fake = os.path.join(bindir, "vault-cli")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "if len(sys.argv) > 1 and sys.argv[1] == 'config':\n"
+                "    print('[]')\n"
+                "    sys.exit(0)\n"
+                "p = %r\n"
+                "s = open(p, encoding='utf-8').read().replace('running: true', 'running: false')\n"
+                "open(p, 'w', encoding='utf-8').write(s)\n" % page
+            )
+        os.chmod(fake, 0o755)
+        self._registry(pid=999999, entrypoint="sdk-cli")
+        self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
+        with open(os.path.join(self.manager_dir, f"{SID}.json"), "w", encoding="utf-8") as fh:
+            json.dump({"subject": "Some Goal", "branch": "goal", "vault": vault}, fh)
+        done = self._run(bin_dir=bindir)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(page, encoding="utf-8") as fh:
+            self.assertIn("running: false", fh.read())
+        self.assertFalse(
+            os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped"))
+        )
+
     def test_a_live_worker_blocks_a_manager_close(self):
         """A manager with a live spawned worker refuses, naming the worker.
 
