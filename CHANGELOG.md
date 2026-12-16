@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a wrapper-owned PTY session's exit is recorded by the wrapper with its signal and sender.** `watchPTY` recovers the killing signal from the reaped wait status (`signalFromExitErr`) so a signalled tab exit records `signal=SIGKILL` instead of `unavailable(no-wait-status)`, and new specs pin the tab exit record (`kind=`, `signal=`, `sender=`, `writer=wrapper`, `session=<tab sid>`) for a Stop-killed and a naturally-exited PTY session. Change set: `pkg/pty_spawn.go`, `pkg/pty_exit_record_test.go`, `CHANGELOG.md`. Task: 223ff240-d8a0-430a-835c-0c26c300ee73
+
 ## v0.506.2
 
 - fix: **the CI `test` job's `timeout-minutes` is raised from 10 to 15** so the ~10m15s Go + precommit run no longer cancels at the bound (PR runs `49616262633`, `49630432497`, `49640674359`, `49657034612` cancelled at 10m12s–10m16s; master runs `49683493172`/`49682130832` passed in 9m53s/9m49s and `49679363399`/`49733984115` cancelled at 10m12s/10m15s). Change set: `.github/workflows/ci.yml`, `CHANGELOG.md`. Task: 9c5f77dc-2c2f-4eb9-aff2-5a19f5d0997c
