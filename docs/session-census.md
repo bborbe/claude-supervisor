@@ -86,6 +86,13 @@ twelfth, `claude_session_census_partial`, is the run marker.
 `unknown`, `parked`, `held` — a missing state as `0`, so a zero-absent tick still emits `absent=0`.
 Coverage is `live/(live+absent+unknown)`; `parked` and `held` are excluded from the denominator.
 
+`claude_fleet_startup_kills` is counted incrementally: `StartupKillReader` remembers the wrapper
+log's file identity and the byte offset of the last complete line, and each tick reads only the
+bytes appended since the previous tick. A replaced or truncated log re-reads from byte 0, a new
+local day restarts the count (the timestamp check already excludes the previous day's lines), and
+a trailing line with no newline yet stays unread until it is complete. The pure `StartupKills`
+remains the full-scan reference for parity tests.
+
 ## Bounds
 
 Each bound is named, never "reasonable".
