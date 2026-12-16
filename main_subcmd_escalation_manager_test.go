@@ -61,6 +61,16 @@ func runEscalationManagerCase(test escalationManagerCase, envKeys []string) {
 		gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
 	}
 
+	// No Python interpreter is available to the run: PATH holds only shims whose
+	// `python3` exits 127, so a port that shelled out to `scripts/escalation-manager.py`
+	// could not pass parity.
+	bin := filepath.Join(dir, "no-python-bin")
+	gomega.Expect(os.MkdirAll(bin, 0o700)).To(gomega.Succeed())
+	for _, name := range []string{"python", "python3"} {
+		gomega.Expect(os.WriteFile(filepath.Join(bin, name),
+			[]byte("#!/bin/sh\nexit 127\n"), 0o700)).To(gomega.Succeed())
+	}
+
 	saved := map[string]*string{}
 	for _, key := range envKeys {
 		if value, ok := os.LookupEnv(key); ok {
@@ -84,6 +94,7 @@ func runEscalationManagerCase(test escalationManagerCase, envKeys []string) {
 		gomega.Expect(os.Setenv(key, strings.ReplaceAll(value, "<ROOT>", dir))).
 			To(gomega.Succeed())
 	}
+	gomega.Expect(os.Setenv("PATH", bin)).To(gomega.Succeed())
 
 	var stdout, stderr bytes.Buffer
 	exit := escalationmanager.Run(test.Argv, &stdout, &stderr)
@@ -103,7 +114,7 @@ var _ = ginkgo.Describe("escalation-manager parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
 		envKeys := []string{
 			"HOME", "SESSIONS_DIR", "SUPERVISOR_SESSIONS_DIR", "PROJECTS_DIR", "OBSIDIAN_DIR",
-			"MANAGER_LIVENESS_STATE_DIR", "CLAUDE_WRAPPER_BIN", "TZ",
+			"MANAGER_LIVENESS_STATE_DIR", "CLAUDE_WRAPPER_BIN", "TZ", "PATH",
 		}
 		for _, test := range loadEscalationManagerCases() {
 			runEscalationManagerCase(test, envKeys)
