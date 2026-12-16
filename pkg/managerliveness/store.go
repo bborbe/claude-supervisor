@@ -35,14 +35,22 @@ func (r *Runner) path(name, ext string) string {
 	return filepath.Join(r.Config.StateDir, name+"."+ext)
 }
 
-// StanddownMarkerPath is where this subject's deliberate-end marker lives.
+// StanddownMarkerPath is where this subject's legacy deliberate-end marker lives.
+// The stop path no longer writes it — it is read as a fallback and removed by
+// `--clear` / `--clear-standdown`.
+func StanddownMarkerPath(stateDir, subject, branch string) string {
+	return filepath.Join(stateDir, slug(subject, branch)+".stopped")
+}
+
+// ResetEpochPath is where the stop path records the `.reset` epoch the next arm
+// consumes to start a fresh cadence sample.
 //
 // Exported so a caller that only REPORTS the path — `claude-wrapper
 // task-standdown --dry-run` — derives it the same way the write does. A second
 // copy of the slug rule is how a dry-run starts naming a file the real write
 // never touches, which would make the dry-run evidence worth nothing.
-func StanddownMarkerPath(stateDir, subject, branch string) string {
-	return filepath.Join(stateDir, slug(subject, branch)+".stopped")
+func ResetEpochPath(stateDir, subject, branch string) string {
+	return filepath.Join(stateDir, slug(subject, branch)+".reset")
 }
 
 // SubjectStopped reports whether this subject's stand-down marker is present —
