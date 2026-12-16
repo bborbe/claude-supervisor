@@ -29,7 +29,6 @@ type Doc struct {
 	CoverageOK     bool              `json:"coverage_ok"`
 	CoverageErrors []string          `json:"coverage_errors"`
 	Order          []string          `json:"order"`
-	ExitRecord     any               `json:"exit_record"`
 }
 
 // RegistryRecords reads the session registry through the plugin's single reader —
@@ -58,15 +57,14 @@ func RegistryRecords(reg *sessionidentity.Registry) (Registry, bool) {
 
 // BuildDocInput is the assembled state the document is rendered from.
 type BuildDocInput struct {
-	Registry   Registry
-	Rows       []Row
-	Tree       [][]string
-	Order      []string
-	URLs       []*string
-	Details    map[string]string
-	Fresh      map[string]bool
-	Heartbeat  map[string]bool
-	ExitRecord any
+	Registry  Registry
+	Rows      []Row
+	Tree      [][]string
+	Order     []string
+	URLs      []*string
+	Details   map[string]string
+	Fresh     map[string]bool
+	Heartbeat map[string]bool
 }
 
 // BuildDoc assembles the document and runs both coverage controls. Pure.
@@ -143,7 +141,6 @@ func BuildDoc(in BuildDocInput) Doc {
 		CoverageOK:     len(errors) == 0,
 		CoverageErrors: errors,
 		Order:          order,
-		ExitRecord:     in.ExitRecord,
 	}
 }
 
