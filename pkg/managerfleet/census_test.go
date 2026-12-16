@@ -694,3 +694,46 @@ var _ = Describe("Census", func() {
 		Expect(string(decoded["managers"])).To(Equal("[]"))
 	})
 })
+
+var _ = Describe("subject page disagreement", func() {
+	ctx := context.Background()
+
+	It("takes the subject's status from the index when the page says otherwise", func() {
+		// The page on disk says completed; the index row says in_progress. The
+		// census reads the index, so the row must NOT close on "goal page is
+		// completed" — a reader that still parsed the page would.
+		f := newFleet()
+		f.goal("Split Goal", "completed")
+		f.task("Open Task", "Split Goal", "status: in_progress\nphase: execution\n")
+		f.manager("s-split", "goal", "Split Goal", testVault)
+		f.rows.put("goal", pkg.VaultAPIRow{
+			Title: "Split Goal", Vault: testVault, Status: "in_progress",
+		})
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-split")
+		Expect(row.Bucket).NotTo(Equal(managerfleet.BucketReadyClose))
+		Expect(row.Reason).NotTo(Equal("goal page is completed"))
+	})
+
+	It("takes the subject's status from the index when the index says completed", func() {
+		// The reverse direction: the page says in_progress, the index row says
+		// completed. A reader that ignored the index would see a runnable task.
+		f := newFleet()
+		f.goal("Index Closed Goal", "in_progress")
+		f.task("Leftover Task", "Index Closed Goal", "status: next\nphase: planning\n")
+		f.manager("s-index-closed", "goal", "Index Closed Goal", testVault)
+		f.rows.put("goal", pkg.VaultAPIRow{
+			Title: "Index Closed Goal", Vault: testVault, Status: "completed",
+		})
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-index-closed")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketReadyClose))
+		Expect(row.Reason).To(Equal("goal page is completed"))
+	})
+})
