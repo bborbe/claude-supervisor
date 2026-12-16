@@ -354,4 +354,18 @@ var _ = ginkgo.Describe("walk semantics", func() {
 			{FromFile: "a.py", FromFunction: "method", ToFile: "a.py", ToFunction: "helper"},
 		}))
 	})
+
+	ginkgo.It("stops a number literal before a following keyword and handles CRLF", func() {
+		report := walk(map[string]string{
+			"a.py": "def helper():\n" +
+				"    return 1\n" +
+				"def caller():\n" +
+				"    x = 1if True else 2\r\n" +
+				"    y = \"line \\\r\ncontinued\"\r\n" +
+				"    return f\"{f'{helper()}'}\"\r\n",
+		})
+		gomega.Expect(sortedEdges(report.Edges)).To(gomega.Equal([]transportreadwalk.Edge{
+			{FromFile: "a.py", FromFunction: "caller", ToFile: "a.py", ToFunction: "helper"},
+		}))
+	})
 })

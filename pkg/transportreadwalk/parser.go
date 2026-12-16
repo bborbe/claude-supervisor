@@ -238,8 +238,8 @@ func (p *parser) parseDecorated() ([]*Node, error) {
 }
 
 // parseDef parses a function definition, including its parameters, return
-// annotation and body. The caller has already consumed `def` (and `async`, when
-// the definition is an async one).
+// annotation and body. The caller has already consumed `async` when the
+// definition is an async one.
 func (p *parser) parseDef(decorators []*Node) (*Node, error) {
 	if err := p.expectName("def"); err != nil {
 		return nil, err

@@ -289,12 +289,26 @@ func (t *tokenizer) lexString(prefix string) (token, error) {
 	return token{kind: tokString, text: prefix + t.src[start:t.pos]}, nil
 }
 
+// skipEscape advances past a backslash escape in a string body, including a
+// CRLF line continuation (`\` + `\r\n`).
+func (t *tokenizer) skipEscape() {
+	if t.pos+2 < len(t.src) && t.src[t.pos+1] == '\r' && t.src[t.pos+2] == '\n' {
+		t.pos += 3
+		t.line++
+		return
+	}
+	if t.pos+1 < len(t.src) && t.src[t.pos+1] == '\n' {
+		t.line++
+	}
+	t.pos += 2
+}
+
 // scanPlainBody advances past the body of a non-f string literal.
 func (t *tokenizer) scanPlainBody(q byte, triple bool) error {
 	for t.pos < len(t.src) {
 		c := t.src[t.pos]
 		if c == '\\' {
-			t.pos += 2
+			t.skipEscape()
 			continue
 		}
 		if c == q {
@@ -327,7 +341,7 @@ func (t *tokenizer) scanFStringBody(q byte, triple bool) error {
 	for t.pos < len(t.src) {
 		c := t.src[t.pos]
 		if c == '\\' {
-			t.pos += 2
+			t.skipEscape()
 			continue
 		}
 		if c == q {
@@ -480,11 +494,20 @@ func (t *tokenizer) scanExprChar(
 
 // scanNestedString skips a string literal nested inside an f-string field.
 func (t *tokenizer) scanNestedString(q byte) error {
+	return t.scanNestedLiteral("", q)
+}
+
+// scanNestedLiteral skips a nested string literal, honouring the prefix: a
+// nested f-string has its own replacement fields.
+func (t *tokenizer) scanNestedLiteral(prefix string, q byte) error {
 	triple := t.pos+2 < len(t.src) && t.src[t.pos+1] == q && t.src[t.pos+2] == q
 	if triple {
 		t.pos += 3
 	} else {
 		t.pos++
+	}
+	if strings.ContainsAny(prefix, "fF") {
+		return t.scanFStringBody(q, triple)
 	}
 	return t.scanPlainBody(q, triple)
 }
@@ -499,29 +522,88 @@ func (t *tokenizer) scanExprName() error {
 	word := t.src[start:t.pos]
 	if t.pos < len(t.src) && (t.src[t.pos] == '\'' || t.src[t.pos] == '"') &&
 		isStringPrefix(word) {
-		return t.scanNestedString(t.src[t.pos])
+		return t.scanNestedLiteral(word, t.src[t.pos])
 	}
 	return nil
 }
 
-// lexNumber reads a number literal (hex, float, exponent, underscore, imaginary).
+// lexNumber reads a number literal: hex/octal/binary integers, decimal floats
+// with an optional exponent, and the imaginary `j` suffix. It stops at the
+// first character that cannot continue the literal, so `1if` tokenizes as `1`
+// then `if` the way Python does.
 func (t *tokenizer) lexNumber() token {
 	start := t.pos
-	for t.pos < len(t.src) {
-		c := t.src[t.pos]
-		if (c == 'e' || c == 'E') && t.pos+1 < len(t.src) &&
-			(t.src[t.pos+1] == '+' || t.src[t.pos+1] == '-') {
-			t.pos += 2
-			continue
+	if t.pos+1 < len(t.src) && t.src[t.pos] == '0' {
+		if tok, ok := t.lexBasedNumber(start); ok {
+			return tok
 		}
-		if isDigit(c) || isIdentChar(c) || c == '.' {
-			t.pos++
-			continue
-		}
-		break
+	}
+	t.scanDigits(isDigit)
+	if t.pos < len(t.src) && t.src[t.pos] == '.' {
+		t.pos++
+		t.scanDigits(isDigit)
+	}
+	t.scanExponent()
+	if t.pos < len(t.src) && (t.src[t.pos] == 'j' || t.src[t.pos] == 'J') {
+		t.pos++
 	}
 	return token{kind: tokNumber, text: t.src[start:t.pos]}
 }
+
+// lexBasedNumber handles the 0x / 0o / 0b integer prefixes.
+func (t *tokenizer) lexBasedNumber(start int) (token, bool) {
+	var accept func(byte) bool
+	switch t.src[t.pos+1] {
+	case 'x', 'X':
+		accept = isHexDigit
+	case 'o', 'O':
+		accept = isOctalDigit
+	case 'b', 'B':
+		accept = isBinaryDigit
+	default:
+		return token{}, false
+	}
+	t.pos += 2
+	t.scanDigits(accept)
+	return token{kind: tokNumber, text: t.src[start:t.pos]}, true
+}
+
+// scanExponent consumes an exponent (`e`/`E`, optional sign, digits) when it is
+// well formed.
+func (t *tokenizer) scanExponent() {
+	if t.pos >= len(t.src) || (t.src[t.pos] != 'e' && t.src[t.pos] != 'E') {
+		return
+	}
+	next := t.pos + 1
+	if next < len(t.src) && (t.src[next] == '+' || t.src[next] == '-') {
+		next++
+	}
+	if next >= len(t.src) || !isDigit(t.src[next]) {
+		return
+	}
+	t.pos = next
+	t.scanDigits(isDigit)
+}
+
+// scanDigits consumes digits accepted by accept, plus underscore separators.
+func (t *tokenizer) scanDigits(accept func(byte) bool) {
+	for t.pos < len(t.src) {
+		c := t.src[t.pos]
+		if accept(c) || c == '_' {
+			t.pos++
+			continue
+		}
+		return
+	}
+}
+
+func isHexDigit(c byte) bool {
+	return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func isOctalDigit(c byte) bool { return c >= '0' && c <= '7' }
+
+func isBinaryDigit(c byte) bool { return c == '0' || c == '1' }
 
 // operators, longest first so `**=` wins over `**` and `*`.
 var operators = []string{

@@ -9,7 +9,9 @@ which is the script this fixture was captured from — the walk parses itself to
 its own functions and edges are part of the captured output.
 
 The Go port's parity test replays every case in `fixtures.json` against a staged
-copy of the corpus and asserts identical stdout, stderr and exit code.
+copy of the corpus and asserts identical stderr and exit code, byte-identical stdout
+for the text and refusal cases, and stdout equality with the JSON `edges`/`reached`
+arrays compared sorted.
 
 Usage:
     python3 -I testdata/transportreadwalk/capture.py
