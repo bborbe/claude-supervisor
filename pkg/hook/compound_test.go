@@ -982,3 +982,101 @@ var _ = Describe("git -C through the registry", func() {
 			To(BeTrue())
 	})
 })
+
+var _ = Describe("GitCheckoutAllows", func() {
+	root := tempRepo(map[string]string{})
+	roots := []string{root}
+
+	DescribeTable("approves only a path restore under the roots",
+		func(values []string, allowed bool) {
+			Expect(hook.GitCheckoutAllows(values, roots)).To(Equal(allowed))
+		},
+		Entry("a bare path restore", []string{"-C", root, "checkout", "--", "a.go"}, true),
+		Entry("a path restore from a ref",
+			[]string{"-C", root, "checkout", "origin/master", "--", "CHANGELOG.md"}, true),
+		Entry("a path restore from a commit",
+			[]string{"-C", root, "checkout", "68a8f158", "--", "pkg/a.go"}, true),
+		Entry("--theirs with a separator",
+			[]string{"-C", root, "checkout", "--theirs", "--", "CHANGELOG.md"}, true),
+		Entry("--theirs without a separator",
+			[]string{"-C", root, "checkout", "--theirs", "CHANGELOG.md"}, false),
+		Entry("a branch creation", []string{"-C", root, "checkout", "-b", "feat/x"}, false),
+		Entry("a branch switch with no separator",
+			[]string{"-C", root, "checkout", "master"}, false),
+		Entry("two commit-ishes",
+			[]string{"-C", root, "checkout", "HEAD", "origin/master", "--", "a.go"}, false),
+		Entry("a patch flag",
+			[]string{"-C", root, "checkout", "-p", "--", "a.go"}, false),
+		Entry("a path with a dot-dot",
+			[]string{"-C", root, "checkout", "--", "../etc/passwd"}, false),
+		Entry("an absolute path",
+			[]string{"-C", root, "checkout", "--", "/etc/passwd"}, false),
+		Entry("a path starting with a dash",
+			[]string{"-C", root, "checkout", "--", "-x"}, false),
+		Entry("a bad git option",
+			[]string{"-C", root, "checkout", "--output=/tmp/x", "--", "a.go"}, false),
+		Entry("a directory outside the roots",
+			[]string{"-C", "/tmp", "checkout", "--", "a.go"}, false),
+		Entry("no -C operand", []string{"checkout", "--", "a.go"}, false),
+		Entry("no paths after the separator",
+			[]string{"-C", root, "checkout", "--"}, false),
+	)
+})
+
+var _ = Describe("gh triage shape guards", func() {
+	DescribeTable("approves only a read-only run list",
+		func(values []string, allowed bool) {
+			Expect(hook.GhRunReadAllows(values)).To(Equal(allowed))
+		},
+		Entry("run list", []string{"-R", "bborbe/x", "run", "list"}, true),
+		Entry("run list with json and limit",
+			[]string{"-R", "bborbe/x", "run", "list", "--limit", "6", "--json", "databaseId"}, true),
+		Entry("run list with a branch filter",
+			[]string{"-R", "bborbe/x", "run", "list", "--branch", "feat/x"}, true),
+		Entry("run view is not this shape",
+			[]string{"-R", "bborbe/x", "run", "view", "1"}, false),
+		Entry("--web", []string{"-R", "bborbe/x", "run", "list", "--web"}, false),
+		Entry("a traversal repo", []string{"-R", "../x", "run", "list"}, false),
+		Entry("a positional operand",
+			[]string{"-R", "bborbe/x", "run", "list", "extra"}, false),
+	)
+
+	DescribeTable("approves only the draft-to-ready flip",
+		func(values []string, allowed bool) {
+			Expect(hook.GhReadyAllows(values)).To(Equal(allowed))
+		},
+		Entry("ready", []string{"-R", "bborbe/x", "pr", "ready", "12"}, true),
+		Entry("a foreign repo", []string{"-R", "other/x", "pr", "ready", "12"}, false),
+		Entry("a non-numeric PR", []string{"-R", "bborbe/x", "pr", "ready", "x"}, false),
+		Entry("an extra flag", []string{"-R", "bborbe/x", "pr", "ready", "12", "--undo"}, false),
+		Entry("no -R", []string{"pr", "ready", "12"}, false),
+	)
+
+	DescribeTable("approves only a title edit",
+		func(values []string, allowed bool) {
+			Expect(hook.GhEditTitleAllows(values)).To(Equal(allowed))
+		},
+		Entry("a title", []string{"-R", "bborbe/x", "pr", "edit", "12", "--title", "fix: thing"}, true),
+		Entry("a title equals form",
+			[]string{"-R", "bborbe/x", "pr", "edit", "12", "--title=fix: thing"}, true),
+		Entry("a body edit", []string{"-R", "bborbe/x", "pr", "edit", "12", "--body", "text"}, false),
+		Entry("a label edit",
+			[]string{"-R", "bborbe/x", "pr", "edit", "12", "--add-label", "do-not-merge"}, false),
+		Entry("a foreign repo", []string{"-R", "other/x", "pr", "edit", "12", "--title", "t"}, false),
+	)
+
+	DescribeTable("approves only a PR comment",
+		func(values []string, allowed bool) {
+			Expect(hook.GhCommentAllows(values)).To(Equal(allowed))
+		},
+		Entry("a body file in /tmp",
+			[]string{"-R", "bborbe/x", "pr", "comment", "12", "--body-file", "/tmp/b.md"}, true),
+		Entry("a body", []string{"-R", "bborbe/x", "pr", "comment", "12", "--body", "hi"}, true),
+		Entry("a body file outside /tmp",
+			[]string{"-R", "bborbe/x", "pr", "comment", "12", "--body-file", "/etc/passwd"}, false),
+		Entry("--edit-last",
+			[]string{"-R", "bborbe/x", "pr", "comment", "12", "--edit-last", "--body", "hi"}, false),
+		Entry("a foreign repo",
+			[]string{"-R", "other/x", "pr", "comment", "12", "--body", "hi"}, false),
+	)
+})
