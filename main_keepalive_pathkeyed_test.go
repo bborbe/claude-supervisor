@@ -53,7 +53,8 @@ var _ = ginkgo.Describe("resolveStalledPage", func() {
 		}}
 		vaults := []pkg.Vault{{Name: "v1", Path: root}}
 
-		row, kind, vaultName, found := resolveStalledPage(ctx, index, vaults, "Index Task")
+		row, kind, vaultName, found, err := resolveStalledPage(ctx, index, vaults, "Index Task")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(kind).To(gomega.Equal("task"))
 		gomega.Expect(vaultName).To(gomega.Equal("v1"))
@@ -61,7 +62,8 @@ var _ = ginkgo.Describe("resolveStalledPage", func() {
 		gomega.Expect(row.Path).To(gomega.Equal(filepath.Join(root, "25 Tasks", "Index Task.md")))
 
 		// The disk-only page is invisible: the client's answer is the only one.
-		_, _, _, diskFound := resolveStalledPage(ctx, index, vaults, "Disk Only Task")
+		_, _, _, diskFound, diskErr := resolveStalledPage(ctx, index, vaults, "Disk Only Task")
+		gomega.Expect(diskErr).NotTo(gomega.HaveOccurred())
 		gomega.Expect(diskFound).To(gomega.BeFalse())
 	})
 
@@ -69,7 +71,7 @@ var _ = ginkgo.Describe("resolveStalledPage", func() {
 		index := stalledRowsIndex{byKind: map[string][]pkg.VaultAPIRow{
 			"goal": {{ID: "g1", Title: "Ship It", Path: "/vault/24 Goals/Ship It.md"}},
 		}}
-		_, kind, _, found := resolveStalledPage(
+		_, kind, _, found, _ := resolveStalledPage(
 			ctx, index, []pkg.Vault{{Name: "v1", Path: "/vault"}}, "Ship It",
 		)
 		gomega.Expect(found).To(gomega.BeTrue())
@@ -78,10 +80,11 @@ var _ = ginkgo.Describe("resolveStalledPage", func() {
 
 	ginkgo.It("treats an index outage as not found rather than as a stale tab", func() {
 		index := stalledRowsIndex{err: pkg.ErrVaultAPIUnavailable}
-		_, _, _, found := resolveStalledPage(
+		_, _, _, found, err := resolveStalledPage(
 			ctx, index, []pkg.Vault{{Name: "v1", Path: "/vault"}}, "Anything",
 		)
 		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
@@ -117,6 +120,23 @@ var _ = ginkgo.Describe("stalledRowsForSession", func() {
 			"--task", "Index Task",
 			"--dir", "/vault/25 Tasks",
 		))
+	})
+
+	ginkgo.It("reports an index outage as cannot-tell, not as no page", func() {
+		run := func(_ context.Context, _ ...string) (string, int, error) {
+			ginkgo.Fail("the script must not run when the index is unreadable")
+			return "", 0, nil
+		}
+		index := stalledRowsIndex{err: pkg.ErrVaultAPIUnavailable}
+		rows := stalledRowsForSession(
+			ctx, run, index,
+			[]pkg.Vault{{Name: "v1", Path: "/vault"}},
+			"abcd1234-full-session-id",
+			fleetSnapshotRow{StallCount: 2, TaskFile: "Index Task"},
+		)
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Verdict).To(gomega.Equal("cannot-tell"))
+		gomega.Expect(rows[0].Task).To(gomega.Equal("Index Task"))
 	})
 
 	ginkgo.It("skips a manager page the index resolves as a goal", func() {
