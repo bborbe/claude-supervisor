@@ -1102,9 +1102,12 @@ func newStalledTabRows(
 		if err != nil {
 			return nil, err
 		}
+		// ONE listing per tick: without it every stalled session re-listed each
+		// vault and kind, which is N × 3 × vaults whole-vault downloads per tick.
+		listing := newStalledPageListing(pages)
 		rows := make([]pkg.StalledTab, 0, len(sessions))
 		for _, sessionID := range sortedKeys(sessions) {
-			rows = append(rows, stalledRowsForSession(ctx, run, pages, vaults, sessionID, sessions[sessionID])...)
+			rows = append(rows, stalledRowsForSession(ctx, run, listing, vaults, sessionID, sessions[sessionID])...)
 		}
 		return rows, nil
 	}
@@ -1171,7 +1174,16 @@ func stalledRowsForSession(
 	// field at all). `filepath.Dir` on it yields "." — which made both manager-page
 	// exclusions dead code and passed `--dir .` to the script. The page must be
 	// RESOLVED by name across the configured vaults first.
-	page, kind, vaultName, found := resolveStalledPage(ctx, pages, vaults, row.TaskFile)
+	page, kind, vaultName, found, lookupErr := resolveStalledPage(ctx, pages, vaults, row.TaskFile)
+	if lookupErr != nil {
+		// An outage is "cannot tell", never "no page": skipping the row would
+		// report a stalled tab as healthy.
+		return []pkg.StalledTab{{
+			SessionID: sessionID,
+			Task:      strings.TrimSpace(row.TaskFile),
+			Verdict:   "cannot-tell",
+		}}
+	}
 	if !found || kind != "task" {
 		// A goal or topic page is never a restart candidate: restart-worker.py
 		// refuses busy-target, so a card for one is noise about a session nobody
@@ -1216,16 +1228,20 @@ func resolveStalledPage(
 	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 	name string,
-) (pkg.VaultAPIRow, string, string, bool) {
+) (pkg.VaultAPIRow, string, string, bool, error) {
+	var lookupErr error
 	for _, kind := range []string{"task", "goal", "topic"} {
 		for _, vault := range vaults {
 			if ctx.Err() != nil {
-				return pkg.VaultAPIRow{}, "", "", false
+				return pkg.VaultAPIRow{}, "", "", false, ctx.Err()
 			}
 			row, found, err := pkg.RowByTitle(ctx, pages, kind, vault.Name, name)
 			if err != nil {
-				// An outage is "cannot tell", not "no page": the caller skips the row
-				// rather than reporting a stale tab as healthy.
+				// Remember the outage: it is "cannot tell", not "no page", and the
+				// caller must not read it as a healthy tab.
+				if lookupErr == nil {
+					lookupErr = err
+				}
 				continue
 			}
 			if found {
@@ -1235,9 +1251,49 @@ func resolveStalledPage(
 				if !filepath.IsAbs(row.Path) && strings.TrimSpace(vault.Path) != "" {
 					row.Path = filepath.Join(vault.Path, row.Path)
 				}
-				return row, kind, vault.Name, true
+				return row, kind, vault.Name, true, nil
 			}
 		}
 	}
-	return pkg.VaultAPIRow{}, "", "", false
+	return pkg.VaultAPIRow{}, "", "", false, lookupErr
+}
+
+// stalledPageListing memoises ListVault per (kind, vault) for ONE tick, so the
+// stall-clock leg lists each vault and kind once instead of once per stalled
+// session.
+type stalledPageListing struct {
+	inner pkg.VaultTaskRows
+	rows  map[string][]pkg.VaultAPIRow
+	errs  map[string]error
+}
+
+func newStalledPageListing(inner pkg.VaultTaskRows) *stalledPageListing {
+	return &stalledPageListing{
+		inner: inner,
+		rows:  map[string][]pkg.VaultAPIRow{},
+		errs:  map[string]error{},
+	}
+}
+
+func (l *stalledPageListing) ListVault(
+	ctx context.Context,
+	kind, vault string,
+) ([]pkg.VaultAPIRow, error) {
+	key := kind + "\x00" + vault
+	if rows, ok := l.rows[key]; ok {
+		return rows, nil
+	}
+	if err, ok := l.errs[key]; ok {
+		return nil, err
+	}
+	if l.inner == nil {
+		return nil, pkg.ErrVaultAPIUnavailable
+	}
+	rows, err := l.inner.ListVault(ctx, kind, vault)
+	if err != nil {
+		l.errs[key] = err
+		return nil, err
+	}
+	l.rows[key] = rows
+	return rows, nil
 }
