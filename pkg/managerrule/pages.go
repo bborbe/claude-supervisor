@@ -38,10 +38,12 @@ func vaultDirs() []string {
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		full := filepath.Join(root, entry.Name())
+		info, err := os.Stat(full)
+		if err != nil || !info.IsDir() {
 			continue
 		}
-		out = append(out, filepath.Join(root, entry.Name()))
+		out = append(out, full)
 	}
 	sort.Strings(out)
 	return out
@@ -158,6 +160,7 @@ func BoundedLastColour(path string, window, cap int) (string, bool) {
 	}
 	end := size
 	var read int64
+	var carry []byte
 	for end > 0 && read < int64(cap) {
 		start := end - int64(window)
 		if start < 0 {
@@ -168,8 +171,18 @@ func BoundedLastColour(path string, window, cap int) (string, bool) {
 			return "", false
 		}
 		read += end - start
+		if len(carry) > 0 {
+			chunk = append(chunk, carry...)
+		}
+		lines := bytes.Split(chunk, []byte("\n"))
+		if start > 0 && len(lines) > 0 {
+			carry = append([]byte(nil), lines[0]...)
+			lines = lines[1:]
+		} else {
+			carry = nil
+		}
 		colour := ""
-		for _, line := range bytes.Split(chunk, []byte("\n")) {
+		for _, line := range lines {
 			if !bytes.Contains(line, []byte(`"agent-color"`)) {
 				continue
 			}
