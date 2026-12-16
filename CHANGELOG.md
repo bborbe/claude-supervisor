@@ -10,7 +10,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **the session census counts startup kills incrementally — only the bytes appended to the wrapper log since the previous tick.** `StartupKillReader` remembers the file identity and the byte offset of the last complete line and resumes there, instead of re-scanning the whole 2.3 GB wrapper log on every 60 s tick (`sessioncensus.StartupKills` was 19.53 % of a 60 s CPU profile, 2026-12-14 profile 003). A replaced or truncated log re-reads from byte 0, a new local day restarts the count, and a trailing line with no newline yet stays unread at the offset until it is complete. `Tick.KillsPath` wires the incremental reader; the pure `StartupKills` stays the full-scan reference. Change set: `pkg/sessioncensus/startup_kills.go`, `pkg/sessioncensus/tick.go`, `main_jobs.go`, their tests, `docs/session-census.md`, `CHANGELOG.md`. Task: b402797c-29a0-48ae-af1a-360adc00c2cc
 - feat: **`manager-menu-footer.py` deleted — the manager-pane modal-footer instrument is Go (`claude-wrapper manager-menu-footer`).** `pkg/menufooter` now carries the CLI (live sweep, `--fixture`, `--self-test`, `--json`) and `pkg/managerrule` carries the manager-arm rule shared by the sweep; existing pure helpers reused. SC2 on real input: Python and Go produce byte-identical self-test, fixture (text and JSON), live sweep and JSON outputs, including the unreadable-mux refusal and exit 1; parity fixture captured from Python before deletion at `pkg/menufooter/testdata/cli.json`. SC3: path-anchored mentions outside CHANGELOG = 0. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+
 
 ## v0.506.1
 
@@ -21,7 +23,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## v0.506.0
 
 - feat: **the worker keep-alive decides in Go, and its Python is deleted.** `pkg.WorkerKeepaliveDecider` ports `scripts/worker-keepalive.py`'s ladder rung for rung — terminal / operator-stop / parked / defer / no-open-boxes / goal-or-topic owner / no-recorded-id / liveness / progress-capped resume — and `newWorkerDecisions` calls it instead of execing the script. The record half was already native (`pkg/worker_keepalive_record.go`) and keeps writing the Python's ledger shape, so the cap counts across the cutover. Parity is pinned by `pkg/worker_keepalive_parity_test.go`, which pins the Go verdicts to the 12 recorded Python expectations and goes red when the Go predicate is broken. `Dir` accepts the absolute tasks folder the tick resolves (`resolve-folders.py`) as-is rather than nesting it under `VaultPath`; the record path re-probes the session LIVE, the owner walk reads each subject page's recorded session id (`PageOwnership`) and mirrors `keeper_detail` (a `cannot-tell` rung answers `cannot-tell`, only a HANDS_UP cause continues), and the topic map is casefolded, first-declaring-wins and fails closed on an unreadable page. `scripts/worker-keepalive.py` and `scripts/tests/test_worker_keepalive.py` are deleted; `keeper-census.py` reports the worker leg as compiled-in, and `test_standdown_order.py` / `test_defer_date.py` drop their now-Go coverage. Task: 363d206c-f21c-414c-bd63-08d228b84491
-
 
 ## v0.505.0
 
