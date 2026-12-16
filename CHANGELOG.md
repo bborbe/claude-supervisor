@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.507.4
 
 - fix: **`pkg/sessionholds` resolves its default store through `pkg/statehome`, so a tilde-valued `XDG_STATE_HOME` expands like the Python scripts.** The holds CLI no longer reads/writes a cwd-relative path under a `~/...` `XDG_STATE_HOME` that `pkg/sweepgate` and `pkg/managerfleet` never see; the legacy path uses the passwd-fallback home too. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 - fix: **the XDG path form is default-expanding everywhere and Go tilde-expands `XDG_STATE_HOME`.** Instruction paths use `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/...` and the Python payload recipes resolve `XDG_STATE_HOME` before `expanduser`; `pkg/statehome`, `pkg/state_root.go` and `pkg/sessionidentity` expand a leading `~` in `XDG_STATE_HOME` like Python's `expanduser`; `pkg/managerfleet/close_deps.go` drops the dead `envPathDefault` helper and fixes its doc comments. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
