@@ -220,7 +220,7 @@ func sweep(deps MainDeps) ([]SweepRow, int, bool, string) {
 	}
 	paths, _ := filepath.Glob(filepath.Join(deps.SessionsDir(), "*.json"))
 	sort.Strings(paths)
-	var found []SweepRow
+	found := []SweepRow{}
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
 		if err != nil {

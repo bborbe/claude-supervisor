@@ -59,6 +59,23 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 		Expect(run([]string{"--fixture", missing}, menufooter.MainDeps{})).To(Equal(replacePath(fixture["missing_fixture"], "/tmp/nope.txt", missing)))
 	})
 
+	It("exits 0 with an empty sweep when a valid fleet has zero manager panes", func() {
+		deps := menufooter.MainDeps{
+			PaneList:    func() (map[string]string, string) { return map[string]string{}, "" },
+			ReadPane:    func(string) ([]string, bool) { return nil, true },
+			Index:       func() *fleetboard.VaultIndex { return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{}) },
+			SessionsDir: func() string { return GinkgoT().TempDir() },
+			ManagerArm:  func(map[string]any, *fleetboard.VaultIndex) string { return "" },
+		}
+		got := run(nil, deps)
+		Expect(got.RC).To(Equal(0))
+		Expect(got.Out).To(ContainSubstring("manager panes read: 0"))
+		gotJSON := run([]string{"--json"}, deps)
+		Expect(gotJSON.RC).To(Equal(0))
+		Expect(gotJSON.Out).To(ContainSubstring(`"manager_panes": 0`))
+		Expect(gotJSON.Out).To(ContainSubstring(`"rows": []`))
+	})
+
 	It("calls the pane list once on a failure and reports timeout wording", func() {
 		calls := 0
 		deps := menufooter.MainDeps{
