@@ -100,7 +100,7 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 		feed, err := ReadFeed(ctx, fallbackConfig(), fixedNow)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(feed).To(gomega.HaveKey("feed-session-permission"))
-		gomega.Expect(IsOpenGate(feed["feed-session-permission"], GateContext{})).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(context.Background(), feed["feed-session-permission"], GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("degrades an unreachable store to a replayed feed", func() {
@@ -121,7 +121,7 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 			fixedNow)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(feed).To(gomega.HaveKey("s1"))
-		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(context.Background(), feed["s1"], GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("degrades a malformed JSON record to no record", func() {
@@ -151,7 +151,7 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 		gomega.Expect(feed).To(gomega.HaveKey("s1"))
 		gomega.Expect(feed["s1"].ItemID).To(gomega.Equal("i1"))
 		gomega.Expect(feed["s1"].Replayed).To(gomega.BeFalse())
-		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(context.Background(), feed["s1"], GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("drops a store item whose mechanism has no kind", func() {
@@ -193,41 +193,41 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 			fixedNow)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(feed["s1"].State).To(gomega.Equal("answered"))
-		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(context.Background(), feed["s1"], GateContext{})).To(gomega.BeFalse())
 	})
 })
 
 var _ = ginkgo.Describe("classifies a feed record", func() {
 	ginkgo.It("refuses an answered record as a gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{State: "answered", Kind: "permission"}, GateContext{})).
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{State: "answered", Kind: "permission"}, GateContext{})).
 			To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses an idle record as a gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{State: "open", Kind: "idle"}, GateContext{})).
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{State: "open", Kind: "idle"}, GateContext{})).
 			To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a rendered Stop panel as a gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
 			State: "open", Kind: "question", Event: "Stop",
 		}, GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a later-on closer as a gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
 			State: "open", Kind: "question", Detail: "later (on CI)",
 		}, GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("normalises entities before the parked-verb test", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
 			State: "open", Kind: "question", Detail: "later&nbsp;(on CI)",
 		}, GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("accepts a raised gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
 			State: "open", Kind: "permission", Detail: "Allow?",
 		}, GateContext{})).To(gomega.BeTrue())
 	})
@@ -258,39 +258,39 @@ var _ = ginkgo.Describe("resolves liveness", func() {
 	beat := func(string) (bool, bool) { return true, true }
 
 	ginkgo.It("reports an empty id as none", func() {
-		gomega.Expect(LivenessOf("", registry, feed, noBeat)).To(gomega.Equal(LivenessNone))
+		gomega.Expect(LivenessOf(context.Background(), "", registry, feed, noBeat)).To(gomega.Equal(LivenessNone))
 	})
 
 	ginkgo.It("reports a live registry record live", func() {
-		gomega.Expect(LivenessOf("live", registry, feed, noBeat)).
+		gomega.Expect(LivenessOf(context.Background(), "live", registry, feed, noBeat)).
 			To(gomega.Equal(LivenessLive))
 	})
 
 	ginkgo.It("reports a waiting registry record parked", func() {
-		gomega.Expect(LivenessOf("waiting", registry, feed, noBeat)).
+		gomega.Expect(LivenessOf(context.Background(), "waiting", registry, feed, noBeat)).
 			To(gomega.Equal(LivenessParked))
 	})
 
 	ginkgo.It("reports a gated registry record parked", func() {
-		gomega.Expect(LivenessOf("gated", registry, feed, beat)).
+		gomega.Expect(LivenessOf(context.Background(), "gated", registry, feed, beat)).
 			To(gomega.Equal(LivenessParked))
 	})
 
 	ginkgo.It("falls through to the heartbeat for a headless worker", func() {
-		gomega.Expect(LivenessOf("headless", registry, feed, beat)).
+		gomega.Expect(LivenessOf(context.Background(), "headless", registry, feed, beat)).
 			To(gomega.Equal(LivenessLive))
-		gomega.Expect(LivenessOf("headless", registry, feed, noBeat)).
+		gomega.Expect(LivenessOf(context.Background(), "headless", registry, feed, noBeat)).
 			To(gomega.Equal(LivenessNone))
 	})
 
 	ginkgo.It("prefers live over parked over none across the id set", func() {
 		ids := []string{"dead", "waiting"}
-		gomega.Expect(LivenessOfSet(ids, registry, feed, noBeat)).
+		gomega.Expect(LivenessOfSet(context.Background(), ids, registry, feed, noBeat)).
 			To(gomega.Equal(LivenessParked))
 		ids = []string{"dead", "live"}
-		gomega.Expect(LivenessOfSet(ids, registry, feed, noBeat)).
+		gomega.Expect(LivenessOfSet(context.Background(), ids, registry, feed, noBeat)).
 			To(gomega.Equal(LivenessLive))
-		gomega.Expect(LivenessOfSet([]string{"dead"}, registry, feed, noBeat)).
+		gomega.Expect(LivenessOfSet(context.Background(), []string{"dead"}, registry, feed, noBeat)).
 			To(gomega.Equal(LivenessNone))
 	})
 })

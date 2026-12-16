@@ -367,3 +367,119 @@ func GhRuleReadable(words []string) bool {
 	}
 	return len(rest) >= 2 && ghRuleReadVerbs[rest[0]][rest[1]]
 }
+
+// ghRunReadValue and ghRunReadBool are the flags `gh run list` accepts as a read.
+var (
+	ghRunReadValue = map[string]bool{
+		"--branch": true, "-b": true, "--limit": true, "-L": true, "--json": true,
+		"-q": true, "--jq": true, "-t": true, "--template": true, "--status": true,
+		"-s": true, "--workflow": true, "-w": true, "--event": true, "-e": true,
+		"--user": true, "-u": true, "--commit": true, "-c": true, "--created": true,
+		"--repo": true, "-R": true,
+	}
+	ghRunReadBool = map[string]bool{"--all": true, "--no-color": true}
+)
+
+// GhRunReadAllows reports whether the invocation is a read-only workflow-run query:
+// `gh [-R <owner>/<repo>] run list …` with a literal flag set. Any owner is allowed
+// (nothing writes); --web and --watch are refused, as is any other operand or flag.
+func GhRunReadAllows(values []string) bool {
+	index := 0
+	if len(values) >= 2 && (values[0] == "-R" || values[0] == "--repo") {
+		if !ghRepoOK(values[1]) {
+			return false
+		}
+		index = 2
+	}
+	if len(values) < index+2 || values[index] != "run" || values[index+1] != "list" {
+		return false
+	}
+	return ghRunReadArgs(values[index+2:])
+}
+
+// ghRunReadArgs validates the flags of a read-only `gh run list` query.
+func ghRunReadArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		value := args[i]
+		if ghRunReadBool[value] {
+			continue
+		}
+		if ghRunReadValue[value] {
+			if i+1 >= len(args) {
+				return false
+			}
+			if (value == "-R" || value == "--repo") && !ghRepoOK(args[i+1]) {
+				return false
+			}
+			i++
+			continue
+		}
+		if !ghRunReadEqualsOK(value) {
+			return false
+		}
+	}
+	return true
+}
+
+// ghRunReadEqualsOK validates a `--flag=value` form of a known run-list read flag.
+func ghRunReadEqualsOK(value string) bool {
+	if !strings.HasPrefix(value, "--") || !strings.Contains(value, "=") {
+		return false
+	}
+	name, val, _ := strings.Cut(value, "=")
+	if !ghRunReadValue[name] && !ghRunReadBool[name] {
+		return false
+	}
+	return name != "--repo" || ghRepoOK(val)
+}
+
+// GhReadyAllows reports whether the invocation is the approved draft→ready flip:
+// `gh -R bborbe/<repo> pr ready <N>` with no other flags. Reversible (`gh pr ready
+// --undo`) and strictly weaker than the create shape already approved.
+func GhReadyAllows(values []string) bool {
+	return len(values) == 5 &&
+		values[0] == "-R" && ghOwnRepo.MatchString(values[1]) &&
+		values[2] == "pr" && values[3] == "ready" && allDigits(values[4])
+}
+
+// GhEditTitleAllows reports whether the invocation edits only a PR's title:
+// `gh -R bborbe/<repo> pr edit <N> --title <text>`. Any other flag (body, labels,
+// base, reviewer, --web) falls through, so the guard cannot publish text or
+// retarget the PR.
+func GhEditTitleAllows(values []string) bool {
+	if len(values) < 6 || values[0] != "-R" || !ghOwnRepo.MatchString(values[1]) ||
+		values[2] != "pr" || values[3] != "edit" || !allDigits(values[4]) {
+		return false
+	}
+	rest := values[5:]
+	if len(rest) == 2 && rest[0] == "--title" && rest[1] != "" {
+		return true
+	}
+	return len(rest) == 1 && strings.HasPrefix(rest[0], "--title=") &&
+		strings.TrimPrefix(rest[0], "--title=") != ""
+}
+
+// GhCommentAllows reports whether the invocation posts one comment on a PR:
+// `gh -R bborbe/<repo> pr comment <N> (--body <text> | --body-file <tmp>)`.
+// Comments on a PR are explicitly allowed by the rules; a body file must be a
+// literal /tmp scratch path (it is published), and every other flag (--edit-last,
+// --delete-last, --create-if-none, --web) falls through.
+func GhCommentAllows(values []string) bool {
+	if len(values) < 6 || values[0] != "-R" || !ghOwnRepo.MatchString(values[1]) ||
+		values[2] != "pr" || values[3] != "comment" || !allDigits(values[4]) {
+		return false
+	}
+	rest := values[5:]
+	if len(rest) == 2 && (rest[0] == "--body" || rest[0] == "-b") && rest[1] != "" {
+		return true
+	}
+	if len(rest) == 2 && (rest[0] == "--body-file" || rest[0] == "-F") && TmpTarget(rest[1]) {
+		return true
+	}
+	if len(rest) == 1 && strings.HasPrefix(rest[0], "--body=") &&
+		strings.TrimPrefix(rest[0], "--body=") != "" {
+		return true
+	}
+	return len(rest) == 1 && strings.HasPrefix(rest[0], "--body-file=") &&
+		TmpTarget(strings.TrimPrefix(rest[0], "--body-file="))
+}
