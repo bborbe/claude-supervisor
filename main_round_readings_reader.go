@@ -77,7 +77,7 @@ func (r *roundReadingsReader) Body(ctx context.Context, name string) (string, er
 	if !ok {
 		return "", errors.Errorf(ctx, "no task row named %q", name)
 	}
-	page, err := r.client.Page(ctx, "task", id)
+	page, err := r.client.Page(ctx, "task", id, r.vault.Name)
 	if err != nil {
 		return "", err
 	}
