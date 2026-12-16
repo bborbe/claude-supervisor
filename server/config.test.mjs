@@ -78,6 +78,9 @@ test('the config object is a frozen, complete surface', () => {
     // ⚠️ The spawn's own handover, read here so `heartbeat.mjs` need not consult the environment:
     // a server running inside a headless worker stands its self-stamp down on this value.
     'workerMode',
+    // The binary the manager-cap count spawns (`cmd/fleet-board`) — same seam as the other
+    // command fields above, read here so `manager-sessions.mjs` need not consult the environment.
+    'fleetBoardCommand',
   ]) {
     assert.ok(key in config, `config.${key} is missing — the surface must be enumerable`)
   }
