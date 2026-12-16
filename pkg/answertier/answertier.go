@@ -462,7 +462,8 @@ func ledgerOf(ctx context.Context, inputs Inputs) pkg.SpawnLedger {
 	if inputs.Ledger != nil {
 		return inputs.Ledger(ctx)
 	}
-	return pkg.ReadSpawnLedger(
+	return pkg.ReadSpawnLedgerContext(
+		ctx,
 		os.Getenv("ATTENTION_STORE_URL"),
 		pkg.SpawnLedgerDefaultTimeout,
 		io.Discard,
