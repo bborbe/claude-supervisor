@@ -235,6 +235,13 @@ type VaultAPIRow struct {
 	// TaskType is the page's `task_type:` — the marker that says a record was
 	// agent-minted, which the unclaimable scan requires before it counts a row.
 	TaskType string `json:"task_type"`
+	// TaskIdentifier, RequiredDecision and WideReachDecision are the three task
+	// fields the decision resolver reads, typed on vault-api's `TaskItem` since
+	// v0.79.0. TaskIdentifier is the raw frontmatter value (empty when the page
+	// never recorded one), never the slug ID falls back to.
+	TaskIdentifier    string `json:"task_identifier"`
+	RequiredDecision  string `json:"required_decision"`
+	WideReachDecision string `json:"wide_reach_decision"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -277,6 +284,16 @@ func (p VaultAPIPage) TopicTags() string {
 		return strings.Join(parts, " ")
 	}
 	return fmt.Sprint(value)
+}
+
+// VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
+// serves it: the two record fields the decision resolver joins on plus the
+// byte-exact body the ack binds to.
+type VaultAPIDecision struct {
+	Name          string `json:"name"`
+	RelatedTask   string `json:"related_task"`
+	AckedRevision string `json:"acked_revision"`
+	Body          string `json:"body"`
 }
 
 // VaultAPIClient answers the flagged tick's two questions: which rows are
@@ -786,6 +803,33 @@ func (c HTTPVaultAPIClient) Page(
 		return VaultAPIPage{}, err
 	}
 	return page, nil
+}
+
+// Decision returns one `40 Decisions` record by its filename stem in vault.
+//
+// found is false for a 404: the record does not exist in that vault, or the vault
+// is not one the decisions route serves (the route serves only vault-api's primary
+// vault, so a record in another vault answers 404 here). Every other failure —
+// transport, 5xx, an undecodable body — remains an outage (isVaultAPIOutage:
+// ErrVaultAPIUnavailable, ErrVaultAPITimeout, ErrVaultAPIConnectionRefused or
+// ErrVaultAPIUnreachable) so a broken index cannot read as "no such record".
+func (c HTTPVaultAPIClient) Decision(
+	ctx context.Context,
+	name, vault string,
+) (VaultAPIDecision, bool, error) {
+	path := "decisions/" + url.PathEscape(name)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	var decision VaultAPIDecision
+	ok, err := c.getOptional(ctx, path, &decision)
+	if err != nil {
+		return VaultAPIDecision{}, false, err
+	}
+	if !ok {
+		return VaultAPIDecision{}, false, nil
+	}
+	return decision, true, nil
 }
 
 // get performs one GET and decodes the JSON body into out.

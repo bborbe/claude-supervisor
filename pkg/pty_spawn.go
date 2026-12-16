@@ -380,18 +380,29 @@ func (s *supervisor) watchPTY(
 		}
 	}
 	var exitCode *int
+	var exitSignal syscall.Signal
 	if cmd != nil {
-		_ = cmd.Wait()
+		err := cmd.Wait()
 		code := 0
 		if cmd.ProcessState != nil {
 			code = cmd.ProcessState.ExitCode()
 		}
 		exitCode = &code
+		// ⚠️ ExitCode() collapses a signal kill to -1. The signal itself lives only
+		// in the WaitStatus, and this is the only place that holds it — the same
+		// rule `watch` applies to a headless child. Without it a signalled PTY
+		// session records `signal=unavailable(no-wait-status)`.
+		exitSignal = signalFromExitErr(err)
 	}
 	s.mutex.RLock()
 	c := s.sessions[id]
 	s.mutex.RUnlock()
 	if c != nil {
+		if exitSignal != 0 {
+			c.mutex.Lock()
+			c.exitSignal = exitSignal
+			c.mutex.Unlock()
+		}
 		c.reap(exitCode)
 	}
 }
