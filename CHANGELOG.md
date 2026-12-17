@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.531.0
 
 - feat: **`pane-wake` is a registered subcommand and `scripts/pane-wake.py` and `scripts/manager-quiet.py` are deleted.** `pkg/panewake` ports the guarded pane wake — the dry-run-by-default target selection, every skip class, the guard verdict, the `--send` delivery confirmation, and the subject-state / blocked-reason reads through the Go `manager-liveness` and `manager-quiet` homes in-process — and `main_subcmd_pane_wake.go` wires the real readers (`liveness-oracle.py --list --json` and `attention-ask.py poll` stay exec'd: no Go home yet). Parity is asserted against 20 cases captured in `testdata/panewake/fixtures.json` before deletion, replayed byte-identically on stdout, stderr and exit code. Every caller is repointed (`commands/steps/fleet-triage-act.md`, `commands/steps/round-quiet.md`, `commands/steps/fleet-triage-state.md` and the prose mentions) and the tests that loaded the deleted modules are retired. Change set: `pkg/panewake/`, `main_subcmd_pane_wake.go`, `main_subcmd_pane_wake_test.go`, `testdata/panewake/`, `commands/`, `scripts/transport-read-check.py`, `scripts/tests/`, `CHANGELOG.md`. Task: 15d12e80-13ec-4130-b042-7759655c9f97
 
