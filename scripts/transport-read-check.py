@@ -166,7 +166,10 @@ SITE_LIST = {
     # added 2026-11-08 — the fleet-triage pane wake's two viewport reads (#692). `None` on a
     # failed `get-text`: the guard maps it to `error:unreadable` and the wake skips the pane,
     # so a failed read can never read as an empty, wakeable composer.
-    ("pane-wake-guard.py", "read_pane"), ("pane-wake.py", "read_pane"),
+    ("pane-wake-guard.py", "read_pane"),
+    # removed 2026-12-17 — `pane-wake.py` is deleted: its wake decision, join, guard
+    # call and pane read are the Go port (`claude-wrapper pane-wake`, `pkg/panewake`),
+    # so there is no Python read left to enumerate.
     # removed 2026-12-12 — two entries named `scripts/manager-wake.py`: its `wake`
     # (the `wezterm cli send-text` the pane-wake half types with) and its `_pid_tty`
     # (the `ps -o tty=` read behind the target-session join and the `HEADLESS` verdict).
@@ -268,7 +271,6 @@ POPULATED = {
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("pwg", "read_pane"): "\u276f\u00a0",
-    ("pw", "read_pane"): "\u276f\u00a0",
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
@@ -344,7 +346,6 @@ def main():
             ("oc", "orphan-candidates.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
-            ("pw", "pane-wake.py"),
             ("dm", "deliver-message.py"),
         )
     }
@@ -385,7 +386,7 @@ def main():
         # nothing reaches is a false green for exactly the read it claims to protect.
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
-        ("pwg", "read_pane", (1,)), ("pw", "read_pane", (1,)),
+        ("pwg", "read_pane", (1,)),
         # added 2026-12-15 — deliver-message's pane viewport read, driven like the
         # pane wake's: a failed `get-text` must stay `None`, never `""`.
         ("dm", "_pane_read", (1,)),
