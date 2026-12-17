@@ -21,13 +21,18 @@ import (
 // chain was absent from a 150 s profile and the total had fallen only 3 %, which
 // proves nothing either way. This endpoint turns that ambiguity into an answer:
 // hits > 0 says the index answered, fallbacks counts the scans.
-func TaskIndexStatsHandler(holder *pkg.TaskIndexHolder) http.Handler {
+func TaskIndexStatsHandler(holder *pkg.TaskIndexHolder, rebuilds func() int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		stats := holder.Stats()
+		var rebuildCount int64
+		if rebuilds != nil {
+			rebuildCount = rebuilds()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(map[string]int64{
 			"index_hits":     stats.Hits,
 			"scan_fallbacks": stats.Fallbacks,
+			"rebuilds":       rebuildCount,
 		}); err != nil {
 			log.Printf("task-index stats: encode failed: %v", err)
 		}
@@ -45,6 +50,7 @@ func RegisterTaskIndexStatsIfLoopback(
 	mux *http.ServeMux,
 	listen string,
 	holder *pkg.TaskIndexHolder,
+	rebuilds func() int64,
 ) bool {
 	if !IsLoopbackListen(listen) {
 		log.Printf(
@@ -53,6 +59,6 @@ func RegisterTaskIndexStatsIfLoopback(
 		)
 		return false
 	}
-	mux.Handle("/debug/task-index", TaskIndexStatsHandler(holder))
+	mux.Handle("/debug/task-index", TaskIndexStatsHandler(holder, rebuilds))
 	return true
 }

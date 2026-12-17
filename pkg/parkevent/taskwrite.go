@@ -104,9 +104,47 @@ func taskFilePath(ctx context.Context, cli VaultCLI, task string, vault string) 
 // REPLACED: a re-park moves the instant, and stacking a second line leaves the
 // page naming a re-check that has already passed.
 func replaceOrInsert(text string, key string, line string) string {
-	pattern := regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?later \(on ` + regexp.QuoteMeta(key) + `\):.*$`)
-	if pattern.MatchString(text) {
-		return pattern.ReplaceAllString(text, line)
+	return replaceOrInsertKeys(text, []string{key}, line)
+}
+
+// replaceOrInsertKeys replaces an existing record line for any of the keys — the
+// new event text and the previous one — so a re-park that rewrites the event
+// text does not leave the previous `later (on …)` line behind beside the new
+// one. When a page carries lines for several of the keys, the first is replaced
+// and the others are dropped, leaving exactly one record line.
+func replaceOrInsertKeys(text string, keys []string, line string) string {
+	patterns := make([]*regexp.Regexp, 0, len(keys))
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		patterns = append(patterns, regexp.MustCompile(
+			`^[ \t]*(?:[-*][ \t]+)?later \(on `+regexp.QuoteMeta(key)+`\):.*$`))
+	}
+	if len(patterns) > 0 {
+		rows := strings.Split(text, "\n")
+		kept := make([]string, 0, len(rows))
+		replaced := false
+		for _, row := range rows {
+			matched := false
+			for _, pattern := range patterns {
+				if pattern.MatchString(row) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				kept = append(kept, row)
+				continue
+			}
+			if !replaced {
+				kept = append(kept, line)
+				replaced = true
+			}
+		}
+		if replaced {
+			return strings.Join(kept, "\n")
+		}
 	}
 
 	lines := strings.Split(text, "\n")
@@ -149,8 +187,18 @@ func headingLevel(row string) int {
 }
 
 // writeParkRecord writes the `later (on …)` line the fleet round reads as the
-// park's record.
-func writeParkRecord(ctx context.Context, cli VaultCLI, task string, key string, action string, vault string) error {
+// park's record. `previousKey` is the record's prior event text, when there was
+// one, so a re-park that rewrites the event text replaces that line instead of
+// stacking a second one beside it.
+func writeParkRecord(
+	ctx context.Context,
+	cli VaultCLI,
+	task string,
+	key string,
+	previousKey string,
+	action string,
+	vault string,
+) error {
 	path, err := taskFilePath(ctx, cli, task, vault)
 	if err != nil {
 		return err
@@ -160,7 +208,7 @@ func writeParkRecord(ctx context.Context, cli VaultCLI, task string, key string,
 		return errors.Wrap(ctx, readErr, "read the task page "+path)
 	}
 	text := string(payload)
-	updated := replaceOrInsert(text, key, RecordLine(key, action))
+	updated := replaceOrInsertKeys(text, []string{key, previousKey}, RecordLine(key, action))
 	if updated != text {
 		if writeErr := writeAtomicFile(path, []byte(updated)); writeErr != nil {
 			return errors.Wrap(ctx, writeErr, "write the task page "+path)
@@ -175,12 +223,15 @@ func writeParkRecord(ctx context.Context, cli VaultCLI, task string, key string,
 // `defer_date` carries the full instant, not a bare date: the readers honour the
 // time of day, so this is the field that actually resurfaces the row at the right
 // moment. The event key rides alongside so a restarted round re-derives the watch
-// from disk instead of arming a second one.
+// from disk instead of arming a second one. `previousKey` is the record's prior
+// event text, when there was one, so the prior `later (on …)` line is replaced
+// rather than stacked.
 func writeTaskKey(
 	ctx context.Context,
 	cli VaultCLI,
 	task string,
 	key string,
+	previousKey string,
 	recheck string,
 	vault string,
 	action string,
@@ -198,7 +249,7 @@ func writeTaskKey(
 	if action == "" {
 		action = DefaultAction(recheck)
 	}
-	return writeParkRecord(ctx, cli, task, key, action, vault)
+	return writeParkRecord(ctx, cli, task, key, previousKey, action, vault)
 }
 
 // advanceMembers moves EVERY member's `defer_date` forward on a re-park.
@@ -212,13 +263,14 @@ func advanceMembers(
 	ctx context.Context,
 	cli VaultCLI,
 	record *Watch,
+	key string,
+	previousKey string,
 	recheck string,
 	vault string,
 	skip string,
 	action string,
 	now time.Time,
 ) ([]string, error) {
-	key := record.Event
 	seen := map[string]struct{}{}
 	names := make([]string, 0, len(record.Tasks))
 	for _, task := range record.Tasks {
@@ -245,7 +297,7 @@ func advanceMembers(
 			if effective == "" {
 				effective = DefaultAction(recheck)
 			}
-			if err := writeParkRecord(ctx, cli, task, key, effective, vault); err != nil {
+			if err := writeParkRecord(ctx, cli, task, key, previousKey, effective, vault); err != nil {
 				return moved, err
 			}
 		}
