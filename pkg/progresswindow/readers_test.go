@@ -154,6 +154,13 @@ var _ = ginkgo.Describe("progress-window readers", func() {
 		gomega.Expect(record).NotTo(gomega.BeNil())
 		gomega.Expect(progresswindow.PyJSON(record, true, true)).To(gomega.ContainSubstring(`"status": "idle"`))
 	})
+
+	ginkgo.It("excludes both self invocation spellings", func() {
+		for _, command := range []string{"python3 progress-window.py --session s", "claude-wrapper progress-window --session s --json"} {
+			call := &progresswindow.Call{Name: "Bash", Input: map[string]any{"command": command}}
+			gomega.Expect(progresswindow.IsSelf(call)).To(gomega.BeTrue(), command)
+		}
+	})
 })
 
 func realPath(path string) string {

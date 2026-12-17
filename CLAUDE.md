@@ -163,7 +163,7 @@ commands/goal-spawn.md                   one GOAL — spawn ONE worker (holds th
 commands/fleet-verify.md                         fleet manager — verify the fleet layer's contract, suggest fixes
 commands/goal-verify.md                          goal scope — verify one goal, suggest fixes
 commands/worker-drive.md                         one worker session — drive its anchored task to done
-scripts/progress-window.py                       its measured window — verdict, A/B/C observations and the claim result, from disk only (spec: docs/session-progress.md)
+claude-wrapper progress-window                   its measured window — verdict, A/B/C observations and the claim result, from disk only (spec: docs/session-progress.md)
 commands/restart.md                              restart ONE named session, worker or manager — kill, resume, re-orient
 commands/worker-restart.md                       DEPRECATED alias for commands/restart.md
 commands/close.md                                close ONE finished session — eight guards, never a resume
