@@ -1,0 +1,198 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fleetsessions_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
+)
+
+var _ = ginkgo.Describe("TaskIndexCache", func() {
+	const sid = "589ae29d-8ae3-4007-9c0b-65f11ff3355d"
+
+	newConfig := func(root string) fleetsessions.Config {
+		return fleetsessions.Config{
+			ObsidianDir: root,
+			VaultDirs: map[string][]string{
+				filepath.Join(root, "private-personal"): {"25 Tasks"},
+			},
+		}
+	}
+
+	ginkgo.It("returns the same index while the pages are unchanged", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+phase: execution
+claude_session_id: `+sid+`
+---
+`)
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		first := cache.Index(context.Background(), cfg)
+		second := cache.Index(context.Background(), cfg)
+
+		gomega.Expect(first.Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(second.Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(second.Meta[sid].Status).To(gomega.Equal("in_progress"))
+	})
+
+	ginkgo.It("rebuilds when a page is added", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Second Page.md", `---
+status: next
+claude_session_id: 11111111-2222-3333-4444-555555555555
+---
+`)
+		index := cache.Index(context.Background(), cfg)
+		gomega.Expect(index.Meta["11111111-2222-3333-4444-555555555555"].Title).To(gomega.Equal("Second Page"))
+	})
+
+	ginkgo.It("rebuilds when a page is written", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		page := filepath.Join(root, "private-personal", "25 Tasks", "Ship the Thing.md")
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: next
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("next"))
+
+		gomega.Expect(os.WriteFile(page, []byte(`---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`), 0o600)).To(gomega.Succeed())
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+	})
+
+	ginkgo.It("rebuilds when a page is removed", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", `---
+status: next
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+
+		gomega.Expect(os.Remove(filepath.Join(dir, "Ship the Thing.md"))).To(gomega.Succeed())
+		index := cache.Index(context.Background(), cfg)
+		_, found := index.Meta[sid]
+		gomega.Expect(found).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("returns an empty index when the context is already canceled", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		index := cache.Index(ctx, newConfig(root))
+		gomega.Expect(index.Meta).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("serves concurrent callers the same index", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		const callers = 8
+		results := make([]fleetsessions.Index, callers)
+		var wg sync.WaitGroup
+		for i := range callers {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				results[i] = cache.Index(context.Background(), cfg)
+			}(i)
+		}
+		wg.Wait()
+		for _, index := range results {
+			gomega.Expect(index.Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+		}
+	})
+
+	ginkgo.It("keeps the readable vaults when one vault is unreadable", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		locked := filepath.Join(root, "private-broken", "25 Tasks")
+		writePage(locked, "Hidden Page.md", `---
+status: next
+claude_session_id: 11111111-2222-3333-4444-555555555555
+---
+`)
+		gomega.Expect(os.Chmod(locked, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(locked, 0o750) })
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := fleetsessions.Config{
+			ObsidianDir: root,
+			VaultDirs: map[string][]string{
+				filepath.Join(root, "private-personal"): {"25 Tasks"},
+				filepath.Join(root, "private-broken"):   {"25 Tasks"},
+			},
+		}
+		index := cache.Index(context.Background(), cfg)
+		gomega.Expect(index.Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+	})
+
+	ginkgo.It("follows a symlinked page to the file readStamped opens", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		target := filepath.Join(root, "target.md")
+		gomega.Expect(os.WriteFile(target, []byte(`---
+status: next
+claude_session_id: `+sid+`
+---
+`), 0o600)).To(gomega.Succeed())
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(target, filepath.Join(dir, "Ship the Thing.md"))).To(gomega.Succeed())
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("next"))
+
+		gomega.Expect(os.WriteFile(target, []byte(`---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`), 0o600)).To(gomega.Succeed())
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+	})
+})

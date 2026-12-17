@@ -248,7 +248,7 @@ func CodeObservations(root string, since, until time.Time, written map[string]bo
 
 func commitObservation(root string, commit Commit, written map[string]bool) (Observation, bool) {
 	_, names := Git(root, "show", "--format=", "--name-only", commit.SHA)
-	var touched []string
+	touched := []string{}
 	for _, name := range splitLines(names) {
 		if name != "" {
 			touched = append(touched, name)
