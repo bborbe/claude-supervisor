@@ -20,7 +20,9 @@ import (
 
 func init() {
 	registerSubcommand("answer-tier", func(argv []string) int {
-		return answertier.Main(argv, answerTierDeps(fleetsessions.NewTaskIndexCache()))
+		// One-shot process resolving one tier: it walks the index once, so a
+		// cache would be built and discarded without a second read to serve.
+		return answertier.Main(argv, answerTierDeps(nil))
 	})
 }
 
