@@ -35,13 +35,6 @@ func (r *Runner) path(name, ext string) string {
 	return filepath.Join(r.Config.StateDir, name+"."+ext)
 }
 
-// StanddownMarkerPath is where this subject's legacy deliberate-end marker lives.
-// The stop path no longer writes it — it is read as a fallback and removed by
-// `--clear` / `--clear-standdown`.
-func StanddownMarkerPath(stateDir, subject, branch string) string {
-	return filepath.Join(stateDir, slug(subject, branch)+".stopped")
-}
-
 // ResetEpochPath is where the stop path records the `.reset` epoch the next arm
 // consumes to start a fresh cadence sample.
 //
@@ -53,15 +46,12 @@ func ResetEpochPath(stateDir, subject, branch string) string {
 	return filepath.Join(stateDir, slug(subject, branch)+".reset")
 }
 
-// SubjectStopped reports whether this subject's stand-down marker is present —
+// SubjectStopped reports whether this subject's page says it is stood down —
 // the `stopped` field `--json` emits, and the one read the subject tier of the
-// open queue makes. The branch-prefixed marker wins; the pre-split twin is
-// honoured so a stand-down written before the split still stands.
-func SubjectStopped(stateDir, subject, branch string) bool {
-	if exists(filepath.Join(stateDir, slug(subject, branch)+".stopped")) {
-		return true
-	}
-	return exists(filepath.Join(stateDir, baseSlug(subject)+".stopped"))
+// open queue makes. The page's `running: false` is the only stand-down signal;
+// an absent `running`, a missing page or an unreadable page is not a stand-down.
+func SubjectStopped(vault, subject, branch string) bool {
+	return subjectPageRunningFalse(subject, vault, branch)
 }
 
 // legacyBase is the unprefixed base of a branch-prefixed slug, or "" with none.
