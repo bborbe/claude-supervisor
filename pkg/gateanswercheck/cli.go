@@ -414,47 +414,134 @@ func frontmatter(text string) string {
 	return text[3 : 3+end]
 }
 
+type pageDir struct {
+	Dir  string
+	Kind string
+}
+
 func walkPages(ctx context.Context) []pageFile {
-	root := obsidianRoot()
+	var pages []pageFile
+	for _, pageDirectory := range pageDirectories(ctx) {
+		if ctx.Err() != nil {
+			return nil
+		}
+		files, err := os.ReadDir(pageDirectory.Dir)
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if file.IsDir() || !strings.HasSuffix(file.Name(), ".md") {
+				continue
+			}
+			path := filepath.Join(pageDirectory.Dir, file.Name())
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			text := string(raw)
+			pages = append(pages, pageFile{
+				Path: path, Dir: pageDirectory.Kind, Title: strings.TrimSuffix(file.Name(), ".md"),
+				Text: text, Front: frontmatter(text),
+			})
+		}
+	}
+	return pages
+}
+
+func pageDirectories(ctx context.Context) []pageDir {
+	if os.Getenv("OBSIDIAN_DIR") != "" || os.Getenv("SUPERVISOR_VAULTS_ROOT") != "" {
+		return probeVaultRoot(obsidianRoot())
+	}
+	configCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(configCtx, "vault-cli", "--output", "json", "config", "list").Output()
+	if err == nil {
+		var vaults []struct {
+			Path      string `json:"path"`
+			TasksDir  string `json:"tasks_dir"`
+			GoalsDir  string `json:"goals_dir"`
+			TopicsDir string `json:"topics_dir"`
+		}
+		if json.Unmarshal(output, &vaults) == nil && len(vaults) > 0 {
+			var dirs []pageDir
+			seen := map[string]bool{}
+			add := func(dir, kind string) {
+				if dir == "" {
+					return
+				}
+				expanded := expandHome(dir, homeDir())
+				if info, statErr := os.Stat(expanded); statErr != nil || !info.IsDir() {
+					return
+				}
+				real := resolveReal(expanded)
+				if seen[real] {
+					return
+				}
+				seen[real] = true
+				dirs = append(dirs, pageDir{Dir: expanded, Kind: kind})
+			}
+			for _, vault := range vaults {
+				root := expandHome(vault.Path, homeDir())
+				if root == "" {
+					continue
+				}
+				if vault.TasksDir != "" {
+					add(filepath.Join(root, vault.TasksDir), "task")
+				}
+				if vault.GoalsDir != "" {
+					add(filepath.Join(root, vault.GoalsDir), "goal")
+				}
+				if vault.TopicsDir != "" {
+					add(filepath.Join(root, vault.TopicsDir), "topic")
+				}
+				for _, sub := range []string{"25 Tasks", "24 Tasks", "tasks"} {
+					add(filepath.Join(root, sub), "task")
+				}
+				for _, sub := range []string{"24 Goals", "23 Goals", "goals"} {
+					add(filepath.Join(root, sub), "goal")
+				}
+				for _, sub := range []string{"23 Topics", "topics"} {
+					add(filepath.Join(root, sub), "topic")
+				}
+			}
+			if len(dirs) > 0 {
+				return dirs
+			}
+		}
+	}
+	return probeVaultRoot(obsidianRoot())
+}
+
+func probeVaultRoot(root string) []pageDir {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
 	}
-	var pages []pageFile
+	var dirs []pageDir
 	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil
-		}
 		if !entry.IsDir() {
 			continue
 		}
-		for _, sub := range []string{"25 Tasks", "24 Goals", "23 Topics", "24 Tasks", "23 Goals", "tasks", "goals", "topics"} {
-			if ctx.Err() != nil {
-				return nil
-			}
-			dir := filepath.Join(root, entry.Name(), sub)
-			files, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			for _, file := range files {
-				if file.IsDir() || !strings.HasSuffix(file.Name(), ".md") {
-					continue
+		for _, spec := range []struct {
+			subs []string
+			kind string
+		}{
+			{[]string{"25 Tasks", "24 Tasks", "tasks"}, "task"},
+			{[]string{"24 Goals", "23 Goals", "goals"}, "goal"},
+			{[]string{"23 Topics", "topics"}, "topic"},
+		} {
+			for _, sub := range spec.subs {
+				dir := filepath.Join(root, entry.Name(), sub)
+				if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+					dirs = append(dirs, pageDir{Dir: dir, Kind: spec.kind})
 				}
-				path := filepath.Join(dir, file.Name())
-				raw, err := os.ReadFile(path)
-				if err != nil {
-					continue
-				}
-				text := string(raw)
-				pages = append(pages, pageFile{
-					Path: path, Dir: filepath.Base(dir), Title: strings.TrimSuffix(file.Name(), ".md"),
-					Text: text, Front: frontmatter(text),
-				})
 			}
 		}
 	}
-	return pages
+	return dirs
 }
 
 func taskLinks(text string) []string {
@@ -527,17 +614,9 @@ func taskIndexFromPages(pages []pageFile) map[string][]string {
 	return index
 }
 
-func isTaskDir(dir string) bool {
-	return dir == "25 Tasks" || dir == "24 Tasks" || dir == "tasks"
-}
-
-func isGoalDir(dir string) bool {
-	return dir == "24 Goals" || dir == "23 Goals" || dir == "goals"
-}
-
-func isTopicDir(dir string) bool {
-	return dir == "23 Topics" || dir == "topics"
-}
+func isTaskDir(kind string) bool  { return kind == "task" }
+func isGoalDir(kind string) bool  { return kind == "goal" }
+func isTopicDir(kind string) bool { return kind == "topic" }
 
 type pageEntry struct {
 	Title string

@@ -16,15 +16,22 @@ var (
 	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
 	python3Re    = regexp.MustCompile(`^python3(\.\d+)?$`)
 	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
-	envSplitRe   = regexp.MustCompile(`(^|\s)env\s(.*\s)?(-S|--split-string)`)
 	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=.*`)
 	durationRe   = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
 )
 
-var wrapperWords = map[string]bool{"env": true, "time": true, "nohup": true, "exec": true, "nice": true, "command": true, "builtin": true, "stdbuf": true, "setsid": true, "timeout": true}
+var wrapperWords = map[string]bool{
+	"env": true, "time": true, "nohup": true, "exec": true, "nice": true,
+	"command": true, "builtin": true, "stdbuf": true, "setsid": true, "timeout": true,
+}
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
-var interpreterWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "python": true, "python3": true, "node": true, "deno": true, "bun": true, "perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true}
+var interpreterWords = map[string]bool{
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
+	"python": true, "python3": true, "node": true, "deno": true, "bun": true,
+	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true,
+}
 var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
+var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
 
 // RunsScriptFile reports whether any segment runs code no check here has read.
 func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
@@ -45,11 +52,8 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 		}
 	}
 	for _, segment := range lex.Segments {
-		if envSplitRe.MatchString(segment) || wrapperOperandTakesValue(segment) {
-			return true
-		}
-		_, argv, _, err := permissiontier.SegmentWords(segment)
-		if err != nil {
+		argv, force := rawSegmentArgv(segment)
+		if force {
 			return true
 		}
 		if len(argv) > 0 && strings.ContainsAny(argv[0], " \t\n") {
@@ -62,97 +66,109 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 	return false
 }
 
-func splitShellWords(segment string) []string {
-	var words []string
-	var buf strings.Builder
-	var quote rune
-	inWord := false
-	runes := []rune(segment)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		switch quote {
-		case 0:
-			switch {
-			case r == ' ' || r == '\t' || r == '\n':
-				if inWord {
-					words = append(words, buf.String())
-					buf.Reset()
-					inWord = false
-				}
-			case r == '\'' || r == '"':
-				quote = r
-				inWord = true
-			case r == '\\' && i+1 < len(runes):
-				i++
-				buf.WriteRune(runes[i])
-				inWord = true
-			default:
-				buf.WriteRune(r)
-				inWord = true
-			}
-		case '\'':
-			if r == '\'' {
-				quote = 0
-			} else {
-				buf.WriteRune(r)
-			}
-		case '"':
-			if r == '"' {
-				quote = 0
-			} else if r == '\\' && i+1 < len(runes) {
-				i++
-				buf.WriteRune(runes[i])
-			} else {
-				buf.WriteRune(r)
-			}
-		}
-	}
-	if inWord {
-		words = append(words, buf.String())
-	}
-	return words
-}
-
-func wrapperOperandTakesValue(segment string) bool {
-	fields := splitShellWords(segment)
+// rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps
+// command wrappers while consuming their option operands. `force` reports a wrapper form that
+// must fail closed (`env -S`).
+func rawSegmentArgv(segment string) ([]string, bool) {
+	tokens := splitShellWords(segment)
 	i := 0
-	for i < len(fields) && assignmentRe.MatchString(fields[i]) {
-		i++
+	for i < len(tokens) {
+		switch tokens[i] {
+		case "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until":
+			i++
+			continue
+		}
+		break
 	}
-	if i >= len(fields) || !wrapperWords[filepath.Base(fields[i])] {
-		return false
+	tokens = tokens[i:]
+	normalised := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		if isRedirectToken(token) {
+			continue
+		}
+		if idx := strings.IndexAny(token, "<>"); idx > 0 {
+			normalised = append(normalised, token[:idx])
+			continue
+		}
+		normalised = append(normalised, token)
 	}
-	for i < len(fields) && wrapperWords[filepath.Base(fields[i])] {
-		head := filepath.Base(fields[i])
-		i++
-		for i < len(fields) {
-			token := fields[i]
-			if assignmentRe.MatchString(token) {
-				i++
+	tokens = normalised
+	for len(tokens) > 0 {
+		head := filepath.Base(tokens[0])
+		if !wrapperWords[head] {
+			break
+		}
+		tokens = tokens[1:]
+		for len(tokens) > 0 && assignmentRe.MatchString(tokens[0]) {
+			tokens = tokens[1:]
+		}
+		for len(tokens) > 0 {
+			token := tokens[0]
+			if token == "--" {
+				tokens = tokens[1:]
+				break
+			}
+			if head == "env" && (token == "-S" || strings.HasPrefix(token, "-S") || strings.HasPrefix(token, "--split-string")) {
+				return nil, true
+			}
+			if takesNext, recognized := wrapperOptionOperand(head, token); recognized {
+				tokens = tokens[1:]
+				if takesNext {
+					if len(tokens) == 0 {
+						return nil, true
+					}
+					tokens = tokens[1:]
+				}
 				continue
 			}
-			if strings.HasPrefix(token, "-") {
-				name := token
-				if idx := strings.Index(token, "="); idx >= 0 {
-					name = token[:idx]
-				}
-				if wrapperOperandOption(head, name) {
-					return true
-				}
-				i++
+			if strings.HasPrefix(token, "-") && token != "-" {
+				tokens = tokens[1:]
 				continue
 			}
 			if head == "timeout" && durationRe.MatchString(token) {
-				i++
+				tokens = tokens[1:]
 				continue
 			}
 			break
 		}
-		if head == "timeout" || head == "stdbuf" || head == "setsid" {
-			return i < len(fields)
+		for len(tokens) > 0 && assignmentRe.MatchString(tokens[0]) {
+			tokens = tokens[1:]
 		}
 	}
-	return false
+	return tokens, false
+}
+
+func isRedirectToken(token string) bool {
+	if strings.HasPrefix(token, ">") || strings.HasPrefix(token, "<") || strings.HasPrefix(token, "&>") {
+		return true
+	}
+	idx := 0
+	for idx < len(token) && token[idx] >= '0' && token[idx] <= '9' {
+		idx++
+	}
+	return idx > 0 && idx < len(token) && (token[idx] == '>' || token[idx] == '<')
+}
+
+func wrapperOptionOperand(head, token string) (bool, bool) {
+	if !strings.HasPrefix(token, "-") || token == "-" {
+		return false, false
+	}
+	name := token
+	if idx := strings.Index(token, "="); idx >= 0 {
+		name = token[:idx]
+		return false, wrapperOperandOption(head, name)
+	}
+	if len(token) == 2 || strings.HasPrefix(token, "--") {
+		if wrapperOperandOption(head, token) {
+			return true, true
+		}
+		return false, false
+	}
+	short := "-" + token[1:2]
+	if wrapperOperandOption(head, short) {
+		return false, true
+	}
+	return false, false
 }
 
 func wrapperOperandOption(head, option string) bool {
@@ -165,36 +181,15 @@ func wrapperOperandOption(head, option string) bool {
 		return option == "-s" || option == "--signal" || option == "-k" || option == "--kill-after"
 	case "time":
 		return option == "-o" || option == "--output" || option == "-f" || option == "--format"
+	case "stdbuf":
+		return option == "-i" || option == "-o" || option == "-e" || option == "--input" || option == "--output" || option == "--error"
+	case "exec":
+		return option == "-a"
 	}
 	return false
 }
 
-func splitRedirectWord(word string) string {
-	if idx := strings.IndexAny(word, "<>"); idx >= 0 {
-		return word[:idx]
-	}
-	return word
-}
-
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
-	for len(argv) > 0 {
-		head := filepath.Base(splitRedirectWord(argv[0]))
-		if !wrapperWords[head] {
-			break
-		}
-		rest := argv[1:]
-		if head == "env" {
-			for _, arg := range rest {
-				if arg == "-S" || strings.HasPrefix(arg, "-S") || strings.HasPrefix(arg, "--split-string") {
-					return true
-				}
-			}
-		}
-		argv = rest
-		for len(argv) > 0 && (assignmentRe.MatchString(argv[0]) || strings.HasPrefix(argv[0], "-")) {
-			argv = argv[1:]
-		}
-	}
 	if len(argv) == 0 {
 		return false
 	}
@@ -246,10 +241,20 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if interpreterWords[base] {
 		letters := "c"
 		switch base {
-		case "node", "deno", "bun", "perl", "ruby":
+		case "node", "deno", "bun", "perl", "ruby", "tsx", "ts-node":
 			letters = "e"
+			if base == "node" || base == "deno" || base == "bun" {
+				letters = "ep"
+			}
 		case "php":
 			letters = "r"
+		}
+		if base == "python" || base == "python3" {
+			for _, arg := range argv[1:] {
+				if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 && strings.ContainsRune(arg[1:], 'm') {
+					return true
+				}
+			}
 		}
 		if attachedInlineProgram(argv, letters) {
 			return true
@@ -274,8 +279,6 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	return strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") || strings.HasPrefix(word, "~/") ||
 		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
 }
-
-var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
 
 func attachedInlineProgram(argv []string, letters string) bool {
 	for i := 1; i < len(argv); i++ {
@@ -336,4 +339,55 @@ func inlineBodySafe(body string, entries []permissiontier.AllowlistEntry, depth 
 	}
 	reading := permissiontier.TierFor("Bash", map[string]any{"command": body}, entries, permissiontier.Context{})
 	return reading.Tier == "allowlist" && !runsScriptFileDepth(body, entries, depth+1)
+}
+
+func splitShellWords(segment string) []string {
+	var words []string
+	var buf strings.Builder
+	var quote rune
+	inWord := false
+	runes := []rune(segment)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch quote {
+		case 0:
+			switch {
+			case r == ' ' || r == '\t' || r == '\n':
+				if inWord {
+					words = append(words, buf.String())
+					buf.Reset()
+					inWord = false
+				}
+			case r == '\'' || r == '"':
+				quote = r
+				inWord = true
+			case r == '\\' && i+1 < len(runes):
+				i++
+				buf.WriteRune(runes[i])
+				inWord = true
+			default:
+				buf.WriteRune(r)
+				inWord = true
+			}
+		case '\'':
+			if r == '\'' {
+				quote = 0
+			} else {
+				buf.WriteRune(r)
+			}
+		case '"':
+			if r == '"' {
+				quote = 0
+			} else if r == '\\' && i+1 < len(runes) {
+				i++
+				buf.WriteRune(runes[i])
+			} else {
+				buf.WriteRune(r)
+			}
+		}
+	}
+	if inWord {
+		words = append(words, buf.String())
+	}
+	return words
 }
