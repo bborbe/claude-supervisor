@@ -299,8 +299,8 @@ func registerLocked(
 		// A watch whose re-check has passed is DUE: the cycle it recorded has
 		// come due, so a register against it is a RE-PARK of that subject, not a
 		// join. It reuses the record in place — same slug and created_at — with
-		// the new event text and recheck instant, and the old cycle's members
-		// are replaced by this registrant.
+		// the new event text and recheck instant; members and tasks are kept and
+		// moved to the new instant by advanceMembers, as for any re-park.
 		due := held == nil || !held.After(deps.Now())
 		reparked = repark || due
 		if reparked || recheck.Before(*held) {
@@ -316,8 +316,6 @@ func registerLocked(
 			if subject != "" {
 				record.Subject = subject
 			}
-			record.Sessions = []string{session}
-			record.Tasks = map[string]string{}
 		}
 	}
 	if !containsString(record.Sessions, session) {
