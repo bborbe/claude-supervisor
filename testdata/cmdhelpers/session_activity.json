@@ -1,5 +1,5 @@
 {
- "captured_from": "/Users/bborbe/.local/bin/session-activity.py",
+ "captured_from": "~/.local/bin/session-activity.py",
  "cases": [
   {
    "name": "mixed buckets (json)",

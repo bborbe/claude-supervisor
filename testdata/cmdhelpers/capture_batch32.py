@@ -254,7 +254,7 @@ def main():
         },
     ]
     result = {
-        "captured_from": str(SCRIPT),
+        "captured_from": "~/.local/bin/session-activity.py",
         "cases": world(cases),
     }
     OUT.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")
