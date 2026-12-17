@@ -465,9 +465,10 @@ func localCheck(ctx context.Context, parsed args) (int, string) {
 	now := libtime.NewCurrentDateTime()
 	base := endpointBase(parsed.endpoint)
 	sources := pkg.OracleProbeSources{
-		Registry:   pkg.NewSessionIdentityRegistry(parsed.dir),
-		Heartbeats: pkg.NewHeartbeatClient(base, nil),
-		PS:         pkg.NewPsReader(pkg.OraclePsTimeout),
+		Registry:    pkg.NewSessionIdentityRegistry(parsed.dir),
+		RegistryDir: parsed.dir,
+		Heartbeats:  pkg.NewHeartbeatClient(base, nil),
+		PS:          pkg.NewPsReader(pkg.OraclePsTimeout),
 		Cluster: pkg.NewClusterSource(
 			pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now,
 		),
