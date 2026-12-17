@@ -1142,7 +1142,7 @@ _PREDISPATCH = None
 
 
 def predispatch():
-    """`manager-predispatch.py`, imported — the ONE definition of the payload path.
+    """The Go `manager-predispatch --api` client — the ONE definition of the payload path.
 
     ⚠️ **Imported, never restated.** The sweep reader's `--write-payload` resolves its
     destination through `payload_path()`, so a copy of that rule here would drift from
@@ -1153,8 +1153,8 @@ def predispatch():
     """
     global _PREDISPATCH
     if _PREDISPATCH is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-predispatch.py")
-        spec = importlib.util.spec_from_file_location("manager_predispatch", p)
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "predispatch-api.py")
+        spec = importlib.util.spec_from_file_location("predispatch_api", p)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _PREDISPATCH = mod
@@ -2027,7 +2027,7 @@ def _liveness_marker(line: str) -> bool:
 def sweep_shape(text: str) -> bool:
     """The sweep reader's payload: the RENDERED box-table `--write-payload` stores.
 
-    `--write-payload` (`manager-predispatch.py`) does `table = sys.stdin.read()` and
+    `--write-payload` (`claude-wrapper manager-predispatch`) does `table = sys.stdin.read()` and
     writes what it was handed, so `--save` can read the table back and the operator
     can see it. It is not JSON, and never was: the predicate this replaced required
     `"header" in json.loads(text)`, which no artifact the producer writes can

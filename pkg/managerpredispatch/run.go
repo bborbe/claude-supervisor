@@ -2,16 +2,15 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package managerpredispatch ports the staging and inspection modes of
-// scripts/manager-predispatch.py to Go.
+// Package managerpredispatch is the Go home of the manager pre-dispatch gate.
 //
-// Slice 1 covers the transport and inspection modes — --content-keys,
-// --write-tracked, --write-buckets, --write-verdicts, --write-payload,
-// --compare-tracked (with --heal), --blocked-verdicts and
-// --staged-divergence — plus the shared usage and vault-root boundary checks.
-// The stateful gate modes (--check, --print, --save, --predicate) remain in
-// the Python script until the gate slice lands; they exit 2 here with a clear
-// refusal naming the script.
+// It covers every CLI mode of the retired Python helper — the transport and
+// inspection modes (--content-keys, --write-tracked, --write-buckets,
+// --write-verdicts, --write-payload, --compare-tracked with --heal,
+// --blocked-verdicts, --staged-divergence) and the stateful gate modes
+// (--check, --print, --save, --predicate) — plus the shared usage and
+// vault-root boundary checks. The Go-only `--api` mode exposes the module API
+// the remaining Python scripts load through `scripts/predispatch-api.py`.
 package managerpredispatch
 
 import (
@@ -24,13 +23,16 @@ import (
 var modeFlags = []string{
 	"check", "print", "save", "write-tracked", "write-buckets",
 	"write-verdicts", "content-keys", "predicate", "write-payload",
-	"compare-tracked", "blocked-verdicts", "staged-divergence",
+	"compare-tracked", "blocked-verdicts", "staged-divergence", "api",
+	"content-key-constants",
 }
 
 type cliOptions struct {
 	subject string
 	vault   string
 	runbook string
+	payload string
+	buckets string
 	heal    bool
 	mode    string
 	help    bool
@@ -72,6 +74,10 @@ func parseCLI(ctx context.Context, argv []string) (cliOptions, error) {
 				options.vault = value
 			case "runbook":
 				options.runbook = value
+			case "payload":
+				options.payload = value
+			case "buckets":
+				options.buckets = value
 			}
 		case "heal":
 			if hasValue {
@@ -90,6 +96,9 @@ func parseCLI(ctx context.Context, argv []string) (cliOptions, error) {
 		}
 	}
 	if options.help {
+		return options, nil
+	}
+	if options.mode == "api" || options.mode == "content-key-constants" {
 		return options, nil
 	}
 	if options.subject == "" {
@@ -116,8 +125,8 @@ func isModeFlag(name string) bool {
 	return false
 }
 
-// Run executes `claude-wrapper manager-predispatch` with the Python script's
-// arguments, stdout, stderr and exit codes for the modes this slice covers.
+// Run executes `claude-wrapper manager-predispatch` with the retired Python
+// helper's arguments, stdout, stderr and exit codes.
 func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	options, err := parseCLI(ctx, argv)
 	if err != nil {
@@ -129,6 +138,14 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stdout, "usage: manager-predispatch --subject SUBJECT --vault VAULT MODE [options]")
 		return 0
 	}
+	if options.mode == "api" {
+		return runAPI(ctx, stdin, stdout, stderr)
+	}
+	if options.mode == "content-key-constants" {
+		fmt.Fprintf(stdout,
+			"{\"excluded\":[\"mode\",\"last_auto_resume\",\"claude_session_id\",\"metrics_sessions\"],\"hex\":16}\n")
+		return 0
+	}
 	if vaultError := vaultRootError(options.vault); vaultError != "" {
 		fmt.Fprintln(stderr, vaultError)
 		return exitUsage
@@ -138,6 +155,14 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 		return exitUsage
 	}
 	switch options.mode {
+	case "check":
+		return runCheck(ctx, options.vault, options.subject, stdout, stderr)
+	case "print":
+		return runPrint(ctx, options.vault, options.subject, stdout, stderr)
+	case "save":
+		return runSave(ctx, options, stdin, stdout, stderr)
+	case "predicate":
+		return runPredicate(ctx, options.vault, options.subject, stdout, stderr)
 	case "content-keys":
 		return runContentKeys(ctx, stdin, stdout, stderr)
 	case "write-tracked":
@@ -154,11 +179,6 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 		return runBlockedVerdicts(ctx, options.vault, options.subject, stdout, stderr)
 	case "staged-divergence":
 		return runStagedDivergence(ctx, options.subject, stdout)
-	case "check", "print", "save", "predicate":
-		fmt.Fprintf(stderr,
-			"manager-predispatch: --%s is not ported in this Go slice; use scripts/manager-predispatch.py\n",
-			options.mode)
-		return exitUsage
 	default:
 		fmt.Fprintf(stderr, "manager-predispatch: unknown mode %q\n", options.mode)
 		return exitUsage

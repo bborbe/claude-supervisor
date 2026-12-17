@@ -54,7 +54,7 @@ LIVE_WINDOW = 5 * 60
 # The sweep's `stalled` class needs a transcript-quiet bound, not only a task-file one:
 # a session in a long turn writes its transcript continuously and edits its task file
 # never, so task mtime alone reads it as stalled. Two consecutive sweeps at the loop's
-# 15-min cadence. It shares its VALUE with `manager-predispatch.py`'s `STUCK_SECONDS`
+# 15-min cadence. It shares its VALUE with `manager-predispatch`'s `STUCK_SECONDS`
 # and nothing else — that rule measures the task file's mtime, this one the transcript's.
 STALL_TRANSCRIPT_SECONDS = 30 * 60
 

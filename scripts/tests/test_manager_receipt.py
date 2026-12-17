@@ -21,6 +21,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,17 @@ SCRIPTS = os.path.dirname(_HERE)
 # time, and CI has no released claude-wrapper on PATH.
 BOX_TABLE = [sys.executable, os.path.join(
     os.path.dirname(SCRIPTS), "testdata", "sweepgate", "reference", "box-table.py")]
-PREDISPATCH = os.path.join(SCRIPTS, "manager-predispatch.py")
+
+
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="predispatch-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+PREDISPATCH = [os.environ["CLAUDE_WRAPPER_BIN"], "manager-predispatch"]
 NEEDS_YOU_OK = "Needs you (0)\n\nNothing needs you.\n"
 
 # The shape `scripts/round-readings.py` writes: the four verdict families per row.
@@ -496,14 +507,14 @@ class Receipt(unittest.TestCase):
 
     def test_sweep_shape_accepts_a_payload_written_by_write_payload(self):
         # The full producer chain, no hand-built fixture: box-table.py renders the
-        # frame, manager-predispatch.py --write-payload stores it, and the predicate
+        # frame, claude-wrapper manager-predispatch --write-payload stores it, and the predicate
         # reads the stored file back — the same three steps the round performs.
         rendered = render_table(["Topic", "Status"], [["Recurring Operator Gates", "ok"]])
         with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as vault:
             # `--vault` is validated as a vault root; the payload lands in the state dir.
             os.makedirs(os.path.join(vault, "24 Goals"))
             r = subprocess.run(
-                [sys.executable, PREDISPATCH, "--write-payload",
+                [*PREDISPATCH, "--write-payload",
                  "--subject", "Recurring Operator Gates", "--vault", vault],
                 input=rendered, capture_output=True, text=True,
                 env=dict(os.environ, MANAGER_PREDISPATCH_STATE_DIR=state),
@@ -527,7 +538,7 @@ class Receipt(unittest.TestCase):
         with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as vault:
             os.makedirs(os.path.join(vault, "24 Goals"))
             r = subprocess.run(
-                [sys.executable, PREDISPATCH, "--write-payload",
+                [*PREDISPATCH, "--write-payload",
                  "--subject", "Recurring Operator Gates", "--vault", vault],
                 input=tick, capture_output=True, text=True,
                 env=dict(os.environ, MANAGER_PREDISPATCH_STATE_DIR=state),
@@ -2048,7 +2059,7 @@ class RenderCached(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         # `payload_file()` and `tracked_names()` resolve through the PRODUCER's own
-        # paths (`manager-predispatch.payload_path` / `tracked_path`), so the
+        # paths (`manager-predispatch --api`'s `payload_path` / `tracked_path`), so the
         # predispatch store points at the same temp tree the receipt uses.
         os.environ["MANAGER_PREDISPATCH_STATE_DIR"] = self.tmp
         self.m = load(self.tmp, self.tmp)
@@ -2247,7 +2258,7 @@ class SpendReadout(unittest.TestCase):
     def goal_payload(self, rows):
         """A GOAL-tier payload: `Topic / Goal / Task | Session | Status | Phase | Met`.
 
-        The exact frame `manager-predispatch --write-payload` renders for the goal
+        The exact frame `claude-wrapper manager-predispatch --write-payload` renders for the goal
         tier — different columns from the topic tier's, which is the shape the first
         `_sweep_rows` missed.
         """

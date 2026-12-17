@@ -262,7 +262,7 @@ def leaf_as_now(value=None):
 
 #: The row's session-id set (`claude_session_id` + every `metrics_sessions` id) and the
 #: `⏰ Ends:` pattern both have one home each; reuse them rather than re-deriving.
-_predispatch = _load("manager_predispatch", "manager-predispatch.py")
+_predispatch = _load("predispatch_api", "predispatch-api.py")
 #: `⏰ Ends:` liveness (expiry, session-bound vs external) has one owner: the Go
 #: subcommand that replaced `declared-wait.py` on 2026-12-12.
 def declared_wait_record(sid, state_dir, now):

@@ -189,3 +189,5 @@ deliberately — never to make a failing Go test pass.
   normalise those two spans; the exit codes, the refusal prefixes and the message tails
   are pinned. State files written by the Go use 0600/0700 (the Python's `open` left 0644
   and default dirs), so the fixture compares file contents and sets, not modes.
+
+- `manager_predispatch_gate.json` (`capture_batch30.py`) — the pre-dispatch gate's stateful modes (`--check`, `--print`, `--save`, `--predicate`) and their exit codes (0, 1, 2, 3, 10), captured from the Python before its deletion; together with `manager_predispatch.json` the Go port agrees on all 121 cases.

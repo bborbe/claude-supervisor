@@ -37,7 +37,7 @@ branch. A registry that cannot be read refuses (`skip | registry unreadable`) ra
 than falling back to shape — a silent fallback would let a registry-blind build pass
 every case.
 
-⚠️ Checked before building, 2026-12-12: `scripts/manager-predispatch.py` is the other
+⚠️ Checked before building, 2026-12-12: `claude-wrapper manager-predispatch` is the other
 pre-dispatch gate, and it is a different thing — it asks whether a *sweep* has moved
 since the last snapshot, not whether a *wake line's token* names anything. It was read
 and is not reused: the two gates answer different questions over different inputs.

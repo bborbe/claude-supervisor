@@ -15,6 +15,10 @@ import (
 
 const contentKeyHex = 16
 
+// contentKeyExcludedOrder is the Python tuple's order, preserved for the
+// `--content-key-constants` reader.
+var contentKeyExcludedOrder = []string{"mode", "last_auto_resume", "claude_session_id", "metrics_sessions"}
+
 var contentKeyExcluded = map[string]bool{
 	"mode":              true,
 	"last_auto_resume":  true,
