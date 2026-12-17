@@ -29,7 +29,7 @@ var _ = ginkgo.Describe("progress-window classify and wait", func() {
 		}
 		gomega.Expect(progresswindow.ClassifyBusy(map[progresswindow.GroupKey][]*progresswindow.Call{}, edits, edits)).To(gomega.Equal("OSCILLATE"))
 		var reads []*progresswindow.Call
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			reads = append(reads, call("Read", nil))
 		}
 		gomega.Expect(progresswindow.ClassifyBusy(map[progresswindow.GroupKey][]*progresswindow.Call{}, reads, nil)).To(gomega.Equal("READ-LOOP"))

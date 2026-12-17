@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	libtime "github.com/bborbe/time"
 )
 
 var (
@@ -30,6 +32,14 @@ type Options struct {
 	Claim    string
 	Now      string
 	JSON     bool
+	Clock    libtime.CurrentDateTimeGetter
+}
+
+func (o Options) clock() libtime.CurrentDateTimeGetter {
+	if o.Clock == nil {
+		return libtime.NewCurrentDateTime()
+	}
+	return o.Clock
 }
 
 // Status is the registry status projection.
@@ -163,7 +173,7 @@ type times struct {
 
 func resolveTimes(args Options) (times, error) {
 	result := times{}
-	result.now = time.Now().UTC()
+	result.now = args.clock().Now().Time().UTC()
 	if args.Now != "" {
 		parsed, err := ParseTS(args.Now)
 		if err != nil || parsed == nil {
@@ -277,9 +287,12 @@ func writtenAndRoots(upto []*Call, vault string) (map[string]bool, []string) {
 			continue
 		}
 		for _, path := range WrittenPaths(call) {
-			resolved, err := filepath.EvalSymlinks(expandUser(path))
+			resolved, err := filepath.Abs(expandUser(path))
 			if err != nil {
-				resolved, _ = filepath.Abs(expandUser(path))
+				resolved = expandUser(path)
+			}
+			if real, realErr := filepath.EvalSymlinks(resolved); realErr == nil {
+				resolved = real
 			}
 			written[resolved] = true
 		}
