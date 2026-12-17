@@ -316,35 +316,35 @@ class ReloadPaneTest(unittest.TestCase):
         self.old = self.cache / "claude-supervisor" / "supervisor" / self.OLD / ".in_use" / "11"
         touch(self.old, 1_000)
 
-    def reload(self, side_effect):
-        with mock.patch.object(census_mod.subprocess, "run", side_effect=side_effect):
+    def reload(self, handler):
+        with mock.patch.object(census_mod, "_wrapper_request", side_effect=handler):
             return census_mod.reload_pane("203", 11, self.cache, "claude-supervisor", "supervisor")
 
-    def ready_pane(self, cmd, **kwargs):
-        if cmd[2] == "get-text":
+    def ready_pane(self, method, path, body=None, timeout=20):
+        if method == "GET" and path.endswith("/text?escapes=1"):
             # The flag is the discriminator: without it the placeholder is indistinguishable
             # from typed text, the gate is always false, and the whole suite would still pass.
-            self.assertIn("--escapes", cmd, "readiness must read the styled pane text")
-            return mock.Mock(returncode=0, stdout="❯ ", stderr="")
-        return mock.Mock(returncode=0, stdout="", stderr="")
+            self.assertIn("escapes=1", path, "readiness must read the styled pane text")
+            return 200, json.dumps({"text": "❯ "})
+        return 200, json.dumps({"status": "typed"})
 
     def test_a_failed_get_text_is_reported_as_a_read_failure(self):
         """Never `composer not empty` — that would re-enter the fleet-wide misdiagnosis."""
-        def run(cmd, **kwargs):
-            if cmd[2] == "get-text":
-                return mock.Mock(returncode=1, stdout="", stderr="unknown flag --escapes")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-        result = self.reload(run)
+        def handler(method, path, body=None, timeout=20):
+            if method == "GET":
+                return 500, "unknown flag --escapes"
+            return 200, json.dumps({"status": "typed"})
+        result = self.reload(handler)
         self.assertFalse(result["ok"])
-        self.assertIn("get-text exited 1", result["why"])
+        self.assertIn("get-text exited 500", result["why"])
 
     def test_success_is_a_new_marker_in_the_new_version_directory(self):
         """The realistic reload: a NEW entry appears and the OLD one is untouched."""
-        def run(cmd, **kwargs):
-            if cmd[2] == "send-text":
+        def handler(method, path, body=None, timeout=20):
+            if method == "POST":
                 touch(self.cache / "claude-supervisor" / "supervisor" / self.NEW / ".in_use" / "11", 2_000)
-            return self.ready_pane(cmd, **kwargs)
-        result = self.reload(run)
+            return self.ready_pane(method, path, body, timeout)
+        result = self.reload(handler)
         self.assertTrue(result["ok"])
         self.assertIn(self.OLD, result["why"])
         self.assertIn(self.NEW, result["why"])
@@ -353,11 +353,11 @@ class ReloadPaneTest(unittest.TestCase):
 
     def test_watching_the_old_marker_alone_would_never_fire(self):
         """Pins the defect: after a realistic reload the old marker's mtime is unchanged."""
-        def run(cmd, **kwargs):
-            if cmd[2] == "send-text":
+        def handler(method, path, body=None, timeout=20):
+            if method == "POST":
                 touch(self.cache / "claude-supervisor" / "supervisor" / self.NEW / ".in_use" / "11", 2_000)
-            return self.ready_pane(cmd, **kwargs)
-        self.reload(run)
+            return self.ready_pane(method, path, body, timeout)
+        self.reload(handler)
         self.assertEqual(os.path.getmtime(self.old), 1_000)
 
     def test_a_reload_with_no_marker_before_the_send_is_unverified(self):
@@ -368,12 +368,12 @@ class ReloadPaneTest(unittest.TestCase):
 
     def test_a_busy_pane_is_refused_before_any_send(self):
         sent = []
-        def run(cmd, **kwargs):
-            if cmd[2] == "send-text":
-                sent.append(cmd)
-            return mock.Mock(returncode=0, stdout="✻ Improvising... (5s)", stderr="")
+        def handler(method, path, body=None, timeout=20):
+            if method == "POST":
+                sent.append((method, path))
+            return 200, json.dumps({"text": "✻ Improvising... (5s)"})
         with mock.patch.object(census_mod, "RELOAD_READY_TIMEOUT", 0.1):
-            result = self.reload(run)
+            result = self.reload(handler)
         self.assertFalse(result["ok"])
         self.assertEqual(sent, [])
 

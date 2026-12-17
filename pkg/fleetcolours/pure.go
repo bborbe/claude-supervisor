@@ -86,7 +86,7 @@ func Render(rows []Row, panesRead bool) string {
 		out.WriteString(fmt.Sprintf("\n%d live sessions · %d in a wezterm pane · %d headless\n",
 			len(rows), paned, len(rows)-paned))
 	} else {
-		out.WriteString(fmt.Sprintf("\n%d live sessions · ⚠️  `wezterm cli list` unreadable — pane "+
+		out.WriteString(fmt.Sprintf("\n%d live sessions · ⚠️  `pane list` unreadable — pane "+
 			"membership withheld. A session that cannot be checked is UNKNOWN: not in a pane, "+
 			"and not headless either.\n", len(rows)))
 	}

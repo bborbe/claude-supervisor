@@ -317,12 +317,33 @@ def probe(mod, fn_name, broken, args=(), stdout=None):
     else:
         runner = lambda *_a, _s=stdout, **_k: _Proc(stdout=_s, returncode=0)
     mod.subprocess = _SubprocessStub(runner)
+    # who-needs-me.py and plugin-version-census.py read panes through the
+    # claude-wrapper HTTP pane route (GET /api/1.0/panes), not a wezterm subprocess.
+    # Stub that seam too, with the same three answers wrapped in the route's envelope.
+    wrapper_attr = None
+    original_wrapper = None
+    if fn_name in ("wezterm_panes", "live_pane_ids"):
+        for candidate in ("_wrapper_get", "_wrapper_request"):
+            if hasattr(mod, candidate):
+                wrapper_attr = candidate
+                break
+    if wrapper_attr is not None:
+        original_wrapper = getattr(mod, wrapper_attr)
+        if broken:
+            response = (500, "")
+        elif stdout is None:
+            response = (200, '{"panes": []}')
+        else:
+            response = (200, '{"panes": ' + stdout + '}')
+        setattr(mod, wrapper_attr, lambda *a, _r=response, **k: _r)
     try:
         return True, getattr(mod, fn_name)(*args)
     except Exception as exc:  # a raise is itself a failure to distinguish
         return True, f"raised {type(exc).__name__}: {exc}"
     finally:
         mod.subprocess = original
+        if wrapper_attr is not None:
+            setattr(mod, wrapper_attr, original_wrapper)
 
 
 def main():
