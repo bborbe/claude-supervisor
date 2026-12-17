@@ -117,7 +117,7 @@ Task tool with:
     SID: <session uuid> · snapshot: ~/.claude/state/diagnose-snapshot-<uuid>.json
     prior_snapshot: <contents, or "no previous snapshot">
     date: <Step 0's `date -u`>
-    window: <$WIN path> — the claude-wrapper progress-window --json output, verbatim
+    window: <$WIN path> — the progress-window --json output, verbatim
     drift_note: <your observation of work that left the anchor, or "none">
     waits: <armed monitors · background shells · pending subagent notifications · daemons/containers/queues>
     vault: <vault root path> · tasks_dir: <tasks dir>

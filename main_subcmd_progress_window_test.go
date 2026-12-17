@@ -91,6 +91,11 @@ func loadProgressWindowCases() []progressWindowCase {
 
 var _ = ginkgo.Describe("progress-window parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
+		// The fixture's ⏱ Window HH:MM lines were captured in CEST (UTC+2); pin the
+		// local zone so CI's UTC runner renders the same local times.
+		originalLocal := time.Local
+		time.Local = time.FixedZone("CEST", 2*60*60)
+		defer func() { time.Local = originalLocal }()
 		heldOut := 0
 		for _, test := range loadProgressWindowCases() {
 			if test.HeldOut {
