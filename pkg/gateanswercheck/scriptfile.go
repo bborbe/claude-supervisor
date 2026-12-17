@@ -24,6 +24,11 @@ var wrapperWords = map[string]bool{
 	"env": true, "time": true, "nohup": true, "exec": true, "nice": true,
 	"command": true, "builtin": true, "stdbuf": true, "setsid": true, "timeout": true,
 }
+var extendedWrappers = map[string]bool{
+	"caffeinate": true, "flock": true, "taskset": true, "ionice": true, "chrt": true,
+	"chroot": true, "unshare": true, "bwrap": true, "firejail": true, "watch": true,
+	"parallel": true, "unbuffer": true, "script": true, "nsenter": true, "strace": true, "ltrace": true,
+}
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
@@ -32,6 +37,11 @@ var interpreterWords = map[string]bool{
 }
 var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
+
+const (
+	quotedLT = "\x01"
+	quotedGT = "\x02"
+)
 
 // RunsScriptFile reports whether any segment runs code no check here has read.
 func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
@@ -93,8 +103,17 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 		normalised = append(normalised, token)
 	}
 	tokens = normalised
+	for len(tokens) > 0 && assignmentRe.MatchString(tokens[0]) {
+		tokens = tokens[1:]
+	}
 	for len(tokens) > 0 {
 		head := filepath.Base(tokens[0])
+		if extendedWrappers[head] {
+			if tokensMentionScript(tokens[1:]) {
+				return nil, true
+			}
+			return restoreQuotedRedirects(tokens[1:]), false
+		}
 		if !wrapperWords[head] {
 			break
 		}
@@ -108,7 +127,8 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 				tokens = tokens[1:]
 				break
 			}
-			if head == "env" && (token == "-S" || strings.HasPrefix(token, "-S") || strings.HasPrefix(token, "--split-string")) {
+			if head == "env" && (token == "-S" || strings.HasPrefix(token, "-S") || strings.HasPrefix(token, "--split-string") ||
+				(strings.HasPrefix(token, "-") && !strings.HasPrefix(token, "--") && strings.ContainsRune(token[1:], 'S'))) {
 				return nil, true
 			}
 			if takesNext, recognized := wrapperOptionOperand(head, token); recognized {
@@ -135,7 +155,34 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 			tokens = tokens[1:]
 		}
 	}
-	return tokens, false
+	return restoreQuotedRedirects(tokens), false
+}
+
+func restoreQuotedRedirects(tokens []string) []string {
+	out := make([]string, len(tokens))
+	for i, token := range tokens {
+		token = strings.ReplaceAll(token, quotedLT, "<")
+		token = strings.ReplaceAll(token, quotedGT, ">")
+		out[i] = token
+	}
+	return out
+}
+
+func tokensMentionScript(tokens []string) bool {
+	for _, token := range tokens {
+		base := filepath.Base(token)
+		if python3Re.MatchString(base) {
+			base = "python3"
+		}
+		if interpreterWords[base] || runnerWords[base] || base == "xargs" || base == "find" {
+			return true
+		}
+		if strings.HasPrefix(token, "./") || strings.HasPrefix(token, "../") || strings.HasPrefix(token, "~/") ||
+			scriptExtRe.MatchString(token) {
+			return true
+		}
+	}
+	return false
 }
 
 func isRedirectToken(token string) bool {
@@ -270,7 +317,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			return true
 		}
 		for _, arg := range rest {
-			if arg == "-m" || arg == "-" || !strings.HasPrefix(arg, "-") {
+			if arg == "-m" || arg == "-" || (shellWords[base] && arg == "-s") || !strings.HasPrefix(arg, "-") {
 				return true
 			}
 		}
@@ -341,6 +388,17 @@ func inlineBodySafe(body string, entries []permissiontier.AllowlistEntry, depth 
 	return reading.Tier == "allowlist" && !runsScriptFileDepth(body, entries, depth+1)
 }
 
+func writeQuotedRedirect(buf *strings.Builder, r rune) {
+	switch r {
+	case '<':
+		buf.WriteString(quotedLT)
+	case '>':
+		buf.WriteString(quotedGT)
+	default:
+		buf.WriteRune(r)
+	}
+}
+
 func splitShellWords(segment string) []string {
 	var words []string
 	var buf strings.Builder
@@ -363,7 +421,7 @@ func splitShellWords(segment string) []string {
 				inWord = true
 			case r == '\\' && i+1 < len(runes):
 				i++
-				buf.WriteRune(runes[i])
+				writeQuotedRedirect(&buf, runes[i])
 				inWord = true
 			default:
 				buf.WriteRune(r)
@@ -373,16 +431,16 @@ func splitShellWords(segment string) []string {
 			if r == '\'' {
 				quote = 0
 			} else {
-				buf.WriteRune(r)
+				writeQuotedRedirect(&buf, r)
 			}
 		case '"':
 			if r == '"' {
 				quote = 0
 			} else if r == '\\' && i+1 < len(runes) {
 				i++
-				buf.WriteRune(runes[i])
+				writeQuotedRedirect(&buf, runes[i])
 			} else {
-				buf.WriteRune(r)
+				writeQuotedRedirect(&buf, r)
 			}
 		}
 	}
