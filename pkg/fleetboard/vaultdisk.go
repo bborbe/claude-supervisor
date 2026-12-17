@@ -5,6 +5,7 @@
 package fleetboard
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,6 +30,22 @@ var (
 // behaviour. A missing `~/Documents/Obsidian` degrades to an empty index rather than
 // aborting the board — a flat board beats no board.
 func VaultIndexFromDisk(roots []string) *VaultIndex {
+	return vaultIndexFromDisk(nil, roots)
+}
+
+// VaultIndexFromDiskContext is VaultIndexFromDisk with cooperative cancellation:
+// the ctx is checked between vaults and pages, and a cancelled walk returns nil
+// rather than a partial index a caller could mistake for a complete one.
+func VaultIndexFromDiskContext(ctx context.Context, roots []string) *VaultIndex {
+	if ctx == nil {
+		return vaultIndexFromDisk(nil, roots)
+	}
+	return vaultIndexFromDisk(ctx.Err, roots)
+}
+
+// vaultIndexFromDisk is the shared walk; cancelled nil means no cancellation.
+func vaultIndexFromDisk(cancelled func() error, roots []string) *VaultIndex {
+	isCancelled := func() bool { return cancelled != nil && cancelled() != nil }
 	if roots == nil {
 		roots = vaultRoots()
 	}
@@ -37,14 +54,26 @@ func VaultIndexFromDisk(roots []string) *VaultIndex {
 	var topicPages []string
 
 	for _, vault := range roots {
+		if isCancelled() {
+			return nil
+		}
 		for _, p := range pages(vault, []string{topicSubdir}) {
+			if isCancelled() {
+				return nil
+			}
 			topics = append(topics, pageTitle(p))
 			topicPages = append(topicPages, p)
 		}
 		for _, p := range pages(vault, goalSubdirs) {
+			if isCancelled() {
+				return nil
+			}
 			goals = append(goals, pageTitle(p))
 		}
 		for _, p := range pages(vault, taskSubdirs) {
+			if isCancelled() {
+				return nil
+			}
 			title := pageTitle(p)
 			taskTitles = append(taskTitles, title)
 			key := strings.ToLower(title)
@@ -57,6 +86,9 @@ func VaultIndexFromDisk(roots []string) *VaultIndex {
 	goalTopics := map[string][]string{}
 	taskTopics := map[string][]string{}
 	for _, p := range topicPages {
+		if isCancelled() {
+			return nil
+		}
 		topic := pageTitle(p)
 		data, err := os.ReadFile(p)
 		if err != nil {

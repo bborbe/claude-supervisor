@@ -100,6 +100,21 @@ func (r *Registry) dir() string {
 // an empty map is "read it, no session is live"; false is "could not read it".
 // Collapsing them is how a permissions error becomes a confident all-clear.
 func (r *Registry) Read() (map[string]Entry, bool) {
+	return r.read(nil)
+}
+
+// ReadContext is Read with cooperative cancellation: a non-nil ctx stops the file
+// loop and bounds the process-table probe by the caller's deadline.
+func (r *Registry) ReadContext(ctx context.Context) (map[string]Entry, bool) {
+	return r.read(ctx)
+}
+
+// read is the shared body of Read and ReadContext; a nil ctx means no cancellation.
+func (r *Registry) read(ctx context.Context) (map[string]Entry, bool) {
+	cancelled := func() bool { return ctx != nil && ctx.Err() != nil }
+	if cancelled() {
+		return nil, false
+	}
 	dir := r.dir()
 	if !isDir(dir) {
 		return nil, false
@@ -120,6 +135,9 @@ func (r *Registry) Read() (map[string]Entry, bool) {
 	occupied := make([]occupiedEntry, 0, len(paths))
 	occupiedBySid := make(map[string][]occupiedEntry, len(paths))
 	for _, path := range paths {
+		if cancelled() {
+			return nil, false
+		}
 		rec, ok := readJSON(path)
 		if !ok {
 			continue
@@ -156,9 +174,17 @@ func (r *Registry) Read() (map[string]Entry, bool) {
 		// Identity pass, after every file is read so the probe sees the whole
 		// occupied set at once and can answer each pid from the shared cache.
 		deadline := time.Now().Add(secondsDuration(psBudget()))
+		if ctx != nil {
+			if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+				deadline = ctxDeadline
+			}
+		}
 		pids := make([]int, 0, len(occupied))
 		for _, o := range occupied {
 			pids = append(pids, o.pid)
+		}
+		if cancelled() {
+			return nil, false
 		}
 		starts := psStarts(pids, false, deadline)
 		// A mismatch is re-proved UNCACHED before it is allowed to become a negative.
