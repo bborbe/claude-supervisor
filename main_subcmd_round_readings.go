@@ -94,7 +94,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	}
 
 	// ⚠️ **The round's head is not optional, and this is the guard that makes it so.**
-	// `manager-receipt.py --start` is the ONLY place the round's window opens
+	// `manager-receipt --start` is the ONLY place the round's window opens
 	// (`commands/steps/round-readings.md` step 1), and this leg is the first thing a
 	// round runs. Measured 2026-12-11 (topic manager 29eee251, plugin 0.445.1): the round
 	// read router rows 0a and 1, reconstructed row 2 as "dispatch the readings reader",
@@ -119,7 +119,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	if *requireReceipt {
 		if _, open := roundreadings.RoundHeadOpen(*subject); !open {
 			fmt.Fprintf(errOut, "REFUSED: no receipt window open for %q — the round head "+
-				"(manager-receipt.py --start --topic %q) did not run this tick, so this "+
+				"(manager-receipt --start --topic %q) did not run this tick, so this "+
 				"leg's output could not be recorded against any round. Run the head, then "+
 				"re-dispatch this leg.\n", *subject, *subject)
 			return roundreadings.ExitRefused
