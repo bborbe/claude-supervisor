@@ -55,15 +55,16 @@ SITE_LIST = {
     # (`claude-wrapper session-holds`, `pkg/sessionholds`), so there is no Python
     # transport read left to drive. The four inlined copies below keep the entries
     # they always had — they are separate readers and still Python.
-    # added 2026-10-12 — the SAME Hold-window predicate inlined into the four
-    # consumers that decide whether a session is held: `manager-predispatch.py`
-    # (digest input), `notify-gate.py` (escalation suppression), `restart-worker.py`
-    # (restart refusal) and `orphan-candidates.py` (candidate drop). Each carries its
-    # own `panes()` with the identical three-state contract — `None` on a failed
-    # `wezterm cli list`, `[]` only for a reachable WezTerm holding nothing (or an
-    # absent `wezterm` binary). A failed read collapsed into "no panes" would silently
-    # un-hold every pane in the Hold window at that consumer.
-    ("manager-predispatch.py", "panes"), ("notify-gate.py", "panes"),
+    # added 2026-10-12 — the SAME Hold-window predicate inlined into the three
+    # consumers that decide whether a session is held: `notify-gate.py` (escalation
+    # suppression), `restart-worker.py` (restart refusal) and `orphan-candidates.py`
+    # (candidate drop). Each carries its own `panes()` with the identical three-state
+    # contract — `None` on a failed `wezterm cli list`, `[]` only for a reachable
+    # WezTerm holding nothing (or an absent `wezterm` binary). A failed read collapsed
+    # into "no panes" would silently un-hold every pane in the Hold window at that
+    # consumer. The fourth copy, the pre-dispatch gate's digest input, is Go now
+    # (`pkg/managerpredispatch`), so it is not a Python transport site.
+    ("notify-gate.py", "panes"),
     ("restart-worker.py", "panes"), ("orphan-candidates.py", "panes"),
     # added 2026-10-01 — the pid-identity probe's `ps -o lstart=` read. It was the first
     # transport call `liveness-oracle.py` held: before the identity fix that file only globbed
@@ -262,7 +263,6 @@ POPULATED = {
     ("sp", "gate_processes"): "101 00:01 sweep-gate",
     ("pvc", "wezterm_panes"): '[{"pane_id": "204", "tty_name": "/dev/ttys001"}]',
     ("pvc", "_pid_ttys"): "101 ttys001",
-    ("mp", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
@@ -338,8 +338,7 @@ def main():
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
             ("pvc", "plugin-version-census.py"),
-            ("mp", "manager-predispatch.py"),
-            ("ng", "notify-gate.py"),
+                    ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("oc", "orphan-candidates.py"),
             ("rih", "reap-idle-headless.py"),
@@ -369,7 +368,7 @@ def main():
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
         ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
-        ("mp", "panes", ()), ("ng", "panes", ()),
+        ("ng", "panes", ()),
         ("rw", "panes", ()), ("oc", "panes", ()),
         # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
         # (`pkg/whoneedsmyhelp`); its three-state contract is pinned by that

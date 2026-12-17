@@ -17,17 +17,8 @@ import (
 )
 
 type world struct {
-	root     string
-	projects string
-	sessions string
-	state    string
-	vault    string
-	code     string
-	anchor   string
-	sid      string
-	now      time.Time
-	since    time.Time
-	until    time.Time
+	root, projects, sessions, state, vault, code, anchor, sid string
+	now, since, until                                         time.Time
 }
 
 func newWorld() *world {
@@ -120,5 +111,4 @@ var _ = ginkgo.Describe("progress-window measure and CLI", func() {
 		gomega.Expect(report.Activity.TopRepeat).NotTo(gomega.BeNil())
 		gomega.Expect(report.Activity.TopRepeat.Count).To(gomega.Equal(3))
 	})
-
 })
