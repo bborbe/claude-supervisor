@@ -19,8 +19,8 @@ import (
 // Panes serves GET /api/1.0/panes — the live WezTerm pane listing.
 //
 // It is the read half of the pane surface attention-controller reaches through
-// this daemon instead of shelling out to WezTerm itself. The response is
-// `{"panes": [{"pane_id", "title", "tty_name"}, ...]}`.
+// this daemon instead of shelling out to `wezterm cli` itself. The response is
+// `{"panes": [{"window_id", "pane_id", "title", "tty_name"}, ...]}`.
 //
 // A failure is a 500, never an empty list: "no panes" and "could not ask" are
 // different facts, and a consumer that read a failed probe as an empty fleet would
@@ -57,6 +57,7 @@ func Panes(driver pkg.PaneDriver) http.Handler {
 // Actions:
 //
 //	POST …/{id}/activate  — bring the pane forward (cross-window raise)
+//	POST …/{id}/kill       — close the pane
 //	GET  …/{id}/text       — read the pane's visible text (?escapes=1 keeps SGR/OSC)
 //	POST …/{id}/text       — type text into the pane WITHOUT submitting it
 //
@@ -89,6 +90,8 @@ func Pane(driver pkg.PaneDriver) http.Handler {
 		switch action {
 		case "activate":
 			handlePaneActivate(ctx, resp, req, driver, paneID)
+		case "kill":
+			handlePaneKill(ctx, resp, req, driver, paneID)
 		case "text":
 			handlePaneText(ctx, resp, req, driver, paneID)
 		default:
@@ -115,6 +118,25 @@ func handlePaneActivate(
 		return
 	}
 	writeJSON(resp, http.StatusOK, map[string]string{"status": "activated"})
+}
+
+func handlePaneKill(
+	ctx context.Context,
+	resp http.ResponseWriter,
+	req *http.Request,
+	driver pkg.PaneDriver,
+	paneID int,
+) {
+	if req.Method != http.MethodPost {
+		writeError(resp, http.StatusMethodNotAllowed,
+			errors.Errorf(ctx, "method %q not allowed", req.Method))
+		return
+	}
+	if err := driver.Kill(ctx, paneID); err != nil {
+		writeError(resp, statusFor(err), err)
+		return
+	}
+	writeJSON(resp, http.StatusOK, map[string]string{"status": "killed"})
 }
 
 func handlePaneText(

@@ -22,16 +22,19 @@ import (
 //
 // ⚠️ PaneID is a lease, not an identifier: WezTerm renumbers and reuses it across
 // tab moves and restarts, so a caller resolves it against the LIVE listing rather
-// than trusting a value it stored earlier. TTYName is read for one reason — the
+// than trusting a value it stored earlier. WindowID is the OS window that owns the
+// pane — the hold-window checks read it. TTYName is read for one reason — the
 // OSC 1337 escape that activates a pane across OS windows must be written to the
 // pane's own tty — and it is a device path, never a credential and never a title.
 type PaneRecord struct {
-	PaneID  int    `json:"pane_id"`
-	Title   string `json:"title"`
-	TTYName string `json:"tty_name"`
+	// WindowID is the OS window that owns the pane.
+	WindowID int    `json:"window_id"`
+	PaneID   int    `json:"pane_id"`
+	Title    string `json:"title"`
+	TTYName  string `json:"tty_name"`
 }
 
-// PaneDriver lists, activates, reads and types into WezTerm panes.
+// PaneDriver lists, activates, reads, types into and kills WezTerm panes.
 //
 // It is the single owner of the WezTerm CLI in this process. attention-controller
 // holds no pane code of its own: it reaches every pane fact and action through the
@@ -57,6 +60,10 @@ type PaneDriver interface {
 	// is set. The composer classifier needs the escapes to tell a faint suggestion
 	// from a human's draft.
 	ReadText(ctx context.Context, paneID int, escapes bool) (string, error)
+	// Kill closes the pane. It resolves paneID against the live listing first, so
+	// a stale id kills nothing and reports ErrPaneNotFound rather than a wezterm
+	// CLI error.
+	Kill(ctx context.Context, paneID int) error
 }
 
 const (
@@ -71,6 +78,8 @@ const (
 	// paneActivateTimeout bounds a whole activation, so no single jump outlives the
 	// request that asked for it.
 	paneActivateTimeout = 5 * time.Second
+	// paneKillTimeout bounds one kill-pane call.
+	paneKillTimeout = 5 * time.Second
 	// raiseVarName is the WezTerm user-var whose change fires the hook in
 	// ~/.config/wezterm/wezterm.lua, which runs pane:activate() + window:focus()
 	// with the real window object in hand.
@@ -174,6 +183,41 @@ func (d *weztermPaneDriver) Activate(ctx context.Context, paneID int) error {
 	// reported failure: the pane is already active inside WezTerm, and a failure
 	// here degrades to "focused inside WezTerm", never to "the jump failed".
 	d.raiseApp(ctx)
+	return nil
+}
+
+// Kill closes the pane: `wezterm cli --no-auto-start kill-pane --pane-id <id>`.
+//
+// It resolves paneID against the live listing first, mirroring Activate: a stale
+// id kills nothing and surfaces as ErrPaneNotFound (404), never as a wezterm CLI
+// failure (500).
+func (d *weztermPaneDriver) Kill(ctx context.Context, paneID int) error {
+	ctx, cancel := context.WithTimeout(ctx, paneKillTimeout)
+	defer cancel()
+	panes, err := d.List(ctx)
+	if err != nil {
+		return errors.Wrap(ctx, err, "list panes failed")
+	}
+	found := false
+	for i := range panes {
+		if panes[i].PaneID == paneID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return errors.Wrapf(ctx, ErrPaneNotFound, "pane %d is not a live pane", paneID)
+	}
+	binary, err := resolveBinary(ctx, d.bin)
+	if err != nil {
+		return err
+	}
+	// #nosec G204 -- binary is the resolved wezterm CLI; paneID is an integer.
+	if err := exec.CommandContext(
+		ctx, binary, "cli", "--no-auto-start", "kill-pane", "--pane-id", strconv.Itoa(paneID),
+	).Run(); err != nil {
+		return errors.Wrapf(ctx, err, "kill pane %d failed", paneID)
+	}
 	return nil
 }
 
