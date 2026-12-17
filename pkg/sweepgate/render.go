@@ -178,8 +178,8 @@ func topicRow(cfg Config, now time.Time) []string {
 func goalRow(cfg Config, now time.Time, member, depth string) []string {
 	doc := subjectPageDoc(cfg, "24 Goals/"+member+".md")
 	status := "in_progress"
-	if value := scalarString(doc.Frontmatter["status"]); value != "" {
-		status = value
+	if doc.Status != "" {
+		status = doc.Status
 	}
 	return []string{
 		depth + member,
