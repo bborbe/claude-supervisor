@@ -150,10 +150,14 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 		for len(tokens) > 0 && assignmentRe.MatchString(tokens[0]) {
 			tokens = tokens[1:]
 		}
+		durationSeen := false
 		for len(tokens) > 0 {
 			token := tokens[0]
 			if token == "--" {
 				tokens = tokens[1:]
+				if head == "timeout" {
+					continue
+				}
 				break
 			}
 			if head == "env" && (token == "-S" || strings.HasPrefix(token, "-S") || strings.HasPrefix(token, "--split-string") ||
@@ -174,7 +178,8 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 				tokens = tokens[1:]
 				continue
 			}
-			if head == "timeout" && durationRe.MatchString(token) {
+			if head == "timeout" && !durationSeen {
+				durationSeen = true
 				tokens = tokens[1:]
 				continue
 			}
@@ -221,7 +226,13 @@ func tokensMentionScript(tokens []string) bool {
 
 func redirectConsumesNext(token string) bool {
 	last := strings.LastIndexAny(token, "<>")
-	return last >= 0 && last == len(token)-1
+	if last < 0 {
+		return false
+	}
+	if last == len(token)-1 {
+		return true
+	}
+	return last == len(token)-2 && token[len(token)-1] == '&'
 }
 
 func isRedirectToken(token string) bool {
@@ -416,7 +427,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			}
 			key, setting, _ := strings.Cut(value, "=")
 			lowerKey := strings.ToLower(key)
-			if strings.Contains(setting, "!") || strings.HasPrefix(strings.ToLower(setting), "alias.") ||
+			if strings.Contains(setting, "!") || strings.HasPrefix(lowerKey, "alias.") ||
 				tokensMentionScript(splitShellWords(setting)) ||
 				lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
 				lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||

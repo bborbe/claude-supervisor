@@ -604,7 +604,7 @@ func taskIndexFromPages(pages []pageFile) map[string][]string {
 	}
 	index := map[string][]string{}
 	for _, page := range pages {
-		if page.Front == "" {
+		if page.Front == "" || isTopicDir(page.Dir) {
 			continue
 		}
 		ids := map[string]bool{}
