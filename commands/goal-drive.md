@@ -22,6 +22,7 @@ allowed-tools:
   - Bash(curl:*)
   - Bash(jq:*)
   - Bash(claude-wrapper:*)
+  - Bash(close-worker:*)
   - Bash(attention-controller-board-count:*)
   - Bash(echo:*)
   - Bash(gh:*)

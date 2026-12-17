@@ -13,10 +13,13 @@ import (
 	"strings"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/closeworker"
 	"github.com/bborbe/claude-supervisor/pkg/deferteardown"
+	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 )
 
 // `claude-wrapper defer-teardown` — the reads `/supervisor:defer` needs beyond the cascade,
@@ -79,22 +82,22 @@ func deferTeardownDeps() deferteardown.MainDeps {
 			}, sessionID)
 		},
 		Close: func(sessionID string, dryRun bool) (string, string) {
-			args := []string{filepath.Join(scripts, "close-worker.py"), sessionID}
+			vaultAPIURL := strings.TrimSpace(os.Getenv("VAULT_API_URL"))
+			if vaultAPIURL == "" {
+				vaultAPIURL = pkg.DefaultVaultAPIURL
+			}
+			deps := managerfleet.NewEnvCloseDeps(
+				vaultAPIURL,
+				pkg.NewWeztermPaneJoiner(""),
+				pkg.NewTabClient(""),
+				libtime.NewCurrentDateTime(),
+			)
+			args := []string{sessionID}
 			if dryRun {
 				args = append(args, "--dry-run")
 			}
-			cmd := exec.Command("python3", args...)
 			var stdout, stderr strings.Builder
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			code := 0
-			if err := cmd.Run(); err != nil {
-				if exitErr, ok := err.(*exec.ExitError); ok {
-					code = exitErr.ExitCode()
-				} else {
-					return "error", err.Error()
-				}
-			}
+			code := closeworker.Run(context.Background(), args, &stdout, &stderr, deps)
 			return deferteardown.ClassifyClose(stdout.String(), stderr.String(), code, dryRun)
 		},
 	}

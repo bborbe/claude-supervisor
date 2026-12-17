@@ -62,7 +62,7 @@ The two counters beyond `stuck` are the ones this command previously could not s
 - **`finished-but-open` (`f`)** — sessions whose 3.1 evidence holds but which are **still
   live**: the close refused, or the headless branch was skipped. Measured 2026-10-29: five
   such workers had been alive 2 h–13 h, each counted as a healthy idle session on every sweep.
-  Every one of these is a `close-worker.py` refusal that was reported as a skip instead of
+  Every one of these is a `close-worker` refusal that was reported as a skip instead of
   being taken to the headless branch.
 
 ⚠️ **`u` and `f` are computed from a fresh read, never carried forward from the act phase.** A

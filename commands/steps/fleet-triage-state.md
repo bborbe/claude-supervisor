@@ -73,8 +73,8 @@ All three:
    `aborted` are terminal** — *"`hold` is parked, not finished — sync and report it, never end
    the session on it"*. So a `hold` task is a **report row, never a close**: route it to the
    EXTERNAL/OPERATOR buckets by what it waits on, name the hold, and leave the session running.
-   ⚠️ **`close-worker.py` would happily close it** — its task `TERMINAL` set includes `hold`
-   (`scripts/close-worker.py:120`) — so nothing downstream will stop you; the rule has to hold
+   ⚠️ **`close-worker` would happily close it** — its task `TERMINAL` set includes `hold`
+   so nothing downstream will stop you; the rule has to hold
    here. It is also the same distinction this release makes for subjects
    (`commands/steps/goal-closure.md` — a `hold` subject is a pause, not a closure).
 3. `grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' '<task file>'` prints **0**.

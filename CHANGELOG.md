@@ -11,6 +11,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - refactor: **`pkg/vaultapi_client.go` reads a goal's `topics` from the typed row projection instead of the frontmatter map.** `VaultAPIRow` gains `Topics []string` (vault-api serves it on `GoalItem` since v0.82.0; `TopicItem` carries none), `VaultAPIPage.TopicTags()` is deleted, and `main_subcmd_defer_teardown.go` reads `strings.Join(row.Topics, " ")`. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main_subcmd_defer_teardown.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+- feat: **the pane routes carry `window_id` and a kill action.** `GET /api/1.0/panes` returns `window_id` per pane record (`pkg.PaneRecord.WindowID`), and `POST /api/1.0/panes/{pane_id}/kill` closes a pane through `PaneDriver.Kill` (`wezterm cli --no-auto-start kill-pane --pane-id`), resolving the pane against the live listing first so a stale id maps to 404. The kill route is documented in README's interaction table. Change set: `pkg/pane_driver.go`, `pkg/pane_driver_test.go`, `pkg/handler/panes.go`, `pkg/handler/panes_test.go`, `main.go`, `README.md`, `CHANGELOG.md`. Task: 7C4E2B1A-9D63-4F80-A5E2-3B7D91C06F48
+
+## v0.529.0
+
+- feat: **`close-worker.py` callers and the `headless-reap-close` check are repointed to the Go `close-worker` binary.** `claude-wrapper defer-teardown`'s `Close` callback now runs `closeworker.Run` in-process instead of exec'ing `python3 scripts/close-worker.py`; `pkg/check/headless_reap_close.go` checks `close-worker` (the Go binary, ignoring the stale `close-worker.py` substring) and `cmd/close-worker/main.go`; `pkg/check/checks_batch5a2_test.go` fixtures, assertions and regex updated plus a `.py`-substring regression spec; the five doc fixtures plus `commands/defer.md`, `commands/fleet-triage.md`, `commands/steps/fleet-triage-act.md`, `commands/steps/fleet-triage-managers.md`, `commands/steps/fleet-triage-rules.md`, `commands/steps/fleet-triage-state.md`, `commands/steps/fleet-triage-verify.md`, `commands/steps/rules.md`, `commands/steps/round-quiet.md`, `commands/steps/round-tail.md` and `agents/fleet-sweep-reader.md` invoke the `close-worker` binary, and `Bash(close-worker:*)` is granted in the allowed-tools of `commands/fleet-drive.md`, `commands/fleet-triage.md`, `commands/defer.md`, `commands/goal-drive.md`, `commands/topic-drive.md`, `agents/fleet-drive.md` and `agents/goal-drive.md`. `scripts/transport-read-check.py` keeps its `("close-worker.py", "main")` SITE_LIST entry (retires with the script in the deletion PR). Change set: `main_subcmd_defer_teardown.go`, `pkg/check/headless_reap_close.go`, `pkg/check/checks_batch5a2_test.go`, `scripts/budget-baseline.json`, `commands/`, `agents/`, `CHANGELOG.md`. Task: a4dd7d96-a0da-490f-994f-cdee48f3686a
 
 ## v0.528.0
 
@@ -19,6 +24,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## v0.527.2
 
 - fix: **the child token is registered before the first session-record post, and a tab record writer re-binds its token on a 403.** `childTokenEnv` returns a channel closed when registration completes and `runRecordPoster` waits on it before its first post, closing the spawn race that left attention-controller refusing `session-record write refused`; `TabRecordWriter` re-binds through its binder and re-posts when the store answers 403 `ErrNotSessionWriter`, instead of staying refused until a daemon restart. Change set: `pkg/child-token.go`, `pkg/supervisor.go`, `pkg/session_record_writer.go`, `pkg/tab_record_writer.go`, `pkg/child-token_test.go`, `pkg/tab_record_writer_test.go`, `CHANGELOG.md`. Task: af7fcbf9-6acd-4493-a3e3-fb9420590290
+
 
 ## v0.527.1
 
