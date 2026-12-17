@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	selfPattern = regexp.MustCompile(`progress-window\.py\b.*--session`)
+	selfPattern = regexp.MustCompile(`progress-window(?:\.py)?\b.*--session`)
 	bashSink    = regexp.MustCompile(`\d*>\s*/dev/null|\d*>&\d`)
 	bashWrite   = regexp.MustCompile(`(^|[;&|(]\s*|\bthen\s+|\bdo\s+)(git\s+(commit|push|add|mv|rm|merge|rebase|reset|checkout|switch|tag|stash|worktree\s+add)|mv|rm|cp|mkdir|touch|tee|ln|install|npm\s+install|make|vault-cli\s+\S+\s+(set|complete|clear|add|approve))\b|>|\bsed\s+-i|\bperl\s+-\w*i`)
 	// Python's SHA_TOKEN is `\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b`;

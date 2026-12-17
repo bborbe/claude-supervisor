@@ -98,7 +98,6 @@ Your sense of what you achieved is a claim, not an input; `docs/session-progress
 3. Run the script before Step 8 rewrites `last_run` (`--since` defaults to it):
 
 ```bash
-P=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts
 WIN=~/.claude/state/worker-drive-handback/<SID>.window.json; mkdir -p "${WIN%/*}"
 claude-wrapper progress-window --session <SID> --anchor "<task file>" --coverage "$COV" [--claim '<json>'] --json > "$WIN"; echo "exit=$?"
 ```

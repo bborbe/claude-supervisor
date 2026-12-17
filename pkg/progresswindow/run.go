@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const usageLine = "usage: claude-wrapper progress-window [-h] --session SESSION --anchor ANCHOR [--since SINCE] [--until UNTIL] [--coverage COVERAGE] [--claim CLAIM] [--now NOW] [--json]"
+const usageLine = "usage: claude-wrapper progress-window [-h] --session SESSION --anchor ANCHOR [--since SINCE] [--until UNTIL] [--coverage COVERAGE] [--claim CLAIM] [--json]"
 
 func usageError(errOut io.Writer, message string) int {
 	fmt.Fprintln(errOut, usageLine)
