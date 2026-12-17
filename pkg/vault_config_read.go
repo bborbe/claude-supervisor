@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,17 +39,54 @@ func ReadVaultConfigs(ctx context.Context) ([]Vault, bool) {
 	return decodeVaultConfigs(out)
 }
 
-// decodeVaultConfigs parses a vault-cli config list; a JSON null is unreadable,
-// never an empty vault list.
+// decodeVaultConfigs parses a vault-cli config list; a JSON null or non-list is
+// unreadable, never an empty vault list. A single non-object or wrong-typed row
+// is skipped (as the deleted Python skipped non-dict entries) rather than
+// failing the whole list.
 func decodeVaultConfigs(raw []byte) ([]Vault, bool) {
-	if strings.TrimSpace(string(raw)) == "null" {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "null" {
 		return nil, false
 	}
-	var vaults []Vault
-	if err := json.Unmarshal(raw, &vaults); err != nil {
+	var rows []json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &rows); err != nil {
 		return nil, false
+	}
+	vaults := make([]Vault, 0, len(rows))
+	for _, row := range rows {
+		var object map[string]any
+		if err := json.Unmarshal(row, &object); err != nil || object == nil {
+			continue
+		}
+		vaults = append(vaults, Vault{
+			Name:              anyString(object["name"]),
+			Path:              anyString(object["path"]),
+			TasksDir:          anyString(object["tasks_dir"]),
+			GoalsDir:          anyString(object["goals_dir"]),
+			ClaudeScript:      anyString(object["claude_script"]),
+			WorkerLauncher:    anyString(object["worker_launcher"]),
+			ManagerLauncher:   anyString(object["manager_launcher"]),
+			SessionProjectDir: anyString(object["session_project_dir"]),
+		})
 	}
 	return vaults, true
+}
+
+// anyString renders a JSON scalar the way Python's str() would for config values.
+func anyString(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case float64:
+		if v == float64(int64(v)) {
+			return strconv.FormatInt(int64(v), 10)
+		}
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	case bool:
+		return strconv.FormatBool(v)
+	default:
+		return ""
+	}
 }
 
 // FindVaultCLI finds an executable vault-cli: SUPERVISOR_VAULT_CLI override,

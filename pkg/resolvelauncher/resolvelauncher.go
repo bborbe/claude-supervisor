@@ -564,6 +564,8 @@ func scalarField(fm, key string) string {
 // pageField reads one frontmatter scalar from a page, or "" when absent.
 func pageField(path, key string) string {
 	text := readText(path)
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
 	if !strings.HasPrefix(text, "---") {
 		return ""
 	}
