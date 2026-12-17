@@ -6,11 +6,11 @@ package wnmsurface
 
 import (
 	"context"
-	"encoding/json"
-	"os/exec"
 	"strconv"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // WeztermPanes returns the live panes keyed by pane id, or an error.
@@ -25,19 +25,20 @@ import (
 // survive a contended mux inside a 60 s poll loop, and a caller that already owns a
 // context should not have a second budget underneath it.
 //
-// This mirrors `wezterm_panes()` in `scripts/who-needs-me.py`.
+// The listing comes from the claude-wrapper pane route (GET /api/1.0/panes), the
+// single owner of the WezTerm CLI. This mirrors `wezterm_panes()` in
+// `scripts/who-needs-me.py`.
 func WeztermPanes(ctx context.Context) (map[string]Pane, error) {
-	output, err := exec.CommandContext(ctx, "wezterm", "cli", "list", "--format", "json").Output()
+	panes, err := paneclient.FromEnv().List(ctx)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "read wezterm panes")
-	}
-	var panes []Pane
-	if err := json.Unmarshal(output, &panes); err != nil {
-		return nil, errors.Wrapf(ctx, err, "parse wezterm panes")
+		return nil, errors.Wrapf(ctx, err, "read wrapper panes")
 	}
 	byID := make(map[string]Pane, len(panes))
 	for _, pane := range panes {
-		byID[strconv.Itoa(pane.PaneID)] = pane
+		byID[strconv.Itoa(pane.PaneID)] = Pane{
+			PaneID: pane.PaneID,
+			Title:  pane.Title,
+		}
 	}
 	return byID, nil
 }
