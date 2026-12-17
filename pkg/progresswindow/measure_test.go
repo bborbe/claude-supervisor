@@ -17,8 +17,8 @@ import (
 )
 
 type world struct {
-	root, projects, sessions, state, vault, code, anchor, sid string
-	now, since, until                                         time.Time
+	root, projects, sessions, state, vault, anchor, sid string
+	now, since, until                                   time.Time
 }
 
 func newWorld() *world {
@@ -38,7 +38,6 @@ func newWorld() *world {
 	gomega.Expect(os.WriteFile(filepath.Join(w.vault, "24 Goals", "The Goal.md"),
 		[]byte("# Tasks\n\n- [ ] [[T]] — closes SC2: worker tier\n"), 0o644)).To(gomega.Succeed())
 	w.anchor = filepath.Join(w.vault, "25 Tasks", "T.md")
-	w.code = initRepo()
 	gomega.Expect(os.WriteFile(filepath.Join(w.sessions, "4242.json"),
 		[]byte(`{"pid":4242,"sessionId":"`+w.sid+`","status":"busy","startedAt":1760781600000}`), 0o644)).To(gomega.Succeed())
 	text := anchorText(
@@ -54,13 +53,11 @@ func newWorld() *world {
 	ginkgo.GinkgoT().Setenv("CLAUDE_WRAPPER_BIN", filepath.Join(root, "missing-wrapper"))
 	return w
 }
-
 func timePtr(value time.Time) *time.Time { return &value }
 func (w *world) writeTranscript(lines ...string) {
 	gomega.Expect(os.WriteFile(filepath.Join(w.projects, "proj", w.sid+".jsonl"),
 		[]byte(strings.Join(lines, "\n")+"\n"), 0o644)).To(gomega.Succeed())
 }
-
 func (w *world) tickAt(when time.Time, text string) {
 	gomega.Expect(os.WriteFile(w.anchor, []byte(text), 0o644)).To(gomega.Succeed())
 	gitRun(w.vault, nil, "add", "--", "25 Tasks/T.md")
@@ -86,7 +83,6 @@ var _ = ginkgo.Describe("progress-window measure and CLI", func() {
 			gomega.Expect(report.Block).To(gomega.ContainSubstring(field))
 		}
 	})
-
 	ginkgo.It("classifies BUSY-NO-MOVE loop and drift", func() {
 		w := newWorld()
 		w.writeTranscript(
