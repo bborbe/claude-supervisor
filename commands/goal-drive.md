@@ -19,6 +19,8 @@ allowed-tools:
   - Bash(find:*)
   - Bash(date:*)
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(claude-wrapper:*)
   - Bash(close-worker:*)
   - Bash(attention-controller-board-count:*)
