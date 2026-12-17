@@ -56,6 +56,8 @@ import (
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
 // The six verdicts, spelled exactly as the Python's are.
@@ -126,6 +128,9 @@ type Deps struct {
 	Now func() time.Time
 	// Run executes one child process. nil means the real exec.
 	Run func(ctx context.Context, name string, args ...string) (stdout, stderr string, code int, err error)
+	// PollCard runs the in-process attention-ask poll for one item and returns its
+	// stdout; nil means pkg/attentionaskpoll against the configured store.
+	PollCard func(ctx context.Context, itemID string) string
 }
 
 // DefaultDeps resolves every path from the environment and the home directory,
@@ -578,6 +583,15 @@ const (
 	CardTimeout = 60 * time.Second
 )
 
+// pollAttentionCard runs the in-process attention-ask poll for one item under CardTimeout.
+func pollAttentionCard(ctx context.Context, itemID string) string {
+	runCtx, cancel := context.WithTimeout(ctx, CardTimeout)
+	defer cancel()
+	var out, errOut strings.Builder
+	attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &out, &errOut)
+	return out.String()
+}
+
 // runChild executes one child process under the Python's own timeout.
 func runChild(
 	ctx context.Context, deps Deps, timeout time.Duration, name string, args ...string,
@@ -756,12 +770,14 @@ func postCard(
 // ⚠️ **`ANSWERED` alone is not permission to kill.** The caller compares
 // `content`.
 func pollCard(ctx context.Context, deps Deps, itemID string) (string, string) {
-	if itemID == "" || !fileExists(deps.AskPath) {
+	if itemID == "" {
 		return VerdictCannotTell, ""
 	}
-	stdout, _, _, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "poll", itemID)
-	if err != nil {
-		return VerdictCannotTell, ""
+	var stdout string
+	if deps.PollCard != nil {
+		stdout = deps.PollCard(ctx, itemID)
+	} else {
+		stdout = pollAttentionCard(ctx, itemID)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	head := ""

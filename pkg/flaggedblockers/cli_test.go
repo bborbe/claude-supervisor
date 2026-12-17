@@ -6,6 +6,7 @@ package flaggedblockers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -100,18 +101,18 @@ var _ = Describe("flagged-blockers classify and act", func() {
 		var commands [][]string
 		deps := flaggedblockers.MainDeps{
 			Stdout: &out,
+			PollCard: func(_ context.Context, itemID string) string {
+				return "ANSWERED: option: approve and open\nANSWERED_BY: operator\n"
+			},
 			RunCommand: func(argv []string, timeout time.Duration) (string, int, error) {
 				commands = append(commands, argv)
-				if strings.Contains(strings.Join(argv, " "), "attention-ask") {
-					return "ANSWERED: option: approve and open\nANSWERED_BY: operator\n", 0, nil
-				}
 				return "", 0, nil
 			},
 		}
 		readRow := func(vault, name string) (map[string]any, error) {
 			return map[string]any{"vault": "v", "title": "Alpha", "status": "in_progress", "phase": "todo"}, nil
 		}
-		done := flaggedblockers.Act(dir, "/fake/attention-ask.py", deps, readRow, func() map[string]bool {
+		done := flaggedblockers.Act(dir, deps, readRow, func() map[string]bool {
 			return map[string]bool{}
 		})
 		Expect(done).To(Equal(1))
@@ -137,11 +138,11 @@ var _ = Describe("flagged-blockers classify and act", func() {
 		var out bytes.Buffer
 		deps := flaggedblockers.MainDeps{
 			Stdout: &out,
-			RunCommand: func(argv []string, timeout time.Duration) (string, int, error) {
-				return "ANSWERED: option: approve and open\n", 0, nil
+			PollCard: func(_ context.Context, itemID string) string {
+				return "ANSWERED: option: approve and open\n"
 			},
 		}
-		done := flaggedblockers.Act(dir, "/fake/attention-ask.py", deps, func(string, string) (map[string]any, error) {
+		done := flaggedblockers.Act(dir, deps, func(string, string) (map[string]any, error) {
 			return nil, errors.New("vault-api down")
 		}, func() map[string]bool { return map[string]bool{} })
 		Expect(done).To(Equal(0))
@@ -162,11 +163,11 @@ var _ = Describe("flagged-blockers classify and act", func() {
 		var out bytes.Buffer
 		deps := flaggedblockers.MainDeps{
 			Stdout: &out,
-			RunCommand: func(argv []string, timeout time.Duration) (string, int, error) {
-				return "ANSWERED: something unrelated\n", 0, nil
+			PollCard: func(_ context.Context, itemID string) string {
+				return "ANSWERED: something unrelated\n"
 			},
 		}
-		done := flaggedblockers.Act(dir, "/fake/attention-ask.py", deps, func(string, string) (map[string]any, error) {
+		done := flaggedblockers.Act(dir, deps, func(string, string) (map[string]any, error) {
 			return map[string]any{"status": "in_progress", "phase": "todo"}, nil
 		}, func() map[string]bool { return map[string]bool{} })
 		Expect(done).To(Equal(1))
