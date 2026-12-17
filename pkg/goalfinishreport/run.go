@@ -12,16 +12,12 @@ import (
 	"strings"
 )
 
-// programName is the argparse program name the Python printed. The Go parity
-// test scrubs the `.py` suffix to the subcommand name.
 const programName = "goal-finish-report.py"
 
-// usageLine is argparse's wrapped usage line for this parser.
 const usageLine = "usage: goal-finish-report.py [-h] --vault VAULT --goal GOAL\n" +
 	"                             [--goals-dir GOALS_DIR] [--topics-dir TOPICS_DIR]\n" +
 	"                             [--apply]\n"
 
-// helpText mirrors argparse's `-h` output for this parser.
 const helpText = usageLine + "\n" +
 	"A finished goal manager's last act: report UP the chain, then stand itself\n" +
 	"down.\n" +
@@ -37,17 +33,14 @@ const helpText = usageLine + "\n" +
 	"  --apply               record the stop and clear running once the goal reads\n" +
 	"                        finished\n"
 
-// Run is `goal-finish-report --vault ROOT --goal NAME [--apply]`.
 func Run(argv []string, out, errOut io.Writer) int {
 	return RunContext(context.Background(), argv, out, errOut)
 }
 
-// RunContext is Run with an explicit context for the live reads.
 func RunContext(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	return runWithDeps(ctx, argv, out, errOut, DefaultResolver{}, ExecRunner{})
 }
 
-// RunWithDeps is Run with the resolver and runner injected, for tests.
 func RunWithDeps(
 	ctx context.Context,
 	argv []string,
@@ -58,8 +51,6 @@ func RunWithDeps(
 	return runWithDeps(ctx, argv, out, errOut, resolver, runner)
 }
 
-// parsedArgs is the argparse surface: --vault, --goal, --goals-dir,
-// --topics-dir, --apply, -h.
 type parsedArgs struct {
 	vault     string
 	goal      string
@@ -74,8 +65,6 @@ var longOptions = []string{
 	"--help", "--vault", "--goal", "--goals-dir", "--topics-dir", "--apply",
 }
 
-// matchLongOption returns the canonical option name for an exact match or an
-// unambiguous prefix, or "" when nothing (or more than one) matches.
 func matchLongOption(name string) (string, bool) {
 	if len(name) <= 2 {
 		return "", false

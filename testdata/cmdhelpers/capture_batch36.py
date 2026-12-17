@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 """Capture the parity fixture for `goal-finish-report` from the Python before the Go port.
-
 Runs the real `scripts/goal-finish-report.py` `main()` over throwaway vault worlds.
-Only the owner resolver and the two subprocess calls (`manager-liveness --stop`,
-`vault-cli`) are stubbed, exactly as the Python suite does, so no case touches this
-machine's live fleet or vaults. Each case records the argv the script ran, so the Go
-parity test can pin the side effects as well as stdout/stderr/exit.
-
+The owner resolver and the two subprocess calls are stubbed; each case records the
+argv the script ran, so the Go parity test pins the side effects too.
 Run from the repo root:
-
     python3 testdata/cmdhelpers/capture_batch36.py
-
 Writes testdata/cmdhelpers/goal_finish_report.json. Never regenerated from the Go.
 """
 import contextlib
@@ -23,20 +17,15 @@ import re
 import shutil
 import sys
 import tempfile
-
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRIPT = ROOT / "scripts" / "goal-finish-report.py"
-
 os.environ["CLAUDE_WRAPPER_BIN"] = "claude-wrapper"
 spec = importlib.util.spec_from_file_location("goal_finish_report", str(SCRIPT))
 gfr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gfr)
-
 STATUS_RE = re.compile(r"^status:[ \t]*[\"']?([A-Za-z_-]+)", re.MULTILINE)
 OPEN_BOX_RE = re.compile(r"^[ \t]*-[ \t]*\[( |/)\]", re.MULTILINE)
-
-
 class Ownership:
     def __init__(self, verdict, reason, session="NONE", loop="NONE",
                  session_id="", detail=""):
@@ -46,50 +35,37 @@ class Ownership:
         self.loop = loop
         self.session_id = session_id
         self.detail = detail
-
     @property
     def is_owner(self):
         return self.verdict == "owner"
-
     def describe(self):
         return f"session {self.session}, loop {self.loop}"
-
-
 class Unreadable(Exception):
     pass
-
-
 class FakeOwner:
     KEEPER_FLEET = "fleet"
     KEEPER_TOPIC = "topic"
     Unreadable = Unreadable
-
     def __init__(self, keeper, declaring, unreadable=False):
         self._keeper = keeper
         self._declaring = declaring
         self._unreadable = unreadable
-
     @staticmethod
     def frontmatter(text):
         if not text.startswith("---"):
             return ""
         end = text.find("\n---", 3)
         return text[3:end] if end != -1 else ""
-
     @staticmethod
     def page_path(vault, goal, branch, directory):
         path = os.path.join(vault, directory, goal + ".md")
         return path if os.path.exists(path) else ""
-
     def keeper_above(self, vault, goal, topics_dir):
         return self._keeper
-
     def declaring_topic(self, vault, goal, topics_dir):
         if self._unreadable:
             raise Unreadable("topics folder unreadable")
         return self._declaring
-
-
 def goal_page(status="completed", boxes="- [x] one\n", extra="", body=""):
     return (
         "---\n"
@@ -100,8 +76,6 @@ def goal_page(status="completed", boxes="- [x] one\n", extra="", body=""):
         f"{extra}"
         f"{body}"
     )
-
-
 # Each case:
 #   name, files {rel: content}, goal, argv, keeper (tier, Ownership|None),
 #   declaring (str|"UNREADABLE"), subs dict:
@@ -170,8 +144,6 @@ CASES = [
      ["--vault", "<ROOT>/vault", "--goal", "A Goal"],
      ("topic", Ownership("owner", "live-armed", "LIVE", "OK", "tm-1")), "A Topic", {}, False),
 ]
-
-
 def run_case(case):
     name, files, goal, argv, keeper, declaring, subs, held_out = case
     root = pathlib.Path(tempfile.mkdtemp())
@@ -185,11 +157,9 @@ def run_case(case):
         owner = FakeOwner(keeper, "" if declaring == "UNREADABLE" else declaring,
                           unreadable=(declaring == "UNREADABLE"))
     commands = []
-
     class Done:
         def __init__(self, rc, stdout, stderr):
             self.returncode, self.stdout, self.stderr = rc, stdout, stderr
-
     def fake_run(cmd, **_kwargs):
         rendered = [str(c).replace(str(root), "<ROOT>") for c in cmd]
         commands.append(rendered)
@@ -202,7 +172,6 @@ def run_case(case):
         return Done(spec_["rc"],
                     spec_.get("stdout", "").replace("<ROOT>", str(root)),
                     spec_.get("stderr", ""))
-
     saved_owner, saved_run = gfr._owner, gfr.subprocess.run
     saved_argv0 = sys.argv[0]
     sys.argv[0] = "goal-finish-report.py"
@@ -244,8 +213,6 @@ def run_case(case):
     }
     shutil.rmtree(root, ignore_errors=True)
     return record
-
-
 def main():
     records = []
     global case_index
@@ -258,7 +225,5 @@ def main():
             handle.write(json.dumps(record) + (",\n" if i < len(records) - 1 else "\n"))
         handle.write("]\n")
     print(f"captured {len(records)} cases -> {out}")
-
-
 if __name__ == "__main__":
     main()

@@ -22,7 +22,6 @@ func TestGoalFinishReport(t *testing.T) {
 	gomega.RegisterFailHandler(ginkgo.Fail)
 	ginkgo.RunSpecs(t, "goalfinishreport suite")
 }
-
 func completedPage(extra string) string {
 	return "---\nstatus: completed\n---\n# Success Criteria\n\n- [x] one\n" + extra
 }
@@ -67,7 +66,6 @@ func (r *fakeRunner) Run(_ context.Context, argv []string) (int, string, string,
 	r.cmds = append(r.cmds, argv)
 	return r.rc, r.stdout, r.stderr, r.err
 }
-
 func run(
 	_ string, resolver goalfinishreport.Resolver, runner goalfinishreport.Runner,
 	argv ...string,
@@ -78,7 +76,6 @@ func run(
 	)
 	return exit, stdout.String(), stderr.String()
 }
-
 func writePage(dir, name string) {
 	path := filepath.Join(dir, "24 Goals", name+".md")
 	gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(gomega.Succeed())
@@ -92,7 +89,6 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(errOut).To(gomega.ContainSubstring(
 			"goal-finish-report.py: error: the following arguments are required: --vault, --goal"))
 	})
-
 	ginkgo.It("parses --name=value and --apply", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		writePage(dir, "A Goal")
@@ -106,20 +102,17 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("action: stand-down"))
 		gomega.Expect(runner.cmds).To(gomega.HaveLen(3))
 	})
-
 	ginkgo.It("refuses an unknown flag", func() {
 		exit, _, errOut := run("", fakeResolver{}, &fakeRunner{}, "--nope")
 		gomega.Expect(exit).To(gomega.Equal(2))
 		gomega.Expect(errOut).To(gomega.ContainSubstring(
 			"goal-finish-report.py: error: unrecognized arguments: --nope"))
 	})
-
 	ginkgo.It("prints help and exits 0", func() {
 		exit, out, _ := run("", fakeResolver{}, &fakeRunner{}, "--help")
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("A finished goal manager's last act"))
 	})
-
 	ginkgo.It("accepts unambiguous long-option prefixes", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		writePage(dir, "A Goal")
@@ -129,7 +122,6 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("report-to: fleet"))
 	})
-
 	ginkgo.It("refuses an ambiguous long-option prefix", func() {
 		exit, _, errOut := run("", fakeResolver{}, &fakeRunner{}, "--go", "x")
 		gomega.Expect(exit).To(gomega.Equal(2))
@@ -137,7 +129,6 @@ var _ = ginkgo.Describe("CLI surface", func() {
 			"goal-finish-report.py: error: ambiguous option: --go"))
 	})
 })
-
 var _ = ginkgo.Describe("ReportTarget", func() {
 	ginkgo.It("names a live declaring topic", func() {
 		tier, subject, session, why := goalfinishreport.ReportTarget(
@@ -151,7 +142,6 @@ var _ = ginkgo.Describe("ReportTarget", func() {
 		gomega.Expect(session).To(gomega.Equal("tm-1"))
 		gomega.Expect(why).To(gomega.BeEmpty())
 	})
-
 	ginkgo.It("returns fleet when no topic declares the goal", func() {
 		tier, subject, session, why := goalfinishreport.ReportTarget(
 			context.Background(),

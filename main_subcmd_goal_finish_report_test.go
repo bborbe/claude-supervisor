@@ -1,30 +1,26 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
-
 package main
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/goalfinishreport"
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/onsi/ginkgo/v2"
-	"github.com/onsi/gomega"
-
-	"github.com/bborbe/claude-supervisor/pkg"
-	"github.com/bborbe/claude-supervisor/pkg/goalfinishreport"
 )
 
 // Parity test for `goal-finish-report`, asserted against the fixture captured
 // from the Python (`testdata/cmdhelpers/capture_batch36.py`) before deletion.
 //
 // ⚠️ The fixture is the oracle and is never regenerated from this code.
-
 type goalFinishOwn struct {
 	Verdict   string `json:"verdict"`
 	Reason    string `json:"reason"`
@@ -33,24 +29,20 @@ type goalFinishOwn struct {
 	SessionID string `json:"session_id"`
 	Detail    string `json:"detail"`
 }
-
 type goalFinishKeeper struct {
 	Tier string         `json:"tier"`
 	Own  *goalFinishOwn `json:"own"`
 }
-
 type goalFinishSub struct {
 	RC     int    `json:"rc"`
 	Stdout string `json:"stdout"`
 	Stderr string `json:"stderr"`
 }
-
 type goalFinishSubs struct {
 	Stop   *goalFinishSub `json:"stop"`
 	Config *goalFinishSub `json:"config"`
 	Set    *goalFinishSub `json:"set"`
 }
-
 type goalFinishCase struct {
 	Name      string            `json:"name"`
 	HeldOut   bool              `json:"held_out"`
@@ -72,7 +64,6 @@ func scrubGoalFinish(text string) string {
 	text = strings.ReplaceAll(text, "goal-finish-report.py", "goal-finish-report")
 	return goalFinishUnreadable.ReplaceAllString(text, "$1 (<ERR>)\n")
 }
-
 func loadGoalFinishCases() []goalFinishCase {
 	body, err := os.ReadFile(filepath.Join("testdata", "cmdhelpers", "goal_finish_report.json"))
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -94,7 +85,6 @@ func (r goalFinishResolver) PagePath(vault, goal, goalsDir string) string {
 	}
 	return path
 }
-
 func (r goalFinishResolver) KeeperAbove(
 	_ context.Context, _, _, _ string,
 ) (string, *pkg.Ownership) {
@@ -113,7 +103,6 @@ func (r goalFinishResolver) KeeperAbove(
 		Detail:    r.keeper.Own.Detail,
 	}
 }
-
 func (r goalFinishResolver) DeclaringTopic(_, _, _ string) (string, string) {
 	if r.declaring == "UNREADABLE" {
 		return "", "topics folder unreadable"
@@ -145,7 +134,6 @@ func (r *goalFinishRunner) pick(argv []string) *goalFinishSub {
 	}
 	return &goalFinishSub{}
 }
-
 func (r *goalFinishRunner) Run(_ context.Context, argv []string) (int, string, string, error) {
 	rendered := make([]string, len(argv))
 	for i, a := range argv {
@@ -199,7 +187,6 @@ var _ = ginkgo.Describe("goal-finish-report parity", func() {
 		}
 		gomega.Expect(heldOut).To(gomega.Equal(1), "exactly one held-out case")
 	})
-
 	ginkgo.It("registers the helper", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElement("goal-finish-report"))
 	})

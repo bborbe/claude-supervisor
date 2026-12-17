@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package goalfinishreport is the Go port of `scripts/goal-finish-report.py`: a
-// finished goal manager reports UP the chain, then stands itself down.
 package goalfinishreport
 
 import (
@@ -21,16 +19,13 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
-// Tiers returned by the resolver.
 const (
 	KeeperFleet = "fleet"
 	KeeperTopic = "topic"
 )
 
-// Undecided is `report-to:` when the topic rung could not be decided.
 const Undecided = "cannot-tell"
 
-// StopTimeout is the seconds the stand-down verb may take.
 const StopTimeout = 60 * time.Second
 
 var (
@@ -38,42 +33,34 @@ var (
 	openBoxRE = regexp.MustCompile(`(?m)^[ \t]*-[ \t]*\[( |/)\]`)
 )
 
-// Resolver is the ownership surface the report target reads.
 type Resolver interface {
 	PagePath(vault, goal, goalsDir string) string
 	KeeperAbove(ctx context.Context, vault, goal, topicsDir string) (string, *pkg.Ownership)
 	DeclaringTopic(vault, goal, topicsDir string) (topic string, why string)
 }
 
-// DefaultResolver wires the Go ownership package.
 type DefaultResolver struct{}
 
-// PagePath returns the goal page path, or "" when it does not exist.
 func (DefaultResolver) PagePath(vault, goal, goalsDir string) string {
 	return ownership.PagePath(vault, goal, "goal", goalsDir)
 }
 
-// KeeperAbove returns the manager above the goal — its declaring topic, else the fleet.
 func (DefaultResolver) KeeperAbove(
 	ctx context.Context, vault, goal, topicsDir string,
 ) (string, *pkg.Ownership) {
 	return pkg.KeeperAbove(ctx, pkg.OwnershipProbes{}, vault, goal, topicsDir)
 }
 
-// DeclaringTopic returns the topic declaring the goal, or why it could not be read.
 func (DefaultResolver) DeclaringTopic(vault, goal, topicsDir string) (string, string) {
 	return ownership.DeclaringTopic(vault, goal, topicsDir)
 }
 
-// Runner runs one child command and returns its exit code and captured streams.
 type Runner interface {
 	Run(ctx context.Context, argv []string) (rc int, stdout, stderr string, err error)
 }
 
-// ExecRunner runs commands with a bounded timeout.
 type ExecRunner struct{}
 
-// Run executes argv and captures stdout and stderr.
 func (ExecRunner) Run(
 	ctx context.Context, argv []string,
 ) (int, string, string, error) {
@@ -99,8 +86,6 @@ func (ExecRunner) Run(
 	return rc, stdout.String(), stderr.String(), nil
 }
 
-// frontmatter mirrors owner.py's frontmatter: the block between the leading
-// `---` and the next `\n---`, or "" when the page has none.
 func frontmatter(text string) string {
 	if !strings.HasPrefix(text, "---") {
 		return ""
@@ -112,15 +97,11 @@ func frontmatter(text string) string {
 	return text[3 : 3+end]
 }
 
-// Finished reports whether the goal page is finished: `status: completed` in
-// the frontmatter AND zero open boxes anywhere on the page.
 func Finished(text string) bool {
 	match := statusRE.FindStringSubmatch(frontmatter(text))
 	return len(match) == 2 && match[1] == "completed" && !openBoxRE.MatchString(text)
 }
 
-// ReportTarget returns (tier, subject, session, why) — where a finished goal
-// manager reports, one rung up.
 func ReportTarget(
 	ctx context.Context, resolver Resolver, vault, goal, topicsDir string,
 ) (string, string, string, string) {
@@ -150,7 +131,6 @@ func ReportTarget(
 	return Undecided, subject, "", reason
 }
 
-// wrapperPath is the `claude-wrapper` binary the stand-down verb calls.
 func wrapperPath() string {
 	if value := os.Getenv("CLAUDE_WRAPPER_BIN"); value != "" {
 		return value
@@ -169,8 +149,6 @@ func nonEmptyLines(text string) []string {
 	return out
 }
 
-// StandDown runs `manager-liveness --stop --branch goal` and returns
-// (exit code, message).
 func StandDown(ctx context.Context, runner Runner, goal string) (int, string) {
 	rc, stdout, stderr, err := runner.Run(ctx, []string{
 		wrapperPath(), "manager-liveness", "--stop", "--subject", goal, "--branch", "goal",
@@ -207,8 +185,6 @@ func realPath(path string) string {
 	return resolved
 }
 
-// VaultName maps an absolute vault root to its registered name; a name or an
-// unresolvable path is returned as given.
 func VaultName(ctx context.Context, runner Runner, vault string) string {
 	if vault == "" || !filepath.IsAbs(vault) {
 		return vault
@@ -238,7 +214,6 @@ func VaultName(ctx context.Context, runner Runner, vault string) string {
 	return vault
 }
 
-// ClearRunning clears the goal page's `running` field; "" on success.
 func ClearRunning(ctx context.Context, runner Runner, goal, vault string) string {
 	rc, stdout, stderr, err := runner.Run(ctx, []string{
 		"vault-cli", "--vault", VaultName(ctx, runner, vault), "goal", "set", "--",
