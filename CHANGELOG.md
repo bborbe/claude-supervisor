@@ -67,11 +67,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **`POST /api/1.0/stop` accepts `"force": true`, closing a session with no guards.** The operator's second press on Force Close: `Stopper.StopForce` clears `running` as before, then SIGKILLs a wrapper-spawned child through the child table regardless of busy or gate state, and SIGTERMs any other session on its harness-registry pid through the shared `sessionterminate` terminator (identity-checked, same as `/api/1.0/terminate`). No guard refuses a force close. Change set: `pkg/managerfleet/stop.go`, `pkg/managerfleet/stop_force_test.go`, `main_jobs.go`, `docs/stop-endpoint.md`, `CHANGELOG.md`. Task: 2405a703-03f1-4af4-aa13-bca0b2b40c2e
 
+- chore: **`scripts/transport-read-check.py` drops its three `fleet-board.py` literal sites** (the dead walk block and the `SITE_LIST` entry), leaving `scripts/tests/test_fleet_board.py` as the only scoped residual for the fleet-board importers row. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
+
 ## v0.525.0
 
 - feat: **`scripts/resolve-launcher.py` is ported to Go and deleted.** `pkg/resolvelauncher` + the `claude-wrapper resolve-launcher` subcommand replace the Python script, carrying the delegated `restart-worker.py` `resume_role`/`resolve_launcher` rule (vault config, page-based session claimant/subject, worker/manager launcher precedence) and `manager-launcher.py`'s resolve; `pkg.ReadVaultConfigs` reads `SUPERVISOR_VAULT_CONFIG` or `vault-cli config list --output json`; 13-case Python parity fixture captured before deletion; `scripts/resolve-launcher.py` and `scripts/tests/test_resolve_launcher.py` are deleted; `CLAUDE.md`, `docs/fleet-surface.md`, `docs/restart-worker.md`, `docs/role-mode-matrix.md` and `commands/steps/topic-keepalive-outcome.md` re-pointed. Change set: `pkg/resolvelauncher/`, `pkg/vault_config_read.go`, `main_subcmd_resolve_launcher.go`, `CLAUDE.md`, `docs/fleet-surface.md`, `docs/restart-worker.md`, `docs/role-mode-matrix.md`, `commands/steps/topic-keepalive-outcome.md`, `scripts/resolve-launcher.py` (deleted), `scripts/tests/test_resolve_launcher.py` (deleted), `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
 
-- chore: **`scripts/transport-read-check.py` drops its three `fleet-board.py` literal sites** (the dead walk block and the `SITE_LIST` entry), leaving `scripts/tests/test_fleet_board.py` as the only scoped residual for the fleet-board importers row. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
 
 ## v0.524.0
 
