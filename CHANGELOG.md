@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`worker-target` is a `claude-wrapper` subcommand and `scripts/worker-target.py` is deleted.** `pkg/workertarget` resolves the soft/hard worker target through the Go `pkg.ResolveMaxConcurrent` (the node `resolveMaxConcurrent` port) with `--source` / `--hard`, exit 2 and `UNKNOWN — …` for an unreadable/malformed config or invalid value, and `unlimited` for an explicit `0` — 9 Ginkgo specs; `pkg/flaggedblockers/cli.go:324` and `scripts/next-focus.py` call `claude-wrapper worker-target`; commands/agents/docs/check point at the subcommand; `scripts/worker-target.py` and `scripts/tests/test_worker_target.py` are deleted. Change set: `pkg/workertarget/`, `main_subcmd_worker_target.go`, `pkg/flaggedblockers/cli.go`, `scripts/next-focus.py`, `commands/`, `agents/`, `docs/fleet-surface.md`, `pkg/check/worker_target.go`, `scripts/worker-target.py` (deleted), `scripts/tests/test_worker_target.py` (deleted), `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
 ## v0.518.1
 
 - fix: **`NewTaskIndexFromRows` sizes its session-id map by the rows that carry a session id, and allocates the duplicated set lazily.** The map was pre-sized to `len(rows)`, allocating buckets for every never-opened task row the loop then skipped; the index retained **9.11 MiB** on the 2026-12-17 01:03:01 inuse_space profile of pid 53635 (`v0.514.0`, total 97.83 MiB). Change set: `pkg/spawn_cwd.go`, `CHANGELOG.md`. Task: db27bf77-ced1-4e2d-96e3-ec251f85b2fd
