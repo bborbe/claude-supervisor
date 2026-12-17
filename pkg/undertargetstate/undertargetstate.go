@@ -314,6 +314,27 @@ func quoteAll(values []string) string {
 // statePath is the one place a topic becomes a filename.
 func statePath(dir, topic string) string { return filepath.Join(dir, topic+".json") }
 
+// stateReadPath resolves the state file for reading: moved first, then the
+// pre-move default dir when the default moved dir is in use and the file is absent.
+func stateReadPath(dir, topic string) string {
+	primary := statePath(dir, topic)
+	if dir != serviceStateDir("manager-under-target") {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return primary
+	}
+	legacy := filepath.Join(home, ".claude", "state", "manager-under-target", topic+".json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return primary
+}
+
 // writeState writes atomically: a refused or interrupted write leaves the previous state.
 func writeState(dir, topic, itemID string, rows []string, startability map[string]string, now string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -480,7 +501,7 @@ func cmdRead(parsed *args, out, errOut io.Writer, dir string) int {
 	if topic == "" || !slugPattern.MatchString(topic) {
 		return refuse(errOut, fmt.Sprintf("topic '%s' is not a slug (want ^[a-z0-9][a-z0-9._-]*$)", topic))
 	}
-	path := statePath(dir, topic)
+	path := stateReadPath(dir, topic)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		fmt.Fprintf(errOut, "no state recorded for %s\n", topic)
 		return NoState
@@ -522,10 +543,11 @@ func cmdClear(parsed *args, out, errOut io.Writer, dir string) int {
 	if topic == "" || !slugPattern.MatchString(topic) {
 		return refuse(errOut, fmt.Sprintf("topic '%s' is not a slug (want ^[a-z0-9][a-z0-9._-]*$)", topic))
 	}
-	path := statePath(dir, topic)
-	if _, err := os.Stat(path); err == nil {
-		if err := os.Remove(path); err != nil {
-			return refuse(errOut, err.Error())
+	for _, path := range []string{statePath(dir, topic), stateReadPath(dir, topic)} {
+		if _, err := os.Stat(path); err == nil {
+			if err := os.Remove(path); err != nil {
+				return refuse(errOut, err.Error())
+			}
 		}
 	}
 	fmt.Fprintf(out, "cleared %s\n", topic)
@@ -545,7 +567,7 @@ func cmdCompare(parsed *args, out, errOut io.Writer, dir string) int {
 	if message := validateStartability(rows, seen); message != "" {
 		return refuse(errOut, message)
 	}
-	path := statePath(dir, parsed.single["topic"])
+	path := stateReadPath(dir, parsed.single["topic"])
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		fmt.Fprintf(errOut, "no declined snapshot for %s\n", parsed.single["topic"])
 		return NoState

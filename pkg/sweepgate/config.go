@@ -202,7 +202,7 @@ func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 		return Config{}, err
 	}
 	if c.LegacyStateDir == "" && !stateExplicit {
-		if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
+		if home, homeErr := statehome.HomeDir(); homeErr == nil && home != "" {
 			c.LegacyStateDir = filepath.Join(home, ".claude", "state", "sweep-gate")
 		}
 	}

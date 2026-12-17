@@ -425,28 +425,44 @@ def _manager_terms(records: list[dict], now_dt: datetime | None = None) -> list[
     silent-skip class. The bit is therefore `now < until` — a sleep that has expired
     reads `sleeping=0` and the crossing itself moves the digest.
     """
-    if os.path.isdir(MANAGER_STATE):
-        dirs = [MANAGER_STATE]
-    elif LEGACY_MANAGER_STATE and os.path.isdir(LEGACY_MANAGER_STATE):
-        dirs = [LEGACY_MANAGER_STATE]
-    else:
+    if not os.path.isdir(MANAGER_STATE) and not (
+        LEGACY_MANAGER_STATE and os.path.isdir(LEGACY_MANAGER_STATE)
+    ):
         return ["manager-state|absent"]
     alive = {rec.get("sessionId") for rec in records if rec.get("sessionId")}
     subjects: dict[str, dict] = {}
+    moved_subjects: set[str] = set()
+    dirs = []
+    if os.path.isdir(MANAGER_STATE):
+        dirs.append(MANAGER_STATE)
+    if LEGACY_MANAGER_STATE and os.path.isdir(LEGACY_MANAGER_STATE):
+        dirs.append(LEGACY_MANAGER_STATE)
     for directory in dirs:
+        is_legacy = directory != MANAGER_STATE
         for name in sorted(os.listdir(directory)):
             if name.endswith(".cadence"):
-                subjects.setdefault(name[: -len(".cadence")], {}).setdefault("cadence", True)
+                subject = name[: -len(".cadence")]
             elif name.endswith(".session"):
-                subjects.setdefault(name[: -len(".session")], {}).setdefault(
-                    "session", os.path.join(directory, name)
-                )
+                subject = name[: -len(".session")]
             elif name.endswith(".stopped"):
-                subjects.setdefault(name[: -len(".stopped")], {}).setdefault("stopped", True)
+                subject = name[: -len(".stopped")]
             elif name.endswith(".sleeping"):
-                subjects.setdefault(name[: -len(".sleeping")], {}).setdefault(
-                    "sleeping", os.path.join(directory, name)
-                )
+                subject = name[: -len(".sleeping")]
+            else:
+                continue
+            if is_legacy and subject in moved_subjects:
+                continue
+            if not is_legacy:
+                moved_subjects.add(subject)
+            entry = subjects.setdefault(subject, {})
+            if name.endswith(".cadence"):
+                entry.setdefault("cadence", True)
+            elif name.endswith(".session"):
+                entry.setdefault("session", os.path.join(directory, name))
+            elif name.endswith(".stopped"):
+                entry.setdefault("stopped", True)
+            elif name.endswith(".sleeping"):
+                entry.setdefault("sleeping", os.path.join(directory, name))
     terms: list[str] = []
     for subject in sorted(subjects):
         record = subjects[subject]

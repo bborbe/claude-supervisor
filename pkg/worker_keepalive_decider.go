@@ -323,7 +323,7 @@ func (d *WorkerKeepaliveDecider) subjectOwnership(kind, name string) Ownership {
 // progress since the last record, the whole count otherwise, and the retired
 // 30-minute window for a legacy ledger that carries no progress marker.
 func (d *WorkerKeepaliveDecider) spent(text, block string) int {
-	state := loadWorkerState(workerResumePath(d.VaultPath, d.Task))
+	state := loadWorkerState(workerResumeReadPath(d.VaultPath, d.Task))
 	if state.Progress == nil {
 		now := float64(d.now().UnixNano()) / float64(time.Second)
 		return len(recentStamps(state.Resumes, now))

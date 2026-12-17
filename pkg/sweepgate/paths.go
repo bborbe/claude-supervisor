@@ -190,7 +190,7 @@ func newestForRead(ctx context.Context, cfg Config, subject, suffix string) (str
 	// An explicit OutputDir means the reader already knows its family: serve that
 	// family's file and never fall through to another family's copy of the slug.
 	if strings.TrimSpace(cfg.OutputDir) != "" {
-		return primary, nil
+		return stateReadPathInDir(cfg, cfg.OutputDir, filepath.Base(primary)), nil
 	}
 	candidates := []string{primary}
 	if matches, globErr := filepath.Glob(

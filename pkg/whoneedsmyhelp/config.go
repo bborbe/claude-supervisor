@@ -56,8 +56,8 @@ func ConfigFromEnv() Config {
 		watcherDir = filepath.Join(home, ".local", "state", "claude-supervisor", "attention-watcher")
 	}
 	legacyWatcherDir := filepath.Join(home, ".claude", "state", "attention-watcher")
-	if _, ok := os.LookupEnv("ATTENTION_WATCHER_DIR"); ok {
-		watcherDir = os.Getenv("ATTENTION_WATCHER_DIR")
+	if value := os.Getenv("ATTENTION_WATCHER_DIR"); value != "" {
+		watcherDir = value
 		legacyWatcherDir = ""
 	}
 	causeDir := statehome.ServiceStateDir("who-needs-me")
@@ -65,8 +65,8 @@ func ConfigFromEnv() Config {
 		causeDir = filepath.Join(home, ".local", "state", "claude-supervisor", "who-needs-me")
 	}
 	legacyCauseDir := filepath.Join(home, ".claude", "state", "who-needs-me")
-	if _, ok := os.LookupEnv("WHO_NEEDS_ME_STATE_DIR"); ok {
-		causeDir = os.Getenv("WHO_NEEDS_ME_STATE_DIR")
+	if value := os.Getenv("WHO_NEEDS_ME_STATE_DIR"); value != "" {
+		causeDir = value
 		legacyCauseDir = ""
 	}
 	return Config{
