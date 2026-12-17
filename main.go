@@ -1350,7 +1350,7 @@ func startFleetFaces(
 	)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
-		stateDir, now, attentionURL, *vaultProbeIntervalFlag,
+		rosterServer, stateDir, now, attentionURL, *vaultProbeIntervalFlag,
 	)
 
 	startFleetPusherJobs(
