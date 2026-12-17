@@ -1,5 +1,5 @@
 ---
-description: ONE round of the fleet loop — sweep, diff against the previous sweep, classify every peer (progressing / stalled / parked / done), dispatch the drive leg, act within a strict autonomy boundary, render and re-arm. The same round the fleet loop's wakeup runs, and runnable by hand. Repeats by default at its `--interval` (default 15 min) via ScheduleWakeup; TTS on problems (voice-mode gated); routes to managers.
+description: ONE round of the fleet loop — sweep, diff against the previous sweep, classify every peer (progressing / stalled / parked / done), dispatch the drive leg, act within a strict autonomy boundary, render and re-arm. The wakeup runs it; runnable by hand. Repeats at `--interval` (default 15m) via ScheduleWakeup; TTS on problems (voice-gated); routes to managers.
 allowed-tools:
   - ListAgents
   - SendMessage
@@ -12,7 +12,10 @@ allowed-tools:
   - mcp__supervisor__answer_permission
   - mcp__tts__say
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(claude-wrapper:*)
+  - Bash(close-worker:*)
   - Bash(attention-controller-board-count:*)
   - Bash(date:*)
   - Bash(vault-cli:*)
@@ -110,7 +113,7 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **The feed answers "was a gate raised", never "is a gate open"** — confirm via `gate-relay-read`.
 - **`mcp__supervisor__spawn_agent` is held for `resume=` alone** — never open a worker with it (fleet-surface § Spawn a worker item 6).
 - **Prefix by who answered** — `Operator answer, via supervisor:` only when the operator answered here; `Manager answer, via supervisor:` for your own.
-- **Close via `close-worker.py` only** — never a hand-rolled `kill`.
+- **Close via `close-worker` only** — never a hand-rolled `kill`.
 - **Read-only context sends freely** — course corrections only on an explicit operator yes.
 - **Cause must be verified live, never read off the task file** (`gh pr list --state all`, `git log`).
 - **An operator ask lives on disk from the moment it is said** — `/supervisor:open-items add` it before replying.
