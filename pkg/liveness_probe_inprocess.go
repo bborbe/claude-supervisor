@@ -120,19 +120,7 @@ func InProcessOracleVerdict(
 				"for " + sessionID,
 		}
 	}
-	rowsReadable := true
-	var storeRows []HeartbeatRow
-	if s.Heartbeats != nil {
-		read, rowsErr := s.Heartbeats.Rows(ctx)
-		if rowsErr != nil {
-			rowsReadable = false
-			storeRows = nil
-		} else {
-			storeRows = read
-		}
-	} else {
-		rowsReadable = false
-	}
+	storeRows, rowsReadable := inProcessStoreRows(ctx, s)
 	rows := OracleRows(storeRows)
 	// The list route was readable and matched nothing for this id: confirm
 	// against the per-id route before the oracle may licence ABSENT — the
@@ -191,6 +179,19 @@ func InProcessOracleVerdict(
 		RowFound:         rowFound,
 		RowMissing:       rowMissing,
 	})
+}
+
+// inProcessStoreRows reads the heartbeat list for the in-process oracle and
+// reports whether it was readable; an unwired or failing reader is unreadable.
+func inProcessStoreRows(ctx context.Context, s OracleProbeSources) ([]HeartbeatRow, bool) {
+	if s.Heartbeats == nil {
+		return nil, false
+	}
+	read, rowsErr := s.Heartbeats.Rows(ctx)
+	if rowsErr != nil {
+		return nil, false
+	}
+	return read, true
 }
 
 // confirmHeartbeatRowByID confirms a heartbeat-list miss against the per-id
