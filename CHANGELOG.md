@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.532.0
 
 - feat: **`takeover-leg` is ported to Go (`pkg/takeoverleg` + `claude-wrapper takeover-leg`) and `scripts/takeover-leg.py` and its test are deleted.** The port composes `pkg.KeeperDetail` (the Go mirror of `owner.py`'s `keeper_detail()`) and keeps the Python's decision contract — `act` / `hold` / `waiting` / `report` on line 1, fail-closed `hold` on `cannot-tell`, missing `--vault`, missing subject or a nonexistent vault path (exit 2), argparse choices and exit codes. Parity: `testdata/cmdhelpers/takeover_leg.json` (17 cases, exits {0,2}, one held out at index 3) captured from the Python before deletion by `testdata/cmdhelpers/capture_batch34.py`; the two interpreter-only resolver-load failure branches are recorded as a deviation in `testdata/cmdhelpers/README.md`. Callers repointed: `agents/goal-drive.md`, `agents/topic-drive-act.md`, `agents/topic-sweep-reader.md`, `commands/steps/topic-sweep.md`, `commands/topic-status.md`, `commands/topic-drive.md`. Change set: `pkg/takeoverleg/`, `main_subcmd_takeover_leg.go`, `main_subcmd_takeover_leg_test.go`, `testdata/cmdhelpers/capture_batch34.py`, `testdata/cmdhelpers/takeover_leg.json`, `testdata/cmdhelpers/README.md`, `scripts/takeover-leg.py` (deleted), `scripts/tests/test_takeover_leg.py` (deleted), `scripts/tests/test_topic_drive_router.py`, `agents/`, `commands/`, `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
 
