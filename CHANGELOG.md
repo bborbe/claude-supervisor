@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.522.0
 
 - fix: **the readings gate hashes the derived manager-liveness loop state and clears a leftover pending on a refused check.** `keeper-census` renders `manager-liveness --state` per goal/topic page — a state DERIVED from transcript age that no file change moves — so the gate now hashes that state token per page (never its live `age=` detail). And a refused `--check` clears any pending from an earlier round, so a later `--save` cannot promote a digest this round never checked. Task: f35d4d49-2295-4403-a42e-d1aecbd6877a
 - fix: **the readings gate hashes the local day and the service-guard outcomes.** The UTC `day` term missed a local-midnight date-only `defer_date` crossing, so a goal whose defer_date expired at local midnight could be skipped; the local date is hashed too. And a failed acting `service-guard --apply` reopen leaves an outcome line, not a state token, so the next round's retry was skipped — the outcomes are hashed now. Task: f35d4d49-2295-4403-a42e-d1aecbd6877a
