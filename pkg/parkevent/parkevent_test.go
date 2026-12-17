@@ -246,11 +246,11 @@ var _ = ginkgo.Describe("parity with scripts/park-event.py", func() {
 					)).To(gomega.Succeed())
 				}
 			}
-			stub := filepath.Join(dir, "liveness.py")
+			stub := filepath.Join(dir, "liveness.sh")
 			gomega.Expect(os.WriteFile(
 				stub,
-				[]byte("import sys\nsys.exit("+itoa(tc.LivenessExit)+")\n"),
-				0o644,
+				[]byte("#!/bin/sh\nexit "+itoa(tc.LivenessExit)+"\n"),
+				0o755,
 			)).To(gomega.Succeed())
 
 			ginkgo.GinkgoT().Setenv("PARK_EVENT_STATE_DIR", state)
