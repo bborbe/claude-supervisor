@@ -27,8 +27,10 @@ func ReadDiskPage(vault, relPath string) (PageDocument, bool, error) {
 		return PageDocument{}, false, err
 	}
 	text := string(raw)
+	frontmatter := diskFrontmatter(text)
 	return PageDocument{
-		Frontmatter: diskFrontmatter(text),
+		Frontmatter: frontmatter,
+		Status:      scalarString(frontmatter["status"]),
 		Body:        bodyAfterFence(text),
 		Members:     membersOfBody(text),
 	}, true, nil
