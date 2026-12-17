@@ -154,7 +154,8 @@ var _ = ginkgo.Describe("the hold store legacy fallback", func() {
 		gomega.Expect(os.WriteFile(legacy, []byte(`{"version":1,"holds":{}}`), 0o600)).To(gomega.Succeed())
 		cfg, err := Config{Vault: "/v", Subject: "s"}.WithDefaults(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(cfg.HoldsPath).To(gomega.Equal(legacy))
+		gomega.Expect(cfg.HoldsPath).To(gomega.Equal(filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")))
+		gomega.Expect(effectiveHoldsPath(cfg.HoldsPath)).To(gomega.Equal(legacy))
 	})
 
 	ginkgo.It("prefers the moved store and ignores the legacy one on an explicit override", func() {
@@ -171,9 +172,11 @@ var _ = ginkgo.Describe("the hold store legacy fallback", func() {
 		cfg, err := Config{Vault: "/v", Subject: "s"}.WithDefaults(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cfg.HoldsPath).To(gomega.Equal(current))
+		gomega.Expect(effectiveHoldsPath(cfg.HoldsPath)).To(gomega.Equal(current))
 		setEnv("SWEEP_GATE_HOLDS", "/explicit/holds.json")
 		cfg, err = Config{Vault: "/v", Subject: "s"}.WithDefaults(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cfg.HoldsPath).To(gomega.Equal("/explicit/holds.json"))
+		gomega.Expect(effectiveHoldsPath(cfg.HoldsPath)).To(gomega.Equal("/explicit/holds.json"))
 	})
 })

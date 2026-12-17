@@ -207,13 +207,9 @@ func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 		".claude", "state", "attention"); err != nil {
 		return Config{}, err
 	}
-	holdsExplicit := c.HoldsPath != "" || os.Getenv("SWEEP_GATE_HOLDS") != ""
 	if c.HoldsPath, err = resolveDir(ctx, c.HoldsPath, "SWEEP_GATE_HOLDS",
 		serviceStateDir("session-holds.json")); err != nil {
 		return Config{}, err
-	}
-	if !holdsExplicit {
-		c.HoldsPath = legacyHoldsFallback(c.HoldsPath)
 	}
 	if c.PredispatchDir, err = resolveDir(ctx, c.PredispatchDir, "SWEEP_GATE_PREDISPATCH_DIR",
 		serviceStateDir("manager-predispatch")); err != nil {
@@ -285,24 +281,6 @@ func resolveDir(ctx context.Context, explicit, envKey string, defaultParts ...st
 // serviceStateDir is this service's own state root for name, honouring
 // `XDG_STATE_HOME` exactly as the Python counterparts do — with it set, the daemon
 // must write the same tree the scripts read.
-// legacyHoldsFallback returns the pre-move hold store when the moved store does not
-// exist yet and the pre-move one does, so an operator hold set before the move is not
-// read as "not held". An explicit path or SWEEP_GATE_HOLDS override never falls back.
-func legacyHoldsFallback(current string) string {
-	if _, err := os.Stat(current); err == nil {
-		return current
-	}
-	home, err := statehome.HomeDir()
-	if err != nil || home == "" {
-		return current
-	}
-	legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
-	if _, err := os.Stat(legacy); err == nil {
-		return legacy
-	}
-	return current
-}
-
 func serviceStateDir(name string) string {
 	return statehome.ServiceStateDir(name)
 }

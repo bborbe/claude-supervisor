@@ -229,7 +229,7 @@ Waiting on your keystroke — re-read <stamp|failed: <why> — rows unverified>
   (nothing waiting on you)   (only when there are no rows)
   re-read <stamp>: no open gate for <name> [pane <id>]   (one per BLOCKED row the probe omitted)
   unconfirmed: <name> [<sid8>] · <link|no pane — <reason>> — <why>   (only for unverifiable verdicts)
-LEDGER  ${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/fleet-drive/ledger.json (default ~/.local/state/...) · <n> entries · written <ts>
+LEDGER  ~/.local/state/claude-supervisor/fleet-drive/ledger.json · <n> entries · written <ts>
 ```
 
 ⚠️ **`RETAINED`, `PARKED` and `REPROBED` are one line per row — a summary line is a failure, not a rendering choice** ([`fleet-drive-rationale.md`](../docs/fleet-drive-rationale.md) § Verbatim paste). `RETAINED` is the re-probe *evidence*, so render every row however long the list; `PARKED` names each changed row, or `(none)` when none changed. **The blocks are `python3 $P/drive-retained.py render` output, pasted verbatim** — prose-only prohibitions lose to an agent under load.
