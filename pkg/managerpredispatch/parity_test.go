@@ -8,11 +8,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -21,16 +23,18 @@ import (
 )
 
 type parityCase struct {
-	Name   string            `json:"name"`
-	Argv   []string          `json:"argv"`
-	Env    map[string]string `json:"env"`
-	Stdin  string            `json:"stdin"`
-	Files  map[string]string `json:"files"`
-	Dirs   []string          `json:"dirs"`
-	Stdout string            `json:"stdout"`
-	Stderr string            `json:"stderr"`
-	Exit   int               `json:"exit"`
-	After  map[string]string `json:"after"`
+	Name       string             `json:"name"`
+	Argv       []string           `json:"argv"`
+	Env        map[string]string  `json:"env"`
+	Stdin      string             `json:"stdin"`
+	Files      map[string]string  `json:"files"`
+	Dirs       []string           `json:"dirs"`
+	Stdout     string             `json:"stdout"`
+	Stderr     string             `json:"stderr"`
+	Exit       int                `json:"exit"`
+	After      map[string]string  `json:"after"`
+	Mtimes     map[string]float64 `json:"mtimes"`
+	StdinBlock bool               `json:"stdin_block"`
 }
 
 type parityDoc struct {
@@ -53,6 +57,12 @@ var (
 	parityStagedUn  = regexp.MustCompile(`(?m)^(DIVERGENT staged classification unreadable) \(.*\)$`)
 	parityCannot    = regexp.MustCompile(`(?m)^(note: cannot read .*) \(.*\) — every verdict name is stored as sent, unnormalised$`)
 	parityRunbook   = regexp.MustCompile(`(?m)^(could not read the bucket declaration at .*): .*$`)
+	parityWriter    = regexp.MustCompile(`"writer": "[^"]*"`)
+	paritySince     = regexp.MustCompile(`"since": [-+0-9.eE]+`)
+	parityStateErr  = regexp.MustCompile(`(state parse error) \(.*\)`)
+	parityStateRead = regexp.MustCompile(`(state unreadable) \(.*\)`)
+	parityTrackedUn = regexp.MustCompile(`(fail-open: tracked set unreadable) \(.*\)`)
+	parityBucketRd  = regexp.MustCompile(`(could not read bucket sets from [^:]*): .*`)
 )
 
 func scrubParity(text, root, realRoot string) string {
@@ -69,6 +79,12 @@ func scrubParity(text, root, realRoot string) string {
 	text = parityStagedUn.ReplaceAllString(text, "$1 (<ERR>)")
 	text = parityCannot.ReplaceAllString(text, "$1 (<ERR>) — every verdict name is stored as sent, unnormalised")
 	text = parityRunbook.ReplaceAllString(text, "$1: <ERR>")
+	text = parityWriter.ReplaceAllString(text, `"writer": "<WRITER>"`)
+	text = paritySince.ReplaceAllString(text, `"since": <NUM>`)
+	text = parityStateErr.ReplaceAllString(text, "$1 (<ERR>)")
+	text = parityStateRead.ReplaceAllString(text, "$1 (<ERR>)")
+	text = parityTrackedUn.ReplaceAllString(text, "$1 (<ERR>)")
+	text = parityBucketRd.ReplaceAllString(text, "$1: <ERR>")
 	if strings.HasPrefix(text, "usage:") {
 		return "<USAGE>"
 	}
@@ -125,63 +141,84 @@ func stateTree(root string) map[string]string {
 	return out
 }
 
+var parityFixtureCounts = map[string]int{
+	"manager_predispatch.json":      85,
+	"manager_predispatch_gate.json": 36,
+}
+
 var _ = Describe("manager-predispatch parity", func() {
-	It("matches every captured Python case", func() {
-		body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers", "manager_predispatch.json"))
-		Expect(err).NotTo(HaveOccurred())
-		var doc parityDoc
-		Expect(json.Unmarshal(body, &doc)).To(Succeed())
-		Expect(doc.Cases).NotTo(BeEmpty())
-
-		for _, test := range doc.Cases {
-			root := GinkgoT().TempDir()
-			realRoot, err := filepath.EvalSymlinks(root)
+	for _, fixture := range []string{"manager_predispatch.json", "manager_predispatch_gate.json"} {
+		It("matches every captured Python case in "+fixture, func() {
+			body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers", fixture))
 			Expect(err).NotTo(HaveOccurred())
-			root = realRoot
-			for _, rel := range test.Dirs {
-				Expect(os.MkdirAll(filepath.Join(root, rel), 0o755)).To(Succeed())
-			}
-			for rel, content := range test.Files {
-				path := filepath.Join(root, rel)
-				Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
-				Expect(os.WriteFile(path, []byte(strings.ReplaceAll(content, "<ROOT>", root)), 0o644)).To(Succeed())
-			}
-			restore := setParityEnv(test.Env, root)
-			argv := make([]string, 0, len(test.Argv))
-			for _, arg := range test.Argv {
-				argv = append(argv, strings.ReplaceAll(arg, "<ROOT>", root))
-			}
-			stdin := strings.NewReader(strings.ReplaceAll(test.Stdin, "<ROOT>", root))
-			var stdout, stderr bytes.Buffer
-			exit := managerpredispatch.Run(context.Background(), argv, stdin, &stdout, &stderr)
-			restore()
+			var doc parityDoc
+			Expect(json.Unmarshal(body, &doc)).To(Succeed())
+			Expect(doc.Cases).To(HaveLen(parityFixtureCounts[fixture]))
 
-			Expect(exit).To(Equal(test.Exit), test.Name+": exit")
-			Expect(scrubParity(stdout.String(), root, realRoot)).
-				To(Equal(scrubParity(test.Stdout, root, realRoot)), test.Name+": stdout")
-			Expect(scrubParity(stderr.String(), root, realRoot)).
-				To(Equal(scrubParity(test.Stderr, root, realRoot)), test.Name+": stderr")
+			for _, test := range doc.Cases {
+				root := GinkgoT().TempDir()
+				realRoot, err := filepath.EvalSymlinks(root)
+				Expect(err).NotTo(HaveOccurred())
+				root = realRoot
+				for _, rel := range test.Dirs {
+					Expect(os.MkdirAll(filepath.Join(root, rel), 0o755)).To(Succeed())
+				}
+				for rel, content := range test.Files {
+					path := filepath.Join(root, rel)
+					Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
+					Expect(os.WriteFile(path, []byte(strings.ReplaceAll(content, "<ROOT>", root)), 0o644)).To(Succeed())
+				}
+				for rel, epoch := range test.Mtimes {
+					path := filepath.Join(root, rel)
+					when := time.Unix(int64(epoch), 0)
+					Expect(os.Chtimes(path, when, when)).To(Succeed())
+				}
+				restore := setParityEnv(test.Env, root)
+				argv := make([]string, 0, len(test.Argv))
+				for _, arg := range test.Argv {
+					argv = append(argv, strings.ReplaceAll(arg, "<ROOT>", root))
+				}
+				var stdin io.Reader = strings.NewReader(strings.ReplaceAll(test.Stdin, "<ROOT>", root))
+				var pipeWriter *io.PipeWriter
+				if test.StdinBlock {
+					reader, writer := io.Pipe()
+					stdin = reader
+					pipeWriter = writer
+				}
+				var stdout, stderr bytes.Buffer
+				exit := managerpredispatch.Run(context.Background(), argv, stdin, &stdout, &stderr)
+				if pipeWriter != nil {
+					_ = pipeWriter.Close()
+				}
+				restore()
 
-			actual := stateTree(root)
-			expected := map[string]string{}
-			for rel, content := range test.After {
-				expected[rel] = scrubParity(content, root, realRoot)
+				Expect(exit).To(Equal(test.Exit), test.Name+": exit")
+				Expect(scrubParity(stdout.String(), root, realRoot)).
+					To(Equal(scrubParity(test.Stdout, root, realRoot)), test.Name+": stdout")
+				Expect(scrubParity(stderr.String(), root, realRoot)).
+					To(Equal(scrubParity(test.Stderr, root, realRoot)), test.Name+": stderr")
+
+				actual := stateTree(root)
+				expected := map[string]string{}
+				for rel, content := range test.After {
+					expected[rel] = scrubParity(content, root, realRoot)
+				}
+				actualKeys := make([]string, 0, len(actual))
+				for rel := range actual {
+					actualKeys = append(actualKeys, rel)
+				}
+				expectedKeys := make([]string, 0, len(expected))
+				for rel := range expected {
+					expectedKeys = append(expectedKeys, rel)
+				}
+				sort.Strings(actualKeys)
+				sort.Strings(expectedKeys)
+				Expect(actualKeys).To(Equal(expectedKeys), test.Name+": state file set")
+				for _, rel := range expectedKeys {
+					Expect(scrubParity(actual[rel], root, realRoot)).
+						To(Equal(expected[rel]), test.Name+": state file "+rel)
+				}
 			}
-			actualKeys := make([]string, 0, len(actual))
-			for rel := range actual {
-				actualKeys = append(actualKeys, rel)
-			}
-			expectedKeys := make([]string, 0, len(expected))
-			for rel := range expected {
-				expectedKeys = append(expectedKeys, rel)
-			}
-			sort.Strings(actualKeys)
-			sort.Strings(expectedKeys)
-			Expect(actualKeys).To(Equal(expectedKeys), test.Name+": state file set")
-			for _, rel := range expectedKeys {
-				Expect(scrubParity(actual[rel], root, realRoot)).
-					To(Equal(expected[rel]), test.Name+": state file "+rel)
-			}
-		}
-	})
+		})
+	}
 })
