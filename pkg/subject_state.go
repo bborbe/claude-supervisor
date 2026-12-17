@@ -61,10 +61,27 @@ func NewSubjectStateReaderWithVaults(
 	vaults VaultLister,
 	now libtime.CurrentDateTimeGetter,
 ) SubjectStateReader {
+	return NewSubjectStateReaderWithPages(workerManagerDir, stateDir, vaults, nil, now)
+}
+
+// NewSubjectStateReaderWithPages adds the vault-api client the page read uses.
+//
+// The client is what makes the page read a vault-api read rather than a directory
+// scan. A nil client keeps the previous behaviour exactly: every vault read fails,
+// the page decides nothing, and the markers decide — which is why the constructor
+// above can stay in place for callers that never had a client.
+func NewSubjectStateReaderWithPages(
+	workerManagerDir string,
+	stateDir string,
+	vaults VaultLister,
+	pages VaultScopedTaskLister,
+	now libtime.CurrentDateTimeGetter,
+) SubjectStateReader {
 	return &subjectStateReader{
 		workerManagerDir: workerManagerDir,
 		stateDir:         stateDir,
 		vaults:           vaults,
+		pages:            pages,
 		now:              now,
 	}
 }
@@ -96,7 +113,11 @@ type subjectStateReader struct {
 	// vaults is the page source for `running`; nil means the markers alone decide,
 	// which is the pre-cutover behaviour.
 	vaults VaultLister
-	now    libtime.CurrentDateTimeGetter
+	// pages reads the page through vault-api. nil means every page read fails, so
+	// the markers alone decide — the same fallback a caller without a client had
+	// before the conversion.
+	pages VaultScopedTaskLister
+	now   libtime.CurrentDateTimeGetter
 	// ignoreStandDown skips the stand-down marker, so the sleep marker is read for
 	// a stood-down subject too.
 	ignoreStandDown bool
@@ -236,7 +257,7 @@ func (r *subjectStateReader) pageRunning(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, false, errors.Wrapf(ctx, ctxErr, "read %s page %q", kind, name)
 		}
-		page := ReadOpenPage(ctx, vault, kind, name)
+		page := ReadOpenPage(ctx, r.pages, vault, kind, name)
 		if page.ReadErr != nil {
 			// Skip THIS vault; another may hold a readable copy, and if none does the
 			// markers decide. Propagating would fail the guard closed fleet-wide.
