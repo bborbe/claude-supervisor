@@ -6,6 +6,7 @@ package flaggedblockers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/managerfor"
 )
 
 // Default endpoints.
@@ -262,7 +264,6 @@ func vaultPaths(run func([]string, time.Duration) (string, int, error)) (map[str
 func managerResolver(deps MainDeps, paths map[string]string) func(string, string) (string, error) {
 	resolvedPaths := paths
 	cache := map[string]string{}
-	script := filepath.Join(deps.ScriptsDir, "manager-for.py")
 	return func(vault, subject string) (string, error) {
 		if resolvedPaths == nil {
 			var err error
@@ -279,17 +280,24 @@ func managerResolver(deps MainDeps, paths map[string]string) func(string, string
 		if value, ok := cache[key]; ok {
 			return value, nil
 		}
-		stdout, code, err := deps.RunCommand([]string{"python3", script, "--goal", subject, "--vault", path, "--json"}, 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var stdout, stderr bytes.Buffer
+		answerDeps := managerfor.DefaultDeps()
+		answerDeps.Stdout = &stdout
+		answerDeps.Stderr = &stderr
+		answerDeps.Context = ctx
+		code := managerfor.Main([]string{"--goal", subject, "--vault", path, "--json"}, answerDeps)
 		if code != 0 {
-			message := ""
-			if err != nil {
-				message = err.Error()
+			message := strings.TrimSpace(stderr.String())
+			if message == "" {
+				message = strings.TrimSpace(stdout.String())
 			}
-			return "", fmt.Errorf("manager-for.py exited %d for %s: %s", code, pyRepr(subject), strings.TrimSpace(message))
+			return "", fmt.Errorf("manager-for exited %d for %s: %s", code, pyRepr(subject), message)
 		}
 		var payload map[string]any
-		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
-			return "", fmt.Errorf("manager-for.py printed unparseable JSON: %v", err)
+		if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+			return "", fmt.Errorf("manager-for printed unparseable JSON: %v", err)
 		}
 		manager := strOf(payload["manager"])
 		cache[key] = manager
