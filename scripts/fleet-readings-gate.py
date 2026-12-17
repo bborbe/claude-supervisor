@@ -447,6 +447,38 @@ def _manager_terms(records: list[dict], now_dt: datetime | None = None) -> list[
     return terms
 
 
+def _manager_state_terms(vault: str) -> list[str]:
+    """The derived manager-liveness loop state `keeper-census` renders, per page.
+
+    ⚠️ `keeper-census` reads `owner.loop_state(name, kind, vault)` — the state token
+    `claude-wrapper manager-liveness --state --subject <name> --branch <kind> --vault
+    <vault>` prints first. That state is DERIVED (a manager goes STALE by transcript
+    age, with no file changing), so the file-based manager term cannot see the
+    transition. Only the token is hashed — the detail carries a live `age=` that
+    churns every second.
+    """
+    terms: list[str] = []
+    for dirs, branch in ((GOAL_DIRS, "goal"), (TOPIC_DIRS, "topic")):
+        directory = next(
+            (os.path.join(vault, d) for d in dirs if os.path.isdir(os.path.join(vault, d))),
+            None,
+        )
+        if directory is None:
+            continue
+        for entry in sorted(os.listdir(directory)):
+            if not entry.endswith(".md"):
+                continue
+            name = entry[:-3]
+            proc = subprocess.run(
+                [_claude_wrapper(), "manager-liveness", "--state",
+                 "--subject", name, "--branch", branch, "--vault", vault],
+                capture_output=True, text=True, timeout=30,
+            )
+            token = (proc.stdout.split("\t") or [""])[0].strip() or "UNREADABLE"
+            terms.append(f"mgr-state|{branch}|{name}|{token}")
+    return terms
+
+
 def _dismissal_terms() -> list[str]:
     if not os.path.isdir(DISMISSED_DIR):
         return ["dismissals|absent"]
@@ -702,6 +734,7 @@ def collect_inputs(
     terms += _page_terms(vault, mp)
     terms += _plan_terms(vault, now_dt)
     terms += _manager_terms(records, now_dt)
+    terms += _manager_state_terms(vault)
     terms += _dismissal_terms()
     terms += _plugin_terms(records)
     terms += _membership_terms(records, entrypoints)
@@ -941,6 +974,9 @@ def main(argv: list[str]) -> int:
             alerts_script=args.alerts_script,
         )
     except Exception as exc:  # noqa: BLE001 - every failure is a refusal, never a skip
+        # ⚠️ A refused check must not leave a pending from an earlier round behind: a
+        # later `--save` would promote it, recording a state this round never checked.
+        _clear_pending(state)
         print(f"fleet-readings-gate: refused: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILED
 

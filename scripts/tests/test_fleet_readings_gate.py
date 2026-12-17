@@ -138,6 +138,7 @@ class Fixture:
             ("DEFAULT_INSTALLED", self.installed),
             ("KEEPER_EPISODES", self.episodes),
             ("_flag_provenance_batch", _fake_flag_provenance),
+            ("_manager_state_terms", lambda vault: []),
         ):
             self._saved[attr] = getattr(mod, attr)
             setattr(mod, attr, value)
@@ -621,6 +622,7 @@ class CliTests(unittest.TestCase):
             ("_alerts_term", lambda vault, script: "alerts|clear|abc"),
             ("_capacity_term", lambda root: "capacity|target=6|below=0"),
             ("_flag_provenance_batch", _fake_flag_provenance),
+            ("_manager_state_terms", lambda vault: []),
         ):
             self._saved[attr] = getattr(self.mod, attr)
             setattr(self.mod, attr, value)
@@ -667,6 +669,23 @@ class CliTests(unittest.TestCase):
         rc, out, err = self.run_gate("--save")
         self.assertEqual(rc, self.mod.EXIT_FAILED)
         self.assertEqual(out, "")
+        self.assertIn("no pending", err)
+
+    def test_a_failed_check_clears_a_leftover_pending(self):
+        """A refused check must not leave an earlier round's pending for `--save`.
+
+        Otherwise a later `--save` promotes a digest THIS round never checked.
+        """
+        # An earlier round's pending, still fresh.
+        self.run_gate()  # writes pending
+        self.assertTrue(os.path.exists(self.state + ".pending"))
+        # Now the check refuses: the live-records probe blows up.
+        self.mod._live_records = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+        rc, _out, _err = self.run_gate()
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
+        self.assertFalse(os.path.exists(self.state + ".pending"))
+        rc, _out, err = self.run_gate("--save")
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
         self.assertIn("no pending", err)
 
     def test_check_then_save_records_the_check_digest(self):
@@ -826,6 +845,7 @@ class LegacyDigestFallback(unittest.TestCase):
             ("_service_terms", lambda: ["service|none"]),
             ("_alerts_term", lambda vault, script: "alerts|clear|abc"),
             ("_capacity_term", lambda root: "capacity|target=6|below=0"),
+            ("_manager_state_terms", lambda vault: []),
         ):
             self._saved[attr] = getattr(self.mod, attr)
             setattr(self.mod, attr, value)
@@ -941,6 +961,21 @@ class ServiceTermsTests(unittest.TestCase):
              "outcomes": ["service-guard: svc REOPEN FAILED — boom"]}, 0
         )
         self.assertNotEqual(before, after)
+
+    def test_manager_state_terms_hash_only_the_state_token(self):
+        """The derived state token is hashed; the detail's live `age=` churns."""
+        from unittest import mock
+        goal_dir = os.path.join(self.tmp.name, "24 Goals")
+        os.makedirs(goal_dir, exist_ok=True)
+        with open(os.path.join(goal_dir, "Some Goal.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nstatus: in_progress\n---\n")
+        proc = subprocess.CompletedProcess(
+            ["manager-liveness"], 0,
+            stdout="STALE\tgoal--some-goal\tage=99999s limit=1080s\n", stderr="",
+        )
+        with mock.patch.object(self.mod.subprocess, "run", return_value=proc):
+            terms = self.mod._manager_state_terms(self.tmp.name)
+        self.assertEqual(["mgr-state|goal|Some Goal|STALE"], terms)
 
 
 if __name__ == "__main__":
