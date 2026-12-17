@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package orphancandidates is the Go port of `scripts/orphan-candidates.py`:
-// enumerate open work whose owning session is gone.
 package orphancandidates
 
 import (
@@ -30,22 +28,16 @@ var (
 	hex8RE        = regexp.MustCompile(`\b[0-9a-f]{8}\b`)
 )
 
-// Pane is one WezTerm pane record (the fields the hold window reads).
 type Pane struct {
 	PaneID   any    `json:"pane_id"`
 	WindowID any    `json:"window_id"`
 	Title    string `json:"title"`
 }
-
-// Runner runs a child command and returns its exit code and captured streams.
 type Runner interface {
 	Run(ctx context.Context, argv []string) (rc int, stdout, stderr string, err error)
 }
-
-// ExecRunner is the production runner.
 type ExecRunner struct{}
 
-// Run executes argv and captures stdout/stderr.
 func (ExecRunner) Run(ctx context.Context, argv []string) (int, string, string, error) {
 	if len(argv) == 0 {
 		return 1, "", "", fmt.Errorf("empty command")
@@ -65,7 +57,6 @@ func (ExecRunner) Run(ctx context.Context, argv []string) (int, string, string, 
 	return 0, stdout.String(), stderr.String(), nil
 }
 
-// Deps are the host dependencies the check reads, injected for tests.
 type Deps struct {
 	HoldsPath     string
 	RoleMapPath   string
@@ -75,7 +66,6 @@ type Deps struct {
 	Runner        Runner
 }
 
-// DefaultDeps wires the production environment.
 func DefaultDeps() Deps {
 	holds := os.Getenv("SUPERVISOR_SESSION_HOLDS")
 	if holds == "" {
@@ -101,7 +91,6 @@ func DefaultDeps() Deps {
 	}
 	return deps
 }
-
 func expandHome(path string) string {
 	if strings.HasPrefix(path, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -110,7 +99,6 @@ func expandHome(path string) string {
 	}
 	return path
 }
-
 func defaultPanes(runner Runner) ([]Pane, bool) {
 	if _, err := exec.LookPath("wezterm"); err != nil {
 		return []Pane{}, true
@@ -127,7 +115,6 @@ func defaultPanes(runner Runner) ([]Pane, bool) {
 	}
 	return listing, true
 }
-
 func defaultRegistryNames(dir string) map[string]string {
 	names := map[string]string{}
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -153,8 +140,6 @@ func defaultRegistryNames(dir string) map[string]string {
 	}
 	return names
 }
-
-// Frontmatter returns the page's frontmatter block, or "" when it has none.
 func Frontmatter(text string) string {
 	match := frontmatterRE.FindStringSubmatch(text)
 	if len(match) == 2 {
@@ -162,8 +147,6 @@ func Frontmatter(text string) string {
 	}
 	return ""
 }
-
-// Field returns the first value of a scalar frontmatter key, or "".
 func Field(block, key string) string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`)
 	match := re.FindStringSubmatch(block)
@@ -175,9 +158,6 @@ func Field(block, key string) string {
 	value = strings.Trim(value, `'`)
 	return value
 }
-
-// IsParked reports whether the task is scheduled rather than abandoned, and
-// returns an optional warning for an unreadable defer_date.
 func IsParked(ctx context.Context, block string, now time.Time) (string, string) {
 	status, _, err := pkg.DeferState(ctx, Field(block, "defer_date"), now)
 	if status == pkg.DeferInvalid {
@@ -196,8 +176,6 @@ func IsParked(ctx context.Context, block string, now time.Time) (string, string)
 	}
 	return "", ""
 }
-
-// ParseLiveIDs extracts the 8-char session ids from fleet-sessions output.
 func ParseLiveIDs(stdout string) map[string]bool {
 	ids := map[string]bool{}
 	for _, line := range strings.Split(stdout, "\n") {
@@ -210,7 +188,6 @@ func ParseLiveIDs(stdout string) map[string]bool {
 	}
 	return ids
 }
-
 func readHolds(path string) map[string]any {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -226,7 +203,6 @@ func readHolds(path string) map[string]any {
 	}
 	return holds
 }
-
 func holdWindowID(path string) (int, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -246,7 +222,6 @@ func holdWindowID(path string) (int, bool) {
 	}
 	return int(window), true
 }
-
 func sessionPane(sessionID string, listing []Pane, names map[string]string) (any, bool) {
 	for _, pane := range listing {
 		name := pane.Title
@@ -259,7 +234,6 @@ func sessionPane(sessionID string, listing []Pane, names map[string]string) (any
 	}
 	return nil, false
 }
-
 func paneWindow(paneID any, listing []Pane) (int, bool) {
 	for _, pane := range listing {
 		if fmt.Sprint(pane.PaneID) == fmt.Sprint(paneID) {
@@ -272,7 +246,6 @@ func paneWindow(paneID any, listing []Pane) (int, bool) {
 	}
 	return 0, false
 }
-
 func inHoldWindow(deps Deps, target string) (bool, bool) {
 	window, ok := holdWindowID(deps.RoleMapPath)
 	if !ok {
@@ -298,7 +271,6 @@ func inHoldWindow(deps Deps, target string) (bool, bool) {
 	}
 	return got == window, true
 }
-
 func isHeld(deps Deps, sessionID string) bool {
 	if sessionID == "" {
 		return false
@@ -310,15 +282,12 @@ func isHeld(deps Deps, sessionID string) bool {
 	return known && inHold
 }
 
-// Candidate is one orphan candidate row.
 type Candidate struct {
 	Task      string  `json:"task"`
 	SessionID string  `json:"session_id"`
 	AgeHours  float64 `json:"age_hours"`
 }
 
-// Candidates returns the orphan candidates in sorted task-name order.
-//
 //nolint:gocognit // the candidate filter mirrors the Python loop.
 func Candidates(
 	ctx context.Context,
@@ -383,24 +352,18 @@ func Candidates(
 	}
 	return out
 }
-
 func min(a, b int) int {
 	if a < b {
 		return a
 	}
 	return b
 }
-
-// Round1 mirrors Python's round(value, 1) (banker's rounding).
 func Round1(value float64) float64 {
 	return roundHalfEven(value, 1)
 }
-
-// Format0 mirrors Python's format(value, ".0f") (banker's rounding).
 func Format0(value float64) string {
 	return strconv.FormatFloat(roundHalfEven(value, 0), 'f', 0, 64)
 }
-
 func roundHalfEven(value float64, digits int) float64 {
 	scale := 1.0
 	for i := 0; i < digits; i++ {

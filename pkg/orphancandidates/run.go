@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
-
 package orphancandidates
 
 import (
@@ -15,16 +14,10 @@ import (
 	"strings"
 )
 
-// programName is the argparse program name the Python printed. The Go parity
-// test scrubs the `.py` suffix to the subcommand name.
 const programName = "orphan-candidates.py"
-
-// usageLine is argparse's wrapped usage line for this parser.
 const usageLine = "usage: orphan-candidates.py [-h] --tasks-dir TASKS_DIR\n" +
 	"                            [--fleet-sessions FLEET_SESSIONS]\n" +
 	"                            [--max-age-days MAX_AGE_DAYS] [--json]\n"
-
-// helpText mirrors argparse's `-h` output for this parser.
 const helpText = usageLine + "\n" +
 	"Enumerate orphan candidates: open work whose owning session is gone. The\n" +
 	"reverse index for the fleet sweep. Steps 0-2 run forward (live session ->\n" +
@@ -59,17 +52,12 @@ const helpText = usageLine + "\n" +
 	"                        disables)\n" +
 	"  --json                emit JSON\n"
 
-// Run is `orphan-candidates --tasks-dir DIR [--json]`.
 func Run(argv []string, out, errOut io.Writer) int {
 	return RunContext(context.Background(), argv, out, errOut)
 }
-
-// RunContext is Run with an explicit context.
 func RunContext(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	return runWithDeps(ctx, argv, out, errOut, DefaultDeps())
 }
-
-// RunWithDeps is Run with dependencies injected, for tests.
 func RunWithDeps(
 	ctx context.Context, argv []string, out, errOut io.Writer, deps Deps,
 ) int {
@@ -107,7 +95,6 @@ func matchLongOption(name string) (string, bool) {
 	}
 	return found, false
 }
-
 func takesValue(option string) bool {
 	switch option {
 	case "--tasks-dir", "--fleet-sessions", "--max-age-days":
@@ -208,7 +195,6 @@ func parseArgs(argv []string) parsedArgs {
 	}
 	return parsed
 }
-
 func resolveFleetSessions(explicit string) string {
 	if explicit != "" {
 		return explicit
@@ -228,7 +214,6 @@ func resolveFleetSessions(explicit string) string {
 	}
 	return ""
 }
-
 func liveIDs(ctx context.Context, runner Runner, script string) (map[string]bool, string, int) {
 	if script == "" {
 		return nil, "", 0
@@ -242,14 +227,12 @@ func liveIDs(ctx context.Context, runner Runner, script string) (map[string]bool
 	}
 	return ParseLiveIDs(stdout), script, 0
 }
-
 func pythonFloatRepr(value float64) string {
 	if value == float64(int64(value)) {
 		return strconv.FormatFloat(value, 'f', 1, 64)
 	}
 	return strconv.FormatFloat(value, 'f', -1, 64)
 }
-
 func marshalCandidates(found []Candidate) string {
 	if len(found) == 0 {
 		return "[]"
@@ -271,7 +254,6 @@ func marshalCandidates(found []Candidate) string {
 	b.WriteString("]")
 	return b.String()
 }
-
 func jsonString(value string) string {
 	raw, _ := json.Marshal(value)
 	return string(raw)

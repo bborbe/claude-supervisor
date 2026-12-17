@@ -1,29 +1,23 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
-
 package main
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/bborbe/claude-supervisor/pkg/orphancandidates"
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/onsi/ginkgo/v2"
-	"github.com/onsi/gomega"
-
-	"github.com/bborbe/claude-supervisor/pkg/orphancandidates"
 )
 
-// Parity test for `orphan-candidates`, asserted against the fixture captured
-// from the Python (`testdata/cmdhelpers/capture_batch37.py`) before deletion.
-//
-// ⚠️ The fixture is the oracle and is never regenerated from this code.
-
+// Parity test for `orphan-candidates`, asserted against the fixture captured from the Python
+// (`testdata/cmdhelpers/capture_batch37.py`) before deletion. The fixture is the oracle.
 type orphanCase struct {
 	Name        string           `json:"name"`
 	HeldOut     bool             `json:"held_out"`
@@ -43,18 +37,7 @@ func scrubOrphan(text string) string {
 	return strings.ReplaceAll(text, "orphan-candidates.py", "orphan-candidates")
 }
 
-func loadOrphanCases() []orphanCase {
-	body, err := os.ReadFile(filepath.Join("testdata", "cmdhelpers", "orphan_candidates.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var cases []orphanCase
-	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
-	gomega.Expect(cases).NotTo(gomega.BeEmpty())
-	return cases
-}
-
-type orphanRunner struct {
-	fleetStdout *string
-}
+type orphanRunner struct{ fleetStdout *string }
 
 func (r orphanRunner) Run(_ context.Context, argv []string) (int, string, string, error) {
 	if len(argv) > 0 && argv[0] == "python3" {
@@ -67,14 +50,11 @@ func (r orphanRunner) Run(_ context.Context, argv []string) (int, string, string
 }
 
 func orphanPanes(spec any) ([]orphancandidates.Pane, bool, map[string]string) {
-	if spec == nil {
-		return nil, false, map[string]string{}
-	}
+	names := map[string]string{}
 	m, ok := spec.(map[string]any)
 	if !ok {
-		return nil, false, map[string]string{}
+		return nil, false, names
 	}
-	names := map[string]string{}
 	if rawNames, ok := m["names"].(map[string]any); ok {
 		for k, v := range rawNames {
 			if s, ok := v.(string); ok {
@@ -107,8 +87,7 @@ func writeOrphanTasks(dir string, files map[string][]any) {
 		front, _ := spec[0].(string)
 		age, _ := spec[1].(float64)
 		path := filepath.Join(tasks, name)
-		body := "---\n" + front + "\n---\n"
-		gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, []byte("---\n"+front+"\n---\n"), 0o600)).To(gomega.Succeed())
 		stamp := time.Now().Add(-time.Duration(age * float64(time.Hour)))
 		gomega.Expect(os.Chtimes(path, stamp, stamp)).To(gomega.Succeed())
 	}
@@ -116,7 +95,10 @@ func writeOrphanTasks(dir string, files map[string][]any) {
 
 var _ = ginkgo.Describe("orphan-candidates parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
-		cases := loadOrphanCases()
+		body, err := os.ReadFile(filepath.Join("testdata", "cmdhelpers", "orphan_candidates.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []orphanCase
+		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
 		heldOut := 0
 		for _, test := range cases {
 			if test.HeldOut {
@@ -137,9 +119,7 @@ var _ = ginkgo.Describe("orphan-candidates parity", func() {
 			}
 			panes, panesOK, names := orphanPanes(test.Panes)
 			deps := orphancandidates.Deps{
-				HoldsPath:     holdsPath,
-				RoleMapPath:   roleMapPath,
-				Now:           time.Now,
+				HoldsPath: holdsPath, RoleMapPath: roleMapPath, Now: time.Now,
 				Runner:        orphanRunner{fleetStdout: test.FleetStdout},
 				RegistryNames: func() map[string]string { return names },
 				Panes:         func() ([]orphancandidates.Pane, bool) { return panes, panesOK },
@@ -151,14 +131,13 @@ var _ = ginkgo.Describe("orphan-candidates parity", func() {
 			var stdout, stderr bytes.Buffer
 			exit := orphancandidates.RunWithDeps(context.Background(), argv, &stdout, &stderr, deps)
 			gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")
-			gotOut := scrubOrphan(strings.ReplaceAll(stdout.String(), dir, "<ROOT>"))
-			gomega.Expect(gotOut).To(gomega.Equal(scrubOrphan(test.Stdout)), test.Name+": stdout")
-			gotErr := scrubOrphan(strings.ReplaceAll(stderr.String(), dir, "<ROOT>"))
-			gomega.Expect(gotErr).To(gomega.Equal(scrubOrphan(test.Stderr)), test.Name+": stderr")
+			gomega.Expect(scrubOrphan(strings.ReplaceAll(stdout.String(), dir, "<ROOT>"))).
+				To(gomega.Equal(scrubOrphan(test.Stdout)), test.Name+": stdout")
+			gomega.Expect(scrubOrphan(strings.ReplaceAll(stderr.String(), dir, "<ROOT>"))).
+				To(gomega.Equal(scrubOrphan(test.Stderr)), test.Name+": stderr")
 		}
 		gomega.Expect(heldOut).To(gomega.Equal(1), "exactly one held-out case")
 	})
-
 	ginkgo.It("registers the helper", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElement("orphan-candidates"))
 	})

@@ -24,8 +24,8 @@ func TestOrphanCandidates(t *testing.T) {
 	ginkgo.RunSpecs(t, "orphancandidates suite")
 }
 
-var _ = ginkgo.Describe("Frontmatter and Field", func() {
-	ginkgo.It("reads only the frontmatter block", func() {
+var _ = ginkgo.Describe("helpers", func() {
+	ginkgo.It("reads frontmatter fields only", func() {
 		text := "---\nstatus: in_progress\n---\n\nstatus: completed\n"
 		gomega.Expect(orphancandidates.Frontmatter(text)).To(gomega.Equal("status: in_progress"))
 		gomega.Expect(orphancandidates.Frontmatter("# none\n")).To(gomega.BeEmpty())
@@ -33,21 +33,15 @@ var _ = ginkgo.Describe("Frontmatter and Field", func() {
 		gomega.Expect(orphancandidates.Field(block, "defer_date")).To(gomega.Equal("2026-09-19"))
 		gomega.Expect(orphancandidates.Field(block, "missing")).To(gomega.BeEmpty())
 	})
-})
-
-var _ = ginkgo.Describe("ParseLiveIDs", func() {
-	ginkgo.It("extracts recent ids only", func() {
-		out := "32d5e57c 5m ago\ncccc3333 2h ago\ndddd4444 5h ago\nno id here\n"
-		ids := orphancandidates.ParseLiveIDs(out)
+	ginkgo.It("extracts recent live ids only", func() {
+		ids := orphancandidates.ParseLiveIDs(
+			"32d5e57c 5m ago\ncccc3333 2h ago\ndddd4444 5h ago\nno id here\n")
 		gomega.Expect(ids).To(gomega.HaveKey("32d5e57c"))
 		gomega.Expect(ids).To(gomega.HaveKey("cccc3333"))
 		gomega.Expect(ids).NotTo(gomega.HaveKey("dddd4444"))
 	})
-})
-
-var _ = ginkgo.Describe("IsParked", func() {
-	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	ginkgo.It("parks future and recurring, not due-today", func() {
+		now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 		parked, _ := orphancandidates.IsParked(context.Background(),
 			"defer_date: \"2026-12-18\"", now)
 		gomega.Expect(parked).To(gomega.Equal("defer_date"))
@@ -58,9 +52,6 @@ var _ = ginkgo.Describe("IsParked", func() {
 			"created_by: recurring-task-creator", now)
 		gomega.Expect(parked).To(gomega.Equal("created_by"))
 	})
-})
-
-var _ = ginkgo.Describe("Rounding", func() {
 	ginkgo.It("rounds half to even like Python", func() {
 		gomega.Expect(orphancandidates.Round1(3.0)).To(gomega.Equal(3.0))
 		gomega.Expect(orphancandidates.Format0(3.0)).To(gomega.Equal("3"))
@@ -98,27 +89,23 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(errOut).To(gomega.ContainSubstring(
 			"orphan-candidates.py: error: the following arguments are required: --tasks-dir"))
 	})
-
 	ginkgo.It("refuses a non-integer --max-age-days", func() {
 		exit, _, errOut := runOrphan(deps(""), "--tasks-dir", "/tmp", "--max-age-days", "abc")
 		gomega.Expect(exit).To(gomega.Equal(2))
 		gomega.Expect(errOut).To(gomega.ContainSubstring(
 			"orphan-candidates.py: error: argument --max-age-days: invalid int value: 'abc'"))
 	})
-
 	ginkgo.It("refuses an unknown flag", func() {
 		exit, _, errOut := runOrphan(deps(""), "--nope")
 		gomega.Expect(exit).To(gomega.Equal(2))
 		gomega.Expect(errOut).To(gomega.ContainSubstring(
 			"orphan-candidates.py: error: unrecognized arguments: --nope"))
 	})
-
 	ginkgo.It("prints help and exits 0", func() {
 		exit, out, _ := runOrphan(deps(""), "--help")
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("Enumerate orphan candidates"))
 	})
-
 	ginkgo.It("parses --tasks-dir=value and --json", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		script := filepath.Join(dir, "fleet-sessions.py")
