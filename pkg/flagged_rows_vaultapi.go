@@ -770,24 +770,23 @@ func blockersUnresolvable(
 	return "", false, false
 }
 
-// taskFields is the page-only enrichment rowForItem applies to a task row.
+// taskFields is the enrichment rowForItem applies to a task row.
 //
-// Only a task carries enrichment frontmatter — role, mode, blocked_by,
-// flag_set_by, defer_date, the stand-down marker and the two instants — and only
-// the task endpoint serves it. A goal or topic is its list projection, which is
-// everything the tick reads for those kinds.
+// The frontmatter-derived fields come from the typed list projection
+// (`VaultAPIRow`): role, mode, flag_set_by, cwd, defer_date, blocked_by,
+// managed_by, goals, phase and running_set. The record endpoint is read for the
+// body alone, which supplies the two body-derived fields the list projection
+// does not carry (ProgressHash and Met) and the progress tail.
 type taskFields struct {
 	role, mode, flagSetBy, cwd, deferDate string
 	blockedBy                             []string
 	progressHash, progressTail            string
 	met, phase, block                     string
-	// runningSet reports whether the page carries a `running` key at all. A task's
-	// list projection (`TaskItem`) serves only `running`, so the record endpoint's
-	// raw frontmatter is still the only place a task's presence can be read.
-	runningSet bool
+	runningSet                            bool
 }
 
-// taskFields reads a task's enrichment from its record endpoint.
+// taskFields reads a task's enrichment from its list projection and the record
+// endpoint's body.
 func (s VaultAPIFlaggedRowsSource) taskFields(
 	ctx context.Context,
 	item VaultAPIRow,
@@ -796,25 +795,21 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	if err != nil {
 		return taskFields{}, err
 	}
-	progressHash, progressTail, met, phase := pageStallFields(page)
-	_, runningSet := page.Frontmatter["running"]
+	progressHash, progressTail, met := pageStallFields(page)
 	return taskFields{
-		role:         frontmatterString(page.Frontmatter, "role"),
-		mode:         frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:          frontmatterString(page.Frontmatter, "cwd"),
-		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
+		role:         item.Role,
+		mode:         item.Mode,
+		flagSetBy:    item.FlagSetBy,
+		cwd:          item.Cwd,
+		deferDate:    item.DeferDate,
+		blockedBy:    item.BlockedBy,
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
-		phase:        phase,
-		runningSet:   runningSet,
+		phase:        item.Phase,
+		runningSet:   item.RunningSet,
 		// The owner ladder's task branch reads managed_by and goals off this block.
-		block: ownerBlock(
-			frontmatterString(page.Frontmatter, "managed_by"),
-			frontmatterStrings(page.Frontmatter, "goals"),
-		),
+		block: ownerBlock(item.ManagedBy, item.Goals),
 	}, nil
 }
 
@@ -944,12 +939,12 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 // They come from the task page's body, which a goal or topic page does not
 // serve — and the predicate excludes those kinds anyway, so an empty reading is
 // harmless. ProgressTail rides along here rather than at the call site so the
-// row builder does not grow a line for it.
-func pageStallFields(page VaultAPIPage) (progressHash, progressTail, met, phase string) {
+// row builder does not grow a line for it. The page's phase is read off the typed
+// row (`item.Phase`) instead, so this reads no frontmatter map.
+func pageStallFields(page VaultAPIPage) (progressHash, progressTail, met string) {
 	return sweepgate.ProgressHash(page.Body),
 		sweepgate.ProgressTail(page.Body),
-		sweepgate.CheckboxCount(page.Body, ""),
-		frontmatterString(page.Frontmatter, "phase")
+		sweepgate.CheckboxCount(page.Body, "")
 }
 
 // resolveBranch runs the owner ladder and the branch partition for one row.
@@ -1118,48 +1113,6 @@ func ownerName(owner Owner) string {
 		return FleetOwner
 	}
 	return owner.Name
-}
-
-// frontmatterString reads one scalar out of the record endpoint's frontmatter map
-// with quotes stripped, the empty string when the key is absent or not a string.
-func frontmatterString(frontmatter map[string]any, key string) string {
-	if frontmatter == nil {
-		return ""
-	}
-	switch value := frontmatter[key].(type) {
-	case string:
-		return strings.Trim(value, `"'`)
-	case nil:
-		return ""
-	default:
-		return strings.Trim(strings.TrimSpace(fmt.Sprint(value)), `"'`)
-	}
-}
-
-// frontmatterStrings reads one list out of the frontmatter map. A single scalar is
-// accepted as a one-element list, which is how a hand-edited `blocked_by: X` reads.
-func frontmatterStrings(frontmatter map[string]any, key string) []string {
-	if frontmatter == nil {
-		return nil
-	}
-	switch value := frontmatter[key].(type) {
-	case []any:
-		out := make([]string, 0, len(value))
-		for _, entry := range value {
-			if text, ok := entry.(string); ok && strings.TrimSpace(text) != "" {
-				out = append(out, text)
-			}
-		}
-		return out
-	case []string:
-		return value
-	case string:
-		if strings.TrimSpace(value) == "" {
-			return nil
-		}
-		return []string{value}
-	}
-	return nil
 }
 
 // refusalsFor is the provenance refusal for a row whose flag_set_by the record
