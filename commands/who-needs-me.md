@@ -11,7 +11,7 @@ argument-hint: "[--jump N]"
 Read the attention endpoint and print the rendered feed:
 
 ```bash
-if [ -n "${ARGUMENTS:-}" ]; then python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py" $ARGUMENTS; exit $?; fi
+if [ -n "$ARGUMENTS" ]; then python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py" $ARGUMENTS; exit $?; fi
 base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${CLAUDE_CODE_SESSION_ID:-}"; if feed=$(curl -fsS --max-time 15 "$base/api/1.0/who-needs-me") && [ -n "$feed" ]; then printf '%s' "$feed" | jq -r --arg me "$me" '
   . as $f |
   def norm: ((. // "") | gsub("\\s+"; " ") | gsub("^ +| +$"; ""));
@@ -24,7 +24,7 @@ base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${C
   ([($f.items // [])[] | select(base_gate)] | map(select((in_sec("rendered_panels") or in_sec("reapable")) | not))) as $cand |
   ([$cand[] | (.pane // "") | select(. != "")] | unique) as $panes |
   ([$cand[] | . as $it | select(any(($it | pane_refs)[]; . as $p | ($p != ($it.pane // "")) and (($panes | index($p)) != null)) | not)] | sort_by(.age_seconds) | reverse) as $open |
-  (if ($f.source // "store") != "store" or (($f.sources.store // "ok") != "ok") then "⚠️ PARTIAL READ — store \($f.sources.store // "unknown"), source \($f.source // "unknown"); ⟳ rows are not live" else empty end),
+  (if ($f.source // "") != "store" or (($f.sources.store // "") != "ok") then "⚠️ PARTIAL READ — store \($f.sources.store // "unknown"), source \($f.source // "unknown"); ⟳ rows are not live" else empty end),
   "Needs you (\($open | length))",
   ($open[] | "  [\(pane_col)] \(.age_seconds // 0)s  \(if (.session_name // "") != "" then .session_name else "-" end)  \(.kind): \(((.text // "") | gsub("\n"; " "))[0:60])\(if .replayed then "  ⟳replay" else "" end)\(jump_line)"),
   "Rendered panels (\(($f.rendered_panels // []) | length))",
