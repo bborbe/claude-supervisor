@@ -442,10 +442,9 @@ var _ = Describe("Census", func() {
 		f.task("Leftover Task", "Closed Goal", "status: next\nphase: planning\n")
 		f.manager("s-closed", "goal", "Closed Goal", testVault)
 
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 
 		f.topic("Fleet Topic", "Working Goal", "Review Goal")
 		f.manager("s-topic", "topic", "Fleet Topic", testVault)
