@@ -45,7 +45,7 @@ claude-wrapper jump-link <pane-id>
 ```
 
 ⚠️ **`claude-wrapper jump-link` takes an integer pane id only.** Resolve it by joining `label` against
-`wezterm cli list`.
+the wrapper pane list (`curl -fsS http://localhost:18090/api/1.0/panes`).
 
 ⚠️ **A pane-less OPERATOR row has no pane, so no jump link can exist for it — hand over the card
 instead.** This is the headless session § 3.2d classifies OPERATOR (a `👤 You:` closer with no
