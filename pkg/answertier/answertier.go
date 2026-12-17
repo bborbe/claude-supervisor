@@ -39,7 +39,6 @@ package answertier
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -206,13 +205,55 @@ func flagValue(argv []string, index int, name string) (value string, next int, o
 	return argv[index+1], index + 1, true
 }
 
-// writeVerdict prints one JSON line to stdout.
-func writeVerdict(stdout io.Writer, verdict Verdict) {
-	encoded, err := json.Marshal(verdict)
-	if err != nil {
-		return
+// pythonJSONString renders one string the way Python's `json.dumps` does with
+// its default `ensure_ascii=True`: printable ASCII stays literal, every other
+// rune is a `\uXXXX` escape (a surrogate pair above U+FFFF).
+func pythonJSONString(value string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			out.WriteString(`\"`)
+		case '\\':
+			out.WriteString(`\\`)
+		case '\b':
+			out.WriteString(`\b`)
+		case '\f':
+			out.WriteString(`\f`)
+		case '\n':
+			out.WriteString(`\n`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\t':
+			out.WriteString(`\t`)
+		default:
+			switch {
+			case r >= 0x20 && r <= 0x7e:
+				out.WriteRune(r)
+			case r <= 0xffff:
+				fmt.Fprintf(&out, `\u%04x`, r)
+			default:
+				r -= 0x10000
+				fmt.Fprintf(&out, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
+			}
+		}
 	}
-	fmt.Fprintln(stdout, string(encoded))
+	out.WriteByte('"')
+	return out.String()
+}
+
+// writeVerdict prints one JSON line to stdout, byte-identical to the Python
+// `json.dumps` output (spaced separators, `ensure_ascii=True`).
+func writeVerdict(stdout io.Writer, verdict Verdict) {
+	fmt.Fprintf(stdout,
+		`{"allowed": %t, "expected": %s, "tier": %s, "answerer": %s, "reason": %s}`+"\n",
+		verdict.Allowed,
+		pythonJSONString(verdict.Expected),
+		pythonJSONString(verdict.Tier),
+		pythonJSONString(verdict.Answerer),
+		pythonJSONString(verdict.Reason),
+	)
 }
 
 // VerdictOf resolves the tier and returns the JSON object the caller prints, and
