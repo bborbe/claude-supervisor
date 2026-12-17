@@ -205,6 +205,11 @@ deliberately — never to make a failing Go test pass.
   Python suite does. Recorded deviation: the unreadable-page error's parenthetical is the
   interpreter's `[Errno N] …` text in Python and the Go `os` error in Go, so both sides
   normalise that parenthetical to `<ERR>`; the prefix, path and exit code are pinned.
+- **`subject-reap` (`capture_batch38.py`, `subject_reap.json`) — 14 cases, exits {0, 2},
+  one held out (index 7, the `--post-cards` ack post).** Each case pins the vault files,
+  argv, the stubbed vault-cli config / liveness-oracle `--check` exit codes / roster /
+  attention-ask post, stdout, stderr and exit code; `reap.stamp` is pinned to a fixed
+  instant and the Go parity test normalises the home directory in the re-check path.
 - **`orphan-candidates` (`capture_batch37.py`, `orphan_candidates.json`) — 14 cases, exits
   {0, 2}, one held out (index 7, the Hold-window pane exclusion).** Each case pins the task
   files (frontmatter + age), the fake `fleet-sessions` stdout (or failure), the hold store,

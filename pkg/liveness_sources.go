@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -115,7 +116,8 @@ func parsePsTable(out string) PsTable {
 // 7.96 s of an 8 s profile (14.45 %) plus most of the 42.7 % GC it fed.
 type HolderIndex struct {
 	// byTarget maps a lower-cased resume target to the FIRST pid that held it,
-	// in table order. Only targets seen at least once appear.
+	// in table order, together with the target's original spelling (which the
+	// holder message prints).
 	//
 	// ⚠️ ONE pid per target, never a slice. A cc-* launcher script is the parent
 	// of the claude process it starts and BOTH carry the identical `--resume <id>`
@@ -124,18 +126,24 @@ type HolderIndex struct {
 	// takeover: five of six goal managers read `cannot-tell` and the topic round
 	// dispatched nothing. HolderFromTable keys by target for this same reason, and
 	// this index must agree with it.
-	byTarget map[string]string
+	byTarget map[string]holderTarget
+}
+
+// holderTarget is one resume target and the first pid that held it.
+type holderTarget struct {
+	target string
+	pid    string
 }
 
 // NewHolderIndex parses the table once. A nil table yields an index that
 // reports every id as unreadable, matching HolderFromTable.
 func NewHolderIndex(table PsTable) *HolderIndex {
-	index := &HolderIndex{byTarget: make(map[string]string, len(table))}
+	index := &HolderIndex{byTarget: make(map[string]holderTarget, len(table))}
 	for _, row := range table {
 		for _, target := range resumeTargets(row[1]) {
 			low := strings.ToLower(target)
 			if _, seen := index.byTarget[low]; !seen {
-				index.byTarget[low] = row[0]
+				index.byTarget[low] = holderTarget{target: target, pid: row[0]}
 			}
 		}
 	}
@@ -156,23 +164,14 @@ func (h *HolderIndex) Lookup(table PsTable, sid string) (OracleHolderState, stri
 	if table == nil {
 		return OracleHolderUnreadable, "the process table could not be read"
 	}
-	if pid, ok := h.byTarget[sid]; ok {
-		return OracleHolderHeld, "live process " + pid + " holds the id"
-	}
-	// No exact target: fall back to the prefix match HolderFromTable performs.
-	var targets []string
-	for target := range h.byTarget {
-		if strings.HasPrefix(target, sid) {
-			targets = append(targets, target)
+	hits := map[string]string{}
+	for low, entry := range h.byTarget {
+		if low != sid && !strings.HasPrefix(low, sid) {
+			continue
 		}
+		hits[entry.target] = entry.pid
 	}
-	switch len(targets) {
-	case 0:
-		return OracleHolderNone, "no live process holds it"
-	case 1:
-		return OracleHolderHeld, "live process " + h.byTarget[targets[0]] + " holds " + targets[0]
-	}
-	return OracleHolderAmbiguous, "several live processes hold ids matching it"
+	return holderVerdictFromHits(hits)
 }
 
 func HolderFromTable(table PsTable, sid string) (OracleHolderState, string) {
@@ -195,11 +194,27 @@ func HolderFromTable(table PsTable, sid string) (OracleHolderState, string) {
 			}
 		}
 	}
+	return holderVerdictFromHits(hits)
+}
+
+// holderVerdictFromHits renders the holder scan's detail text byte-for-byte as
+// the Python `_live_holder` does: the held shape names pid and target, the
+// ambiguous shape names the count and the first three sorted targets.
+func holderVerdictFromHits(hits map[string]string) (OracleHolderState, string) {
 	if len(hits) == 0 {
 		return OracleHolderNone, "no live process holds it"
 	}
 	if len(hits) > 1 {
-		return OracleHolderAmbiguous, "several live processes hold ids matching it"
+		targets := make([]string, 0, len(hits))
+		for target := range hits {
+			targets = append(targets, target)
+		}
+		sort.Strings(targets)
+		if len(targets) > 3 {
+			targets = targets[:3]
+		}
+		return OracleHolderAmbiguous, strconv.Itoa(len(hits)) +
+			" live processes hold ids matching it (" + strings.Join(targets, ", ") + ")"
 	}
 	for target, pid := range hits {
 		return OracleHolderHeld, "live process " + pid + " holds " + target
