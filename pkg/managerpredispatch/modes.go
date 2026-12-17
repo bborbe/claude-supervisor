@@ -22,6 +22,7 @@ const (
 	exitNoChange     = 0
 	exitChange       = 10
 	exitUsage        = 2
+	exitStdinTimeout = 3
 	exitDivergent    = 10
 	exitCallerFormat = 11
 	payloadNameProbe = 20
