@@ -19,7 +19,7 @@ import (
 // Panes serves GET /api/1.0/panes — the live WezTerm pane listing.
 //
 // It is the read half of the pane surface attention-controller reaches through
-// this daemon instead of shelling out to `wezterm cli` itself. The response is
+// this daemon instead of shelling out to the WezTerm CLI itself. The response is
 // `{"panes": [{"window_id", "pane_id", "title", "tty_name"}, ...]}`.
 //
 // A failure is a 500, never an empty list: "no panes" and "could not ask" are
