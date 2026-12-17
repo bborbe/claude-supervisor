@@ -44,6 +44,7 @@ const (
 )
 
 // RunsScriptFile reports whether any segment runs code no check here has read.
+// It fails closed on lex errors, deep nesting and unreadable forms.
 func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
 	return runsScriptFileDepth(cmd, entries, 0)
 }
