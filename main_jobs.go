@@ -627,6 +627,7 @@ func startBoardDelivery(
 	decider *pkg.PermissionDecider,
 	attentionURL string,
 	sessions pkg.SessionStore,
+	taskIndexCache *fleetsessions.TaskIndexCache,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
@@ -645,7 +646,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: answerTierResolver{cache: fleetsessions.NewTaskIndexCache()},
+		AnswerTier: answerTierResolver{cache: taskIndexCache},
 	}
 	go func() {
 		defer stopDelivery()
