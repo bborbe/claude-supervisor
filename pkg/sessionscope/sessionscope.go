@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -87,6 +88,7 @@ type Scope struct {
 	GoalHomes      map[string][]string
 	SelfOwnership  *pkg.Ownership
 	keepers        map[string]keeperAnswer
+	keepersMu      sync.Mutex
 	declaring      map[string]map[string]bool
 }
 
@@ -203,14 +205,14 @@ func (s *Scope) KeeperOf(
 	if entry == nil {
 		return "", nil
 	}
-	if s.keepers == nil {
-		s.keepers = map[string]keeperAnswer{}
-	}
 	key := entry.Root + "\x00" + strings.Join(entry.Goals, "\x00")
 	if len(entry.Goals) == 0 {
 		key += "\x00" + entry.Title
 	}
-	if cached, ok := s.keepers[key]; ok && now.Before(cached.expires) {
+	s.keepersMu.Lock()
+	cached, ok := s.keepers[key]
+	s.keepersMu.Unlock()
+	if ok && now.Before(cached.expires) {
 		return cached.tier, cached.own
 	}
 	answerTier, varOwn := "fleet", (*pkg.Ownership)(nil)
@@ -241,7 +243,12 @@ func (s *Scope) KeeperOf(
 	if len(entry.Goals) == 0 && !triedTopic {
 		return "", nil
 	}
+	s.keepersMu.Lock()
+	if s.keepers == nil {
+		s.keepers = map[string]keeperAnswer{}
+	}
 	s.keepers[key] = keeperAnswer{expires: now.Add(keeperTTL), tier: answerTier, own: varOwn}
+	s.keepersMu.Unlock()
 	return answerTier, varOwn
 }
 
@@ -307,6 +314,9 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 		return empty(reason)
 	}
 	taskPages, goalPages, topicPages := walk(ctx, dirs)
+	if ctx.Err() != nil {
+		return empty("vault walk cancelled: " + ctx.Err().Error())
+	}
 	if len(taskPages) == 0 && len(goalPages) == 0 && len(topicPages) == 0 {
 		return empty(noPagesReason)
 	}
@@ -525,11 +535,17 @@ func vaultDirs(ctx context.Context, explicit []string, vaultsRoot string) ([]vau
 		}
 		return out, ""
 	}
+	if ctx.Err() != nil {
+		return nil, "vault walk cancelled: " + ctx.Err().Error()
+	}
 	runCtx, cancel := context.WithTimeout(ctx, vaultCLITimeout)
 	defer cancel()
 	command := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
 	output, err := command.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, "vault walk cancelled: " + ctx.Err().Error()
+		}
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return probeRoot("vault-cli config list failed: FileNotFoundError", vaultsRoot)
 		}

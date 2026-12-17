@@ -156,6 +156,11 @@ var _ = ginkgo.Describe("session-scope", func() {
 		scope := sessionscope.Load(context.Background(), me, []string{missing}, sessionscope.LoadOptions{Ownership: ownerVerdictOf(ownerVerdict, "live-armed")})
 		gomega.Expect(scope.Resolved()).To(gomega.BeFalse())
 		gomega.Expect(scope.Reason).To(gomega.Equal("vault path does not exist: " + missing))
+		cancelCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		cancelled := sessionscope.Load(cancelCtx, me, []string{ginkgo.GinkgoT().TempDir()}, sessionscope.LoadOptions{Ownership: ownerVerdictOf(ownerVerdict, "live-armed")})
+		gomega.Expect(cancelled.Resolved()).To(gomega.BeFalse())
+		gomega.Expect(cancelled.Reason).To(gomega.ContainSubstring("vault walk cancelled"))
 
 		root := ginkgo.GinkgoT().TempDir()
 		write(root, "vault/24 Goals/"+selfGoal+".md", goalPage("claude_session_id: "+me+"\n", []string{"Own Task"}))
