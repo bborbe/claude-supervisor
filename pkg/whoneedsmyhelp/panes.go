@@ -6,7 +6,6 @@ package whoneedsmyhelp
 
 import (
 	"context"
-	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"os/exec"
@@ -77,50 +76,6 @@ func weztermPanes(ctx context.Context) (PaneMap, PaneFailure) {
 		return panes, ""
 	}
 	return PaneMap{}, failure
-}
-
-// parsePaneList reads pane id -> pane record, preserving listing order.
-func parsePaneList(out []byte) (PaneMap, bool) {
-	var items []map[string]json.RawMessage
-	if err := json.Unmarshal(out, &items); err != nil {
-		return PaneMap{}, false
-	}
-	panes := PaneMap{byID: make(map[string]Pane, len(items))}
-	for _, item := range items {
-		if item == nil {
-			return PaneMap{}, false
-		}
-		rawID, ok := item["pane_id"]
-		if !ok {
-			return PaneMap{}, false
-		}
-		id := pyStrValue(rawID)
-		title := ""
-		if rawTitle, ok := item["title"]; ok && string(rawTitle) != "null" {
-			var text string
-			if err := json.Unmarshal(rawTitle, &text); err == nil {
-				title = text
-			} else {
-				title = pyStrValue(rawTitle)
-			}
-		}
-		if _, exists := panes.byID[id]; !exists {
-			panes.order = append(panes.order, id)
-		}
-		panes.byID[id] = Pane{ID: id, Title: title}
-	}
-	return panes, true
-}
-
-// pyStrValue renders one raw JSON value the way Python's str() does.
-func pyStrValue(raw json.RawMessage) string {
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return ""
-	}
-	return pyStr(value)
 }
 
 // paneShape reads the pane's visible screen for a permission or question modal

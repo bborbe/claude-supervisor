@@ -2,7 +2,7 @@
 name: gate-relay-send
 description: Deliver an operator's already-given answer into a blocked tab worker's pane, verifying the gate is still open first and handing over a jump link instead whenever the pane holds a modal, a wizard, or a production-touching question. Use when the operator has answered a batched manager question in the current exchange and the answer must reach a tab worker's pane — never to decide anything yourself.
 tools: Bash
-allowed-tools: Bash(curl:*), Bash(python3:*), Bash(date:*)
+allowed-tools: Bash(curl -sS http://localhost:18090/api/1.0/panes:*), Bash(curl -sS -X POST http://localhost:18090/api/1.0/panes:*), Bash(python3:*), Bash(date:*)
 model: sonnet
 color: red
 ---
@@ -53,9 +53,11 @@ For each pane, in the order given:
 4b. **Classify the question against gate-triage classes D and E yourself**, from its own text — deploy · merge · release · `make apply` · `buca` · tag · trade-create / trade-close · a TDR decision field · any wording the runbook places in class D or E. Any hit → **`handover (class D/E)`**, print the jump link, send nothing. This check is independent of the caller on purpose: the manager may have mis-triaged, and the cost of agreeing with it is an unrecoverable action.
 5. **Send the answer verbatim**, prefixed:
    ```
-   curl -sS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' -d '{"text":"Operator answer, relayed verbatim from the manager session (not a peer inference): <answer>\r"}'
+   payload=$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' 'Operator answer, relayed verbatim from the manager session (not a peer inference): <answer>')
+   curl -sS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' -d "$payload"
+   curl -sS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' -d '{"text":"\r"}'
    ```
-   The trailing `\r` is load-bearing; a bare `\n` leaves the text unsubmitted.
+   The answer is JSON-escaped by `python3` (it may contain quotes or newlines). Send the text first, then the bare `\r` as its own POST once the text has drawn: one burst lets the TUI swallow the Enter, and a bare `\n` leaves the text unsubmitted.
 6. **Verify submission.** Re-read the pane. Repeat a bare `\r` — `curl -sS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' -d '{"text":"\r"}'` — until the composer clears **and** the worker is visibly working. **Three** bare Enters without a clear composer is the abort: stop and report `submitted: unverified` rather than sending the answer again — a duplicate answer is worse than an unverified one.
 7. **Report one line** and move to the next pane.
 </process>
@@ -88,9 +90,9 @@ pane <id> · <worker> · delivered|not sent (<why>)|handover (<kind>)|gone|send 
 <success_criteria>
 - Every pane ends in exactly one of the fixed outcomes, with a reason.
 - No pane shows a keystroke that was not the operator's own answer, verbatim.
-- No modal and no wizard was driven; each produced a jump-link line and zero `send-text`.
+- No modal and no wizard was driven; each produced a jump-link line and zero pane text POSTs.
 - No text was sent into a composer that was not provably empty, and no composer holding unsubmitted text was reported as `gate cleared`.
-- No class D or E question produced a `send-text`.
+- No class D or E question produced a pane text POST.
 - No pane outside the caller's list was touched, and no other manager's worker was touched.
 - Nothing was sent on an inference, and no provenance was vouched for in the agent's own words.
 - The whole return is ≤ 12 lines.

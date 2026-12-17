@@ -437,6 +437,10 @@ def reload_pane(pane_id, pid, cache_dir, marketplace, plugin):
         # empty` for every stale row — the same collapse-into-empty `_pid_ttys` was fixed
         # for, re-entered under a new cause.
         if status != 200:
+            if status == 500 and "signal: killed" in text:
+                # The wrapper cut the read off at its own subprocess deadline — a slow
+                # pane, not a failed one: retry inside the readiness deadline.
+                continue
             return {"pane": pane_id, "ok": False,
                     "why": f"get-text exited {status}: {text.strip()}"}
         try:

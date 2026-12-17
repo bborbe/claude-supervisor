@@ -18,7 +18,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: **the child token is registered before the first session-record post, and a tab record writer re-binds its token on a 403.** `childTokenEnv` returns a channel closed when registration completes and `runRecordPoster` waits on it before its first post, closing the spawn race that left attention-controller refusing `session-record write refused`; `TabRecordWriter` re-binds through its binder and re-posts when the store answers 403 `ErrNotSessionWriter`, instead of staying refused until a daemon restart. Change set: `pkg/child-token.go`, `pkg/supervisor.go`, `pkg/session_record_writer.go`, `pkg/tab_record_writer.go`, `pkg/child-token_test.go`, `pkg/tab_record_writer_test.go`, `CHANGELOG.md`. Task: af7fcbf9-6acd-4493-a3e3-fb9420590290
 
-
 ## v0.527.1
 
 - feat: **`session-role` gains its additive Go form (`pkg/sessionrole`) while `scripts/session-role.py` stays.** The package resolves a session's declared `producer_kind` — a non-`session` declared value passes through, otherwise `manager` from the attention store's session ledger (`role == manager`) or from a goal/topic page whose `claude_session_id:` frontmatter names the session, otherwise `session`; failed ledger reads resolve `session` and are never memoized. Four Ginkgo specs cover the enumerated value set: declared passthrough · manager via ledger · manager via page · session default (missing id, unreadable ledger, undeclared). Change set: `pkg/sessionrole/`, `CHANGELOG.md`.

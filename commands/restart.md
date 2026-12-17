@@ -108,6 +108,8 @@ Branch on Step 1's `classification:`. **The transcript tail classifies; the pane
 curl -sS http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text
 ```
 
+The pane's visible screen is the JSON `text` field of that response.
+
 **Veto — type nothing, and report `vetoed` with the pane's `claude-wrapper jump-link` line — when either holds:**
 
 - the pane carries `Enter to select` at the start of a line (a selection modal), or
@@ -131,7 +133,7 @@ curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'con
 
 **How to submit it — and why a trailing `\r` on the text is not enough.** The pane text POST types the text without submitting it: POST the note, wait for it to draw, then POST a bare carriage return to send Enter — `curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"\r"}'`. One burst with a trailing `\r` lets the TUI swallow the Enter.
 
-⚠️ **Typing is legitimate only into the pane this command just spawned, while it is idle** — the same section's rule. Answering another session's operator gate by a pane text POST stays forbidden.
+⚠️ **Typing is legitimate only into the pane this command just spawned, while it is idle** — the idle-only rule stated above applies to every call site. Answering another session's operator gate by a pane text POST stays forbidden.
 
 ## Step 5 — Report
 

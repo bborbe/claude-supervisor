@@ -5,7 +5,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -50,7 +49,7 @@ func driveUnverifiableDeps() driveunverifiable.Deps {
 			return driveUnverifiableResolvePane(sid)
 		},
 		PaneText: func(pane string) *string {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := signalContext()
 			defer cancel()
 			return driveunverifiable.PaneText(ctx, pane)
 		},

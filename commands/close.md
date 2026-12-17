@@ -4,7 +4,6 @@ argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
   - Bash(close-worker:*)
-  - Bash(curl:*)
   - Bash(python3:*)
 ---
 

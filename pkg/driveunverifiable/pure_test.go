@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -384,15 +385,17 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 	})
 
 	ginkgo.It("keeps an unreadable pane distinct from an empty one", func() {
-		screen := "screen"
-		status := http.StatusOK
+		var screen atomic.Value
+		screen.Store("screen")
+		var status atomic.Int32
+		status.Store(http.StatusOK)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if status != http.StatusOK {
-				http.Error(w, "no such pane", status)
+			if code := int(status.Load()); code != http.StatusOK {
+				http.Error(w, "no such pane", code)
 				return
 			}
 			w.Header().Set("content-type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"text": screen})
+			_ = json.NewEncoder(w).Encode(map[string]string{"text": screen.Load().(string)})
 		}))
 		defer srv.Close()
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
@@ -401,11 +404,11 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 		gomega.Expect(text).NotTo(gomega.BeNil())
 		gomega.Expect(*text).To(gomega.Equal("screen"))
 
-		status = http.StatusNotFound
+		status.Store(http.StatusNotFound)
 		gomega.Expect(driveunverifiable.PaneText(context.Background(), "1")).To(gomega.BeNil())
 
-		status = http.StatusOK
-		screen = ""
+		status.Store(http.StatusOK)
+		screen.Store("")
 		text = driveunverifiable.PaneText(context.Background(), "1")
 		gomega.Expect(text).NotTo(gomega.BeNil(), "an empty screen is readable, not nil")
 		gomega.Expect(*text).To(gomega.BeEmpty())

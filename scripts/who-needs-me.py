@@ -609,7 +609,7 @@ def _wrapper_post(path, body, timeout):
 
 def activate_command(pane):
     """The one-line command that activates a pane through the claude-wrapper route."""
-    return f"curl -sS -X POST {_wrapper_base()}/api/1.0/panes/{pane}/activate"
+    return f"curl -fsS -X POST {_wrapper_base()}/api/1.0/panes/{pane}/activate"
 
 
 def wezterm_panes():
@@ -2976,10 +2976,15 @@ def main():
         sys.exit(0)
     if a.jump:
         try:
-            status, _ = _wrapper_post(f"/api/1.0/panes/{a.jump}/activate", None, 20)
-        except Exception:
+            status, body = _wrapper_post(f"/api/1.0/panes/{a.jump}/activate", None, 20)
+        except Exception as exc:
+            print(f"❌ activate pane {a.jump} failed: {exc}", file=sys.stderr)
             sys.exit(1)
-        sys.exit(0 if status == 200 else 1)
+        if status != 200:
+            print(f"❌ activate pane {a.jump} answered {status}: {body.strip()}",
+                  file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
     if a.pane_for:
         sys.exit(pane_for(a.pane_for))
 

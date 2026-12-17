@@ -27,7 +27,6 @@ allowed-tools:
   - Bash(gh:*)
   - Bash(git tag:*)
   - Bash(kubectl*:*)
-  - Bash(curl:*)
   - ListAgents
   - SendMessage
   - mcp__tts__say
