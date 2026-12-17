@@ -44,7 +44,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 
 1. **Take the caller's inputs**
 
-   1. **`tracked`** — the path `manager-predispatch.py --write-tracked` wrote, one task name
+   1. **`tracked`** — the path `claude-wrapper manager-predispatch --write-tracked` wrote, one task name
       per line.
    2. **`subject`** — the round's subject name, for the output slug and the receipt.
    3. **`vault`** — the vault **root path**.

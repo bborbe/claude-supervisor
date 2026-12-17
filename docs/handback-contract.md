@@ -73,7 +73,7 @@ The paths are siblings under one directory, keyed by the subject slug — the su
 
 | Written by | Path | Holds |
 |---|---|---|
-| `manager-predispatch.py --write-payload` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
+| `claude-wrapper manager-predispatch --write-payload` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
 | `manager-predispatch.py --save` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
 | the caller | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
 | the caller, from the drive leg's `Audit` block | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
