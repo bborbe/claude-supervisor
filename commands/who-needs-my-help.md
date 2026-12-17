@@ -1,7 +1,7 @@
 ---
 description: Sweep every live session, say what is blocking each one, hand the operator-bound gates over with jump links, and root-cause the blockers that keep recurring. Report-only on gates — the only outward action is one message per live manager.
 allowed-tools:
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - SendMessage
 # No `argument-hint`: the sweep takes no tunable. `--stuck-min` is accepted by the
 # script for parity with the sibling and ignored by it, so advertising it in the UI
@@ -13,7 +13,7 @@ Two steps. Do both, in order, and add nothing else.
 **1. Sweep.** Run exactly:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-my-help.py $ARGUMENTS
+claude-wrapper who-needs-my-help $ARGUMENTS
 ```
 
 Print its output verbatim. Do not add analysis, do not answer a gate, do not drive a modal, do not type into any pane.
