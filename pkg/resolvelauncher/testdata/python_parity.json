@@ -1,0 +1,151 @@
+[
+  {
+    "argv": [
+      "s1",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\tagent\tpink\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s2",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\thuman\tgreen\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s3",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-glm\ttask\thuman\tgreen\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s4",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\tagent\tpink\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "m1",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-claude\tclaude-sibling\tmanager\tyellow\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s2",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {
+      "SUPERVISOR_ROLE_MAP": "<TESTDATA>/bad-map.json"
+    },
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\thuman\tcyan\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s1",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {
+      "SUPERVISOR_LAUNCHER": "cc-x\"; rm -rf / #"
+    },
+    "exit": 1,
+    "stdout": "",
+    "stderr": "launcher 'cc-x\"; rm -rf / #' is not a plain script name or path\n"
+  },
+  {
+    "argv": [
+      "s2",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {
+      "SUPERVISOR_ROLE_MAP": "/nonexistent/map.json"
+    },
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\thuman\tcyan\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s4",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {
+      "SUPERVISOR_ROLE_MAP": "/nonexistent/map.json"
+    },
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\tagent\tpink\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "s5",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\tagent\tpink\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "nobody",
+      "--cwd",
+      "/tmp"
+    ],
+    "env": {},
+    "exit": 1,
+    "stdout": "",
+    "stderr": "cwd /tmp is under no configured vault\n"
+  },
+  {
+    "argv": [
+      "s2",
+      "--cwd",
+      "<TESTDATA>/vault"
+    ],
+    "env": {
+      "SUPERVISOR_LAUNCHER": "/override/cc-drill"
+    },
+    "exit": 0,
+    "stdout": "/override/cc-drill\toverride\thuman\tgreen\n",
+    "stderr": ""
+  },
+  {
+    "argv": [],
+    "env": {},
+    "exit": 2,
+    "stdout": "",
+    "stderr": "Usage: resolve-launcher.py <session-id> --cwd <cwd>\n"
+  }
+]
