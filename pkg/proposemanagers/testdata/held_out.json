@@ -1,0 +1,139 @@
+{
+  "source_revision": "a42b05810",
+  "note": "Held-out oracle captured from the Python before deletion. Never regenerate from the Go.",
+  "tz": "Europe/Berlin",
+  "cases": [
+    {
+      "name": "json threshold one single approved task",
+      "argv": [
+        "--json",
+        "--state-dir",
+        "<ROOT>/state",
+        "--threshold",
+        "1"
+      ],
+      "env": {
+        "ATTENTION_ASK_COUNTER": "<ROOT>/attention-ask.count",
+        "ATTENTION_ASK_LOG": "<ROOT>/attention-ask.log",
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "FLEET_BOARD_OUT": "<ROOT>/fleet-board.json",
+        "HOME": "<ROOT>/home",
+        "LIVENESS_TABLE": "<ROOT>/liveness.txt",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PROPOSE_MANAGERS_SCRIPTS_DIR": "<ROOT>/scripts",
+        "SUPERVISOR_CONFIG": "<ROOT>/config.json",
+        "TZ": "Europe/Berlin",
+        "VAULT_CLI_OUT": "<ROOT>/vault-cli.json",
+        "WORKER_MANAGER_STATE_DIR": "<ROOT>/worker-manager",
+        "XDG_CONFIG_HOME": "<ROOT>/xdg"
+      },
+      "before": {
+        "config.json": {
+          "content": "{\"limit\": 5, \"hardLimit\": 5, \"source\": \"config\", \"hardSource\": \"config\"}",
+          "mode": "0644"
+        },
+        "fleet-board.json": {
+          "content": "{\"sessions\": []}",
+          "mode": "0644"
+        },
+        "liveness.txt": {
+          "content": "",
+          "mode": "0644"
+        },
+        "vault-cli.json": {
+          "content": "[{\"name\": \"vault-a\", \"path\": \"<ROOT>/vault-a\", \"tasks_dir\": \"25 Tasks\", \"goals_dir\": \"24 Goals\"}]",
+          "mode": "0644"
+        },
+        "bin/claude-wrapper": {
+          "content": "#!/bin/sh\nslug=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --slug) slug=\"$2\"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nif [ -n \"$LIVENESS_TABLE\" ] && [ -f \"$LIVENESS_TABLE\" ]; then\n  while read -r k v; do\n    if [ \"$k\" = \"$slug\" ]; then printf '{\"state\":\"%s\"}\\n' \"$v\"; exit 0; fi\n  done < \"$LIVENESS_TABLE\"\nfi\nexit 3\n",
+          "mode": "0755"
+        },
+        "bin/node": {
+          "content": "#!/bin/sh\nif [ -f \"$MANAGER_CAP_CONFIG\" ]; then cat \"$MANAGER_CAP_CONFIG\"; else printf '{\"limit\":5,\"hardLimit\":5,\"source\":\"default\",\"hardSource\":\"default\"}\\n'; fi\n",
+          "mode": "0755"
+        },
+        "bin/python3": {
+          "content": "#!/bin/sh\nscript=\"$1\"; shift\ncase \"$script\" in\n  *fleet-board.py)\n    if [ -n \"$FLEET_BOARD_OUT\" ] && [ -f \"$FLEET_BOARD_OUT\" ]; then cat \"$FLEET_BOARD_OUT\"; fi\n    exit ${FLEET_BOARD_EXIT:-0}\n    ;;\n  *attention-ask.py)\n    if [ -n \"$ATTENTION_ASK_LOG\" ]; then printf '%s\\n' \"$*\" >> \"$ATTENTION_ASK_LOG\"; fi\n    mode=\"${ATTENTION_ASK_MODE:-ok}\"\n    case \"$mode\" in\n      fail) echo \"refused by store\" >&2; exit 3 ;;\n      noid) echo \"posted ok\"; exit 0 ;;\n      *)\n        count=$(cat \"$ATTENTION_ASK_COUNTER\" 2>/dev/null || echo 0)\n        count=$((count+1))\n        echo \"$count\" > \"$ATTENTION_ASK_COUNTER\"\n        printf 'ITEM_ID: id-%s\\nPOLL: poll it\\n' \"$count\"\n        exit 0\n        ;;\n    esac\n    ;;\nesac\nexit 0\n",
+          "mode": "0755"
+        },
+        "bin/vault-cli": {
+          "content": "#!/bin/sh\nif [ -n \"$VAULT_CLI_OUT\" ] && [ -f \"$VAULT_CLI_OUT\" ]; then cat \"$VAULT_CLI_OUT\"; else printf '[]\\n'; fi\nexit ${VAULT_CLI_EXIT:-0}\n",
+          "mode": "0755"
+        },
+        "vault-a/24 Goals/Goal A.md": {
+          "content": "---\npage_type: goal\nstatus: in_progress\nphase: planning\npriority: 1\n---\n\n# Goal\n",
+          "mode": "0644"
+        },
+        "vault-a/23 Topics/Topic A.md": {
+          "content": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal A]]\n",
+          "mode": "0644"
+        },
+        "vault-a/25 Tasks/task-a1.md": {
+          "content": "---\napproved_at: 2026-10-12T09:00:00+02:00\nphase: planning\nstatus: in_progress\ngoals:\n    - '[[Goal A]]'\n---\nTags: [[Task]]\n",
+          "mode": "0644"
+        }
+      },
+      "before_dirs": [
+        "bin",
+        "home",
+        "scripts",
+        "server",
+        "vault-a",
+        "vault-a/23 Topics",
+        "vault-a/24 Goals",
+        "vault-a/25 Tasks",
+        "worker-manager",
+        "xdg"
+      ],
+      "stdout": "{\n  \"cap\": {\n    \"soft\": 5,\n    \"hard\": 5,\n    \"source\": \"config\",\n    \"hardSource\": \"config\"\n  },\n  \"liveManagers\": 0,\n  \"free\": 5,\n  \"qualifying\": [\n    {\n      \"goal\": \"Goal A\",\n      \"vault\": \"vault-a\",\n      \"approved\": 1,\n      \"tasks\": [\n        \"task-a1\"\n      ],\n      \"rows\": [\n        \"task-a1\"\n      ],\n      \"startability\": {\n        \"task-a1\": \"startable\"\n      },\n      \"priority\": 1,\n      \"phase\": \"planning\"\n    }\n  ],\n  \"cards\": [\n    {\n      \"dedup_key\": \"fleet-propose-manager:Goal A\",\n      \"payload\": \"Goal \\\"Goal A\\\" (vault-a) holds 1 approved tasks in planning/execution and has no live manager. Start a manager for it?\",\n      \"context\": \"approved: 1 \\u00b7 priority: 1 \\u00b7 manager slots free: 5 of 5 \\u00b7 tasks: task-a1\",\n      \"options\": [\n        \"start manager\",\n        \"not now\"\n      ],\n      \"recommend\": \"start manager\"\n    }\n  ],\n  \"compare\": [\n    {\n      \"verdict\": \"nostate\",\n      \"reason\": \"no declined snapshot recorded for 'Goal A'\",\n      \"item_id\": null\n    }\n  ]\n}\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "config.json": {
+          "content": "{\"limit\": 5, \"hardLimit\": 5, \"source\": \"config\", \"hardSource\": \"config\"}",
+          "mode": "0644"
+        },
+        "fleet-board.json": {
+          "content": "{\"sessions\": []}",
+          "mode": "0644"
+        },
+        "liveness.txt": {
+          "content": "",
+          "mode": "0644"
+        },
+        "vault-cli.json": {
+          "content": "[{\"name\": \"vault-a\", \"path\": \"<ROOT>/vault-a\", \"tasks_dir\": \"25 Tasks\", \"goals_dir\": \"24 Goals\"}]",
+          "mode": "0644"
+        },
+        "bin/claude-wrapper": {
+          "content": "#!/bin/sh\nslug=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --slug) slug=\"$2\"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nif [ -n \"$LIVENESS_TABLE\" ] && [ -f \"$LIVENESS_TABLE\" ]; then\n  while read -r k v; do\n    if [ \"$k\" = \"$slug\" ]; then printf '{\"state\":\"%s\"}\\n' \"$v\"; exit 0; fi\n  done < \"$LIVENESS_TABLE\"\nfi\nexit 3\n",
+          "mode": "0755"
+        },
+        "bin/node": {
+          "content": "#!/bin/sh\nif [ -f \"$MANAGER_CAP_CONFIG\" ]; then cat \"$MANAGER_CAP_CONFIG\"; else printf '{\"limit\":5,\"hardLimit\":5,\"source\":\"default\",\"hardSource\":\"default\"}\\n'; fi\n",
+          "mode": "0755"
+        },
+        "bin/python3": {
+          "content": "#!/bin/sh\nscript=\"$1\"; shift\ncase \"$script\" in\n  *fleet-board.py)\n    if [ -n \"$FLEET_BOARD_OUT\" ] && [ -f \"$FLEET_BOARD_OUT\" ]; then cat \"$FLEET_BOARD_OUT\"; fi\n    exit ${FLEET_BOARD_EXIT:-0}\n    ;;\n  *attention-ask.py)\n    if [ -n \"$ATTENTION_ASK_LOG\" ]; then printf '%s\\n' \"$*\" >> \"$ATTENTION_ASK_LOG\"; fi\n    mode=\"${ATTENTION_ASK_MODE:-ok}\"\n    case \"$mode\" in\n      fail) echo \"refused by store\" >&2; exit 3 ;;\n      noid) echo \"posted ok\"; exit 0 ;;\n      *)\n        count=$(cat \"$ATTENTION_ASK_COUNTER\" 2>/dev/null || echo 0)\n        count=$((count+1))\n        echo \"$count\" > \"$ATTENTION_ASK_COUNTER\"\n        printf 'ITEM_ID: id-%s\\nPOLL: poll it\\n' \"$count\"\n        exit 0\n        ;;\n    esac\n    ;;\nesac\nexit 0\n",
+          "mode": "0755"
+        },
+        "bin/vault-cli": {
+          "content": "#!/bin/sh\nif [ -n \"$VAULT_CLI_OUT\" ] && [ -f \"$VAULT_CLI_OUT\" ]; then cat \"$VAULT_CLI_OUT\"; else printf '[]\\n'; fi\nexit ${VAULT_CLI_EXIT:-0}\n",
+          "mode": "0755"
+        },
+        "vault-a/24 Goals/Goal A.md": {
+          "content": "---\npage_type: goal\nstatus: in_progress\nphase: planning\npriority: 1\n---\n\n# Goal\n",
+          "mode": "0644"
+        },
+        "vault-a/23 Topics/Topic A.md": {
+          "content": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal A]]\n",
+          "mode": "0644"
+        },
+        "vault-a/25 Tasks/task-a1.md": {
+          "content": "---\napproved_at: 2026-10-12T09:00:00+02:00\nphase: planning\nstatus: in_progress\ngoals:\n    - '[[Goal A]]'\n---\nTags: [[Task]]\n",
+          "mode": "0644"
+        }
+      }
+    }
+  ]
+}

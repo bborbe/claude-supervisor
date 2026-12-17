@@ -558,10 +558,14 @@ class InputTests(unittest.TestCase):
         after = self.fx.digest(records=[{"sessionId": "a", "pid": 1, "degraded": True}])
         self.assertNotEqual(before, after)
 
-    def test_fully_degraded_refuses(self):
-        with self.assertRaises(RuntimeError):
-            self.mod._check_degraded([{"sessionId": "a", "degraded": True},
-                                      {"sessionId": "b", "degraded": True}])
+    def test_fully_degraded_is_hashed_not_refused(self):
+        """The heartbeat endpoint can have no live rows for days; that is the set the
+        readings render from, so it is hashed (each row `degraded|sid`) — not refused."""
+        self.mod._check_degraded([{"sessionId": "a", "degraded": True},
+                                  {"sessionId": "b", "degraded": True}])
+        degraded = self.fx.digest(records=[{"sessionId": "a", "degraded": True}])
+        healthy = self.fx.digest(records=[{"sessionId": "a", "degraded": False}])
+        self.assertNotEqual(degraded, healthy)
 
     def test_partial_degradation_is_not_a_refusal(self):
         self.mod._check_degraded([{"sessionId": "a", "degraded": True},

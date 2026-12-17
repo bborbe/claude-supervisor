@@ -109,8 +109,8 @@ var _ = Describe("approved-not-started", func() {
 		}
 	})
 
-	It("matches the captured Python parity", func() {
-		raw, err := os.ReadFile(filepath.Join(testdataPath(), "python_parity.json"))
+	replayCases := func(filename string) {
+		raw, err := os.ReadFile(filepath.Join(testdataPath(), filename))
 		Expect(err).NotTo(HaveOccurred())
 		var cases []parityCase
 		Expect(json.Unmarshal(raw, &cases)).To(Succeed())
@@ -130,6 +130,14 @@ var _ = Describe("approved-not-started", func() {
 			Expect(stdout.String()).To(Equal(strings.ReplaceAll(c.Stdout, "<TESTDATA>", td)), "argv=%v", c.Argv)
 			Expect(stderr.String()).To(Equal(strings.ReplaceAll(c.Stderr, "<TESTDATA>", td)), "argv=%v", c.Argv)
 		}
+	}
+
+	It("matches the captured Python parity", func() {
+		replayCases("python_parity.json")
+	})
+
+	It("matches the held-out Python golden", func() {
+		replayCases("held_out.json")
 	})
 
 	It("refuses a missing --tasks-dir flag with exit 2", func() {
