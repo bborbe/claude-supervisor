@@ -210,4 +210,56 @@ var _ = ginkgo.Describe("child token", func() {
 		gomega.Expect(line).NotTo(gomega.ContainSubstring("token="))
 		gomega.Expect(line).NotTo(gomega.MatchRegexp(`[0-9a-f]{64}`))
 	})
+
+	// ⚠️ The first record post races the registration and is refused 403 `no
+	// token matched session` when it wins the race (measured: the first post
+	// lands ~19 ms after spawn). childTokenEnv starts the registration off the
+	// spawn path and returns a channel closed when it completes; the record
+	// poster must wait on it before its first post.
+	ginkgo.It("holds the record poster until the child token registration completes", func() {
+		requested := make(chan struct{})
+		release := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			select {
+			case <-requested:
+			default:
+				close(requested)
+			}
+			<-release
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		s := &supervisor{attentionURL: server.URL}
+		_, token, registered := s.childTokenEnv(context.Background(), "abc", nil)
+		gomega.Expect(token).NotTo(gomega.BeEmpty())
+		gomega.Expect(registered).NotTo(gomega.BeNil())
+
+		writer := &recordingSessionRecordWriter{seen: make(chan struct{}, 4)}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		c := &child{
+			id:              "abc",
+			ctx:             ctx,
+			session:         Session{ID: "abc", State: StateGenerating},
+			recordWriter:    writer,
+			recordToken:     token,
+			recordQueue:     make(chan ObservedRecord, 1),
+			tokenRegistered: registered,
+		}
+
+		done := make(chan struct{})
+		go func() { defer close(done); c.runRecordPoster() }()
+		c.publishRecord()
+
+		gomega.Eventually(requested).Should(gomega.BeClosed())
+		gomega.Consistently(func() int { return len(writer.snapshot()) }, 150*time.Millisecond).
+			Should(gomega.Equal(0))
+
+		close(release)
+		gomega.Eventually(func() int { return len(writer.snapshot()) }).Should(gomega.Equal(1))
+
+		cancel()
+		gomega.Eventually(done).Should(gomega.BeClosed())
+	})
 })

@@ -309,6 +309,18 @@ func (c *child) runRecordPoster() {
 	if c.recordQueue == nil || c.ctx == nil || c.recordWriter == nil {
 		return
 	}
+	// ⚠️ The controller refuses a session-record write (403, `no token matched
+	// session`) until the child token is registered. Registration starts off the
+	// spawn path, so the poster waits for it here — otherwise the first post
+	// races the registration and is refused (measured: the first post lands
+	// ~19 ms after spawn, before the binding is persisted).
+	if c.tokenRegistered != nil {
+		select {
+		case <-c.tokenRegistered:
+		case <-c.ctx.Done():
+			return
+		}
+	}
 	for {
 		select {
 		case <-c.ctx.Done():
