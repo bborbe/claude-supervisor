@@ -59,7 +59,7 @@ type TabSpawnOptions struct {
 	Resume string
 	// ResetSessionEnv clears the spawning process's session identity in the
 	// pane and marks the session a CLI one, as claude-supervisor's own spawn
-	// recipe does: `wezterm cli spawn` forwards the caller's environment, so
+	// recipe does: the spawn command forwards the caller's environment, so
 	// without the unset the session registers under its spawner's name, and
 	// without CLAUDE_CODE_ENTRYPOINT=cli it registers as sdk-cli. Only the open
 	// endpoint sets it; existing tab spawns are unchanged.
@@ -198,7 +198,7 @@ func (t *tabClient) Text(ctx context.Context, paneID string) (string, error) {
 }
 
 // inheritedSessionVars are the session identity variables a pane must drop when
-// ResetSessionEnv is set. `wezterm cli spawn` forwards the caller's environment,
+// ResetSessionEnv is set. The spawn command forwards the caller's environment,
 // so a manager spawned from another session would otherwise register under that
 // session's name.
 var inheritedSessionVars = []string{

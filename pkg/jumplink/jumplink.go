@@ -13,16 +13,16 @@ package jumplink
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 const (
@@ -143,20 +143,15 @@ func Main(args []string, stdout, stderr io.Writer, deps Deps) int {
 func WeztermPaneTitle(pane string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	raw, err := exec.CommandContext(ctx, "wezterm", "cli", "list", "--format", "json").Output()
+	panes, err := paneclient.FromEnv().List(ctx)
 	if err != nil {
 		return "", false
 	}
-	var panes []map[string]any
-	if err := json.Unmarshal(raw, &panes); err != nil {
-		return "", false
-	}
 	for _, entry := range panes {
-		if fmt.Sprint(entry["pane_id"]) != pane {
+		if strconv.Itoa(entry.PaneID) != pane {
 			continue
 		}
-		title, _ := entry["title"].(string)
-		return CleanTitle(title), true
+		return CleanTitle(entry.Title), true
 	}
 	return "", false
 }
