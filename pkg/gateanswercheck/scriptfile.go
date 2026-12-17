@@ -44,7 +44,7 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 		}
 	}
 	for _, segment := range lex.Segments {
-		if envSplitRe.MatchString(segment) {
+		if envSplitRe.MatchString(segment) || wrapperOperandTakesValue(segment) {
 			return true
 		}
 		_, argv, _, err := permissiontier.SegmentWords(segment)
@@ -57,6 +57,49 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 		if argvRunsScript(argv, entries, depth) {
 			return true
 		}
+	}
+	return false
+}
+
+func wrapperOperandTakesValue(segment string) bool {
+	fields := strings.Fields(segment)
+	for i, field := range fields {
+		head := filepath.Base(field)
+		if !wrapperWords[head] && head != "timeout" && head != "nice" && head != "time" {
+			continue
+		}
+		for j := i + 1; j < len(fields); j++ {
+			token := fields[j]
+			if !strings.HasPrefix(token, "-") {
+				if assignmentRe.MatchString(token) {
+					continue
+				}
+				break
+			}
+			name := token
+			if idx := strings.Index(token, "="); idx >= 0 {
+				name = token[:idx]
+			}
+			if wrapperOperandOption(head, name) {
+				if strings.Contains(token, "=") || j+1 < len(fields) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func wrapperOperandOption(head, option string) bool {
+	switch head {
+	case "env":
+		return option == "-u" || option == "--unset" || option == "-C" || option == "--chdir" || option == "-S" || option == "--split-string"
+	case "nice":
+		return option == "-n" || option == "--adjustment"
+	case "timeout":
+		return option == "-s" || option == "--signal" || option == "-k" || option == "--kill-after"
+	case "time":
+		return option == "-o" || option == "--output" || option == "-f" || option == "--format"
 	}
 	return false
 }
@@ -140,6 +183,9 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		if base == "node" || base == "deno" || base == "bun" || base == "perl" || base == "ruby" || base == "php" {
 			letters = "e"
 		}
+		if attachedInlineProgram(argv, letters) {
+			return true
+		}
 		if index := inlineProgramIndex(argv, letters); index >= 0 {
 			if shellWords[base] && index < len(argv) {
 				return !inlineBodySafe(argv[index], entries, depth)
@@ -159,6 +205,25 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	return strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") || strings.HasPrefix(word, "~/") ||
 		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
+}
+
+func attachedInlineProgram(argv []string, letters string) bool {
+	for _, arg := range argv[1:] {
+		if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") || len(arg) <= 2 {
+			continue
+		}
+		body := arg[1:]
+		for i := 0; i < len(body); i++ {
+			ch := body[i]
+			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+				break
+			}
+			if strings.ContainsRune(letters, rune(ch)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func inlineProgramIndex(argv []string, letters string) int {

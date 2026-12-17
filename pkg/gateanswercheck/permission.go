@@ -171,8 +171,3 @@ func commandText(question map[string]any) string {
 	}
 	return pythonDumps(input)
 }
-
-// runsScriptFile reports whether a Bash command runs a file whose body no check here read.
-func runsScriptFile(command string) bool {
-	return RunsScriptFile(command, nil)
-}

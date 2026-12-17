@@ -283,60 +283,6 @@ func normaliseExponent(text string) string {
 	return mantissa + "e" + sign + exponent
 }
 
-// unescapeHTML undoes the three HTML escapes Go's encoder adds, without touching a literal
-// `\u003c` the caller wrote: an escaped backslash (`\\u003c`) is left alone, which a blind
-// string replace would corrupt.
-func unescapeHTML(quoted string) string {
-	var builder strings.Builder
-	for i := 0; i < len(quoted); i++ {
-		// An escaped backslash is two bytes and is copied whole: consuming the second as the
-		// start of an HTML escape would turn the literal text `\u003c` into `<`.
-		if quoted[i] == '\\' && i+1 < len(quoted) && quoted[i+1] == '\\' {
-			builder.WriteString(`\\`)
-			i++
-			continue
-		}
-		if quoted[i] == '\\' && i+1 < len(quoted) && quoted[i+1] == 'u' && i+5 < len(quoted) {
-			switch quoted[i+2 : i+6] {
-			case "003c":
-				builder.WriteByte('<')
-				i += 5
-				continue
-			case "003e":
-				builder.WriteByte('>')
-				i += 5
-				continue
-			case "0026":
-				builder.WriteByte('&')
-				i += 5
-				continue
-			}
-		}
-		builder.WriteByte(quoted[i])
-	}
-	return builder.String()
-}
-
-// ensureASCII rewrites every non-ASCII rune in an already-quoted JSON string as the
-// `\uXXXX` escape `json.dumps` emits by default.
-func ensureASCII(quoted string) string {
-	var builder strings.Builder
-	for _, r := range quoted {
-		if r < 0x80 {
-			builder.WriteRune(r)
-			continue
-		}
-		if r <= 0xFFFF {
-			builder.WriteString(fmt.Sprintf(`\u%04x`, r))
-			continue
-		}
-		// Above the BMP Python emits a surrogate pair.
-		value := r - 0x10000
-		builder.WriteString(fmt.Sprintf(`\u%04x\u%04x`, 0xD800+(value>>10), 0xDC00+(value&0x3FF)))
-	}
-	return builder.String()
-}
-
 // sha256Hex is the hash every expect value is built from.
 func sha256Hex(value string) string {
 	sum := sha256.Sum256([]byte(value))

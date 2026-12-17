@@ -106,14 +106,6 @@ func expandHome(path, home string) string {
 	return path
 }
 
-// realOrSelf resolves symlinks, falling back to the path itself.
-func realOrSelf(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	return path
-}
-
 // resolveReal resolves symlinks in every component, like Python's os.path.realpath,
 // including dangling links and `..` after a symlink.
 func resolveReal(path string) string {
