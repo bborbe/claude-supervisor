@@ -6,7 +6,9 @@ package fleetsessions
 
 import (
 	"context"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -79,6 +81,13 @@ func (c *TaskIndexCache) Rebuilds() int64 {
 // Concurrent callers serialise on the build: the walk is allocation-heavy, and
 // two probes arriving together must not double it. A caller whose context ends
 // while it waits returns an empty index instead of blocking past its deadline.
+//
+// A rebuild that has started runs to completion and publishes, ignoring the
+// caller's deadline: a cold rebuild reads every stamped page (~15 s on the
+// operator's machine, measured 2026-12-17) and the answer-tier probe's 10 s
+// deadline would otherwise cancel it before it published, leaving the cache
+// cold forever and every probe timing out. The added or changed pages are read
+// in parallel so the cold rebuild finishes inside the probe deadline.
 func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	select {
 	case <-ctx.Done():
@@ -95,25 +104,11 @@ func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	if c.built && c.matches(pages) {
 		return c.index
 	}
+	entries := c.readEntries(pages)
 	next := make(map[string]cachedPage, len(pages))
 	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
-	for _, file := range pages {
-		if ctx.Err() != nil {
-			// A rebuild cut short must not publish a partial index or entries.
-			return emptyIndex()
-		}
-		entry, ok := c.entries[file.path]
-		if !ok || entry.name != file.name || entry.size != file.size || !entry.modTime.Equal(file.modTime) {
-			sessionID, state, stamped := readStamped(file.path)
-			entry = cachedPage{
-				name:      file.name,
-				size:      file.size,
-				modTime:   file.modTime,
-				sessionID: sessionID,
-				stamped:   stamped,
-				state:     state,
-			}
-		}
+	for i, file := range pages {
+		entry := entries[i]
 		next[file.path] = entry
 		if !entry.stamped {
 			continue
@@ -138,6 +133,55 @@ func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	c.rebuilds.Add(1)
 	return index
 }
+
+// readEntries returns one cached entry per listed page, in page order. Pages
+// already cached under the same (name, size, mtime) are reused; the added or
+// changed pages are read in parallel by up to rebuildWorkers goroutines.
+func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
+	entries := make([]cachedPage, len(pages))
+	pending := make([]int, 0, len(pages))
+	for i, file := range pages {
+		entry, ok := c.entries[file.path]
+		if ok && entry.name == file.name && entry.size == file.size && entry.modTime.Equal(file.modTime) {
+			entries[i] = entry
+			continue
+		}
+		pending = append(pending, i)
+	}
+	if len(pending) == 0 {
+		return entries
+	}
+	workers := min(runtime.GOMAXPROCS(0), rebuildWorkers, len(pending))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				file := pages[i]
+				sessionID, state, stamped := readStamped(file.path)
+				entries[i] = cachedPage{
+					name:      file.name,
+					size:      file.size,
+					modTime:   file.modTime,
+					sessionID: sessionID,
+					stamped:   stamped,
+					state:     state,
+				}
+			}
+		}()
+	}
+	for _, i := range pending {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return entries
+}
+
+// rebuildWorkers caps the parallel page reads of one rebuild.
+const rebuildWorkers = 16
 
 // matches reports whether every listed page is already cached under the same
 // (name, size, mtime) and no cached page has vanished from the listing.

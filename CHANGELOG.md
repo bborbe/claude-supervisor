@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the task index cache's cold rebuild completes inside the 10 s answer-tier probe deadline and publishes even when the caller's deadline expires.** The 2026-12-17 incremental cache aborted a rebuild when the caller's context ended, so a cold rebuild (~14.9 s single-threaded, measured on v0.535.0 pid 78419: `rebuilds` stayed 0, `/debug/task-index` never advanced, five `answer-tier probe ... context deadline exceeded` warnings) never published and every probe restarted it. Added or changed pages are now read by up to 16 goroutines (cold rebuild 14.85 s → 3.22 s, warm 1.10 s on the same machine), and a started rebuild runs to completion and publishes regardless of the caller's deadline; `readEntries` keeps page walk order so first-wins `TaskMeta` is unchanged. Change set: `pkg/fleetsessions/task_index_cache.go`, `pkg/fleetsessions/task_index_cache_test.go`, `CHANGELOG.md`. Task: 51d6137d-c4ff-4b77-a87a-8d8cdc484640
+
 ## v0.535.2
 
 - refactor: **the disk anchored-task resolver moves into a test file so `pkg/terminal_task.go` carries no frontmatter parse outside tests.** `NewDirAnchoredTaskResolver` and its `readFrontmatter` scan have no production construction (production resolves through `NewVaultAPIAnchoredTaskResolver`) and were used only by the resolver's behaviour specs, so they move to `pkg/terminal_task_disk_test.go`; `pkg/terminal_task.go` keeps `AnchoredTask`, `AnchoredTaskResolver` and the child close paths. Change set: `pkg/terminal_task.go`, `pkg/terminal_task_disk_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
