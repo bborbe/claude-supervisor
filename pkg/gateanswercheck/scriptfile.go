@@ -33,7 +33,7 @@ var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": 
 var interpreterWords = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
 	"python": true, "python3": true, "node": true, "deno": true, "bun": true,
-	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true,
+	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true,
 }
 var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
@@ -97,12 +97,16 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 	}
 	tokens = tokens[i:]
 	normalised := make([]string, 0, len(tokens))
-	for _, token := range tokens {
+	for idx := 0; idx < len(tokens); idx++ {
+		token := tokens[idx]
 		if isRedirectToken(token) {
+			if redirectConsumesNext(token) && idx+1 < len(tokens) {
+				idx++
+			}
 			continue
 		}
-		if idx := strings.IndexAny(token, "<>"); idx > 0 {
-			normalised = append(normalised, token[:idx])
+		if cut := strings.IndexAny(token, "<>"); cut > 0 {
+			normalised = append(normalised, token[:cut])
 			continue
 		}
 		normalised = append(normalised, token)
@@ -114,7 +118,9 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 	for len(tokens) > 0 {
 		head := filepath.Base(tokens[0])
 		if extendedWrappers[head] {
-			if tokensMentionScript(tokens[1:]) {
+			joined := strings.Join(restoreQuotedRedirects(tokens[1:]), " ")
+			inner := splitShellWords(joined)
+			if tokensMentionScript(inner) || tokensMentionScript(tokens[1:]) {
 				return nil, true
 			}
 			return restoreQuotedRedirects(tokens[1:]), false
@@ -188,6 +194,22 @@ func tokensMentionScript(tokens []string) bool {
 		}
 	}
 	return false
+}
+
+func redirectConsumesNext(token string) bool {
+	operators := 0
+	for i := 0; i < len(token); i++ {
+		ch := token[i]
+		switch {
+		case ch >= '0' && ch <= '9', ch == '&':
+			continue
+		case ch == '>' || ch == '<':
+			operators++
+		default:
+			return false
+		}
+	}
+	return operators > 0
 }
 
 func isRedirectToken(token string) bool {
@@ -271,7 +293,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return false
 	}
 	word := argv[0]
-	if strings.Contains(word, "<") {
+	if strings.Contains(word, "<") || strings.Contains(word, "$") || strings.Contains(word, "__SUBST__") {
 		return true
 	}
 	base := filepath.Base(word)
@@ -283,7 +305,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			b := filepath.Base(arg)
 			if python3Re.MatchString(b) || interpreterWords[b] || runnerWords[b] ||
 				strings.HasPrefix(arg, "./") || strings.HasPrefix(arg, "../") || strings.HasPrefix(arg, "~/") ||
-				scriptExtRe.MatchString(arg) {
+				scriptExtRe.MatchString(arg) || tokensMentionScript(splitShellWords(arg)) {
 				return true
 			}
 		}
@@ -309,7 +331,16 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			} else if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
 				value = arg[2:]
 			}
-			if value != "" && (strings.Contains(value, "!") || strings.HasPrefix(strings.ToLower(value), "alias.")) {
+			if value == "" {
+				continue
+			}
+			key, setting, _ := strings.Cut(value, "=")
+			lowerKey := strings.ToLower(key)
+			if strings.Contains(setting, "!") || strings.HasPrefix(strings.ToLower(setting), "alias.") ||
+				tokensMentionScript(splitShellWords(setting)) ||
+				lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
+				lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
+				strings.Contains(lowerKey, ".command") || strings.HasPrefix(lowerKey, "filter.") {
 				return true
 			}
 		}
@@ -318,7 +349,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if interpreterWords[base] {
 		letters := "c"
 		switch base {
-		case "node", "deno", "bun", "perl", "ruby", "tsx", "ts-node":
+		case "node", "deno", "bun", "perl", "ruby", "tsx", "ts-node", "osascript":
 			letters = "e"
 			if base == "node" || base == "deno" || base == "bun" {
 				letters = "ep"
@@ -333,10 +364,10 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 				}
 			}
 		}
-		if attachedInlineProgram(argv, letters) {
+		if attachedInlineProgram(argv, letters, shellWords[base]) {
 			return true
 		}
-		if index := inlineProgramIndex(argv, letters); index >= 0 {
+		if index := inlineProgramIndex(argv, letters, shellWords[base]); index >= 0 {
 			if shellWords[base] && index < len(argv) {
 				return !inlineBodySafe(argv[index], entries, depth)
 			}
@@ -358,9 +389,16 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
 }
 
-func attachedInlineProgram(argv []string, letters string) bool {
+func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bool {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
+		if stopAtOperand && shellOptionTakesOperand(arg) && i+1 < len(argv) {
+			i++
+			continue
+		}
+		if stopAtOperand && !strings.HasPrefix(arg, "-") {
+			return false
+		}
 		if strings.HasPrefix(arg, "--") {
 			name := arg
 			if idx := strings.Index(arg, "="); idx >= 0 {
@@ -391,9 +429,24 @@ func attachedInlineProgram(argv []string, letters string) bool {
 	return false
 }
 
-func inlineProgramIndex(argv []string, letters string) int {
+func shellOptionTakesOperand(arg string) bool {
+	switch arg {
+	case "-o", "+o", "-O", "+O", "--rcfile", "--init-file":
+		return true
+	}
+	return false
+}
+
+func inlineProgramIndex(argv []string, letters string, stopAtOperand bool) int {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
+		if stopAtOperand && shellOptionTakesOperand(arg) && i+1 < len(argv) {
+			i++
+			continue
+		}
+		if stopAtOperand && !strings.HasPrefix(arg, "-") {
+			return -1
+		}
 		if strings.HasPrefix(arg, "--") {
 			name := arg
 			if idx := strings.Index(arg, "="); idx >= 0 {
