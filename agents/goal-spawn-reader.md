@@ -56,7 +56,7 @@ not carry.
 
    ```bash
    claude-wrapper worker-sessions --count
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/worker-target.py
+   claude-wrapper worker-target
    ```
 
    ⚠️ **`--count`, never `--list | wc -l`** — the empty-store sentence counts as `1`. ⚠️ **A
