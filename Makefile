@@ -217,7 +217,7 @@ check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing
 
 check: check-manager-allowlist check-topic-goal-row-legend
-	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
+	@for f in server/*.mjs scripts/*.mjs; do [ -e "$$f" ] || continue; case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
 	@python3 -c "import json;[json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','server/package.json','server/policy.json','server/manager-allowlist.json']]" && echo "  manifests parse"
 	@test ! -e .mcp.json && test -f README.md && echo "  plugin files present"
 
@@ -234,8 +234,8 @@ check-windows:
 # Two artifacts, one policy: `server/manager-allowlist.json` is what the server matches against,
 # `docs/permission-allowlist.md` is what a human reads. Without this check they drift silently and
 # in the worst direction — the doc is the half a reader trusts, the JSON is the half that decides.
-check-manager-allowlist:
-	@node scripts/check-manager-allowlist.mjs
+check-manager-allowlist: $(CHECK_BIN)
+	@$(CHECK_BIN) manager-allowlist
 
 # ⚠️ The guard the suite's own failure cannot give you, and the reason it is a target rather
 # than another paragraph of the note below. With `server/node_modules` absent, `node --test`
@@ -268,10 +268,19 @@ $(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/
 	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
 	go build -o "$(TEST_WRAPPER_BIN)" .
 
-test: check check-server-deps $(TEST_WRAPPER_BIN)
+# `fleet-board` is the Go binary the manager-cap count spawns. Same seam as `CLAUDE_WRAPPER_BIN`:
+# CI has no installed `fleet-board`, so the suite runs against a binary built from this tree and
+# `FLEET_BOARD_BIN` points the server at it.
+TEST_FLEET_BOARD_BIN ?= $(CURDIR)/.test-bin/fleet-board
+
+$(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_FLEET_BOARD_BIN))"
+	go build -o "$(TEST_FLEET_BOARD_BIN)" ./cmd/fleet-board
+
+test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so

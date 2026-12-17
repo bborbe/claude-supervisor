@@ -1,0 +1,12 @@
+{"fixture": "body-card-id", "body": "waiting on card 3f2a9c1e4b5d6f7a8b9c0d1e2f3a4b5c", "text": "", "owner_named": true}
+{"fixture": "body-manager-role", "body": "waiting on the manager to unblock", "text": "", "owner_named": true}
+{"fixture": "body-operator-verb", "body": "pick — 1. Restart (recommended) · 2. Wait", "text": "", "owner_named": true}
+{"fixture": "body-later-on-trigger", "body": "later (on the PR merge): re-run the check", "text": "", "owner_named": true}
+{"fixture": "body-ends-inline", "body": "waiting on build; ⏰ Ends: tag v1.2.3", "text": "", "owner_named": true}
+{"fixture": "body-session-id-prefix", "body": "waiting on 42293578 to finish", "text": "", "owner_named": true}
+{"fixture": "ends-text-match", "body": "waiting on the build", "text": "waiting on the build\n⏰ Ends: tag v1.2.3 exists on origin", "owner_named": true}
+{"fixture": "ends-only-owner", "body": "", "text": "⏰ Ends: PR owner/repo#123 merged", "owner_named": true}
+{"fixture": "not-named", "body": "waiting on someone", "text": "", "owner_named": false}
+{"fixture": "not-named-with-unrelated-text", "body": "waiting on the build", "text": "waiting on the build", "owner_named": false}
+{"fixture": "ends-marker-without-observable", "body": "waiting on the build", "text": "waiting on the build\n⏰ Ends:", "owner_named": false}
+{"fixture": "empty-body", "body": "", "text": "", "owner_named": false}

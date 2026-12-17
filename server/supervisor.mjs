@@ -408,7 +408,6 @@ const PERMISSION_LOG = config.permissionLog
 // names a file that does not exist — every write then fails open behind `|| true` and the
 // pane silently records nothing, which reads exactly like a session that is still alive.
 // Same idiom as `server/answer-path.mjs:36`. Raised by the PR review.
-const RECORD_SCRIPT = fileURLToPath(new URL('../scripts/session-exit-record.py', import.meta.url))
 
 const PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto']
 
@@ -1325,10 +1324,7 @@ async function spawnInteractiveAgent({ id, prompt, cwd, launcher, label, windowI
   if (windowId !== undefined && windowId !== null && String(windowId).trim() !== '') {
     spawnArgs.push('--window-id', String(windowId))
   }
-  // The writer path rides as an `env` assignment rather than a `VAR=value` prefix, because a
-  // spawned pane inherits wezterm's MUX-SERVER environment, not this process's — the same
-  // reason `scripts/restart-worker.py` passes it this way.
-  spawnArgs.push('--', 'env', `SESSION_EXIT_RECORD=${RECORD_SCRIPT}`, 'bash', '-lc', inner)
+  spawnArgs.push('--', 'bash', '-lc', inner)
   const res = spawnSync('wezterm', spawnArgs, { encoding: 'utf8' })
 
   if (res.error || res.status !== 0) {

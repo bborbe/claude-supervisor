@@ -70,7 +70,7 @@ ROLE_MAP = os.path.expanduser("~/.cache/wezterm-role-map.json")
 TEMPLATE_ROOT = os.path.expanduser("~/Documents/workspaces/nuke/task/recurring-schedules/prod")
 
 #: The one flag predicate — see `claude-wrapper flag-provenance`. Loaded by path because
-#: this module is loaded by path too (the test suite and `open-queue.py` both do it), so
+#: this module is loaded by path too (the test suite does it), so
 #: `scripts/` is not guaranteed on `sys.path`.
 _LEAF_SPEC = importlib.util.spec_from_file_location(
     "leaf_port", os.path.join(HERE, "leaf-port.py"))
@@ -161,20 +161,30 @@ LAUNCHER_SOURCES = ("task", "worker-default", "vault", "override",
                     "subject", "manager-default", "claude-sibling")
 
 
-def _load_open_queue():
-    """Import `open-queue.py` so its predicates are reused, not re-implemented.
+FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
-    The hyphen forbids a normal import; loading by path runs nothing, because its
-    `main()` is guarded.
+
+def _frontmatter(text):
+    """The leading frontmatter block, or "" when the page has none.
+
+    These two scalar readers lived in `open-queue.py` until it moved to Go
+    (`pkg/openqueue`). This module is still Python, so it carries its own copy
+    rather than loading a deleted sibling.
     """
-    path = os.path.join(HERE, "open-queue.py")
-    spec = importlib.util.spec_from_file_location("open_queue", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    match = FRONTMATTER.match(text)
+    return match.group(1) if match else ""
 
 
-open_queue = _load_open_queue()
+def _field(block, key):
+    r"""First value of a scalar frontmatter key, or None.
+
+    `[ \t]*`, never `\s*`: an empty `key:` must not swallow the newline and
+    read the next line as its value.
+    """
+    match = re.search(rf"^{re.escape(key)}:[ \t]*(.*)$", block, re.MULTILINE)
+    if not match:
+        return None
+    return match.group(1).strip().strip('"').strip("'")
 
 
 # ---------------------------------------------------------------- eligibility
@@ -203,11 +213,11 @@ def eligible(block, kind, today):
         return "unreadable page"
     if not leaf_port.flag_set(block, kind):
         return "not flagged"
-    status = (open_queue.field(block, "status") or "").strip()
+    status = (_field(block, "status") or "").strip()
     if status != "in_progress":
         return "status is %s" % (status or "<none>")
-    state, detail = open_queue.leaf_defer_state(
-        open_queue.field(block, "defer_date"), today
+    state, detail = leaf_port.defer_state(
+        _field(block, "defer_date"), today
     )
     if state == "invalid":
         # Not a deferral this script can vouch for, so not "due now" either: the row is
@@ -266,11 +276,11 @@ def read_text(path):
 
 
 def read_block(path):
-    return open_queue.frontmatter(read_text(path)) or None
+    return _frontmatter(read_text(path)) or None
 
 
 def page_type(block, kind):
-    declared = (open_queue.field(block, "page_type") or "").strip()
+    declared = (_field(block, "page_type") or "").strip()
     return declared if declared in KIND_ORDER else kind
 
 
@@ -312,7 +322,7 @@ def resolve_role(block, text, template_root):
     template, _ = template_role(text, template_root)
     if template:
         return template, "template"
-    on_disk = (open_queue.field(block, "role") or "").strip()
+    on_disk = (_field(block, "role") or "").strip()
     if on_disk:
         return on_disk, "on-disk"
     return "agent", "body"
@@ -368,7 +378,7 @@ def template_role(text, template_root):
 
 #: The wrapper's authoritative per-session liveness route.
 #:
-#: This replaced `session-liveness.py --list`/`--check`: the wrapper owns the
+#: This replaced `liveness-oracle.py --list`/`--check`: the wrapper owns the
 #: registry, its own child table and the heartbeat store, so it is the single
 #: derivation. Overridable so a test can point the consumer at a stub — the
 #: follow-the-endpoint test is what proves this consumer reads it.
@@ -426,7 +436,7 @@ def live_sessions():
 
     ⚠️ **The name comes from the verdict itself.** `/api/1.0/liveness` carries `name`
     (from the registry's tab title) since `bborbe/claude-wrapper#131`, so this no
-    longer needs `session-liveness.py --list` for the identity map. A child-table
+    longer needs `liveness-oracle.py --list` for the identity map. A child-table
     verdict carries no name (the registry is the only source), so it contributes no
     entry to the name set — which is correct: `live_session_names` skips empties, and
     a name is an identity match, so inventing one would be a false match.
@@ -612,7 +622,7 @@ def _who_needs_me():
     40.7 s of a 51 s run. Re-measured 2026-11-17: the import itself is ~0.09 s, so
     that 2.4 s was the per-spawn I/O — each child re-read the session registry and
     ran its own `wezterm cli list`. `sys.path` is not usable (this module is itself
-    loaded by path, by the tests and by `open-queue.py`), so the import is explicit,
+    loaded by path, by the tests), so the import is explicit,
     exactly as `flag_provenance` above is.
     """
     global _WHO_NEEDS_ME
@@ -678,7 +688,7 @@ def resolve_mode(block, default):
     `commands/open.md` line 259: a row with no `mode:` opens per fleet config, so an
     ABSENT value is not an anomaly. A value outside `SPAWN_MODES` is.
     """
-    raw = (open_queue.field(block, "mode") or "").strip()
+    raw = (_field(block, "mode") or "").strip()
     if not raw or raw in SPAWN_MODES:
         return (raw or default), None
     return default, raw
@@ -723,7 +733,7 @@ def resolve_launcher(kind, role, block, cfg):
     "a naming convention decided this" must not look alike in a spawn response.
     """
     if role == "manager" or kind in ("goal", "topic"):
-        override = (open_queue.field(block, "manager_launcher") or "").strip()
+        override = (_field(block, "manager_launcher") or "").strip()
         if override:
             return _beside(override, cfg.get("manager_launcher")
                            or cfg.get("claude_script"), "subject")
@@ -735,7 +745,7 @@ def resolve_launcher(kind, role, block, cfg):
             sib = _sibling(os.path.expanduser(base), "-deepseek", "-claude")
             return (sib, "claude-sibling") if os.path.isfile(sib) else (base, "vault")
         return None, "unresolved"
-    own = (open_queue.field(block, "launcher") or "").strip()
+    own = (_field(block, "launcher") or "").strip()
     if own:
         return _beside(own, cfg.get("worker_launcher") or cfg.get("claude_script"), "task")
     configured = (cfg.get("worker_launcher") or "").strip()
@@ -792,7 +802,7 @@ def _blocker_completed(name, tasks_dir):
     for entry in entries:
         if entry.endswith(".md") and entry[:-3].lower() == title:
             text = read_text(os.path.join(tasks_dir, entry))
-            fm = open_queue.frontmatter(text) if text else None
+            fm = _frontmatter(text) if text else None
             m = re.search(r"^status:[ \t]*(.*)$", fm or "", re.MULTILINE)
             return bool(m) and m.group(1).strip().strip("'\"") == "completed"
     return False
@@ -856,13 +866,13 @@ def subject_sid(ctx, vault, kind, name):
         return None
     # `claude_session_id` is the only field a subject page records its manager in;
     # the retired-key fallback was removed once both vaults were migrated.
-    return (open_queue.field(block, "claude_session_id") or "").strip() or None
+    return (_field(block, "claude_session_id") or "").strip() or None
 
 
 def subject_liveness(ctx, vault, kind, name):
     """`true` / `false` / `null` for one subject's recorded manager session.
 
-    `session-liveness.py --check` on the owner page's `claude_session_id` — the
+    `liveness-oracle.py --check` on the owner page's `claude_session_id` — the
     section's own "treat it as a lead only, never as a verdict" table: `true` or
     `false` when it answers, `null` when it answers UNKNOWN / AMBIGUOUS / MALFORMED.
     A subject with NO recorded manager session is `false` — absence is a fact, an
@@ -925,7 +935,7 @@ def resolve_owner(kind, name, block, ctx, vault):
         if topic and subject_live(ctx, vault, "topic", topic) is not False:
             return {"kind": "topic", "name": topic}
         return FLEET
-    managed_by = (open_queue.field(block, "managed_by") or "").strip().strip("[]'\"")
+    managed_by = (_field(block, "managed_by") or "").strip().strip("[]'\"")
     for subject in ([managed_by] if managed_by else []) + goals_of(block):
         if subject_live(ctx, vault, "goal", subject) is not False:
             return {"kind": "goal", "name": subject}
@@ -969,7 +979,7 @@ def resolve_branch(kind, role, sid, live, pane, chain_live, block,
     """The ordered predicate list — first match wins, so the set is a partition.
 
     `unknown` outranks everything: an unanswerable probe must never be folded into
-    "not live", which is the double-writer `session-liveness.py` forbids.
+    "not live", which is the double-writer `liveness-oracle.py` forbids.
 
     `degraded` is the one exception to that ranking, and it does not weaken it. When
     the registry read SUCCEEDED (`registry_ok`), the owner is known even though the
@@ -1013,7 +1023,7 @@ def resolve_branch(kind, role, sid, live, pane, chain_live, block,
         return "unknown", refused
     if role == "human":
         return "direct", refused
-    if kind == "task" and (open_queue.field(block, "role") or "").strip() == "manager":
+    if kind == "task" and (_field(block, "role") or "").strip() == "manager":
         return "skip", ["manager-row"]
     if kind in ("goal", "topic") and chain_live is False:
         return "open-manager", refused
@@ -1155,7 +1165,7 @@ def row_prepare(vault, cfg, kind, path, ctx):
     if hit is not None:
         return None, hit
     text = read_text(path)
-    block = open_queue.frontmatter(text) or None
+    block = _frontmatter(text) or None
     reason = eligible(block, kind, ctx["today"])
     cache = ctx.get("cache")
     if cache is not None:
@@ -1187,7 +1197,7 @@ def row_prepare(vault, cfg, kind, path, ctx):
     launcher, launcher_source = resolve_launcher(page_kind, role, block, cfg)
     if not launcher:
         return None, "no launcher resolved"
-    sid = ((open_queue.field(block, "claude_session_id") or "").strip()
+    sid = ((_field(block, "claude_session_id") or "").strip()
            or None)
 
     def sids():
@@ -1284,7 +1294,7 @@ def collect(args):
     ctx = {
         # The CURRENT INSTANT, not today's date: a date reads as local midnight, which
         # would park a defer that already came due today for another full day.
-        "today": open_queue.leaf_as_now(),
+        "today": leaf_port.as_now(),
         "role_map": role_map(args.role_map),
         "template_root": args.template_root,
         "no_liveness": args.no_liveness,

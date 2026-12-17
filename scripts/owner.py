@@ -120,7 +120,7 @@ CANNOT_TELL = "cannot-tell"
 #: "read and unknown".
 NONE = "NONE"
 
-#: `scripts/session-liveness.py`'s documented contract is the EXIT CODE, not the text:
+#: `scripts/liveness-oracle.py`'s documented contract is the EXIT CODE, not the text:
 #: `LIVE` (0) / `ABSENT` (1) / `UNKNOWN` (2) / `AMBIGUOUS` (3) / `MALFORMED` (4).
 VERDICT_BY_EXIT = {0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
 UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
@@ -128,7 +128,7 @@ UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
 #: `ABSENT` is believed only when the instrument also says so in words. ⚠️ Exit 1 is `ABSENT`'s
 #: code and every Python traceback's code, and `ABSENT` is the one verdict that authorises a
 #: resume — so a crashed instrument would read as a dead manager and a second writer would be
-#: started over a live one. `session-liveness.py --check` prints `ABSENT — <message>` to stderr
+#: started over a live one. `liveness-oracle.py --check` prints `ABSENT — <message>` to stderr
 #: on every genuine `ABSENT`; matched per LINE and on a word boundary, so `ABSENTEE` and a prose
 #: mention do not count.
 _ABSENT_WORD = re.compile(r"ABSENT\b")
@@ -432,6 +432,79 @@ def registration(sid: str) -> tuple:
     return subject, branch, ""
 
 
+def registration_vault(sid: str) -> str:
+    """The vault a manager's registration names, or "" — the vault the stop's page write reads.
+
+    A stop is the page's `running: false` (no `.stopped` marker), so a resolver reading a
+    session's loop needs the vault its page lives in. Same path guards as `registration()`.
+    """
+    if not isinstance(sid, str) or not sid:
+        return ""
+    if sid in (".", "..") or "/" in sid or "\\" in sid or "\x00" in sid:
+        return ""
+    path = os.path.join(MANAGER_DIR, f"{sid}.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    vault = record.get("vault")
+    return vault if isinstance(vault, str) else ""
+
+
+_VAULT_ROOTS = None
+
+
+def _vault_roots() -> dict:
+    """`{name: root path}` from `vault-cli config list --output json`, read once per process.
+
+    `None`/`{}` when the config cannot be read — the caller then passes no `--vault`, which
+    is the pre-existing behaviour rather than a guess at a path.
+    """
+    global _VAULT_ROOTS
+    if _VAULT_ROOTS is not None:
+        return _VAULT_ROOTS
+    try:
+        proc = subprocess.run(
+            ["vault-cli", "config", "list", "--output", "json"],
+            capture_output=True, text=True, timeout=30)
+        payload = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        payload = None
+    roots = {}
+    for entry in payload or []:
+        if isinstance(entry, dict):
+            name = (entry.get("name") or "").strip()
+            path = (entry.get("path") or "").strip()
+            if name and path:
+                roots[name] = path
+    _VAULT_ROOTS = roots
+    return roots
+
+
+def vault_root(vault: str) -> str:
+    """A vault ROOT path for `manager-liveness --state --vault` (which takes a path).
+
+    A registration records the vault NAME (`private-personal`); a path passes through. An
+    unknown name maps to `""` — the state read then runs without `--vault`, the pre-existing
+    behaviour, never a wrong root.
+    """
+    if not vault:
+        return ""
+    if os.path.isabs(vault):
+        return vault
+    roots = _vault_roots()
+    if vault in roots:
+        return roots[vault]
+    folded = vault.strip().lower()
+    for name, path in roots.items():
+        if name.strip().lower() == folded:
+            return path
+    return ""
+
+
 def frontmatter(text: str) -> str:
     """The page's frontmatter block, or `""` when it has none."""
     if not text.startswith("---"):
@@ -500,7 +573,7 @@ def of_session(sid: str, subject: str = "", branch: str = "goal") -> Ownership:
             return Ownership(verdict, reason, session, NONE, sid, why)
         subject = resolved
     session = session_verdict(sid)
-    loop, detail = loop_state(subject, branch)
+    loop, detail = loop_state(subject, branch, vault_root(registration_vault(sid)))
     verdict, reason = verdict_of(session, loop)
     return Ownership(verdict, reason, session, loop, sid, detail)
 
@@ -540,7 +613,7 @@ def of_caller(sid: str, vault: str, subject: str, branch: str = "goal", director
     anchor = page_session_id(fm)
     if not anchor:
         return Ownership(CANNOT_TELL, "page records no session", NONE, NONE, sid, page)
-    # A caller may pass a prefix (`sid8`, a roster `[ref]`), exactly as `session-liveness.py`
+    # A caller may pass a prefix (`sid8`, a roster `[ref]`), exactly as `liveness-oracle.py`
     # accepts one. A unique 6+ char prefix resolves; anything shorter is not an identity claim.
     if anchor == sid or (len(sid) >= 6 and anchor.startswith(sid)):
         return Ownership(OWNER, "caller-anchored", NONE, NONE, anchor, page)

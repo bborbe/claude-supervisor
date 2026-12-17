@@ -63,9 +63,9 @@ func (c *countingVaultAPI) ListRunning(
 }
 
 func (c *countingVaultAPI) Page(
-	ctx context.Context, vault, id string,
+	ctx context.Context, kind, id, vault string,
 ) (VaultAPIPage, error) {
-	return c.inner.Page(ctx, vault, id)
+	return c.inner.Page(ctx, kind, id, vault)
 }
 
 // ListAllCount reports how many unfiltered lists this client served for one kind.

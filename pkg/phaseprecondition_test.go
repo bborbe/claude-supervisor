@@ -33,7 +33,7 @@ func (f *phasePreconditionLister) ListVault(
 }
 
 func (f *phasePreconditionLister) Page(
-	context.Context, string, string,
+	context.Context, string, string, string,
 ) (VaultAPIPage, error) {
 	return VaultAPIPage{}, nil
 }

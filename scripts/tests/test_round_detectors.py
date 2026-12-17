@@ -24,11 +24,30 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
+import subprocess
 import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "round-detectors.py")
+
+
+#: `round-detectors.py` delegates the waiting-ask verdict to the Go
+#: `attention-controller-operator-ask-card` binary, so the suite needs a real one.
+#: Build it once from the pinned module dependency — the same pattern
+#: `test_drive_escalate.py` uses for `claude-wrapper`; CI's `make test` job has the Go
+#: toolchain and a warm module cache.
+def _build_operator_ask_card():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="operator-ask-card-bin-")) / "operator-ask-card"
+    subprocess.run(
+        ["go", "build", "-o", str(target),
+         "github.com/bborbe/attention-controller/cmd/operator-ask-card"],
+        cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("OPERATOR_ASK_CARD_BIN", _build_operator_ask_card())
 
 _spec = importlib.util.spec_from_file_location("round_detectors", _SCRIPT)
 rd = importlib.util.module_from_spec(_spec)

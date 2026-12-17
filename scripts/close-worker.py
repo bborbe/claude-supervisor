@@ -344,18 +344,53 @@ def _stopped(subject, branch):
 
 
 def _stop(subject, branch):
-    """Write the stand-down marker via the Go `--stop`; return the slug, or None."""
+    """Record the stop via the Go `--stop` (the `.reset` epoch); return `(ok, slug)`.
+
+    No `.stopped` marker is written — the page's `running: false` is the stop signal. `ok` is
+    False only when the verb failed or refused; a failed `--json` read-back leaves `slug` empty
+    but does not hide a stop that landed (the page clear still runs).
+    """
     try:
         proc = subprocess.run(
             [CLAUDE_WRAPPER, "manager-liveness", "--stop",
              "--subject", subject, "--branch", branch],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return None
+        return False, ""
     if proc.returncode != 0:
+        return False, ""
+    slug = ""
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "stopped":
+            slug = parts[1]
+            break
+    if not slug:
+        view = _liveness_json("--subject", subject, "--branch", branch)
+        slug = (view.get("slug") or "") if view else ""
+    return True, slug
+
+
+def _clear_running(kind, vault, subject):
+    """Clear the page's `running` field — the stop signal (no `.stopped` marker).
+
+    Returns `None` on success (or when the branch has no page), a reason string on failure.
+    The close already happened; a failed clear is reported and never undoes it.
+    """
+    if kind not in ("task", "goal", "topic") or not subject:
         return None
-    view = _liveness_json("--subject", subject, "--branch", branch)
-    return view.get("slug") if view else None
+    if not vault:
+        return "registration names no vault"
+    try:
+        proc = subprocess.run(
+            ["vault-cli", "--vault", vault, kind, "set", "--", subject, "running", "false"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"vault-cli could not run ({error})"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return detail[-1] if detail else f"exit {proc.returncode}"
+    return None
 
 
 # The ordering rule is `claude-wrapper standdown-order`'s now; `leaf_port` carries
@@ -392,39 +427,50 @@ def subject_stopped(kind, path, fm):
 
 
 def write_deliberate_end_marker(sid):
-    """Record that `sid` was closed ON PURPOSE — the `.stopped` stand-down marker.
+    """Record that `sid` was closed ON PURPOSE — the page's `running: false` (no `.stopped` marker).
 
-    A closed manager and a crashed one both end as an `ABSENT` session with no marker, so every
-    keeper and crash detector reads them the same: the fleet can reopen what the operator
-    deliberately ended and burn a start slot against the cap. The readers are already in place —
-    `owner.py` maps `STOPPED` to `not-owner/loop-stopped`, the crashed-managers card treats `STOPPED`
-    as a stand-down and never a crash, and `open-queue.py` / `adopt-orphans.py` consult
-    `is_subject_stopped()`. What was missing is the WRITER on the close path.
+    A closed manager and a crashed one both end as an `ABSENT` session, so without a stop record
+    every keeper and crash detector reads them the same: the fleet can reopen what the operator
+    deliberately ended and burn a start slot against the cap. The stop path writes no `.stopped`
+    marker — `manager-liveness --stop` records only the `.reset` epoch — so the stop signal is
+    the subject page's `running: false` (the field every current reader prefers), cleared here
+    with `vault-cli` through the vault the registration names.
 
-    The subject and branch come from the manager's own registration — the same source
-    `owner.py`'s `of_session()` resolves a session's loop from — so the marker is keyed exactly
-    as the resolver reads it, never re-derived from a page name.
+    The subject, branch and vault come from the manager's own registration — the same source
+    `owner.py`'s `of_session()` resolves a session's loop from — so the page cleared is the one
+    the resolver reads, never re-derived from a page name.
 
-    Returns the marker slug written, or `None` when the session has no manager registration (a
-    worker) or the registration is unreadable. A worker's close writes nothing: it owns no loop to
-    stand down, and a fabricated marker would suppress a legitimate restart of the task it was
-    working. `None` is also the fail-open answer SC4 requires — no marker is "no deliberate end
-    recorded", so the crashed case stays recoverable.
+    Returns the slug recorded, or `None` when the session has no manager registration (a
+    worker) or the registration is unreadable. A worker's close writes nothing: it owns no loop
+    to stand down, and a fabricated stop would suppress a legitimate restart of the task it was
+    working. `None` is also the fail-open answer SC4 requires — no stop record is "no deliberate
+    end recorded", so the crashed case stays recoverable.
     """
     try:
         subject, branch, _why = _owner().registration(sid)
     except Exception as error:  # noqa: BLE001 — a failed lookup must not fail a close that ran
-        print(f"   ⚠️ deliberate-end marker skipped: registration lookup failed ({error})",
+        print(f"   ⚠️ deliberate-end stop skipped: registration lookup failed ({error})",
               file=sys.stderr)
         return None
     if not subject or not branch:
         return None
     try:
-        return _stop(subject, branch)
+        ok, slug = _stop(subject, branch)
     except Exception as error:  # noqa: BLE001 — the close already happened; never undo it
-        print(f"   ⚠️ deliberate-end marker write failed for {subject!r} ({branch}): {error}",
+        print(f"   ⚠️ deliberate-end stop failed for {subject!r} ({branch}): {error}",
               file=sys.stderr)
         return None
+    if ok:
+        vault = ""
+        try:
+            vault = _owner().registration_vault(sid)
+        except Exception:  # noqa: BLE001 — a vault lookup must not fail a close that ran
+            vault = ""
+        reason = _clear_running(branch, vault, subject)
+        if reason:
+            print(f"   ⚠️ running not cleared for {subject!r} ({branch}): {reason}",
+                  file=sys.stderr)
+    return slug or None
 
 
 def frontmatter(path):
@@ -1631,7 +1677,7 @@ def main():
         if self_close:
             marker = write_deliberate_end_marker(sid)
             if marker:
-                print(f"   🛑 deliberate-end marker: {marker}")
+                print(f"   🛑 stop reset epoch: {marker}")
         if precheck.pid_is_alive(pid):
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -1652,7 +1698,7 @@ def main():
         if self_close:
             marker = write_deliberate_end_marker(sid)
             if marker:
-                print(f"   🛑 deliberate-end marker: {marker}")
+                print(f"   🛑 stop reset epoch: {marker}")
         rc = tab_kill(jump, sid, pane)
         if rc != 0:
             return rc
@@ -1683,7 +1729,7 @@ def main():
     if not alive and not entry_present:
         marker = write_deliberate_end_marker(sid)
         if marker:
-            print(f"   🛑 deliberate-end marker: {marker}")
+            print(f"   🛑 stop reset epoch: {marker}")
 
     if self_close:
         print("self-close")
