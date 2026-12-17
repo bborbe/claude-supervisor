@@ -1,18 +1,37 @@
 ---
 description: Which Claude Code sessions need me right now — permission prompts, open questions, and sessions stuck in one tool call too long — each with a WezTerm pane jump. Read-only on the fleet; writes its own cause tally under ~/.claude/state/who-needs-me/.
 allowed-tools:
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(python3:*)
   - Bash(wezterm cli activate-pane:*)
 argument-hint: "[--stuck-min N]"
 ---
 
-Run exactly:
+Read the attention endpoint and print the rendered feed:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py $ARGUMENTS
+base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; curl -fsS --max-time 15 "$base/api/1.0/who-needs-me" | jq -r '
+  def srow: "  [\(.pane // " ?")] \(.age_seconds)s  \(.session_id)  \(.detail // "")";
+  "Needs you (\((.items // []) | length))",
+  ((.items // [])[] | "  [\(.pane // " ?")] \(.detail // "")"),
+  "Rendered panels (\((.rendered_panels // []) | length))",
+  ((.rendered_panels // [])[] | srow),
+  "Probably stuck (\((.stuck // []) | length))",
+  ((.stuck // [])[] | srow),
+  "Reapable (\((.reapable // []) | length))",
+  ((.reapable // [])[] | srow),
+  "Board card missing (\((.board_missing // []) | length))",
+  ((.board_missing // [])[] | srow),
+  "Idle, turn ended: \((.idle_turn_ended // []) | length)",
+  "Last closers (\((.last_closers // []) | length))",
+  ((.last_closers // [])[] | "  [\(.pane // " hst")] \(.closer // "")")
+'
 ```
 
 Print the output verbatim. Do not add analysis, do not run `ListAgents`, do not message peers.
+
+⚠️ The endpoint serves the default feed (`--stuck-min` is the server's 20-minute default); the `--jump N` arm below stays in the script.
 
 - `Needs you` — sessions blocked on a permission prompt or an `AskUserQuestion`. Oldest first. Each row leads with its cause class (`awaiting-operator`, `waiting-on-task`, `waiting-on-clock`, `cap-blocked`, `unknown`) and any board flag, so the reason a pane is parked is on the row rather than inferred.
 
