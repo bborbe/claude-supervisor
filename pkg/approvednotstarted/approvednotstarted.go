@@ -147,6 +147,10 @@ func Main(argv []string, deps Deps) int {
 		absTasks = opts.tasksDir
 	}
 	index := deps.VaultIndex(ctx, []string{filepath.Dir(absTasks)})
+	if index == nil {
+		fmt.Fprintln(stderr, "❌ vault index could not be built")
+		return 1
+	}
 	liveIDs := map[string]bool{}
 	for sid := range registry {
 		liveIDs[strings.ToLower(sid)] = true

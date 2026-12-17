@@ -30,14 +30,22 @@ var (
 // behaviour. A missing `~/Documents/Obsidian` degrades to an empty index rather than
 // aborting the board — a flat board beats no board.
 func VaultIndexFromDisk(roots []string) *VaultIndex {
-	return VaultIndexFromDiskContext(nil, roots)
+	return vaultIndexFromDisk(nil, roots)
 }
 
 // VaultIndexFromDiskContext is VaultIndexFromDisk with cooperative cancellation:
-// a non-nil ctx is checked between vaults and pages, so a caller with a deadline
-// stops the disk walk instead of running it to completion.
+// the ctx is checked between vaults and pages, and a cancelled walk returns nil
+// rather than a partial index a caller could mistake for a complete one.
 func VaultIndexFromDiskContext(ctx context.Context, roots []string) *VaultIndex {
-	cancelled := func() bool { return ctx != nil && ctx.Err() != nil }
+	if ctx == nil {
+		return vaultIndexFromDisk(nil, roots)
+	}
+	return vaultIndexFromDisk(ctx.Err, roots)
+}
+
+// vaultIndexFromDisk is the shared walk; cancelled nil means no cancellation.
+func vaultIndexFromDisk(cancelled func() error, roots []string) *VaultIndex {
+	isCancelled := func() bool { return cancelled != nil && cancelled() != nil }
 	if roots == nil {
 		roots = vaultRoots()
 	}
@@ -46,25 +54,25 @@ func VaultIndexFromDiskContext(ctx context.Context, roots []string) *VaultIndex 
 	var topicPages []string
 
 	for _, vault := range roots {
-		if cancelled() {
-			break
+		if isCancelled() {
+			return nil
 		}
 		for _, p := range pages(vault, []string{topicSubdir}) {
-			if cancelled() {
-				break
+			if isCancelled() {
+				return nil
 			}
 			topics = append(topics, pageTitle(p))
 			topicPages = append(topicPages, p)
 		}
 		for _, p := range pages(vault, goalSubdirs) {
-			if cancelled() {
-				break
+			if isCancelled() {
+				return nil
 			}
 			goals = append(goals, pageTitle(p))
 		}
 		for _, p := range pages(vault, taskSubdirs) {
-			if cancelled() {
-				break
+			if isCancelled() {
+				return nil
 			}
 			title := pageTitle(p)
 			taskTitles = append(taskTitles, title)
@@ -78,8 +86,8 @@ func VaultIndexFromDiskContext(ctx context.Context, roots []string) *VaultIndex 
 	goalTopics := map[string][]string{}
 	taskTopics := map[string][]string{}
 	for _, p := range topicPages {
-		if cancelled() {
-			break
+		if isCancelled() {
+			return nil
 		}
 		topic := pageTitle(p)
 		data, err := os.ReadFile(p)

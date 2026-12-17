@@ -143,7 +143,7 @@ func Main(argv []string, deps Deps) int {
 		return 2
 	}
 	index := deps.VaultIndex(ctx, []string{opts.vault})
-	if ctx.Err() != nil {
+	if index == nil || ctx.Err() != nil {
 		fmt.Fprintln(stderr, "manager-for: timed out")
 		return 2
 	}
