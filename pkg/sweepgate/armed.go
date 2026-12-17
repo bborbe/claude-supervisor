@@ -51,8 +51,9 @@ var retiredVaults = map[string]string{
 //   - the registration's `vault` is this gate's vault. Both stores are global to
 //     the machine, so without this a manager armed in another vault would get a
 //     same-named page here ticked, and woken, as its own;
-//   - no stand-down marker stands, in either spelling (stoodDown) — a
-//     stand-down is a decision, never a lapse;
+//   - the subject's page does not say `running: false` (stoodDown) — a
+//     stand-down is a decision, never a lapse, and the page's `running` field
+//     is the only stand-down signal;
 //   - the subject resolves to a page of that same branch in cfg.Vault.
 //
 // ⚠️ A `.sleeping` marker is deliberately NOT a filter. The wake command's guard
@@ -116,7 +117,7 @@ func armedSubject(
 	if reason != "" {
 		return "", reason
 	}
-	stopped, err := stoodDown(ctx, cfg.StateDir, branch, slug)
+	stopped, err := stoodDown(ctx, cfg, branch, subject)
 	if err != nil {
 		return "", "stand-down unreadable"
 	}
@@ -360,25 +361,47 @@ func canonicalDir(ctx context.Context, dir string) (string, error) {
 	return resolved, nil
 }
 
-// stoodDown reports whether a stand-down marker stands for the subject.
+// stoodDown reports whether the subject's page says it is stood down.
 //
-// Two spellings count, as they do for `manager-liveness`: the branch-keyed
-// `<branch>--<slug>.stopped`, and the legacy `<slug>.stopped` written before
-// records carried their branch. A legacy marker left unmigrated is still a
-// decision to stop; reading only the new name would tick, and wake, a manager
-// that was told to stand down. Any error other than "not found" is returned, so
-// the caller withholds rather than treating an unreadable marker as absent.
-func stoodDown(ctx context.Context, stateDir, branch, slug string) (bool, error) {
-	for _, name := range []string{branch + "--" + slug + ".stopped", slug + ".stopped"} {
-		_, err := os.Stat(filepath.Join(stateDir, name))
-		if err == nil {
-			return true, nil
-		}
-		if !os.IsNotExist(err) {
-			return false, errors.Wrapf(ctx, err, "stat stand-down marker %s", name)
-		}
+// The page's `running` field is the only stand-down signal: `running: false`
+// stands the subject down. An absent or unparseable `running` is never a
+// stand-down — the field was written by the cutover, so reading absence as
+// stopped would retire every pre-cutover subject on deploy. The legacy
+// `<branch>--<slug>.stopped` and `<slug>.stopped` markers are no longer read:
+// the stop path stopped writing them, so a leftover marker is not a decision.
+// Any page-read error is returned, so the caller withholds rather than treating
+// an unreadable page as awake.
+func stoodDown(ctx context.Context, cfg Config, branch, subject string) (bool, error) {
+	if cfg.SubjectPages == nil {
+		return false, errors.Wrapf(ctx, ErrNoSubjectSource, "read %s page %q", branch, subject)
 	}
-	return false, nil
+	relPath := subjectFolder(branch) + "/" + subject + ".md"
+	doc, found, err := cfg.SubjectPages.Page(ctx, cfg.Vault, relPath)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "read %s page %q", branch, subject)
+	}
+	if !found {
+		return false, nil
+	}
+	return pageRunningFalse(doc.Frontmatter), nil
+}
+
+// pageRunningFalse reports whether a page's frontmatter explicitly carries
+// `running: false`.
+//
+// The frontmatter arrives as `map[string]any`: YAML gives a bool for a bare
+// `false`, and a string for a quoted `"false"`. Absent, empty, or unparseable
+// `running` is NOT a stand-down.
+func pageRunningFalse(frontmatter map[string]any) bool {
+	raw, ok := frontmatter["running"]
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(scalarString(raw))) {
+	case "false", "no", "0":
+		return true
+	}
+	return false
 }
 
 // VaultName folds a vault as a registration or a flag spells it — a bare name, a

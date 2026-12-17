@@ -172,29 +172,16 @@ func (r *subjectStateReader) State(
 	}
 	// A stand-down outranks a sleep. It is a deliberate retirement the keeper
 	// already refuses to restart, so the pusher must not wake it. The page's
-	// `running` is the preferred source; the marker is the fallback while the
-	// writers still write it.
+	// `running` is the only stand-down signal: an absent `running` falls through
+	// to the sleep-marker check.
 	if !r.ignoreStandDown {
 		running, present, err := r.pageRunning(ctx, record.Branch, record.Subject)
 		if err != nil {
 			return "", true, err
 		}
-		switch {
-		case present && !running:
+		if present && !running {
 			// An explicit `running: false` retires the subject outright.
 			return SubjectStateStopped, true, nil
-		case present && running:
-			// An explicit `running: true` outranks a stale marker: the operator
-			// re-armed, and the file the old writer left behind must not keep the
-			// subject asleep. The cutover deletes those files.
-		default:
-			marker, err := readStoppedMarker(ctx, stateDir, record.Branch, baseSlug(record.Subject))
-			if err != nil {
-				return "", true, err
-			}
-			if marker != "" {
-				return SubjectStateStopped, true, nil
-			}
 		}
 	}
 	until, ok, err := readSleepMarker(ctx, stateDir, slug)
@@ -274,12 +261,9 @@ func (r *subjectStateReader) pageRunning(
 
 // explicitRunning reads a page's stand-down state, reporting whether the page decided.
 //
-// `running` wins when present. When it is absent the LEGACY pair decides: a page
-// stamped `stopped: true` by the pre-cutover writers (a topic stop wrote no `running`
-// at all) must read stopped, or it reads awake and the fleet restarts it.
-//
-// An unparseable `running` is treated as absent rather than as a guess — the legacy
-// pair and then the markers decide, which is the pre-cutover behaviour for that page.
+// `running` is the only stand-down signal. An absent or unparseable `running` is
+// reported as "the page decided nothing" — never as stopped, and the legacy
+// `stopped` field is not consulted.
 func explicitRunning(fields map[string]string) (bool, bool) {
 	if raw, ok := fields["running"]; ok {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -288,10 +272,6 @@ func explicitRunning(fields map[string]string) (bool, bool) {
 		case "false", "no", "0":
 			return false, true
 		}
-	}
-	// ⚠️ CUTOVER-DELETABLE: the legacy page pair, removed with the fields.
-	if truthy(fields["stopped"]) {
-		return false, true
 	}
 	return false, false
 }
@@ -316,39 +296,6 @@ func (r *subjectStateReader) vaultList(ctx context.Context) ([]Vault, error) {
 	r.vaultCache = vaults
 	r.vaultRead = true
 	return vaults, nil
-}
-
-// readStoppedMarker returns the stand-down marker that retires this subject, or ""
-// when none exists.
-//
-// It probes ONE tier — the subject's own branch — then its pre-split twin, exactly
-// as `manager-liveness`'s `resolve()` does. ⚠️ Probing every tier would be the
-// same defect this fix removes, mirrored: a topic and a goal may share a name, so a
-// `goal--foo.stopped` marker would then skip the live `topic--foo` manager that the
-// keeper, asked `--branch topic`, correctly considers armed. Over-skipping is cheap
-// in an adopt loop (`FileSubjectReader.Stopped` probes all four on purpose) and
-// permanent here, because nothing else re-wakes an idle session.
-//
-// ⚠️ Only "not found" means "not stood down". Any other stat error is returned so
-// the caller's guard fails CLOSED: swallowing it would read as "still live" and
-// wake a subject the operator deliberately retired.
-func readStoppedMarker(
-	ctx context.Context,
-	stateDir, branch, subjectSlug string,
-) (string, error) {
-	// Prefixed first, then the bare pre-split record: `resolve()`'s order, so a
-	// subject that never re-armed after the goal/topic split is still recognised.
-	for _, name := range []string{branch + "--" + subjectSlug, subjectSlug} {
-		marker := name + ".stopped"
-		_, err := os.Stat(filepath.Join(stateDir, marker))
-		if err == nil {
-			return marker, nil
-		}
-		if !os.IsNotExist(err) {
-			return "", errors.Wrapf(ctx, err, "stat stand-down marker %s", marker)
-		}
-	}
-	return "", nil
 }
 
 // readSleepMarker returns the instant a `<slug>.sleeping` marker names.
