@@ -30,6 +30,11 @@ func (o *JSONObject) value(key string) any {
 	return o.Values[key]
 }
 
+// MarshalJSON renders the ordered object through the Python encoder.
+func (o *JSONObject) MarshalJSON() ([]byte, error) {
+	return []byte(PyJSON(o, false, false)), nil
+}
+
 // errUnexpectedDelimiter reports a malformed JSON token; DecodeJSON turns it into !ok.
 var errUnexpectedDelimiter = stderrors.New("unexpected JSON delimiter")
 
