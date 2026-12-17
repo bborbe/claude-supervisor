@@ -417,6 +417,130 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 		gomega.Expect(files).To(gomega.HaveLen(1), "the store must hold one record file, not two")
 	})
 
+	ginkgo.It("keeps the stored event text when a re-park names the watch by its slug", func() {
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
+			"2026-12-14T18:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+		before, _ := deps.Store.All()
+		gomega.Expect(before).To(gomega.HaveLen(1))
+		slug := before[0].Slug
+		now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(context.Background(), deps, []string{
+			"register", "--repark", "--event", slug,
+			"--recheck", "2026-12-14T20:00:00+01:00", "--session", "session-a",
+		}, &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		after, _ := deps.Store.All()
+		gomega.Expect(after).To(gomega.HaveLen(1))
+		gomega.Expect(after[0].Slug).To(gomega.Equal(slug))
+		gomega.Expect(after[0].Event).To(gomega.Equal(
+			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due"))
+		gomega.Expect(after[0].RecheckAt).To(gomega.Equal("2026-12-14T20:00:00+01:00"))
+		gomega.Expect(after[0].ReparkCount).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("holds one record across a second come-due → re-defer cycle", func() {
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
+			"2026-12-14T18:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+		before, _ := deps.Store.All()
+		gomega.Expect(before).To(gomega.HaveLen(1))
+		originalSlug := before[0].Slug
+
+		now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T20:00+01:00 comes due",
+			"2026-12-14T20:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+
+		// 20:00+01:00 is 19:00Z; the second watch has come due too.
+		now = time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC)
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T22:00+01:00 comes due",
+			"2026-12-14T22:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+
+		records, _ := deps.Store.All()
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].Slug).To(gomega.Equal(originalSlug))
+		gomega.Expect(records[0].Event).To(gomega.Equal(
+			"the AI Character Studio topic's defer_date 2026-12-14T22:00+01:00 comes due"))
+		gomega.Expect(records[0].RecheckAt).To(gomega.Equal("2026-12-14T22:00:00+01:00"))
+		gomega.Expect(records[0].CreatedAt).To(gomega.Equal("2026-12-13T22:33:00+00:00"))
+		gomega.Expect(records[0].ReparkCount).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("releases a re-parked watch by its slug and by its new event text", func() {
+		seed := func() string {
+			now = time.Date(2026, 12, 13, 22, 33, 0, 0, time.UTC)
+			gomega.Expect(register(
+				"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
+				"2026-12-14T18:00:00+01:00",
+				"topic:AI Character Studio",
+				"session-a",
+			)).To(gomega.Equal(ExitOK))
+			before, _ := deps.Store.All()
+			slug := before[0].Slug
+			now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+			gomega.Expect(register(
+				"the AI Character Studio topic's defer_date 2026-12-14T20:00+01:00 comes due",
+				"2026-12-14T20:00:00+01:00",
+				"topic:AI Character Studio",
+				"session-a",
+			)).To(gomega.Equal(ExitOK))
+			return slug
+		}
+		release := func(event string) int {
+			var stdout, stderr bytes.Buffer
+			return RunCLI(context.Background(), deps, []string{
+				"release", "--event", event, "--session", "session-a",
+			}, &stdout, &stderr)
+		}
+
+		slug := seed()
+		gomega.Expect(release(slug)).To(gomega.Equal(ExitOK))
+		records, _ := deps.Store.All()
+		gomega.Expect(records).To(gomega.BeEmpty())
+
+		seed()
+		gomega.Expect(release("the AI Character Studio topic's defer_date 2026-12-14T20:00+01:00 comes due")).
+			To(gomega.Equal(ExitOK))
+		records, _ = deps.Store.All()
+		gomega.Expect(records).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("joins a re-parked watch by its new event text instead of minting a duplicate", func() {
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
+			"2026-12-14T18:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+		now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+		newEvent := "the AI Character Studio topic's defer_date 2026-12-14T20:00+01:00 comes due"
+		gomega.Expect(register(
+			newEvent, "2026-12-14T20:00:00+01:00", "topic:AI Character Studio", "session-a",
+		)).To(gomega.Equal(ExitOK))
+		// Same event text again, without --repark: joins the same record.
+		gomega.Expect(register(
+			newEvent, "2026-12-14T20:00:00+01:00", "topic:AI Character Studio", "session-b",
+		)).To(gomega.Equal(ExitOK))
+		records, _ := deps.Store.All()
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].Sessions).To(gomega.ConsistOf("session-a", "session-b"))
+	})
+
 	ginkgo.It("registers a second watch for a different subject", func() {
 		gomega.Expect(register(
 			"the Echo Sky Run topic's defer_date 2026-12-14T18:00+01:00 comes due",

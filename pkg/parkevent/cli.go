@@ -208,9 +208,18 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	if subject == "" && strings.TrimSpace(*task) != "" {
 		subject = "task:" + strings.TrimSpace(*task)
 	}
-	key, err := deps.Store.Resolve(*event)
+	rawEvent := strings.TrimSpace(*event)
+	normalisedEvent := strings.Join(strings.Fields(rawEvent), " ")
+	key, err := deps.Store.Resolve(rawEvent)
 	if err != nil {
 		return err
+	}
+	// The caller may name the event by its slug (the keep-alive tick's re-park
+	// does). Resolve maps a slug back to the stored event text; keep that text
+	// rather than overwriting the record's event with the slug.
+	eventText := normalisedEvent
+	if key != normalisedEvent {
+		eventText = key
 	}
 	reusing := false
 	if subject != "" {
@@ -242,7 +251,7 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	var result *registerResult
 	lockErr := deps.Store.WithLock(ctx, key, func() error {
 		var registerErr error
-		result, registerErr = registerLocked(ctx, deps, key, *event, subject, recheck, session, *task, *vault, *action, *repark || reusing)
+		result, registerErr = registerLocked(ctx, deps, key, eventText, subject, recheck, session, *task, *vault, *action, *repark || reusing)
 		return registerErr
 	})
 	if lockErr != nil {

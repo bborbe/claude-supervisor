@@ -60,9 +60,35 @@ func (s *Store) State() (string, string) {
 	return StoreReadable, ""
 }
 
+// recordSlug returns the filename token a key resolves to: the stored record's
+// own Slug when one matches the key as its event text or as its slug, else
+// Slugify(key).
+//
+// A re-parked watch keeps its original slug while its Event text changes, so the
+// event text alone no longer derives the filename — every file operation must
+// find the record by its stored slug or the record becomes unreachable by its
+// own event text (a second re-park would mint a duplicate file, and release by
+// slug or event text would miss it).
+func (s *Store) recordSlug(key string) (string, error) {
+	normalised := strings.Join(strings.Fields(key), " ")
+	if normalised == "" {
+		return "", ErrEmptyEventKey
+	}
+	records, _ := s.All()
+	for _, record := range records {
+		if record.Slug == "" {
+			continue
+		}
+		if record.Event == normalised || record.Slug == normalised {
+			return record.Slug, nil
+		}
+	}
+	return Slugify(key)
+}
+
 // Path is the watch file for one event key.
 func (s *Store) Path(key string) (string, error) {
-	slug, err := Slugify(key)
+	slug, err := s.recordSlug(key)
 	if err != nil {
 		return "", err
 	}
@@ -219,16 +245,24 @@ func (s *Store) FindDueBySubject(subject string, now time.Time) *Watch {
 // one; `release` refuses it at `Read`.
 func (s *Store) Resolve(key string) (string, error) {
 	normalised := strings.Join(strings.Fields(key), " ")
+	records, _ := s.All()
+	// A slug names the record directly; return its stored event text. Checked
+	// first because a re-parked record's event text no longer slugifies to its
+	// filename, so the file check below cannot find it.
+	for _, record := range records {
+		if record.Slug == normalised && record.Event != "" {
+			return record.Event, nil
+		}
+	}
+	for _, record := range records {
+		if record.Event == normalised {
+			return normalised, nil
+		}
+	}
 	path, err := s.Path(normalised)
 	if err == nil {
 		if _, statErr := os.Stat(path); statErr == nil {
 			return normalised, nil
-		}
-	}
-	records, _ := s.All()
-	for _, record := range records {
-		if record.Slug == normalised && record.Event != "" {
-			return record.Event, nil
 		}
 	}
 	return normalised, nil
@@ -241,7 +275,7 @@ func (s *Store) Resolve(key string) (string, error) {
 // here, not an exotic one, so an unlocked cycle loses a membership and the second
 // session is silently dropped from the watch it just joined.
 func (s *Store) WithLock(ctx context.Context, key string, fn func() error) error {
-	slug, err := Slugify(key)
+	slug, err := s.recordSlug(key)
 	if err != nil {
 		return err
 	}
