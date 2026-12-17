@@ -63,6 +63,81 @@ var _ = ginkgo.Describe("NewKeepalivePaneSender", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
+	// ⚠️ The pane-missing recovery: a live session whose pane is gone is
+	// re-created in a NEW pane, and the restart command is typed into THAT pane
+	// (SendWhenReady), never dropped with ErrKeepaliveNoPane.
+	ginkgo.It("re-creates a missing pane and sends into the new pane", func() {
+		tabs := readyTabs()
+		recreated := &[]string{}
+		recreate := func(_ context.Context, sessionID string) (string, error) {
+			*recreated = append(*recreated, sessionID)
+			return "pane-9", nil
+		}
+
+		err := NewKeepalivePaneSenderWithRecreate(
+			tabs,
+			func(string) (string, bool) { return "", false },
+			recreate,
+			libtime.NewCurrentDateTime(),
+		)(ctx, "s1", "/supervisor:restart s1")
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(*recreated).To(gomega.Equal([]string{"s1"}))
+		gomega.Expect(tabs.sent).To(gomega.Equal(map[string]int{"pane-9": 1}))
+	})
+
+	ginkgo.It("does not call the recreator when the pane already exists", func() {
+		tabs := readyTabs()
+		recreated := &[]string{}
+		recreate := func(_ context.Context, sessionID string) (string, error) {
+			*recreated = append(*recreated, sessionID)
+			return "pane-9", nil
+		}
+
+		err := NewKeepalivePaneSenderWithRecreate(
+			tabs,
+			func(string) (string, bool) { return "pane-7", true },
+			recreate,
+			libtime.NewCurrentDateTime(),
+		)(ctx, "s1", "/supervisor:restart s1")
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(*recreated).To(gomega.BeEmpty())
+		gomega.Expect(tabs.sent).To(gomega.Equal(map[string]int{"pane-7": 1}))
+	})
+
+	ginkgo.It("surfaces a recreate failure without sending", func() {
+		tabs := readyTabs()
+		recreate := func(context.Context, string) (string, error) {
+			return "", errors.New(ctx, "restart refused")
+		}
+
+		err := NewKeepalivePaneSenderWithRecreate(
+			tabs,
+			func(string) (string, bool) { return "", false },
+			recreate,
+			libtime.NewCurrentDateTime(),
+		)(ctx, "s1", "/supervisor:restart s1")
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(tabs.sent).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns ErrKeepaliveNoPane when the recreator yields no pane", func() {
+		tabs := readyTabs()
+		recreate := func(context.Context, string) (string, error) { return "", nil }
+
+		err := NewKeepalivePaneSenderWithRecreate(
+			tabs,
+			func(string) (string, bool) { return "", false },
+			recreate,
+			libtime.NewCurrentDateTime(),
+		)(ctx, "s1", "/supervisor:restart s1")
+
+		gomega.Expect(err).To(gomega.Equal(ErrKeepaliveNoPane))
+		gomega.Expect(tabs.sent).To(gomega.BeEmpty())
+	})
+
 	ginkgo.DescribeTable("refuses a sender wired without a collaborator",
 		func(tabs TabClient,
 			paneFor func(string) (string, bool),

@@ -37,6 +37,7 @@ func startTickJobs(
 	vaults pkg.VaultLister,
 	tabs pkg.TabClient,
 	surface *pkg.OpenSurface,
+	restarter pkg.Restarter,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 	attentionURL string,
@@ -56,7 +57,7 @@ func startTickJobs(
 	startLifecycleJobs(
 		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
 	)
-	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, stateDir, now)
+	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, restarter, stateDir, now)
 }
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
@@ -80,6 +81,7 @@ func startKeepaliveIfEnabled(
 	vaults pkg.VaultLister,
 	tabs pkg.TabClient,
 	surface *pkg.OpenSurface,
+	restarter pkg.Restarter,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 ) {
@@ -90,7 +92,7 @@ func startKeepaliveIfEnabled(
 		job := keepaliveAssemblyAttempts(
 			ctx,
 			func() (*pkg.KeepaliveJob, error) {
-				return newKeepaliveJob(ctx, registry, vaults, tabs, surface, stateDir, now)
+				return newKeepaliveJob(ctx, registry, vaults, tabs, surface, restarter, stateDir, now)
 			},
 			waitOrDone,
 		)
@@ -286,6 +288,7 @@ func newKeepaliveJob(
 	vaults pkg.VaultLister,
 	tabs pkg.TabClient,
 	surface *pkg.OpenSurface,
+	restarter pkg.Restarter,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 ) (*pkg.KeepaliveJob, error) {
@@ -309,9 +312,13 @@ func newKeepaliveJob(
 	taskLister := keepaliveLister(filtered, "tasks_dir", pkg.KeepaliveKindTask,
 		filepath.Join(base, "keepalive-cursor-tasks.json"), logf)
 	paneResolver := newPaneResolver(registry)
+	// The restart seam recovers the pane-missing state: a live session whose
+	// WezTerm pane is gone is re-created in a new pane through the wrapper's own
+	// restart_session verb, and the restart command is typed into THAT pane.
+	paneRecreator := pkg.NewKeepalivePaneRecreator(restarter, registry, "")
 	act := pkg.NewKeepaliveAct(
 		keepaliveOpener(surface),
-		pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
+		pkg.NewKeepalivePaneSenderWithRecreate(tabs, paneResolver, paneRecreator, now),
 		nil, // the no-kill tripwire is never called in production
 		func(sessionID string) string { return "/supervisor:restart " + sessionID },
 	)
