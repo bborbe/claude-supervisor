@@ -85,18 +85,37 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 // rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps
 // command wrappers while consuming their option operands. `force` reports a wrapper form that
 // must fail closed (`env -S`).
-func rawSegmentArgv(segment string) ([]string, bool) {
-	tokens := splitShellWords(segment)
-	i := 0
-	for i < len(tokens) {
-		switch tokens[i] {
+func isPathQualifiedNonSystem(word string) bool {
+	if !strings.Contains(word, "/") {
+		return false
+	}
+	if strings.HasPrefix(word, "/") && systemBinaryDir(filepath.Dir(word)) {
+		return false
+	}
+	return true
+}
+
+func stripKeywords(tokens []string) ([]string, bool) {
+	for len(tokens) > 0 {
+		switch tokens[0] {
 		case "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until":
-			i++
+			tokens = tokens[1:]
 			continue
+		case "function":
+			return nil, true
 		}
 		break
 	}
-	tokens = tokens[i:]
+	return tokens, false
+}
+
+func rawSegmentArgv(segment string) ([]string, bool) {
+	tokens := splitShellWords(segment)
+	var forced bool
+	tokens, forced = stripKeywords(tokens)
+	if forced {
+		return nil, true
+	}
 	normalised := make([]string, 0, len(tokens))
 	for idx := 0; idx < len(tokens); idx++ {
 		token := tokens[idx]
@@ -117,14 +136,12 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 		tokens = tokens[1:]
 	}
 	for len(tokens) > 0 {
+		if isPathQualifiedNonSystem(tokens[0]) {
+			return nil, true
+		}
 		head := filepath.Base(tokens[0])
 		if extendedWrappers[head] {
-			joined := strings.Join(restoreQuotedRedirects(tokens[1:]), " ")
-			inner := splitShellWords(joined)
-			if tokensMentionScript(inner) || tokensMentionScript(tokens[1:]) {
-				return nil, true
-			}
-			return nil, false
+			return nil, true
 		}
 		if !wrapperWords[head] {
 			break
@@ -166,6 +183,11 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 		for len(tokens) > 0 && assignmentRe.MatchString(tokens[0]) {
 			tokens = tokens[1:]
 		}
+	}
+	if stripped, force := stripKeywords(tokens); force {
+		return nil, true
+	} else {
+		tokens = stripped
 	}
 	return restoreQuotedRedirects(tokens), false
 }
@@ -278,6 +300,68 @@ func wrapperOperandOption(head, option string) bool {
 	return false
 }
 
+func gitExecSubcommand(args []string) bool {
+	sub := ""
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-C" || arg == "-c" || arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		sub = arg
+		rest = args[i+1:]
+		break
+	}
+	switch sub {
+	case "rebase":
+		for _, arg := range rest {
+			if arg == "--exec" || strings.HasPrefix(arg, "--exec=") || arg == "-x" || (strings.HasPrefix(arg, "-x") && len(arg) > 2) {
+				return true
+			}
+		}
+	case "bisect":
+		for _, arg := range rest {
+			if arg == "run" {
+				return true
+			}
+		}
+	case "submodule":
+		for _, arg := range rest {
+			if arg == "foreach" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func tokenRunsScript(token string) bool {
+	if token == "" {
+		return false
+	}
+	if strings.ContainsAny(token, "<$`") || strings.Contains(token, "__SUBST__") {
+		return true
+	}
+	if isPathQualifiedNonSystem(token) {
+		return true
+	}
+	b := filepath.Base(token)
+	if python3Re.MatchString(b) {
+		b = "python3"
+	}
+	if interpreterWords[b] || runnerWords[b] || b == "xargs" || b == "find" || b == "trap" {
+		return true
+	}
+	if strings.HasPrefix(token, "./") || strings.HasPrefix(token, "../") || strings.HasPrefix(token, "~/") || scriptExtRe.MatchString(token) {
+		return true
+	}
+	return tokensMentionScript(splitShellWords(token))
+}
+
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if len(argv) == 0 {
 		return false
@@ -286,16 +370,19 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if strings.Contains(word, "<") || strings.Contains(word, "$") || strings.Contains(word, "__SUBST__") {
 		return true
 	}
+	if isPathQualifiedNonSystem(word) {
+		return true
+	}
 	base := filepath.Base(word)
+	if base == "trap" {
+		return true
+	}
 	if python3Re.MatchString(base) {
 		base = "python3"
 	}
 	if base == "xargs" {
 		for _, arg := range argv[1:] {
-			b := filepath.Base(arg)
-			if python3Re.MatchString(b) || interpreterWords[b] || runnerWords[b] ||
-				strings.HasPrefix(arg, "./") || strings.HasPrefix(arg, "../") || strings.HasPrefix(arg, "~/") ||
-				scriptExtRe.MatchString(arg) || tokensMentionScript(splitShellWords(arg)) {
+			if tokenRunsScript(arg) {
 				return true
 			}
 		}
@@ -314,6 +401,9 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if base == "git" {
 		args := argv[1:]
+		if gitExecSubcommand(args) {
+			return true
+		}
 		for i, arg := range args {
 			value := ""
 			if arg == "-c" && i+1 < len(args) {
