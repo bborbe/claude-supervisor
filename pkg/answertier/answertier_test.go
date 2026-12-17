@@ -160,7 +160,7 @@ var _ = ginkgo.Describe("Main", func() {
 	})
 
 	ginkgo.It("exits 0 when the answerer is the expected goal manager", func() {
-		code, verdict, _, _ := runMain(
+		code, verdict, stdout, _ := runMain(
 			[]string{"--worker", "w-task", "--answerer", "goal-mgr"},
 			readable(fleetRegistry()),
 			f.inputs(f.probes(nil, nil)),
@@ -171,6 +171,9 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierGoal))
 		gomega.Expect(verdict.Answerer).To(gomega.Equal("goal-mgr"))
 		gomega.Expect(verdict.Reason).To(gomega.Equal("the goal manager owns 'Task One'"))
+		gomega.Expect(stdout).To(gomega.Equal(
+			"{\"allowed\": true, \"expected\": \"goal-mgr\", \"tier\": \"goal\", " +
+				"\"answerer\": \"goal-mgr\", \"reason\": \"the goal manager owns 'Task One'\"}\n"))
 	})
 
 	ginkgo.It("accepts --flag=value spellings", func() {
