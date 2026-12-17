@@ -60,39 +60,63 @@ func (s *Store) State() (string, string) {
 	return StoreReadable, ""
 }
 
-// recordSlug returns the filename token a key resolves to: the stored record's
-// own Slug when one matches the key as its event text or as its slug, else
-// Slugify(key).
+// normaliseKey trims and collapses whitespace the way Slugify does, so a key
+// and the same event text with different spacing name the same watch.
+func normaliseKey(key string) string {
+	return strings.Join(strings.Fields(key), " ")
+}
+
+// Path is the watch file for one key: a stored slug resolves to its own file by
+// a single stat; an event text resolves to the record that carries it (its
+// stored slug); anything else falls back to the file Slugify(key) would create.
 //
-// A re-parked watch keeps its original slug while its Event text changes, so the
-// event text alone no longer derives the filename — every file operation must
-// find the record by its stored slug or the record becomes unreachable by its
-// own event text (a second re-park would mint a duplicate file, and release by
-// slug or event text would miss it).
-func (s *Store) recordSlug(key string) (string, error) {
-	normalised := strings.Join(strings.Fields(key), " ")
+// ⚠️ A re-parked watch keeps its original slug while its Event text changes, so
+// the event text alone no longer derives the filename. Looking the record up by
+// its stored slug (or by its current event text) is what keeps the record
+// reachable after a re-park; a pure Slugify(event) would miss the file, mint a
+// duplicate on a second re-park, and break release.
+func (s *Store) Path(key string) (string, error) {
+	normalised := normaliseKey(key)
 	if normalised == "" {
 		return "", ErrEmptyEventKey
+	}
+	direct := filepath.Join(s.Dir, normalised+".json")
+	if _, statErr := os.Stat(direct); statErr == nil {
+		return direct, nil
 	}
 	records, _ := s.All()
 	for _, record := range records {
 		if record.Slug == "" {
 			continue
 		}
-		if record.Event == normalised || record.Slug == normalised {
-			return record.Slug, nil
+		if normaliseKey(record.Event) == normalised {
+			return filepath.Join(s.Dir, record.Slug+".json"), nil
 		}
 	}
-	return Slugify(key)
-}
-
-// Path is the watch file for one event key.
-func (s *Store) Path(key string) (string, error) {
-	slug, err := s.recordSlug(key)
+	slug, err := Slugify(key)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(s.Dir, slug+".json"), nil
+}
+
+// Find returns the stored watch a key names — by its stored slug or by its
+// event text — or nil when none does.
+//
+// A caller that resolves an existing record should use the record's stored Slug
+// as its key: the event text is rewritten on every re-park, the slug never is.
+func (s *Store) Find(key string) *Watch {
+	normalised := normaliseKey(key)
+	if normalised == "" {
+		return nil
+	}
+	records, _ := s.All()
+	for _, record := range records {
+		if record.Slug == normalised || normaliseKey(record.Event) == normalised {
+			return record
+		}
+	}
+	return nil
 }
 
 // Read returns one watch, or WatchMissingError naming the keys that DO exist.
@@ -219,7 +243,10 @@ func (s *Store) FindDueBySubject(subject string, now time.Time) *Watch {
 			continue
 		}
 		when, err := ParseInstant(record.RecheckAt, "recheck_at")
-		if err != nil || when.After(now) {
+		// An unparseable recheck_at is treated as DUE here, matching
+		// registerLocked's heldInstant nil-means-due rule, so a malformed record
+		// is reused rather than left behind as a second watch.
+		if err == nil && when.After(now) {
 			continue
 		}
 		if found == nil || when.After(foundAt) {
@@ -244,7 +271,7 @@ func (s *Store) FindDueBySubject(subject string, now time.Time) *Watch {
 // An unknown key is returned unchanged, because `register` legitimately creates
 // one; `release` refuses it at `Read`.
 func (s *Store) Resolve(key string) (string, error) {
-	normalised := strings.Join(strings.Fields(key), " ")
+	normalised := normaliseKey(key)
 	records, _ := s.All()
 	// A slug names the record directly; return its stored event text. Checked
 	// first because a re-parked record's event text no longer slugifies to its
@@ -255,7 +282,7 @@ func (s *Store) Resolve(key string) (string, error) {
 		}
 	}
 	for _, record := range records {
-		if record.Event == normalised {
+		if normaliseKey(record.Event) == normalised {
 			return normalised, nil
 		}
 	}
@@ -275,14 +302,14 @@ func (s *Store) Resolve(key string) (string, error) {
 // here, not an exotic one, so an unlocked cycle loses a membership and the second
 // session is silently dropped from the watch it just joined.
 func (s *Store) WithLock(ctx context.Context, key string, fn func() error) error {
-	slug, err := s.recordSlug(key)
+	path, err := s.Path(key)
 	if err != nil {
 		return err
 	}
 	if mkErr := os.MkdirAll(s.Dir, 0o750); mkErr != nil {
 		return errors.Wrap(ctx, mkErr, "create state dir "+s.Dir)
 	}
-	lockPath := filepath.Join(s.Dir, slug+".lock")
+	lockPath := strings.TrimSuffix(path, ".json") + ".lock"
 	handle, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if openErr != nil {
 		return errors.Wrap(ctx, openErr, "open lock "+lockPath)

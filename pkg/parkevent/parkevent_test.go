@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -353,21 +354,35 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 	var dir string
 	var now time.Time
 	var deps *Deps
+	var taskPath string
+	var calls [][]string
 
 	ginkgo.BeforeEach(func() {
 		dir = ginkgo.GinkgoT().TempDir()
 		now = time.Date(2026, 12, 13, 22, 33, 0, 0, time.UTC)
-		taskPath := filepath.Join(dir, "Some Task.md")
+		taskPath = filepath.Join(dir, "Some Task.md")
 		gomega.Expect(os.WriteFile(taskPath, []byte("# Impact\n\n# Progress\n"), 0o644)).To(gomega.Succeed())
+		calls = nil
 		deps = &Deps{
 			Now:      func() time.Time { return now },
 			Store:    &Store{Dir: dir},
 			Liveness: func(ctx context.Context, sessionID string) string { return "no" },
 			VaultCLI: func(ctx context.Context, args ...string) (string, string, int, error) {
+				calls = append(calls, append([]string{}, args...))
 				return `{"file_path":"` + taskPath + `"}`, "", 0, nil
 			},
 		}
 	})
+
+	lastFieldValue := func(field string) string {
+		value := ""
+		for _, call := range calls {
+			if len(call) >= 5 && call[0] == "task" && call[1] == "set" && call[3] == field {
+				value = call[4]
+			}
+		}
+		return value
+	}
 
 	register := func(event string, recheck string, subject string, session string) int {
 		var stdout, stderr bytes.Buffer
@@ -600,5 +615,101 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 		gomega.Expect(records).To(gomega.HaveLen(1))
 		gomega.Expect(records[0].Subject).To(gomega.Equal("task:Some Task"))
 		gomega.Expect(records[0].ReparkCount).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("keeps park_event resolvable and stacks no second later-line across two task re-park cycles", func() {
+		run := func(event string, recheck string) int {
+			var stdout, stderr bytes.Buffer
+			return RunCLI(context.Background(), deps, []string{
+				"register",
+				"--task", "Some Task",
+				"--event", event,
+				"--recheck", recheck,
+				"--session", "session-a",
+			}, &stdout, &stderr)
+		}
+		e1 := "wait on the deploy window 2026-12-14T18:00+01:00"
+		e2 := "wait on the deploy window 2026-12-14T20:00+01:00"
+		e3 := "wait on the deploy window 2026-12-14T22:00+01:00"
+		gomega.Expect(run(e1, "2026-12-14T18:00:00+01:00")).To(gomega.Equal(ExitOK))
+
+		now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+		gomega.Expect(run(e2, "2026-12-14T20:00:00+01:00")).To(gomega.Equal(ExitOK))
+
+		// 20:00+01:00 is 19:00Z; the second watch has come due and the new
+		// re-check (22:00+01:00 = 21:00Z) is still in the future.
+		now = time.Date(2026, 12, 14, 20, 30, 0, 0, time.UTC)
+		gomega.Expect(run(e3, "2026-12-14T22:00:00+01:00")).To(gomega.Equal(ExitOK))
+
+		records, _ := deps.Store.All()
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].ReparkCount).To(gomega.Equal(2))
+		parkEvent := lastFieldValue("park_event")
+		gomega.Expect(parkEvent).To(gomega.Equal(e3))
+		found := deps.Store.Find(parkEvent)
+		gomega.Expect(found).NotTo(gomega.BeNil(), "park_event must resolve to the watch")
+		gomega.Expect(found.Slug).To(gomega.Equal(records[0].Slug))
+
+		payload, err := os.ReadFile(taskPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		text := string(payload)
+		gomega.Expect(strings.Count(text, "later (on ")).To(gomega.Equal(1), "one later-line, not one per cycle")
+		gomega.Expect(text).To(gomega.ContainSubstring("later (on " + e3 + ")"))
+		gomega.Expect(text).NotTo(gomega.ContainSubstring("later (on " + e1 + ")"))
+	})
+
+	ginkgo.It("serialises two concurrent re-parks of one due subject onto one record", func() {
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
+			"2026-12-14T18:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+		now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+		var wg sync.WaitGroup
+		for _, event := range []string{
+			"the AI Character Studio topic's defer_date 2026-12-14T20:00+01:00 comes due",
+			"the AI Character Studio topic's defer_date 2026-12-14T21:00+01:00 comes due",
+		} {
+			wg.Add(1)
+			go func(event string) {
+				defer wg.Done()
+				register(event, "2026-12-14T20:00:00+01:00", "topic:AI Character Studio", "session-a")
+			}(event)
+		}
+		wg.Wait()
+		records, _ := deps.Store.All()
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].ReparkCount).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("emits subject in list --json only for watches that carry one", func() {
+		gomega.Expect(register(
+			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
+			"2026-12-14T18:00:00+01:00",
+			"topic:AI Character Studio",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(context.Background(), deps, []string{"list", "--json"}, &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"subject": "topic:AI Character Studio"`))
+
+		plainDeps := &Deps{
+			Now:      deps.Now,
+			Store:    &Store{Dir: ginkgo.GinkgoT().TempDir()},
+			Liveness: deps.Liveness,
+			VaultCLI: deps.VaultCLI,
+		}
+		var plain, plainErr bytes.Buffer
+		code = RunCLI(context.Background(), plainDeps, []string{
+			"register", "--event", "deploy window", "--recheck", "2026-12-14T18:00:00+01:00",
+			"--session", "session-a",
+		}, &plain, &plainErr)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		plain.Reset()
+		code = RunCLI(context.Background(), plainDeps, []string{"list", "--json"}, &plain, &plainErr)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		gomega.Expect(plain.String()).NotTo(gomega.ContainSubstring(`"subject"`))
 	})
 })

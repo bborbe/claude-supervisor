@@ -221,6 +221,13 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	if key != normalisedEvent {
 		eventText = key
 	}
+	// The record's stored Slug is its stable identity: the event text is rewritten
+	// on every re-park, the slug never is. Carry the slug as the key so the lock,
+	// the read and the write all name the same file even if a concurrent re-park
+	// rewrites the event text while this call waits for the lock.
+	if existing := deps.Store.Find(key); existing != nil && existing.Slug != "" {
+		key = existing.Slug
+	}
 	reusing := false
 	if subject != "" {
 		// An exact event-key match keeps the join path. Only a NEW event text —
@@ -229,8 +236,8 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 		if _, readErr := deps.Store.Read(ctx, key); readErr != nil {
 			var missing WatchMissingError
 			if errors.As(readErr, &missing) {
-				if due := deps.Store.FindDueBySubject(subject, deps.Now()); due != nil && due.Event != "" {
-					key = due.Event
+				if due := deps.Store.FindDueBySubject(subject, deps.Now()); due != nil && due.Slug != "" {
+					key = due.Slug
 					reusing = true
 				}
 			}
@@ -292,6 +299,7 @@ func registerLocked(
 	}
 	created := record == nil
 	reparked := false
+	previousEvent := ""
 	if created {
 		record = &Watch{
 			Event:       event,
@@ -304,6 +312,7 @@ func registerLocked(
 			Subject:     subject,
 		}
 	} else {
+		previousEvent = record.Event
 		held := heldInstant(record.RecheckAt)
 		// A watch whose re-check has passed is DUE: the cycle it recorded has
 		// come due, so a register against it is a RE-PARK of that subject, not a
@@ -343,13 +352,13 @@ func registerLocked(
 		return nil, err
 	}
 	if task != "" {
-		if err := writeTaskKey(ctx, deps.VaultCLI, task, key, record.RecheckAt, vault, action, deps.Now()); err != nil {
+		if err := writeTaskKey(ctx, deps.VaultCLI, task, event, previousEvent, record.RecheckAt, vault, action, deps.Now()); err != nil {
 			return nil, err
 		}
 	}
 	result := &registerResult{record: record, created: created}
 	if reparked {
-		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, key, record.RecheckAt, vault, task, action, deps.Now())
+		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, event, previousEvent, record.RecheckAt, vault, task, action, deps.Now())
 		if moveErr != nil {
 			result.moved = moved
 			return result, moveErr
