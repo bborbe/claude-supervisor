@@ -5,11 +5,15 @@
 package pkg
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
+	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -317,5 +321,88 @@ var _ = ginkgo.Describe("readStableTabHookState", func() {
 		gomega.Expect(state.heartbeat).NotTo(gomega.BeNil())
 		gomega.Expect(state.heartbeat.State).To(gomega.Equal("busy"))
 		gomega.Expect(state.signature).To(gomega.Equal(tabWriter.signature("tab-1")))
+	})
+})
+
+// refusingRecordWriter refuses one token with ErrNotSessionWriter (the store's
+// 403) and accepts every other, recording the accepted posts.
+type refusingRecordWriter struct {
+	refused string
+	mutex   sync.Mutex
+	posts   []recordedPost
+	seen    chan struct{}
+}
+
+func (w *refusingRecordWriter) Post(_ context.Context, token string, record ObservedRecord) error {
+	if token == w.refused {
+		return fmt.Errorf(
+			"session record write for %q was refused: %w", record.SessionID, ErrNotSessionWriter,
+		)
+	}
+	w.mutex.Lock()
+	w.posts = append(w.posts, recordedPost{token: token, record: record})
+	w.mutex.Unlock()
+	select {
+	case w.seen <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (w *refusingRecordWriter) snapshot() []recordedPost {
+	w.mutex.Lock()
+	defer w.mutex.Unlock()
+	out := make([]recordedPost, len(w.posts))
+	copy(out, w.posts)
+	return out
+}
+
+var _ = ginkgo.Describe("TabRecordWriter token re-bind on 403", func() {
+	// ⚠️ A 403 means the binding this writer holds was replaced. Retrying the
+	// old token can never succeed; without a re-bind the session stays refused
+	// until a daemon restart (measured: f196f0e1 42 refusal lines over 32 min,
+	// 5537e816 164 over 4.5 h, both healed only by a restart).
+	ginkgo.It("re-binds the token on a 403 refusal and posts again with the new one", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		var buf bytes.Buffer
+		previous := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(previous)
+
+		writer := &refusingRecordWriter{refused: "tok-1", seen: make(chan struct{}, 8)}
+		var binds atomic.Int32
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) {
+				return fmt.Sprintf("tok-%d", binds.Add(1)), nil
+			},
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() []recordedPost {
+			return writer.snapshot()
+		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+
+		gomega.Expect(writer.snapshot()[0].token).To(gomega.Equal("tok-2"))
+		gomega.Expect(binds.Load()).To(gomega.Equal(int32(2)))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("tab session tab-1 record post refused (403)"))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("tab session tab-1 record token re-bound after 403 refusal"))
+		gomega.Expect(buf.String()).NotTo(gomega.ContainSubstring("record post failed"))
 	})
 })

@@ -18,6 +18,7 @@ var _ = ginkgo.Describe("FileSubjectReader", func() {
 		ctx      context.Context
 		subjects string
 		state    string
+		vault    string
 		reader   *FileSubjectReader
 	)
 
@@ -26,9 +27,13 @@ var _ = ginkgo.Describe("FileSubjectReader", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		subjects = filepath.Join(dir, "worker-manager")
 		state = filepath.Join(dir, "sweep-gate")
+		vault = ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(subjects, 0o755)).To(gomega.Succeed())
 		gomega.Expect(os.MkdirAll(state, 0o755)).To(gomega.Succeed())
-		reader = NewFileSubjectReader(subjects, state)
+		reader = NewFileSubjectReader(subjects,
+			fixedVaultLister{vaults: []Vault{{Name: "v", Path: vault}}},
+			subjectStatePages{dir: vault},
+		)
 	})
 
 	writeSubject := func(session, body string) {
@@ -62,7 +67,7 @@ var _ = ginkgo.Describe("FileSubjectReader", func() {
 		gomega.Expect(subject).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("reports not-stopped when no marker exists on any tier", func() {
+	ginkgo.It("reports not-stopped when no page says running: false", func() {
 		marker, stopped, err := reader.Stopped(ctx, "personal work")
 
 		gomega.Expect(err).To(gomega.BeNil())
@@ -70,29 +75,70 @@ var _ = ginkgo.Describe("FileSubjectReader", func() {
 		gomega.Expect(marker).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("finds the marker on every tier, and names the file it found", func() {
-		for _, branch := range standdownBranches {
-			marker := branch + "--personal-work.stopped"
-			gomega.Expect(
-				os.WriteFile(filepath.Join(state, marker), []byte("x"), 0o644),
-			).To(gomega.Succeed())
+	ginkgo.It("finds the running: false page on every tier and names the page", func() {
+		for _, folder := range []string{"24 Goals", "23 Topics", "25 Tasks"} {
+			gomega.Expect(writePage(vault, folder, "Personal Work", "---\nrunning: false\n---\n")).
+				To(gomega.Succeed())
 
 			found, stopped, err := reader.Stopped(ctx, "Personal Work")
 
 			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(stopped).To(gomega.BeTrue())
-			gomega.Expect(found).To(gomega.Equal(marker))
+			gomega.Expect(found).To(gomega.HaveSuffix("Personal Work.md"))
 
-			gomega.Expect(os.Remove(filepath.Join(state, marker))).To(gomega.Succeed())
+			gomega.Expect(os.Remove(filepath.Join(vault, folder, "Personal Work.md"))).
+				To(gomega.Succeed())
 		}
 	})
 
-	ginkgo.It("fails CLOSED when the state dir cannot be read", func() {
-		// A stat error that is not "not found" must not read as "no marker": that
-		// would adopt a worker whose subject the operator stood down.
-		file := filepath.Join(ginkgo.GinkgoT().TempDir(), "not-a-dir")
-		gomega.Expect(os.WriteFile(file, []byte("x"), 0o600)).To(gomega.Succeed())
-		broken := NewFileSubjectReader(subjects, file)
+	ginkgo.It("matches the folded subject against a mixed-case page title", func() {
+		gomega.Expect(writePage(vault, "24 Goals", "Personal Work", "---\nrunning: false\n---\n")).
+			To(gomega.Succeed())
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("ignores a planted marker when the page says running: true", func() {
+		gomega.Expect(writePage(vault, "24 Goals", "Personal Work", "---\nrunning: true\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(state, "goal--personal-work.stopped"), []byte("x"), 0o644,
+		)).To(gomega.Succeed())
+
+		_, stopped, err := reader.Stopped(ctx, "Personal Work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("ignores a planted marker when the page has no running field", func() {
+		gomega.Expect(writePage(vault, "24 Goals", "Personal Work", "---\nstatus: next\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(state, "goal--personal-work.stopped"), []byte("x"), 0o644,
+		)).To(gomega.Succeed())
+
+		_, stopped, err := reader.Stopped(ctx, "Personal Work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("ignores a legacy stopped field when the page has no running field", func() {
+		gomega.Expect(writePage(vault, "24 Goals", "Personal Work", "---\nstopped: true\n---\n")).
+			To(gomega.Succeed())
+
+		_, stopped, err := reader.Stopped(ctx, "Personal Work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("fails CLOSED when the vault list cannot be read", func() {
+		broken := NewFileSubjectReader(subjects, failingVaultLister{}, subjectStatePages{dir: vault})
 
 		_, stopped, err := broken.Stopped(ctx, "personal work")
 

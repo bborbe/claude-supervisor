@@ -62,7 +62,7 @@ The two counters beyond `stuck` are the ones this command previously could not s
 - **`finished-but-open` (`f`)** — sessions whose 3.1 evidence holds but which are **still
   live**: the close refused, or the headless branch was skipped. Measured 2026-10-29: five
   such workers had been alive 2 h–13 h, each counted as a healthy idle session on every sweep.
-  Every one of these is a `close-worker.py` refusal that was reported as a skip instead of
+  Every one of these is a `close-worker` refusal that was reported as a skip instead of
   being taken to the headless branch.
 
 ⚠️ **`u` and `f` are computed from a fresh read, never carried forward from the act phase.** A
@@ -106,7 +106,7 @@ become an OPERATOR card and appears there instead. That is why the row carries n
 own: the record, not the count, is what makes it legitimate.
 
 **A STUCK tab row counts as driven only on `pane:*`.** Its wake path (`commands/steps/fleet-triage-render.md`
-§ Drove) must read `pane:<resolution>`, meaning `pane-wake.py --send` returned `delivered`. A tab
+§ Drove) must read `pane:<resolution>`, meaning `claude-wrapper pane-wake --send` returned `delivered`. A tab
 row whose only action was `sendmessage` stays in `STUCK`, because that message was never read. A
 `none:<skip>` row stays STUCK unless the skip names a valid wait: `skip:operator-ask` or
 `skip:open-card` → it belongs in OPERATOR with its card; `skip:machine-wait` or

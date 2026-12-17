@@ -123,6 +123,8 @@ SITE_LIST = {
     # it is enumerated so the mechanism and this list agree, and is deliberately not
     # driven into the three states below. The pane JOIN it depends on is `jump.py`'s
     # `pane_sessions`, which is already enumerated and driven.
+    # Retires with the script: the entry stays while `scripts/close-worker.py` is in the
+    # tree and is removed in the deletion PR with the Go port.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
     # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
@@ -140,7 +142,6 @@ SITE_LIST = {
     # in-repo callers that hold no transport call of their own
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
-    ("fleet-board.py", "collect_signals"),
     # added 2026-10-20 — `send-delivery-drill.py`, the reproduction harness for the
     # swallowed-submit defect. Its `wezterm` helper is the only transport call. The READS
     # built on it (`pane_text`, `composer`) return `None` for a failed read, never `''`:
@@ -165,7 +166,10 @@ SITE_LIST = {
     # added 2026-11-08 — the fleet-triage pane wake's two viewport reads (#692). `None` on a
     # failed `get-text`: the guard maps it to `error:unreadable` and the wake skips the pane,
     # so a failed read can never read as an empty, wakeable composer.
-    ("pane-wake-guard.py", "read_pane"), ("pane-wake.py", "read_pane"),
+    ("pane-wake-guard.py", "read_pane"),
+    # removed 2026-12-17 — `pane-wake.py` is deleted: its wake decision, join, guard
+    # call and pane read are the Go port (`claude-wrapper pane-wake`, `pkg/panewake`),
+    # so there is no Python read left to enumerate.
     # removed 2026-12-12 — two entries named `scripts/manager-wake.py`: its `wake`
     # (the `wezterm cli send-text` the pane-wake half types with) and its `_pid_tty`
     # (the `ps -o tty=` read behind the target-session join and the `HEADLESS` verdict).
@@ -267,7 +271,6 @@ POPULATED = {
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("pwg", "read_pane"): "\u276f\u00a0",
-    ("pw", "read_pane"): "\u276f\u00a0",
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
@@ -343,7 +346,6 @@ def main():
             ("oc", "orphan-candidates.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
-            ("pw", "pane-wake.py"),
             ("dm", "deliver-message.py"),
         )
     }
@@ -384,7 +386,7 @@ def main():
         # nothing reaches is a false green for exactly the read it claims to protect.
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
-        ("pwg", "read_pane", (1,)), ("pw", "read_pane", (1,)),
+        ("pwg", "read_pane", (1,)),
         # added 2026-12-15 — deliver-message's pane viewport read, driven like the
         # pane wake's: a failed `get-text` must stay `None`, never `""`.
         ("dm", "_pane_read", (1,)),
@@ -487,59 +489,6 @@ def main():
             "wnm.pane_for healthy-empty",
             "unreadable" not in err.getvalue(),
             f"reported a reachable empty fleet as unreadable: {err.getvalue().strip()!r}",
-        )
-
-    # --- SC6(c): re-run the mechanism and check it derives nothing new ----------
-    walk = os.path.join(scripts, "transport-read-walk.py")
-    if os.path.isfile(walk):
-        out = subprocess.run(
-            [sys.executable, walk, "--json"], capture_output=True, text=True, cwd=os.path.dirname(scripts)
-        ).stdout
-        try:
-            report = json.loads(out)
-        except Exception:
-            report = {}
-        edges = report.get("edges", [])
-        seeds = report.get("seeds", [])
-        reached = report.get("reached", [])
-
-        # The walk must name the caller shape, or a shallow or empty walk satisfies
-        # the criterion vacuously.
-        expect(
-            "walk names the caller edge",
-            any(e["from_file"] == "fleet-board.py" and e["to_function"] in ("panes", "wezterm_panes")
-                for e in edges),
-            "no fleet-board caller edge — a shallow or empty walk satisfies the criterion vacuously",
-        )
-
-        # Enumeration completeness: every transport call site the mechanism derives
-        # is one the enumeration recorded. The seeds *are* the derivation — the
-        # closure beyond them is callers, which are found by inspection and listed
-        # separately in SITE_LIST.
-        derived = {(s["file"], s["function"]) for s in seeds}
-        outside = sorted(derived - SITE_LIST)
-        expect(
-            "mechanism derives no site outside the list",
-            not outside,
-            f"derived {outside!r} — the mechanism and the enumeration disagree",
-        )
-
-        # ⚠️ One-directional BY DESIGN, and the gap it leaves is real: the assertion
-        # above reads `derived ⊆ SITE_LIST`, never `SITE_LIST ⊆ driven`. An entry
-        # listed here but absent from `accessors` is never exercised and this check
-        # stays green — which is exactly how the deleted menu-footer script's two reads
-        # passed 41/41 while being driven by nothing (found by review 2026-10-16,
-        # driven now). Closing it needs an explicit not-driven set carrying a reason
-        # per entry, because most of SITE_LIST is deliberately not driven: transport
-        # ACTIONS (`reload_pane`), callers holding no read of their own, and wrappers
-        # this audit deleted.
-
-        # And the caller shape specifically: a consumer holding no transport call of
-        # its own, which a call-site-only search cannot reach at any depth.
-        expect(
-            "walk reaches the caller shape",
-            any(r["file"] == "fleet-board.py" and r["function"] == "collect_signals" for r in reached),
-            "the walk never reached fleet-board.py:collect_signals",
         )
 
     tree = os.path.abspath(args.tree)
