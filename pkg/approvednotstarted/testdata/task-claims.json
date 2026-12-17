@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "claims": {
+    "vault/Claimed Approved Task": {
+      "claimed_at": "2026-10-30T06:05:00Z",
+      "manager": "Sample Topic Manager",
+      "task": "Claimed Approved Task",
+      "vault": "vault",
+      "worker_session_id": ""
+    },
+    "other/Claimed Approved Task": {
+      "claimed_at": "2026-10-30T06:05:00Z",
+      "manager": "Other",
+      "task": "Claimed Approved Task",
+      "vault": "other",
+      "worker_session_id": "zzz"
+    }
+  }
+}

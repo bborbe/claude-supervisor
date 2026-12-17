@@ -83,6 +83,13 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 	}
 }
 
+// ColourCensus returns `session id -> colour` from the colour census over the
+// SAME directories the board reads, or an empty map when nothing can be read.
+// An empty map is "not recorded", never "no managers".
+func ColourCensus(ctx context.Context) map[string]string {
+	return defaultColours(ctx)
+}
+
 // defaultColours runs the colour census over the SAME directories the board reads.
 //
 // `fleetcolours.Config` defaults its two dirs to the real `~/.claude` paths with no
