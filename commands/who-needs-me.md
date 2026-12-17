@@ -11,6 +11,7 @@ argument-hint: "[--jump N]"
 Read the attention endpoint and print the rendered feed:
 
 ```bash
+if [ -n "${ARGUMENTS:-}" ]; then python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py" $ARGUMENTS; exit $?; fi
 base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${CLAUDE_CODE_SESSION_ID:-}"; if feed=$(curl -fsS --max-time 15 "$base/api/1.0/who-needs-me") && [ -n "$feed" ]; then printf '%s' "$feed" | jq -r --arg me "$me" '
   . as $f |
   def norm: ((. // "") | gsub("\\s+"; " ") | gsub("^ +| +$"; ""));
@@ -18,11 +19,11 @@ base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${C
   def in_sec($name): (.item_id as $i | .dedup_key as $d | any($f[$name][]?; (.item_id == $i) or (.item_id == $d)));
   def pane_refs: ((.text // "") | [match("pane\\s*#?\\s*([0-9]+)"; "gi").captures[0].string]);
   def pane_col: if (.pane // "") != "" then .pane elif .headless then " hst" else "   ?" end;
-  def jump_line: if (.pane // "") != "" then "" elif (.headless // false) then "\n         headless — no pane to jump to; answer with the command below\n         answer: claude-wrapper attention-answer answer \(.item_id) --decision allow|deny" elif (.recorded_pane // "") != "" then "\n         unroutable — pane \(.recorded_pane) does not resolve to this session" else "\n         unroutable — no pane recorded for this item" end;
+  def jump_line: if (.pane // "") != "" then "\n         wezterm cli activate-pane --pane-id \(.pane)" elif (.headless // false) then "\n         headless — no pane to jump to; answer with the command below\n         answer: claude-wrapper attention-answer answer \(.item_id) --decision allow|deny" elif (.recorded_pane // "") != "" then "\n         unroutable — pane \(.recorded_pane) does not resolve to this session" else "\n         unroutable — no pane recorded for this item" end;
   def srow: "  [\(if (.pane // "") != "" then .pane else " ?" end)] \(.age_seconds)s  \(.session_id)  \(.detail // "")";
   ([($f.items // [])[] | select(base_gate)] | map(select((in_sec("rendered_panels") or in_sec("reapable")) | not))) as $cand |
   ([$cand[] | (.pane // "") | select(. != "")] | unique) as $panes |
-  ([$cand[] | . as $it | select(any(($it | pane_refs)[]; . as $p | ($p != ($it.pane // "")) and (($panes | index($p)) != null)) | not)]) as $open |
+  ([$cand[] | . as $it | select(any(($it | pane_refs)[]; . as $p | ($p != ($it.pane // "")) and (($panes | index($p)) != null)) | not)] | sort_by(.age_seconds) | reverse) as $open |
   (if ($f.source // "store") != "store" or (($f.sources.store // "ok") != "ok") then "⚠️ PARTIAL READ — store \($f.sources.store // "unknown"), source \($f.source // "unknown"); ⟳ rows are not live" else empty end),
   "Needs you (\($open | length))",
   ($open[] | "  [\(pane_col)] \(.age_seconds // 0)s  \(if (.session_name // "") != "" then .session_name else "-" end)  \(.kind): \(((.text // "") | gsub("\n"; " "))[0:60])\(if .replayed then "  ⟳replay" else "" end)\(jump_line)"),
@@ -52,7 +53,7 @@ Only cards whose `target` is `operator` appear here. A card the controller addre
 - `Probably stuck` — sessions inside a single tool call longer than the threshold (20 min). Usually a PR watch or a build that overran.
 - `Idle` — turn ended, waiting for a prompt. Counted on the last line, never listed individually.
 
-A row's pane column carries the endpoint's resolved, owned pane id **when that pane is provably the session's own**. When it is not, the row is one of two shapes:
+A row's pane column carries the endpoint's resolved, owned pane id **when that pane is provably the session's own**, and the row then ends with its `wezterm cli activate-pane --pane-id N` line. When it is not, the row is one of two shapes:
 
 - **`[ hst]`** — a headless worker, which owns no pane by construction. The row reads `headless — no pane to jump to; answer with the command below` and then carries an `answer:` line naming the `claude-wrapper attention-answer answer <item_id> --decision allow|deny` command that clears the gate. There is no pane to jump to, so that line is the handover.
 - **`[   ?]`** — a row with no pane *and* nothing to answer (a replayed log row, or one kept because the pane list was unreadable). It reads `unroutable — no pane recorded for this item` and carries no handover: it may be an exited session, and the feed does not claim otherwise.
