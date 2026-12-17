@@ -1,0 +1,258 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package stalledtabs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+)
+
+// Refusal tokens the dry-run probe prints, matching `scripts/restart-worker.py`.
+const (
+	dryRunUnknownSessionID = "unknown-session-id"
+	dryRunAmbiguousPID     = "ambiguous-pid"
+	dryRunBusyTarget       = "busy-target"
+	dryRunHeldSession      = "held-session"
+	dryRunCannotTell       = "cannot-tell"
+	dryRunWouldRestart     = "would-restart"
+)
+
+// dryRunRefusal is the Go home of `restart-worker.py <session_id> --reason lapse --dry-run`:
+// the guard probe that prints the refusal token (or `would-restart`) and signals nothing.
+// It returns the stdout text and the exit code the script would have produced.
+func dryRunRefusal(ctx context.Context, sessionID string) (string, int) {
+	entries, ok := sessionidentity.NewRegistry("").ReadEntries()
+	if !ok {
+		return dryRunRefuse(dryRunCannotTell, "the registry is unreadable"), 1
+	}
+	target, token := resolveOwnedTarget(entries, sessionID)
+	switch token {
+	case dryRunUnknownSessionID:
+		return dryRunRefuse(dryRunUnknownSessionID, "the registry does not list the id"), 1
+	case dryRunAmbiguousPID:
+		return dryRunRefuse(dryRunAmbiguousPID, "two live records claim the id"), 1
+	}
+	status := recordStatus(target.data)
+	if status != "" && status != "idle" {
+		return dryRunRefuse(dryRunBusyTarget, "the target is mid-turn (status "+status+")"), 1
+	}
+	if reason := heldReason(sessionID); reason != "" {
+		return dryRunRefuse(dryRunHeldSession, "held: "+reason), 1
+	}
+	return dryRunWouldRestart + "\n", 0
+}
+
+// dryRunRefuse renders the script's refusal shape: the token line, then the sentence.
+func dryRunRefuse(reason, detail string) string {
+	return fmt.Sprintf("%s\n❌ %s: %s\n", reason, reason, detail)
+}
+
+// resolvedTarget is the one registry record that owns a session id.
+type resolvedTarget struct {
+	path string
+	data map[string]any
+}
+
+// resolveOwnedTarget mirrors `restart-worker.py`'s `resolve_owned_target`: several entries
+// for one id resolve to the only live pid, or to the one live descendant, and refuse
+// ambiguous-pid otherwise.
+func resolveOwnedTarget(entries []sessionidentity.Record, sid string) (resolvedTarget, string) {
+	matches := make([]sessionidentity.Record, 0, 1)
+	for _, entry := range entries {
+		if sessionIDOf(entry.Data) == sid {
+			matches = append(matches, entry)
+		}
+	}
+	if len(matches) == 0 {
+		return resolvedTarget{}, dryRunUnknownSessionID
+	}
+	if len(matches) == 1 {
+		return resolvedTarget{path: matches[0].Path, data: matches[0].Data}, ""
+	}
+	live := make([]sessionidentity.Record, 0, len(matches))
+	for _, match := range matches {
+		if pidAlive(match.Data["pid"]) {
+			live = append(live, match)
+		}
+	}
+	if len(live) == 1 {
+		return resolvedTarget{path: live[0].Path, data: live[0].Data}, ""
+	}
+	if len(live) < 2 {
+		return resolvedTarget{}, dryRunAmbiguousPID
+	}
+	ancestors := map[string]bool{}
+	for _, rec := range live {
+		for _, other := range live {
+			if other.Path == rec.Path {
+				continue
+			}
+			if isAncestor(pidOf(rec.Data), pidOf(other.Data)) {
+				ancestors[rec.Path] = true
+			}
+		}
+	}
+	descendants := make([]sessionidentity.Record, 0, len(live))
+	for _, rec := range live {
+		if !ancestors[rec.Path] {
+			descendants = append(descendants, rec)
+		}
+	}
+	if len(descendants) == 1 {
+		return resolvedTarget{path: descendants[0].Path, data: descendants[0].Data}, ""
+	}
+	return resolvedTarget{}, dryRunAmbiguousPID
+}
+
+// sessionIDOf reads a record's sessionId as a string, or "".
+func sessionIDOf(data map[string]any) string {
+	value, _ := data["sessionId"].(string)
+	return value
+}
+
+// pidOf reads a record's pid as an int, or 0.
+func pidOf(data map[string]any) int {
+	pid, _ := pidInt(data["pid"])
+	return pid
+}
+
+// pidAlive reports whether pid names a running process. EPERM is a live process this user
+// does not own; folding it into "dead" would make a sibling user's session look gone.
+func pidAlive(value any) bool {
+	pid, ok := pidInt(value)
+	if !ok || pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	if err == nil {
+		return true
+	}
+	return err == syscall.EPERM
+}
+
+// pidInt accepts a JSON integer pid (a bool or fractional number is not one).
+func pidInt(value any) (int, bool) {
+	number, ok := value.(float64)
+	if !ok {
+		return 0, false
+	}
+	if number != math.Trunc(number) || number > math.MaxInt32 || number < math.MinInt32 {
+		return 0, false
+	}
+	return int(number), true
+}
+
+// parentPid returns pid's parent, 0 when the query reported none, or 0 when unreadable.
+func parentPid(pid int) int {
+	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0
+	}
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		return 0
+	}
+	parent, err := strconv.Atoi(text)
+	if err != nil {
+		return 0
+	}
+	return parent
+}
+
+// isAncestor reports whether ancestorPid sits anywhere above descendantPid.
+func isAncestor(ancestorPid, descendantPid int) bool {
+	seen := map[int]bool{}
+	pid := parentPid(descendantPid)
+	for pid > 1 && !seen[pid] {
+		if pid == ancestorPid {
+			return true
+		}
+		seen[pid] = true
+		pid = parentPid(pid)
+	}
+	return false
+}
+
+// recordStatus reads the record's status, trimmed, or "" when absent.
+func recordStatus(data map[string]any) string {
+	raw, ok := data["status"]
+	if !ok || raw == nil {
+		return ""
+	}
+	switch typed := raw.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	case bool:
+		if !typed {
+			return ""
+		}
+		return strings.TrimSpace(strconv.FormatBool(typed))
+	case float64:
+		if typed == 0 {
+			return ""
+		}
+		return strings.TrimSpace(strconv.FormatFloat(typed, 'g', -1, 64))
+	}
+	return strings.TrimSpace(fmt.Sprint(raw))
+}
+
+// heldReason reads the hold's reason for sessionID from the holds store, or "" when the
+// session is not held. A missing or corrupt store reads as nothing held, matching the
+// script's fail-open direction.
+func heldReason(sessionID string) string {
+	if sessionID == "" {
+		return ""
+	}
+	path := os.Getenv("SUPERVISOR_SESSION_HOLDS")
+	if path == "" {
+		path = filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var doc map[string]any
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	holds, ok := doc["holds"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	entry, ok := holds[sessionID].(map[string]any)
+	if !ok {
+		return ""
+	}
+	if reason, ok := entry["reason"]; ok && reason != nil {
+		switch typed := reason.(type) {
+		case string:
+			if typed != "" {
+				return typed
+			}
+		case bool:
+			if typed {
+				return "true"
+			}
+		case float64:
+			if typed != 0 {
+				return strconv.FormatFloat(typed, 'g', -1, 64)
+			}
+		}
+	}
+	return "held"
+}
