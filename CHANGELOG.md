@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.530.0
 
 - feat: **the pane routes carry `window_id` and a kill action.** `GET /api/1.0/panes` returns `window_id` per pane record (`pkg.PaneRecord.WindowID`), and `POST /api/1.0/panes/{pane_id}/kill` closes a pane through `PaneDriver.Kill` (`wezterm cli --no-auto-start kill-pane --pane-id`), resolving the pane against the live listing first so a stale id maps to 404. The kill route is documented in README's interaction table. Change set: `pkg/pane_driver.go`, `pkg/pane_driver_test.go`, `pkg/handler/panes.go`, `pkg/handler/panes_test.go`, `main.go`, `README.md`, `CHANGELOG.md`. Task: 7C4E2B1A-9D63-4F80-A5E2-3B7D91C06F48
 
