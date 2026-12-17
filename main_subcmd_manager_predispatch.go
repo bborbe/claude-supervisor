@@ -11,9 +11,9 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/managerpredispatch"
 )
 
-// `claude-wrapper manager-predispatch` — the staging and inspection slice of the
-// pre-dispatch gate helper. Registered through the shared dispatcher in
-// `main_subcommands.go`.
+// `claude-wrapper manager-predispatch` — the pre-dispatch gate helper (all CLI
+// modes plus the Go-only `--api` mode the Python callers use). Registered through
+// the shared dispatcher in `main_subcommands.go`.
 
 // init registers the helper with the subcommand dispatcher.
 func init() {
