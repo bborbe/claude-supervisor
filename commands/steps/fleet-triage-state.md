@@ -133,8 +133,8 @@ sessions only. Send it, wake the pane through `commands/steps/fleet-triage-act.m
 item 3 (a bare `SendMessage` reports as `sendmessage`, not a delivered nudge), and record the
 unarmed loop as the fleet finding it is.
 
-⚠️ **Never type into a pane except through `scripts/pane-wake.py`** — never a raw `wezterm cli
-send-text`. Unguarded typing turns a question into a menu selection.
+⚠️ **Never type into a pane except through `scripts/pane-wake.py`** — never a raw pane text
+POST. Unguarded typing turns a question into a menu selection.
 
 ⚠️ **A fleet session does not release another manager's gate — and this is mechanical, not
 just policy.** Two reasons, both measured 2026-10-29 by the manager that owns that path:
@@ -167,8 +167,10 @@ something specific by y, name it and I'll act on it"*, and the board called it w
 Read the pane for any row that is `idle` or older than ~20 minutes:
 
 ```bash
-wezterm cli get-text --pane-id <pane-id>
+curl -sS http://localhost:18090/api/1.0/panes/<pane-id>/text
 ```
+
+The pane's visible screen is the JSON `text` field of that response.
 
 ⚠️ **Never triage by position — no fixed `tail -N`, and never "the last non-empty line".**
 `commands/steps/round-readings.md:27` owns that rule and it applies here verbatim: every Claude
