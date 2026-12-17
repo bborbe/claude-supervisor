@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the answer-tier task index no longer pins full vault pages in the heap and refreshes incrementally from one shared cache.** `fleetsessions.readStamped` parses bytes and copies every retained capture (`firstSubmatch` → `firstBytesSubmatch`, `string([]byte)`), so `TaskMeta.Status/Phase/DeferDate` no longer pin the full page text (measured 660–930 MB live in `inuse_space` on pids 13136/47103, `v0.531.0`/`v0.532.0`); `TaskIndexCache` keeps a per-path `(name, size, mtime)` entry map and re-reads only changed pages instead of rebuilding all ~29,699 pages (~900 MB allocated per rebuild, measured 2.52 GB in 60 s on pid 47103), drops the `pageFingerprint` `strings.Builder`, and counts rebuilds (`Rebuilds()`); the daemon builds ONE cache in `startFleetFaces` and shares it across `ParkWake`, `RosterToolServer.AnswerTier` and `BoardDelivery` (`main.go`, `main_jobs.go`), the one-shot `answer-tier` subcommand passes `nil`; `/debug/task-index` gains `rebuilds`. Change set: `pkg/fleetsessions/fleetsessions.go`, `pkg/fleetsessions/task_index_cache.go`, `pkg/fleetsessions/task_index_cache_test.go`, `pkg/handler/task_index_stats.go`, `main.go`, `main_jobs.go`, `main_subcmd_answer_tier.go`, `CHANGELOG.md`. Task: 51d6137d-c4ff-4b77-a87a-8d8cdc484640
+
 ## v0.532.0
 
 - refactor: **`pkg/vaultapi_client.go` reads a goal's `topics` from the typed row projection instead of the frontmatter map.** `VaultAPIRow` gains `Topics []string` (vault-api serves it on `GoalItem` since v0.82.0; `TopicItem` carries none), `VaultAPIPage.TopicTags()` is deleted, and `main_subcmd_defer_teardown.go` reads `strings.Join(row.Topics, " ")`. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main_subcmd_defer_teardown.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3

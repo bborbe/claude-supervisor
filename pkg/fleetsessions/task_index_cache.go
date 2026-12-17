@@ -6,11 +6,13 @@ package fleetsessions
 
 import (
 	"context"
-	"fmt"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
-// TaskIndexCache memoises BuildTaskIndex while the pages it walked are unchanged.
+// TaskIndexCache memoises BuildTaskIndex while the pages it walked are unchanged
+// and re-reads only the pages that changed.
 //
 // The index is derived from every task and goal page in every vault: the walk
 // opens every page's head and reads a stamped page in full — ~2 700 files on
@@ -22,34 +24,59 @@ import (
 // `answer-tier probe ... unavailable: context deadline exceeded` repeating for
 // the parked sessions.
 //
-// A page's (path, size, mtime) triple is the fingerprint: unchanged triples mean
-// an unchanged index, so the walk reads page content again only when a page was
-// added, removed or written. The listing and the build come from ONE page list,
-// so a vault-api failure or a context deadline cannot leave a fingerprint from
-// one enumeration describing an index built from another.
+// A page's (path, name, size, mtime) quadruple is the entry key: unchanged
+// quadruples mean an unchanged page, so a refresh reads only the pages that were
+// added or written and drops the ones that vanished, instead of re-reading the
+// whole vault (measured 2026-12-17 on v0.531.0: ~29 700 pages, 402 MB,
+// ~900 MB allocated per full rebuild, one every ~35 s while the vault is written).
+// The listing and the rebuild come from ONE page list, so a vault-api failure or
+// a context deadline cannot leave an index built from a different enumeration.
 type TaskIndexCache struct {
 	// gate is a one-slot channel rather than a sync.Mutex so a caller waiting
-	// on another caller's build can still give up when its context ends.
-	gate        chan struct{}
-	fingerprint string
-	index       Index
-	built       bool
+	// on another caller's rebuild can still give up when its context ends.
+	gate    chan struct{}
+	entries map[string]cachedPage
+	index   Index
+	built   bool
+	// rebuilds counts how many times the index was rebuilt from the page list,
+	// for /debug/task-index so a refresh can be proven to have happened.
+	rebuilds atomic.Int64
+}
+
+// cachedPage is one page's parsed state keyed by its (name, size, mtime).
+type cachedPage struct {
+	name      string
+	size      int64
+	modTime   time.Time
+	sessionID string
+	stamped   bool
+	state     pageState
 }
 
 // NewTaskIndexCache builds an empty cache.
 func NewTaskIndexCache() *TaskIndexCache {
-	c := &TaskIndexCache{gate: make(chan struct{}, 1)}
+	c := &TaskIndexCache{
+		gate:    make(chan struct{}, 1),
+		entries: map[string]cachedPage{},
+	}
 	c.gate <- struct{}{}
 	return c
 }
 
-// Index returns the task index, rebuilding it only when the page fingerprint
-// changed since the last build.
+// Rebuilds returns how many times the index was rebuilt from the page list.
+func (c *TaskIndexCache) Rebuilds() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.rebuilds.Load()
+}
+
+// Index returns the task index, rebuilding it only when a page changed, was
+// added or was removed since the last build.
 //
-// Concurrent callers serialise on the build: the walk is CPU- and
-// allocation-heavy, and two probes arriving together must not double it. A
-// caller whose context ends while it waits returns an empty index instead of
-// blocking past its deadline.
+// Concurrent callers serialise on the build: the walk is allocation-heavy, and
+// two probes arriving together must not double it. A caller whose context ends
+// while it waits returns an empty index instead of blocking past its deadline.
 func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	select {
 	case <-ctx.Done():
@@ -60,31 +87,72 @@ func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	pages := listPageFiles(ctx, cfg)
 	if ctx.Err() != nil {
 		// A partial listing must not be cached as the whole vault set: its
-		// fingerprint would match only itself, and the next call would trust it.
+		// entries would match only themselves, and the next call would trust them.
 		return emptyIndex()
 	}
-	fingerprint := pageFingerprint(pages)
-	if c.built && fingerprint == c.fingerprint {
+	if c.built && c.matches(pages) {
 		return c.index
 	}
-	index := buildTaskIndexFrom(pages)
-	c.fingerprint = fingerprint
+	next := make(map[string]cachedPage, len(pages))
+	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
+	for _, file := range pages {
+		if ctx.Err() != nil {
+			// A rebuild cut short must not publish a partial index or entries.
+			return emptyIndex()
+		}
+		entry, ok := c.entries[file.path]
+		if !ok || entry.name != file.name || entry.size != file.size || !entry.modTime.Equal(file.modTime) {
+			sessionID, state, stamped := readStamped(file.path)
+			entry = cachedPage{
+				name:      file.name,
+				size:      file.size,
+				modTime:   file.modTime,
+				sessionID: sessionID,
+				stamped:   stamped,
+				state:     state,
+			}
+		}
+		next[file.path] = entry
+		if !entry.stamped {
+			continue
+		}
+		title := strings.TrimSuffix(file.name, ".md")
+		index.Titles[entry.sessionID] = append(index.Titles[entry.sessionID], title)
+		if _, seen := index.Meta[entry.sessionID]; seen {
+			continue
+		}
+		index.Meta[entry.sessionID] = TaskMeta{
+			Title:     title,
+			Path:      file.path,
+			Status:    entry.state.Status,
+			Phase:     entry.state.Phase,
+			OpenBoxes: entry.state.OpenBoxes,
+			DeferDate: entry.state.DeferDate,
+		}
+	}
+	c.entries = next
 	c.index = index
 	c.built = true
+	c.rebuilds.Add(1)
 	return index
+}
+
+// matches reports whether every listed page is already cached under the same
+// (name, size, mtime) and no cached page has vanished from the listing.
+func (c *TaskIndexCache) matches(pages []pageFile) bool {
+	if len(pages) != len(c.entries) {
+		return false
+	}
+	for _, file := range pages {
+		entry, ok := c.entries[file.path]
+		if !ok || entry.name != file.name || entry.size != file.size || !entry.modTime.Equal(file.modTime) {
+			return false
+		}
+	}
+	return true
 }
 
 // emptyIndex is the index an ended context returns.
 func emptyIndex() Index {
 	return Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
-}
-
-// pageFingerprint folds every candidate page's path, size and modification time
-// into one string. It reads no file content.
-func pageFingerprint(pages []pageFile) string {
-	var b strings.Builder
-	for _, file := range pages {
-		fmt.Fprintf(&b, "%s|%d|%d\n", file.path, file.size, file.modTime.UnixNano())
-	}
-	return b.String()
 }
