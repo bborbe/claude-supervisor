@@ -16,8 +16,8 @@
 //
 // So this leg does two things and never a third:
 //
-//  1. REPORTS the refusal — it invokes `restart-worker.py --dry-run` and prints
-//     the token that invocation actually returned. `--dry-run` is load-bearing
+//  1. REPORTS the refusal — it runs the in-process `restart-worker` dry-run guard
+//     (`dryRunRefusal`) and prints the token it returned. `--dry-run` is load-bearing
 //     rather than cautious: without `--allow-busy-lapse` the leg still acts on a
 //     row that flipped to `idle` between the sweep and the call, so a live
 //     invocation would reintroduce the unattended restart the ruling forbids,
@@ -112,8 +112,9 @@ const ActionName = "stalled-tabs"
 type Deps struct {
 	// StateDir is the per-task state root (`SUPERVISOR_STALLED_TAB_STATE`).
 	StateDir string
-	// RestartPath is `restart-worker.py`, used for the unattended dry-run probe.
-	RestartPath string
+	// DryRunRefusal runs the unattended dry-run guard for one session and returns its
+	// stdout and exit code; nil means the in-process port (`dryRunRefusal`).
+	DryRunRefusal func(ctx context.Context, sessionID string) (stdout string, exit int)
 	// AskPath is `attention-ask.py`, the card store's CLI.
 	AskPath string
 	// Wrapper is the absolute `claude-wrapper` binary that performs the real restart.
@@ -159,7 +160,6 @@ func DefaultDeps() Deps {
 	}
 	return Deps{
 		StateDir:     state,
-		RestartPath:  filepath.Join(scripts, "restart-worker.py"),
 		AskPath:      filepath.Join(scripts, "attention-ask.py"),
 		Wrapper:      wrapper,
 		HoldsCmd:     []string{wrapper, "session-holds"},
@@ -183,9 +183,6 @@ func (d Deps) resolved() Deps {
 	defaults := DefaultDeps()
 	if d.StateDir == "" {
 		d.StateDir = defaults.StateDir
-	}
-	if d.RestartPath == "" {
-		d.RestartPath = defaults.RestartPath
 	}
 	if d.AskPath == "" {
 		d.AskPath = defaults.AskPath
@@ -646,10 +643,15 @@ func refusal(
 	var exit int
 	var err error
 	if dryRun {
-		// ⚠️ The DRY RUN still goes to the guard library, which keeps a `--dry-run`
-		// entry point for exactly this: it reports the token and signals nothing.
-		stdout, stderr, exit, err = runChild(ctx, deps, RefusalTimeout, deps.PythonBin,
-			deps.RestartPath, sessionID, "--reason", "lapse", "--dry-run")
+		// ⚠️ The DRY RUN runs the in-process guard (the port of restart-worker.py's
+		// `--dry-run` entry point): it reports the token and signals nothing.
+		runCtx, cancel := context.WithTimeout(ctx, RefusalTimeout)
+		defer cancel()
+		if deps.DryRunRefusal != nil {
+			stdout, exit = deps.DryRunRefusal(runCtx, sessionID)
+		} else {
+			stdout, exit = dryRunRefusal(runCtx, sessionID)
+		}
 	} else {
 		args := []string{"--restart-session", sessionID, "--restart-reason", "lapse"}
 		if lift {
