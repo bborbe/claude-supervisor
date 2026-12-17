@@ -1116,7 +1116,7 @@ func newMux(
 	mux.Handle("/api/1.0/activity", handler.ActivityBatch(sessionExtras))
 	// The pane surface: the daemon owns WezTerm, so attention-controller reaches
 	// every pane read and write here instead of shelling out to `wezterm cli`.
-	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|text} acts.
+	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|kill|text} acts.
 	paneDriver := pkg.NewWeztermPaneDriver("")
 	mux.Handle("/api/1.0/panes", handler.Panes(paneDriver))
 	mux.Handle("/api/1.0/panes/", handler.Pane(paneDriver))
