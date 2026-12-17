@@ -32,7 +32,7 @@ var _ = ginkgo.Describe("daily-docs: the entry contract names its instruments an
 			gomega.Expect(page).To(gomega.ContainSubstring(literal),
 				"docs/session-census-daily.md no longer mentions %q", literal)
 		},
-		ginkgo.Entry("the activity instrument", "session-activity.py"),
+		ginkgo.Entry("the activity instrument", "in-process (`pkg/sessionactivity`)"),
 		ginkgo.Entry("the closer instrument", "reap-closer.py"),
 		ginkgo.Entry("the parity fixture", "pkg/sessioncensus/testdata/daily-entry.md"),
 		ginkgo.Entry("the schedule flag", "--session-census-daily-at"),
