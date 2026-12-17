@@ -197,3 +197,8 @@ deliberately — never to make a failing Go test pass.
   compiled in (`pkg.KeeperDetail`), so they are a recorded deviation: the Go still fails
   closed on every reachable unresolved path (`cannot-tell`, missing `--vault`, nonexistent
   vault, missing subject, argparse errors).
+- **`subject-reap` (`capture_batch38.py`, `subject_reap.json`) — 14 cases, exits {0, 2},
+  one held out (index 7, the `--post-cards` ack post).** Each case pins the vault files,
+  argv, the stubbed vault-cli config / liveness-oracle `--check` exit codes / roster /
+  attention-ask post, stdout, stderr and exit code; `reap.stamp` is pinned to a fixed
+  instant and the Go parity test normalises the home directory in the re-check path.
