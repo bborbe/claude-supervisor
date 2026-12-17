@@ -40,6 +40,7 @@ var registry = map[string]Func{
 	"handback-size":            runHandbackSize,
 	"headless-reap-close":      runHeadlessReapClose,
 	"inflight-limb":            runInflightLimb,
+	"manager-allowlist":        runManagerAllowlist,
 	"manager-proposal-row":     runManagerProposalRow,
 	"necessity-templates":      runNecessityTemplates,
 	"open-hand-run":            runOpenHandRun,

@@ -21,13 +21,13 @@
     "name": "a record whose acked_revision matches the body is accepted",
     "task": "vaultA/25 Tasks/Task Accepted.md",
     "want_exit": 0,
-    "want_line": "{\"status\": \"accepted\", \"task\": \"/tmp/tdr-root/vaultA/25 Tasks/Task Accepted.md\", \"record\": \"/tmp/tdr-root/vaultA/40 Decisions/TDR Foo.md\", \"reason\": \"\"}"
+    "want_line": "{\"status\": \"accepted\", \"task\": \"/tmp/tdr-root/vaultA/25 Tasks/Task Accepted.md\", \"record\": \"TDR Foo\", \"reason\": \"\"}"
   },
   {
     "name": "a record with no matching acked_revision is pending",
     "task": "vaultA/25 Tasks/Task PendingRecord.md",
     "want_exit": 2,
-    "want_line": "{\"status\": \"pending\", \"task\": \"/tmp/tdr-root/vaultA/25 Tasks/Task PendingRecord.md\", \"record\": \"/tmp/tdr-root/vaultA/40 Decisions/TDR Bar.md\", \"reason\": \"record present but no matching acked_revision\"}"
+    "want_line": "{\"status\": \"pending\", \"task\": \"/tmp/tdr-root/vaultA/25 Tasks/Task PendingRecord.md\", \"record\": \"TDR Bar\", \"reason\": \"record present but no matching acked_revision\"}"
   },
   {
     "name": "required_decision naming no record is unresolvable",
@@ -36,7 +36,7 @@
     "want_line": "{\"status\": \"unresolvable\", \"task\": \"/tmp/tdr-root/vaultA/25 Tasks/Task MissingRecord.md\", \"record\": \"TDR Nope\", \"reason\": \"required_decision 'TDR Nope' names no existing record\"}"
   },
   {
-    "name": "an unreadable task file is unresolvable, never none",
+    "name": "a task path with no row is unresolvable, never none",
     "task": "vaultC/25 Tasks/Bad.md",
     "want_status": "unresolvable",
     "want_reason_prefix": "cannot read task:",

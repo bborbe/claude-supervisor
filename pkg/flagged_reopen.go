@@ -46,7 +46,7 @@ type FlaggedReopenSupervisor interface {
 //
 // ⚠️ This is the case liveness cannot resolve. A finished turn files a terminal
 // ledger row, the heartbeat poster then stops stamping the session (by design),
-// and the registry still shows the pid alive — so `session-liveness.py` answers
+// and the registry still shows the pid alive — so `liveness-oracle.py` answers
 // UNKNOWN, never ABSENT, and `decision` skips the row as `not-absent` until a
 // restart kills the child. Only this process can tell that child is idle, because
 // it reads the child's own event stream.

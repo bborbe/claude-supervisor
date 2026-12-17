@@ -414,7 +414,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 			"claude_session_id":"22222222-2222-2222-2222-222222222222",
 			"flag_set_by":"operator"},"body":"Body\n"}`)
 
-		page, err := client.Page(ctx, "task", "abc")
+		page, err := client.Page(ctx, "task", "abc", "")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(page.Frontmatter["role"]).To(gomega.Equal("agent"))
 		gomega.Expect(page.Frontmatter["mode"]).To(gomega.Equal("headless"))
@@ -426,18 +426,28 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	ginkgo.It("serves a goal page from its content route", func() {
 		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Tags: [[Goal]]\n"}`)
 
-		page, err := client.Page(ctx, "goal", "some-goal")
+		page, err := client.Page(ctx, "goal", "some-goal", "")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(page.Frontmatter["status"]).To(gomega.Equal("in_progress"))
 		gomega.Expect(page.Body).To(gomega.Equal("Tags: [[Goal]]\n"))
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals/some-goal/content?"}))
 	})
 
+	ginkgo.It("sends the vault qualifier on a goal content read", func() {
+		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Body\n"}`)
+
+		_, err := client.Page(ctx, "goal", "some-goal", "seibert-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/goals/some-goal/content?vault=seibert-personal",
+		}))
+	})
+
 	ginkgo.It("serves a topic page's declared members", func() {
 		serve(http.StatusOK, `{"frontmatter":{"page_type":"topic"},
 			"body":"## Goals\n\n- [[A Goal]]\n","members":["A Goal","B Task"]}`)
 
-		page, err := client.Page(ctx, "topic", "some-topic")
+		page, err := client.Page(ctx, "topic", "some-topic", "")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(page.Frontmatter["page_type"]).To(gomega.Equal("topic"))
 		gomega.Expect(page.Members).To(gomega.Equal([]string{"A Goal", "B Task"}))
@@ -447,7 +457,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 	ginkgo.It("refuses a page read for an unknown kind", func() {
 		serve(http.StatusOK, `{}`)
 
-		_, err := client.Page(ctx, "widget", "some-widget")
+		_, err := client.Page(ctx, "widget", "some-widget", "")
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.BeEmpty())
 	})
@@ -490,6 +500,52 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(os.Unsetenv(GatewaySecretEnv)).To(gomega.Succeed())
 		gomega.Expect(VaultAPIClientFromEnv("http://localhost:9091/api/v1").GatewaySecret).
 			To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("decodes one decision record by name and escapes the name", func() {
+		var escapedPath, askedVault string
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			escapedPath = r.URL.EscapedPath()
+			askedVault = r.URL.Query().Get("vault")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"name":"TDR Foo","related_task":"1111",
+				"acked_revision":"abc123","body":"\nthe decision text\n"}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		decision, found, err := client.Decision(ctx, "TDR Foo", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(decision).To(gomega.Equal(VaultAPIDecision{
+			Name: "TDR Foo", RelatedTask: "1111", AckedRevision: "abc123",
+			Body: "\nthe decision text\n",
+		}))
+		gomega.Expect(escapedPath).To(gomega.Equal("/api/v1/decisions/TDR%20Foo"))
+		gomega.Expect(askedVault).To(gomega.Equal("private-personal"))
+	})
+
+	ginkgo.It("reports a missing decision record as not found, not as an outage", func() {
+		serve(http.StatusNotFound, `{"error":"not_found"}`)
+
+		_, found, err := client.Decision(ctx, "TDR Nope", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reports a 503 on the decision route as an outage", func() {
+		serve(http.StatusServiceUnavailable, `{"status":"starting"}`)
+
+		_, found, err := client.Decision(ctx, "TDR Foo", "private-personal")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("reports a malformed decision body as an outage, never as not found", func() {
+		serve(http.StatusOK, `not json`)
+
+		_, found, err := client.Decision(ctx, "TDR Foo", "private-personal")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 	})
 })
 
@@ -559,5 +615,23 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeFalse())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("5s"))
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("tasks?vault=private-personal"))
+	})
+})
+
+var _ = ginkgo.Describe("VaultAPIPage.TopicTags", func() {
+	ginkgo.It("returns the topics value as a string", func() {
+		page := VaultAPIPage{Frontmatter: map[string]any{"topics": "[[T]]"}}
+		gomega.Expect(page.TopicTags()).To(gomega.Equal("[[T]]"))
+	})
+
+	ginkgo.It("joins a list topics value with spaces", func() {
+		page := VaultAPIPage{Frontmatter: map[string]any{"topics": []any{"[[T]]", "[[Other]]"}}}
+		gomega.Expect(page.TopicTags()).To(gomega.Equal("[[T]] [[Other]]"))
+	})
+
+	ginkgo.It("returns an empty string when the page has no topics", func() {
+		gomega.Expect(VaultAPIPage{}.TopicTags()).To(gomega.Equal(""))
+		gomega.Expect(VaultAPIPage{Frontmatter: map[string]any{"topics": nil}}.TopicTags()).
+			To(gomega.Equal(""))
 	})
 })

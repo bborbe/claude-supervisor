@@ -165,7 +165,7 @@ fixes it.
 
 ## The manager-mode reading
 
-Every tick runs `python3 $P/census-manager-mode.py --vault "<vault>"` and prints its lines. It
+Every tick runs `attention-controller-census-manager-mode --vault "<vault>"` and prints its lines. It
 is the detector for `docs/fleet-surface.md` § Spawn a worker item 6's other half — *"A manager
 row never resumes headless"* — which that block states and this reading observes. It reads and
 never acts.
@@ -182,7 +182,7 @@ the manager had been a tab for four spawns, came back headless, and the operator
 topic was not open. It **was** open and working, with nothing on screen to find. A condition that
 can only be found by an operator noticing a missing jump link is not reported at all.
 
-⚠️ **It joins two sources, and the join is the point.** `session-liveness.py --list --json`
+⚠️ **It joins two sources, and the join is the point.** `liveness-oracle.py --list --json`
 carries `sessionId` but **no `entrypoint`**, so the reading also reads the identity registry
 (`$SUPERVISOR_SESSIONS_DIR`, default `~/.claude/sessions`). A reading built on the liveness
 record alone matches nothing and prints a clean fleet forever.

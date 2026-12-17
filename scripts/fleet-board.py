@@ -113,7 +113,6 @@ def declared_wait_ids(state_dir):
 wnm = _load("who_needs_me", "who-needs-me.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
 dd = _load("leaf_port", "leaf-port.py")
-erc = _load("exit_record_coverage", "exit-record-coverage.py")
 
 # --- the tree's inputs -------------------------------------------------------
 
@@ -1593,7 +1592,7 @@ def main():
     # ⚠️ **A stamp in the `unknown` state is deliberately NOT a row.** That state means the
     # cluster could not be read, so neither `running` nor `idle` is true of the worker and every
     # bucket would assert something false about it. It is surfaced where it belongs:
-    # `session-liveness.py --check` returns `UNKNOWN` for it, and `UNKNOWN` is what SC4 tests.
+    # `liveness-oracle.py --check` returns `UNKNOWN` for it, and `UNKNOWN` is what SC4 tests.
     beats = _load("live_workers", "live-workers.py").read_live(
         _load("live_workers", "live-workers.py").heartbeat_dir()
     )
@@ -1642,18 +1641,6 @@ def main():
     # drop one step later, and only this one can see it.
     errors = coverage_errors([r["session_id"] for r in rows], set(registry), fresh, beat_ids)
     errors += tree_errors(ordered, [r["session_id"] for r in rows])
-    # Manager panes running without the exit recorder. Not a column — the box is at its
-    # 119-character budget — so it rides the doc and the below-box action lines (stderr,
-    # beside the coverage and pane-read warnings). The line text is the coverage script's
-    # own; this board only relays it, so it cannot special-case one pane.
-    # A side check must never take the board down with it: on any failure every manager
-    # reads `unknown`, which is honest, rather than the table not rendering at all.
-    managers = managers_of(registry, grouping)
-    try:
-        exit_record = erc.live_coverage(managers, pane_map)
-    except Exception as exc:  # noqa: BLE001 — degrade to unknown, never crash the board
-        print(f"fleet-board: exit-record check failed: {exc}", file=sys.stderr)
-        exit_record = erc.all_unknown(managers)
     counts = {b: sum(1 for r in rows if r["bucket"] == b) for b in BUCKET_ORDER}
     # Every value in the fixed set, always present — a class with no rows reads
     # `0`, never an absent key, so a consumer cannot mistake "none this round"
@@ -1684,21 +1671,8 @@ def main():
         # claim is otherwise only checkable by parsing the glyphs, and a probe
         # that reads the rendered cell is testing the formatter, not the sort.
         "order": ordered,
-        "exit_record": exit_record,
     }
     print(json.dumps(doc if a.json else {k: doc[k] for k in ("header", "rows", "widths")}))
-    for row in exit_record["unrecorded"]:
-        print(row["line"], file=sys.stderr)
-    unknown = erc.unknown_line(exit_record)
-    if unknown:
-        print(unknown, file=sys.stderr)
-    # The keeper that re-arms dead writers has no other reader: if it dies, the cards stop and
-    # the panes above stay unrecorded. This board is what renders it, so the instrument has a
-    # consumer — which is the whole reason the heartbeat is a file and not a probe.
-    keeper = erc.keeper_line(*erc.keeper_health())
-    if keeper:
-        print(keeper, file=sys.stderr)
-
     if errors:
         # Loud, never silent: a table that renders correctly and omits sessions is
         # the exact failure this script exists to prevent.

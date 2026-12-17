@@ -18,7 +18,7 @@ This is NOT `/supervisor:worker-drive`. `/supervisor:worker-drive` = what should
 
 Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
-1. `fleet-board` — **the board**, the Go binary (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`; a plugin update does not install it). One row per live session, read through the plugin's single liveness reader (`scripts/session-liveness.py` — the registry **and** the heartbeat store, so a headless or cluster worker is a row rather than an omission), each classified into `running` / `idle` / `needs-input` / `problem`. It performs the whole join itself — registry, attention store, transcript ages and the vault task lookup — and **asserts its own coverage**: it exits non-zero rather than printing a table that silently omits a session, because a table that renders correctly and drops a row is the exact failure this board exists to prevent.
+1. `fleet-board` — **the board**, the Go binary (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`; a plugin update does not install it). One row per live session, read through the plugin's single liveness reader (`scripts/liveness-oracle.py` — the registry **and** the heartbeat store, so a headless or cluster worker is a row rather than an omission), each classified into `running` / `idle` / `needs-input` / `problem`. It performs the whole join itself — registry, attention store, transcript ages and the vault task lookup — and **asserts its own coverage**: it exits non-zero rather than printing a table that silently omits a session, because a table that renders correctly and drops a row is the exact failure this board exists to prevent.
 
    ```bash
    fleet-board --json \
@@ -94,12 +94,12 @@ After the counts and one-source notes, emit a **blocked-by-you group** so the op
 
    ```text
    ⌛ Blocked by you (N waiting — waiting ≠ confirmed blocked; verify before acting)
-     1. <name> — <age> · jump: <jump-link.py PANEID>
-     2. <name> — <age> · jump: <jump-link.py PANEID>
-     Next blocker to jump to: <name> → <jump-link.py PANEID --label>
+     1. <name> — <age> · jump: <claude-wrapper jump-link PANEID>
+     2. <name> — <age> · jump: <claude-wrapper jump-link PANEID>
+     Next blocker to jump to: <name> → <claude-wrapper jump-link PANEID --label>
    ```
 
-   **Each `jump:` field is the one-line output of `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/jump-link.py <PANEID>` — never a hand-written URL, and never the token.** With the local fleet-jump server configured that is a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…` link the operator follows with **SHIFT+CMD+click** (the click is three keys, not one: inside a mouse-reporting TUI like Claude Code the modifier is what bypasses reporting, and WezTerm's own config documents this); without it the script prints the `/supervisor:jump <N>` command, so the row is always usable. **Never print a bare URL you built yourself** — the token lives in a 0600 file outside every repo, so a hand-written link is either broken or leaks the token into the repo. Emitting the link is a read-only act: printing a URL mutates nothing, which is what keeps this command inside its no-mutation contract.
+   **Each `jump:` field is the one-line output of `claude-wrapper jump-link <PANEID>` — never a hand-written URL, and never the token.** With the local fleet-jump server configured that is a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…` link the operator follows with **SHIFT+CMD+click** (the click is three keys, not one: inside a mouse-reporting TUI like Claude Code the modifier is what bypasses reporting, and WezTerm's own config documents this); without it the script prints the `/supervisor:jump <N>` command, so the row is always usable. **Never print a bare URL you built yourself** — the token lives in a 0600 file outside every repo, so a hand-written link is either broken or leaks the token into the repo. Emitting the link is a read-only act: printing a URL mutates nothing, which is what keeps this command inside its no-mutation contract.
 
    The link carries a pane id; **hand over a pane id, never a tab id** — a tab that moves windows is renumbered, so a handed-over `--tab-id` goes dead (measured 2026-09-18: three spawned workers routed as tabs 158/159/160 in window 0 became tabs 163/164/165 in window 2, and `activate-tab --tab-id 159` failed outright with *"could not determine which pane should be active"*, while `activate-pane --pane-id 239` worked immediately). Cross-window raise still needs Accessibility — no `activate-window` in wezterm CLI.
 

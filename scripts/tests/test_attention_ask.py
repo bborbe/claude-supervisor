@@ -322,7 +322,7 @@ class ManagerSettleableOnlyTest(unittest.TestCase):
         # Refusing a real question strands the asking session — strictly worse
         # than one low-value card, the same trade the Stop-closer rule refuses.
         original = ask.GUARD
-        ask.GUARD = "/nonexistent/manager-menu-guard.py"
+        ask.GUARD = "/nonexistent/claude-wrapper"
         try:
             self.assertFalse(ask.manager_settleable_only(
                 self.opts("open the row", "file the task"), "s1"))
@@ -617,7 +617,6 @@ class PostTest(unittest.TestCase):
         """
         for label in (
             "drive-escalate",
-            "exit-observer-keeper",
             "fleet-keeper",
             "keeper-census",
             "sweep-gate",
@@ -1321,7 +1320,7 @@ class PollTest(unittest.TestCase):
         self.assertIn("NEITHER MEANS", text)
 
     def test_the_ledger_display_id_is_refused_too(self):
-        # `open-items.py` mints its own 8-char id (`uuid.uuid4().hex[:8]`) and
+        # `claude-wrapper open-items` mints its own 8-char id (`uuid.uuid4().hex[:8]`) and
         # `cmd_list` renders it. It is NOT a truncation of a store id -- it is
         # an unrelated uuid -- and it is equally unpollable, so the refusal has
         # to cover it without claiming it was truncated.
@@ -1683,26 +1682,6 @@ class ManagerCallSitesPassTheKindTest(unittest.TestCase):
             f"{site} does not pass manager",
         )
 
-    def test_open_items_posts_its_ledger_cards_as_manager(self):
-        module = _load_script("open_items_under_test", "open-items.py")
-        item = {"id": "abc", "text": "a question", "card_options": ["one", "two"]}
-        cmd = self._captured_argv(
-            module,
-            lambda: module.post_card(item, "sid-1", script_dir=_SCRIPTS_DIR),
-        )
-        self.assert_manager_kind(cmd, "scripts/open-items.py post_card")
-
-    def test_propose_managers_posts_as_manager(self):
-        module = _load_script("propose_managers_under_test", "propose-managers.py")
-        card = {
-            "dedup_key": "key",
-            "payload": "a question",
-            "context": "why",
-            "recommend": "start manager",
-            "options": ["start manager", "not now"],
-        }
-        cmd = self._captured_argv(module, lambda: module.post(card))
-        self.assert_manager_kind(cmd, "scripts/propose-managers.py post")
 
     def test_every_manager_command_posting_site_carries_the_flag(self):
         # The markdown call sites are prose, so they cannot be argv-captured.

@@ -83,7 +83,7 @@ func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRo
 	return out, nil
 }
 
-func (f fakeVault) Page(_ context.Context, _, id string) (pkg.VaultAPIPage, error) {
+func (f fakeVault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
 	return f.pages[id], nil
 }
 

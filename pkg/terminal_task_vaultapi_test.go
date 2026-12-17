@@ -47,7 +47,7 @@ func (f *fakeTaskLister) ListVault(
 func (f *fakeTaskLister) Page(
 	_ context.Context,
 	_ string,
-	id string,
+	id, _ string,
 ) (VaultAPIPage, error) {
 	f.pageIDArgs = append(f.pageIDArgs, id)
 	if f.pageErr != nil {

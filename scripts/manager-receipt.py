@@ -87,15 +87,15 @@ Two more verbs carry the topic round's keep-alive, a CONDITIONAL step owed only 
 verdict the round actually read:
 
   --record-verdict --topic T --goal G --vault V --verdict resume|restart --session ID
-                                written by `topic-keepalive.py --receipt T` as it
-                                prints the verdict, never by hand.
+                                written by the round when it reads the verdict; the Go
+                                keep-alive tick writes no receipt, never record by hand.
   --record-outcome --topic T --goal G --outcome O
                                 what the round did: `executed`, `refused:<token>` or
                                 `deferred:busy-target`. `executed` resolves only
                                 against the work's own record inside the round window
-                                — the `--record-resume` stamp for a resume, a
-                                `kind=spawn` exit record for a restart — so writing
-                                the word alone does not clear the step.
+                                — the `--record-resume` stamp for a resume, an
+                                in-window session-registry record for a restart — so
+                                writing the word alone does not clear the step.
 
 **A field resolves only when its artifact proves the step RAN, not that a path
 exists.** The file must sit inside the round window AND carry the producer's own
@@ -298,10 +298,10 @@ def steps_for(branch: str, tier: str = "goal") -> tuple:
 # would print `skipped: keepalive` on those rounds forever — the permanent false red this
 # file refuses elsewhere. The verdict list is what makes the debt: no verdict, nothing owed.
 #
-# ⚠️ **The verdict is written by the probe, the outcome by the round.** `topic-keepalive.py
-# --receipt <topic>` appends the entry the moment it prints `resume` / `restart`, so a
-# round cannot omit a verdict by forgetting to record it; the round then records what it
-# did with `--record-outcome`.
+# ⚠️ **The round records both the verdict and the outcome.** The Go keep-alive tick writes
+# no receipt (`--receipt` was deliberately not ported — `pkg/topic_keepalive.go`), so the
+# round records each `resume` / `restart` it read with `--record-verdict`, then what it did
+# with it with `--record-outcome`.
 KEEPALIVE = "keepalive"
 OWING_VERDICTS = ("resume", "restart")
 
@@ -390,10 +390,10 @@ def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
     return rows
 
 
-def session_exit_dir() -> str:
-    # Same override and default as `scripts/session-exit-record.py:state_dir()`.
+def sessions_dir() -> str:
+    # Same override and default as the Claude Code session registry the sibling readers use.
     return os.path.expanduser(
-        os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
+        os.environ.get("SUPERVISOR_SESSIONS_DIR") or "~/.claude/sessions"
     )
 
 
@@ -414,46 +414,40 @@ def resume_recorded(vault: str, goal: str, session: str, started: float, now: fl
 
 
 def restart_spawned(session: str, started: float, now: float) -> bool:
-    """A `kind=spawn` line for `session` in the exit-record store, inside the round window.
+    """A session-registry record for `session` started inside the round window.
 
-    `restart-worker.py` wires `session-exit-record.py append --kind spawn --session <id>`
-    into the relaunched pane before the launcher runs, so the line exists only when the
-    restart actually spawned the session. Timestamps are UTC, second resolution.
+    A restart resumes the session in a new process, and Claude Code writes
+    `~/.claude/sessions/<pid>.json` carrying the session's `sessionId` and the
+    process's `startedAt` (ms since the epoch) when it starts — so an in-window
+    record exists only when the restart actually spawned the session. The
+    `kind=spawn` exit-record line this replaced was written by the retired Python
+    observer and no longer exists.
     """
     if not session:
         return False
-    directory = session_exit_dir()
+    directory = sessions_dir()
     try:
         names = os.listdir(directory)
     except OSError:
         return False
     for name in names:
-        if not (name.startswith("pane-") and name.endswith(".log")):
+        if not name.endswith(".json"):
             continue
-        p = os.path.join(directory, name)
         try:
-            # The store is append-only, so a log last written before the round opened
-            # cannot hold an in-window line — skip it rather than read the whole history.
-            if os.path.getmtime(p) < int(started):
-                continue
-            with open(p, encoding="utf-8") as fh:
-                lines = fh.readlines()
-        except OSError:
+            with open(os.path.join(directory, name), encoding="utf-8") as fh:
+                record = json.load(fh)
+        except (OSError, ValueError):
             continue
-        for line in lines:
-            fields = line.rstrip("\n").split("\t")
-            if "kind=spawn" not in fields:
-                continue
-            seen = next((f[len("session="):] for f in fields if f.startswith("session=")), "")
-            if not _same_session(session, seen):
-                continue
-            try:
-                ts = datetime.datetime.strptime(fields[0], "%Y-%m-%dT%H:%M:%SZ").replace(
-                    tzinfo=datetime.timezone.utc).timestamp()
-            except ValueError:
-                continue
-            if int(started) <= ts <= now + 1:
-                return True
+        if not isinstance(record, dict):
+            continue
+        if not _same_session(session, str(record.get("sessionId") or "")):
+            continue
+        started_at = record.get("startedAt")
+        if not isinstance(started_at, (int, float)) or isinstance(started_at, bool):
+            continue
+        ts = float(started_at) / 1000.0
+        if int(started) <= ts <= now + 1:
+            return True
     return False
 
 
@@ -480,7 +474,7 @@ def keepalive_skips(d: dict, started: float, now: float) -> list:
             proof = "no --record-resume stamp for its session"
         else:
             ok = restart_spawned(entry.get("session") or "", started, now)
-            proof = "no kind=spawn exit record for its session"
+            proof = "no session-registry record for its session"
         if not ok:
             out.append((KEEPALIVE, f"{goal}: `{verdict}` marked executed but {proof} inside the round window"))
     return out
@@ -1860,7 +1854,7 @@ def record_sweep_seconds(topic: str, branch: str, seconds: str) -> int:
 def record_verdict(topic: str, goal: str, vault: str, verdict: str, session: str) -> int:
     """Append one keep-alive verdict the round now owes an outcome for.
 
-    Called by `topic-keepalive.py --receipt` at the moment it prints the verdict. Lives in
+    Called by the round when it reads a `resume` / `restart` verdict. Lives in
     the receipt rather than the round's `fields`, under its own key, because a round can
     read several verdicts and every one of them is owed separately.
     """
@@ -2573,8 +2567,8 @@ def debt(topic: str, branch: str = "", now: float = None, only=None) -> int:
     sweep reader was still running in the background (06:57:39; digest recorded at
     07:05:35). The keepalive procedures read `park-event.py` and `park-nudge.py`
     (both since deleted), the worker keep-alive (`pkg/worker_keepalive_decider.go`)
-    and `topic-keepalive.py`, never the digest, so a digest owed is no reason to
-    skip them.
+    and the topic keep-alive (`pkg/topic_keepalive.go`), never the digest, so a digest
+    owed is no reason to skip them.
 
     ⚠️ **It RE-EVALUATES the round in progress, it does not merely read the file.**
     The gate runs at router rows 5 / 5b / 5c, and the tail's `--check` is row 19 — so
@@ -2725,7 +2719,7 @@ def main() -> int:
     mode.add_argument("--record-verdict", action="store_true",
                       help="topic tier: a `resume`/`restart` keep-alive verdict the round now "
                            "owes an outcome for (needs --goal --vault --verdict --session); "
-                           "topic-keepalive.py --receipt writes it")
+                           "the round writes it when it reads the verdict")
     mode.add_argument("--record-outcome", action="store_true",
                       help="topic tier: what the round did with --goal's open verdict "
                            "(needs --goal --outcome)")

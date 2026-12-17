@@ -26,7 +26,7 @@ func (f *expiredDeferLister) ListVault(
 	return f.rows[vault], nil
 }
 
-func (f *expiredDeferLister) Page(context.Context, string, string) (VaultAPIPage, error) {
+func (f *expiredDeferLister) Page(context.Context, string, string, string) (VaultAPIPage, error) {
 	return VaultAPIPage{}, nil
 }
 
