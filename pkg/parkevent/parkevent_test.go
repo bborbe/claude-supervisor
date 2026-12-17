@@ -348,3 +348,23 @@ var _ = ginkgo.Describe("RunCLI", func() {
 		gomega.Expect(code).To(gomega.Equal(ExitUsage))
 	})
 })
+
+var _ = ginkgo.Describe("probeLiveness", func() {
+	ginkgo.It("invokes claude-wrapper liveness-oracle --check with the session id", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		record := filepath.Join(dir, "argv.txt")
+		stub := filepath.Join(dir, "claude-wrapper.sh")
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + record + "\"\nexit 0\n"
+		gomega.Expect(os.WriteFile(stub, []byte(script), 0o755)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("PARK_EVENT_LIVENESS", "")
+		ginkgo.GinkgoT().Setenv("CLAUDE_WRAPPER_BIN", stub)
+
+		got := probeLiveness(context.Background(), "session-a")
+		gomega.Expect(got).To(gomega.Equal("yes"))
+		raw, err := os.ReadFile(record)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(strings.Split(strings.TrimSpace(string(raw)), "\n")).To(
+			gomega.Equal([]string{"liveness-oracle", "--check", "session-a"}),
+		)
+	})
+})

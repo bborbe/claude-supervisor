@@ -103,23 +103,6 @@ func InProcessOracleVerdict(
 	s OracleProbeSources,
 	sessionID string,
 ) OracleResult {
-	if s.Registry == nil {
-		return OracleResult{
-			State:  LivenessUnknown,
-			Source: LivenessSourceRegistry,
-			Message: "the identity registry is not wired, so liveness cannot be measured for " +
-				sessionID,
-		}
-	}
-	entries, ok := s.Registry.Read()
-	if !ok {
-		return OracleResult{
-			State:  LivenessUnknown,
-			Source: LivenessSourceRegistry,
-			Message: "the identity registry could not be read, so liveness cannot be measured " +
-				"for " + sessionID,
-		}
-	}
 	storeRows, rowsReadable := inProcessStoreRows(ctx, s)
 	rows := OracleRows(storeRows)
 	// The list route was readable and matched nothing for this id: confirm
@@ -134,17 +117,7 @@ func InProcessOracleVerdict(
 	if rowsReadable && IsSessionID(sessionID) && !oracleListMatches(rows, sessionID) {
 		row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, s.Heartbeats, sessionID)
 	}
-	registry := OracleRegistry{
-		Readable: true,
-		Entries:  make(map[string]OracleEntry, len(entries)),
-	}
-	// The identity registry is THREE-state — true, false, nil ("cannot tell")
-	// — and the oracle needs all three: false is the exited shape, nil is a
-	// pid it cannot prove. Collapsing either into "no entry" would change which
-	// verdicts ABSENT is licensed for.
-	for sid, entry := range entries {
-		registry.Entries[sid] = OracleEntry{Alive: entry.Alive}
-	}
+	registry := inProcessRegistry(s)
 	var storeLiveIDs []string
 	for _, row := range rows {
 		if row.Live != nil && *row.Live {
@@ -155,12 +128,7 @@ func InProcessOracleVerdict(
 	if s.Cluster != nil {
 		reachable = s.Cluster.Reachable(ctx)
 	}
-	holder := OracleHolderUnreadable
-	if s.PS != nil {
-		if table, tableErr := s.PS.Table(ctx); tableErr == nil {
-			holder, _ = NewHolderIndex(table).Lookup(table, sessionID)
-		}
-	}
+	holder := inProcessHolder(ctx, s, sessionID)
 	var idle *time.Duration
 	if s.Transcript != nil {
 		idle = s.Transcript.Snapshot(ctx).Idle(sessionID)
@@ -179,6 +147,47 @@ func InProcessOracleVerdict(
 		RowFound:         rowFound,
 		RowMissing:       rowMissing,
 	})
+}
+
+// inProcessRegistry reads the identity registry; an unwired or unreadable
+// registry is Readable=false so OracleVerdict's local fallback checks the
+// process-table holder first, matching the Python fallback.
+func inProcessRegistry(s OracleProbeSources) OracleRegistry {
+	if s.Registry == nil {
+		return OracleRegistry{Readable: false}
+	}
+	entries, ok := s.Registry.Read()
+	if !ok {
+		return OracleRegistry{Readable: false}
+	}
+	registry := OracleRegistry{
+		Readable: true,
+		Entries:  make(map[string]OracleEntry, len(entries)),
+	}
+	// The identity registry is THREE-state — true, false, nil ("cannot tell")
+	// — and the oracle needs all three: false is the exited shape, nil is a
+	// pid it cannot prove. Collapsing either into "no entry" would change which
+	// verdicts ABSENT is licensed for.
+	for sid, entry := range entries {
+		registry.Entries[sid] = OracleEntry{Alive: entry.Alive}
+	}
+	return registry
+}
+
+// inProcessHolder scans the process table for a live holder of the id; an
+// unwired or failing table is unreadable.
+func inProcessHolder(
+	ctx context.Context,
+	s OracleProbeSources,
+	sessionID string,
+) OracleHolderState {
+	holder := OracleHolderUnreadable
+	if s.PS != nil {
+		if table, tableErr := s.PS.Table(ctx); tableErr == nil {
+			holder, _ = NewHolderIndex(table).Lookup(table, sessionID)
+		}
+	}
+	return holder
 }
 
 // inProcessStoreRows reads the heartbeat list for the in-process oracle and
