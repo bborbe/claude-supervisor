@@ -15,7 +15,7 @@ import (
 // pattern leaves those bytes in the visible text, where they read as non-faint
 // characters and turn a genuinely empty composer into "not ready".
 //
-// Ported verbatim from `plugin-version-census.py` `_SGR`; the reload lever and
+// Ported from `plugin-version-census.py` `_SGR` (verbatim); the reload lever and
 // this guard MUST agree on what the visible text is, or one of them types into a
 // composer the other refuses.
 var ansiEscape = regexp.MustCompile(
@@ -67,6 +67,12 @@ func sgrAttrs(escape string) []int {
 		params = append(params, value)
 	}
 	return params
+}
+
+// SGRParams returns the parameter list of an SGR escape as ints, `nil` for
+// anything that is not an SGR.
+func SGRParams(escape string) []int {
+	return sgrAttrs(escape)
 }
 
 // VisibleIsDim reports whether every visible character of segment is drawn faint
