@@ -35,7 +35,7 @@ import (
 // `restart` verdict on the topic round's receipt when `--receipt <topic>` is
 // passed. The wrapper never passes it (the round owns its own receipt), so the
 // port has no caller for that path; adding it would be an untested branch with
-// no consumer. `manager-receipt.py` keeps its own contract for the round.
+// no consumer. `manager-receipt` keeps its own contract for the round.
 
 // topicKeepaliveDirs are the default subject directories, per tier. A vault may
 // rename them; the caller passes Dir when it knows better.
