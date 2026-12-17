@@ -22,7 +22,7 @@ import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 # The Python script was deleted after this capture; point this at a checkout that still has it.
-SCRIPT = REPO / "scripts" / "manager-predispatch"
+SCRIPT = REPO / "scripts" / "manager-predispatch.py"
 OUT = REPO / "testdata" / "cmdhelpers" / "manager_predispatch_gate.json"
 
 RUNBOOK = """---
