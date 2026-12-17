@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.528.0
+## Unreleased
 
 - feat: **`session-activity.py` is ported to Go and deleted — `claude-wrapper session-activity` (`pkg/sessionactivity`) replaces it.** The Go port keeps the Python's buckets (working/light/gated/watching/unclassified/idle/unknown), `--window-min`, `--json`, the persisted per-session `🟡 WAITING` episode state under `$SESSION_ACTIVITY_STATE` (default `~/.claude/state/session-activity/watching.json`) and its stdout/exit codes; it reads the live registry in-process through `pkg.SessionRegistry` instead of shelling to the liveness script. Callers re-pointed: `pkg/sessioncensus.ActivityReader` (in-process), `newParkNudges` in `main_keepalive.go`, and the unused `NewKeepaliveScriptRunner` removed from `pkg/keepalive_script.go`. **Parity is proven against the Python before deletion:** `testdata/cmdhelpers/capture_batch33.py` captured 5 cases (mixed buckets JSON/text, `--window-min`, empty registry, default state path) over temp transcripts, a registry stub and a state file, byte-identical on stdout/stderr/exit and on the written state file; `pkg/sessionactivity/*_test.go` covers the helpers, scan episode rules, state persistence, JSON escaping and CLI refusals (15 specs). Change set: `pkg/sessionactivity/`, `main_subcmd_session_activity.go`, `main_subcmd_session_activity_test.go`, `testdata/cmdhelpers/capture_batch33.py`, `testdata/cmdhelpers/session_activity.json`, `pkg/sessioncensus/dailyinstruments.go`, `pkg/sessioncensus/dailyinstruments_test.go`, `pkg/sessioncensus/daily_docs_test.go`, `docs/session-census-daily.md`, `main_jobs.go`, `main_keepalive.go`, `main_keepalive_cursor_test.go`, `main_keepalive_vaultpath_test.go`, `main_keepalive_park_nudge_test.go` (deleted), `pkg/keepalive_script.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
+## v0.528.0
+
 
 - feat: **who-needs-me reads the attention endpoint instead of spawning the Python script.** `commands/who-needs-me.md` (whole feed), `agents/fleet-sweep-reader.md` (whole feed, `--section last-closers`, `--ages` → `sessions[].classification`/`age_seconds`, `--pane-for` → `sessions[].pane`) and `commands/steps/drive.md` (`--section needs-you --section board-missing --all`, `--all`) now call `GET /api/1.0/who-needs-me` via `curl` + `jq`; `--jump` stays in the script. Task: 83d6b538-55c9-453c-bb34-f4e6ad3dddb1
 
