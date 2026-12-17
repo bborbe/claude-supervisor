@@ -171,7 +171,7 @@ func WikilinkTarget(entry string) string {
 // ⚠️ Applied to the FRONTMATTER side of a name comparison, and only that side.
 // DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
 // escape and is deliberately not unescaped — the same asymmetry
-// scripts/manager-predispatch.py states. A no-op for every name carrying no
+// claude-wrapper manager-predispatch states. A no-op for every name carrying no
 // `”`, which is every other name in the vault.
 func UnescapeApostrophes(name string) string {
 	return strings.ReplaceAll(name, "''", "'")

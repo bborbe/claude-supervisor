@@ -6,7 +6,7 @@ parked on a machine wait is kept "while the `⏰ Ends:` observable is live", and
 wait with **no observable change for 24 h** gets one card to the operator. Nothing
 implemented the second half: a declared wait suppresses every other reader
 (`scripts/declared-wait.py` answers a boolean, so `fleet-board.py` withholds `nudge` and
-`manager-predispatch.py` returns `LIVENESS_PARKED`) and nothing expires it. A session
+`manager-predispatch` returns `LIVENESS_PARKED`) and nothing expires it. A session
 whose wake never fires therefore waits forever, silently — the exact state the lifecycle
 page exists to prevent.
 

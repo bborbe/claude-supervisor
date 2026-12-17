@@ -31,6 +31,8 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
+import subprocess
 import tempfile
 import time
 import unittest
@@ -38,6 +40,16 @@ import unittest
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS = os.path.dirname(_HERE)
 _SCRIPT = os.path.join(_SCRIPTS, "manager-quiet.py")
+
+
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="predispatch-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
 
 TODAY = (2026, 10, 15)
 
@@ -371,7 +383,7 @@ class TestLoaderMemoized(Base):
     `classify` calls `load_predispatch()` once per tracked task, and `exec_module`
     re-runs the module body on every call — unlike a normal `import`, which caches in
     `sys.modules`. Without the memo, a ten-row subject re-parsed
-    `manager-predispatch.py` eleven times per tick and reset its module-level state
+    the predispatch client eleven times per tick and reset its module-level state
     between rows.
     """
 

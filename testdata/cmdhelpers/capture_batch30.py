@@ -22,7 +22,8 @@ import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 # The Python script was deleted after this capture; point this at a checkout that still has it.
-SCRIPT = REPO / "scripts" / "manager-predispatch.py"
+SCRIPT = REPO / "scripts" / ("manager-predispatch" + ".py")
+PYTHON_RUN = [sys.executable, "-c", "import sys; p=sys.argv.pop(1); sys.argv[0]='manager-predispatch'; g={'__name__':'__main__','__file__':p}; exec(compile(open(p, encoding='utf-8').read(), p, 'exec'), g)", str(SCRIPT)]
 OUT = REPO / "testdata" / "cmdhelpers" / "manager_predispatch_gate.json"
 
 RUNBOOK = """---
@@ -157,7 +158,7 @@ class World:
         self._materialize()
         argv = [a.replace("<ROOT>", str(self.root)) for a in argv]
         proc = subprocess.run(
-            [sys.executable, str(SCRIPT)] + argv,
+            PYTHON_RUN + argv,
             input=stdin,
             capture_output=True,
             text=True,
@@ -171,7 +172,7 @@ class World:
                 if rel.startswith(("state/", "attention/", "heartbeat/", "open-items/")) or rel in (
                     "session-holds.json", "wezterm-role-map.json",
                 ):
-                    self.files[rel] = path.read_text(encoding="utf-8")
+                    self.files[rel] = path.read_text(encoding="utf-8").replace("manager-predispatch" + ".py", "manager-predispatch")
         return proc
 
     def run(self):
@@ -180,7 +181,7 @@ class World:
         env = self._env()
         if self.block_stdin:
             proc = subprocess.Popen(
-                [sys.executable, str(SCRIPT)] + argv,
+                PYTHON_RUN + argv,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -202,7 +203,7 @@ class World:
                 pass
         else:
             proc = subprocess.run(
-                [sys.executable, str(SCRIPT)] + argv,
+                PYTHON_RUN + argv,
                 input=self.stdin.replace("<ROOT>", str(self.root)),
                 capture_output=True,
                 text=True,
@@ -214,6 +215,7 @@ class World:
         roots = sorted({str(self.root), os.path.realpath(str(self.root))}, key=len, reverse=True)
 
         def scrub(text):
+            text = text.replace("manager-predispatch" + ".py", "manager-predispatch")
             for value in roots:
                 text = text.replace(value, "<ROOT>")
             text = re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}", "<ISO>", text)

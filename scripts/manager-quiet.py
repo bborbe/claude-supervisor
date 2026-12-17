@@ -79,8 +79,9 @@ ready-to-start arm is `status == "next" or (in_progress and phase == "planning")
 runbook's rule is that the two renderers must agree, and this file was the third copy
 that did not.
 
-The readers are `manager-predispatch.py`'s, loaded by path rather than re-implemented:
-`split_frontmatter`, `fm_scalar`, `blocked_by_verdict`, `resolve_tracked`. A second
+The readers are `claude-wrapper manager-predispatch`'s, reached through the Python client
+`predispatch-api.py` rather than re-implemented: `split_frontmatter`, `fm_scalar`,
+`blocked_by_verdict`, `resolve_tracked`. A second
 copy of "what is a task" is how the sweep, the gate and this check would come to
 disagree about a row.
 
@@ -172,7 +173,7 @@ _PREDISPATCH = None
 
 
 def load_predispatch():
-    """`manager-predispatch.py`, loaded by path and memoized.
+    """The Go `manager-predispatch --api` client, loaded by path and memoized.
 
     Its filename is hyphenated, so it is not importable as a module name — the same
     reason `scripts/tests/*` load these by `spec_from_file_location`. Importing runs
@@ -181,14 +182,14 @@ def load_predispatch():
     ⚠️ **The memo is load-bearing, not a micro-optimization.** `exec_module` re-executes
     the module body on every call — unlike a normal `import`, which caches in
     `sys.modules` — and `classify` calls this **once per tracked task**, so an
-    unmemoized loader re-parsed `manager-predispatch.py` once per row per tick. It also
+    unmemoized loader re-parsed the client once per row per tick. It also
     reset that module's own module-level state on every call, so two readers within one
     tick could in principle observe different constants.
     """
     global _PREDISPATCH
     if _PREDISPATCH is None:
         spec = importlib.util.spec_from_file_location(
-            "manager_predispatch", os.path.join(HERE, "manager-predispatch.py")
+            "predispatch_api", os.path.join(HERE, "predispatch-api.py")
         )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
@@ -396,7 +397,7 @@ def exemption(vault: str, members: list, tracked: list) -> dict:
 def survey(vault: str, members: list, today_key) -> dict:
     """`{"runnable", "quiet", "terminal", "defer", "blocked", "unapproved", "exempt"}`.
 
-    The task set is `manager-predispatch.py`'s `resolve_tracked` — a member may be a
+    The task set is `claude-wrapper manager-predispatch`'s `resolve_tracked` — a member may be a
     goal (admits tasks whose `goals:` name it) or a task named directly — so this check
     and the sweep see the same rows. `defer` and `blocked` are keyed by task name and
     carry only the rows that are quiet *for that reason*; `unapproved` lists the quiet

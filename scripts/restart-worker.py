@@ -422,13 +422,13 @@ def session_claimant(sid, root, fb):
 
     `claimant` is `(path, frontmatter)`. Matched on the row's WHOLE id set —
     `claude_session_id` plus every `metrics_sessions[].session_id`, read through
-    `manager-predispatch.py`'s `session_id_set`, never re-derived. Many tasks carry the
+    `claude-wrapper manager-predispatch`'s `session_id_set`, never re-derived. Many tasks carry the
     id only in `metrics_sessions`, and a single-field match would drop their `launcher:`.
 
     Two claimants is an error, not a first-match: picking one would resume the session
     under a launcher chosen by page ordering.
     """
-    session_id_set = load_sibling("manager-predispatch.py").session_id_set
+    session_id_set = load_sibling("predispatch-api.py").session_id_set
     claimants = []
     for path in fb._pages(root, fb.TASK_SUBDIRS):
         text = fb._read(path)
@@ -461,7 +461,7 @@ def session_subject(sid, root, fb):
     Two pages claiming one id is an error, not a first-match, for the same reason: picking
     one would resume the session under a subject chosen by page ordering.
     """
-    session_id_set = load_sibling("manager-predispatch.py").session_id_set
+    session_id_set = load_sibling("predispatch-api.py").session_id_set
     claims = []
     for kind, subdirs in (("topic", fb.TOPIC_SUBDIRS), ("goal", fb.GOAL_SUBDIRS)):
         for path in fb._pages(root, subdirs):

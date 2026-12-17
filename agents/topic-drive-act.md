@@ -98,10 +98,10 @@ tier down. The sweep is the product; everything else is delegated.
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
    - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**
-     `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --predicate`.
+     `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>" --predicate`.
 
      ```bash
-     python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py" \
+     claude-wrapper manager-predispatch \
        --vault "<vault-root>" --subject "<goal>" --predicate
      ```
 
@@ -170,7 +170,7 @@ tier down. The sweep is the product; everything else is delegated.
      classification (`--write-buckets`) to the gate's own paths. ⚠️ **The bucket vocabulary
      comes from the vault's `65 Runbooks/Manager Session.md`** — a vault without it cannot
      classify, and the reader refuses by name rather than falling back.
-   - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save < /dev/null`,
+   - **Save** — `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>" --save < /dev/null`,
      then `echo "SAVE_EXIT=$?"` — run both unpiped (exit **10** is success; never feed it a
      table on stdin). ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its
      full output and exit code in the round's transcript.** `SAVED digest differs` is the line a
