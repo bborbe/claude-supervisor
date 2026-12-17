@@ -361,7 +361,9 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 		dir = ginkgo.GinkgoT().TempDir()
 		now = time.Date(2026, 12, 13, 22, 33, 0, 0, time.UTC)
 		taskPath = filepath.Join(dir, "Some Task.md")
+		peerTaskPath := filepath.Join(dir, "Peer Task.md")
 		gomega.Expect(os.WriteFile(taskPath, []byte("# Impact\n\n# Progress\n"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(peerTaskPath, []byte("# Impact\n\n# Progress\n"), 0o644)).To(gomega.Succeed())
 		calls = nil
 		deps = &Deps{
 			Now:      func() time.Time { return now },
@@ -369,7 +371,11 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 			Liveness: func(ctx context.Context, sessionID string) string { return "no" },
 			VaultCLI: func(ctx context.Context, args ...string) (string, string, int, error) {
 				calls = append(calls, append([]string{}, args...))
-				return `{"file_path":"` + taskPath + `"}`, "", 0, nil
+				path := taskPath
+				if len(args) >= 3 && args[0] == "task" && args[1] == "show" && args[2] == "Peer Task" {
+					path = peerTaskPath
+				}
+				return `{"file_path":"` + path + `"}`, "", 0, nil
 			},
 		}
 	})
@@ -681,6 +687,59 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 		records, _ := deps.Store.All()
 		gomega.Expect(records).To(gomega.HaveLen(1))
 		gomega.Expect(records[0].ReparkCount).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("keeps a key carrying path separators inside the store directory", func() {
+		outside := filepath.Clean(filepath.Join(dir, "..", "settings.json"))
+		gomega.Expect(os.WriteFile(outside, []byte("sentinel"), 0o644)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Remove(outside) })
+
+		gomega.Expect(register(
+			"../settings",
+			"2026-12-14T18:00:00+01:00",
+			"topic:probe",
+			"session-a",
+		)).To(gomega.Equal(ExitOK))
+
+		content, err := os.ReadFile(outside)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(content)).To(gomega.Equal("sentinel"))
+		records, _ := deps.Store.All()
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].Slug).To(gomega.HavePrefix("settings-"))
+	})
+
+	ginkgo.It("replaces a peer's previous later-line on a re-park", func() {
+		registerTask := func(task string, session string, event string, recheck string) int {
+			var stdout, stderr bytes.Buffer
+			return RunCLI(context.Background(), deps, []string{
+				"register", "--task", task, "--event", event, "--recheck", recheck, "--session", session,
+			}, &stdout, &stderr)
+		}
+		e1 := "wait on the deploy window 2026-12-14T18:00+01:00"
+		e2 := "wait on the deploy window 2026-12-14T20:00+01:00"
+		gomega.Expect(registerTask("Some Task", "session-a", e1, "2026-12-14T18:00:00+01:00")).
+			To(gomega.Equal(ExitOK))
+		gomega.Expect(registerTask("Peer Task", "session-b", e1, "2026-12-14T18:00:00+01:00")).
+			To(gomega.Equal(ExitOK))
+		now = time.Date(2026, 12, 14, 17, 40, 48, 0, time.UTC)
+		gomega.Expect(registerTask("Some Task", "session-a", e2, "2026-12-14T20:00:00+01:00")).
+			To(gomega.Equal(ExitOK))
+
+		peerPayload, err := os.ReadFile(filepath.Join(dir, "Peer Task.md"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		peerText := string(peerPayload)
+		gomega.Expect(strings.Count(peerText, "later (on ")).To(gomega.Equal(1))
+		gomega.Expect(peerText).To(gomega.ContainSubstring("later (on " + e2 + ")"))
+		gomega.Expect(peerText).NotTo(gomega.ContainSubstring("later (on " + e1 + ")"))
+	})
+
+	ginkgo.It("replaces both an old and a new later-line with one line", func() {
+		text := "# Progress\n\n- later (on old): a\n- later (on new): b\n"
+		updated := replaceOrInsertKeys(text, []string{"new", "old"}, "- later (on new): c")
+		gomega.Expect(strings.Count(updated, "later (on ")).To(gomega.Equal(1))
+		gomega.Expect(updated).To(gomega.ContainSubstring("- later (on new): c"))
+		gomega.Expect(updated).NotTo(gomega.ContainSubstring("later (on old)"))
 	})
 
 	ginkgo.It("emits subject in list --json only for watches that carry one", func() {

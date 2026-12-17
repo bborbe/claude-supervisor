@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -66,6 +67,11 @@ func normaliseKey(key string) string {
 	return strings.Join(strings.Fields(key), " ")
 }
 
+// slugTokenPattern matches the shape Slugify produces: lowercase alphanumerics
+// and hyphens only. A key is statted directly only when it matches, so a key
+// carrying path separators or `..` can never reach a file outside the store.
+var slugTokenPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
 // Path is the watch file for one key: a stored slug resolves to its own file by
 // a single stat; an event text resolves to the record that carries it (its
 // stored slug); anything else falls back to the file Slugify(key) would create.
@@ -75,14 +81,20 @@ func normaliseKey(key string) string {
 // its stored slug (or by its current event text) is what keeps the record
 // reachable after a re-park; a pure Slugify(event) would miss the file, mint a
 // duplicate on a second re-park, and break release.
+//
+// ⚠️ The direct-stat branch is gated on slugTokenPattern: without that gate a
+// key like "../../settings" would join out of the store directory and Write
+// could overwrite an arbitrary JSON file on disk.
 func (s *Store) Path(key string) (string, error) {
 	normalised := normaliseKey(key)
 	if normalised == "" {
 		return "", ErrEmptyEventKey
 	}
-	direct := filepath.Join(s.Dir, normalised+".json")
-	if _, statErr := os.Stat(direct); statErr == nil {
-		return direct, nil
+	if slugTokenPattern.MatchString(normalised) {
+		direct := filepath.Join(s.Dir, normalised+".json")
+		if _, statErr := os.Stat(direct); statErr == nil {
+			return direct, nil
+		}
 	}
 	records, _ := s.All()
 	for _, record := range records {
@@ -101,7 +113,8 @@ func (s *Store) Path(key string) (string, error) {
 }
 
 // Find returns the stored watch a key names — by its stored slug or by its
-// event text — or nil when none does.
+// event text — or nil when none does. The slug match is checked first, matching
+// Path and Resolve.
 //
 // A caller that resolves an existing record should use the record's stored Slug
 // as its key: the event text is rewritten on every re-park, the slug never is.
@@ -112,7 +125,12 @@ func (s *Store) Find(key string) *Watch {
 	}
 	records, _ := s.All()
 	for _, record := range records {
-		if record.Slug == normalised || normaliseKey(record.Event) == normalised {
+		if record.Slug == normalised {
+			return record
+		}
+	}
+	for _, record := range records {
+		if normaliseKey(record.Event) == normalised {
 			return record
 		}
 	}
@@ -283,12 +301,6 @@ func (s *Store) Resolve(key string) (string, error) {
 	}
 	for _, record := range records {
 		if normaliseKey(record.Event) == normalised {
-			return normalised, nil
-		}
-	}
-	path, err := s.Path(normalised)
-	if err == nil {
-		if _, statErr := os.Stat(path); statErr == nil {
 			return normalised, nil
 		}
 	}

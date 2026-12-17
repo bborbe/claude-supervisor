@@ -109,15 +109,41 @@ func replaceOrInsert(text string, key string, line string) string {
 
 // replaceOrInsertKeys replaces an existing record line for any of the keys — the
 // new event text and the previous one — so a re-park that rewrites the event
-// text does not leave the previous `later (on …)` line behind beside the new one.
+// text does not leave the previous `later (on …)` line behind beside the new
+// one. When a page carries lines for several of the keys, the first is replaced
+// and the others are dropped, leaving exactly one record line.
 func replaceOrInsertKeys(text string, keys []string, line string) string {
+	patterns := make([]*regexp.Regexp, 0, len(keys))
 	for _, key := range keys {
 		if key == "" {
 			continue
 		}
-		pattern := regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?later \(on ` + regexp.QuoteMeta(key) + `\):.*$`)
-		if pattern.MatchString(text) {
-			return pattern.ReplaceAllString(text, line)
+		patterns = append(patterns, regexp.MustCompile(
+			`^[ \t]*(?:[-*][ \t]+)?later \(on `+regexp.QuoteMeta(key)+`\):.*$`))
+	}
+	if len(patterns) > 0 {
+		rows := strings.Split(text, "\n")
+		kept := make([]string, 0, len(rows))
+		replaced := false
+		for _, row := range rows {
+			matched := false
+			for _, pattern := range patterns {
+				if pattern.MatchString(row) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				kept = append(kept, row)
+				continue
+			}
+			if !replaced {
+				kept = append(kept, line)
+				replaced = true
+			}
+		}
+		if replaced {
+			return strings.Join(kept, "\n")
 		}
 	}
 
