@@ -10,12 +10,16 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/answertier"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 )
 
 // answerTierResolver adapts the in-process answertier port to pkg.AnswerTierResolver,
 // replacing the answer-tier.py exec the port deletes. It lives in package main
 // because pkg/answertier imports pkg and so pkg cannot import it.
 type answerTierResolver struct {
+	// cache memoises the task index while the vault pages are unchanged; nil
+	// builds the index on every call.
+	cache *fleetsessions.TaskIndexCache
 	// deps overrides answerTierDeps in tests; nil uses the live wiring.
 	deps func() answertier.MainDeps
 }
@@ -26,11 +30,12 @@ func (r answerTierResolver) Resolve(
 	worker string,
 	answerer string,
 ) (pkg.AnswerTier, string) {
-	depsFn := answerTierDeps
+	var deps answertier.MainDeps
 	if r.deps != nil {
-		depsFn = r.deps
+		deps = r.deps()
+	} else {
+		deps = answerTierDeps(r.cache)
 	}
-	deps := depsFn()
 	registry, ok := deps.Registry()
 	if !ok {
 		return pkg.AnswerTier{}, "the session registry could not be read"
