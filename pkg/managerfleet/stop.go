@@ -17,6 +17,7 @@ import (
 	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sessionterminate"
 )
 
 // The results a stop can answer with, beside a refused close, which is
@@ -140,8 +141,19 @@ type Stopper struct {
 	// manager is stopped, as close-worker.py's `live-workers` guard does. Nil skips
 	// the check.
 	LiveWorkers func(ctx context.Context, managerID string) ([]string, error)
+	// Terminator signals one harness-registry session with no guards. A force
+	// close uses it for a session this daemon did not spawn (an interactive tab),
+	// whose pid comes from the registry and is identity-checked.
+	// *sessionterminate.Terminator satisfies it. Nil refuses a force close of a
+	// session the child table does not hold.
+	Terminator ForceTerminator
 	// Logf writes the stop's one log line. Nil means log.Printf.
 	Logf func(line string)
+}
+
+// ForceTerminator signals one harness-registry session without guards.
+type ForceTerminator interface {
+	Terminate(ctx context.Context, sessionID, name string) sessionterminate.Result
 }
 
 // OwnChildren is what a stop needs from the daemon's child table:
@@ -154,16 +166,19 @@ type OwnChildren interface {
 	Stop(ctx context.Context, id string) error
 }
 
-// stopRequest is the body of one stop.
+// stopRequest is the body of one stop. Force runs the close with no guards
+// (the operator's second press on Force Close).
 type stopRequest struct {
 	Vault string `json:"vault"`
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
+	Force bool   `json:"force,omitempty"`
 }
 
-// Serve decodes a `{"vault": "…", "kind": "task|goal|topic", "name": "…"}`
-// request, stops that page and returns the result as JSON. A body that is not
-// that request wraps pkg.ErrInvalidStopRequest, before anything is written.
+// Serve decodes a `{"vault": "…", "kind": "task|goal|topic", "name": "…",
+// "force": false}` request, stops that page and returns the result as JSON. A
+// body that is not that request wraps pkg.ErrInvalidStopRequest, before anything
+// is written.
 func (s *Stopper) Serve(ctx context.Context, body []byte) ([]byte, error) {
 	var request stopRequest
 	if err := json.Unmarshal(body, &request); err != nil {
@@ -176,7 +191,7 @@ func (s *Stopper) Serve(ctx context.Context, body []byte) ([]byte, error) {
 	if err := validateStopRequest(ctx, request); err != nil {
 		return nil, errors.Wrapf(ctx, err, "validate stop request")
 	}
-	result, err := s.Stop(ctx, request.Vault, request.Kind, request.Name)
+	result, err := s.runStop(ctx, request.Vault, request.Kind, request.Name, request.Force)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "stop %s %q", request.Kind, request.Name)
 	}
@@ -228,6 +243,23 @@ func validateStopRequest(ctx context.Context, request stopRequest) error {
 // request's cancellation, so a client that disconnects cannot stop it between
 // the markers and the close.
 func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) (StopResult, error) {
+	return s.runStop(ctx, vault, kind, name, false)
+}
+
+// StopForce is Stop with the close unguarded: the operator's second press on
+// Force Close. A wrapper-spawned child is SIGKILLed through the child table
+// regardless of busy or gate state, and any other session is SIGTERMed on the
+// harness-registry pid (identity-checked). The page's `running` field is cleared
+// exactly as Stop clears it.
+func (s *Stopper) StopForce(ctx context.Context, vault, kind, name string) (StopResult, error) {
+	return s.runStop(ctx, vault, kind, name, true)
+}
+
+// runStop takes the Driver's slot and runs one stop, guarded or forced, under
+// its own bound.
+func (s *Stopper) runStop(
+	ctx context.Context, vault, kind, name string, force bool,
+) (StopResult, error) {
 	if s.Driver == nil {
 		return StopResult{}, errors.Errorf(ctx, "stop has no driver slot configured")
 	}
@@ -239,7 +271,7 @@ func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) (StopResul
 	defer s.Driver.release()
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 	defer cancel()
-	result := s.stop(bounded, vault, kind, name)
+	result := s.stop(bounded, vault, kind, name, force)
 	step, detail := firstFailedStep(result)
 	s.logf(stopLogLine(result, step, detail))
 	return result, nil
@@ -297,7 +329,7 @@ func (s *Stopper) logf(line string) {
 }
 
 // stop is Stop with the slot held and the bound applied.
-func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult {
+func (s *Stopper) stop(ctx context.Context, vault, kind, name string, force bool) StopResult {
 	result := StopResult{Vault: vault, Kind: kind, Name: name, Steps: []StopStep{}}
 
 	// 1. The page's recorded session. It runs first because it is the
@@ -327,8 +359,13 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 
 	// 3. The close: this daemon's own child here, anything else behind the closer's
 	// own guards. The operator's Stop uses the permissive closer, which skips the
-	// task gate — a stop ends a live session on a page that stays live.
-	result.Result, result.Detail = s.close(ctx, kind, result.SessionID, s.stopCloser())
+	// task gate — a stop ends a live session on a page that stays live. A forced
+	// stop skips every guard: the operator asked for the session dead.
+	if force {
+		result.Result, result.Detail = s.forceClose(ctx, result.SessionID)
+	} else {
+		result.Result, result.Detail = s.close(ctx, kind, result.SessionID, s.stopCloser())
+	}
 	result.Steps = append(result.Steps, StopStep{
 		Step:   StopStepClose,
 		OK:     result.Result == StopClosed,
@@ -366,6 +403,68 @@ func (s *Stopper) close(
 		return "refused:" + refusal, detail
 	}
 	return StopClosed, detail
+}
+
+// forceClose ends the session with no guards, for the operator's second press on
+// Force Close: a wrapper-spawned child is SIGKILLed through the child table, and
+// any other session is SIGTERMed on the pid the harness registry names for it
+// (identity-checked, as /api/1.0/terminate does). Busy, gate-held, live-workers,
+// dirty-worktree and held-session do not refuse here: the operator asked for this
+// session dead without waiting for idle.
+func (s *Stopper) forceClose(ctx context.Context, sessionID string) (string, string) {
+	if result, detail, handled := s.forceCloseOwnChild(ctx, sessionID); handled {
+		return result, detail
+	}
+	if s.Terminator == nil {
+		return StopRefusedCloseUnrunnable, "force close has no terminator configured"
+	}
+	terminated := s.Terminator.Terminate(ctx, sessionID, "")
+	switch terminated.Result {
+	case sessionterminate.ResultTerminated, sessionterminate.ResultAlreadyGone:
+		return StopClosed, terminated.Detail
+	default:
+		return terminated.Result, terminated.Detail
+	}
+}
+
+// forceCloseOwnChild force-closes a session this daemon spawned: the child table
+// is SIGKILLed with no guard. handled is false for a session the table does not
+// hold, and for an exited child a live registry pid still carries (a session
+// resumed as an interactive tab) — both fall through to the registry terminator.
+func (s *Stopper) forceCloseOwnChild(ctx context.Context, sessionID string) (string, string, bool) {
+	if s.Children == nil {
+		return "", "", false
+	}
+	session, err := s.Children.Get(ctx, sessionID)
+	if err != nil || session == nil {
+		return "", "", false
+	}
+	if session.State == pkg.StateExited || session.ExitCode != nil {
+		if s.Registry == nil {
+			return StopClosed, alreadyEnded(sessionID, session), true
+		}
+		live, regErr := s.registryLive(ctx, sessionID)
+		if regErr != nil {
+			return StopRefusedLivenessUnknown, fmt.Sprintf(
+				"wrapper child %s reads exited and the session registry could not be read "+
+					"(%v); refusing to answer nothing-to-close on no evidence",
+				sessionID, regErr), true
+		}
+		if live {
+			return "", "", false
+		}
+		return StopClosed, alreadyEnded(sessionID, session), true
+	}
+	if err := s.Children.Stop(ctx, sessionID); err != nil {
+		if errors.Is(err, pkg.ErrSessionExited) {
+			return StopClosed, fmt.Sprintf(
+				"wrapper child %s had already ended before the force close reached it", sessionID), true
+		}
+		return StopRefusedCloseUnrunnable, fmt.Sprintf(
+			"force-stop wrapper child %s: %v", sessionID, err), true
+	}
+	return StopClosed, fmt.Sprintf(
+		"wrapper child %s killed (forced, it was %s)", sessionID, session.State), true
 }
 
 // CloseGuarded closes one recorded session through the same guards the Stop
