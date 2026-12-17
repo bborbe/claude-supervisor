@@ -580,7 +580,7 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 		gomega.Expect(records).To(gomega.HaveLen(2))
 	})
 
-	ginkgo.It("does not merge a future watch of the same subject — only a due one is re-parked", func() {
+	ginkgo.It("reuses the subject's watch even while it is still future — one watch per subject", func() {
 		gomega.Expect(register(
 			"the AI Character Studio topic's defer_date 2026-12-14T18:00+01:00 comes due",
 			"2026-12-14T18:00:00+01:00",
@@ -594,7 +594,11 @@ var _ = ginkgo.Describe("a re-park of a due watch", func() {
 			"session-a",
 		)).To(gomega.Equal(ExitOK))
 		records, _ := deps.Store.All()
-		gomega.Expect(records).To(gomega.HaveLen(2))
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].Event).To(gomega.Equal(
+			"the AI Character Studio topic's defer_date 2026-12-14T20:00+01:00 comes due"))
+		gomega.Expect(records[0].RecheckAt).To(gomega.Equal("2026-12-14T20:00:00+01:00"))
+		gomega.Expect(records[0].ReparkCount).To(gomega.Equal(1))
 	})
 
 	ginkgo.It("defaults the subject from --task so a task re-park also reuses its due watch", func() {

@@ -98,7 +98,10 @@ func (s *Store) Path(key string) (string, error) {
 	}
 	records, _ := s.All()
 	for _, record := range records {
-		if record.Slug == "" {
+		// ⚠️ Validate the stored slug before joining it: a corrupted or crafted
+		// record whose slug carries path separators must not reach a file outside
+		// the store directory.
+		if !slugTokenPattern.MatchString(record.Slug) {
 			continue
 		}
 		if normaliseKey(record.Event) == normalised {
@@ -125,11 +128,14 @@ func (s *Store) Find(key string) *Watch {
 	}
 	records, _ := s.All()
 	for _, record := range records {
-		if record.Slug == normalised {
+		if record.Slug == normalised && slugTokenPattern.MatchString(record.Slug) {
 			return record
 		}
 	}
 	for _, record := range records {
+		if !slugTokenPattern.MatchString(record.Slug) {
+			continue
+		}
 		if normaliseKey(record.Event) == normalised {
 			return record
 		}
@@ -242,14 +248,16 @@ func (s *Store) Remove(ctx context.Context, key string) error {
 	return nil
 }
 
-// FindDueBySubject returns the most recently rechecked watch carrying the given
-// subject whose recheck instant has passed, or nil.
+// FindBySubject returns the most recently rechecked watch carrying the given
+// subject — due or not — or nil.
 //
-// A re-park of a subject whose watch has come due reuses that record in place.
-// The event text is not a usable identity across a re-park: it embeds the defer
-// instant, so the new text slugs to a different file and the old due watch is
-// left behind as a second record.
-func (s *Store) FindDueBySubject(subject string, now time.Time) *Watch {
+// ONE WATCH PER SUBJECT. The event text is not a usable identity across a
+// re-park: it embeds the defer instant, so the new text slugs to a different
+// file and the old watch is left behind as a second record. Matching by subject
+// regardless of the recheck state is what makes a re-defer while the watch is
+// still future, and a second concurrent re-park that starts after the first has
+// moved the recheck forward, reuse the same record instead of minting another.
+func (s *Store) FindBySubject(subject string) *Watch {
 	if strings.TrimSpace(subject) == "" {
 		return nil
 	}
@@ -257,18 +265,17 @@ func (s *Store) FindDueBySubject(subject string, now time.Time) *Watch {
 	var found *Watch
 	var foundAt time.Time
 	for _, record := range records {
-		if record.Subject != subject {
+		if record.Subject != subject || !slugTokenPattern.MatchString(record.Slug) {
 			continue
 		}
 		when, err := ParseInstant(record.RecheckAt, "recheck_at")
 		// An unparseable recheck_at is treated as DUE here, matching
 		// registerLocked's heldInstant nil-means-due rule, so a malformed record
 		// is reused rather than left behind as a second watch.
-		if err == nil && when.After(now) {
-			continue
-		}
-		if found == nil || when.After(foundAt) {
+		if err == nil && when.After(foundAt) {
 			found, foundAt = record, when
+		} else if err != nil && found == nil {
+			found = record
 		}
 	}
 	return found
@@ -318,10 +325,32 @@ func (s *Store) WithLock(ctx context.Context, key string, fn func() error) error
 	if err != nil {
 		return err
 	}
+	return s.withLockFile(ctx, strings.TrimSuffix(path, ".json")+".lock", fn)
+}
+
+// WithSubjectLock serialises the resolve-then-lock window for one subject.
+//
+// The watch key is chosen before the watch lock can be taken (it may be a new
+// event text that has no file yet), so two registers of one subject could both
+// miss the existing watch and mint two records. This outer, subject-scoped lock
+// closes that window; it is always taken before the watch lock, never after, so
+// the two locks cannot deadlock.
+func (s *Store) WithSubjectLock(ctx context.Context, subject string, fn func() error) error {
+	normalised := normaliseKey(subject)
+	if normalised == "" {
+		return fn()
+	}
+	slug, err := Slugify("subject:" + normalised)
+	if err != nil {
+		return err
+	}
+	return s.withLockFile(ctx, filepath.Join(s.Dir, slug+".lock"), fn)
+}
+
+func (s *Store) withLockFile(ctx context.Context, lockPath string, fn func() error) error {
 	if mkErr := os.MkdirAll(s.Dir, 0o750); mkErr != nil {
 		return errors.Wrap(ctx, mkErr, "create state dir "+s.Dir)
 	}
-	lockPath := strings.TrimSuffix(path, ".json") + ".lock"
 	handle, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if openErr != nil {
 		return errors.Wrap(ctx, openErr, "open lock "+lockPath)

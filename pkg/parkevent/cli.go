@@ -210,39 +210,6 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	}
 	rawEvent := strings.TrimSpace(*event)
 	normalisedEvent := strings.Join(strings.Fields(rawEvent), " ")
-	key, err := deps.Store.Resolve(rawEvent)
-	if err != nil {
-		return err
-	}
-	// The caller may name the event by its slug (the keep-alive tick's re-park
-	// does). Resolve maps a slug back to the stored event text; keep that text
-	// rather than overwriting the record's event with the slug.
-	eventText := normalisedEvent
-	if key != normalisedEvent {
-		eventText = key
-	}
-	// The record's stored Slug is its stable identity: the event text is rewritten
-	// on every re-park, the slug never is. Carry the slug as the key so the lock,
-	// the read and the write all name the same file even if a concurrent re-park
-	// rewrites the event text while this call waits for the lock.
-	if existing := deps.Store.Find(key); existing != nil && existing.Slug != "" {
-		key = existing.Slug
-	}
-	reusing := false
-	if subject != "" {
-		// An exact event-key match keeps the join path. Only a NEW event text —
-		// the re-park case, where the new defer instant is embedded in the text —
-		// looks for a due watch of the same subject to update in place.
-		if _, readErr := deps.Store.Read(ctx, key); readErr != nil {
-			var missing WatchMissingError
-			if errors.As(readErr, &missing) {
-				if due := deps.Store.FindDueBySubject(subject, deps.Now()); due != nil && due.Slug != "" {
-					key = due.Slug
-					reusing = true
-				}
-			}
-		}
-	}
 	recheck, err := ParseInstant(*recheckRaw, "--recheck")
 	if err != nil {
 		return err
@@ -256,15 +223,55 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 			"with no member can never be released and names no resume owner")
 	}
 	var result *registerResult
-	lockErr := deps.Store.WithLock(ctx, key, func() error {
-		var registerErr error
-		result, registerErr = registerLocked(ctx, deps, key, eventText, subject, recheck, session, *task, *vault, *action, *repark || reusing)
-		return registerErr
-	})
-	if lockErr != nil {
+	// The whole resolve → lookup → lock → register sequence runs under the
+	// subject lock when a subject is given: the watch key is chosen before the
+	// watch lock can be taken, so two registers of one subject could otherwise
+	// both miss the existing watch and mint two records.
+	register := func() error {
+		key, resolveErr := deps.Store.Resolve(rawEvent)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		// The caller may name the event by its slug (the keep-alive tick's re-park
+		// does). Resolve maps a slug back to the stored event text; keep that text
+		// rather than overwriting the record's event with the slug.
+		eventText := normalisedEvent
+		if key != normalisedEvent {
+			eventText = key
+		}
+		// The record's stored Slug is its stable identity: the event text is
+		// rewritten on every re-park, the slug never is. Carry the slug as the key
+		// so the lock, the read and the write all name the same file even if a
+		// concurrent re-park rewrites the event text while this call waits.
+		if existing := deps.Store.Find(key); existing != nil && existing.Slug != "" {
+			key = existing.Slug
+		}
+		reusing := false
+		if subject != "" {
+			// An exact event-key match keeps the join path. Only a NEW event text —
+			// the re-park case, where the new defer instant is embedded in the text —
+			// reuses the subject's watch in place.
+			if _, readErr := deps.Store.Read(ctx, key); readErr != nil {
+				var missing WatchMissingError
+				if errors.As(readErr, &missing) {
+					if match := deps.Store.FindBySubject(subject); match != nil && match.Slug != "" {
+						key = match.Slug
+						reusing = true
+					}
+				}
+			}
+		}
+		return deps.Store.WithLock(ctx, key, func() error {
+			var registerErr error
+			result, registerErr = registerLocked(
+				ctx, deps, key, eventText, subject, recheck, session, *task, *vault, *action, *repark || reusing)
+			return registerErr
+		})
+	}
+	if lockErr := deps.Store.WithSubjectLock(ctx, subject, register); lockErr != nil {
 		return lockErr
 	}
-	printRegistered(deps, stdout, key, result)
+	printRegistered(deps, stdout, result)
 	return nil
 }
 
@@ -368,13 +375,13 @@ func registerLocked(
 	return result, nil
 }
 
-func printRegistered(deps *Deps, stdout io.Writer, key string, result *registerResult) {
+func printRegistered(deps *Deps, stdout io.Writer, result *registerResult) {
 	record := result.record
 	state := "joined"
 	if result.created {
 		state = "created"
 	}
-	path, _ := deps.Store.Path(key)
+	path, _ := deps.Store.Path(record.Slug)
 	fmt.Fprintln(stdout, state+" "+record.Slug)
 	fmt.Fprintln(stdout, "watch: "+path)
 	fmt.Fprintln(stdout, "recheck: "+record.RecheckAt)
