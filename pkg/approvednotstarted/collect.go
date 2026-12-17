@@ -340,9 +340,14 @@ func collect(o collectOptions) []Row {
 	return rows
 }
 
-// pythonISO renders a time like Python's aware datetime.isoformat().
+// pythonISO renders a time like Python's aware datetime.isoformat(): six
+// microsecond digits when non-zero (trailing zeros kept), then the offset.
 func pythonISO(t time.Time) string {
-	return t.Format("2006-01-02T15:04:05.999999-07:00")
+	text := t.Format("2006-01-02T15:04:05")
+	if micros := t.Nanosecond() / 1000; micros != 0 {
+		text += fmt.Sprintf(".%06d", micros)
+	}
+	return text + t.Format("-07:00")
 }
 
 // split returns (never_started, orphaned), each counted on its own predicate.

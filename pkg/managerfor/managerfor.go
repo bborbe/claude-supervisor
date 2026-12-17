@@ -18,7 +18,6 @@ package managerfor
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -155,13 +154,44 @@ func Main(argv []string, deps Deps) int {
 	return 0
 }
 
-// jsonValue renders one string as JSON.
+// jsonValue renders one string as JSON the way Python's json.dumps does:
+// ensure_ascii=True escapes every non-ASCII rune, and HTML characters stay raw.
 func jsonValue(value string) string {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return "null"
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r > 0x7e {
+				if r > 0xffff {
+					r -= 0x10000
+					hi := 0xd800 + (r >> 10)
+					lo := 0xdc00 + (r & 0x3ff)
+					fmt.Fprintf(&b, `\u%04x\u%04x`, hi, lo)
+				} else {
+					fmt.Fprintf(&b, `\u%04x`, r)
+				}
+			} else {
+				b.WriteRune(r)
+			}
+		}
 	}
-	return string(raw)
+	b.WriteByte('"')
+	return b.String()
 }
 
 // jsonOptional renders a string as JSON, or null when empty.
