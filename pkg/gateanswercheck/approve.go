@@ -56,22 +56,35 @@ func ApproveCommand(payload string) (string, string, bool) {
 // the goal owner, so a routine approve card is targeted `goal:<title>`. A topic manager's
 // `topic:<title>` card is not this arm's and escalates.
 func ManagerSubjects(goalTitles []string) map[string]bool {
-	subjects := make(map[string]bool, len(goalTitles))
+	return ManagerSubjectsFor(goalTitles, nil, false)
+}
+
+// ManagerSubjectsFor returns the kinded subjects a manager serves: goal, topic, or fleet.
+func ManagerSubjectsFor(goalTitles, topicTitles []string, isFleetManager bool) map[string]bool {
+	if isFleetManager {
+		return map[string]bool{"fleet": true}
+	}
+	subjects := make(map[string]bool, len(goalTitles)+len(topicTitles))
 	for _, title := range goalTitles {
 		subjects["goal:"+title] = true
+	}
+	for _, title := range topicTitles {
+		subjects["topic:"+title] = true
 	}
 	return subjects
 }
 
 // ApproveInput is everything the approve clauses read.
 type ApproveInput struct {
-	Item       map[string]any
-	GoalTitles []string
-	Entries    []permissiontier.AllowlistEntry
-	TaskFiles  []string
-	Producer   string
-	Why        string
-	MaxTier    string
+	Item           map[string]any
+	GoalTitles     []string
+	TopicTitles    []string
+	IsFleetManager bool
+	Entries        []permissiontier.AllowlistEntry
+	TaskFiles      []string
+	Producer       string
+	Why            string
+	MaxTier        string
 }
 
 // DecideApprove runs the approve widening's clauses 2–4 and returns the verdict dict. Clause
@@ -90,7 +103,7 @@ func DecideApprove(in ApproveInput) map[string]any {
 
 	// Clause 2 — the target names this manager's OWN kinded subject.
 	target, _ := in.Item["target"].(string)
-	subjects := ManagerSubjects(in.GoalTitles)
+	subjects := ManagerSubjectsFor(in.GoalTitles, in.TopicTitles, in.IsFleetManager)
 	if len(subjects) == 0 || !subjects[target] {
 		named := target
 		if named == "" {

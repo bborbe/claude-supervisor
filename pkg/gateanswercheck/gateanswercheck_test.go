@@ -17,6 +17,7 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg/gateanswercheck"
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 func TestGateAnswerCheck(t *testing.T) {
@@ -150,13 +151,27 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 				"{\"expect\":\"deadbeef\",\"verdict\":\"answerable\",\"why\":\"\"}\n"))
 	})
 
-	ginkgo.It("refuses to answer anything in slice (a)", func() {
-		// The answer arm belongs to a later slice; a port that answered here without the
-		// checks would release a park nothing verified.
-		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
-		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
-		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
-		gomega.Expect(stdout.String()).To(gomega.HaveSuffix("NOT_ANSWERED: the answer arm is not ported yet\n"))
+	ginkgo.It("runs the answer arm and records the ledger state its exit implies", func() {
+		decider := &fakeDecider{verdict: map[string]any{
+			"item_id": "one", "kind": "permission", "verdict": gateanswercheck.Answerable, "expect": "x",
+		}}
+		var ran []string
+		stdout.Reset()
+		code := gateanswercheck.Run(context.Background(), gateanswercheck.Config{
+			Environ: environ, LedgerRoot: dir, Decider: decider,
+			RunAnswer: func(argv []string) int {
+				ran = argv
+				return 0
+			},
+		}, []string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, stdout, stderr)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(ran).To(gomega.Equal([]string{
+			"claude-wrapper", "attention-answer", "answer", "one",
+			"--by", "supervisor:gate-answerer", "--decision", "allow",
+		}))
+		data, err := os.ReadFile(filepath.Join(dir, sessionID+".json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(string(data)).To(gomega.ContainSubstring(`"state":"answered"`))
 	})
 
 	ginkgo.It("keeps the ledger under the session id and drops it on release", func() {
@@ -614,3 +629,86 @@ func mustHome() string {
 	gomega.Expect(err).To(gomega.BeNil())
 	return home
 }
+
+var _ = ginkgo.Describe("Decide", func() {
+	const self = "11111111-1111-4111-8111-111111111111"
+	const producer = "22222222-2222-4222-8222-222222222222"
+	base := func() gateanswercheck.DecideInput {
+		return gateanswercheck.DecideInput{
+			ItemID: "item-1", SelfID: self, Holds: map[string]bool{},
+			Claims: map[string]string{}, Allowlist: []permissiontier.AllowlistEntry{},
+			TaskFiles: []string{"/vault/25 Tasks/T.md"},
+			SpawnEdge: func(_, _ string) (bool, string) { return true, "spawned by this session" },
+			MaxTier:   "operator",
+		}
+	}
+	ginkgo.It("answers a plain pick", func() {
+		in := base()
+		in.Item = map[string]any{
+			"state": "open", "answer_mechanism": "message", "interrupt_class": "pick",
+			"producer_kind": "session", "producer_id": producer,
+			"payload": "pick — 1. split (recommended) · 2. leave",
+			"options": []any{
+				map[string]any{"label": "split", "recommended": true},
+				map[string]any{"label": "leave"},
+			},
+		}
+		out := gateanswercheck.Decide(in)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["kind"]).To(gomega.Equal("pick"))
+		gomega.Expect(out["recommended"]).To(gomega.Equal("split"))
+	})
+	ginkgo.It("answers a permission card", func() {
+		in := base()
+		in.Item = map[string]any{
+			"state": "open", "answer_mechanism": "permission", "producer_id": producer,
+			"payload":    "Bash: git status",
+			"created_at": "2026-12-17T08:00:00Z",
+		}
+		in.Sessions = []map[string]any{{
+			"id": producer, "cwd": "/work",
+			"question": map[string]any{
+				"kind": "permission", "tool_name": "Bash", "request_id": "req-1",
+				"requested_at": "2026-12-17T08:00:01Z",
+				"input":        map[string]any{"command": "git status"},
+			},
+		}}
+		out := gateanswercheck.Decide(in)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["kind"]).To(gomega.Equal("permission"))
+		gomega.Expect(out["tier"]).To(gomega.Equal("manager"))
+	})
+	ginkgo.It("answers a question card under the pick rules", func() {
+		in := base()
+		in.Item = map[string]any{
+			"state": "open", "answer_mechanism": "permission", "producer_id": producer,
+			"payload":    "AskUserQuestion: pick one",
+			"created_at": "2026-12-17T08:00:00Z",
+		}
+		in.Sessions = []map[string]any{{
+			"id": producer,
+			"question": map[string]any{
+				"kind": "question", "request_id": "req-q",
+				"requested_at": "2026-12-17T08:00:01Z",
+				"input": map[string]any{"questions": []any{map[string]any{
+					"question": "Which approach?",
+					"options": []any{
+						map[string]any{"label": "split", "recommended": true},
+						map[string]any{"label": "leave"},
+					},
+				}}},
+			},
+		}}
+		out := gateanswercheck.Decide(in)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["kind"]).To(gomega.Equal("question"))
+		gomega.Expect(out["recommended"]).To(gomega.Equal("split"))
+	})
+	ginkgo.It("builds the answer argv for each kind", func() {
+		gomega.Expect(gateanswercheck.AnswerArgv(map[string]any{
+			"item_id": "i", "verdict": gateanswercheck.Answerable, "kind": "permission",
+		}, "")).To(gomega.Equal([]string{
+			"claude-wrapper", "attention-answer", "answer", "i", "--by", "supervisor:gate-answerer", "--decision", "allow",
+		}))
+	})
+})

@@ -11,7 +11,7 @@ import (
 )
 
 // CommandCap is the longest command shown in full; anything longer is not judgeable.
-const CommandCap = 400
+const CommandCap = 2000
 
 // UnattendedTools are the tools a manager may settle. Every `mcp__*`, `WebFetch`, `Agent`
 // and the like is the operator's, because the tier classifier cannot read what an MCP call

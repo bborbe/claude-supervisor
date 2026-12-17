@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -288,12 +289,13 @@ func Stricter(a, b map[string]any) map[string]any {
 
 // Entry is one ledger record.
 type Entry struct {
-	State   string  `json:"state,omitempty"`
-	Verdict string  `json:"verdict,omitempty"`
-	Expect  string  `json:"expect,omitempty"`
-	Why     string  `json:"why,omitempty"`
-	RC      *int    `json:"rc,omitempty"`
-	At      float64 `json:"at"`
+	State    string  `json:"state,omitempty"`
+	Verdict  string  `json:"verdict,omitempty"`
+	Expect   string  `json:"expect,omitempty"`
+	Why      string  `json:"why,omitempty"`
+	RC       *int    `json:"rc,omitempty"`
+	Delivery string  `json:"delivery,omitempty"`
+	At       float64 `json:"at"`
 }
 
 // Ledger is this manager's dedup ledger. `Items == nil` is the unreadable-ledger state:
@@ -416,6 +418,8 @@ type Config struct {
 	Environ map[string]string
 	// Decider produces the verdict for one item.
 	Decider Decider
+	// RunAnswer executes the answer arm's argv and returns its exit code.
+	RunAnswer func(argv []string) int
 }
 
 // Exit codes, the Python's own.
@@ -501,9 +505,30 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 				_, _ = fmt.Fprintf(out, "NOT_ANSWERED: re-check reads %v — %v\n", verdict["verdict"], verdict["why"])
 				return ExitNotAnswered
 			}
-			// The later slice answers here; slice (a) refuses rather than pretending.
-			_, _ = fmt.Fprintln(out, "NOT_ANSWERED: the answer arm is not ported yet")
-			return ExitNotAnswered
+			answerArgv := AnswerArgv(verdict, opts.by)
+			if answerArgv == nil {
+				_, _ = fmt.Fprintf(out, "NOT_ANSWERED: re-check reads %v — %v\n", verdict["verdict"], verdict["why"])
+				return ExitNotAnswered
+			}
+			expect, _ := verdict["expect"].(string)
+			ledger.Record(itemID, Entry{State: "answering", Verdict: Answerable, Expect: expect})
+			if saveErr := ledger.Save(); saveErr != nil {
+				_, _ = fmt.Fprintf(out, "REFUSED: %v\n", saveErr)
+				return ExitRefused
+			}
+			runAnswer := cfg.RunAnswer
+			if runAnswer == nil {
+				runAnswer = defaultRunAnswer
+			}
+			rc := runAnswer(answerArgv)
+			state, delivery := LedgerStateForExit(rc)
+			ledger.Record(itemID, Entry{State: state, Verdict: Answerable, Expect: expect, RC: &rc, Delivery: delivery})
+			if state == "failed" {
+				_, _ = fmt.Fprintf(out, "ARM_FAILED: exit %d — the card is still open; the ledger records `failed` so this item stays answerable\n", rc)
+			} else if delivery == "unconfirmed" {
+				_, _ = fmt.Fprintln(out, "ARM_RECORDED: exit 3 — the store accepted the answer; delivery is unconfirmed, so the ledger records `answered` (delivery unconfirmed)")
+			}
+			return rc
 		}
 		if !opts.dry {
 			state, _ := verdict["verdict"].(string)
@@ -521,6 +546,23 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		return ExitRefused
 	}
 	return ExitOK
+}
+
+// defaultRunAnswer runs the answer arm through the installed claude-wrapper.
+func defaultRunAnswer(argv []string) int {
+	if len(argv) == 0 {
+		return 1
+	}
+	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- argv is built by AnswerArgv.
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return exitErr.ExitCode()
+		}
+		return 1
+	}
+	return 0
 }
 
 // options is the parsed argument set.

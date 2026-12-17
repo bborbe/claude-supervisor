@@ -180,10 +180,7 @@ func DecidePick(item map[string]any, producer, ownWhy string, taskFiles []string
 	return done(Answerable, ownWhy+"; one recommended option, no operator-only class")
 }
 
-// truncate clips a string to `limit` bytes.
+// truncate clips a string to `limit` runes, matching Python's slicing.
 func truncate(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[:limit]
+	return truncateRunes(value, limit)
 }
