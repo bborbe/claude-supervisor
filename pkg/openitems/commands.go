@@ -474,7 +474,7 @@ func syncAskedCards(
 			continue
 		}
 		cardID := strOf(item.Get("card_item_id"))
-		state, content := pollCard(globals.ctx, cardID, errOut)
+		state, content := pollCard(globals.ctx, cardID)
 		if state != "answered" {
 			continue
 		}

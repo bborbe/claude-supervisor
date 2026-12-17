@@ -144,7 +144,30 @@ func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
 	}
 	oldRoot := openitems.Root
 	openitems.Root = filepath.Join(dir, "home", ".claude", "state", "open-items")
+	oldPoll := openitems.PollCard
+	openitems.PollCard = func(_ context.Context, itemID string) string {
+		if logPath := os.Getenv("FAKE_ATTENTION_LOG"); logPath != "" {
+			if fh, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+				_, _ = fh.WriteString("CALL\nARG:poll\nARG:" + itemID + "\n")
+				_ = fh.Close()
+			}
+		}
+		values := map[string]string{}
+		if body, err := os.ReadFile(os.Getenv("FAKE_ATTENTION_CONFIG")); err == nil {
+			for _, line := range strings.Split(string(body), "\n") {
+				if key, value, ok := strings.Cut(line, "="); ok {
+					values[key] = value
+				}
+			}
+		}
+		out := values["poll_stdout_"+itemID]
+		if out == "" {
+			out = "OPEN"
+		}
+		return out + "\n"
+	}
 	defer func() {
+		openitems.PollCard = oldPoll
 		openitems.Root = oldRoot
 		for key, value := range saved {
 			if value == nil {
