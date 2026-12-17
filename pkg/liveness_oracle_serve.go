@@ -98,7 +98,8 @@ func dedupeSorted(ids []string) []string {
 
 // NewOracleRequest gathers the sources an oracle verdict needs, once per call,
 // and returns the request plus the session ids the sources named. The handler
-// and the CLI share this so the gather exists in one place.
+// calls this gather; the CLI's local fallback shares the verdict logic
+// (`InProcessOracleVerdict`) rather than this gather.
 //
 // Ported from the gather inside `pkg/handler/liveness_oracle.go`'s HTTP closure;
 // that caller applies its own `?session=` filter to the returned ids.

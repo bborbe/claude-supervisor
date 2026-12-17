@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// ansiEscape matches every escape shape a real `wezterm cli get-text --escapes`
+// ansiEscape matches every escape shape a real pane text read with escapes
 // read carries — CSI with private/intermediate bytes (`\x1b[?25h`), OSC/DCS,
 // charset selection (`\x1b(B`) and the remaining two-char escapes. A narrower
 // pattern leaves those bytes in the visible text, where they read as non-faint

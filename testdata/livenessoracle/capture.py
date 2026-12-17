@@ -228,6 +228,8 @@ def capture_list(name, flags, heartbeat, ledger, registry, url, home):
             PYTHONHASHSEED="0",
             # Keep the identity registry default and the start cache out of the real home.
             HOME=home,
+            SUPERVISOR_SESSIONS_DIR="",
+            SESSIONS_DIR="",
             SUPERVISOR_START_CACHE=os.path.join(home, "starts.json"),
             ATTENTION_STORE_URL="http://127.0.0.1:9",
         ),

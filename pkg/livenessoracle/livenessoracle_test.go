@@ -8,12 +8,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -80,6 +82,18 @@ func serveOracleFixture() *httptest.Server {
 	}))
 }
 
+// unusedPID returns a pid no live process holds, so the fixture's dead registry
+// record reads dead on any host rather than depending on pid 999999 being free.
+func unusedPID() int {
+	for pid := 4194303; pid > 4000000; pid-- {
+		err := syscall.Kill(pid, 0)
+		if err != nil && !stderrors.Is(err, syscall.EPERM) {
+			return pid
+		}
+	}
+	return 999999
+}
+
 var _ = Describe("liveness-oracle parity", func() {
 	It("reproduces the captured --check cases", func() {
 		body, err := os.ReadFile(
@@ -142,6 +156,9 @@ var _ = Describe("liveness-oracle parity", func() {
 				dir := filepath.Join(home, "sessions")
 				Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
 				for index, record := range records {
+					if pid, ok := record["pid"].(float64); ok && int(pid) == 999999 {
+						record["pid"] = unusedPID()
+					}
 					raw, marshalErr := json.Marshal(record)
 					Expect(marshalErr).NotTo(HaveOccurred())
 					path := filepath.Join(dir, fmt.Sprintf("entry-%d.json", index))

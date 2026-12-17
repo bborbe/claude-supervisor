@@ -6,6 +6,9 @@ package wnmsurface_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 
@@ -15,21 +18,41 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
 
-// stubWezterm puts a `wezterm` binary on PATH that emits the captured listing, or
-// fails. This exercises the real exec + parse path rather than a monkeypatched
-// call, which is the only way the golden proves anything about production.
-func stubWezterm(script string) {
-	dir := ginkgo.GinkgoT().TempDir()
-	path := filepath.Join(dir, "wezterm")
-	gomega.Expect(os.WriteFile(path, []byte(script), 0o755)).To(gomega.Succeed())
-	ginkgo.GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+// stubPaneRoute points SUPERVISOR_WRAPPER_URL at an httptest server that serves
+// the captured listing through the wrapper's GET /api/1.0/panes envelope, or
+// fails. This exercises the real HTTP call + parse path rather than a
+// monkeypatched call, which is the only way the golden proves anything about
+// production.
+func stubPaneRoute(listingPath string, status int) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != http.StatusOK {
+			http.Error(w, "mux not running", status)
+			return
+		}
+		raw, err := os.ReadFile(listingPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var panes []map[string]any
+		gomega.Expect(json.Unmarshal(raw, &panes)).To(gomega.Succeed())
+		projected := make([]map[string]any, 0, len(panes))
+		for _, pane := range panes {
+			projected = append(projected, map[string]any{
+				"pane_id":  pane["pane_id"],
+				"title":    pane["title"],
+				"tty_name": pane["tty_name"],
+			})
+		}
+		w.Header().Set("content-type", "application/json")
+		gomega.Expect(json.NewEncoder(w).Encode(map[string]any{"panes": projected})).To(gomega.Succeed())
+	}))
+	ginkgo.DeferCleanup(srv.Close)
+	ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
 }
 
 var _ = ginkgo.Describe("WeztermPanes", func() {
 	ginkgo.It("matches the captured listing", func() {
 		listing, err := filepath.Abs(filepath.Join(goldenRoot, "wezterm_panes", "live-listing.json"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		stubWezterm("#!/bin/sh\ncat " + listing + "\n")
+		stubPaneRoute(listing, http.StatusOK)
 
 		got, err := wnmsurface.WeztermPanes(context.Background())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -45,7 +68,7 @@ var _ = ginkgo.Describe("WeztermPanes", func() {
 	})
 
 	ginkgo.It("returns nil, not an empty map, when the read fails", func() {
-		stubWezterm("#!/bin/sh\necho 'mux not running' >&2\nexit 1\n")
+		stubPaneRoute("", http.StatusInternalServerError)
 
 		got, err := wnmsurface.WeztermPanes(context.Background())
 		gomega.Expect(err).To(gomega.HaveOccurred())

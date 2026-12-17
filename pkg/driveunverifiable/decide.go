@@ -4,10 +4,23 @@
 
 package driveunverifiable
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
-// PaneCommand is the read the pane line names when a row produced no usable text.
-const PaneCommand = "wezterm cli get-text --pane-id"
+// PaneCommand is the read the pane line names when a row produced no usable text:
+// the claude-wrapper pane text route.
+const PaneCommand = "GET /api/1.0/panes/{pane}/text"
+
+// paneLine renders the pane read's line: the route with the pane substituted, or
+// the placeholder when no pane resolved.
+func paneLine(pane, outcome string) string {
+	if pane == "" {
+		return PaneCommand + " → " + outcome
+	}
+	return strings.ReplaceAll(PaneCommand, "{pane}", pane) + " → " + outcome
+}
 
 // Action is what the drive leg does with one row.
 type Action string
@@ -78,7 +91,7 @@ func Decide(
 	if pane == "" {
 		return Decision{
 			Action:   ActionObservation,
-			PaneLine: PaneCommand + " → no pane resolved",
+			PaneLine: paneLine("", "no pane resolved"),
 			Why:      "no pane resolves for the session",
 		}
 	}
@@ -87,7 +100,7 @@ func Decide(
 			Action:   ActionEscalation,
 			Pane:     pane,
 			Link:     link(pane),
-			PaneLine: PaneCommand + " " + pane + " → unreadable",
+			PaneLine: paneLine(pane, "unreadable"),
 			Why:      "the pane exists but could not be read",
 			Text: EscalationText(
 				name, sid, taskFile, probe, "pane "+pane+" unreadable", streak,
@@ -100,7 +113,7 @@ func Decide(
 			Action:   ActionEscalation,
 			Pane:     pane,
 			Link:     link(pane),
-			PaneLine: PaneCommand + " " + pane + " → read, no closer line",
+			PaneLine: paneLine(pane, "read, no closer line"),
 			Why:      "the pane renders no closer line",
 			Text: EscalationText(
 				name, sid, taskFile, probe, "pane "+pane+" renders no closer line", streak,
@@ -112,7 +125,7 @@ func Decide(
 		Pane:     pane,
 		Link:     link(pane),
 		Closer:   closer,
-		PaneLine: PaneCommand + " " + pane + " → read",
+		PaneLine: paneLine(pane, "read"),
 		Text:     NudgeText(closer, streak),
 	}
 }

@@ -43,8 +43,8 @@ func LivenessOracle(
 			return
 		}
 
-		// The gather lives in pkg.NewOracleRequest so the CLI shares one gather
-		// with this route: a primary-source failure is a 500, while an unreadable
+		// The gather lives in pkg.NewOracleRequest, the one place this route builds
+		// its oracle request from the sources: a primary-source failure is a 500, while an unreadable
 		// heartbeat store or process table degrades the answer rather than hiding
 		// every session the other sources can still settle.
 		request, ids, err := pkg.NewOracleRequest(
