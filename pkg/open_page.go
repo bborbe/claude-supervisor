@@ -40,13 +40,12 @@ func ReadOpenPage(
 // the endpoint, which is a stricter disambiguation than the folder order this
 // replaces: a task lookup can only ever match a task.
 //
-// ⚠️ **A task's fields come from the record endpoint and a goal's or topic's from
-// the list projection**, and the difference is not cosmetic. `GET /tasks/{id}`
-// serves the full frontmatter map, which is what `goal_loop`, `target` and
-// `shipping` need; `GET /goals/{id}` and `/topics/{id}` serve the projection only,
-// so a goal's or topic's fields are the ones that projection carries. Reading a
-// task's fields off the projection would silently drop those three keys and the
-// open decision would stop refusing them.
+// ⚠️ **Every kind's fields come from the list projection**, so this reader no
+// longer calls the task record endpoint: vault-api serves `goal_loop`, `target`
+// and `shipping` on `TaskItem` since v0.83.0, and `running_set` on it too, so a
+// task's explicit `running: false` stays distinguishable from a page that never
+// carried the key. Reading a task's fields off the projection before those fields
+// existed would have silently dropped them.
 //
 // The surfaces validate a name before it reaches here; the guard is kept because
 // a blank or path-bearing name must never become a lookup key.
@@ -76,15 +75,7 @@ func readOpenPage(
 	if kind != OpenKindTask {
 		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(row)}
 	}
-	page, err := pages.Page(ctx, "task", row.ID, vault.Name)
-	if err != nil {
-		return OpenPage{Found: true, Path: pagePath, ReadErr: err}
-	}
-	return OpenPage{
-		Found:  true,
-		Path:   pagePath,
-		Fields: openPageFieldsFromFrontmatter(page.Frontmatter),
-	}
+	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(row)}
 }
 
 // openPageFieldsFromFrontmatter renders a record's typed frontmatter as the
@@ -154,6 +145,28 @@ func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
 	if row.Stopped {
 		fields["stopped"] = "true"
 	}
+	return fields
+}
+
+// openPageFieldsFromTaskRow renders a task's list projection as the same scalar
+// map a goal's or topic's row produces, plus the four task-only values the open
+// decision and the park reader consult: `status`, `goal_loop`, `target` and
+// `shipping`.
+//
+// The booleans are written only when true because every reader compares them to
+// the string "true": an absent key and "false" are the same answer, and leaving
+// the key out keeps the map the shape the frontmatter reader produced for a page
+// that never declared the field.
+func openPageFieldsFromTaskRow(row VaultAPIRow) map[string]string {
+	fields := openPageFieldsFromRow(row)
+	setFieldIfPresent(fields, "status", row.Status)
+	if row.GoalLoop {
+		fields["goal_loop"] = "true"
+	}
+	if row.Shipping {
+		fields["shipping"] = "true"
+	}
+	setFieldIfPresent(fields, "target", row.Target)
 	return fields
 }
 
