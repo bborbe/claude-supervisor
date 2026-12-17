@@ -136,53 +136,78 @@ func applyEnv(env map[string]string, root string) func() {
 	}
 }
 
+func loadFixtureFile(name string) fixtureDoc {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers", name))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var doc fixtureDoc
+	gomega.Expect(json.Unmarshal(body, &doc)).To(gomega.Succeed())
+	gomega.Expect(doc.Cases).NotTo(gomega.BeEmpty())
+	return doc
+}
+
+func loadHeldOutFixture() fixtureDoc {
+	body, err := os.ReadFile(filepath.Join("testdata", "held_out.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var doc fixtureDoc
+	gomega.Expect(json.Unmarshal(body, &doc)).To(gomega.Succeed())
+	gomega.Expect(doc.Cases).NotTo(gomega.BeEmpty())
+	return doc
+}
+
+func runFixtureCases(doc fixtureDoc) {
+	for _, test := range doc.Cases {
+		root := ginkgo.GinkgoT().TempDir()
+		resolved, err := filepath.EvalSymlinks(root)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		root = resolved
+		for _, dir := range []string{"scripts", "server", "home", "xdg", "worker-manager"} {
+			gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o755)).To(gomega.Succeed())
+		}
+		for _, dir := range test.BeforeDirs {
+			gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o755)).To(gomega.Succeed())
+		}
+		writeTree(root, test.Before)
+		restore := applyEnv(test.Env, root)
+		argv := make([]string, 0, len(test.Argv))
+		for _, arg := range test.Argv {
+			argv = append(argv, strings.ReplaceAll(arg, "<ROOT>", root))
+		}
+		var stdout, stderr bytes.Buffer
+		exit := proposemanagers.Run(context.Background(), argv, &stdout, &stderr)
+		restore()
+
+		gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")
+		gomega.Expect(normalize(stdout.String(), root)).To(gomega.Equal(test.Stdout), test.Name+": stdout")
+		gomega.Expect(normalize(stderr.String(), root)).To(gomega.Equal(normalize(test.Stderr, root)), test.Name+": stderr")
+
+		actual := readTree(root)
+		expected := map[string]string{}
+		for rel, file := range test.After {
+			expected[rel] = file.Content
+		}
+		actualKeys := make([]string, 0, len(actual))
+		for rel := range actual {
+			actualKeys = append(actualKeys, rel)
+		}
+		sort.Strings(actualKeys)
+		expectedKeys := make([]string, 0, len(expected))
+		for rel := range expected {
+			expectedKeys = append(expectedKeys, rel)
+		}
+		sort.Strings(expectedKeys)
+		gomega.Expect(actualKeys).To(gomega.Equal(expectedKeys), test.Name+": file set")
+		for _, rel := range expectedKeys {
+			gomega.Expect(normalize(actual[rel], root)).To(gomega.Equal(expected[rel]), test.Name+": file "+rel)
+		}
+	}
+}
+
 var _ = ginkgo.Describe("propose-managers parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
-		doc := loadFixture()
-		for _, test := range doc.Cases {
-			root := ginkgo.GinkgoT().TempDir()
-			resolved, err := filepath.EvalSymlinks(root)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			root = resolved
-			for _, dir := range []string{"scripts", "server", "home", "xdg", "worker-manager"} {
-				gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o755)).To(gomega.Succeed())
-			}
-			for _, dir := range test.BeforeDirs {
-				gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o755)).To(gomega.Succeed())
-			}
-			writeTree(root, test.Before)
-			restore := applyEnv(test.Env, root)
-			argv := make([]string, 0, len(test.Argv))
-			for _, arg := range test.Argv {
-				argv = append(argv, strings.ReplaceAll(arg, "<ROOT>", root))
-			}
-			var stdout, stderr bytes.Buffer
-			exit := proposemanagers.Run(context.Background(), argv, &stdout, &stderr)
-			restore()
+		runFixtureCases(loadFixture())
+	})
 
-			gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")
-			gomega.Expect(normalize(stdout.String(), root)).To(gomega.Equal(test.Stdout), test.Name+": stdout")
-			gomega.Expect(normalize(stderr.String(), root)).To(gomega.Equal(normalize(test.Stderr, root)), test.Name+": stderr")
-
-			actual := readTree(root)
-			expected := map[string]string{}
-			for rel, file := range test.After {
-				expected[rel] = file.Content
-			}
-			actualKeys := make([]string, 0, len(actual))
-			for rel := range actual {
-				actualKeys = append(actualKeys, rel)
-			}
-			sort.Strings(actualKeys)
-			expectedKeys := make([]string, 0, len(expected))
-			for rel := range expected {
-				expectedKeys = append(expectedKeys, rel)
-			}
-			sort.Strings(expectedKeys)
-			gomega.Expect(actualKeys).To(gomega.Equal(expectedKeys), test.Name+": file set")
-			for _, rel := range expectedKeys {
-				gomega.Expect(normalize(actual[rel], root)).To(gomega.Equal(expected[rel]), test.Name+": file "+rel)
-			}
-		}
+	ginkgo.It("matches the held-out Python golden", func() {
+		runFixtureCases(loadHeldOutFixture())
 	})
 })

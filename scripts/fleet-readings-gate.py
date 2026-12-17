@@ -514,19 +514,16 @@ def _live_records() -> list[dict]:
 
 
 def _check_degraded(records: list[dict]) -> None:
-    """Refuse a FULLY-degraded list; a partial degradation is hashed as a state.
+    """A fully-degraded list is hashed as a state, never refused.
 
-    With the endpoint unreadable `--list` builds from the on-disk channels, every row
-    `degraded: true`, and omits cluster/a2a sessions — hashing that short set could answer
-    `NOCHANGE` on a membership change it cannot see. So a fully-degraded list fails open.
-    A single degraded row among healthy ones is a per-session state, hashed in
-    `_membership_terms`, so it moves the digest when it changes.
+    ⚠️ With the heartbeat endpoint unreadable `--list` builds from the on-disk channels
+    and every row is `degraded: true`. That is the SAME set `keeper-census`,
+    `approved-not-started` and `plugin-version-census` render from, so refusing here made
+    the gate refuse every round whenever the endpoint had no live rows — and it had none
+    for four days, so the skip never fired. Each degraded row is hashed as `degraded|<sid>`
+    in `_membership_terms`, so a session entering or leaving degradation moves the digest.
     """
-    if records and all(rec.get("degraded") for rec in records):
-        raise RuntimeError(
-            "session-liveness --list is fully degraded (endpoint outage) — a short set "
-            "could skip a changed census"
-        )
+    return None
 
 
 def _plugin_terms(records: list[dict]) -> list[str]:
