@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.518.1
 
 - fix: **`NewTaskIndexFromRows` sizes its session-id map by the rows that carry a session id, and allocates the duplicated set lazily.** The map was pre-sized to `len(rows)`, allocating buckets for every never-opened task row the loop then skipped; the index retained **9.11 MiB** on the 2026-12-17 01:03:01 inuse_space profile of pid 53635 (`v0.514.0`, total 97.83 MiB). Change set: `pkg/spawn_cwd.go`, `CHANGELOG.md`. Task: db27bf77-ced1-4e2d-96e3-ec251f85b2fd
 
