@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerpredispatch
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// stateDir is `MANAGER_PREDISPATCH_STATE_DIR` or the default state directory.
+func stateDir() string {
+	if value, ok := os.LookupEnv("MANAGER_PREDISPATCH_STATE_DIR"); ok {
+		return expandUser(value)
+	}
+	return expandUser("~/.claude/state/manager-predispatch")
+}
+
+// expandUser mirrors os.path.expanduser for the leading-tilde shapes used here.
+func expandUser(path string) string {
+	if path == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return path
+	}
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
+}
+
+// slug mirrors the Python's subject slug.
+func slug(subject string) string {
+	return strings.Trim(slugRe.ReplaceAllString(strings.ToLower(subject), "-"), "-")
+}
+
+func statePath(subject string) string {
+	return filepath.Join(stateDir(), slug(subject)+".json")
+}
+
+func trackedPath(subject string) string {
+	return filepath.Join(stateDir(), slug(subject)+".tracked.txt")
+}
+
+func bucketsPath(subject string) string {
+	return filepath.Join(stateDir(), slug(subject)+".buckets.json")
+}
+
+func verdictsPath(subject string) string {
+	return filepath.Join(stateDir(), slug(subject)+".verdicts.json")
+}
+
+func payloadPath(subject string) string {
+	return filepath.Join(stateDir(), slug(subject)+".table")
+}
+
+func loopSnapshotPath(vault, subject string) string {
+	base := expandUser("~/.claude/state/sweep-gate-loop")
+	if value, ok := os.LookupEnv("SWEEP_GATE_BASE"); ok {
+		base = expandUser(value)
+	}
+	vaultName := strings.ToLower(filepath.Base(filepath.Clean(vault)))
+	return filepath.Join(base, vaultName, slug(subject)+".snapshot.json")
+}
+
+// writeFileAtomic writes tmp + rename with mode 0600 at creation.
+func writeFileAtomic(ctx context.Context, path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return errorsWrapf(ctx, err, "create state directory for %s", path)
+	}
+	tmp := path + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return errorsWrapf(ctx, err, "open %s", tmp)
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return errorsWrapf(ctx, err, "write %s", tmp)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return errorsWrapf(ctx, err, "close %s", tmp)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return errorsWrapf(ctx, err, "rename %s", path)
+	}
+	return nil
+}
