@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the readings gate hashes a fully-degraded liveness list instead of refusing it.** When the heartbeat endpoint has no live rows `liveness-oracle --list` builds from the on-disk channels and marks every row `degraded: true` — the same set `keeper-census`, `approved-not-started` and `plugin-version-census` render from. The gate refused on that list, so with the endpoint empty for four days it refused every fleet round and the skip never fired. Each degraded row is already hashed as `degraded|<sid>`, so a session entering or leaving degradation still moves the digest. Task: f35d4d49-2295-4403-a42e-d1aecbd6877a
+
 ## v0.525.0
 
 - feat: **`scripts/resolve-launcher.py` is ported to Go and deleted.** `pkg/resolvelauncher` + the `claude-wrapper resolve-launcher` subcommand replace the Python script, carrying the delegated `restart-worker.py` `resume_role`/`resolve_launcher` rule (vault config, page-based session claimant/subject, worker/manager launcher precedence) and `manager-launcher.py`'s resolve; `pkg.ReadVaultConfigs` reads `SUPERVISOR_VAULT_CONFIG` or `vault-cli config list --output json`; 13-case Python parity fixture captured before deletion; `scripts/resolve-launcher.py` and `scripts/tests/test_resolve_launcher.py` are deleted; `CLAUDE.md`, `docs/fleet-surface.md`, `docs/restart-worker.md`, `docs/role-mode-matrix.md` and `commands/steps/topic-keepalive-outcome.md` re-pointed. Change set: `pkg/resolvelauncher/`, `pkg/vault_config_read.go`, `main_subcmd_resolve_launcher.go`, `CLAUDE.md`, `docs/fleet-surface.md`, `docs/restart-worker.md`, `docs/role-mode-matrix.md`, `commands/steps/topic-keepalive-outcome.md`, `scripts/resolve-launcher.py` (deleted), `scripts/tests/test_resolve_launcher.py` (deleted), `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
