@@ -6,7 +6,6 @@ package flaggedblockers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +22,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg"
-	"github.com/bborbe/claude-supervisor/pkg/managerfor"
 )
 
 // Default endpoints.
@@ -41,6 +39,9 @@ type MainDeps struct {
 	RunCommand func(argv []string, timeout time.Duration) (string, int, error)
 	ScriptsDir string
 	WrapperBin string
+	// ManagerFor resolves the live manager for a goal; main wires the in-process
+	// manager-for subcommand here.
+	ManagerFor func(goal, vault string) (string, error)
 }
 
 // DefaultMainDeps wires the real system.
@@ -280,29 +281,13 @@ func managerResolver(deps MainDeps, paths map[string]string) func(string, string
 		if value, ok := cache[key]; ok {
 			return value, nil
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		var stdout, stderr bytes.Buffer
-		answerDeps := managerfor.DefaultDeps()
-		answerDeps.Stdout = &stdout
-		answerDeps.Stderr = &stderr
-		answerDeps.Context = ctx
-		code := managerfor.Main([]string{"--goal", subject, "--vault", path, "--json"}, answerDeps)
-		if ctx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("manager-for did not answer in 30s for %s", pyRepr(subject))
+		if deps.ManagerFor == nil {
+			return "", errors.New("manager-for is not configured")
 		}
-		if code != 0 {
-			message := strings.TrimSpace(stderr.String())
-			if message == "" {
-				message = strings.TrimSpace(stdout.String())
-			}
-			return "", fmt.Errorf("manager-for exited %d for %s: %s", code, pyRepr(subject), message)
+		manager, err := deps.ManagerFor(subject, path)
+		if err != nil {
+			return "", err
 		}
-		var payload map[string]any
-		if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-			return "", fmt.Errorf("manager-for printed unparseable JSON: %v", err)
-		}
-		manager := strOf(payload["manager"])
 		cache[key] = manager
 		return manager, nil
 	}

@@ -36,9 +36,9 @@ type Deps struct {
 	IsDir func(path string) bool
 	// LiveRegistry returns the live sessions in the shape BuildGrouping reads,
 	// or ok=false when the liveness read failed (never an empty fleet).
-	LiveRegistry func(registryDir string) (fleetboard.Registry, bool)
+	LiveRegistry func(ctx context.Context, registryDir string) (fleetboard.Registry, bool)
 	// VaultIndex scopes the index to the given vault roots.
-	VaultIndex func(roots []string) *fleetboard.VaultIndex
+	VaultIndex func(ctx context.Context, roots []string) *fleetboard.VaultIndex
 	// Colours returns the colour census, session id -> colour.
 	Colours func(ctx context.Context) map[string]string
 	// LoopSlugs returns the subjects whose manager loop left a record.
@@ -55,7 +55,7 @@ func DefaultDeps() Deps {
 			return err == nil && info.IsDir()
 		},
 		LiveRegistry: LiveRegistry,
-		VaultIndex:   fleetboard.VaultIndexFromDisk,
+		VaultIndex:   fleetboard.VaultIndexFromDiskContext,
 		Colours:      fleetboard.ColourCensus,
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())
@@ -71,13 +71,19 @@ func DefaultDeps() Deps {
 // liveness list keeps every entry not marked `alive: false`. An unreadable
 // registry is ok=false — the two-state answer the caller refuses on, never an
 // empty fleet.
-func LiveRegistry(registryDir string) (fleetboard.Registry, bool) {
-	entries, ok := sessionidentity.NewRegistry(registryDir).Read()
+func LiveRegistry(ctx context.Context, registryDir string) (fleetboard.Registry, bool) {
+	entries, ok := sessionidentity.NewRegistry(registryDir).ReadContext(ctx)
 	if !ok {
+		return nil, false
+	}
+	if ctx != nil && ctx.Err() != nil {
 		return nil, false
 	}
 	out := make(fleetboard.Registry, len(entries))
 	for sid, entry := range entries {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, false
+		}
 		if entry.Alive != nil && !*entry.Alive {
 			continue
 		}
@@ -127,7 +133,7 @@ func Main(argv []string, deps Deps) int {
 		fmt.Fprintln(stderr, "manager-for: timed out")
 		return 2
 	}
-	registry, ok := deps.LiveRegistry(opts.registryDir)
+	registry, ok := deps.LiveRegistry(ctx, opts.registryDir)
 	if !ok {
 		fmt.Fprintln(stderr, "manager-for: live session read failed")
 		return 2
@@ -136,7 +142,13 @@ func Main(argv []string, deps Deps) int {
 		fmt.Fprintln(stderr, "manager-for: timed out")
 		return 2
 	}
-	index := deps.VaultIndex([]string{opts.vault})
+	index := deps.VaultIndex(ctx, []string{opts.vault})
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "manager-for: timed out")
+		return 2
+	}
+	colours := deps.Colours(ctx)
+	slugs := deps.LoopSlugs()
 	if ctx.Err() != nil {
 		fmt.Fprintln(stderr, "manager-for: timed out")
 		return 2
@@ -145,8 +157,8 @@ func Main(argv []string, deps Deps) int {
 		opts.goal,
 		index,
 		registry,
-		deps.Colours(ctx),
-		deps.LoopSlugs(),
+		colours,
+		slugs,
 		map[string][]string{},
 	)
 	if opts.asJSON {

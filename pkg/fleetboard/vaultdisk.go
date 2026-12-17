@@ -5,6 +5,7 @@
 package fleetboard
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,6 +30,14 @@ var (
 // behaviour. A missing `~/Documents/Obsidian` degrades to an empty index rather than
 // aborting the board — a flat board beats no board.
 func VaultIndexFromDisk(roots []string) *VaultIndex {
+	return VaultIndexFromDiskContext(nil, roots)
+}
+
+// VaultIndexFromDiskContext is VaultIndexFromDisk with cooperative cancellation:
+// a non-nil ctx is checked between vaults and pages, so a caller with a deadline
+// stops the disk walk instead of running it to completion.
+func VaultIndexFromDiskContext(ctx context.Context, roots []string) *VaultIndex {
+	cancelled := func() bool { return ctx != nil && ctx.Err() != nil }
 	if roots == nil {
 		roots = vaultRoots()
 	}
@@ -37,14 +46,26 @@ func VaultIndexFromDisk(roots []string) *VaultIndex {
 	var topicPages []string
 
 	for _, vault := range roots {
+		if cancelled() {
+			break
+		}
 		for _, p := range pages(vault, []string{topicSubdir}) {
+			if cancelled() {
+				break
+			}
 			topics = append(topics, pageTitle(p))
 			topicPages = append(topicPages, p)
 		}
 		for _, p := range pages(vault, goalSubdirs) {
+			if cancelled() {
+				break
+			}
 			goals = append(goals, pageTitle(p))
 		}
 		for _, p := range pages(vault, taskSubdirs) {
+			if cancelled() {
+				break
+			}
 			title := pageTitle(p)
 			taskTitles = append(taskTitles, title)
 			key := strings.ToLower(title)
@@ -57,6 +78,9 @@ func VaultIndexFromDisk(roots []string) *VaultIndex {
 	goalTopics := map[string][]string{}
 	taskTopics := map[string][]string{}
 	for _, p := range topicPages {
+		if cancelled() {
+			break
+		}
 		topic := pageTitle(p)
 		data, err := os.ReadFile(p)
 		if err != nil {

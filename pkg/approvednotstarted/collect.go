@@ -42,6 +42,8 @@ var frontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`)
 
 // frontmatter returns the frontmatter block, or "" when the file has none.
 func frontmatter(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
 	match := frontmatterRe.FindStringSubmatch(text)
 	if match == nil {
 		return ""
@@ -108,8 +110,7 @@ func parseISO(value *string) *time.Time {
 	}
 	for _, layout := range layouts {
 		if parsed, err := time.Parse(layout, text); err == nil {
-			utc := parsed.UTC()
-			return &utc
+			return &parsed
 		}
 	}
 	return nil

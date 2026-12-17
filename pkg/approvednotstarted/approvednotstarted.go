@@ -40,8 +40,12 @@ func (f pythonFloat) MarshalJSON() ([]byte, error) {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return []byte("null"), nil
 	}
-	text := strconv.FormatFloat(v, 'g', -1, 64)
-	if !strings.ContainsAny(text, ".eE") {
+	abs := math.Abs(v)
+	if abs >= 1e16 || (abs != 0 && abs < 1e-4) {
+		return []byte(strconv.FormatFloat(v, 'g', -1, 64)), nil
+	}
+	text := strconv.FormatFloat(v, 'f', -1, 64)
+	if !strings.Contains(text, ".") {
 		text += ".0"
 	}
 	return []byte(text), nil
@@ -58,7 +62,7 @@ type Deps struct {
 	// LoadClaims returns the claim ledger for tasksDir, or ok=false when unreadable.
 	LoadClaims func(tasksDir string) (map[string]any, bool)
 	// VaultIndex scopes the index to the given vault roots.
-	VaultIndex func(roots []string) *fleetboard.VaultIndex
+	VaultIndex func(ctx context.Context, roots []string) *fleetboard.VaultIndex
 	// Colours returns the colour census.
 	Colours func(ctx context.Context) map[string]string
 	// LoopSlugs returns the subjects whose manager loop left a record.
@@ -74,7 +78,7 @@ func DefaultDeps() Deps {
 		Stderr:       os.Stderr,
 		LiveRegistry: ReadLiveRegistry,
 		LoadClaims:   loadClaims,
-		VaultIndex:   fleetboard.VaultIndexFromDisk,
+		VaultIndex:   fleetboard.VaultIndexFromDiskContext,
 		Colours:      fleetboard.ColourCensus,
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())
@@ -142,7 +146,7 @@ func Main(argv []string, deps Deps) int {
 	if err != nil {
 		absTasks = opts.tasksDir
 	}
-	index := deps.VaultIndex([]string{filepath.Dir(absTasks)})
+	index := deps.VaultIndex(ctx, []string{filepath.Dir(absTasks)})
 	liveIDs := map[string]bool{}
 	for sid := range registry {
 		liveIDs[strings.ToLower(sid)] = true

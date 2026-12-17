@@ -42,7 +42,7 @@ func testdataPath() string {
 
 // fixtureLiveRegistry answers the fixture's session registry without reading the
 // captured pid (which belonged to the Python capture process).
-func fixtureLiveRegistry(registryDir string) (fleetboard.Registry, bool) {
+func fixtureLiveRegistry(_ context.Context, registryDir string) (fleetboard.Registry, bool) {
 	if registryDir == "" {
 		return fleetboard.Registry{}, true
 	}
@@ -161,7 +161,7 @@ var _ = Describe("LiveRegistry", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.WriteFile(filepath.Join(dir, name), raw, 0o600)).To(Succeed())
 		}
-		registry, ok := managerfor.LiveRegistry(dir)
+		registry, ok := managerfor.LiveRegistry(context.Background(), dir)
 		Expect(ok).To(BeTrue())
 		Expect(registry).To(HaveKey("aaaabbbb-0000-0000-0000-000000000001"))
 		Expect(registry["aaaabbbb-0000-0000-0000-000000000001"].Name).To(Equal("Live Manager"))
@@ -169,7 +169,7 @@ var _ = Describe("LiveRegistry", func() {
 	})
 
 	It("refuses an unreadable registry directory", func() {
-		registry, ok := managerfor.LiveRegistry(filepath.Join(GinkgoT().TempDir(), "missing"))
+		registry, ok := managerfor.LiveRegistry(context.Background(), filepath.Join(GinkgoT().TempDir(), "missing"))
 		Expect(ok).To(BeFalse())
 		Expect(registry).To(BeNil())
 	})

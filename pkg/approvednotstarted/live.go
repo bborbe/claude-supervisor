@@ -31,7 +31,7 @@ func ReadLiveRegistry(
 	now time.Time,
 ) (fleetboard.Registry, bool) {
 	_ = heartbeatDir
-	entries, registryOK := sessionidentity.NewRegistry(registryDir).Read()
+	entries, registryOK := sessionidentity.NewRegistry(registryDir).ReadContext(ctx)
 	if !registryOK {
 		return nil, false
 	}
