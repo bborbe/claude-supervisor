@@ -119,8 +119,8 @@ func DecideApprove(in ApproveInput) map[string]any {
 	if !ok {
 		return done(Escalate, "approve card carries no fenced command")
 	}
-	if len(command) > CommandCap {
-		out["command"] = command[:CommandCap]
+	if runesLen(command) > CommandCap {
+		out["command"] = truncateRunes(command, CommandCap)
 		out["command_truncated"] = true
 		return done(Escalate, fmt.Sprintf("command truncated at %d chars — not judgeable in full", CommandCap))
 	}

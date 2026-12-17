@@ -56,12 +56,6 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // tierRank orders the tiers, an unknown one ranking top (the strictest).
 var tierRank = map[string]int{"allowlist": 0, "manager": 1, "operator": 2}
 
-// stateRoot is the only subtree an environment override may name.
-func stateRoot() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state")
-}
-
 // LedgerDir is where the per-manager dedup ledgers live.
 //
 // ⚠️ `SUPERVISOR_GATE_ANSWER_DIR` is honoured **only when it resolves under `~/.claude/state`**,
@@ -501,6 +495,10 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 				"item_id": itemID, "verdict": Skip,
 				"why": "the dedup ledger is unreadable, so nothing can be proven unbooked",
 			}))
+			if opts.answer {
+				_, _ = fmt.Fprintln(out, "NOT_ANSWERED: re-check reads skip — the dedup ledger is unreadable")
+				return ExitNotAnswered
+			}
 			continue
 		}
 		if entry, booked := ledger.Items[itemID]; booked && !opts.answer {

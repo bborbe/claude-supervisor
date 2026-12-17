@@ -61,7 +61,7 @@ func PickShapeRefusal(item map[string]any) string {
 	if provenance, _ := item["provenance_class"].(string); provenance == "hook" {
 		return "a hook menu (modal) card — answered by keystroke, not by this path"
 	}
-	if questions, ok := item["questions"].([]any); ok && len(questions) > 0 {
+	if questions, present := item["questions"]; present && truthy(questions) {
 		return "a hook menu (modal) card — answered by keystroke, not by this path"
 	}
 	return ""
@@ -178,6 +178,23 @@ func DecidePick(item map[string]any, producer, ownWhy string, taskFiles []string
 	}
 	out["task_file"] = taskFiles[0]
 	return done(Answerable, ownWhy+"; one recommended option, no operator-only class")
+}
+
+func truthy(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return typed
+	case string:
+		return typed != ""
+	case []any:
+		return len(typed) > 0
+	case map[string]any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 // truncate clips a string to `limit` runes, matching Python's slicing.

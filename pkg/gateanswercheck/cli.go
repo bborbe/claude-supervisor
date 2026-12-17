@@ -272,9 +272,9 @@ func confinedPath(envName, fallback string) string {
 		return fallback
 	}
 	expanded := expandHome(value, homeDir())
-	real := realOrSelf(expanded)
+	real := filepath.Clean(resolveReal(expanded))
 	home := homeDir()
-	roots := []string{realOrSelf(filepath.Join(home, ".claude", "state")), realOrSelf(filepath.Join(home, ".local", "state", "claude-supervisor"))}
+	roots := []string{filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))), filepath.Clean(resolveReal(filepath.Join(home, ".local", "state", "claude-supervisor")))}
 	for _, root := range roots {
 		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
 			return real
@@ -503,11 +503,6 @@ func taskIndex() map[string][]string {
 		ids := map[string]bool{}
 		for _, match := range claudeStampRe.FindAllStringSubmatch(page.Front, -1) {
 			ids[match[1]] = true
-		}
-		if isTaskDir(page.Dir) {
-			for _, match := range sessionEntryRe.FindAllStringSubmatch(page.Front, -1) {
-				ids[match[1]] = true
-			}
 		}
 		for id := range ids {
 			index[id] = append(index[id], page.Path)

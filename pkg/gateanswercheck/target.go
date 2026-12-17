@@ -41,7 +41,7 @@ func WriteTargetRefusal(tool string, input map[string]any, cwd string) string {
 	home, _ := os.UserHomeDir()
 	target := expandHome(strings.TrimSpace(path), home)
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(cwd, target)
+		target = cwd + string(filepath.Separator) + target
 	}
 	target = filepath.Clean(resolveReal(target))
 	claudeDir := resolveReal(filepath.Join(home, ".claude"))
@@ -114,32 +114,44 @@ func realOrSelf(path string) string {
 	return path
 }
 
-// resolveReal resolves symlinks in every existing ancestor, like Python's os.path.realpath.
+// resolveReal resolves symlinks in every component, like Python's os.path.realpath,
+// including dangling links and `..` after a symlink.
 func resolveReal(path string) string {
-	abs, err := filepath.Abs(path)
-	if err == nil {
-		path = abs
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			cwd = string(filepath.Separator)
+		}
+		path = cwd + string(filepath.Separator) + path
 	}
-	clean := filepath.Clean(path)
-	if clean == string(filepath.Separator) {
-		return clean
-	}
-	parts := strings.Split(strings.TrimPrefix(clean, string(filepath.Separator)), string(filepath.Separator))
-	current := string(filepath.Separator)
-	for _, part := range parts {
+	parts := strings.Split(path, string(filepath.Separator))
+	var resolved []string
+	hops := 0
+	for len(parts) > 0 {
+		part := parts[0]
+		parts = parts[1:]
 		if part == "" || part == "." {
 			continue
 		}
 		if part == ".." {
-			current = filepath.Dir(current)
+			if len(resolved) > 0 {
+				resolved = resolved[:len(resolved)-1]
+			}
 			continue
 		}
-		candidate := filepath.Join(current, part)
-		if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
-			current = resolved
-			continue
+		candidate := string(filepath.Separator) + strings.Join(append(append([]string{}, resolved...), part), string(filepath.Separator))
+		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 && hops < 255 {
+			target, err := os.Readlink(candidate)
+			if err == nil {
+				hops++
+				if filepath.IsAbs(target) {
+					resolved = nil
+				}
+				parts = append(strings.Split(target, string(filepath.Separator)), parts...)
+				continue
+			}
 		}
-		current = candidate
+		resolved = append(resolved, part)
 	}
-	return current
+	return string(filepath.Separator) + strings.Join(resolved, string(filepath.Separator))
 }

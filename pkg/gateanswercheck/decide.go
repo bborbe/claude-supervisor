@@ -21,7 +21,7 @@ const FreshnessSkewSeconds = 5.0
 // PickAnsweringEnabled is the kill switch for automated pick answering.
 const PickAnsweringEnabled = true
 
-// AnswerableVerdict reports whether the verdict carries a tier.
+// ApproveHash is the `--expect` hash for an approve card: id, key, target, payload and options.
 func ApproveHash(item map[string]any) string {
 	return sha256Hex(pythonDumps(map[string]any{
 		"item_id":   item["item_id"],

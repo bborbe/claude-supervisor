@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -720,6 +722,15 @@ var _ = ginkgo.Describe("Decide", func() {
 })
 
 var _ = ginkgo.Describe("RunsScriptFile", func() {
+	allowlist := func() []permissiontier.AllowlistEntry {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "server", "manager-allowlist.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var document struct {
+			Entries []permissiontier.AllowlistEntry `json:"entries"`
+		}
+		gomega.Expect(json.Unmarshal(raw, &document)).To(gomega.Succeed())
+		return document.Entries
+	}
 	ginkgo.It("catches script files and wrappers", func() {
 		for _, cmd := range []string{
 			"bash x.sh", "sh ./run.sh", "python3 tool.py", "python3 -m pytest", "./x",
@@ -733,7 +744,7 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 			"env -S 'python3 f.py'", "uv run tool.py", "npx some-tool",
 			"git -c alias.x='!sh x.sh' x", "git -c core.pager='!./p' log",
 		} {
-			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeTrue(), cmd)
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, allowlist())).To(gomega.BeTrue(), cmd)
 		}
 	})
 	ginkgo.It("allows inline programs and plain commands", func() {
@@ -741,7 +752,87 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 			"ls -la /tmp", "bash -c 'ls -la /tmp'", "git -C /work/repo status", "jq . f.json",
 			"/usr/bin/git log", "xargs -n 1 grep foo", "find . -name '*.md'",
 		} {
-			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeFalse(), cmd)
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, allowlist())).To(gomega.BeFalse(), cmd)
 		}
+	})
+})
+
+var _ = ginkgo.Describe("path confinement and ceiling edges", func() {
+	ginkgo.It("refuses a write through a symlink into ~/.claude", func() {
+		home, err := os.UserHomeDir()
+		gomega.Expect(err).To(gomega.BeNil())
+		work := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.Symlink(filepath.Join(home, ".claude"), filepath.Join(work, "link"))).To(gomega.Succeed())
+		why := gateanswercheck.WriteTargetRefusal("Write",
+			map[string]any{"file_path": filepath.Join(work, "link", "settings.json")}, work)
+		gomega.Expect(why).To(gomega.Equal("write into ~/.claude is operator-only"))
+	})
+	ginkgo.It("resolves .. after a symlink", func() {
+		home, err := os.UserHomeDir()
+		gomega.Expect(err).To(gomega.BeNil())
+		work := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.Symlink(filepath.Join(home, ".claude"), filepath.Join(work, "link"))).To(gomega.Succeed())
+		why := gateanswercheck.WriteTargetRefusal("Write",
+			map[string]any{"file_path": work + "/link/../settings.json"}, work)
+		gomega.Expect(why).NotTo(gomega.BeEmpty())
+	})
+	ginkgo.It("refuses an unknown max tier", func() {
+		verdict, why := gateanswercheck.TierCeiling(map[string]any{"tier": "manager"}, "bogus")
+		gomega.Expect(verdict).To(gomega.Equal(gateanswercheck.Skip))
+		gomega.Expect(why).To(gomega.ContainSubstring("unknown max tier"))
+	})
+})
+
+var _ = ginkgo.Describe("Main", func() {
+	ginkgo.It("answers a real pick card through the HTTP store and vault walk", func() {
+		selfID := "11111111-1111-4111-8111-111111111111"
+		producer := "22222222-2222-4222-8222-222222222222"
+		tmp := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(tmp, "obsidian", "vault", "25 Tasks")
+		gomega.Expect(os.MkdirAll(vault, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(vault, "T.md"),
+			[]byte("---\nclaude_session_id: "+producer+"\n---\n"), 0o600)).To(gomega.Succeed())
+		item := map[string]any{
+			"item_id": "item-1", "state": "open", "answer_mechanism": "message",
+			"interrupt_class": "pick", "producer_kind": "session", "producer_id": producer,
+			"payload": "pick — 1. split (recommended) · 2. leave",
+			"options": []any{
+				map[string]any{"label": "split", "recommended": true},
+				map[string]any{"label": "leave"},
+			},
+		}
+		store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/1.0/attention/item-1":
+				_ = json.NewEncoder(w).Encode(item)
+			case "/api/1.0/session-ledger":
+				_, _ = w.Write([]byte(`[{"session_id":"` + producer + `","spawner_session_id":"` + selfID + `"}]`))
+			case "/api/1.0/attention":
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer store.Close()
+		wrapper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`[]`))
+		}))
+		defer wrapper.Close()
+		ginkgo.GinkgoT().Setenv("CLAUDE_CODE_SESSION_ID", selfID)
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", store.URL)
+		ginkgo.GinkgoT().Setenv("CLAUDE_WRAPPER_URL", wrapper.URL)
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", filepath.Join(tmp, "obsidian"))
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
+		holds := filepath.Join(tmp, "holds.json")
+		gomega.Expect(os.WriteFile(holds, []byte(`{"holds":{}}`), 0o600)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS", holds)
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", "")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WORKER_MANAGER_DIR", filepath.Join(tmp, "wm"))
+		var stdout, stderr bytes.Buffer
+		code := gateanswercheck.Main(context.Background(),
+			[]string{"--self", selfID, "--item", "item-1"}, &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"verdict":"answerable"`))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"kind":"pick"`))
 	})
 })

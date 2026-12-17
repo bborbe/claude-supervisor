@@ -87,8 +87,8 @@ func DecidePermission(in PermissionInput) map[string]any {
 
 	questionInput, _ := in.Question["input"].(map[string]any)
 	text := commandText(in.Question)
-	if len(text) > CommandCap {
-		out["command"] = text[:CommandCap]
+	if runesLen(text) > CommandCap {
+		out["command"] = truncateRunes(text, CommandCap)
 		out["command_truncated"] = true
 	} else {
 		out["command"] = text
