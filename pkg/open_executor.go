@@ -45,6 +45,10 @@ type OpenExecutor interface {
 // in the daemon; a test supplies fakes.
 type OpenExecutorDeps struct {
 	Vaults VaultLister
+	// Pages reads a row's page through vault-api. Nil means every page read fails,
+	// so the decision sees no fields and refuses conservatively — a test that does
+	// not exercise the page path may leave it nil, the daemon always wires one.
+	Pages VaultScopedTaskLister
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is refused `vault-mismatch` before any side effect, so a daemon cannot resume
 	// a worker whose parks its own manager will never query. The zero value
@@ -236,7 +240,7 @@ func (e *openExecutor) openRowFacts(
 	vault Vault,
 	row OpenRow,
 ) OpenRowFacts {
-	page := readOpenPage(ctx, vault, row.Kind, row.Name)
+	page := readOpenPage(ctx, e.deps.Pages, vault, row.Kind, row.Name)
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)
