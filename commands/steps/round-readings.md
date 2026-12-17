@@ -67,7 +67,7 @@ The plugin prefix is required — a bare `round-readings-reader` resolves to a p
 After the readings and before the sweep, take the measured window per live worker and for the subject:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/progress-window.py \
+claude-wrapper progress-window \
   --session "<sid>" --anchor "<its task file>" --json
 ```
 
