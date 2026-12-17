@@ -8,11 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`scripts/manager-receipt.py` and its test are deleted — callers and docs name `claude-wrapper manager-receipt`.** Every caller is repointed to the Go subcommand, `scripts/fleet-sweep-budget.py` mirrors the receipt window locally, and the guard/tests/docs name the subcommand. Change set: `scripts/manager-receipt.py` (deleted), `scripts/tests/test_manager_receipt.py` (deleted), `scripts/fleet-sweep-budget.py`, `scripts/manager-quiet.py`, `pkg/hook/`, `agents/`, `commands/`, `docs/`, `main_subcmd_manager_quiet.go`, `main_subcmd_round_readings.go`, `pkg/fleetsnapshot/`, `pkg/keepaliveresumes/`, `pkg/roundreadings/`, `pkg/topic_keepalive*.go`, `CHANGELOG.md`.
+
 ## v0.520.0
 
 - feat: **`manager-receipt` runs in Go — `claude-wrapper manager-receipt` (`pkg/managerreceipt`).** `pkg/managerreceipt` + `main_subcmd_manager_receipt.go` port every mode, argument, stdout, stderr wording and exit code (0/2/11/12/13/14/15/16/17) of the retired helper: `--start`, `--finish`, `--record`, `--sweep-seconds`, `--handback`, `--check`, `--budget`, `--debt`, `--abandon`, `--gate`, `--render-cached`, `--tokens`, `--snapshot`, `--count`, `--record-verdict`, `--record-outcome` and `-h/--help`, over the same receipt, debt, gated, abandoned, duration, hand-back, liveness and predispatch state; delegation to `claude-wrapper keepalive-resumes`, `claude-wrapper manager-liveness --json` and the box-table renderer is reused rather than re-derived. Parity: `testdata/managerreceipt/capture.py` captured 152 cases from the Python before deletion into `testdata/managerreceipt/cases.json` covering every decision arm and exit code; Go and Python agree 152/152. Change set: `pkg/managerreceipt/`, `main_subcmd_manager_receipt.go`, `CHANGELOG.md`.
-
-- feat: **`scripts/manager-receipt.py` and its test are deleted — callers and docs name `claude-wrapper manager-receipt`.** Every caller is repointed to the Go subcommand, `scripts/fleet-sweep-budget.py` mirrors the receipt window locally, and the guard/tests/docs name the subcommand. Change set: `scripts/manager-receipt.py` (deleted), `scripts/tests/test_manager_receipt.py` (deleted), `scripts/fleet-sweep-budget.py`, `scripts/manager-quiet.py`, `pkg/hook/`, `agents/`, `commands/`, `docs/`, `main_subcmd_manager_quiet.go`, `main_subcmd_round_readings.go`, `pkg/fleetsnapshot/`, `pkg/keepaliveresumes/`, `pkg/roundreadings/`, `pkg/topic_keepalive*.go`, `CHANGELOG.md`.
 
 ## v0.519.0
 
