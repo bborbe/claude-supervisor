@@ -423,6 +423,12 @@ func (r *Runner) livenessResolve(name, ext string) string {
 	if _, err := os.Stat(prefixed); err == nil {
 		return prefixed
 	}
+	if _, base, found := strings.Cut(name, "--"); found {
+		legacy := r.livenessPath(base, ext)
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
 	legacyPrefixed := legacyFile(r.cfg.LegacyLivenessStateDir, name+"."+ext)
 	if legacyPrefixed != "" {
 		if _, err := os.Stat(legacyPrefixed); err == nil {
@@ -430,10 +436,6 @@ func (r *Runner) livenessResolve(name, ext string) string {
 		}
 	}
 	if _, base, found := strings.Cut(name, "--"); found {
-		legacy := r.livenessPath(base, ext)
-		if _, err := os.Stat(legacy); err == nil {
-			return legacy
-		}
 		legacyBase := legacyFile(r.cfg.LegacyLivenessStateDir, base+"."+ext)
 		if legacyBase != "" {
 			if _, err := os.Stat(legacyBase); err == nil {

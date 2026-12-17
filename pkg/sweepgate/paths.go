@@ -110,20 +110,26 @@ func RowsPathForRead(ctx context.Context, cfg Config, subject string) (string, e
 	return newestForRead(ctx, cfg, subject, ".rows.json")
 }
 
-// stateReadPath resolves a state-dir file for reading: moved first, then the
+// stateReadPathInDir resolves a file in dir for reading: moved first, then the
 // pre-move dir when the moved file is missing.
-func stateReadPath(cfg Config, name string) string {
-	primary := filepath.Join(cfg.StateDir, name)
+func stateReadPathInDir(cfg Config, dir, name string) string {
+	primary := filepath.Join(dir, name)
 	if _, err := os.Stat(primary); err == nil {
 		return primary
 	}
-	if cfg.LegacyStateDir != "" && cfg.LegacyStateDir != cfg.StateDir {
+	if cfg.LegacyStateDir != "" && cfg.LegacyStateDir != dir {
 		legacy := filepath.Join(cfg.LegacyStateDir, name)
 		if _, err := os.Stat(legacy); err == nil {
 			return legacy
 		}
 	}
 	return primary
+}
+
+// stateReadPath resolves a StateDir file for reading: moved first, then the
+// pre-move dir when the moved file is missing.
+func stateReadPath(cfg Config, name string) string {
+	return stateReadPathInDir(cfg, cfg.StateDir, name)
 }
 
 // stateReadDirs returns the dirs a read-only scan should visit: the moved dir
@@ -147,7 +153,7 @@ func statePathForLoad(ctx context.Context, cfg Config, subject string) (string, 
 	if slugErr != nil {
 		return primary, nil
 	}
-	return stateReadPath(cfg, slug+".json"), nil
+	return stateReadPathInDir(cfg, cfg.outputDir(), slug+".json"), nil
 }
 
 // StatePathForRead returns the state file a READER should open for a subject.

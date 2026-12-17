@@ -86,7 +86,14 @@ class Refused(Exception):
 
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
+    os.environ.get("MANAGER_RECEIPT_STATE_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "manager-receipts")
+)
+LEGACY_STATE_DIR = (
+    None
+    if os.environ.get("MANAGER_RECEIPT_STATE_DIR")
+    else os.path.expanduser("~/.claude/state/manager-receipts")
 )
 LIVENESS_STATE_DIR = os.path.expanduser(
     os.environ.get("MANAGER_LIVENESS_STATE_DIR")
@@ -172,10 +179,15 @@ def _liveness_json(slug_value):
 
 def window(s, now):
     """(started_at, limit, basis) for the round in progress -- the receipt's own rule."""
-    try:
-        with open(os.path.join(STATE_DIR, "%s.json" % s), encoding="utf-8") as fh:
-            d = json.load(fh)
-    except (OSError, ValueError):
+    d = {}
+    for directory in [STATE_DIR] + ([LEGACY_STATE_DIR] if LEGACY_STATE_DIR else []):
+        try:
+            with open(os.path.join(directory, "%s.json" % s), encoding="utf-8") as fh:
+                d = json.load(fh)
+            break
+        except (OSError, ValueError):
+            continue
+    if not isinstance(d, dict):
         d = {}
     if not isinstance(d, dict):
         d = {}

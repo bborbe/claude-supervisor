@@ -135,9 +135,16 @@ LEGACY_MANAGER_STATE = (
     else os.path.expanduser("~/.claude/state/sweep-gate")
 )
 DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
-KEEPER_EPISODES = os.path.join(
-    os.path.expanduser(os.environ.get("KEEPER_CENSUS_DIR") or "~/.claude/state/keeper-census"),
-    "episodes.json",
+KEEPER_CENSUS_DIR = os.path.expanduser(
+    os.environ.get("KEEPER_CENSUS_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "keeper-census")
+)
+KEEPER_EPISODES = os.path.join(KEEPER_CENSUS_DIR, "episodes.json")
+LEGACY_KEEPER_EPISODES = (
+    None
+    if os.environ.get("KEEPER_CENSUS_DIR")
+    else os.path.expanduser("~/.claude/state/keeper-census/episodes.json")
 )
 SESSIONS_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_SESSIONS_DIR", "~/.claude/sessions")
@@ -702,10 +709,15 @@ def _keeper_episode_term(now_dt: datetime) -> str:
     episode's `item` id (it changes on every post) or `since` (it churns on every
     re-arm), so the digest flips exactly on the re-ask round and holds still between.
     """
-    try:
-        with open(KEEPER_EPISODES, encoding="utf-8") as fh:
-            episodes = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    episodes = None
+    for path in [KEEPER_EPISODES] + ([LEGACY_KEEPER_EPISODES] if LEGACY_KEEPER_EPISODES else []):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                episodes = json.load(fh)
+            break
+        except (OSError, json.JSONDecodeError):
+            continue
+    if episodes is None:
         return "keeper-episode|unreadable"
     red = episodes.get("red") if isinstance(episodes, dict) else None
     if not isinstance(red, dict):
