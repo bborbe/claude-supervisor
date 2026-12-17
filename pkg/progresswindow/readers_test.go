@@ -110,6 +110,50 @@ var _ = ginkgo.Describe("progress-window readers", func() {
 		gomega.Expect(commits[0].SHA).To(gomega.Equal(sha1))
 		gomega.Expect(commits[1].SHA).To(gomega.Equal(sha2))
 	})
+
+	ginkgo.It("skips malformed lines and reads long lines", func() {
+		projects := ginkgo.GinkgoT().TempDir()
+		proj := filepath.Join(projects, "proj")
+		gomega.Expect(os.MkdirAll(proj, 0o755)).To(gomega.Succeed())
+		sid := "11111111-2222-3333-4444-666666666666"
+		longContent := strings.Repeat("x", 2*1024*1024)
+		lines := []string{
+			`not json`,
+			`{"type":"assistant","isSidechain":true,"timestamp":"2026-10-18T09:00:00Z","message":{"content":[{"type":"tool_use","id":"side","name":"Read","input":{}}]}}`,
+			`{"type":"assistant","timestamp":"2026-10-18T10:00:00Z","message":{"content":[{"type":"tool_use","id":"long","name":"Read","input":{"file_path":"/x/b.md"}}]}}`,
+			`{"type":"user","timestamp":"2026-10-18T10:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"long","content":"` + longContent + `"}]}}`,
+		}
+		gomega.Expect(os.WriteFile(filepath.Join(proj, sid+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)).To(gomega.Succeed())
+		paths, err := progresswindow.FindTranscripts(projects, sid)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		calls, first, err := progresswindow.LoadCalls(paths)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(calls.Values()).To(gomega.HaveLen(1))
+		gomega.Expect(calls.ByID["long"].ResultTS).NotTo(gomega.BeNil())
+		gomega.Expect(progresswindow.ISO(*first)).To(gomega.Equal("2026-10-18T10:00:00Z"))
+	})
+
+	ginkgo.It("reports an unreadable transcript", func() {
+		projects := ginkgo.GinkgoT().TempDir()
+		proj := filepath.Join(projects, "proj")
+		gomega.Expect(os.MkdirAll(proj, 0o755)).To(gomega.Succeed())
+		sid := "11111111-2222-3333-4444-777777777777"
+		gomega.Expect(os.Symlink(filepath.Join(proj, "missing"), filepath.Join(proj, sid+".jsonl"))).To(gomega.Succeed())
+		_, err := progresswindow.FindTranscripts(projects, sid)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("transcript unreadable"))
+	})
+
+	ginkgo.It("skips malformed registry records", func() {
+		sessions := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(filepath.Join(sessions, "1.json"),
+			[]byte(`not json`), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(sessions, "2.json"),
+			[]byte(`{"sessionId":"sid","status":"idle"}`), 0o644)).To(gomega.Succeed())
+		record := progresswindow.FindRegistry(sessions, "sid")
+		gomega.Expect(record).NotTo(gomega.BeNil())
+		gomega.Expect(progresswindow.PyJSON(record, true, true)).To(gomega.ContainSubstring(`"status": "idle"`))
+	})
 })
 
 func realPath(path string) string {
