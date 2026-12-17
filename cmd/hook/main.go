@@ -18,9 +18,14 @@ import (
 	"syscall"
 
 	"github.com/bborbe/claude-supervisor/pkg/hook"
+	"github.com/bborbe/claude-supervisor/pkg/regressionrepair"
+	"github.com/bborbe/claude-supervisor/pkg/regressionsweep"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "regression-sweep-round" {
+		os.Exit(runRegressionSweepRound(os.Args[2:]))
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	if err := hook.Run(ctx, hook.NewDefaultRegistry(), os.Stdin, os.Stdout); err != nil {
@@ -29,4 +34,23 @@ func main() {
 		// that silently stops guarding is worse than a refused command.
 		os.Exit(2)
 	}
+}
+
+// runRegressionSweepRound runs the detached round the regression-sweep guard
+// starts: the sweep, then the repair filer only when the sweep succeeded.
+func runRegressionSweepRound(args []string) int {
+	if len(args) < 6 {
+		return 2
+	}
+	topic, vault, out, receipt, historyDir, goal := args[0], args[1], args[2], args[3], args[4], args[5]
+	code := regressionsweep.Main([]string{
+		"--topic", topic, "--vault", vault, "--out", out,
+		"--round-receipt", receipt, "--history-dir", historyDir,
+	}, regressionsweep.DefaultConfig())
+	if code != 0 {
+		return code
+	}
+	return regressionrepair.Main([]string{
+		"--reading", out, "--vault", vault, "--topic", topic, "--goal", goal,
+	}, regressionrepair.DefaultConfig())
 }
