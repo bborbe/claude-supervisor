@@ -35,13 +35,6 @@ type Options struct {
 	Clock    libtime.CurrentDateTimeGetter
 }
 
-func (o Options) clock() libtime.CurrentDateTimeGetter {
-	if o.Clock == nil {
-		return libtime.NewCurrentDateTime()
-	}
-	return o.Clock
-}
-
 // Status is the registry status projection.
 type Status struct {
 	Status any `json:"status"`
@@ -173,7 +166,11 @@ type times struct {
 
 func resolveTimes(args Options) (times, error) {
 	result := times{}
-	result.now = args.clock().Now().Time().UTC()
+	clock := args.Clock
+	if clock == nil {
+		clock = libtime.NewCurrentDateTime()
+	}
+	result.now = clock.Now().Time().UTC()
 	if args.Now != "" {
 		parsed, err := ParseTS(args.Now)
 		if err != nil || parsed == nil {
