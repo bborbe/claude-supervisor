@@ -371,8 +371,8 @@ func Main(argv []string, cfg Config) int {
 		cfg.Stderr = os.Stderr
 	}
 	var reading, vaultArg, topic, goal, historyDir string
-	value := func(i *int, inline string) (string, bool) {
-		if inline != "" {
+	value := func(i *int, inline string, hasEq bool) (string, bool) {
+		if hasEq {
 			return inline, true
 		}
 		if *i+1 >= len(argv) {
@@ -389,7 +389,7 @@ func Main(argv []string, cfg Config) int {
 		}
 		switch flag {
 		case "--reading", "--vault", "--topic", "--goal", "--history-dir":
-			v, ok := value(&i, inline)
+			v, ok := value(&i, inline, hasEq)
 			if !ok {
 				fmt.Fprintf(cfg.Stderr, "regression-repair-file: error: argument %s: expected one argument\n", flag)
 				return 2

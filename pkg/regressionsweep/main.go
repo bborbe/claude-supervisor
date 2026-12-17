@@ -49,8 +49,8 @@ type args struct {
 
 func parseArgs(argv []string) (args, error) {
 	a := args{since: DefaultSince}
-	value := func(i *int, inline string) (string, bool) {
-		if inline != "" {
+	value := func(i *int, inline string, hasEq bool) (string, bool) {
+		if hasEq {
 			return inline, true
 		}
 		if *i+1 >= len(argv) {
@@ -67,7 +67,7 @@ func parseArgs(argv []string) (args, error) {
 		}
 		switch flag {
 		case "--topic", "--vault", "--since", "--tasks-dir", "--out", "--history-dir", "--round-receipt":
-			v, ok := value(&i, inline)
+			v, ok := value(&i, inline, hasEq)
 			if !ok {
 				return a, fmt.Errorf("argument %s: expected one argument", flag)
 			}
@@ -208,17 +208,23 @@ func Main(argv []string, cfg Config) int {
 		reading.RoundStarted = roundStarted
 	}
 	if a.out != "" {
-		_ = writeAtomic(expandHome(cfg, a.out), mustJSON(reading))
+		if writeErr := writeAtomic(expandHome(cfg, a.out), mustJSON(reading)); writeErr != nil {
+			fmt.Fprintf(cfg.Stderr, "regression-sweep: ERROR: write %s: %v\n", a.out, writeErr)
+			return 1
+		}
 	}
 	if history != "" {
-		_ = writeSnapshot(history, snapshot{
+		if writeErr := writeSnapshot(history, snapshot{
 			Round:       reading.Round,
 			RuleVersion: RuleVersion,
 			RecordedAt:  reading.RecordedAt,
 			Flags:       orderedBoolMap{keys: order, vals: flags},
 			Pending:     orderedStringMap{keys: pendingOrder, vals: pending},
 			Debt:        reading.Debt,
-		})
+		}); writeErr != nil {
+			fmt.Fprintf(cfg.Stderr, "regression-sweep: ERROR: write snapshot: %v\n", writeErr)
+			return 1
+		}
 	}
 	return 0
 }

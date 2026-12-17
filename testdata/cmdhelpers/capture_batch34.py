@@ -36,13 +36,15 @@ VAULT_ARG = "<VAULT_ARG>"
 
 
 def task(title, goals, created, body):
+    goal_list = [goals] if isinstance(goals, str) else goals
+    goals_yaml = "".join(f"    - '[[{g}]]'\n" for g in goal_list)
     return (
         "---\n"
         f"created_date: \"{created}\"\n"
         "page_type: task\n"
         "status: next\n"
         "goals:\n"
-        f"    - '[[{GOAL}]]'\n"
+        f"{goals_yaml}"
         "---\n"
         "Tags: [[Task]]\n\n"
         "---\n\n"
@@ -77,22 +79,27 @@ def build_world(root, variant):
     )
     tasks = {
         "Has Metric.md": task("Has Metric", GOAL, "2026-11-01", metric_body()),
+        "Departs.md": task("Departs", GOAL, "2026-11-06", metric_body()),
         "Missing Metric One.md": task("Missing Metric One", GOAL, "2026-11-02", plain_body()),
         "Missing Metric Two.md": task("Missing Metric Two", GOAL, "2026-11-03", plain_body()),
         "Hollow Heading.md": task(
             "Hollow Heading", GOAL, "2026-11-04",
             "Hollow.\n\n# Regression metric\n\nprose only\n",
         ),
-        "Unrelated.md": task("Unrelated", "Other Goal", "2026-11-05", plain_body()),
+        "Unrelated.md": task("Unrelated", "Unlisted Goal", "2026-11-05", plain_body()),
     }
     if variant >= 2:
         # round 2: one missing row gains the metric, one new metric-less arrives,
-        # one metric-carrying departs.
+        # one metric-carrying row loses its metric (dropped), one departs.
         tasks["Missing Metric One.md"] = task("Missing Metric One", GOAL, "2026-11-02", metric_body())
+        tasks["Has Metric.md"] = task("Has Metric", GOAL, "2026-11-01", plain_body("Lost its metric."))
         tasks["Arrived Missing.md"] = task("Arrived Missing", GOAL, "2026-12-01", plain_body("Arrived without a metric."))
-        tasks.pop("Has Metric.md")
+        tasks.pop("Departs.md")
+    tasks_dir = vault / "25 Tasks"
+    for existing in tasks_dir.glob("*.md"):
+        existing.unlink()
     for name, content in tasks.items():
-        (vault / "25 Tasks" / name).write_text(content, encoding="utf-8")
+        (tasks_dir / name).write_text(content, encoding="utf-8")
     return vault
 
 
