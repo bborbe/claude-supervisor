@@ -95,7 +95,7 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		d.Panes = func() ([]orphancandidates.Pane, bool) {
 			return []orphancandidates.Pane{{PaneID: float64(874), WindowID: float64(11), Title: "✳ ⚙ held"}}, true
 		}
-		exit, out, _ := runOrphan(d, "--tasks-dir", tasks)
+		exit, out, _ := runOrphan(d, "--tasks-dir", tasks, "--fleet-sessions", "/dev/null")
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.BeEmpty())
 	})
