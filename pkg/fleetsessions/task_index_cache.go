@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 )
 
 // TaskIndexCache memoises BuildTaskIndex while the pages it walked are unchanged.
@@ -24,11 +23,14 @@ import (
 // the parked sessions.
 //
 // A page's (path, size, mtime) triple is the fingerprint: unchanged triples mean
-// an unchanged index, so the walk runs again only when a page was added,
-// removed or written. The fingerprint itself only lists directories and stats
-// each entry — it reads no file content.
+// an unchanged index, so the walk reads page content again only when a page was
+// added, removed or written. The listing and the build come from ONE page list,
+// so a vault-api failure or a context deadline cannot leave a fingerprint from
+// one enumeration describing an index built from another.
 type TaskIndexCache struct {
-	mu          sync.Mutex
+	// gate is a one-slot channel rather than a sync.Mutex so a caller waiting
+	// on another caller's build can still give up when its context ends.
+	gate        chan struct{}
 	fingerprint string
 	index       Index
 	built       bool
@@ -36,34 +38,53 @@ type TaskIndexCache struct {
 
 // NewTaskIndexCache builds an empty cache.
 func NewTaskIndexCache() *TaskIndexCache {
-	return &TaskIndexCache{}
+	c := &TaskIndexCache{gate: make(chan struct{}, 1)}
+	c.gate <- struct{}{}
+	return c
 }
 
 // Index returns the task index, rebuilding it only when the page fingerprint
 // changed since the last build.
 //
 // Concurrent callers serialise on the build: the walk is CPU- and
-// allocation-heavy, and two probes arriving together must not double it.
+// allocation-heavy, and two probes arriving together must not double it. A
+// caller whose context ends while it waits returns an empty index instead of
+// blocking past its deadline.
 func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	fingerprint := pageFingerprint(ctx, cfg)
+	select {
+	case <-ctx.Done():
+		return emptyIndex()
+	case <-c.gate:
+	}
+	defer func() { c.gate <- struct{}{} }()
+	pages := listPageFiles(ctx, cfg)
+	if ctx.Err() != nil {
+		// A partial listing must not be cached as the whole vault set: its
+		// fingerprint would match only itself, and the next call would trust it.
+		return emptyIndex()
+	}
+	fingerprint := pageFingerprint(pages)
 	if c.built && fingerprint == c.fingerprint {
 		return c.index
 	}
-	index := BuildTaskIndex(ctx, cfg)
+	index := buildTaskIndexFrom(pages)
 	c.fingerprint = fingerprint
 	c.index = index
 	c.built = true
 	return index
 }
 
+// emptyIndex is the index an ended context returns.
+func emptyIndex() Index {
+	return Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
+}
+
 // pageFingerprint folds every candidate page's path, size and modification time
 // into one string. It reads no file content.
-func pageFingerprint(ctx context.Context, cfg Config) string {
+func pageFingerprint(pages []pageFile) string {
 	var b strings.Builder
-	walkPageFiles(ctx, cfg, func(file pageFile) {
+	for _, file := range pages {
 		fmt.Fprintf(&b, "%s|%d|%d\n", file.path, file.size, file.modTime.UnixNano())
-	})
+	}
 	return b.String()
 }
