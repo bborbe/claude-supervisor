@@ -160,7 +160,8 @@ func pyNumber(value json.Number) string {
 	raw := value.String()
 	if strings.ContainsAny(raw, ".eE") {
 		parsed, err := strconv.ParseFloat(raw, 64)
-		if err == nil || math.IsInf(parsed, 0) {
+		// ErrRange still yields Python's float: overflow is ±Inf, underflow is 0.
+		if err == nil || stderrors.Is(err, strconv.ErrRange) {
 			return pyFloat(parsed)
 		}
 		return raw
