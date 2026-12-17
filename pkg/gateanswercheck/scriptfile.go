@@ -124,7 +124,7 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 			if tokensMentionScript(inner) || tokensMentionScript(tokens[1:]) {
 				return nil, true
 			}
-			return restoreQuotedRedirects(tokens[1:]), false
+			return nil, false
 		}
 		if !wrapperWords[head] {
 			break
@@ -198,19 +198,8 @@ func tokensMentionScript(tokens []string) bool {
 }
 
 func redirectConsumesNext(token string) bool {
-	operators := 0
-	for i := 0; i < len(token); i++ {
-		ch := token[i]
-		switch {
-		case ch >= '0' && ch <= '9', ch == '&':
-			continue
-		case ch == '>' || ch == '<':
-			operators++
-		default:
-			return false
-		}
-	}
-	return operators > 0
+	last := strings.LastIndexAny(token, "<>")
+	return last >= 0 && last == len(token)-1
 }
 
 func isRedirectToken(token string) bool {
@@ -386,8 +375,23 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		// All-flags interpreter invocation reads its program from stdin.
 		return true
 	}
+	if strings.HasPrefix(word, "/") {
+		return !systemBinaryDir(filepath.Dir(word))
+	}
+	if strings.Contains(word, "/") {
+		return true
+	}
 	return strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") || strings.HasPrefix(word, "~/") ||
-		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
+		scriptExtRe.MatchString(word)
+}
+
+func systemBinaryDir(dir string) bool {
+	switch dir {
+	case "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/usr/local/sbin",
+		"/opt/homebrew/bin", "/opt/homebrew/sbin":
+		return true
+	}
+	return false
 }
 
 func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bool {

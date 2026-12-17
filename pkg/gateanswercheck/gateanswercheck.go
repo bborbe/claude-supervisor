@@ -499,6 +499,10 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 	defer func() { _ = ledger.Close() }()
 
 	if opts.release {
+		if ledger.Items == nil {
+			_, _ = fmt.Fprintln(out, "REFUSED: the dedup ledger is unreadable")
+			return ExitRefused
+		}
 		itemID := stripHST(opts.items[0])
 		ledger.Forget(itemID)
 		if closeErr := ledger.Close(); closeErr != nil {
