@@ -3,9 +3,8 @@ description: Restart ONE named session — worker or manager — in a single ver
 argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
-  - Bash(wezterm cli get-text:*)
-  - Bash(wezterm cli send-text:*)
-  - Bash(wezterm cli list:*)
+  - Bash(curl -fsS http://localhost:18090/api/1.0/panes:*)
+  - Bash(curl -fsS -X POST http://localhost:18090/api/1.0/panes:*)
   - Bash(python3:*)
   - Bash(ls:*)
   - Bash(sort:*)
@@ -107,8 +106,10 @@ Branch on Step 1's `classification:`. **The transcript tail classifies; the pane
 **Read the pane before typing:**
 
 ```bash
-wezterm cli get-text --pane-id <NEW-PANE-ID>
+curl -fsS http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text
 ```
+
+The pane's visible screen is the JSON `text` field of that response.
 
 **Veto — type nothing, and report `vetoed` with the pane's `claude-wrapper jump-link` line — when either holds:**
 
@@ -122,18 +123,18 @@ A pane that came up holding a modal is precisely the state the 2026-09-20 run mi
 For a **worker**:
 
 ```bash
-wezterm cli send-text --pane-id <NEW-PANE-ID> --no-paste $'You were restarted by /supervisor:restart. Nothing about your task changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours.'
+curl -fsS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Nothing about your task changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
 ```
 
 For a **manager**, the loop is **already armed by the resume prompt** — Step 2's loop command (`/supervisor:goal-loop "<subject>"`, `/supervisor:topic-loop "<subject>"`, or `/supervisor:fleet-loop`) rides as the resumed session's first turn, so a manager that comes back is sweeping again with no keystroke. The note is therefore **informational only** — never tell it to re-arm a second time, which would run the loop command twice:
 
 ```bash
-wezterm cli send-text --pane-id <NEW-PANE-ID> --no-paste $'You were restarted by /supervisor:restart. Your loop was armed by the resume prompt. Nothing about your subject changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours.'
+curl -fsS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Your loop was armed by the resume prompt. Nothing about your subject changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
 ```
 
-**How to submit it — and why a trailing `\r` on the text is not enough — is `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Spawn a worker. Read it there and follow it.** Do not restate the submission steps here: it is the same recipe every other call site uses, and a second copy is how the two drift.
+**How to submit it.** The pane text POST types the text without submitting it: after the text POST, send Enter as a second POST carrying a bare carriage return (`{"text":"\r"}`). `docs/fleet-surface.md` § Spawn a worker's shared recipe is outside this conversion and still names the old CLI command; the route form here is authoritative for this command.
 
-⚠️ **Typing is legitimate only into the pane this command just spawned, while it is idle** — the same section's rule. Answering another session's operator gate by `send-text` stays forbidden.
+⚠️ **Typing is legitimate only into the pane this command just spawned, while it is idle** — the idle-only rule stated above applies to every call site. Answering another session's operator gate by a pane text POST stays forbidden.
 
 ## Step 5 — Report
 

@@ -40,7 +40,7 @@ Flags on the daemon:
 ## What one tick does
 
 1. **Live sessions** from the wrapper's own registry (`pkg/session_registry.go`), pid-checked.
-2. **Join** pid → tty (`ps`) → pane (`wezterm cli list`) — `pkg/pane_join.go`.
+2. **Join** pid → tty (`ps`) → pane (the wrapper pane list) — `pkg/pane_join.go`.
 3. **Skip classes**, in order: `skip:self`, `skip:fleet-manager`, `skip:pusher`, `skip:not-live`,
    `skip:no-pane`, `skip:open-card`.
 4. **Guard** the screen (`pkg/pane_guard.go`, ported from `pane-wake-guard.py`): 13 screen verdicts
@@ -48,7 +48,7 @@ Flags on the daemon:
    next-prompt suggestion is only distinguishable from typed text by its SGR attributes.
 5. **Send** through the wrapper's own `SendWhenReady` (`pkg/tab.go`), with the wake path's own
    readiness and confirmation rules: `PaneIsReady` accepts a dim placeholder, and `WakeConfirmed`
-   takes a spinner over an empty composer as proof — the same signal `pane-wake.py` used.
+   takes a spinner over an empty composer as proof — the same signal `claude-wrapper pane-wake` uses.
 
 A wake is never an authorisation; the typed line says so.
 
