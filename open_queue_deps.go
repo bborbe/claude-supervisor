@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -19,64 +18,45 @@ import (
 	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/approvednotstarted"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 	"github.com/bborbe/claude-supervisor/pkg/openqueue"
 )
 
-// The open-queue leg's readers. Everything but the approved queue is Go; the
-// approved queue is still read through `approved-not-started.py` until that
-// script is ported (its own row), so the exec lives here rather than in the
-// subcommand file or the pure package.
+// The open-queue leg's readers, all in process.
 
-// openQueueApproved reads the approved-but-unstarted queue.
+// openQueueApproved reads the approved-but-unstarted queue in process.
 //
 // A non-zero exit or unparseable stdout is an error, never an empty result — the
-// `unknown`-is-not-`0` rule. The message mirrors the Python's `run_json()`.
+// `unknown`-is-not-`0` rule.
 func openQueueApproved(ctx context.Context, tasksDir string) (openqueue.ApprovedPayload, error) {
-	script := expandHome(pkg.SupervisorScriptsDir + "/approved-not-started.py")
-	command := exec.CommandContext(ctx, pkg.PythonBin, script, //nolint:gosec // fixed interpreter and script
-		"--tasks-dir", tasksDir, "--json")
 	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
+	deps := approvednotstarted.DefaultDeps()
+	deps.Stdout = &stdout
+	deps.Stderr = &stderr
+	deps.Context = ctx
 	var payload openqueue.ApprovedPayload
 	start := time.Now()
-	runErr := command.Run()
+	code := approvednotstarted.Main([]string{"--tasks-dir", tasksDir, "--json"}, deps)
 	glog.V(2).Infof(
-		"exec approved-not-started.py tasks_dir=%s exit=%d stdout_bytes=%d elapsed_ms=%d err=%v",
-		tasksDir, openQueueExitCode(runErr), stdout.Len(),
-		time.Since(start).Milliseconds(), runErr,
+		"in-process approved-not-started tasks_dir=%s exit=%d stdout_bytes=%d elapsed_ms=%d",
+		tasksDir, code, stdout.Len(), time.Since(start).Milliseconds(),
 	)
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			detail := openQueueLastLine(stderr.String())
-			if detail == "" {
-				detail = openQueueLastLine(stdout.String())
-			}
-			if detail == "" {
-				detail = fmt.Sprintf("exit %d", exitErr.ExitCode())
-			}
-			return payload, errors.Errorf(ctx, "%s", detail)
+	if code != 0 {
+		detail := openQueueLastLine(stderr.String())
+		if detail == "" {
+			detail = openQueueLastLine(stdout.String())
 		}
-		return payload, errors.Errorf(ctx, "cannot run approved-not-started.py: %v", runErr)
+		if detail == "" {
+			detail = fmt.Sprintf("exit %d", code)
+		}
+		return payload, errors.Errorf(ctx, "%s", detail)
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		return payload, errors.Errorf(ctx, "unparseable output from approved-not-started.py")
+		return payload, errors.Errorf(ctx, "unparseable output from approved-not-started")
 	}
 	return payload, nil
-}
-
-// openQueueExitCode returns the process exit code for err, 0 for success and -1
-// when the command could not be started.
-func openQueueExitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		return exitErr.ExitCode()
-	}
-	return -1
 }
 
 // openQueueLastLine returns the last non-empty line of text, or "".

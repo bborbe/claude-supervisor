@@ -1,0 +1,462 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerpredispatch
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// encodePythonJSON renders a value exactly as Python's json.dump(..., indent=N)
+// does: insertion-ordered objects, two/one-space indent, ensure_ascii escapes.
+func encodePythonJSON(value any, indent int) string {
+	var builder strings.Builder
+	writePythonJSON(&builder, value, indent, 0)
+	return builder.String()
+}
+
+func writePythonJSON(builder *strings.Builder, value any, indent, level int) {
+	switch typed := value.(type) {
+	case nil:
+		builder.WriteString("null")
+	case bool:
+		if typed {
+			builder.WriteString("true")
+		} else {
+			builder.WriteString("false")
+		}
+	case string:
+		builder.WriteString(pyJSONString(typed))
+	case int:
+		builder.WriteString(strconv.Itoa(typed))
+	case int64:
+		builder.WriteString(strconv.FormatInt(typed, 10))
+	case json.Number:
+		builder.WriteString(typed.String())
+	case float64:
+		builder.WriteString(pyJSONFloat(typed))
+	case []string:
+		items := make([]any, len(typed))
+		for i, item := range typed {
+			items[i] = item
+		}
+		writePythonJSONArray(builder, items, indent, level)
+	case []any:
+		writePythonJSONArray(builder, typed, indent, level)
+	case *jsonObject:
+		writePythonJSONObject(builder, typed, indent, level)
+	default:
+		builder.WriteString(pyJSONString(fmt.Sprint(typed)))
+	}
+}
+
+func writePythonJSONArray(builder *strings.Builder, items []any, indent, level int) {
+	if len(items) == 0 {
+		builder.WriteString("[]")
+		return
+	}
+	builder.WriteString("[\n")
+	pad := strings.Repeat(" ", indent*(level+1))
+	for index, item := range items {
+		builder.WriteString(pad)
+		writePythonJSON(builder, item, indent, level+1)
+		if index < len(items)-1 {
+			builder.WriteByte(',')
+		}
+		builder.WriteByte('\n')
+	}
+	builder.WriteString(strings.Repeat(" ", indent*level))
+	builder.WriteByte(']')
+}
+
+func writePythonJSONObject(builder *strings.Builder, object *jsonObject, indent, level int) {
+	if object.len() == 0 {
+		builder.WriteString("{}")
+		return
+	}
+	builder.WriteString("{\n")
+	pad := strings.Repeat(" ", indent*(level+1))
+	for index, key := range object.keys {
+		builder.WriteString(pad)
+		builder.WriteString(pyJSONString(key))
+		builder.WriteString(": ")
+		writePythonJSON(builder, object.vals[key], indent, level+1)
+		if index < len(object.keys)-1 {
+			builder.WriteByte(',')
+		}
+		builder.WriteByte('\n')
+	}
+	builder.WriteString(strings.Repeat(" ", indent*level))
+	builder.WriteByte('}')
+}
+
+// pyJSONFloat renders a float the way Python's json encoder (float.__repr__)
+// does for the magnitudes this store carries.
+func pyJSONFloat(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return "NaN"
+	}
+	absolute := math.Abs(value)
+	var text string
+	if absolute != 0 && (absolute < 1e-4 || absolute >= 1e16) {
+		text = strconv.FormatFloat(value, 'e', -1, 64)
+	} else {
+		text = strconv.FormatFloat(value, 'f', -1, 64)
+	}
+	if !strings.ContainsAny(text, ".eE") {
+		text += ".0"
+	}
+	return text
+}
+
+func parseBusy(object *jsonObject) map[string]busyStamp {
+	out := map[string]busyStamp{}
+	if object == nil {
+		return out
+	}
+	value, ok := object.get("busy_since")
+	if !ok || value == nil {
+		return out
+	}
+	busy, ok := value.(*jsonObject)
+	if !ok {
+		return out
+	}
+	for _, name := range busy.keys {
+		entry, ok := busy.vals[name].(*jsonObject)
+		if !ok {
+			continue
+		}
+		stamp := busyStamp{}
+		if sinceValue, ok := entry.get("since"); ok {
+			stamp.Since = jsonFloat(sinceValue)
+		}
+		if progress, ok := entry.get("progress"); ok {
+			stamp.Progress = pyString(progress)
+		}
+		out[name] = stamp
+	}
+	return out
+}
+
+func jsonFloat(value any) float64 {
+	switch typed := value.(type) {
+	case json.Number:
+		number, _ := strconv.ParseFloat(typed.String(), 64)
+		return number
+	case float64:
+		return typed
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	default:
+		return 0
+	}
+}
+
+func (e *gateEnv) loadState(subject string) *jsonObject {
+	data, err := os.ReadFile(e.statePath(subject))
+	if err != nil {
+		return newJSONObject()
+	}
+	parsed, err := parseJSONValue(e.ctx, data)
+	if err != nil {
+		return newJSONObject()
+	}
+	object, ok := parsed.(*jsonObject)
+	if !ok {
+		return newJSONObject()
+	}
+	return object
+}
+
+func (e *gateEnv) loadStored(subject string) (*string, string, *string) {
+	path := e.statePath(subject)
+	if !pathExists(path) {
+		reason := "first run — no state file"
+		return nil, "", &reason
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		reason := "state unreadable (" + err.Error() + ")"
+		return nil, "", &reason
+	}
+	parsed, err := parseJSONValue(e.ctx, raw)
+	if err != nil {
+		reason := "state parse error (" + err.Error() + ")"
+		return nil, "", &reason
+	}
+	object, ok := parsed.(*jsonObject)
+	if !ok {
+		reason := "state parse error (no digest key)"
+		return nil, "", &reason
+	}
+	digestValue, hasDigest := object.get("digest")
+	if !hasDigest {
+		reason := "state parse error (no digest key)"
+		return nil, "", &reason
+	}
+	tableValue, _ := object.get("table")
+	table := ""
+	if tableValue != nil {
+		if text, ok := tableValue.(string); ok {
+			table = text
+		}
+	}
+	if strings.TrimSpace(table) == "" {
+		reason := "state has no stored table"
+		return nil, "", &reason
+	}
+	digest := pyString(digestValue)
+	return &digest, table, nil
+}
+
+// saveStored mirrors Python `save_stored`.
+func (e *gateEnv) saveStored(
+	subject, branch, digest, table string,
+	tracked []*task,
+	busy map[string]busyStamp,
+	bucketSets any,
+	recordedAt *string,
+) error {
+	payload := newJSONObject()
+	payload.set("subject", subject)
+	payload.set("branch", branch)
+	payload.set("digest", digest)
+	payload.set("table", stripLinks(table))
+	payload.set("members", len(tracked))
+	busyObject := newJSONObject()
+	busyNames := make([]string, 0, len(busy))
+	for name := range busy {
+		busyNames = append(busyNames, name)
+	}
+	sort.Strings(busyNames)
+	for _, name := range busyNames {
+		stamp := busy[name]
+		entry := newJSONObject()
+		entry.set("since", stamp.Since)
+		entry.set("progress", stamp.Progress)
+		busyObject.set(name, entry)
+	}
+	payload.set("busy_since", busyObject)
+	payload.set("live_digest", e.liveDigestOf(tracked, time.Now()))
+	parked := []any{}
+	for _, name := range e.parkedNames(tracked) {
+		parked = append(parked, name)
+	}
+	payload.set("parked", parked)
+	deferred := []any{}
+	for _, name := range e.deferredNames(tracked, time.Now()) {
+		deferred = append(deferred, name)
+	}
+	payload.set("deferred", deferred)
+	payload.set("actionable", e.actionableSignature(tracked, time.Now()))
+	if recordedAt != nil {
+		payload.set("recorded_at", *recordedAt)
+	} else {
+		payload.set("recorded_at", pyTimeISO(float64(time.Now().UnixNano())/1e9))
+	}
+	if bucketSets != nil {
+		payload.set("bucket_sets", bucketSets)
+	}
+	path := e.statePath(subject)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(encodePythonJSON(payload, 2)); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (e *gateEnv) snapshotTasks(tracked []*task) *jsonObject {
+	tasks := newJSONObject()
+	for _, item := range tracked {
+		entry := newJSONObject()
+		entry.set("status", item.Status)
+		entry.set("phase", item.Phase)
+		entry.set("session", item.Session)
+		liveness := item.Liveness
+		if liveness == "" {
+			liveness = livenessNone
+		}
+		entry.set("liveness", liveness)
+		entry.set("stuck", item.Stuck)
+		entry.set("progress_hash", item.ProgressHash)
+		entry.set("met", item.Met)
+		tasks.set(item.Name, entry)
+	}
+	return tasks
+}
+
+// saveLoopSnapshot mirrors Python `save_loop_snapshot`.
+func (e *gateEnv) saveLoopSnapshot(vault, subject string, tracked []*task, recordedAt *string) (string, error) {
+	path := e.loopSnapshotPath(vault, subject)
+	payload := newJSONObject()
+	if recordedAt != nil {
+		payload.set("recorded_at", *recordedAt)
+	} else {
+		payload.set("recorded_at", pyTimeISO(float64(time.Now().UnixNano())/1e9))
+	}
+	payload.set("writer", "claude-wrapper manager-predispatch")
+	payload.set("fail_open", nil)
+	payload.set("events", []any{})
+	payload.set("tasks", e.snapshotTasks(tracked))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return path, err
+	}
+	tmp := path + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return path, err
+	}
+	if _, err := file.WriteString(encodePythonJSON(payload, 1)); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return path, err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return path, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return path, err
+	}
+	return path, nil
+}
+
+// printProvenance mirrors Python `print_provenance`.
+func (e *gateEnv) printProvenance(subject, vault string, bucketsStaged bool, stdout io.Writer) {
+	carries := "no bucket sets staged this tick"
+	if bucketsStaged {
+		carries = "bucket_sets"
+	}
+	fmt.Fprintf(stdout, "  store:    %s  (recorded_at source, %s)\n", e.statePath(subject), carries)
+	fmt.Fprintf(stdout, "  snapshot: %s  (row source)\n", e.loopSnapshotPath(vault, subject))
+}
+
+const stdinWaitSeconds = 5
+
+// readStdinBounded mirrors Python `read_stdin_bounded`: nil means no EOF within
+// the timeout.
+func readStdinBounded(ctx context.Context, stdin io.Reader, timeout time.Duration) *string {
+	type result struct {
+		text string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(stdin)
+		ch <- result{text: string(data), err: err}
+	}()
+	select {
+	case out := <-ch:
+		if out.err != nil {
+			empty := ""
+			return &empty
+		}
+		return &out.text
+	case <-time.After(timeout):
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// openAskedOfYou mirrors Python `open_asked_of_you`.
+func (e *gateEnv) openAskedOfYou() []*jsonObject {
+	sid := envOr("CLAUDE_CODE_SESSION_ID", "")
+	if sid == "" {
+		return []*jsonObject{}
+	}
+	data, err := os.ReadFile(filepath.Join(e.openItemsDir, sid+".json"))
+	if err != nil {
+		return []*jsonObject{}
+	}
+	parsed, err := parseJSONValue(e.ctx, data)
+	if err != nil {
+		return []*jsonObject{}
+	}
+	root, ok := parsed.(*jsonObject)
+	if !ok {
+		return []*jsonObject{}
+	}
+	itemsValue, ok := root.get("items")
+	if !ok || itemsValue == nil {
+		return []*jsonObject{}
+	}
+	items, ok := itemsValue.([]any)
+	if !ok {
+		return []*jsonObject{}
+	}
+	out := []*jsonObject{}
+	for _, raw := range items {
+		item, ok := raw.(*jsonObject)
+		if !ok {
+			continue
+		}
+		if jsonStringField(item, "kind") == "asked-of-you" && jsonStringField(item, "state") == "open" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// renderPostdates mirrors Python `render_postdates`.
+func renderPostdates(recordedAt string, newestMtime *float64) bool {
+	if newestMtime == nil {
+		return true
+	}
+	if recordedAt == "" {
+		return false
+	}
+	stamp, ok := parseISOInstant(recordedAt)
+	if !ok {
+		return false
+	}
+	return float64(stamp.UnixNano())/1e9 >= *newestMtime
+}
+
+func parseISOInstant(text string) (time.Time, bool) {
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.ParseInLocation(layout, text, time.Local); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
