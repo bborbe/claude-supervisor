@@ -197,3 +197,9 @@ deliberately — never to make a failing Go test pass.
   compiled in (`pkg.KeeperDetail`), so they are a recorded deviation: the Go still fails
   closed on every reachable unresolved path (`cannot-tell`, missing `--vault`, nonexistent
   vault, missing subject, argparse errors).
+- **`orphan-candidates` (`capture_batch37.py`, `orphan_candidates.json`) — 14 cases, exits
+  {0, 2}, one held out (index 7, the Hold-window pane exclusion).** Each case pins the task
+  files (frontmatter + age), the fake `fleet-sessions` stdout (or failure), the hold store,
+  role map, pane/registry read, argv, stdout, stderr and exit code. `leaf_port.as_now` is
+  pinned to a fixed instant; the Go parity test sets each file's mtime to reproduce the
+  recorded ages.
