@@ -999,7 +999,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	// word — the child starts, answers, and behaves differently.
 	// The child token is added to a COPY: it is minted for this spawn and must not
 	// reach the session record, which is the caller's own configuration.
-	tokenEnv, recordToken := s.childTokenEnv(s.ctx, id, launcherEnv(options))
+	tokenEnv, recordToken, tokenRegistered := s.childTokenEnv(s.ctx, id, launcherEnv(options))
 	cmd.Env = spawnEnv(os.Environ(), tokenEnv)
 	cmd.Stdin = files.ChildStdin
 	cmd.Stdout = files.EventsWriter
@@ -1043,24 +1043,25 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	}
 
 	c := &child{
-		id:           id,
-		pid:          cmd.Process.Pid,
-		procStart:    childStart,
-		now:          s.now,
-		cmd:          cmd,
-		stdin:        files.Stdin,
-		eventsPath:   files.EventsPath,
-		subscribers:  map[int]chan Event{},
-		tailDone:     make(chan struct{}),
-		policy:       policy,
-		ledger:       s.ledger,
-		exitRecorder: s.exitRecorder,
-		ctx:          s.ctx,
-		taskResolver: s.policy.TaskResolver,
-		openCards:    s.policy.OpenCards,
-		recordWriter: s.recordWriter,
-		recordQueue:  make(chan ObservedRecord, 1),
-		recordToken:  recordToken,
+		id:              id,
+		pid:             cmd.Process.Pid,
+		procStart:       childStart,
+		now:             s.now,
+		cmd:             cmd,
+		stdin:           files.Stdin,
+		eventsPath:      files.EventsPath,
+		subscribers:     map[int]chan Event{},
+		tailDone:        make(chan struct{}),
+		policy:          policy,
+		ledger:          s.ledger,
+		exitRecorder:    s.exitRecorder,
+		ctx:             s.ctx,
+		taskResolver:    s.policy.TaskResolver,
+		openCards:       s.policy.OpenCards,
+		recordWriter:    s.recordWriter,
+		recordQueue:     make(chan ObservedRecord, 1),
+		recordToken:     recordToken,
+		tokenRegistered: tokenRegistered,
 		session: Session{
 			ID:        id,
 			State:     StateStarting,
@@ -1586,6 +1587,11 @@ type child struct {
 	// the only thing the record is for — an intermediate `busy` between two `busy`
 	// samples carries no information.
 	recordQueue chan ObservedRecord
+	// tokenRegistered is closed when this child's token registration has
+	// completed (whether it succeeded or not); nil when no registration was
+	// started. runRecordPoster waits on it before its first post so the first
+	// record does not race the binding and get refused 403.
+	tokenRegistered <-chan struct{}
 	// closed is the last question that closed, kept so the record can carry it.
 	//
 	// ⚠️ It is a separate field rather than something derived from Question,
