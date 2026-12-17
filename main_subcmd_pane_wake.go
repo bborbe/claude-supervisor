@@ -221,9 +221,11 @@ func paneWakeManagerLiveness(
 	if vaultRoot != "" {
 		args = append(args, "--vault", vaultRoot)
 	}
+	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	var out, errOut bytes.Buffer
 	code := managerliveness.NewRunner(&out, &errOut,
-		managerliveness.WithWorkers(pkg.NewEnvLiveWorkerLister())).Run(ctx, args)
+		managerliveness.WithWorkers(pkg.NewEnvLiveWorkerLister())).Run(runCtx, args)
 	return out.String(), code == 0
 }
 
