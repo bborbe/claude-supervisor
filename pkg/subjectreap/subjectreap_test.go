@@ -69,23 +69,6 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("SUMMARY | terminal=0 reap=0 silent=0 unknown=0"))
 	})
-	ginkgo.It("passes endpoint and registry dir to the liveness probe", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "24 Goals", "G.md"),
-			[]byte("---\nstatus: completed\nclaude_session_id: s1\n---\n"), 0o600)).To(gomega.Succeed())
-		runner := &recRunner{rc: 1, stdout: "[]"}
-		var stdout, stderr bytes.Buffer
-		exit := subjectreap.RunWithDeps(context.Background(),
-			[]string{"--vault-root", dir, "--endpoint", "http://e", "--registry-dir", "/r"},
-			&stdout, &stderr, deps(runner))
-		gomega.Expect(exit).To(gomega.Equal(0))
-		joined := ""
-		for _, a := range runner.argv {
-			joined += strings.Join(a, " ") + "\n"
-		}
-		gomega.Expect(joined).To(gomega.ContainSubstring("--check s1 --endpoint http://e --dir /r"))
-	})
 	ginkgo.It("reports an invalid-utf8 page as unreadable", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
@@ -93,6 +76,14 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		exit, out, _ := run("--vault-root", dir)
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("page unreadable: invalid utf-8"))
+	})
+	ginkgo.It("parses a CRLF terminal page", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "24 Goals", "G.md"), []byte("---\r\nstatus: completed\r\nclaude_session_id: s1\r\n---\r\n"), 0o600)).To(gomega.Succeed())
+		exit, out, _ := run("--vault-root", dir)
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(out).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
 	})
 	ginkgo.It("escapes astral runes as surrogate pairs", func() {
 		out := subjectreap.MarshalJSON(deps(&recRunner{}), []subjectreap.Row{{

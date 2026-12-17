@@ -142,10 +142,21 @@ func Vaults(ctx context.Context, deps Deps, errOut *strings.Builder) ([]Root, bo
 		fmt.Fprintln(errOut, "UNKNOWN — `vault-cli config list` failed; the vault set is unknown")
 		return nil, false
 	}
-	var entries []map[string]any
-	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
+	var rawEntries any
+	if err := json.Unmarshal([]byte(stdout), &rawEntries); err != nil {
 		fmt.Fprintln(errOut, "UNKNOWN — `vault-cli config list` did not return JSON")
 		return nil, false
+	}
+	list, ok := rawEntries.([]any)
+	if !ok {
+		fmt.Fprintln(errOut, "UNKNOWN — `vault-cli config list` did not return a list")
+		return nil, false
+	}
+	entries := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			entries = append(entries, m)
+		}
 	}
 	var out []Root
 	var skipped []string
@@ -249,8 +260,13 @@ func pageRows(directory string) ([]struct{ name, block, path string }, []unreada
 	for _, name := range names {
 		path := filepath.Join(directory, name)
 		raw, err := os.ReadFile(path)
-		if err == nil && !utf8.Valid(raw) {
-			err = fmt.Errorf("invalid utf-8")
+		if err == nil {
+			text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+			text = strings.ReplaceAll(text, "\r", "\n")
+			if !utf8.ValidString(text) {
+				err = fmt.Errorf("invalid utf-8")
+			}
+			raw = []byte(text)
 		}
 		if err != nil {
 			unreadable = append(unreadable, unreadablePage{
