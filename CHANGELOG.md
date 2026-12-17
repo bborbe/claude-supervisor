@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## v0.527.2
 
+- feat: **who-needs-me reads the attention endpoint instead of spawning the Python script.** `commands/who-needs-me.md` (whole feed), `agents/fleet-sweep-reader.md` (whole feed, `--section last-closers`, `--ages` → `sessions[].classification`/`age_seconds`, `--pane-for` → `sessions[].pane`) and `commands/steps/drive.md` (`--section needs-you --section board-missing --all`, `--all`) now call `GET /api/1.0/who-needs-me` via `curl` + `jq`; `--jump` stays in the script. Task: 83d6b538-55c9-453c-bb34-f4e6ad3dddb1
 - fix: **the child token is registered before the first session-record post, and a tab record writer re-binds its token on a 403.** `childTokenEnv` returns a channel closed when registration completes and `runRecordPoster` waits on it before its first post, closing the spawn race that left attention-controller refusing `session-record write refused`; `TabRecordWriter` re-binds through its binder and re-posts when the store answers 403 `ErrNotSessionWriter`, instead of staying refused until a daemon restart. Change set: `pkg/child-token.go`, `pkg/supervisor.go`, `pkg/session_record_writer.go`, `pkg/tab_record_writer.go`, `pkg/child-token_test.go`, `pkg/tab_record_writer_test.go`, `CHANGELOG.md`. Task: af7fcbf9-6acd-4493-a3e3-fb9420590290
 
 ## v0.527.1
