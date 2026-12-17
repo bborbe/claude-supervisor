@@ -530,6 +530,10 @@ func mountManagerDrive(
 	// OperatorStopCloser is the permissive closer: a stop ends a live session on a
 	// page that stays live, so it skips the task gate the plain closer applies.
 	// Contract: docs/stop-endpoint.md.
+	// The registry terminator is shared by the terminate route and the stop's
+	// force path: the second press on Force Close SIGTERMs a non-child session
+	// through it, with the same identity check a take-over gets.
+	terminator := sessionterminate.New(sessionterminate.ProcessSignaler{})
 	stopper := &managerfleet.Stopper{
 		Driver:             driver,
 		VaultCLI:           pkg.ExecCommandRunner{},
@@ -538,6 +542,7 @@ func mountManagerDrive(
 		Children:           children,
 		Registry:           registry,
 		LiveWorkers:        liveWorkers,
+		Terminator:         terminator,
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
@@ -546,9 +551,7 @@ func mountManagerDrive(
 	// deliberately NOT the stop route above — a stop clears a page's `running` and
 	// its close refuses a mid-turn or gate-held child, while a take-over exists to
 	// reach exactly those. Contract: docs/terminate-endpoint.md.
-	mux.Handle("/api/1.0/terminate", handler.Terminate(
-		sessionterminate.New(sessionterminate.ProcessSignaler{}),
-	))
+	mux.Handle("/api/1.0/terminate", handler.Terminate(terminator))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `fleet-keeper` can reach the guards and the ledger write without
