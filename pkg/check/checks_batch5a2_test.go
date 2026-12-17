@@ -104,6 +104,13 @@ var _ = ginkgo.Describe("headless-reap-close", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("fewer than the 2"))
 	})
 
+	ginkgo.It("does not count the stale close-worker.py form as a mention", func() {
+		writeFixture(root, "commands/steps/drive.md", "run close-worker.py then close-worker.py; sdk-cli\n")
+		_, stderr, code := runCheck(runHeadlessReapClose, root)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("fewer than the 2"))
+	})
+
 	ginkgo.It("fails when the retired rule reappears", func() {
 		writeFixture(root, "commands/fleet-drive.md",
 			"close-worker\n\nClose via `/supervisor:close` only.\n")
