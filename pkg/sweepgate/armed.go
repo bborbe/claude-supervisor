@@ -363,9 +363,9 @@ func canonicalDir(ctx context.Context, dir string) (string, error) {
 
 // stoodDown reports whether the subject's page says it is stood down.
 //
-// The page's typed `running` fields are the only stand-down signal: a page that
-// carries `running: false` stands the subject down. An absent `running` is never
-// a stand-down — the field was written by the cutover, so reading absence as
+// The page's `running` field is the only stand-down signal: `running: false`
+// stands the subject down. An absent or unparseable `running` is never a
+// stand-down — the field was written by the cutover, so reading absence as
 // stopped would retire every pre-cutover subject on deploy. The legacy
 // `<branch>--<slug>.stopped` and `<slug>.stopped` markers are no longer read:
 // the stop path stopped writing them, so a leftover marker is not a decision.
@@ -383,7 +383,25 @@ func stoodDown(ctx context.Context, cfg Config, branch, subject string) (bool, e
 	if !found {
 		return false, nil
 	}
-	return doc.RunningSet && !doc.Running, nil
+	return pageRunningFalse(doc.Frontmatter), nil
+}
+
+// pageRunningFalse reports whether a page's frontmatter explicitly carries
+// `running: false`.
+//
+// The frontmatter arrives as `map[string]any`: YAML gives a bool for a bare
+// `false`, and a string for a quoted `"false"`. Absent, empty, or unparseable
+// `running` is NOT a stand-down.
+func pageRunningFalse(frontmatter map[string]any) bool {
+	raw, ok := frontmatter["running"]
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(scalarString(raw))) {
+	case "false", "no", "0":
+		return true
+	}
+	return false
 }
 
 // VaultName folds a vault as a registration or a flag spells it — a bare name, a

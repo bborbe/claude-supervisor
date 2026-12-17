@@ -49,13 +49,13 @@ type SubjectSource interface {
 	// Page returns one goal or topic page as the typed document the index serves.
 	// found is false when the vault has no such page.
 	//
-	// It carries the typed `status`, `running` and `running_set` the index
-	// projects, the `body` and — for a topic — the `members` its `## Goals`
-	// section declares, parsed by the index. That is a parse removed as well as a
-	// disk read removed: the caller no longer splits the fence or reads a
-	// frontmatter map, and the three shapes the vault writes (a wikilink bullet, a
-	// plain scalar, a nested item that declares a task directly) are normalised in
-	// one place rather than re-parsed here.
+	// It carries the typed `status` the index projects, the `body` and — for a
+	// topic — the `members` its `## Goals` section declares, parsed by the index.
+	// That is a parse removed as well as a disk read removed: the caller no longer
+	// splits the fence or reads a frontmatter map for the status, and the three
+	// shapes the vault writes (a wikilink bullet, a plain scalar, a nested item
+	// that declares a task directly) are normalised in one place rather than
+	// re-parsed here.
 	//
 	// ⚠️ A page that does not exist is found=false, NOT an error. A missing page is
 	// a legitimate answer for a goal that no longer exists; an outage must stay
@@ -77,12 +77,6 @@ type PageDocument struct {
 	// It is a field of its own rather than a frontmatter-map lookup so a goal row
 	// renders its status without this package parsing the page's keys.
 	Status string
-	// Running is the page's `running:` value as the index read it.
-	Running bool
-	// RunningSet reports whether the page carries a `running` key at all, so an
-	// explicit `running: false` — a deliberate stand-down — stays distinguishable
-	// from an absent field, which means the page was never cut over.
-	RunningSet bool
 	// Body is the markdown after the closing `---` fence, starting at the page's
 	// first non-frontmatter line — the shape `taskBody` gives a task.
 	Body string
