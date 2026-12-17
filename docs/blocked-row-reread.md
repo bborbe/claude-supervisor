@@ -3,7 +3,8 @@
 The single home for the rule that a `Waiting on your keystroke` row is verified against the live
 probe before the fleet round renders it. `commands/steps/drive.md` runs the probe and passes the
 result; `agents/fleet-drive.md` § `Waiting on your keystroke` applies it and points here. The
-probe is `scripts/who-needs-me.py`.
+probe is `GET /api/1.0/who-needs-me` (the attention endpoint), read with the guarded `curl` + `jq`
+in `commands/steps/drive.md` step 3b.
 
 ## The defect
 
@@ -21,8 +22,8 @@ being wrong.
 
 ## Who runs the probe
 
-**The command, not the agent.** `commands/steps/drive.md` step 3b runs
-`who-needs-me.py` and passes the confirmed pane ids to the drive agent in its prompt; the agent
+**The command, not the agent.** `commands/steps/drive.md` step 3b curls the endpoint and passes
+the confirmed pane ids to the drive agent in its prompt; the agent
 holds no `Bash(python3:*)` — its `allowed-tools` line carries only vault-cli, gh, grep, cat,
 mkdir, mv, date and git — so a rule telling *it* to run the probe is a rule that cannot execute.
 This is the same split the rest of the leg uses: the command does the I/O, the agent renders.
@@ -38,7 +39,7 @@ two populations, and the probe can see just one:
 | row source | the probe sees it? | on a miss |
 |---|---|---|
 | the digest's `BLOCKED (feed, raised)` section | yes — store or event-log gate | **drop, and print the drop** |
-| a `CLOSERS` row that is a gate under step 4a (a chat-only `pick` / `review:` / `you run:` / non-routine `approve:`) | **no** — `who-needs-me.py`'s `needs-you` carries only store records of kind permission/question | **keep** |
+| a `CLOSERS` row that is a gate under step 4a (a chat-only `pick` / `review:` / `you run:` / non-routine `approve:`) | **no** — the endpoint's `items` carries only store records of kind permission/question | **keep** |
 
 A chat-only ask is a session that ended its turn with a `👤 You:` line: no permission prompt, no
 store record, nothing the probe enumerates. Applying the drop rule to it would print
@@ -48,7 +49,7 @@ moved on), never by this probe.
 
 - **The join key is the pane id, and it is the only one both sides carry.** The digest's
   `BLOCKED` row renders `<name> · pane <id> · <link> · <gate text>` (`agents/fleet-sweep-reader.md`
-  § `<output_format>`) and the probe renders `[<pane>] <age> <name> …` — **neither carries a
+  § `<output_format>`) and the probe renders `[<pane>] <kind> · <text>` — **neither carries a
   session id**, and names are not unique across a fleet. A rule that matched on session id
   could not be executed at all; that was this document's first draft, caught in review
   2026-10-29. ⚠️ **The no-key marker is a NON-NUMERIC pane token, not `pane —`.** The pane

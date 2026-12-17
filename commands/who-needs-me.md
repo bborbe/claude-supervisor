@@ -12,33 +12,40 @@ Read the attention endpoint and print the rendered feed:
 
 ```bash
 base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${CLAUDE_CODE_SESSION_ID:-}"; if feed=$(curl -fsS --max-time 15 "$base/api/1.0/who-needs-me") && [ -n "$feed" ]; then printf '%s' "$feed" | jq -r --arg me "$me" '
-  def open_gate: (((.kind // "") == "permission" or (.kind // "") == "question") and ((.state // "open") == "open") and (($me == "") or ((.session_id // "") != $me)) and (((.target // "") == "") or (.target == "operator")));
+  . as $f |
+  def norm: ((. // "") | gsub("\\s+"; " ") | gsub("^ +| +$"; ""));
+  def base_gate: (((.kind // "") == "permission" or (.kind // "") == "question") and ((.state // "open") == "open") and (($me == "") or ((.session_id // "") != $me)) and (((.target // "") == "") or (.target == "operator")) and ((((.text // "") | norm) | startswith("later (on")) | not));
+  def in_sec($name): (.item_id as $i | .dedup_key as $d | any($f[$name][]?; (.item_id == $i) or (.item_id == $d)));
+  def pane_refs: ((.text // "") | [match("pane\\s*#?\\s*([0-9]+)"; "gi").captures[0].string]);
   def pane_col: if (.pane // "") != "" then .pane elif .headless then " hst" else "   ?" end;
   def jump_line: if (.pane // "") != "" then "" elif (.headless // false) then "\n         headless — no pane to jump to; answer with the command below\n         answer: claude-wrapper attention-answer answer \(.item_id) --decision allow|deny" elif (.recorded_pane // "") != "" then "\n         unroutable — pane \(.recorded_pane) does not resolve to this session" else "\n         unroutable — no pane recorded for this item" end;
   def srow: "  [\(if (.pane // "") != "" then .pane else " ?" end)] \(.age_seconds)s  \(.session_id)  \(.detail // "")";
-  (if (.source // "store") != "store" or ((.sources.store // "ok") != "ok") then "⚠️ PARTIAL READ — store \(.sources.store // "unknown"), source \(.source // "unknown"); ⟳ rows are not live" else empty end),
-  "Needs you (\([((.items // [])[]) | select(open_gate)] | length))",
-  (((.items // [])[]) | select(open_gate) | "  [\(pane_col)] \(.age_seconds // 0)s  \(if (.session_name // "") != "" then .session_name else "-" end)  \(.kind): \(((.text // "") | gsub("\n"; " "))[0:60])\(if .replayed then "  ⟳replay" else "" end)\(jump_line)"),
-  "Rendered panels (\((.rendered_panels // []) | length))",
-  ((.rendered_panels // [])[] | srow),
-  "Probably stuck (\((.stuck // []) | length))",
-  ((.stuck // [])[] | srow),
-  "Reapable (\((.reapable // []) | length))",
-  ((.reapable // [])[] | srow),
-  "Board card missing (\((.board_missing // []) | length))",
-  ((.board_missing // [])[] | srow),
-  "Idle, turn ended: \((.idle_turn_ended // []) | length)",
-  "Last closers (\((.last_closers // []) | length))",
-  ((.last_closers // [])[] | "  [\(if (.pane // "") != "" then .pane else " hst" end)] \(.age_seconds // 0)s  \(.session_id)  \(.class // "none"): \(.closer // "")\(if (.item_id // "") != "" then "  · item=\(.item_id)" else "" end)")
+  ([($f.items // [])[] | select(base_gate)] | map(select((in_sec("rendered_panels") or in_sec("reapable")) | not))) as $cand |
+  ([$cand[] | (.pane // "") | select(. != "")] | unique) as $panes |
+  ([$cand[] | . as $it | select(any(($it | pane_refs)[]; . as $p | ($p != ($it.pane // "")) and (($panes | index($p)) != null)) | not)]) as $open |
+  (if ($f.source // "store") != "store" or (($f.sources.store // "ok") != "ok") then "⚠️ PARTIAL READ — store \($f.sources.store // "unknown"), source \($f.source // "unknown"); ⟳ rows are not live" else empty end),
+  "Needs you (\($open | length))",
+  ($open[] | "  [\(pane_col)] \(.age_seconds // 0)s  \(if (.session_name // "") != "" then .session_name else "-" end)  \(.kind): \(((.text // "") | gsub("\n"; " "))[0:60])\(if .replayed then "  ⟳replay" else "" end)\(jump_line)"),
+  "Rendered panels (\(($f.rendered_panels // []) | length))",
+  (($f.rendered_panels // [])[] | srow),
+  "Probably stuck (\(($f.stuck // []) | length))",
+  (($f.stuck // [])[] | srow),
+  "Reapable (\(($f.reapable // []) | length))",
+  (($f.reapable // [])[] | srow),
+  "Board card missing (\(($f.board_missing // []) | length))",
+  (($f.board_missing // [])[] | srow),
+  "Idle, turn ended: \(($f.idle_turn_ended // []) | length)",
+  "Last closers (\(($f.last_closers // []) | length))",
+  (($f.last_closers // [])[] | "  [\(if (.pane // "") != "" then .pane else " hst" end)] \(.age_seconds // 0)s  \(.session_id)  \(.class // "none"): \(.closer // "")\(if (.item_id // "") != "" then "  · item=\(.item_id)" else "" end)")
 '
 else echo "who-needs-me: UNREADABLE — the store did not answer or returned an empty body; every gate is unread, never clear"; fi
 ```
 
 Print the output verbatim. Do not add analysis, do not run `ListAgents`, do not message peers.
 
-⚠️ The endpoint serves the default feed with its fixed 20-minute stuck threshold (`--stuck-min` is not a query parameter); `--jump N` stays in `scripts/who-needs-me.py` and is the only arm of the script this command still runs. The read is guarded: a bare `curl … | jq …` reports jq's status, so an unreachable store or a zero-length body would print nothing and exit 0. The `if feed=$(…) && [ -n "$feed" ]` prints `UNREADABLE` in that case, and a 200 answered from the event log prints a `⚠️ PARTIAL READ` line (its rows are not live).
+⚠️ The endpoint serves the default feed with its fixed 20-minute stuck threshold (`--stuck-min` is not a query parameter); `--jump N` (a user-supplied `--jump N` argument or "jump N" / "go to N") stays in `scripts/who-needs-me.py` and is the only arm of the script this command still runs. The read is guarded: a bare `curl … | jq …` reports jq's status, so an unreachable store or a zero-length body would print nothing and exit 0. The `if feed=$(…) && [ -n "$feed" ]` prints `UNREADABLE` in that case, and a 200 answered from the event log prints a `⚠️ PARTIAL READ` line (its rows are not live).
 
-- `Needs you` — open `permission` and `question` items whose `target` is `operator` (or empty), excluding this session's own cards. Oldest first. Each row carries its pane column, age, session name, kind and gate text (clipped to 60 characters). The endpoint does not carry a cause class or a board flag on the row, so neither is rendered.
+- `Needs you` — open `permission` and `question` items whose `target` is `operator` (or empty), excluding this session's own cards, parked-wait closers (`later (on …)`), items listed in the endpoint's `rendered_panels` or `reapable` sections, and peer-gate restatements (an item naming another open gate's pane). Oldest first. Each row carries its pane column, age, session name, kind and gate text (clipped to 60 characters). The endpoint does not carry a cause class or a board flag on the row, so neither is rendered.
 
 Only cards whose `target` is `operator` appear here. A card the controller addressed to `goal:<title>`, `topic:<title>` or `fleet` belongs to that manager's feed and climbs to the operator at its `escalate_at`; an empty target reads as `operator`.
 - `Board card missing` — parked panes the attention board carries no card for. Its own section, never counted under `Needs you`: these rows have not had their liveness decided by the store, so counting them would put a re-judged row into the number a manager triages by.
