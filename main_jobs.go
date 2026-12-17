@@ -828,7 +828,8 @@ func startAdoptTick(
 		Claims:   pkg.NewFileClaimStore("", now),
 		Subjects: pkg.NewFileSubjectReader(
 			expandHome("~/.claude/state/worker-manager"),
-			serviceStateDir("sweep-gate"),
+			newVaultAPILister(),
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		),
 		Self: adoptSelf,
 	}

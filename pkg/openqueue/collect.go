@@ -76,6 +76,11 @@ func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []S
 	index := SubjectIndex(tasksDir, topicsDir, blocks, goalsDir)
 	taskIndex := taskIndex(tasksDir)
 	attentionDir := deps.Inputs.attentionDir()
+	absTasksDir, absErr := filepath.Abs(tasksDir)
+	if absErr != nil {
+		absTasksDir = tasksDir
+	}
+	vaultRoot := filepath.Dir(absTasksDir)
 
 	rows := make([]Row, 0, len(entries))
 	skipped := make([]Skipped, 0)
@@ -89,7 +94,9 @@ func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []S
 			TasksDir:     tasksDir,
 			TaskIndex:    taskIndex,
 			Stderr:       deps.Stderr,
-			Stopped:      deps.Inputs.stopped,
+			Stopped: func(subject, branch string) bool {
+				return deps.Inputs.stopped(vaultRoot, subject, branch)
+			},
 			DeclaredWait: deps.Inputs.declaredWait,
 		})
 		if guardErr != nil {

@@ -120,9 +120,9 @@ func epochOf(instant time.Time) float64 {
 //
 // The order of the branches is the contract; each has a recorded false positive
 // behind its placement in the Python reference.
-func (r *Runner) classify(ctx context.Context, s string, now float64, deferEpoch *float64) (string, string) {
-	stoppedPath, stoppedLegacy := r.resolve(s, "stopped")
-	stopped := exists(stoppedPath)
+func (r *Runner) classify(
+	ctx context.Context, s string, now float64, deferEpoch *float64, pageStopped bool,
+) (string, string) {
 	// SLEEPING is checked BEFORE the cadence age: a date-gated subject does not
 	// re-arm until its instant, so its cadence ages past the limit by design.
 	if until, untilText, ok := r.readSleep(s); ok && now < until {
@@ -138,11 +138,8 @@ func (r *Runner) classify(ctx context.Context, s string, now float64, deferEpoch
 	// and the marker is NOT removed here. An unparseable defer_date leaves the
 	// stand-down standing (fail closed).
 	gatePassed := deferEpoch != nil && now >= *deferEpoch
-	if stopped && !gatePassed {
-		if stoppedLegacy {
-			return "STOPPED", "marker present (legacy record)"
-		}
-		return "STOPPED", "marker present"
+	if pageStopped && !gatePassed {
+		return "STOPPED", "page says running: false"
 	}
 	// An EXPIRED sleep marker must stay STALE (keyed on the FILE's existence, not
 	// the parsed instant), or a date-gated goal manager sleeps for ever.
@@ -283,7 +280,7 @@ var pageDirs = []pageDir{
 var taskDirs = []string{"25 Tasks", "24 Tasks", "tasks"}
 
 // recordExts are what counts as "a record exists on this branch".
-var recordExts = []string{"cadence", "stopped", "sleeping"}
+var recordExts = []string{"cadence", "sleeping"}
 
 func (r *Runner) recordBranches(subject string) []string {
 	base := baseSlug(subject)
@@ -351,6 +348,22 @@ func pagePath(subject, vault, kind string) (string, bool) {
 	return "", false
 }
 
+// subjectPageRunningFalse reports whether the subject's own-tier page carries
+// `running: false` — the only stand-down signal. A missing page, an unreadable
+// page, or an absent/unparseable `running` is NOT a stand-down.
+func subjectPageRunningFalse(subject, vault, kind string) bool {
+	page, found := pagePath(subject, vault, kind)
+	if !found {
+		return false
+	}
+	raw, err := os.ReadFile(page)
+	if err != nil {
+		return false
+	}
+	running, hasRunning := frontmatterValue(string(raw), "running")
+	return hasRunning && falsy(running)
+}
+
 // subjectDeferDate is the page's `defer_date` instant plus a reason when a value
 // exists and cannot be parsed. The caller reads a reason as "no gate", which
 // leaves a stand-down standing — fail closed.
@@ -392,28 +405,8 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 		fmt.Fprintf(r.Err, "manager-liveness: --state: %s — treating as no defer_date "+
 			"(a stand-down stays standing on a read error)\n", deferReason)
 	}
-	st, detail := r.classify(ctx, s, now, deferEpoch)
-	// A marker-only read calls a page-stopped subject OK: the `.stopped` marker is
-	// gone but the page still says `stopped: true`, and every running-preferring
-	// reader honours the page. Report STOPPED (the vocabulary `--state` already
-	// answers, and what `scripts/owner.py` reads) with a detail that names the
-	// disagreement, instead of OK over a page that still says stopped. Exit stays 0:
-	// `--state` exits 0 for every state it can answer, and a non-zero code is the
-	// caller's signal that the child died.
-	// The page-stopped override applies to any answer where the marker is absent and
-	// the page reads stood down — OK and a stale cadence alike — but never rewrites
-	// SLEEPING, INVALID or an already-STOPPED answer.
-	if branch != "fleet" && st != "SLEEPING" && st != "INVALID" && st != "STOPPED" {
-		if stoppedPath, _ := r.resolve(s, "stopped"); !exists(stoppedPath) {
-			if stopped, stopDate, ok, readErr := subjectPageStopped(subject, vault, branch); readErr == nil && ok && stopped {
-				st = "STOPPED"
-				detail = "page says stopped (no marker)"
-				if stopDate != "" {
-					detail += " (stop_date " + stopDate + ")"
-				}
-			}
-		}
-	}
+	pageStopped := branch != "fleet" && subjectPageRunningFalse(subject, vault, branch)
+	st, detail := r.classify(ctx, s, now, deferEpoch, pageStopped)
 	if st == "UNARMED" && branch != "fleet" {
 		kinds := pageKinds(subject, vault)
 		var elsewhere []string
@@ -484,7 +477,7 @@ func (r *Runner) detectBranch(subject, vault string) string {
 	base := baseSlug(subject)
 	for _, branch := range Branches {
 		prefix := branch + "--" + base
-		if exists(r.path(prefix, "cadence")) || exists(r.path(prefix, "stopped")) {
+		if exists(r.path(prefix, "cadence")) {
 			return branch
 		}
 	}
