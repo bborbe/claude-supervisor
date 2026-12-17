@@ -18,7 +18,7 @@ the operator questions, the watchers, the voice and the round tail, and you prin
 file **after** that tail. The split, and why the manager no longer reads the step files, is
 `agents/fleet-round.md`.
 
-⚠️ **The round id is the `round=` token `manager-receipt.py --start` printed — verbatim.**
+⚠️ **The round id is the `round=` token `manager-receipt --start` printed — verbatim.**
 Pass that token to the delegate and use it for every `<round>.*` path in the tail. Never
 re-read the receipt's `round_started_at` (its repr can carry a seventh decimal) and never pass
 a timestamp: the artifacts are named by the six-decimal stem, so any other spelling names files

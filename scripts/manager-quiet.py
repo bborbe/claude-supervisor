@@ -665,7 +665,7 @@ def main(argv: list) -> int:
         print(f"Stood down: zero runnable tasks; reopen on {result['trigger']}")
     if result["verdict"] == "self-close":
         # The wait-then-close arm: every task terminal and no live worker. The step closes
-        # this session with `close-worker.py --self` AFTER `manager-receipt.py --finish`.
+        # this session with `close-worker.py --self` AFTER `manager-receipt --finish`.
         print("Self-close: every task terminal, no live workers — close this session (close-worker.py --self)")
     if exempt.get("reason"):
         # LAST, never between the verdict and the action line: `commands/steps/round-quiet.md`

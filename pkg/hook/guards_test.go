@@ -990,7 +990,7 @@ var _ = Describe("RegressionSweepGuard", func() {
 
 	// roundInput builds the receipt call for the one goal the guard tracks.
 	roundInput := func() hook.Input {
-		input := bashInput(`python3 ~/.claude/scripts/manager-receipt.py --goal ` +
+		input := bashInput(`claude-wrapper manager-receipt --goal ` +
 			`"Throughput Is Measured as Goals Delivered per Week at Bounded Operator Attention"`)
 		input.HookEventName = hook.EventPostToolUse
 		return input
@@ -1018,7 +1018,7 @@ var _ = Describe("RegressionSweepGuard", func() {
 
 	It("does nothing for a round naming another goal", func() {
 		blockedLogHome(func(home string) {
-			input := bashInput("python3 ~/.claude/scripts/manager-receipt.py --goal Other")
+			input := bashInput("claude-wrapper manager-receipt --goal Other")
 			input.HookEventName = hook.EventPostToolUse
 			guard.Evaluate(input)
 			Expect(started).To(BeEmpty())
@@ -1032,7 +1032,7 @@ var _ = Describe("RegressionSweepGuard", func() {
 	})
 
 	It("does not apply to a PreToolUse payload", func() {
-		input := bashInput("python3 ~/.claude/scripts/manager-receipt.py")
+		input := bashInput("claude-wrapper manager-receipt")
 		input.HookEventName = hook.EventPreToolUse
 		Expect(guard.Applies(input)).To(BeFalse())
 	})

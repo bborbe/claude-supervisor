@@ -89,7 +89,7 @@ func NewTopicKeepaliveStore(vaultPath, subject, branch string) *TopicKeepaliveSt
 
 // ResumePath is where the subject's resume stamps live. Pure — creates nothing.
 //
-// `manager-receipt.py` reads this path to prove an executed resume outcome, so it
+// `manager-receipt` reads this path to prove an executed resume outcome, so it
 // must be the same path the Python wrote; the env override relocates it for
 // tests.
 func (s *TopicKeepaliveStore) ResumePath() string {
@@ -99,7 +99,7 @@ func (s *TopicKeepaliveStore) ResumePath() string {
 
 // ResumeDocument returns the subject's recorded ledger.
 //
-// It is the read `manager-receipt.py` proves an `executed` resume outcome with,
+// It is the read `manager-receipt` proves an `executed` resume outcome with,
 // exposed so that proof can be made through `claude-wrapper keepalive-resumes`
 // instead of importing the Python module. An absent or malformed ledger reads as
 // empty — the same tolerance the decision path applies, so a hand-edited or
@@ -331,7 +331,7 @@ func vaultStoreName(vaultPath string) string {
 // TopicResumeDoc is the ledger's shape: `{"resumes": [...], "sessions": [[t, sid]]}`.
 //
 // `Sessions` is `[][]any` on purpose: the Python writes a two-element list, and a
-// struct would be a second format for the same file that `manager-receipt.py`
+// struct would be a second format for the same file that `manager-receipt`
 // also reads.
 type TopicResumeDoc struct {
 	Resumes  []float64 `json:"resumes"`

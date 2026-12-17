@@ -11,7 +11,7 @@ When: every tick
 ⚠️ **Gate this leg on the round's debt — chain it, do not merely read it.** A round that skipped a step owes it, and running the easier legs ahead of what it owes is exactly how the 2026-10-31 rounds came to read as whole ones:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --debt --subject "Fleet Manager" --branch fleet \
+claude-wrapper manager-receipt --debt --subject "Fleet Manager" --branch fleet \
   && <dispatch this leg>
 ```
 

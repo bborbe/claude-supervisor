@@ -108,6 +108,31 @@ func (r *Runner) durationsPath(s string) string {
 	return filepath.Join(r.cfg.StateDir, s+".durations")
 }
 
+// firstExisting returns primary when it exists, else legacy when it exists,
+// else primary — so a missing pre-move store still yields primary's own
+// IsNotExist error rather than a silent fallback.
+func firstExisting(primary, legacy string) string {
+	if legacy == "" || legacy == primary {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return primary
+}
+
+// legacyFile joins a file name onto a legacy dir, or returns "" when the dir
+// is unset.
+func legacyFile(dir, name string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
 // writeAtomic writes into the receipt state dir.
 func (r *Runner) writeAtomic(p, text string) error {
 	if err := os.MkdirAll(r.cfg.StateDir, 0o700); err != nil {
@@ -137,7 +162,7 @@ func (r *Runner) writeAtomicAt(p, text string) error {
 
 // readReceipt returns the receipt object for slug s, or an empty object.
 func (r *Runner) readReceipt(s string) map[string]any {
-	body, err := os.ReadFile(r.path(s))
+	body, err := os.ReadFile(firstExisting(r.path(s), legacyFile(r.cfg.LegacyStateDir, s+".json")))
 	if err != nil {
 		return map[string]any{}
 	}
@@ -199,7 +224,7 @@ func (r *Runner) legPayloadPath(started *float64, leg string) string {
 
 // handbackPresent reports whether the round's delegate has handed back.
 func (r *Runner) handbackPresent(started *float64) bool {
-	p := r.handbackPath(started)
+	p := r.handbackReadPath(started)
 	if p == "" {
 		return false
 	}
@@ -207,9 +232,35 @@ func (r *Runner) handbackPresent(started *float64) bool {
 	return err == nil
 }
 
+// handbackReadPath resolves the hand-back file for reading, falling back to
+// the pre-move hand-back dir when the moved file does not exist.
+func (r *Runner) handbackReadPath(started *float64) string {
+	stem := handbackStem(started)
+	if stem == "" {
+		return ""
+	}
+	return firstExisting(
+		filepath.Join(r.cfg.HandbackDir, stem+".round"),
+		legacyFile(r.cfg.LegacyHandbackDir, stem+".round"),
+	)
+}
+
+// legPayloadReadPath resolves the epoch-stem payload for reading, with the
+// pre-move hand-back dir as fallback.
+func (r *Runner) legPayloadReadPath(started *float64, leg string) string {
+	stem := handbackStem(started)
+	if stem == "" {
+		return ""
+	}
+	return firstExisting(
+		filepath.Join(r.cfg.HandbackDir, stem+"."+leg),
+		legacyFile(r.cfg.LegacyHandbackDir, stem+"."+leg),
+	)
+}
+
 // roundEndFromHandback reads the round's end as persisted in its own hand-back.
 func (r *Runner) roundEndFromHandback(started *float64) *float64 {
-	p := r.handbackPath(started)
+	p := r.handbackReadPath(started)
 	if p == "" {
 		return nil
 	}
@@ -242,7 +293,7 @@ func mtime(path string) (float64, bool) {
 // readDebt returns the open steps, or an empty list when there is no debt file.
 // Only a missing file means no debt; every other error propagates.
 func (r *Runner) readDebt(ctx context.Context, s string) ([]string, error) {
-	body, err := os.ReadFile(r.debtPath(s))
+	body, err := os.ReadFile(firstExisting(r.debtPath(s), legacyFile(r.cfg.LegacyStateDir, s+".debt")))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []string{}, nil
@@ -277,17 +328,17 @@ func (r *Runner) writeDebt(ctx context.Context, s string, steps []string) error 
 
 // readAbandoned returns `[(epoch, step), …]`.
 func (r *Runner) readAbandoned(s string) [][2]any {
-	return r.readEpochSteps(r.abandonedPath(s))
+	return r.readEpochSteps(r.abandonedPath(s), legacyFile(r.cfg.LegacyStateDir, s+".abandoned"))
 }
 
 // readGated returns `[(epoch, step), …]`.
 func (r *Runner) readGated(s string) [][2]any {
-	return r.readEpochSteps(r.gatedPath(s))
+	return r.readEpochSteps(r.gatedPath(s), legacyFile(r.cfg.LegacyStateDir, s+".gated"))
 }
 
 // readEpochSteps parses an epoch-step store with the tamper guards.
-func (r *Runner) readEpochSteps(path string) [][2]any {
-	body, err := os.ReadFile(path)
+func (r *Runner) readEpochSteps(primary, legacy string) [][2]any {
+	body, err := os.ReadFile(firstExisting(primary, legacy))
 	if err != nil {
 		return nil
 	}
@@ -308,7 +359,7 @@ func (r *Runner) readEpochSteps(path string) [][2]any {
 
 // readDurations returns `[(round_end_epoch, seconds), …]`, oldest first.
 func (r *Runner) readDurations(s string) [][2]int {
-	body, err := os.ReadFile(r.durationsPath(s))
+	body, err := os.ReadFile(firstExisting(r.durationsPath(s), legacyFile(r.cfg.LegacyStateDir, s+".durations")))
 	if err != nil {
 		return nil
 	}
@@ -369,10 +420,22 @@ func (r *Runner) livenessResolve(name, ext string) string {
 	if _, err := os.Stat(prefixed); err == nil {
 		return prefixed
 	}
+	legacyPrefixed := legacyFile(r.cfg.LegacyLivenessStateDir, name+"."+ext)
+	if legacyPrefixed != "" {
+		if _, err := os.Stat(legacyPrefixed); err == nil {
+			return legacyPrefixed
+		}
+	}
 	if _, base, found := strings.Cut(name, "--"); found {
 		legacy := r.livenessPath(base, ext)
 		if _, err := os.Stat(legacy); err == nil {
 			return legacy
+		}
+		legacyBase := legacyFile(r.cfg.LegacyLivenessStateDir, base+"."+ext)
+		if legacyBase != "" {
+			if _, err := os.Stat(legacyBase); err == nil {
+				return legacyBase
+			}
 		}
 	}
 	return prefixed
@@ -390,10 +453,10 @@ func (r *Runner) livenessSlug(s string) string {
 	}
 	for _, branch := range livenessBranches {
 		name := branch + "--" + s
-		if _, err := os.Stat(r.livenessPath(name, "cadence")); err == nil {
+		if _, err := os.Stat(r.livenessResolve(name, "cadence")); err == nil {
 			return name
 		}
-		if _, err := os.Stat(r.livenessPath(name, "arms")); err == nil {
+		if _, err := os.Stat(r.livenessResolve(name, "arms")); err == nil {
 			return name
 		}
 	}
@@ -503,12 +566,42 @@ func (r *Runner) payloadFile(subject, tier string) string {
 	return filepath.Join(r.cfg.PredispatchDir, baseSlug(subject)+".table")
 }
 
+// payloadReadFile resolves the sweep payload for reading, with the pre-move
+// store as fallback.
+func (r *Runner) payloadReadFile(subject, tier string) string {
+	if tier == "topic" {
+		return firstExisting(
+			filepath.Join(r.cfg.StateDir, baseSlug(subject)+".sweep"),
+			legacyFile(r.cfg.LegacyStateDir, baseSlug(subject)+".sweep"),
+		)
+	}
+	return firstExisting(
+		filepath.Join(r.cfg.PredispatchDir, baseSlug(subject)+".table"),
+		legacyFile(r.cfg.LegacyPredispatchDir, baseSlug(subject)+".table"),
+	)
+}
+
 // prevFile returns the snapshot the counter diffs against.
 func (r *Runner) prevFile(subject, tier string) string {
 	return r.payloadFile(subject, tier) + ".prev"
 }
 
+// prevReadFile resolves the snapshot for reading, with the pre-move store as
+// fallback.
+func (r *Runner) prevReadFile(subject, tier string) string {
+	return firstExisting(r.prevFile(subject, tier), r.payloadReadFile(subject, tier)+".prev")
+}
+
 // trackedPath returns the tracked set path the predispatch gate writes.
 func (r *Runner) trackedPath(subject string) string {
 	return filepath.Join(r.cfg.PredispatchDir, baseSlug(subject)+".tracked.txt")
+}
+
+// trackedReadPath resolves the tracked set for reading, with the pre-move
+// store as fallback.
+func (r *Runner) trackedReadPath(subject string) string {
+	return firstExisting(
+		r.trackedPath(subject),
+		legacyFile(r.cfg.LegacyPredispatchDir, baseSlug(subject)+".tracked.txt"),
+	)
 }

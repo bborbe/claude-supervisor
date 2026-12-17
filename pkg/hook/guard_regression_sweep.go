@@ -69,7 +69,7 @@ func (g *RegressionSweepGuard) Applies(input Input) bool {
 		return false
 	}
 	command, _ := input.BashCommand()
-	return strings.Contains(command, "manager-receipt.py")
+	return strings.Contains(command, "manager-receipt")
 }
 
 // Evaluate launches the sweep for every matching goal whose receipt exists.

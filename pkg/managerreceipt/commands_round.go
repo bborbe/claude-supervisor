@@ -61,7 +61,7 @@ func (r *Runner) legInFlight(d map[string]any, started *float64) string {
 		}
 	}
 	if !truthy(recorded) {
-		guessed := r.legPayloadPath(started, "digest")
+		guessed := r.legPayloadReadPath(started, "digest")
 		if guessed != "" {
 			if _, err := os.Stat(guessed); err == nil {
 				return "drive leg"
@@ -112,7 +112,7 @@ func (r *Runner) start(ctx context.Context, topic, branch string) (int, error) {
 		d["previous_round_ended_at"] = previous["round_ended_at"]
 	} else if started != nil && branch == "fleet" && r.handbackPresent(started) {
 		d["previous_round_started_at"] = *started
-		if modified, ok := mtime(r.handbackPath(started)); ok {
+		if modified, ok := mtime(r.handbackReadPath(started)); ok {
 			d["previous_round_ended_at"] = modified
 		}
 	} else if started != nil {
@@ -137,7 +137,7 @@ func (r *Runner) previousEnd(previous map[string]any, started *float64, branch, 
 		return nil
 	}
 	if branch == "fleet" && r.handbackPresent(started) {
-		if modified, ok := mtime(r.handbackPath(started)); ok {
+		if modified, ok := mtime(r.handbackReadPath(started)); ok {
 			return &modified
 		}
 		return nil
