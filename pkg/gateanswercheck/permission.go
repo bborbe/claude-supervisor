@@ -76,7 +76,7 @@ func DecidePermission(in PermissionInput) map[string]any {
 		}
 		return done(Escalate, fmt.Sprintf("tool not unattended-answerable: %s", named))
 	}
-	// The card's parsed input is read by the command-mismatch check, which is not ported yet.
+	// The card's parsed input is read by the command-mismatch check below.
 	cardTool, _ := permissiontier.ParsePayload(payloadOf(in.Item))
 	if cardTool != tool {
 		return done(Escalate, fmt.Sprintf("card names tool %s but the park is %s", cardTool, tool))

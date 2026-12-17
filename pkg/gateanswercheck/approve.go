@@ -50,11 +50,8 @@ func ApproveCommand(payload string) (string, string, bool) {
 	return command, "", true
 }
 
-// ManagerSubjects is the kinded subjects a manager answers for, derived from `--self`.
-//
-// ⚠️ Goal subjects ONLY, by design: `attention-controller`'s `resolveTarget` falls through to
-// the goal owner, so a routine approve card is targeted `goal:<title>`. A topic manager's
-// `topic:<title>` card is not this arm's and escalates.
+// ManagerSubjects is the goal-only subject set, kept for callers that pass no topics or fleet
+// flag; use ManagerSubjectsFor for goal, topic and fleet subjects.
 func ManagerSubjects(goalTitles []string) map[string]bool {
 	return ManagerSubjectsFor(goalTitles, nil, false)
 }
