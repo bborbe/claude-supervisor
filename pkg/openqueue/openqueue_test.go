@@ -31,7 +31,6 @@ func TestOpenQueue(t *testing.T) {
 const (
 	tasksDir     = "testdata/vault/25 Tasks"
 	attentionDir = "testdata/vault/attention"
-	stateDir     = "testdata/vault/sweep-gate"
 )
 
 // parityRow is one row as the Python oracle emitted it.
@@ -91,8 +90,8 @@ func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 			target := 3
 			return 0, &target, true
 		},
-		Stopped: func(subject, branch string) bool {
-			return managerliveness.SubjectStopped(stateDir, subject, branch)
+		Stopped: func(vault, subject, branch string) bool {
+			return managerliveness.SubjectStopped(vault, subject, branch)
 		},
 		DeclaredWait: func(sid, dir string, now time.Time) (string, string, error) {
 			record, ok := declaredwait.WaitRecord(declaredwait.Config{
@@ -381,13 +380,12 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 		write(filepath.Join(vaultA, "25 Tasks", "Shared Title.md"),
 			"---\nstatus: in_progress\ngoals:\n    - '[[Stopped Goal]]'\n---\n")
 		write(filepath.Join(vaultA, "24 Goals", "Stopped Goal.md"),
-			"---\npage_type: goal\n---\n")
+			"---\npage_type: goal\nrunning: false\n---\n")
 		write(filepath.Join(vaultB, "25 Tasks", "Shared Title.md"),
 			"---\nstatus: in_progress\nflag: true\nflag_set_by: operator\n"+
 				"goals:\n    - '[[Open Goal]]'\n---\n")
 		write(filepath.Join(vaultB, "24 Goals", "Open Goal.md"),
-			"---\npage_type: goal\n---\n")
-		write(filepath.Join(state, "goal--stopped-goal.stopped"), "2026-11-12T20:45:58+0100\n")
+			"---\npage_type: goal\nrunning: true\n---\n")
 
 		payload := openqueue.ApprovedPayload{Rows: []openqueue.ApprovedEntry{
 			{Name: "Shared Title", AgeSeconds: 60},
@@ -396,8 +394,8 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 			Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
 				return payload, nil
 			},
-			Stopped: func(subject, branch string) bool {
-				return managerliveness.SubjectStopped(state, subject, branch)
+			Stopped: func(vault, subject, branch string) bool {
+				return managerliveness.SubjectStopped(vault, subject, branch)
 			},
 			AttentionDir: attention,
 		}

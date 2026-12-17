@@ -564,7 +564,7 @@ func (r *Runner) check(ctx context.Context, now float64) (int, error) {
 	turnedStale := false
 	still := map[string]bool{}
 	for _, s := range names {
-		state, detail := r.classify(ctx, s, now, nil)
+		state, detail := r.classify(ctx, s, now, nil, false)
 		switch {
 		case state == "STALE" || state == "INVALID":
 			still[s] = true

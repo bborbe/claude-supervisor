@@ -145,11 +145,11 @@ func openQueueConfigReadable(path string) bool {
 	return json.Valid(raw)
 }
 
-// openQueueStopped reports whether the subject's stand-down marker is present —
-// the `stopped` field `manager-liveness --json` emits.
-func openQueueStopped(subject, branch string) bool {
-	stateDir := managerliveness.ConfigFromEnv(os.LookupEnv).StateDir
-	return managerliveness.SubjectStopped(stateDir, subject, branch)
+// openQueueStopped reports whether the subject's page says it is stood down —
+// the `stopped` field `manager-liveness --json` emits. The page's `running`
+// field is the only stand-down signal.
+func openQueueStopped(vault, subject, branch string) bool {
+	return managerliveness.SubjectStopped(vault, subject, branch)
 }
 
 // openQueueDeclaredWait reads one session's declared-wait record in process.
