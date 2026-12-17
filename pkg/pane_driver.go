@@ -27,13 +27,14 @@ import (
 // OSC 1337 escape that activates a pane across OS windows must be written to the
 // pane's own tty — and it is a device path, never a credential and never a title.
 type PaneRecord struct {
+	// WindowID is the OS window that owns the pane.
 	WindowID int    `json:"window_id"`
 	PaneID   int    `json:"pane_id"`
 	Title    string `json:"title"`
 	TTYName  string `json:"tty_name"`
 }
 
-// PaneDriver lists, activates, reads and types into WezTerm panes.
+// PaneDriver lists, activates, reads, types into and kills WezTerm panes.
 //
 // It is the single owner of the WezTerm CLI in this process. attention-controller
 // holds no pane code of its own: it reaches every pane fact and action through the
