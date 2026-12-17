@@ -245,4 +245,24 @@ claude_session_id: 11111111-2222-3333-4444-555555555555
 		_ = cache.Index(context.Background(), cfg)
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(2)))
 	})
+
+	ginkgo.It("keeps the cached index when a later call is canceled", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		gomega.Expect(cache.Index(ctx, cfg).Meta).To(gomega.BeEmpty())
+
+		// The canceled call must not clear the cached generation or force a rebuild.
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
+	})
 })

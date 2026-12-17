@@ -261,7 +261,9 @@ func readStamped(path string) (sessionID string, state pageState, ok bool) {
 	if err != nil {
 		return "", pageState{}, false
 	}
-	buf := append(head, rest...)
+	buf := make([]byte, 0, read+len(rest))
+	buf = append(buf, head...)
+	buf = append(buf, rest...)
 	return string(match[1]), parsePageState(buf), true
 }
 

@@ -43,7 +43,9 @@ type TaskIndexCache struct {
 	rebuilds atomic.Int64
 }
 
-// cachedPage is one page's parsed state keyed by its (name, size, mtime).
+// cachedPage is one page's parsed state keyed by its (name, size, mtime). A
+// page whose bytes change without a stat change keeps its old entry — the same
+// blind spot the previous whole-set fingerprint had.
 type cachedPage struct {
 	name      string
 	size      int64
