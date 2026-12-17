@@ -143,6 +143,10 @@ func parseArgs(argv []string) parsedArgs {
 				continue
 			}
 			if option == "--post-cards" || option == "--json" {
+				if hasInline {
+					parsed.err = fmt.Sprintf("argument %s: ignored explicit argument '%s'", option, inline)
+					return parsed
+				}
 				if option == "--post-cards" {
 					parsed.postCards = true
 				} else {
@@ -184,12 +188,13 @@ func runWithDeps(ctx context.Context, argv []string, out, errOut io.Writer, deps
 	}
 	var errBuf strings.Builder
 	var roots []Root
+	var rootsOK bool
 	if len(args.vaultRoots) > 0 {
-		roots = RootsFromArgs(args.vaultRoots, &errBuf)
+		roots, rootsOK = RootsFromArgs(args.vaultRoots, &errBuf)
 	} else {
-		roots = Vaults(ctx, deps, &errBuf)
+		roots, rootsOK = Vaults(ctx, deps, &errBuf)
 	}
-	if roots == nil {
+	if !rootsOK {
 		fmt.Fprint(errOut, errBuf.String())
 		fmt.Fprintln(errOut, "UNKNOWN — the vault set could not be read; nothing was scanned")
 		return 2
@@ -204,10 +209,18 @@ func runWithDeps(ctx context.Context, argv []string, out, errOut io.Writer, deps
 	names := roster(ctx, deps, args.endpoint, args.registryDir)
 	rows := make([]Row, len(scanned))
 	for i, row := range scanned {
+		if ctx.Err() != nil {
+			fmt.Fprintln(errOut, "UNKNOWN — cancelled")
+			return 2
+		}
 		rows[i] = Classify(ctx, deps, row, args.endpoint, args.registryDir, names)
 	}
 	if args.postCards {
 		for i, row := range rows {
+			if ctx.Err() != nil {
+				fmt.Fprintln(errOut, "UNKNOWN — cancelled")
+				return 2
+			}
 			if row.Verdict == "reap" {
 				rows[i].Card = PostCard(ctx, deps, row, args.producerID, &errBuf)
 			}

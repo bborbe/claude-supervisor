@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg/reapline"
 )
@@ -130,21 +131,21 @@ func isDir(path string) bool {
 }
 
 //nolint:gocognit // the vault-config mapping mirrors the Python loop.
-func Vaults(ctx context.Context, deps Deps, errOut *strings.Builder) []Root {
+func Vaults(ctx context.Context, deps Deps, errOut *strings.Builder) ([]Root, bool) {
 	argv := append(append([]string{}, deps.VaultCLICmd...), "config", "list", "--output", "json")
 	rc, stdout, _, err := deps.Runner.Run(ctx, argv)
 	if err != nil {
 		fmt.Fprintf(errOut, "UNKNOWN — cannot run vault-cli to list vaults: %v\n", err)
-		return nil
+		return nil, false
 	}
 	if rc != 0 {
 		fmt.Fprintln(errOut, "UNKNOWN — `vault-cli config list` failed; the vault set is unknown")
-		return nil
+		return nil, false
 	}
 	var entries []map[string]any
 	if err := json.Unmarshal([]byte(stdout), &entries); err != nil {
 		fmt.Fprintln(errOut, "UNKNOWN — `vault-cli config list` did not return JSON")
-		return nil
+		return nil, false
 	}
 	var out []Root
 	var skipped []string
@@ -183,9 +184,9 @@ func Vaults(ctx context.Context, deps Deps, errOut *strings.Builder) []Root {
 	for _, name := range skipped {
 		fmt.Fprintf(errOut, "⚠️ skipped vault with no tasks dir: %s\n", name)
 	}
-	return out
+	return out, true
 }
-func RootsFromArgs(rawRoots []string, errOut *strings.Builder) []Root {
+func RootsFromArgs(rawRoots []string, errOut *strings.Builder) ([]Root, bool) {
 	var out []Root
 	for _, raw := range rawRoots {
 		abs, err := filepath.Abs(expandUser(raw))
@@ -194,7 +195,7 @@ func RootsFromArgs(rawRoots []string, errOut *strings.Builder) []Root {
 		}
 		if !isDir(abs) {
 			fmt.Fprintf(errOut, "UNKNOWN — vault root not found: %s\n", abs)
-			return nil
+			return nil, false
 		}
 		goalsDir := ""
 		for _, d := range []string{"24 Goals", "23 Goals"} {
@@ -212,11 +213,11 @@ func RootsFromArgs(rawRoots []string, errOut *strings.Builder) []Root {
 		}
 		if goalsDir == "" && topicsDir == "" {
 			fmt.Fprintf(errOut, "UNKNOWN — no goals or topics directory under: %s\n", abs)
-			return nil
+			return nil, false
 		}
 		out = append(out, Root{Name: filepath.Base(abs), GoalsDir: goalsDir, TopicsDir: topicsDir})
 	}
-	return out
+	return out, true
 }
 
 type unreadablePage struct {
@@ -248,6 +249,9 @@ func pageRows(directory string) ([]struct{ name, block, path string }, []unreada
 	for _, name := range names {
 		path := filepath.Join(directory, name)
 		raw, err := os.ReadFile(path)
+		if err == nil && !utf8.Valid(raw) {
+			err = fmt.Errorf("invalid utf-8")
+		}
 		if err != nil {
 			unreadable = append(unreadable, unreadablePage{
 				name: strings.TrimSuffix(name, ".md"), path: path, error: err.Error(),
@@ -398,7 +402,6 @@ func lastNonEmptyLine(text string) string {
 	}
 	return ""
 }
-
 func PostCard(ctx context.Context, deps Deps, row Row, producerID string, errOut *strings.Builder) *string {
 	payload := fmt.Sprintf(
 		`Reaped the manager of "%s": subject %s is %s and its manager session %s was LIVE, so it was told to close itself.`,
@@ -412,7 +415,9 @@ func PostCard(ctx context.Context, deps Deps, row Row, producerID string, errOut
 	if producerID != "" {
 		argv = append(argv, "--producer-id", producerID)
 	}
-	rc, stdout, stderr, err := deps.Runner.Run(ctx, argv)
+	runCtx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	defer cancel()
+	rc, stdout, stderr, err := deps.Runner.Run(runCtx, argv)
 	if err != nil {
 		fmt.Fprintf(errOut, "⚠️ card post failed for %s: %v\n", row.Subject, err)
 		return nil
@@ -436,7 +441,6 @@ func PostCard(ctx context.Context, deps Deps, row Row, producerID string, errOut
 	}
 	return nil
 }
-
 func rowLine(deps Deps, row Row) string {
 	rosterName := ""
 	if row.Roster != nil {
@@ -446,7 +450,6 @@ func rowLine(deps Deps, row Row) string {
 		row.Subject, row.Kind, row.Status, row.Session, "live", deps.Now(), "", rosterName,
 	)
 }
-
 func Render(deps Deps, rows []Row) []string {
 	var lines []string
 	tally := map[string]int{}
@@ -469,7 +472,6 @@ func Render(deps Deps, rows []Row) []string {
 		len(rows), tally["reap"], tally["silent"], tally["unknown"]))
 	return lines
 }
-
 func pyJSONString(value string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -488,6 +490,10 @@ func pyJSONString(value string) string {
 		default:
 			if r < 0x20 {
 				fmt.Fprintf(&b, `\u%04x`, r)
+			} else if r > 0xFFFF {
+				r1 := 0xD800 + ((r - 0x10000) >> 10)
+				r2 := 0xDC00 + ((r - 0x10000) & 0x3FF)
+				fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
 			} else if r > 0x7f {
 				fmt.Fprintf(&b, `\u%04x`, r)
 			} else {
@@ -498,14 +504,12 @@ func pyJSONString(value string) string {
 	b.WriteByte('"')
 	return b.String()
 }
-
 func nullableString(value *string) string {
 	if value == nil {
 		return "null"
 	}
 	return pyJSONString(*value)
 }
-
 func MarshalJSON(deps Deps, rows []Row) string {
 	var b strings.Builder
 	b.WriteString("{\n  \"rows\": [")
@@ -552,7 +556,6 @@ func MarshalJSON(deps Deps, rows []Row) string {
 		",\n  \"reap\": " + strconv.Itoa(reapCount) + "\n}")
 	return b.String()
 }
-
 func nilIfEmpty(value string) *string {
 	if value == "" {
 		return nil

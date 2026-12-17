@@ -29,7 +29,7 @@ claude-wrapper subject-reap --post-cards
 It scans every configured vault's `goals_dir` and `topics_dir`, keeps the pages whose
 `status` is `completed` or `aborted`, joins each to the manager recorded on it
 (`claude_session_id`, falling back to the retired `manager_session_id`), and probes that id
-with `liveness-oracle.py --check`. The three-read order and the fail-closed split live in
+with `claude-wrapper liveness-oracle --check`. The three-read order and the fail-closed split live in
 that script's header — do not restate them here and do not re-implement the probe.
 
 ⚠️ **One reap line per candidate, and `SUMMARY reap=<n>` is the round's reading.** Paste
