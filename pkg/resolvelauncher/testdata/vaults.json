@@ -1,0 +1,8 @@
+[
+  {
+    "name": "v",
+    "path": "<TESTDATA>/vault",
+    "claude_script": "<TESTDATA>/scripts/cc-private",
+    "worker_launcher": "<TESTDATA>/scripts/cc-private-deepseek"
+  }
+]
