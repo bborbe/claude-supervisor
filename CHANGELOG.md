@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.522.0
 
 - fix: **`pkg/approvednotstarted` reads the moved `task-claims.json` with a legacy fallback after master's Go port.** `claimsPath` resolves `statehome.ServiceStateDir("task-claims.json")` (explicit `SUPERVISOR_TASK_CLAIMS` still wins and disables fallback), and `loadClaims` reads the pre-move `~/.claude/state/task-claims.json` only when the moved ledger is missing; tests cover both.
 - fix: **`pkg/managerreceipt` moves its four state folders out of `~/.claude/state` with legacy read fallbacks.** `claude-wrapper manager-receipt` now defaults receipts, hand-backs, sweep-gate liveness and manager-predispatch under `$XDG_STATE_HOME/claude-supervisor/`, keeps a read-only fallback to the pre-move store when the moved file is missing and no explicit env override was set, and writes only to the moved store.
