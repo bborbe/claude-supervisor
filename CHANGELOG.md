@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.537.0
 
 - feat: **`stalled-tabs` runs the `restart-worker.py --dry-run` refusal guard in-process instead of spawning `python3 restart-worker.py`.** `pkg/stalledtabs/dryrun.go` ports the dry-run entry point — registry entries via `pkg/sessionidentity.Registry.ReadEntries`, `resolveOwnedTarget` (single match, only-live-pid, descendant resolution, `ambiguous-pid` otherwise), `busy-target` on a non-idle status, `held-session` from the holds store (`SUPERVISOR_SESSION_HOLDS`) and `would-restart` — and `refusal` calls it directly through the `Deps.DryRunRefusal` seam; `Deps.RestartPath` is removed. The parity fixture keeps its recorded `restart-worker` dry-run child calls through the seam. Change set: `pkg/stalledtabs/dryrun.go`, `pkg/stalledtabs/dryrun_test.go`, `pkg/stalledtabs/stalledtabs.go`, `pkg/stalledtabs/stalledtabs_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
