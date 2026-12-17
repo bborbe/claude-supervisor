@@ -22,6 +22,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 	"github.com/bborbe/claude-supervisor/pkg/parknudge"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
+	"github.com/bborbe/claude-supervisor/pkg/sessionactivity"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/stalledtabs"
 )
@@ -223,20 +224,10 @@ func keepaliveOpener(surface *pkg.OpenSurface) pkg.KeepaliveOpener {
 	}
 }
 
-// keepaliveScript resolves a script under SupervisorScriptsDir.
-//
-// A package VAR, not a func, so a fixture can substitute a runner and assert the
-// EXACT arguments a decide step hands a script — the only way to catch a wrong
-// argument (a vault NAME where the script wants a PATH) that still exits 0 and
-// prints a plausible verdict.
-var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
-	return pkg.NewKeepaliveScriptRunner(pkg.SupervisorScriptsDir + "/" + name)
-}
-
 // parkEventRunner is the in-process park-event port — no Python, no subprocess.
 //
-// A package VAR, like keepaliveScript, so a fixture can substitute a runner and
-// assert the exact arguments a decide step hands it.
+// A package VAR so a fixture can substitute a runner and assert the exact
+// arguments a decide step hands it.
 var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 	deps, err := parkevent.DefaultDeps(context.Background())
 	if err != nil {
@@ -252,8 +243,8 @@ var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
 
 // resolveFoldersRunner is the in-process resolve-folders port — no Python, no
-// subprocess. A package VAR, like keepaliveScript, so a fixture can substitute a
-// runner and assert the folder a decide step receives.
+// subprocess. A package VAR so a fixture can substitute a runner and assert the
+// folder a decide step receives.
 var resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
 	return resolvefolders.NewRunner(resolvefolders.DefaultDeps())
 }
@@ -946,7 +937,8 @@ func dueParkVaultName(
 	}
 }
 
-// newParkNudges runs session-activity.py then the Go park-nudge decision.
+// newParkNudges runs the in-process session-activity reading then the Go
+// park-nudge decision.
 func newParkNudges(
 	filtered []pkg.Vault,
 	anchor pkg.AnchoredTaskResolver,
@@ -956,7 +948,9 @@ func newParkNudges(
 		if len(filtered) == 0 {
 			return nil, nil
 		}
-		out, _, runErr := pkg.NewKeepaliveScriptRunner(parkNudgeActivityPath())(ctx, "--json")
+		out, runErr := sessionactivity.JSON(
+			ctx, sessionactivity.DefaultWindowMin, sessionactivity.DefaultConfig(),
+		)
 		if runErr != nil {
 			return nil, runErr
 		}
@@ -974,20 +968,6 @@ func newParkNudges(
 		}
 		return nudges, nil
 	}
-}
-
-// parkNudgeActivityPath is the installed `session-activity.py` probe the
-// park-nudge decision reads.
-//
-// ⚠️ Never `filtered[0].Path`: the vault-api list's first entry is `private-boss`,
-// which carries no `.claude/scripts/session-activity.py`, so the script exited
-// non-zero with empty stdout and every tick logged `result=error reason=read park
-// nudges failed: activity reading unreadable: unexpected end of JSON input`
-// (measured 2026-12-15 on v0.502.0). The installed copy is the one the fleet's
-// own install step keeps in sync (see pkg/sessioncensus).
-func parkNudgeActivityPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "bin", "session-activity.py")
 }
 
 // parkNudgeOptions assembles the park-nudge inputs: the 900 s threshold, the

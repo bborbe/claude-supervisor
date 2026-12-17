@@ -20,9 +20,9 @@ that predates the scope input has no `--no-scope` flag, so passing one would be 
 error rather than a pre-fix run — the replay would fail loudly on the wrong thing.
 """
 import argparse
-import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -113,15 +113,9 @@ def _owner_env(root, stopped=False):
     os.makedirs(sweep, exist_ok=True)
     os.makedirs(managers, exist_ok=True)
 
-    # The slug carries the branch (`goal--<base>`), and the base comes from a live
-    # Python implementation of the rule so the fixture cannot drift from the reader.
-    # `scripts/manager-liveness.py` is deleted; `manager-quiet.py` keeps the same
-    # `slug()` — its docstring states the two readers must not disagree.
-    spec = importlib.util.spec_from_file_location(
-        "manager_quiet", os.path.join(SCRIPTS, "manager-quiet.py"))
-    quiet = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(quiet)
-    slug = "goal--" + quiet.slug(GOAL)
+    # The slug carries the branch (`goal--<base>`). The rule is the Go home's
+    # (`pkg/sweepgate.Slug`): lowercase, runs of non-alphanumerics → `-`, trimmed.
+    slug = "goal--" + re.sub(r"[^a-z0-9]+", "-", GOAL.lower()).strip("-")
     if stopped:
         with open(os.path.join(sweep, slug + ".stopped"), "w", encoding="utf-8") as handle:
             handle.write(time.strftime("%Y-%m-%dT%H:%M:%S%z") + "\n")

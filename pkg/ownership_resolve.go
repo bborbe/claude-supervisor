@@ -78,6 +78,9 @@ type OwnershipProbes struct {
 	// Registration resolves a session id to its subject and branch. nil uses
 	// ManagerRegistration.
 	Registration func(sessionID string) (subject, branch, reason string)
+	// RegistrationVault resolves a session id to the vault its registration
+	// names. nil uses ManagerRegistrationVault.
+	RegistrationVault func(sessionID string) string
 	// PageLister answers the session id a subject's page records. nil uses the
 	// local vault-api.
 	PageLister OwnershipPageLister
@@ -86,10 +89,11 @@ type OwnershipProbes struct {
 // DefaultOwnershipProbes wires the probes the daemon already runs.
 func DefaultOwnershipProbes() OwnershipProbes {
 	return OwnershipProbes{
-		SessionVerdict: NewInProcessSessionLivenessProbe(DefaultOracleProbeSources("", libtime.NewCurrentDateTime())),
-		LoopState:      NewLoopStateProbe(NewInProcessManagerLiveness()),
-		Registration:   ManagerRegistration,
-		PageLister:     VaultAPIClientFromEnv(DefaultVaultAPIURL),
+		SessionVerdict:    NewInProcessSessionLivenessProbe(DefaultOracleProbeSources("", libtime.NewCurrentDateTime())),
+		LoopState:         NewLoopStateProbe(NewInProcessManagerLiveness()),
+		Registration:      ManagerRegistration,
+		RegistrationVault: ManagerRegistrationVault,
+		PageLister:        VaultAPIClientFromEnv(DefaultVaultAPIURL),
 	}
 }
 
@@ -176,6 +180,69 @@ func ownershipBranchKnown(branch string) bool {
 	return false
 }
 
+// ManagerRegistrationVault is ManagerRegistrationVaultIn against the default
+// registration directory.
+func ManagerRegistrationVault(sessionID string) string {
+	return ManagerRegistrationVaultIn(ManagerRegistrationDir(), sessionID)
+}
+
+// ManagerRegistrationVaultIn returns the vault a session's registration names, or
+// "" when the record is missing, unreadable, or carries no string vault. It is
+// owner.py's `registration_vault()`.
+func ManagerRegistrationVaultIn(dir, sessionID string) string {
+	if sessionID == "" || sessionID == "." || sessionID == ".." ||
+		strings.ContainsAny(sessionID, "/\\\x00") {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, sessionID+".json"))
+	if err != nil {
+		return ""
+	}
+	var value any
+	if json.Unmarshal(data, &value) != nil {
+		return ""
+	}
+	record, ok := value.(map[string]any)
+	if !ok {
+		return ""
+	}
+	vault, _ := record["vault"].(string)
+	return vault
+}
+
+// VaultRoot maps a registration's vault spelling — a name or an absolute path —
+// to the root path `manager-liveness --state --vault` expects. An unknown name
+// maps to "" (the state read then runs without --vault), never a guessed path.
+// It is owner.py's `vault_root()`.
+func VaultRoot(ctx context.Context, vault string) string {
+	if vault == "" {
+		return ""
+	}
+	if filepath.IsAbs(vault) {
+		return vault
+	}
+	vaults, ok := ReadVaultConfigs(ctx)
+	if !ok {
+		return ""
+	}
+	for _, entry := range vaults {
+		name := strings.TrimSpace(entry.Name)
+		path := strings.TrimSpace(entry.Path)
+		if name == vault && path != "" {
+			return path
+		}
+	}
+	folded := strings.ToLower(strings.TrimSpace(vault))
+	for _, entry := range vaults {
+		name := strings.TrimSpace(entry.Name)
+		path := strings.TrimSpace(entry.Path)
+		if name != "" && path != "" && strings.ToLower(name) == folded {
+			return path
+		}
+	}
+	return ""
+}
+
 // OfSession resolves a session id, reading its loop from its own registration
 // when no subject is given.
 func OfSession(
@@ -208,7 +275,9 @@ func OfSession(
 		branch = resolvedBranch
 	}
 	session := runSessionVerdict(ctx, probes, sessionID)
-	loop, detail := runLoopState(ctx, probes, subject, branch, "")
+	loop, detail := runLoopState(
+		ctx, probes, subject, branch, VaultRoot(ctx, probes.RegistrationVault(sessionID)),
+	)
 	verdict, reason := VerdictOf(session, loop)
 	return Ownership{verdict, reason, session, loop, sessionID, detail}
 }
@@ -249,6 +318,9 @@ func (p OwnershipProbes) withDefaults() OwnershipProbes {
 	}
 	if p.Registration == nil {
 		p.Registration = defaults.Registration
+	}
+	if p.RegistrationVault == nil {
+		p.RegistrationVault = defaults.RegistrationVault
 	}
 	if p.PageLister == nil {
 		p.PageLister = defaults.PageLister

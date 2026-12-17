@@ -1039,11 +1039,8 @@ func newSessionCensusDailyTickWith(
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Activity: sessioncensus.ActivityReader{
-			Script: expandHome("~/.local/bin/session-activity.py"),
-			Runner: sessioncensus.ExecCommandRunner{},
-		},
-		Closer: sessioncensus.CloserReader{},
+		Activity: sessioncensus.ActivityReader{},
+		Closer:   sessioncensus.CloserReader{},
 		Writer: sessioncensus.DailyWriter{
 			Path:    expandHome(*flags.goal),
 			TempDir: expandHome("~/.claude/state/idle-census"),
