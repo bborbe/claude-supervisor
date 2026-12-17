@@ -123,6 +123,8 @@ SITE_LIST = {
     # it is enumerated so the mechanism and this list agree, and is deliberately not
     # driven into the three states below. The pane JOIN it depends on is `jump.py`'s
     # `pane_sessions`, which is already enumerated and driven.
+    # Retires with the script: the entry stays while `scripts/close-worker.py` is in the
+    # tree and is removed in the deletion PR with the Go port.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
     # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
