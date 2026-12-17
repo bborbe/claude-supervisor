@@ -14,7 +14,8 @@ import (
 
 // headlessReapClose files and thresholds.
 const (
-	headlessScript        = "close-worker.py"
+	headlessScript        = "close-worker"
+	headlessCloseSource   = "cmd/close-worker/main.go"
 	headlessDrive         = "agents/fleet-drive.md"
 	headlessDriveStep     = "commands/steps/drive.md"
 	headlessGoalDrive     = "agents/goal-drive.md"
@@ -30,10 +31,10 @@ const (
 func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int {
 	var failures []string
 
-	if _, err := os.Stat(filepath.Join(root, "scripts", headlessScript)); err != nil {
+	if _, err := os.Stat(filepath.Join(root, headlessCloseSource)); err != nil {
 		failures = append(failures, fmt.Sprintf(
-			"scripts/%s does not exist — every leg below names a script the round would run "+
-				"and fail to find", headlessScript))
+			"%s does not exist — every leg below names a command the round would run "+
+				"and fail to find", headlessCloseSource))
 	}
 
 	step, ok := headlessRead(root, headlessDriveStep)
@@ -121,11 +122,11 @@ func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	fmt.Fprintf(stdout,
-		"headless-reap-close ok: scripts/%s exists, %s names it %d time(s) and `sdk-cli`, "+
-			"%s points at the caller, %s names it %d time(s) and `sdk-cli`, %s carries the rule "+
+		"headless-reap-close ok: %s exists, %s names `%s` %d time(s) and `sdk-cli`, "+
+			"%s points at the caller, %s names `%s` %d time(s) and `sdk-cli`, %s carries the rule "+
 			"without the retired literal, and %s carries the carve-out\n",
-		headlessScript, headlessDriveStep, strings.Count(step, headlessScript), headlessDrive,
-		headlessGoalDrive, strings.Count(goal, headlessScript), headlessDriveCmd, headlessReap)
+		headlessCloseSource, headlessDriveStep, headlessScript, strings.Count(step, headlessScript), headlessDrive,
+		headlessGoalDrive, headlessScript, strings.Count(goal, headlessScript), headlessDriveCmd, headlessReap)
 	return 0
 }
 

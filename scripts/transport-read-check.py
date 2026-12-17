@@ -117,13 +117,11 @@ SITE_LIST = {
     # ambiguity a refusal, so the failure mode is a close that does not happen rather than
     # a close of the wrong process.
     ("restart-worker.py", "parent_pid"),
-    # added 2026-10-20 — `close-worker.py`'s pane teardown (`wezterm cli kill-pane`).
-    # ⚠️ It is an ACTION, not a read, exactly like `reload_pane` above: it returns an exit
-    # code and reports every failure rather than collapsing one into an empty result, so
-    # it is enumerated so the mechanism and this list agree, and is deliberately not
-    # driven into the three states below. The pane JOIN it depends on is `jump.py`'s
-    # `pane_sessions`, which is already enumerated and driven.
-    ("close-worker.py", "main"),
+    # removed 2026-12-17 — `close-worker.py` is ported to Go (`cmd/close-worker`,
+    # `pkg/closeworker`, `pkg/managerfleet`): its pane teardown is the Go close path, so
+    # there is no Python transport read left to enumerate. A dead entry is not harmless
+    # in this list — it claims a mechanism exists that nothing can fail.
+    # (`who-needs-me.py`'s pane reads below are separate and still Python.)
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
     # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
     # the daemon's `send_agent_message` cannot reach (the operator-kept Fleet Manager has

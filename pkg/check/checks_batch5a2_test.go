@@ -75,30 +75,30 @@ var _ = ginkgo.Describe("headless-reap-close", func() {
 	var root string
 	ginkgo.BeforeEach(func() {
 		root = ginkgo.GinkgoT().TempDir()
-		writeFixture(root, "scripts/close-worker.py", "# close\n")
-		writeFixture(root, "commands/steps/drive.md", "run close-worker.py then close-worker.py; sdk-cli\n")
+		writeFixture(root, "cmd/close-worker/main.go", "// close\n")
+		writeFixture(root, "commands/steps/drive.md", "run close-worker then close-worker; sdk-cli\n")
 		writeFixture(root, "agents/fleet-drive.md",
-			"close-worker.py, commands/steps/drive.md, sdk-cli\n")
-		writeFixture(root, "agents/goal-drive.md", "close-worker.py and close-worker.py; sdk-cli\n")
-		writeFixture(root, "commands/fleet-drive.md", "close-worker.py\n")
-		writeFixture(root, "commands/steps/reap.md", "close-worker.py\n")
+			"close-worker, commands/steps/drive.md, sdk-cli\n")
+		writeFixture(root, "agents/goal-drive.md", "close-worker and close-worker; sdk-cli\n")
+		writeFixture(root, "commands/fleet-drive.md", "close-worker\n")
+		writeFixture(root, "commands/steps/reap.md", "close-worker\n")
 	})
 
 	ginkgo.It("passes when every leg names the close", func() {
 		stdout, stderr, code := runCheck(runHeadlessReapClose, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
-		gomega.Expect(stdout).To(gomega.ContainSubstring("headless-reap-close ok: scripts/close-worker.py exists"))
+		gomega.Expect(stdout).To(gomega.ContainSubstring("headless-reap-close ok: cmd/close-worker/main.go exists"))
 	})
 
-	ginkgo.It("fails when the script is missing", func() {
-		gomega.Expect(os.Remove(filepath.Join(root, "scripts/close-worker.py"))).To(gomega.Succeed())
+	ginkgo.It("fails when the close command is missing", func() {
+		gomega.Expect(os.Remove(filepath.Join(root, "cmd/close-worker/main.go"))).To(gomega.Succeed())
 		_, stderr, code := runCheck(runHeadlessReapClose, root)
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("scripts/close-worker.py does not exist"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("cmd/close-worker/main.go does not exist"))
 	})
 
 	ginkgo.It("fails when the caller mentions the close only once", func() {
-		writeFixture(root, "commands/steps/drive.md", "close-worker.py; sdk-cli\n")
+		writeFixture(root, "commands/steps/drive.md", "close-worker; sdk-cli\n")
 		_, stderr, code := runCheck(runHeadlessReapClose, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("fewer than the 2"))
@@ -106,7 +106,7 @@ var _ = ginkgo.Describe("headless-reap-close", func() {
 
 	ginkgo.It("fails when the retired rule reappears", func() {
 		writeFixture(root, "commands/fleet-drive.md",
-			"close-worker.py\n\nClose via `/supervisor:close` only.\n")
+			"close-worker\n\nClose via `/supervisor:close` only.\n")
 		_, stderr, code := runCheck(runHeadlessReapClose, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("still carries the retired rule"))
@@ -207,9 +207,9 @@ var _ = ginkgo.Describe("batch-5a2 checks on the shipped tree", func() {
 		stdout, stderr, code := runCheck(runHeadlessReapClose, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.MatchRegexp(
-			`^headless-reap-close ok: scripts/close-worker\.py exists, commands/steps/drive\.md names ` +
-				`it \d+ time\(s\) and ` + "`sdk-cli`" + `, agents/fleet-drive\.md points at the caller, ` +
-				`agents/goal-drive\.md names it \d+ time\(s\) and ` + "`sdk-cli`" + `, ` +
+			`^headless-reap-close ok: cmd/close-worker/main\.go exists, commands/steps/drive\.md names ` +
+				"`close-worker`" + ` \d+ time\(s\) and ` + "`sdk-cli`" + `, agents/fleet-drive\.md points at the caller, ` +
+				`agents/goal-drive\.md names ` + "`close-worker`" + ` \d+ time\(s\) and ` + "`sdk-cli`" + `, ` +
 				`commands/fleet-drive\.md carries the rule without the retired literal, and ` +
 				`commands/steps/reap\.md carries the carve-out\n$`))
 	})
