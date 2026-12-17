@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.532.1
+## Unreleased
 
 - perf: **the answer-tier task index no longer pins full vault pages in the heap and refreshes incrementally from one shared cache.** `fleetsessions.readStamped` parses bytes and copies every retained capture (`firstSubmatch` → `firstBytesSubmatch`, `string([]byte)`), so `TaskMeta.Status/Phase/DeferDate` no longer pin the full page text (measured 660–930 MB live in `inuse_space` on pids 13136/47103, `v0.531.0`/`v0.532.0`); `TaskIndexCache` keeps a per-path `(name, size, mtime)` entry map and re-reads only changed pages instead of rebuilding all ~29,699 pages (~900 MB allocated per rebuild, measured 2.52 GB in 60 s on pid 47103), drops the `pageFingerprint` `strings.Builder`, and counts rebuilds (`Rebuilds()`); the daemon builds ONE cache in `startFleetFaces` and shares it across `ParkWake`, `RosterToolServer.AnswerTier` and `BoardDelivery` (`main.go`, `main_jobs.go`), the one-shot `answer-tier` subcommand passes `nil`; `/debug/task-index` gains `rebuilds`. Change set: `pkg/fleetsessions/fleetsessions.go`, `pkg/fleetsessions/task_index_cache.go`, `pkg/fleetsessions/task_index_cache_test.go`, `pkg/handler/task_index_stats.go`, `main.go`, `main_jobs.go`, `main_subcmd_answer_tier.go`, `CHANGELOG.md`. Task: 51d6137d-c4ff-4b77-a87a-8d8cdc484640
+
+## v0.532.1
 
 - fix: **a mode-changing restart keys the `stale-load-path` exemption on the session's running entrypoint, not its recorded ledger mode.** A tab whose task reads `mode: headless` was spawned headless and later resumed as a tab, so its ledger `mode` already says headless while its registry `entrypoint` is `cli` — comparing the resolved mode to the recorded mode read that conversion as a no-op and still refused `stale-load-path`, leaving exactly the target population unconvertible. `planRestart` now derives the actual mode from `entry.Entrypoint` (`cli` → interactive, `sdk-cli` → headless) and skips the guard only when the resolved mode differs from it; an unknown entrypoint or a no-op override still refuses. Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`. Task: efe3d6ab-19d7-4835-9c93-6c1db9f38318
 
