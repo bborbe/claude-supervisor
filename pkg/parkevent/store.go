@@ -344,7 +344,10 @@ func (s *Store) WithSubjectLock(ctx context.Context, subject string, fn func() e
 	if err != nil {
 		return err
 	}
-	return s.withLockFile(ctx, filepath.Join(s.Dir, slug+".lock"), fn)
+	// The leading underscore keeps this filename structurally outside the watch
+	// lock namespace (`<slug>.lock`, whose slug is [a-z0-9-] only), so a subject
+	// lock can never collide with a watch lock and self-deadlock flock.
+	return s.withLockFile(ctx, filepath.Join(s.Dir, "_"+slug+".lock"), fn)
 }
 
 func (s *Store) withLockFile(ctx context.Context, lockPath string, fn func() error) error {

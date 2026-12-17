@@ -93,8 +93,8 @@ type Watch struct {
 	// the round re-checks; nothing else survives to count re-parks.
 	ReparkCount int `json:"repark_count"`
 	// Subject is the stable identity of the deferred subject — e.g.
-	// "topic:AI Character Studio" or "task:Some Task". A re-park of a DUE watch
-	// carrying the same subject reuses that record in place (same slug and
+	// "topic:AI Character Studio" or "task:Some Task". One watch per subject: a
+	// register for the same subject reuses its record in place (same slug and
 	// created_at, new event text and recheck instant) instead of minting a new
 	// record under a slug derived from the new event text, which embeds the new
 	// defer instant. Empty on records written before this field existed.

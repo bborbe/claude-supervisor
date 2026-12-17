@@ -321,14 +321,15 @@ func registerLocked(
 	} else {
 		previousEvent = record.Event
 		held := heldInstant(record.RecheckAt)
-		// A watch whose re-check has passed is DUE: the cycle it recorded has
-		// come due, so a register against it is a RE-PARK of that subject, not a
-		// join. It reuses the record in place — same slug and created_at — with
+		// A RE-PARK (the --repark flag, or a subject-matched reuse carrying a new
+		// event text) reuses the record in place — same slug and created_at — with
 		// the new event text and recheck instant; members and tasks are kept and
-		// moved to the new instant by advanceMembers, as for any re-park.
-		due := held == nil || !held.After(deps.Now())
-		reparked = repark || due
-		if reparked || recheck.Before(*held) {
+		// moved to the new instant by advanceMembers. A plain join against the
+		// same event text is NOT a re-park, even when the watch is already due: it
+		// must not move the instant (a peer could delay an already-due member),
+		// rewrite the event text, or overwrite the subject.
+		reparked = repark
+		if reparked || held == nil || recheck.Before(*held) {
 			// A later re-check never shortens a watch another session is already
 			// parked on — the earliest wake wins, so joining cannot delay a peer. A
 			// RE-PARK sets the instant unconditionally: the event has not fired, the
