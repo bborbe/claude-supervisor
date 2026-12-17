@@ -14,19 +14,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
-	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
-	"github.com/bborbe/claude-supervisor/pkg/ownership"
 	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
+	"github.com/bborbe/claude-supervisor/pkg/sessionscope"
 )
 
 var sessionTokenRe = regexp.MustCompile(`^(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
-var stampRe = regexp.MustCompile(`claude_session_id:\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
-var wikilinkRe = regexp.MustCompile(`\[\[([^\]|#]+)`)
 
 type inputs struct {
 	storeBase   string
@@ -234,12 +230,29 @@ func loadInputs(ctx context.Context, selfID string) inputs {
 		taskIndex: taskIndexFromPages(pages), allowlist: loadAllowlist(),
 		claims: pkg.LoadClaims(pkg.SessionOwnershipClaimsPath()),
 		live:   pkg.LiveIDs(""),
-		ledger: pkg.ReadSpawnLedger(storeBase, timeout, os.Stderr, nil),
+		ledger: pkg.ReadSpawnLedger(storeBase, pkg.SpawnLedgerDefaultTimeout, os.Stderr, nil),
 	}
-	scope := loadScopeModel(ctx, selfID, pages)
-	loaded.goalTitles, loaded.topicTitles, loaded.isFleet = scope.goals, scope.topics, scope.isFleet
-	loaded.scopeAdmit = scope.admit
+	scope := loadScope(ctx, selfID)
+	loaded.goalTitles, loaded.topicTitles, loaded.isFleet = scope.SelfGoals, scope.SelfTopics, scope.IsFleetManager
+	loaded.scopeAdmit = func(producer, target string) (bool, string) {
+		return scope.Admission(producer, selfID, target)
+	}
 	return loaded
+}
+
+func loadScope(ctx context.Context, selfID string) *sessionscope.Scope {
+	root := obsidianRoot()
+	var paths []string
+	if os.Getenv("OBSIDIAN_DIR") != "" || os.Getenv("SUPERVISOR_VAULTS_ROOT") != "" {
+		if entries, err := os.ReadDir(root); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() {
+					paths = append(paths, filepath.Join(root, entry.Name()))
+				}
+			}
+		}
+	}
+	return sessionscope.Load(ctx, selfID, paths, sessionscope.LoadOptions{VaultsRoot: root})
 }
 
 func envOr(key, fallback string) string {
@@ -383,10 +396,10 @@ func readOpenItems(storeBase string, timeout time.Duration) []map[string]any {
 
 func obsidianRoot() string {
 	if value := os.Getenv("OBSIDIAN_DIR"); value != "" {
-		return value
+		return expandHome(value, homeDir())
 	}
 	if value := os.Getenv("SUPERVISOR_VAULTS_ROOT"); value != "" {
-		return value
+		return expandHome(value, homeDir())
 	}
 	return filepath.Join(homeDir(), "Documents", "Obsidian")
 }
@@ -548,56 +561,6 @@ func probeVaultRoot(root string) []pageDir {
 	return dirs
 }
 
-func taskLinks(text string) []string {
-	match := tasksHeadingRe.FindStringIndex(text)
-	if match == nil {
-		return nil
-	}
-	rest := text[match[1]:]
-	if next := nextHeadingRe.FindStringIndex(rest); next != nil {
-		rest = rest[:next[0]]
-	}
-	var out []string
-	for _, line := range strings.Split(rest, "\n") {
-		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "-") {
-			continue
-		}
-		if links := firstLinkRe.FindAllStringSubmatch(line, -1); len(links) > 0 {
-			out = append(out, strings.TrimSpace(links[0][1]))
-		}
-	}
-	return out
-}
-
-func declaredGoals(text string) []string {
-	var out []string
-	for _, line := range ownership.GoalsSection(text) {
-		trimmed := strings.TrimLeft(line, " \t")
-		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
-			continue
-		}
-		start := strings.Index(line, "[[")
-		if start == -1 {
-			continue
-		}
-		end := -1
-		for _, sep := range []string{"]]", "|", "#"} {
-			if idx := strings.Index(line[start:], sep); idx != -1 {
-				if abs := start + idx; end == -1 || abs < end {
-					end = abs
-				}
-			}
-		}
-		if end == -1 {
-			continue
-		}
-		if target := strings.TrimSpace(line[start+2 : end]); target != "" {
-			out = append(out, target)
-		}
-	}
-	return out
-}
-
 func taskIndexFromPages(pages []pageFile) map[string][]string {
 	if pages == nil {
 		return nil
@@ -618,261 +581,7 @@ func taskIndexFromPages(pages []pageFile) map[string][]string {
 	return index
 }
 
-func isTaskDir(kind string) bool  { return kind == "task" }
-func isGoalDir(kind string) bool  { return kind == "goal" }
 func isTopicDir(kind string) bool { return kind == "topic" }
-
-type pageEntry struct {
-	Title string
-	Kind  string
-	Goals []string
-}
-
-type scopeModel struct {
-	selfID    string
-	goals     []string
-	topics    []string
-	ownTitles map[string]bool
-	pages     map[string][]pageEntry
-	isFleet   bool
-	manager   bool
-	reason    string
-}
-
-func addSessionEntry(sessions map[string][]pageEntry, sid string, entry pageEntry) {
-	for _, existing := range sessions[sid] {
-		if existing.Title == entry.Title {
-			return
-		}
-	}
-	sessions[sid] = append(sessions[sid], entry)
-}
-
-func ownerCheck(ctx context.Context, selfID string) (bool, string) {
-	ownershipVerdict := pkg.OfSession(ctx, pkg.DefaultOwnershipProbes(), selfID, "", "")
-	if ownershipVerdict.Verdict == pkg.OwnershipNotOwner {
-		return false, ownershipVerdict.Reason
-	}
-	return true, ""
-}
-
-func loadScopeModel(ctx context.Context, selfID string, pages []pageFile) *scopeModel {
-	model := &scopeModel{selfID: selfID, ownTitles: map[string]bool{}, pages: map[string][]pageEntry{}}
-	if pages == nil {
-		return model
-	}
-	sessions := map[string][]pageEntry{}
-	goalTasks := map[string]map[string]bool{}
-	declaring := map[string]map[string]bool{}
-	managers := map[string][]string{}
-	topics := map[string]map[string]bool{}
-	topicManagers := map[string][]string{}
-	allGoalsSet := map[string]bool{}
-	for _, page := range pages {
-		if ctx.Err() != nil {
-			return model
-		}
-		switch {
-		case isTaskDir(page.Dir):
-			if page.Front == "" {
-				continue
-			}
-			declared := goalsdeclaration.GoalNames(page.Front)
-			entry := pageEntry{Title: page.Title, Kind: "task", Goals: declared}
-			for _, goal := range declared {
-				if declaring[goal] == nil {
-					declaring[goal] = map[string]bool{}
-				}
-				declaring[goal][page.Title] = true
-			}
-			if match := claudeStampRe.FindStringSubmatch(page.Front); match != nil {
-				addSessionEntry(sessions, match[1], entry)
-			}
-			for _, match := range sessionEntryRe.FindAllStringSubmatch(page.Front, -1) {
-				addSessionEntry(sessions, match[1], entry)
-			}
-		case isGoalDir(page.Dir):
-			allGoalsSet[page.Title] = true
-			if goalTasks[page.Title] == nil {
-				goalTasks[page.Title] = map[string]bool{}
-			}
-			for _, task := range taskLinks(page.Text) {
-				goalTasks[page.Title][task] = true
-			}
-			if match := claudeStampRe.FindStringSubmatch(page.Front); match != nil {
-				managers[match[1]] = append(managers[match[1]], page.Title)
-			}
-		case isTopicDir(page.Dir):
-			if topics[page.Title] == nil {
-				topics[page.Title] = map[string]bool{}
-			}
-			for _, goal := range declaredGoals(page.Text) {
-				topics[page.Title][goal] = true
-			}
-			if match := claudeStampRe.FindStringSubmatch(page.Front); match != nil {
-				topicManagers[match[1]] = append(topicManagers[match[1]], page.Title)
-			}
-		}
-	}
-	allGoals := make([]string, 0, len(allGoalsSet))
-	for goal := range allGoalsSet {
-		allGoals = append(allGoals, goal)
-	}
-	sort.Strings(allGoals)
-	canon := map[string]string{}
-	for _, goal := range allGoals {
-		canon[strings.ToLower(goal)] = goal
-	}
-	model.pages = sessions
-
-	if titles, ok := managers[selfID]; ok {
-		stamped := unique(titles)
-		if owned, reason := ownerCheck(ctx, selfID); !owned {
-			model.reason = fmt.Sprintf("session %s is stamped as the manager of %s but is not an owner (%s)", shortID(selfID), strings.Join(stamped, ", "), reason)
-		} else {
-			model.goals = stamped
-			model.manager = true
-		}
-	} else if titles, ok := topicManagers[selfID]; ok {
-		stamped := unique(titles)
-		if owned, reason := ownerCheck(ctx, selfID); !owned {
-			model.reason = fmt.Sprintf("session %s is stamped as the manager of topic %s but is not an owner (%s)", shortID(selfID), strings.Join(stamped, ", "), reason)
-		} else {
-			model.topics = stamped
-			var memberGoals []string
-			for _, topic := range stamped {
-				for goal := range topics[topic] {
-					if canonical, ok := canon[strings.ToLower(goal)]; ok {
-						memberGoals = append(memberGoals, canonical)
-					} else {
-						memberGoals = append(memberGoals, goal)
-					}
-				}
-			}
-			model.goals = unique(memberGoals)
-			model.manager = true
-		}
-	} else if isFleetManager(selfID) {
-		model.goals = allGoals
-		model.manager = true
-		model.isFleet = true
-	} else {
-		entries := sessions[selfID]
-		titles := map[string]bool{}
-		for _, entry := range entries {
-			titles[entry.Title] = true
-		}
-		switch {
-		case len(titles) == 0:
-			model.reason = fmt.Sprintf("session %s is stamped on no task or goal page", shortID(selfID))
-		case len(titles) > 1:
-			model.reason = fmt.Sprintf("session %s is stamped on %d pages", shortID(selfID), len(titles))
-		case entries[0].Kind == "goal":
-			model.goals = []string{entries[0].Title}
-		default:
-			model.ownTitles[entries[0].Title] = true
-			model.goals = append(model.goals, entries[0].Goals...)
-		}
-	}
-	model.goals = unique(model.goals)
-	model.topics = unique(model.topics)
-	if model.reason == "" {
-		for _, topic := range model.topics {
-			model.ownTitles[topic] = true
-		}
-		for _, goal := range model.goals {
-			model.ownTitles[goal] = true
-			for task := range goalTasks[goal] {
-				model.ownTitles[task] = true
-			}
-			for task := range declaring[goal] {
-				model.ownTitles[task] = true
-			}
-		}
-		if len(model.ownTitles) == 0 {
-			model.reason = fmt.Sprintf("session %s resolves to a page with no tasks", shortID(selfID))
-		}
-	}
-	if model.reason != "" {
-		model.manager = false
-	}
-	return model
-}
-
-func (m *scopeModel) admit(producer, target string) (bool, string) {
-	if m.reason != "" {
-		return false, "scope unresolved: " + m.reason
-	}
-	if !m.manager {
-		return false, "not a manager session — no goal or topic page names " + shortID(m.selfID)
-	}
-	if producer == "" {
-		return false, "card names no producing session"
-	}
-	if producer == m.selfID {
-		return false, "this session's own card — self-approval"
-	}
-	if m.isFleet {
-		if target == "fleet" {
-			return true, "fleet tier: card is targeted " + pyRepr(target)
-		}
-		return false, "fleet manager answers only fleet-targeted cards (target " + pyRepr(target) + ")"
-	}
-	if strings.HasPrefix(target, "goal:") {
-		name := strings.TrimPrefix(target, "goal:")
-		if name != "" && contains(m.goals, name) {
-			return true, "climbed tier: card is targeted " + pyRepr(target)
-		}
-	}
-	if strings.HasPrefix(target, "topic:") {
-		name := strings.TrimPrefix(target, "topic:")
-		if name != "" && contains(m.topics, name) {
-			return true, "climbed tier: card is targeted " + pyRepr(target)
-		}
-	}
-	entries := m.pages[producer]
-	if len(entries) == 0 {
-		return false, "no vault page stamps " + shortID(producer)
-	}
-	titles := map[string]bool{}
-	for _, entry := range entries {
-		titles[entry.Title] = true
-	}
-	if len(titles) != 1 {
-		return false, fmt.Sprintf("%d vault pages stamp %s", len(titles), shortID(producer))
-	}
-	entry := entries[0]
-	if m.ownTitles[entry.Title] {
-		return true, "in this manager's subject: " + entry.Title
-	}
-	if len(entry.Goals) > 0 {
-		return false, "foreign-goal:" + entry.Goals[0]
-	}
-	return false, "owner-unknown"
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
-func unique(values []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		if value == "" || seen[value] {
-			continue
-		}
-		seen[value] = true
-		out = append(out, value)
-	}
-	sort.Strings(out)
-	return out
-}
 
 func isFleetManager(selfID string) bool {
 	dir := os.Getenv("SUPERVISOR_WORKER_MANAGER_DIR")
@@ -882,6 +591,7 @@ func isFleetManager(selfID string) bool {
 	if dir == "" {
 		dir = filepath.Join(homeDir(), ".claude", "state", "worker-manager")
 	}
+	dir = expandHome(dir, homeDir())
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false

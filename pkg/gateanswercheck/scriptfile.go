@@ -5,6 +5,7 @@
 package gateanswercheck
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -67,7 +68,18 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 			return true
 		}
 	}
+	pendingRedirect := false
 	for _, segment := range lex.Segments {
+		if pendingRedirect {
+			segment = dropFirstShellWord(segment)
+			pendingRedirect = false
+			if strings.TrimSpace(segment) == "" {
+				continue
+			}
+		}
+		if segmentNeedsNextTarget(segment) {
+			pendingRedirect = true
+		}
 		argv, force := rawSegmentArgv(segment)
 		if force {
 			return true
@@ -95,6 +107,18 @@ func isPathQualifiedNonSystem(word string) bool {
 	return true
 }
 
+func dangerousEnvAssignment(token string) bool {
+	if !assignmentRe.MatchString(token) {
+		return false
+	}
+	key, _, _ := strings.Cut(token, "=")
+	switch strings.ToUpper(key) {
+	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE":
+		return true
+	}
+	return false
+}
+
 func stripKeywords(tokens []string) ([]string, bool) {
 	for len(tokens) > 0 {
 		switch tokens[0] {
@@ -111,6 +135,11 @@ func stripKeywords(tokens []string) ([]string, bool) {
 
 func rawSegmentArgv(segment string) ([]string, bool) {
 	tokens := splitShellWords(segment)
+	for _, token := range tokens {
+		if dangerousEnvAssignment(token) {
+			return nil, true
+		}
+	}
 	var forced bool
 	tokens, forced = stripKeywords(tokens)
 	if forced {
@@ -174,6 +203,10 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 				}
 				continue
 			}
+			if token == "-" && head == "env" {
+				tokens = tokens[1:]
+				continue
+			}
 			if strings.HasPrefix(token, "-") && token != "-" {
 				tokens = tokens[1:]
 				continue
@@ -195,6 +228,46 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 		tokens = stripped
 	}
 	return restoreQuotedRedirects(tokens), false
+}
+
+func segmentNeedsNextTarget(segment string) bool {
+	tokens := splitShellWords(segment)
+	if len(tokens) == 0 {
+		return false
+	}
+	last := tokens[len(tokens)-1]
+	return isRedirectToken(last) && redirectConsumesNext(last)
+}
+
+func dropFirstShellWord(segment string) string {
+	runes := []rune(segment)
+	var quote rune
+	i := 0
+	for ; i < len(runes); i++ {
+		r := runes[i]
+		switch quote {
+		case 0:
+			if r == ' ' || r == '\t' || r == '\n' {
+				return string(runes[i:])
+			}
+			if r == '\'' || r == '"' {
+				quote = r
+			} else if r == '\\' && i+1 < len(runes) {
+				i++
+			}
+		case '\'':
+			if r == '\'' {
+				quote = 0
+			}
+		case '"':
+			if r == '"' {
+				quote = 0
+			} else if r == '\\' && i+1 < len(runes) {
+				i++
+			}
+		}
+	}
+	return ""
 }
 
 func restoreQuotedRedirects(tokens []string) []string {
@@ -232,12 +305,20 @@ func redirectConsumesNext(token string) bool {
 	if last == len(token)-1 {
 		return true
 	}
-	return last == len(token)-2 && token[len(token)-1] == '&'
+	return last == len(token)-2 && (token[len(token)-1] == '&' || token[len(token)-1] == '|')
 }
 
 func isRedirectToken(token string) bool {
 	if strings.HasPrefix(token, ">") || strings.HasPrefix(token, "<") || strings.HasPrefix(token, "&>") {
 		return true
+	}
+	if strings.HasPrefix(token, "{") {
+		if end := strings.Index(token, "}"); end > 0 && end+1 < len(token) {
+			rest := token[end+1:]
+			if strings.HasPrefix(rest, ">") || strings.HasPrefix(rest, "<") {
+				return true
+			}
+		}
 	}
 	idx := 0
 	for idx < len(token) && token[idx] >= '0' && token[idx] <= '9' {
@@ -357,6 +438,9 @@ func tokenRunsScript(token string) bool {
 	if strings.ContainsAny(token, "<$`") || strings.Contains(token, "__SUBST__") {
 		return true
 	}
+	if scriptExtRe.MatchString(token) {
+		return true
+	}
 	if isPathQualifiedNonSystem(token) {
 		return true
 	}
@@ -448,6 +532,14 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		case "php":
 			letters = "r"
 		}
+		if shellWords[base] {
+			for _, arg := range argv[1:] {
+				if arg == "-i" || arg == "--interactive" || arg == "--rcfile" || arg == "--init-file" ||
+					strings.HasPrefix(arg, "--rcfile=") || strings.HasPrefix(arg, "--init-file=") {
+					return true
+				}
+			}
+		}
 		if base == "python" || base == "python3" {
 			for _, arg := range argv[1:] {
 				if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 && strings.ContainsRune(arg[1:], 'm') {
@@ -477,6 +569,12 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return true
 	}
 	if strings.HasPrefix(word, "/") {
+		if scriptExtRe.MatchString(word) {
+			return true
+		}
+		if isShebangScript(word) {
+			return true
+		}
 		return !systemBinaryDir(filepath.Dir(word))
 	}
 	if strings.Contains(word, "/") {
@@ -484,6 +582,19 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	return strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") || strings.HasPrefix(word, "~/") ||
 		scriptExtRe.MatchString(word)
+}
+
+func isShebangScript(path string) bool {
+	file, err := os.Open(path) // #nosec G304 -- read-only shebang probe of a command word.
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var head [2]byte
+	if _, err := file.Read(head[:]); err != nil {
+		return false
+	}
+	return head[0] == '#' && head[1] == '!'
 }
 
 func systemBinaryDir(dir string) bool {
@@ -501,6 +612,9 @@ func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bo
 		if stopAtOperand && shellOptionTakesOperand(arg) && i+1 < len(argv) {
 			i++
 			continue
+		}
+		if stopAtOperand && arg == "--" {
+			return false
 		}
 		if stopAtOperand && !strings.HasPrefix(arg, "-") {
 			return false
@@ -549,6 +663,9 @@ func inlineProgramIndex(argv []string, letters string, stopAtOperand bool) int {
 		if stopAtOperand && shellOptionTakesOperand(arg) && i+1 < len(argv) {
 			i++
 			continue
+		}
+		if stopAtOperand && arg == "--" {
+			return -1
 		}
 		if stopAtOperand && !strings.HasPrefix(arg, "-") {
 			return -1

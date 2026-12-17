@@ -532,6 +532,18 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 			}
 			continue
 		}
+		if opts.answer {
+			entry, booked := ledger.Items[itemID]
+			if !booked || (entry.State != "checked" && entry.State != "failed") || entry.Verdict != Answerable {
+				why := "not checked answerable by this manager first (ledger: no entry)"
+				if booked {
+					why = fmt.Sprintf("not checked answerable by this manager first (ledger: %s)", entry.State)
+				}
+				_, _ = fmt.Fprintln(out, mustJSON(map[string]any{"item_id": itemID, "verdict": Skip, "why": why}))
+				_, _ = fmt.Fprintf(out, "NOT_ANSWERED: re-check reads skip — %s\n", why)
+				return ExitNotAnswered
+			}
+		}
 		if entry, booked := ledger.Items[itemID]; booked && !opts.answer {
 			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
 				"item_id": itemID, "verdict": Skip, "why": "already checked by this manager",
