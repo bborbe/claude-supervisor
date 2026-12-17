@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **`liveness-oracle` gains its `--list` / `--list --json` fixture and `plugin-version-census` gains its CLI-arm fixture.** `testdata/livenessoracle/list-fixtures.json` holds five `--list` cases (`list`, `list-json`, `list-empty`, `list-json-empty`, `list-refusal-missing-registry`) captured from the merged 1,948-line `scripts/liveness-oracle.py` against a fixture attention store and identity registry; `testdata/pluginversioncensus/fixtures.json` gains a `cli` group of three cases (`cli-report`, `cli-json`, `cli-refusal-reload-no-panes`) recording each case's inputs beside its output. Change set: `testdata/livenessoracle/`, `testdata/pluginversioncensus/`, `CHANGELOG.md`. Task: 5d0b7c1e-8a3f-4e62-b4d9-2f6a91c7e0a3
+
 ## v0.532.0
 
 - refactor: **`pkg/vaultapi_client.go` reads a goal's `topics` from the typed row projection instead of the frontmatter map.** `VaultAPIRow` gains `Topics []string` (vault-api serves it on `GoalItem` since v0.82.0; `TopicItem` carries none), `VaultAPIPage.TopicTags()` is deleted, and `main_subcmd_defer_teardown.go` reads `strings.Join(row.Topics, " ")`. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main_subcmd_defer_teardown.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
