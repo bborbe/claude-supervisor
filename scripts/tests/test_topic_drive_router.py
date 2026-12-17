@@ -72,7 +72,7 @@ class TheActLegAsksTheChain(unittest.TestCase):
         `test_takeover_leg.py::TheDocsInvocationRuns` runs the block rather than grepping it.
         """
         text = read(_AGENT)
-        self.assertIn("takeover-leg.py", text, "the leg never asks the gate")
+        self.assertIn("claude-wrapper takeover-leg", text, "the leg never asks the gate")
         self.assertNotIn("`scripts/owner.py --keeper`", text,
                          "the leg still instructs a direct resolver call")
         self.assertIn("keeper_detail", text, "the gate's resolver is not named")
