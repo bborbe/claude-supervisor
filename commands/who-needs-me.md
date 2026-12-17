@@ -1,20 +1,24 @@
 ---
-description: Which Claude Code sessions need me right now — permission prompts, open questions, and sessions stuck in one tool call too long — each with a WezTerm pane jump. Read-only on the fleet; writes its own cause tally under ~/.claude/state/who-needs-me/.
+description: Which Claude Code sessions need me right now — permission prompts, open questions, and sessions stuck in one tool call too long — each with a WezTerm pane jump. Read-only on the fleet; reads the attention endpoint.
 allowed-tools:
   - Bash(curl:*)
   - Bash(jq:*)
   - Bash(python3:*)
   - Bash(wezterm cli activate-pane:*)
-argument-hint: "[--stuck-min N]"
+argument-hint: "[--jump N]"
 ---
 
 Read the attention endpoint and print the rendered feed:
 
 ```bash
-base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; curl -fsS --max-time 15 "$base/api/1.0/who-needs-me" | jq -r '
-  def srow: "  [\(.pane // " ?")] \(.age_seconds)s  \(.session_id)  \(.detail // "")";
-  "Needs you (\((.items // []) | length))",
-  ((.items // [])[] | "  [\(.pane // " ?")] \(.detail // "")"),
+base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${CLAUDE_CODE_SESSION_ID:-}"; if feed=$(curl -fsS --max-time 15 "$base/api/1.0/who-needs-me") && [ -n "$feed" ]; then printf '%s' "$feed" | jq -r --arg me "$me" '
+  def open_gate: (((.kind // "") == "permission" or (.kind // "") == "question") and ((.state // "open") == "open") and (($me == "") or ((.session_id // "") != $me)) and (((.target // "") == "") or (.target == "operator")));
+  def pane_col: if (.pane // "") != "" then .pane elif .headless then " hst" else "   ?" end;
+  def jump_line: if (.pane // "") != "" then "" elif (.headless // false) then "\n         headless — no pane to jump to; answer with the command below\n         answer: claude-wrapper attention-answer answer \(.item_id) --decision allow|deny" elif (.recorded_pane // "") != "" then "\n         unroutable — pane \(.recorded_pane) does not resolve to this session" else "\n         unroutable — no pane recorded for this item" end;
+  def srow: "  [\(if (.pane // "") != "" then .pane else " ?" end)] \(.age_seconds)s  \(.session_id)  \(.detail // "")";
+  (if (.source // "store") != "store" or ((.sources.store // "ok") != "ok") then "⚠️ PARTIAL READ — store \(.sources.store // "unknown"), source \(.source // "unknown"); ⟳ rows are not live" else empty end),
+  "Needs you (\([((.items // [])[]) | select(open_gate)] | length))",
+  (((.items // [])[]) | select(open_gate) | "  [\(pane_col)] \(.age_seconds // 0)s  \(if (.session_name // "") != "" then .session_name else "-" end)  \(.kind): \(((.text // "") | gsub("\n"; " "))[0:60])\(if .replayed then "  ⟳replay" else "" end)\(jump_line)"),
   "Rendered panels (\((.rendered_panels // []) | length))",
   ((.rendered_panels // [])[] | srow),
   "Probably stuck (\((.stuck // []) | length))",
@@ -25,28 +29,29 @@ base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; curl -f
   ((.board_missing // [])[] | srow),
   "Idle, turn ended: \((.idle_turn_ended // []) | length)",
   "Last closers (\((.last_closers // []) | length))",
-  ((.last_closers // [])[] | "  [\(.pane // " hst")] \(.closer // "")")
+  ((.last_closers // [])[] | "  [\(if (.pane // "") != "" then .pane else " hst" end)] \(.age_seconds // 0)s  \(.session_id)  \(.class // "none"): \(.closer // "")\(if (.item_id // "") != "" then "  · item=\(.item_id)" else "" end)")
 '
+else echo "who-needs-me: UNREADABLE — the store did not answer or returned an empty body; every gate is unread, never clear"; fi
 ```
 
 Print the output verbatim. Do not add analysis, do not run `ListAgents`, do not message peers.
 
-⚠️ The endpoint serves the default feed (`--stuck-min` is the server's 20-minute default); the `--jump N` arm below stays in the script.
+⚠️ The endpoint serves the default feed with its fixed 20-minute stuck threshold (`--stuck-min` is not a query parameter); `--jump N` stays in `scripts/who-needs-me.py` and is the only arm of the script this command still runs. The read is guarded: a bare `curl … | jq …` reports jq's status, so an unreachable store or a zero-length body would print nothing and exit 0. The `if feed=$(…) && [ -n "$feed" ]` prints `UNREADABLE` in that case, and a 200 answered from the event log prints a `⚠️ PARTIAL READ` line (its rows are not live).
 
-- `Needs you` — sessions blocked on a permission prompt or an `AskUserQuestion`. Oldest first. Each row leads with its cause class (`awaiting-operator`, `waiting-on-task`, `waiting-on-clock`, `cap-blocked`, `unknown`) and any board flag, so the reason a pane is parked is on the row rather than inferred.
+- `Needs you` — open `permission` and `question` items whose `target` is `operator` (or empty), excluding this session's own cards. Oldest first. Each row carries its pane column, age, session name, kind and gate text (clipped to 60 characters). The endpoint does not carry a cause class or a board flag on the row, so neither is rendered.
 
 Only cards whose `target` is `operator` appear here. A card the controller addressed to `goal:<title>`, `topic:<title>` or `fleet` belongs to that manager's feed and climbs to the operator at its `escalate_at`; an empty target reads as `operator`.
-- `Board card missing` — parked panes the attention board carries no card for, flagged `board-card-missing` or `board-card-expired`. Its own section, never counted under `Needs you`: these rows have not had their liveness decided by the store, so counting them would put a re-judged row into the number a manager triages by.
-- `Probably stuck` — sessions inside a single tool call longer than the threshold (default 20 min). Usually a PR watch or a build that overran.
+- `Board card missing` — parked panes the attention board carries no card for. Its own section, never counted under `Needs you`: these rows have not had their liveness decided by the store, so counting them would put a re-judged row into the number a manager triages by.
+- `Probably stuck` — sessions inside a single tool call longer than the threshold (20 min). Usually a PR watch or a build that overran.
 - `Idle` — turn ended, waiting for a prompt. Counted on the last line, never listed individually.
 
-A row ends with the `wezterm cli activate-pane --pane-id N` line **when that pane is provably the session's own**. When it is not, the row is one of two shapes, and the pane column tells them apart:
+A row's pane column carries the endpoint's resolved, owned pane id **when that pane is provably the session's own**. When it is not, the row is one of two shapes:
 
 - **`[ hst]`** — a headless worker, which owns no pane by construction. The row reads `headless — no pane to jump to; answer with the command below` and then carries an `answer:` line naming the `claude-wrapper attention-answer answer <item_id> --decision allow|deny` command that clears the gate. There is no pane to jump to, so that line is the handover.
 - **`[   ?]`** — a row with no pane *and* nothing to answer (a replayed log row, or one kept because the pane list was unreadable). It reads `unroutable — no pane recorded for this item` and carries no handover: it may be an exited session, and the feed does not claim otherwise.
 
-A row carrying a pane that does not resolve to its session reads `unroutable — pane N does not resolve to this session`; pane ids are recycled, so that id may now belong to another session entirely. If the user says "jump N" / "go to N", run `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py --jump N`.
+A row whose recorded pane does not resolve to its session reads `unroutable — pane N does not resolve to this session`; pane ids are recycled, so that id may now belong to another session entirely. If the user says "jump N" / "go to N", run `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py --jump N`.
 
-Data source: `~/.claude/state/attention/`, written by `~/.claude/hooks/attention-log.py` on `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `UserPromptSubmit`, `SessionEnd`. Sessions whose pane is gone are dropped. Sessions started before the hook was wired have no state until their next tool call.
+Data source: the attention endpoint at `${ATTENTION_STORE_URL:-http://localhost:18080}/api/1.0/who-needs-me`, which joins `~/.claude/state/attention/` (written by `~/.claude/hooks/attention-log.py` on `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `UserPromptSubmit`, `SessionEnd`), the session registry and the WezTerm pane list. Sessions whose pane is gone are dropped. Sessions started before the hook was wired have no state until their next tool call.
 
-A recurring-cause tally is kept at `~/.claude/state/who-needs-me/causes.json` — one run is one invocation, deduped per calendar day — and a cause class seen on 3 or more days with no owning task is flagged at the foot of the output. `--resolve-owners` fills that file's `owners` map from `vault-cli task search`; it is slow (the search loads a model) and is never on the default path.
+A recurring-cause tally at `~/.claude/state/who-needs-me/causes.json` is written only by `scripts/who-needs-me.py` itself (one run is one invocation, deduped per calendar day; `--resolve-owners` fills its `owners` map from `vault-cli task search`, slow because the search loads a model). This command's endpoint read does not write that file.
