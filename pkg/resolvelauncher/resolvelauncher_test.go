@@ -66,27 +66,35 @@ func fixtureDeps(overrides map[string]string) resolvelauncher.Deps {
 	return deps
 }
 
+func replayCases(filename string) {
+	raw, err := os.ReadFile(filepath.Join(testdataPath(), filename))
+	Expect(err).NotTo(HaveOccurred())
+	var cases []parityCase
+	Expect(json.Unmarshal(raw, &cases)).To(Succeed())
+	Expect(cases).NotTo(BeEmpty())
+	td := testdataPath()
+	for _, c := range cases {
+		argv := make([]string, len(c.Argv))
+		for i, arg := range c.Argv {
+			argv[i] = strings.ReplaceAll(arg, "<TESTDATA>", td)
+		}
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps(c.Env)
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		code := resolvelauncher.Main(argv, deps)
+		Expect(code).To(Equal(c.Exit), "argv=%v", c.Argv)
+		Expect(stdout.String()).To(Equal(strings.ReplaceAll(c.Stdout, "<TESTDATA>", td)), "argv=%v", c.Argv)
+		Expect(stderr.String()).To(Equal(strings.ReplaceAll(c.Stderr, "<TESTDATA>", td)), "argv=%v", c.Argv)
+	}
+}
+
 var _ = Describe("resolve-launcher", func() {
 	It("matches the captured Python parity", func() {
-		raw, err := os.ReadFile(filepath.Join(testdataPath(), "python_parity.json"))
-		Expect(err).NotTo(HaveOccurred())
-		var cases []parityCase
-		Expect(json.Unmarshal(raw, &cases)).To(Succeed())
-		Expect(cases).NotTo(BeEmpty())
-		td := testdataPath()
-		for _, c := range cases {
-			argv := make([]string, len(c.Argv))
-			for i, arg := range c.Argv {
-				argv[i] = strings.ReplaceAll(arg, "<TESTDATA>", td)
-			}
-			var stdout, stderr bytes.Buffer
-			deps := fixtureDeps(c.Env)
-			deps.Stdout = &stdout
-			deps.Stderr = &stderr
-			code := resolvelauncher.Main(argv, deps)
-			Expect(code).To(Equal(c.Exit), "argv=%v", c.Argv)
-			Expect(stdout.String()).To(Equal(strings.ReplaceAll(c.Stdout, "<TESTDATA>", td)), "argv=%v", c.Argv)
-			Expect(stderr.String()).To(Equal(strings.ReplaceAll(c.Stderr, "<TESTDATA>", td)), "argv=%v", c.Argv)
-		}
+		replayCases("python_parity.json")
+	})
+
+	It("matches the held-out Python golden", func() {
+		replayCases("held_out.json")
 	})
 })
