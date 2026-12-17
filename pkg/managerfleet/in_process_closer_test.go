@@ -68,7 +68,10 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 			Lister:      fixtureLister{known: true},
 			Anchor: &managerfleet.VaultAnchor{Client: fakeVault{
 				rows: map[string][]pkg.VaultAPIRow{
-					"task": {{ID: "t1", SessionID: sessionID, Status: "in_progress", Stopped: true}},
+					"task": {{ID: "t1", SessionID: sessionID, Status: "in_progress"}},
+				},
+				pages: map[string]pkg.VaultAPIPage{
+					"t1": {Frontmatter: map[string]any{"running": false}},
 				},
 			}},
 		}

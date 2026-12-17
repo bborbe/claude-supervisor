@@ -49,20 +49,31 @@ var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
 // slices and decoded strings) and a second kinds map for the lifetime of the
 // process — 21.08 MiB of the daemon's live heap on v0.493.0 (profile 18:17:22,
 // pid 39899). Three questions read only these fields, so the cache keeps only
-// them: a page's identity and kind, its status, its stop and its defer date.
+// them: a page's identity and kind, its status, its running state and its defer
+// date.
 type anchorRow struct {
-	id        string
-	kind      string
-	vault     string
-	status    string
-	stopped   bool
-	deferDate string
+	id         string
+	kind       string
+	vault      string
+	status     string
+	running    bool
+	runningSet bool
+	deferDate  string
 }
 
-// anchorFields is the projection load() asks vault-api for. Every field the
-// anchor reads must be named here — a projected row carries only the fields
-// requested, and a missing field arrives empty with no error.
-var anchorFields = []string{"id", "vault", "status", "claude_session_id", "defer_date", "stopped"}
+// anchorFieldsByKind is the projection load() asks vault-api for, per kind.
+// Every field the anchor reads must be named here — a projected row carries only
+// the fields requested, and a missing field arrives empty with no error.
+//
+// ⚠️ `running_set` is served on the goal and topic projections only: vault-api's
+// TaskItem carries `running` and no `running_set`, so requesting it for the task
+// kind would 400 `unknown_field` and load() would drop every task row. A task's
+// absent-vs-false distinction comes from the page frontmatter instead (see Open).
+var anchorFieldsByKind = map[string][]string{
+	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
+	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
+	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
+}
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
 //
@@ -97,9 +108,14 @@ func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
 //
 // `close-worker.py`'s terminal rule has three arms, and all three are checked
 // here: a terminal status (the task and goal/topic sets differ), a future
-// `defer_date`, and an operator stand-down (`stopped: true`). Implementing only
+// `defer_date`, and an operator stand-down (`running: false`). Implementing only
 // the status arm would refuse a task the operator deliberately stopped, and would
 // refuse a goal the operator parked on `hold` — whose session must not keep a slot.
+//
+// The page's `running` field is the only stand-down signal: an absent `running`
+// is never a stand-down. A goal or topic row carries the absent-vs-false
+// distinction in its `running_set` projection; a task row does not, so its page
+// frontmatter is read here.
 func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	a.load()
 	row, ok := a.rows[sessionID]
@@ -113,11 +129,17 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	if terminal[strings.ToLower(strings.TrimSpace(row.status))] {
 		return false
 	}
-	if row.stopped {
-		// The operator's own stand-down. `stop_date` is not compared against a
-		// re-flag here because the row index carries no flag timestamp — the
-		// narrower "a newer operator flag reopens the row" arm of
-		// `standdown-order.py` is not reachable from this read.
+	if row.kind == "task" {
+		page, err := a.Client.Page(ctx, row.kind, row.id, row.vault)
+		if err != nil {
+			// Cannot tell whether the task is non-terminal: fail CLOSED and refuse
+			// the close rather than read an unreadable page as terminal.
+			return true
+		}
+		row.running, row.runningSet = frontmatterRunning(page.Frontmatter)
+	}
+	if row.runningSet && !row.running {
+		// The operator's own stand-down.
 		return false
 	}
 	if state, _, err := pkg.DeferState(ctx, row.deferDate, a.now()); err == nil &&
@@ -125,6 +147,34 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 		return false
 	}
 	return true
+}
+
+// frontmatterRunning reads a page's `running` value, reporting whether the page
+// carries a parseable one at all. An absent or unparseable `running` is never a
+// stand-down.
+func frontmatterRunning(frontmatter map[string]any) (bool, bool) {
+	raw, ok := frontmatter["running"]
+	if !ok {
+		return false, false
+	}
+	switch typed := raw.(type) {
+	case bool:
+		return typed, true
+	case int:
+		return typed != 0, true
+	case int64:
+		return typed != 0, true
+	case float64:
+		return typed != 0, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(typed)) {
+		case "true", "yes", "1":
+			return true, true
+		case "false", "no", "0":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 // now is the clock the defer comparison uses.
@@ -168,7 +218,7 @@ func (a *VaultAnchor) load() {
 			// A background context is deliberate: load() is called from the three
 			// interface methods, which do not all carry one, and the reads are
 			// bounded by the client's own timeout.
-			rows, err := a.Client.ListFields(context.Background(), kind, anchorFields)
+			rows, err := a.Client.ListFields(context.Background(), kind, anchorFieldsByKind[kind])
 			if err != nil {
 				complete = false
 				continue
@@ -178,12 +228,13 @@ func (a *VaultAnchor) load() {
 					continue
 				}
 				a.rows[row.SessionID] = anchorRow{
-					id:        row.ID,
-					kind:      kind,
-					vault:     row.Vault,
-					status:    row.Status,
-					stopped:   row.Stopped,
-					deferDate: row.DeferDate,
+					id:         row.ID,
+					kind:       kind,
+					vault:      row.Vault,
+					status:     row.Status,
+					running:    row.Running,
+					runningSet: row.RunningSet,
+					deferDate:  row.DeferDate,
 				}
 			}
 		}
