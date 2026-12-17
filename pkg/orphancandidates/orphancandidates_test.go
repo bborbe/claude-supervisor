@@ -64,7 +64,6 @@ type okRunner struct{ stdout string }
 func (r okRunner) Run(_ context.Context, _ []string) (int, string, string, error) {
 	return 0, r.stdout, "", nil
 }
-
 func deps(stdout string) orphancandidates.Deps {
 	return orphancandidates.Deps{
 		HoldsPath:     filepath.Join(os.TempDir(), "no-holds-orphan-test.json"),
@@ -75,13 +74,39 @@ func deps(stdout string) orphancandidates.Deps {
 		RegistryNames: func() map[string]string { return map[string]string{} },
 	}
 }
-
 func runOrphan(d orphancandidates.Deps, argv ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
 	exit := orphancandidates.RunWithDeps(context.Background(), argv, &stdout, &stderr, d)
 	return exit, stdout.String(), stderr.String()
 }
 
+var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
+	ginkgo.It("drops a held session sitting in the Hold window", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		roleMap := filepath.Join(dir, "role-map.json")
+		gomega.Expect(os.WriteFile(roleMap, []byte(`{"Hold":{"window_id":11}}`), 0o600)).To(gomega.Succeed())
+		tasks := filepath.Join(dir, "tasks")
+		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
+		held := "aaaaaaaa-1111-2222-3333-444444444444"
+		gomega.Expect(os.WriteFile(filepath.Join(tasks, "held.md"), []byte("---\nstatus: in_progress\nclaude_session_id: "+held+"\n---\n"), 0o600)).To(gomega.Succeed())
+		d := deps("deadbeef 1m ago\n")
+		d.RoleMapPath = roleMap
+		d.RegistryNames = func() map[string]string { return map[string]string{"⚙ held": held} }
+		d.Panes = func() ([]orphancandidates.Pane, bool) {
+			return []orphancandidates.Pane{{PaneID: float64(874), WindowID: float64(11), Title: "✳ ⚙ held"}}, true
+		}
+		exit, out, _ := runOrphan(d, "--tasks-dir", tasks)
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(out).To(gomega.BeEmpty())
+	})
+	ginkgo.It("fails closed when the tasks directory cannot be read", func() {
+		notDir := filepath.Join(ginkgo.GinkgoT().TempDir(), "file.md")
+		gomega.Expect(os.WriteFile(notDir, []byte("x"), 0o600)).To(gomega.Succeed())
+		var stderr strings.Builder
+		_, err := orphancandidates.Candidates(context.Background(), deps(""), notDir, time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC), 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
 var _ = ginkgo.Describe("CLI surface", func() {
 	ginkgo.It("refuses a missing --tasks-dir", func() {
 		exit, _, errOut := runOrphan(deps(""))

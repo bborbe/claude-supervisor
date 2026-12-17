@@ -16,8 +16,6 @@ import (
 	"time"
 )
 
-// Parity test for `orphan-candidates`, asserted against the fixture captured from the Python
-// (`testdata/cmdhelpers/capture_batch37.py`) before deletion. The fixture is the oracle.
 type orphanCase struct {
 	Name        string           `json:"name"`
 	HeldOut     bool             `json:"held_out"`
@@ -48,7 +46,6 @@ func (r orphanRunner) Run(_ context.Context, argv []string) (int, string, string
 	}
 	return 1, "", "", nil
 }
-
 func orphanPanes(spec any) ([]orphancandidates.Pane, bool, map[string]string) {
 	names := map[string]string{}
 	m, ok := spec.(map[string]any)
@@ -80,6 +77,8 @@ func orphanPanes(spec any) ([]orphancandidates.Pane, bool, map[string]string) {
 	return panes, true, names
 }
 
+var orphanFixedNow = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
 func writeOrphanTasks(dir string, files map[string][]any) {
 	tasks := filepath.Join(dir, "tasks")
 	gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
@@ -88,7 +87,7 @@ func writeOrphanTasks(dir string, files map[string][]any) {
 		age, _ := spec[1].(float64)
 		path := filepath.Join(tasks, name)
 		gomega.Expect(os.WriteFile(path, []byte("---\n"+front+"\n---\n"), 0o600)).To(gomega.Succeed())
-		stamp := time.Now().Add(-time.Duration(age * float64(time.Hour)))
+		stamp := orphanFixedNow.Add(-time.Duration(age * float64(time.Hour)))
 		gomega.Expect(os.Chtimes(path, stamp, stamp)).To(gomega.Succeed())
 	}
 }
@@ -119,7 +118,7 @@ var _ = ginkgo.Describe("orphan-candidates parity", func() {
 			}
 			panes, panesOK, names := orphanPanes(test.Panes)
 			deps := orphancandidates.Deps{
-				HoldsPath: holdsPath, RoleMapPath: roleMapPath, Now: time.Now,
+				HoldsPath: holdsPath, RoleMapPath: roleMapPath, Now: func() time.Time { return orphanFixedNow },
 				Runner:        orphanRunner{fleetStdout: test.FleetStdout},
 				RegistryNames: func() map[string]string { return names },
 				Panes:         func() ([]orphancandidates.Pane, bool) { return panes, panesOK },

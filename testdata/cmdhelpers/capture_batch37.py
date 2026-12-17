@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Capture the parity fixture for `orphan-candidates` from the Python before the Go port.
-
-Runs the real `scripts/orphan-candidates.py` over throwaway task dirs: a fake
-`fleet-sessions` script supplies the liveness stdout, and the WezTerm pane read /
-registry are stubbed per case. `leaf_port.as_now` is pinned to a fixed instant.
-Run: python3 testdata/cmdhelpers/capture_batch37.py
-Writes: testdata/cmdhelpers/orphan_candidates.json. Never regenerated from the Go.
-"""
+"""Capture the parity fixture for `orphan-candidates` from the Python before the Go port."""
 import contextlib
 import datetime
 import importlib.util
@@ -18,7 +11,6 @@ import shutil
 import sys
 import tempfile
 import time
-
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE.parent.parent / "scripts" / "orphan-candidates.py"
 spec = importlib.util.spec_from_file_location("orphan_candidates", str(SCRIPT))
@@ -28,69 +20,16 @@ FIXED_NOW = datetime.datetime(2026, 12, 17, 12, 0, 0, tzinfo=datetime.timezone.u
 HELD = "aaaaaaaa-1111-2222-3333-444444444444"
 FREE = "bbbbbbbb-1111-2222-3333-444444444444"
 LIVE = "deadbeef-aaaa 5m ago\n"
-
-
 def task_file(directory, name, frontmatter, age_hours=1.0):
     path = os.path.join(directory, name)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(f"---\n{frontmatter}\n---\n")
     stamp = time.time() - age_hours * 3600
     os.utime(path, (stamp, stamp))
-
-
 # name, files, fleet_stdout, role_map, holds, panes, extra_argv, held_out
 CASES = [
-    ("an open task with a dead session is a candidate",
-     {"Orphan.md": ("status: in_progress\nclaude_session_id: 32d5e57c-aaaa", 3.0)},
-     LIVE, None, None, None, [], False),
-    ("the json form",
-     {"Orphan.md": ("status: in_progress\nclaude_session_id: 32d5e57c-aaaa", 3.0)},
-     LIVE, None, None, None, ["--json"], False),
-    ("a live session is not a candidate",
-     {"Owned.md": ("status: in_progress\nclaude_session_id: cccc3333-aaaa", 1.0)},
-     "cccc3333-aaaa 2m ago\n", None, None, None, [], False),
-    ("an ancient task is excluded by max-age",
-     {"Ancient.md": ("status: in_progress\nclaude_session_id: bbbb2222", 240.0)},
-     LIVE, None, None, None, [], False),
-    ("a parked routine and a scheduled task are skipped",
-     {"Routine.md": ("status: in_progress\nclaude_session_id: eeee5555\ncreated_by: recurring-task-creator", 1.0),
-      "Scheduled.md": ('status: in_progress\nclaude_session_id: ffff6666\ndefer_date: "2026-12-18"', 1.0)},
-     LIVE, None, None, None, [], False),
-    ("a due-today defer is a candidate",
-     {"Due.md": ('status: in_progress\nclaude_session_id: 7777aaaa\ndefer_date: "2026-12-17"', 1.0)},
-     LIVE, None, None, None, [], False),
-    ("a held session is skipped",
-     {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0),
-      "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)},
-     LIVE, None, '{"version": 1, "holds": {"%s": {"reason": "operator: leave it"}}}' % HELD,
-     None, [], False),
-    ("a Hold-window pane skips the candidate",
-     {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0),
-      "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)},
-     LIVE, {"Hold": {"window_id": 11}}, None,
-     {"names": {"⚙ held": HELD}, "panes": [{"pane_id": 874, "window_id": 11, "title": "✳ ⚙ held"}]},
-     [], True),
-    ("a failed pane read keeps the candidate",
-     {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0),
-      "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)},
-     LIVE, {"Hold": {"window_id": 11}}, None,
-     {"names": {"⚙ held": HELD}, "panes": "FAILED"}, [], False),
-    ("the liveness probe failing is UNKNOWN",
-     {"Orphan.md": ("status: in_progress\nclaude_session_id: 32d5e57c-aaaa", 1.0)},
-     None, None, None, None, [], False),
-    ("a missing tasks dir is an argument error",
-     {}, LIVE, None, None, None, [], False),
-    ("missing --tasks-dir is an argparse refusal",
-     {}, None, None, None, None, [], False),
-    ("--help prints the parser help",
-     {}, None, None, None, None, ["--help"], False),
-    ("a corrupt holds store reads as nothing held",
-     {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0),
-      "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)},
-     LIVE, None, "{not json", None, [], False),
+    ("an open task with a dead session is a candidate", {"Orphan.md": ("status: in_progress\nclaude_session_id: 32d5e57c-aaaa", 3.0)}, LIVE, None, None, None, [], False), ("the json form", {"Orphan.md": ("status: in_progress\nclaude_session_id: 32d5e57c-aaaa", 3.0)}, LIVE, None, None, None, ["--json"], False), ("a live session is not a candidate", {"Owned.md": ("status: in_progress\nclaude_session_id: cccc3333-aaaa", 1.0)}, "cccc3333-aaaa 2m ago\n", None, None, None, [], False), ("an ancient task is excluded by max-age", {"Ancient.md": ("status: in_progress\nclaude_session_id: bbbb2222", 240.0)}, LIVE, None, None, None, [], False), ("a parked routine and a scheduled task are skipped", {"Routine.md": ("status: in_progress\nclaude_session_id: eeee5555\ncreated_by: recurring-task-creator", 1.0), "Scheduled.md": ('status: in_progress\nclaude_session_id: ffff6666\ndefer_date: "2026-12-18"', 1.0)}, LIVE, None, None, None, [], False), ("a due-today defer is a candidate", {"Due.md": ('status: in_progress\nclaude_session_id: 7777aaaa\ndefer_date: "2026-12-17"', 1.0)}, LIVE, None, None, None, [], False), ("a held session is skipped", {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0), "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)}, LIVE, None, '{"version": 1, "holds": {"%s": {"reason": "operator: leave it"}}}' % HELD, None, [], False), ("a Hold-window pane skips the candidate", {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0), "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)}, LIVE, {"Hold": {"window_id": 11}}, None, {"names": {"⚙ held": HELD}, "panes": [{"pane_id": 874, "window_id": 11, "title": "✳ ⚙ held"}]}, [], True), ("a failed pane read keeps the candidate", {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0), "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)}, LIVE, {"Hold": {"window_id": 11}}, None, {"names": {"⚙ held": HELD}, "panes": "FAILED"}, [], False), ("the liveness probe failing is UNKNOWN", {"Orphan.md": ("status: in_progress\nclaude_session_id: 32d5e57c-aaaa", 1.0)}, None, None, None, None, [], False), ("a missing tasks dir is an argument error", {}, LIVE, None, None, None, [], False), ("missing --tasks-dir is an argparse refusal", {}, None, None, None, None, [], False), ("--help prints the parser help", {}, None, None, None, None, ["--help"], False), ("a corrupt holds store reads as nothing held", {"held.md": ("status: in_progress\nclaude_session_id: " + HELD, 1.0), "free.md": ("status: in_progress\nclaude_session_id: " + FREE, 1.0)}, LIVE, None, "{not json", None, [], False),
 ]
-
-
 def run_case(index, case):
     name, files, fleet_stdout, role_map, holds, panes_spec, extra_argv, held_out = case
     root = pathlib.Path(tempfile.mkdtemp())
@@ -148,8 +87,6 @@ def run_case(index, case):
     }
     shutil.rmtree(root, ignore_errors=True)
     return record
-
-
 def main():
     records = [run_case(i, c) for i, c in enumerate(CASES)]
     out = HERE / "orphan_candidates.json"
@@ -159,7 +96,5 @@ def main():
             handle.write(json.dumps(record) + (",\n" if i < len(records) - 1 else "\n"))
         handle.write("]\n")
     print(f"captured {len(records)} cases -> {out}")
-
-
 if __name__ == "__main__":
     main()

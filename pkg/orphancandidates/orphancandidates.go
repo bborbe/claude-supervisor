@@ -297,10 +297,10 @@ func Candidates(
 	maxAgeDays int,
 	live map[string]bool,
 	stderr *strings.Builder,
-) []Candidate {
+) ([]Candidate, error) {
 	entries, err := os.ReadDir(tasksDir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var names []string
 	for _, entry := range entries {
@@ -350,7 +350,7 @@ func Candidates(
 			AgeHours:  ageHours,
 		})
 	}
-	return out
+	return out, nil
 }
 func min(a, b int) int {
 	if a < b {

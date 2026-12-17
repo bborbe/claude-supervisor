@@ -970,7 +970,7 @@ commands join it to `ListAgents` on the session id and re-render. The roster is 
 project, with no scope to pass.
 
 ⚠️ **The Go subcommand is the caller's entry point; `scripts/fleet-sessions.py` stays in the
-tree until its last library loader moves.** Five Python scripts import it as a module
+tree until its last library loader moves.** Four Python scripts import it as a module
 (`escalation-manager.py`, `fleet-board.py`, `gate-answer-check.py`,
 `who-needs-me.py`), so the file cannot be deleted while they remain —
 but no caller should invoke it. The port is parity-asserted against

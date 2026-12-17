@@ -297,9 +297,13 @@ func runWithDeps(
 	}
 	now := deps.Now()
 	var warnings strings.Builder
-	found := Candidates(ctx, deps, args.tasksDir, now, args.maxAgeDays, live, &warnings)
+	found, err := Candidates(ctx, deps, args.tasksDir, now, args.maxAgeDays, live, &warnings)
 	if warnings.Len() > 0 {
 		fmt.Fprint(errOut, warnings.String())
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "error: %v\n", err)
+		return 2
 	}
 	if args.jsonOut {
 		rounded := make([]Candidate, len(found))
