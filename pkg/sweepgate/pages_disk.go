@@ -27,11 +27,27 @@ func ReadDiskPage(vault, relPath string) (PageDocument, bool, error) {
 		return PageDocument{}, false, err
 	}
 	text := string(raw)
+	frontmatter := diskFrontmatter(text)
+	runningRaw, runningSet := frontmatter["running"]
 	return PageDocument{
-		Frontmatter: diskFrontmatter(text),
-		Body:        bodyAfterFence(text),
-		Members:     membersOfBody(text),
+		Frontmatter: frontmatter,
+		Status:     scalarString(frontmatter["status"]),
+		Running:    diskBool(runningRaw),
+		RunningSet: runningSet,
+		Body:       bodyAfterFence(text),
+		Members:    membersOfBody(text),
 	}, true, nil
+}
+
+// diskBool reads a fixture frontmatter scalar the way vault-api's GetBool does:
+// `true` and `yes` (case-insensitive) are true, everything else false.
+func diskBool(value any) bool {
+	text, _ := value.(string)
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "true", "yes":
+		return true
+	}
+	return false
 }
 
 // diskFrontmatter reads the frontmatter block's scalar keys.

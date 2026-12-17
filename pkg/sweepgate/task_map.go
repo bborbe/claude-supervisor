@@ -110,6 +110,20 @@ func TaskFromRow(row TaskRow) Task {
 	}
 }
 
+// TaskWithBody completes a shallow Task with the two body-derived fields a list
+// projection may not carry: ProgressHash and Met.
+//
+// The frontmatter-derived fields stay exactly as the row carried them, so a
+// completed row and its shallow form cannot disagree about a field the list
+// already answered — the row is the one typed projection, the body only fills
+// what the projection omits.
+func TaskWithBody(shallow Task, body string) Task {
+	shallow.ProgressHash = ProgressHash(body)
+	shallow.Met = CheckboxCount(body, "")
+	shallow.BodyDerived = true
+	return shallow
+}
+
 // TaskFromPage builds a complete Task from one page's decoded frontmatter and
 // body.
 //

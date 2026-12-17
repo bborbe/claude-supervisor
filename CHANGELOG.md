@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **the subject-page reader and the sweepgate task source read the index's typed fields instead of the page's frontmatter map.** `VaultAPISubjectSource.Page` reads `status`, `running` and `running_set` from the goal/topic record endpoint (new `HTTPVaultAPIClient.Row`) and only the body and `members` from `/content`; `sweepgate.PageDocument` carries typed `Status`, `Running` and `RunningSet`, so `goalRow` and `stoodDown` no longer read a frontmatter map; `VaultAPITaskSource.TaskByID` completes the shallow row with `sweepgate.TaskWithBody` (body-derived `ProgressHash` and `Met`) instead of `TaskFromPage(page.Frontmatter)`. Change set: `pkg/vaultapi_client.go`, `pkg/subject_source_vaultapi.go`, `pkg/subject_source_vaultapi_test.go`, `pkg/task_source_vaultapi.go`, `pkg/task_source_vaultapi_test.go`, `pkg/sweepgate/subject_source.go`, `pkg/sweepgate/pages_disk.go`, `pkg/sweepgate/render.go`, `pkg/sweepgate/armed.go`, `pkg/sweepgate/task_map.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
 ## v0.532.0
 
 - refactor: **`pkg/vaultapi_client.go` reads a goal's `topics` from the typed row projection instead of the frontmatter map.** `VaultAPIRow` gains `Topics []string` (vault-api serves it on `GoalItem` since v0.82.0; `TopicItem` carries none), `VaultAPIPage.TopicTags()` is deleted, and `main_subcmd_defer_teardown.go` reads `strings.Join(row.Topics, " ")`. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main_subcmd_defer_teardown.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
