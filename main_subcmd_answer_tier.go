@@ -24,6 +24,11 @@ func init() {
 	})
 }
 
+// answerTierTaskIndexCache memoises the answer-tier task index while the vault
+// pages it walks are unchanged. The probe runs on every answer and every park
+// wake; without the cache each one re-read every task and goal page.
+var answerTierTaskIndexCache = fleetsessions.NewTaskIndexCache()
+
 // answerTierDeps wires the entry point to the real machine.
 func answerTierDeps() answertier.MainDeps {
 	registry := sessionidentity.NewRegistry("")
@@ -35,7 +40,7 @@ func answerTierDeps() answertier.MainDeps {
 		},
 		Inputs: answertier.Inputs{
 			TaskIndex: func(ctx context.Context) fleetsessions.Index {
-				return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
+				return answerTierTaskIndexCache.Index(ctx, fleetsessions.Config{})
 			},
 			Roots: answertier.DefaultVaultRoots(),
 			IndexFor: func(vault string) *fleetboard.VaultIndex {

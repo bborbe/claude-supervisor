@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the answer-tier task index is memoised while the vault pages it walks are unchanged.** `fleetsessions.TaskIndexCache` fingerprints every candidate task/goal page by (path, size, mtime) and rebuilds `BuildTaskIndex` only when the fingerprint changed; `answerTierDeps` uses the cache. On the running daemon (v0.526.0) `fleetsessions.BuildTaskIndex` was 16.36 % of a 30 s CPU profile at 229 % CPU, its `readStamped` allocations (22.5 GB of 63.5 GB) drove a 55.8 % GC share, and the walk exceeded the 10 s answer-tier probe deadline (`answer-tier probe ... context deadline exceeded`). Change set: `pkg/fleetsessions/fleetsessions.go`, `pkg/fleetsessions/task_index_cache.go`, `pkg/fleetsessions/task_index_cache_test.go`, `main_subcmd_answer_tier.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
+
 ## v0.526.0
 
 - feat: **`POST /api/1.0/stop` accepts `"force": true`, closing a session with no guards.** The operator's second press on Force Close: `Stopper.StopForce` clears `running` as before, then SIGKILLs a wrapper-spawned child through the child table regardless of busy or gate state, and SIGTERMs any other session on its harness-registry pid through the shared `sessionterminate` terminator (identity-checked, same as `/api/1.0/terminate`). No guard refuses a force close. Change set: `pkg/managerfleet/stop.go`, `pkg/managerfleet/stop_force_test.go`, `main_jobs.go`, `docs/stop-endpoint.md`, `CHANGELOG.md`. Task: 2405a703-03f1-4af4-aa13-bca0b2b40c2e

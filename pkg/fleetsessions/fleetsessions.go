@@ -146,21 +146,31 @@ type stamp struct {
 	Text      string
 }
 
-// walkTaskStamps yields every (session id, page, text) a vault task or goal file
-// stamps.
-func walkTaskStamps(ctx context.Context, cfg Config) []stamp {
+// pageFile is one candidate page the walk reads.
+type pageFile struct {
+	path    string
+	name    string
+	size    int64
+	modTime time.Time
+}
+
+// walkPageFiles lists every markdown page in every vault's tasks and goals
+// directories and calls fn for each with its stat. It is the single enumeration
+// shared by the stamp walk and the cache fingerprint, so the two can never
+// disagree about which files the index is built from.
+//
+// ⚠️ An unreadable vault is not an empty one, and it must not be fatal — see the
+// package note.
+func walkPageFiles(ctx context.Context, cfg Config, fn func(pageFile)) {
 	root := obsidianDir(cfg.ObsidianDir)
 	if !isDir(root) {
-		return nil
+		return
 	}
 	vaults, err := os.ReadDir(root)
 	if err != nil {
-		// ⚠️ An unreadable vault is not an empty one, and it must not be fatal — see
-		// the package note.
-		return nil
+		return
 	}
 	known := readVaultDirs(ctx, cfg)
-	out := make([]stamp, 0, 64)
 	for _, vault := range vaults {
 		vaultPath := filepath.Join(root, vault.Name())
 		if !isDir(vaultPath) {
@@ -179,31 +189,48 @@ func walkTaskStamps(ctx context.Context, cfg Config) []stamp {
 			if err != nil {
 				continue
 			}
-			names := make([]string, 0, len(entries))
+			files := make([]pageFile, 0, len(entries))
 			for _, entry := range entries {
 				if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
 					continue
 				}
-				names = append(names, entry.Name())
+				info, err := entry.Info()
+				if err != nil {
+					continue
+				}
+				files = append(files, pageFile{
+					path:    filepath.Join(dir, entry.Name()),
+					name:    entry.Name(),
+					size:    info.Size(),
+					modTime: info.ModTime(),
+				})
 			}
 			// Sorted so a walk is reproducible; the Python's glob order was the
 			// directory's own, which is stable enough on APFS but not contractual.
-			sort.Strings(names)
-			for _, name := range names {
-				path := filepath.Join(dir, name)
-				sessionID, text, ok := readStamped(path)
-				if !ok {
-					continue
-				}
-				out = append(out, stamp{
-					SessionID: sessionID,
-					Title:     strings.TrimSuffix(name, ".md"),
-					Path:      path,
-					Text:      text,
-				})
+			sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+			for _, file := range files {
+				fn(file)
 			}
 		}
 	}
+}
+
+// walkTaskStamps yields every (session id, page, text) a vault task or goal file
+// stamps.
+func walkTaskStamps(ctx context.Context, cfg Config) []stamp {
+	out := make([]stamp, 0, 64)
+	walkPageFiles(ctx, cfg, func(file pageFile) {
+		sessionID, text, ok := readStamped(file.path)
+		if !ok {
+			return
+		}
+		out = append(out, stamp{
+			SessionID: sessionID,
+			Title:     strings.TrimSuffix(file.name, ".md"),
+			Path:      file.path,
+			Text:      text,
+		})
+	})
 	return out
 }
 
