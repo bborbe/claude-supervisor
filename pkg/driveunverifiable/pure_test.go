@@ -6,6 +6,7 @@ package driveunverifiable_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -396,16 +397,16 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 		defer srv.Close()
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
 
-		text := driveunverifiable.PaneText(nil, "1")
+		text := driveunverifiable.PaneText(context.Background(), "1")
 		gomega.Expect(text).NotTo(gomega.BeNil())
 		gomega.Expect(*text).To(gomega.Equal("screen"))
 
 		status = http.StatusNotFound
-		gomega.Expect(driveunverifiable.PaneText(nil, "1")).To(gomega.BeNil())
+		gomega.Expect(driveunverifiable.PaneText(context.Background(), "1")).To(gomega.BeNil())
 
 		status = http.StatusOK
 		screen = ""
-		text = driveunverifiable.PaneText(nil, "1")
+		text = driveunverifiable.PaneText(context.Background(), "1")
 		gomega.Expect(text).NotTo(gomega.BeNil(), "an empty screen is readable, not nil")
 		gomega.Expect(*text).To(gomega.BeEmpty())
 	})

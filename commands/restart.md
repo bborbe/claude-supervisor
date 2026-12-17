@@ -129,7 +129,7 @@ For a **manager**, the loop is **already armed by the resume prompt** — Step 2
 curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Your loop was armed by the resume prompt. Nothing about your subject changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
 ```
 
-**How to submit it — and why a trailing `\r` on the text is not enough — is `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Spawn a worker. Read it there and follow it.** Do not restate the submission steps here: it is the same recipe every other call site uses, and a second copy is how the two drift.
+**How to submit it — and why a trailing `\r` on the text is not enough.** The pane text POST types the text without submitting it: POST the note, wait for it to draw, then POST a bare carriage return to send Enter — `curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"\r"}'`. One burst with a trailing `\r` lets the TUI swallow the Enter.
 
 ⚠️ **Typing is legitimate only into the pane this command just spawned, while it is idle** — the same section's rule. Answering another session's operator gate by a pane text POST stays forbidden.
 

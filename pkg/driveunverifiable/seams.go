@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
@@ -60,15 +59,13 @@ func ReadLedger(run Runner, script string) (map[string]any, string) {
 // different states — the first says the read failed, the second says the session showed nothing —
 // and folding them together lets a broken read render as a session with nothing to say.
 //
-// The Runner argument is retained for the callers' signature and is unused: the read
-// goes through the wrapper route, not a subprocess.
-func PaneText(_ Runner, pane string) *string {
+// The caller owns the context and its deadline: the read goes through the wrapper
+// route, not a subprocess.
+func PaneText(ctx context.Context, pane string) *string {
 	id, err := strconv.Atoi(pane)
 	if err != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	out, err := paneclient.FromEnv().ReadText(ctx, id, false)
 	if err != nil {
 		return nil

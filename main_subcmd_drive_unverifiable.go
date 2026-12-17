@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -49,7 +50,9 @@ func driveUnverifiableDeps() driveunverifiable.Deps {
 			return driveUnverifiableResolvePane(sid)
 		},
 		PaneText: func(pane string) *string {
-			return driveunverifiable.PaneText(execRunner, pane)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return driveunverifiable.PaneText(ctx, pane)
 		},
 		RenderLink: func(pane string) string {
 			return jumplink.Render(jumplink.DefaultDeps(), pane, false)

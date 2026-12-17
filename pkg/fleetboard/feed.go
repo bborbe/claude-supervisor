@@ -282,6 +282,9 @@ func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]str
 	list, err := paneclient.FromEnv().List(cctx)
 	if err != nil {
 		glog.V(2).Infof("read wrapper panes elapsed_ms=%d err=%v", time.Since(start).Milliseconds(), err)
+		if cctx.Err() == nil && errors.Is(err, paneclient.ErrPaneReadTimeout) {
+			return nil, PaneFailTimeout
+		}
 		return nil, paneFailureFor(cctx.Err())
 	}
 	glog.V(2).Infof("read wrapper panes count=%d elapsed_ms=%d", len(list), time.Since(start).Milliseconds())

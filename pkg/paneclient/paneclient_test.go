@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -71,6 +72,49 @@ var _ = Describe("PaneClient", func() {
 		defer srv.Close()
 
 		Expect(paneclient.New(srv.URL).Activate(context.Background(), 5)).To(Succeed())
+	})
+
+	It("reports malformed listing JSON as an error", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`not json`))
+		}))
+		defer srv.Close()
+
+		_, err := paneclient.New(srv.URL).List(context.Background())
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("reports malformed pane text JSON as an error", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`not json`))
+		}))
+		defer srv.Close()
+
+		_, err := paneclient.New(srv.URL).ReadText(context.Background(), 1, false)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("reports a deadline-exceeded request as an error", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		}))
+		defer srv.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		_, err := paneclient.New(srv.URL).List(ctx)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("maps a 500 killed-child read to ErrPaneReadTimeout", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "list wezterm panes failed: signal: killed", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		_, err := paneclient.New(srv.URL).List(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(paneclient.ErrPaneReadTimeout))
 	})
 
 	It("maps a 404 activate to ErrPaneNotFound", func() {

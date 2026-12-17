@@ -59,7 +59,7 @@ func weztermPanes(ctx context.Context) (PaneMap, PaneFailure) {
 		timedOut := stderrors.Is(cctx.Err(), context.DeadlineExceeded)
 		cancel()
 		if err != nil {
-			if timedOut {
+			if timedOut || stderrors.Is(err, paneclient.ErrPaneReadTimeout) {
 				failure = paneFailTimeout
 				continue
 			}

@@ -41,6 +41,12 @@ const (
 // 404 answer of the activate and text routes.
 var ErrPaneNotFound = errors.New(context.Background(), "pane not found")
 
+// ErrPaneReadTimeout marks a pane read the wrapper cut off at its own subprocess
+// deadline. The driver kills the wezterm child, so the route answers 500 with a
+// "signal: killed" message; a caller that distinguishes a slow mux from a dead one
+// retries on this error rather than reporting the socket as unreadable.
+var ErrPaneReadTimeout = errors.New(context.Background(), "pane read timed out")
+
 // Pane is one entry of the wrapper's pane listing.
 type Pane struct {
 	PaneID  int    `json:"pane_id"`
@@ -200,6 +206,12 @@ func (c *Client) request(
 	payload, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errors.Wrapf(ctx, ErrPaneNotFound, "pane route %s answered 404", path)
+	}
+	if resp.StatusCode == http.StatusInternalServerError &&
+		strings.Contains(string(payload), "signal: killed") {
+		return nil, errors.Wrapf(ctx, ErrPaneReadTimeout,
+			"pane route %s answered %d: %s",
+			path, resp.StatusCode, strings.TrimSpace(string(payload)))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, errors.Errorf(ctx, "pane route %s answered %d: %s",

@@ -656,6 +656,11 @@ def wezterm_panes():
             failure = PANE_FAIL_UNREADABLE
             break
         if status != 200:
+            if status == 500 and "signal: killed" in body:
+                # The wrapper cut the read off at its own subprocess deadline: the
+                # mux is slow, not dead — the same timeout the old budget named.
+                failure = PANE_FAIL_TIMEOUT
+                continue
             failure = PANE_FAIL_UNREADABLE
             break
         try:
