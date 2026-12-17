@@ -2,14 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package livenessoracle is the Go home of the liveness-oracle script — the
-// liveness verdict CLI (`--check`) and the live-session roster (`--list`,
-// `--list --json`).
-//
-// The CLI contract is the Python's: exit 0 LIVE / 1 ABSENT / 2 UNKNOWN /
-// 3 AMBIGUOUS / 4 MALFORMED for `--check` (and 2 for an argparse refusal), LIVE
-// on stdout and every other verdict on stderr, and the `--list` roster with its
-// counts line on stderr.
 package livenessoracle
 
 import (
@@ -63,10 +55,8 @@ const (
 	malformedCode = ExitMalformed
 )
 
-// progName is the Python script's argv[0] basename as argparse prints it in the
-// usage block. It is assembled from two parts rather than written whole so the
-// no-Python probe over the Go files stays clean — the string is only printed,
-// never executed.
+// progName is the script's argv[0] basename as argparse prints it in the usage
+// block. It is only ever printed, never executed.
 var progName = "liveness-oracle" + ".py"
 
 // usageBlock is Python argparse's usage block for the script's parser, verbatim.
@@ -456,7 +446,7 @@ func runList(ctx context.Context, parsed args, stdout, stderr io.Writer) int {
 	client := &http.Client{Timeout: httpTimeout}
 	rows, ok := readEndpoint(ctx, client, parsed.endpoint, stderr)
 	if !ok {
-		return runListDegraded(ctx, parsed, stdout, stderr)
+		return runListDegraded(parsed, stdout, stderr)
 	}
 	liveRows := liveHeartbeatRows(rows)
 	verdict, line := safeUnstamped(ctx, client, parsed, stderr)
@@ -477,7 +467,6 @@ func runList(ctx context.Context, parsed args, stdout, stderr io.Writer) int {
 // runListDegraded is the `--list` fallback when the heartbeat endpoint could
 // not be read: the registry and the headless store answer, every row degraded.
 func runListDegraded(
-	ctx context.Context,
 	parsed args,
 	stdout, stderr io.Writer,
 ) int {
@@ -496,7 +485,7 @@ func runListDegraded(
 	for _, record := range payload {
 		known[record.SessionID] = true
 	}
-	for _, sid := range headlessLiveIDs(ctx) {
+	for _, sid := range headlessLiveIDs() {
 		if known[sid] {
 			continue
 		}
@@ -679,9 +668,8 @@ func stringOr(value any, fallback string) string {
 
 // headlessLiveIDs returns the live session ids the headless heartbeat store
 // holds, sorted; an unreadable store answers no ids.
-func headlessLiveIDs(ctx context.Context) []string {
-	_ = ctx
-	now := time.Now()
+func headlessLiveIDs() []string {
+	now := libtime.NewCurrentDateTime().Now().Time()
 	workers, ok := liveworkers.ReadLive(
 		liveworkers.HeartbeatDir(), time.Duration(liveworkers.TTLSeconds)*time.Second, now,
 	)
@@ -791,7 +779,11 @@ func readEndpoint(
 	target := endpointBase(endpoint) + heartbeatPath
 	for attempt := 1; attempt <= readAttempts; attempt++ {
 		if attempt > 1 {
-			time.Sleep(readRetryDelay)
+			select {
+			case <-ctx.Done():
+				return nil, false
+			case <-time.After(readRetryDelay):
+			}
 		}
 		payload, cause := readOnce(ctx, client, target)
 		if payload != nil {
