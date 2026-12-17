@@ -41,16 +41,18 @@ func closerFixtureDir(text string) string {
 	return dir
 }
 
-// fakeCommandRunner records every command it is asked to run and answers from a
-// fixed payload or error.
-type fakeCommandRunner struct {
-	calls []Command
-	out   []byte
-	err   error
+// fakeActivityCollect records every collect call and answers from a fixed
+// payload or error.
+type fakeActivityCollect struct {
+	calls       []int
+	out         []byte
+	err         error
+	hasDeadline bool
 }
 
-func (f *fakeCommandRunner) Run(ctx context.Context, cmd Command) ([]byte, error) {
-	f.calls = append(f.calls, cmd)
+func (f *fakeActivityCollect) collect(ctx context.Context, windowMin int) ([]byte, error) {
+	f.calls = append(f.calls, windowMin)
+	_, f.hasDeadline = ctx.Deadline()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -114,8 +116,8 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 				{"sid": "00000002", "name": "Placeholder Two", "bucket": "working", "test_session": true}
 			]
 		}`
-		runner := &fakeCommandRunner{out: []byte(payload)}
-		activity, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+		runner := &fakeActivityCollect{out: []byte(payload)}
+		activity, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(activity.WindowMin).To(gomega.Equal(15))
 		gomega.Expect(activity.Counts).To(gomega.Equal(map[string]int{"working": 36, "idle": 6}))
@@ -129,26 +131,25 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 		}))
 	})
 
-	ginkgo.It("runs the activity probe with the frozen argv and bound", func() {
-		runner := &fakeCommandRunner{out: []byte(`{"counts": {}}`)}
-		_, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+	ginkgo.It("runs the activity probe in-process with the default window and bound", func() {
+		runner := &fakeActivityCollect{out: []byte(`{"counts": {}}`)}
+		_, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(runner.calls).To(gomega.HaveLen(1))
-		gomega.Expect(runner.calls[0].Args).To(gomega.Equal([]string{"/probe.py", "--json"}))
-		gomega.Expect(runner.calls[0].Timeout).To(gomega.Equal(120 * time.Second))
+		gomega.Expect(runner.calls).To(gomega.Equal([]int{15}))
+		gomega.Expect(runner.hasDeadline).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("fails the run when the activity probe fails", func() {
-		runner := &fakeCommandRunner{err: errors.New(ctx, "spawn boom")}
-		activity, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+		runner := &fakeActivityCollect{err: errors.New(ctx, "spawn boom")}
+		activity, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("session-activity"))
 		gomega.Expect(activity).To(gomega.Equal(Activity{}))
 	})
 
 	ginkgo.It("fails the run when the activity payload is not JSON", func() {
-		runner := &fakeCommandRunner{out: []byte("not json at all")}
-		activity, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+		runner := &fakeActivityCollect{out: []byte("not json at all")}
+		activity, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("not json at all"))
 		gomega.Expect(activity).To(gomega.Equal(Activity{}))
