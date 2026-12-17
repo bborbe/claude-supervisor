@@ -75,7 +75,13 @@ func filterRowsByVault(rows []VaultAPIRow, vault string) []VaultAPIRow {
 	return out
 }
 
-// Page returns one page's raw markdown by its vault-relative path.
+// Page returns one page's typed document by its vault-relative path.
+//
+// Two reads make up the document: the record endpoint for the typed row
+// (`status`) and the `/content` route for the body (and a topic's `members`).
+// The frontmatter map is still carried for managerquiet's `quiet_check_exempt`,
+// whose key the index does not project yet; every other consumer reads the typed
+// field instead of parsing the page's keys.
 //
 // The vault path resolves to a vault name, and that name is sent as the
 // request's `?vault=<name>` qualifier: a goal or topic id can exist in more than
@@ -99,12 +105,17 @@ func (s *VaultAPISubjectSource) Page(
 		return sweepgate.PageDocument{}, false, errors.Wrapf(
 			ctx, sweepgate.ErrNoSubjectSource, "not a goal or topic page: %q", relPath)
 	}
+	row, err := s.Client.Row(ctx, kind, id, vault)
+	if err != nil {
+		return sweepgate.PageDocument{}, false, err
+	}
 	page, err := s.Client.Page(ctx, kind, id, vault)
 	if err != nil {
 		return sweepgate.PageDocument{}, false, err
 	}
 	return sweepgate.PageDocument{
 		Frontmatter: page.Frontmatter,
+		Status:      row.Status,
 		Body:        page.Body,
 		Members:     page.Members,
 	}, true, nil
