@@ -14,7 +14,7 @@ type CollectSignalsInput struct {
 	LiveIDs map[string]bool
 	// Records is the `needs` feed.
 	Records []FeedRecord
-	// Panes is the live pane set. nil means `wezterm cli list` failed, which cannot
+	// Panes is the live pane set. nil means the pane list read failed, which cannot
 	// prove a pane is gone.
 	Panes map[string]bool
 	// PaneTitles is pane id -> title from the same read, for the exit-record join.

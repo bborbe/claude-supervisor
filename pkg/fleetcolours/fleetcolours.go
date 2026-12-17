@@ -9,7 +9,7 @@
 // ranking, and it is persisted in exactly one place: the session transcript. Every
 // turn re-emits `{"type":"agent-color","agentColor":"<colour>"}` carrying the
 // CURRENT colour, so the LAST such record in a transcript is the live value.
-// Neither `wezterm cli list` nor `~/.claude/sessions/*.json` carries a colour key,
+// Neither the pane list nor `~/.claude/sessions/*.json` carries a colour key,
 // which is why the census reads transcripts.
 //
 // The census joins the session registry (`~/.claude/sessions/*.json`) to
@@ -21,7 +21,7 @@
 // `agent-color` record has UNKNOWN colour, not a known-neutral one. `purple` is a
 // lifecycle overlay (finished), not a role, and is likewise reported apart.
 //
-// Claude panes are identified by joining `wezterm cli list` tty_name against the
+// Claude panes are identified by joining the pane list tty_name against the
 // tty of a live `claude` process in `ps`, keyed on the registry's pid. Panes are
 // NOT matched on their title glyph (an animation frame that changes with session
 // state) nor on cwd (every vault session shares one, so cwd collides).
@@ -50,6 +50,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // Backlog colours are the ones that cost a keystroke per step.
@@ -65,7 +67,7 @@ const (
 	Unknown = "unknown"
 )
 
-// probeTimeout bounds each external query (`ps`, `wezterm cli list`). The Python
+// probeTimeout bounds each external query (`ps`, the pane list route). The Python
 // used 10 s; a wedged wezterm is otherwise an unbounded render.
 const probeTimeout = 10 * time.Second
 
@@ -107,7 +109,7 @@ type Config struct {
 	ProjectsDir string
 	// PIDTTYs overrides the `ps` probe, for tests.
 	PIDTTYs func(ctx context.Context) (map[int]string, bool)
-	// PaneTitles overrides the `wezterm cli list` probe, for tests.
+	// PaneTitles overrides the pane list route probe, for tests.
 	PaneTitles func(ctx context.Context) (map[string]int, bool)
 }
 
@@ -407,13 +409,13 @@ func parsePSTtys(out []byte) map[int]string {
 	return ttys
 }
 
-// probePaneTitles returns tty_name → pane id for every pane wezterm reports, and
+// probePaneTitles returns tty_name → pane id for every pane the wrapper reports, and
 // whether the query could be run at all.
 //
-// ⚠️ false, never an empty map, for a failed query: a failed `wezterm cli list`
+// ⚠️ false, never an empty map, for a failed query: a failed pane list read
 // cannot prove a session is in no pane any more than it can prove one is, so no
 // caller may read it as "the fleet is headless". An empty map is reserved for a
-// WezTerm that answered with zero panes — a real empty answer that must keep
+// wrapper that answered with zero panes — a real empty answer that must keep
 // working.
 func probePaneTitles(ctx context.Context, cfg Config) (map[string]int, bool) {
 	if cfg.PaneTitles != nil {
@@ -421,17 +423,8 @@ func probePaneTitles(ctx context.Context, cfg Config) (map[string]int, bool) {
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(
-		timeoutCtx, "wezterm", "cli", "list", "--format", "json",
-	).Output()
+	panes, err := paneclient.FromEnv().List(timeoutCtx)
 	if err != nil {
-		return nil, false
-	}
-	var panes []struct {
-		TTYName string `json:"tty_name"`
-		PaneID  int    `json:"pane_id"`
-	}
-	if err := json.Unmarshal(out, &panes); err != nil {
 		return nil, false
 	}
 	byTTY := make(map[string]int, len(panes))
