@@ -224,6 +224,20 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 			To(gomega.Equal("bbfd5c08fd92572bf2178b5987ea0138b71b1963478b78552789fed040d99717"))
 	})
 
+	ginkgo.It("hashes control characters and numbers the way Python json.dumps does", func() {
+		question := map[string]any{
+			"request_id": "req-x",
+			"tool_name":  "Bash",
+			"input": map[string]any{
+				"command": "a\b\f\x7f",
+				"n":       json.Number("1e2"),
+				"m":       json.Number("1234567.0"),
+				"f":       json.Number("0.00001"),
+			},
+		}
+		gomega.Expect(gateanswercheck.QuestionHash(question)).
+			To(gomega.Equal("b9939c67ea46c565a3ca15bef610cf4ceed2b2369d464027257a34ff8147fcf9"))
+	})
 	ginkgo.It("leaves a literal backslash-u sequence alone", func() {
 		// `json.Marshal("\\u003c")` emits an ESCAPED backslash; consuming its second byte as
 		// an HTML escape would turn the literal text into `<` and break the hash.
@@ -742,7 +756,7 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 			"node -e 'require(\"./x\")'", "bash<x.sh", "xargs bash < list",
 			"xargs -I{} sh {}", "find . -name '*.sh' -exec sh {} \\;", "find . -execdir ./x \\;",
 			"env -S 'python3 f.py'", "uv run tool.py", "npx some-tool",
-			"git -c alias.x='!sh x.sh' x", "git -c core.pager='!./p' log",
+			"git -c alias.x='!sh x.sh' x", "git -c core.pager='!./p' log", "env>out bash x.sh",
 		} {
 			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, allowlist())).To(gomega.BeTrue(), cmd)
 		}

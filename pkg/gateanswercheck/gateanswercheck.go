@@ -23,6 +23,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,29 +156,16 @@ func pythonDumps(value any) string {
 	case nil:
 		return "null"
 	case string:
-		encoded, _ := json.Marshal(typed)
-		// Go's encoder escapes `<`, `>` and `&` for HTML safety; `json.dumps` does not, and
-		// the hash is over those exact bytes. Undo the three, then apply the one escape
-		// Python does make: non-ASCII as `\uXXXX` (`ensure_ascii=True`).
-		text := unescapeHTML(string(encoded))
-		return ensureASCII(text)
+		return pythonQuote(typed)
 	case json.Number:
-		// Decoded with UseNumber, so an integer stays an integer: `json.dumps(5)` is `5`,
-		// while a float64 would print `5` here and `5.0` in Python.
-		return string(typed)
+		return pythonNumber(string(typed))
 	case bool:
 		if typed {
 			return "true"
 		}
 		return "false"
 	case float64:
-		// Python's repr of a float always carries a decimal point or an exponent: `5.0`,
-		// never `5`. Go's shortest form drops it, and the hash is over Python's bytes.
-		text := strconv.FormatFloat(typed, 'g', -1, 64)
-		if !strings.ContainsAny(text, ".eE") {
-			text += ".0"
-		}
-		return text
+		return pythonFloat(typed)
 	case int:
 		return strconv.Itoa(typed)
 	case map[string]any:
@@ -200,6 +189,98 @@ func pythonDumps(value any) string {
 		encoded, _ := json.Marshal(typed)
 		return string(encoded)
 	}
+}
+
+// pythonQuote renders a string the way Python json.dumps(ensure_ascii=True) does.
+func pythonQuote(value string) string {
+	var builder strings.Builder
+	builder.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			builder.WriteString(`\"`)
+		case '\\':
+			builder.WriteString(`\\`)
+		case '\n':
+			builder.WriteString(`\n`)
+		case '\r':
+			builder.WriteString(`\r`)
+		case '\t':
+			builder.WriteString(`\t`)
+		case '\b':
+			builder.WriteString(`\b`)
+		case '\f':
+			builder.WriteString(`\f`)
+		default:
+			switch {
+			case r < 0x20 || r == 0x7f:
+				builder.WriteString(fmt.Sprintf(`\u%04x`, r))
+			case r < 0x80:
+				builder.WriteRune(r)
+			case r <= 0xFFFF:
+				builder.WriteString(fmt.Sprintf(`\u%04x`, r))
+			default:
+				value := r - 0x10000
+				builder.WriteString(fmt.Sprintf(`\u%04x\u%04x`, 0xD800+(value>>10), 0xDC00+(value&0x3FF)))
+			}
+		}
+	}
+	builder.WriteByte('"')
+	return builder.String()
+}
+
+// pythonNumber canonicalises a JSON number literal the way json.loads + json.dumps does.
+func pythonNumber(literal string) string {
+	if !strings.ContainsAny(literal, ".eE") {
+		if integer, ok := new(big.Int).SetString(literal, 10); ok {
+			return integer.String()
+		}
+		return literal
+	}
+	value, err := strconv.ParseFloat(literal, 64)
+	if err != nil {
+		return literal
+	}
+	return pythonFloat(value)
+}
+
+// pythonFloat renders a float like Python's repr.
+func pythonFloat(value float64) string {
+	switch {
+	case math.IsNaN(value):
+		return "NaN"
+	case math.IsInf(value, 1):
+		return "Infinity"
+	case math.IsInf(value, -1):
+		return "-Infinity"
+	}
+	abs := math.Abs(value)
+	if abs != 0 && (abs < 1e-4 || abs >= 1e16) {
+		text := strconv.FormatFloat(value, 'e', -1, 64)
+		return normaliseExponent(text)
+	}
+	text := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.ContainsAny(text, ".") {
+		text += ".0"
+	}
+	return text
+}
+
+func normaliseExponent(text string) string {
+	idx := strings.IndexAny(text, "eE")
+	if idx < 0 {
+		return text
+	}
+	mantissa, exponent := text[:idx], text[idx+1:]
+	sign := "+"
+	if len(exponent) > 0 && (exponent[0] == '+' || exponent[0] == '-') {
+		sign = string(exponent[0])
+		exponent = exponent[1:]
+	}
+	if len(exponent) < 2 {
+		exponent = "0" + exponent
+	}
+	return mantissa + "e" + sign + exponent
 }
 
 // unescapeHTML undoes the three HTML escapes Go's encoder adds, without touching a literal

@@ -223,15 +223,16 @@ func loadInputs(ctx context.Context, selfID string) inputs {
 			timeout = parsed
 		}
 	}
+	pages := walkPages(ctx)
 	loaded := inputs{
 		storeBase: storeBase, wrapperBase: wrapperBase, timeout: timeout,
 		holds: readHolds(), sessions: readSessions(wrapperBase, timeout),
-		taskIndex: taskIndex(), allowlist: loadAllowlist(),
+		taskIndex: taskIndexFromPages(pages), allowlist: loadAllowlist(),
 		claims: pkg.LoadClaims(pkg.SessionOwnershipClaimsPath()),
 		live:   pkg.LiveIDs(""),
 		ledger: pkg.ReadSpawnLedger(storeBase, timeout, os.Stderr, nil),
 	}
-	scope := loadScopeModel(ctx, selfID)
+	scope := loadScopeModel(ctx, selfID, pages)
 	loaded.goalTitles, loaded.topicTitles, loaded.isFleet = scope.goals, scope.topics, scope.isFleet
 	loaded.scopeAdmit = scope.admit
 	return loaded
@@ -274,7 +275,11 @@ func confinedPath(envName, fallback string) string {
 	expanded := expandHome(value, homeDir())
 	real := filepath.Clean(resolveReal(expanded))
 	home := homeDir()
-	roots := []string{filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))), filepath.Clean(resolveReal(filepath.Join(home, ".local", "state", "claude-supervisor")))}
+	xdg := os.Getenv("XDG_STATE_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".local", "state")
+	}
+	roots := []string{filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))), filepath.Clean(resolveReal(filepath.Join(xdg, "claude-supervisor")))}
 	for _, root := range roots {
 		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
 			return real
@@ -373,6 +378,9 @@ func obsidianRoot() string {
 	if value := os.Getenv("OBSIDIAN_DIR"); value != "" {
 		return value
 	}
+	if value := os.Getenv("SUPERVISOR_VAULTS_ROOT"); value != "" {
+		return value
+	}
 	return filepath.Join(homeDir(), "Documents", "Obsidian")
 }
 
@@ -403,7 +411,7 @@ func frontmatter(text string) string {
 	return text[3 : 3+end]
 }
 
-func walkPages() []pageFile {
+func walkPages(ctx context.Context) []pageFile {
 	root := obsidianRoot()
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -411,10 +419,16 @@ func walkPages() []pageFile {
 	}
 	var pages []pageFile
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if !entry.IsDir() {
 			continue
 		}
 		for _, sub := range []string{"25 Tasks", "24 Goals", "23 Topics", "24 Tasks", "23 Goals", "tasks", "goals", "topics"} {
+			if ctx.Err() != nil {
+				return nil
+			}
 			dir := filepath.Join(root, entry.Name(), sub)
 			files, err := os.ReadDir(dir)
 			if err != nil {
@@ -490,8 +504,7 @@ func declaredGoals(text string) []string {
 	return out
 }
 
-func taskIndex() map[string][]string {
-	pages := walkPages()
+func taskIndexFromPages(pages []pageFile) map[string][]string {
 	if pages == nil {
 		return nil
 	}
@@ -557,9 +570,8 @@ func ownerCheck(ctx context.Context, selfID string) (bool, string) {
 	return true, ""
 }
 
-func loadScopeModel(ctx context.Context, selfID string) *scopeModel {
+func loadScopeModel(ctx context.Context, selfID string, pages []pageFile) *scopeModel {
 	model := &scopeModel{selfID: selfID, ownTitles: map[string]bool{}, pages: map[string][]pageEntry{}}
-	pages := walkPages()
 	if pages == nil {
 		return model
 	}
@@ -571,6 +583,9 @@ func loadScopeModel(ctx context.Context, selfID string) *scopeModel {
 	topicManagers := map[string][]string{}
 	allGoalsSet := map[string]bool{}
 	for _, page := range pages {
+		if ctx.Err() != nil {
+			return model
+		}
 		switch {
 		case isTaskDir(page.Dir):
 			if page.Front == "" {
@@ -828,7 +843,6 @@ func loadAllowlist() []permissiontier.AllowlistEntry {
 	}
 	home := homeDir()
 	candidates = append(candidates, filepath.Join(home, ".claude", "plugins", "marketplaces", "claude-supervisor", "server", "manager-allowlist.json"))
-	candidates = append(candidates, filepath.Join("server", "manager-allowlist.json"))
 	for _, candidate := range candidates {
 		raw, err := os.ReadFile(candidate)
 		if err != nil {

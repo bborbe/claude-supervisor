@@ -61,9 +61,16 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 	return false
 }
 
+func splitRedirectWord(word string) string {
+	if idx := strings.IndexAny(word, "<>"); idx >= 0 {
+		return word[:idx]
+	}
+	return word
+}
+
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	for len(argv) > 0 {
-		head := filepath.Base(strings.SplitN(argv[0], "<", 2)[0])
+		head := filepath.Base(splitRedirectWord(argv[0]))
 		if !wrapperWords[head] {
 			break
 		}
