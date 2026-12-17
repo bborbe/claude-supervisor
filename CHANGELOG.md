@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.533.1
 
 - fix: **the readings gate hashes a fully-degraded liveness list instead of refusing it.** When the heartbeat endpoint has no live rows `liveness-oracle --list` builds from the on-disk channels and marks every row `degraded: true` — the same set `keeper-census`, `approved-not-started` and `plugin-version-census` render from. The gate refused on that list, so with the endpoint empty for four days it refused every fleet round and the skip never fired. Each degraded row is already hashed as `degraded|<sid>`, so a session entering or leaving degradation still moves the digest. Task: f35d4d49-2295-4403-a42e-d1aecbd6877a
 
