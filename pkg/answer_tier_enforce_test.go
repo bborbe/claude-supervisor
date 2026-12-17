@@ -38,7 +38,7 @@ var _ = ginkgo.Describe("answer_permission tier enforcement", func() {
 		server = &RosterToolServer{
 			Supervisor:       supervisor,
 			Scripts:          scripts,
-			AnswerTierScript: answerTierEnforceScript,
+			AnswerTier: scriptedAnswerTier{scripts: scripts},
 		}
 	})
 
@@ -119,3 +119,18 @@ var _ = ginkgo.Describe("answer_permission tier enforcement", func() {
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
 	})
 })
+
+// scriptedAnswerTier reads the fixture ScriptResult for the probe path and
+// decodes its JSON as the in-process resolver's verdict.
+type scriptedAnswerTier struct {
+	scripts *fakeScriptRunner
+}
+
+func (s scriptedAnswerTier) Resolve(_ context.Context, _, _ string) (AnswerTier, string) {
+	result := s.scripts.results[answerTierEnforceScript]
+	var out AnswerTier
+	if err := json.Unmarshal([]byte(result.Stdout), &out); err != nil {
+		return AnswerTier{}, "the answer-tier probe returned unparseable output"
+	}
+	return out, ""
+}

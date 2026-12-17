@@ -1575,6 +1575,7 @@ func mountOpenSurface(
 	)
 	executor := pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
 		Vaults:          vaults,
+		Pages:           pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		OwnVault:        rosterServer.OwnVault,
 		Registry:        registry,
 		Panes:           pkg.NewWeztermPaneJoiner(""),
@@ -1691,7 +1692,11 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", newVaultAPILister(), now),
+		Subject: pkg.NewSubjectStateReaderWithPages(
+			"", "", newVaultAPILister(),
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			now,
+		),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},

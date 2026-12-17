@@ -5,7 +5,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"log"
@@ -461,19 +460,19 @@ func newKeepaliveProcedures(
 			Repark: pkg.NewParkEventRepark(
 				parkEventRunner(),
 				dueParkRecheck(now),
-				dueParkVaultName(filtered),
+				dueParkVaultName(keepaliveVaultAPI, filtered),
 			),
-			Resume: newDueParkResume(filtered, act),
+			Resume: newDueParkResume(keepaliveVaultAPI, filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
-			Marker: newStoodDownMarker(registry, filtered),
+			Marker: newStoodDownMarker(registry, keepaliveVaultAPI, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), filtered),
+			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), keepaliveVaultAPI, filtered),
 		},
 	}
 }
@@ -870,19 +869,37 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 	}
 }
 
-// newDueParkResume opens a due task by name, resolving its vault by first hit
-// (the tasks dir resolved per vault via resolve-folders).
-func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+// newDueParkResume opens a due task by name, resolving its vault by first hit.
+//
+// The lookup is the vault-api index's, not a per-vault `os.Stat`: the index already
+// knows which folder a page lives in, so the `resolve-folders.py` seam this used is
+// no longer part of the answer.
+func newDueParkResume(
+	pages pkg.VaultTaskRows,
+	filtered []pkg.Vault,
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+) func(context.Context, string) error {
 	return func(ctx context.Context, task string) error {
+		var lookupErr error
 		for _, vault := range filtered {
-			dir, err := folderFor(ctx, vault)
-			if err != nil || dir == "" {
+			if ctx.Err() != nil {
+				break
+			}
+			_, found, err := pkg.RowByTitle(ctx, pages, "task", vaultNameOf(vault.Name, vault.Path), task)
+			if err != nil {
+				// An index outage is not "the task is in no vault": remember it and
+				// report it rather than silently no-oping the resume.
+				if lookupErr == nil {
+					lookupErr = err
+				}
 				continue
 			}
-			if _, statErr := os.Stat(filepath.Join(dir, task+".md")); statErr == nil {
-				return act(ctx, "resume", pkg.LapsedManagerDecision{Verdict: "resume", Vault: vault.Name, Name: task})
+			if found {
+				return act(ctx, "resume", pkg.LapsedManagerDecision{Verdict: "resume", Vault: vaultNameOf(vault.Name, vault.Path), Name: task})
 			}
+		}
+		if lookupErr != nil {
+			return errors.Wrapf(ctx, lookupErr, "due-park task %q could not be looked up", task)
 		}
 		return errors.Errorf(ctx, "due-park task %q found in no vault", task)
 	}
@@ -901,17 +918,29 @@ func dueParkRecheck(now libtime.CurrentDateTimeGetter) func() string {
 // first-hit scan newDueParkResume opens it with, so a re-park's vault writes
 // (the task's `defer_date` and park record) land in that vault rather than
 // vault-cli's default.
-func dueParkVaultName(filtered []pkg.Vault) func(context.Context, string) (string, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+func dueParkVaultName(
+	pages pkg.VaultTaskRows,
+	filtered []pkg.Vault,
+) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, task string) (string, error) {
+		var lookupErr error
 		for _, vault := range filtered {
-			dir, err := folderFor(ctx, vault)
-			if err != nil || dir == "" {
+			if ctx.Err() != nil {
+				break
+			}
+			_, found, err := pkg.RowByTitle(ctx, pages, "task", vaultNameOf(vault.Name, vault.Path), task)
+			if err != nil {
+				if lookupErr == nil {
+					lookupErr = err
+				}
 				continue
 			}
-			if _, statErr := os.Stat(filepath.Join(dir, task+".md")); statErr == nil {
-				return vault.Name, nil
+			if found {
+				return vaultNameOf(vault.Name, vault.Path), nil
 			}
+		}
+		if lookupErr != nil {
+			return "", errors.Wrapf(ctx, lookupErr, "due-park task %q could not be looked up for re-park", task)
 		}
 		return "", errors.Errorf(ctx, "due-park task %q found in no vault for re-park", task)
 	}
@@ -1060,7 +1089,11 @@ func parkNudgeSelfExitPath() string {
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its
 // page's claude_session_id and confirmed live.
-func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func(context.Context) (string, bool, error) {
+func newStoodDownMarker(
+	registry pkg.SessionRegistry,
+	pages pkg.VaultScopedTaskLister,
+	filtered []pkg.Vault,
+) func(context.Context) (string, bool, error) {
 	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
 		out, _, runErr := managerLivenessRunner()(ctx, "--stood-down-past", "60")
 		if runErr != nil {
@@ -1071,7 +1104,7 @@ func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func
 	sessionFor := func(ctx context.Context, base string) (string, error) {
 		for _, vault := range filtered {
 			for _, kind := range []string{pkg.OpenKindGoal, pkg.OpenKindTopic} {
-				page := pkg.ReadOpenPage(ctx, vault, kind, base)
+				page := pkg.ReadOpenPage(ctx, pages, vault, kind, base)
 				if page.Found && page.ReadErr == nil {
 					return page.Fields["claude_session_id"], nil
 				}
@@ -1110,6 +1143,7 @@ func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func
 // own judgement, so the leg's answered path is the only call site that carries it.
 func newStalledTabRows(
 	run pkg.KeepaliveScriptRunner,
+	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 ) func(context.Context) ([]pkg.StalledTab, error) {
 	return func(ctx context.Context) ([]pkg.StalledTab, error) {
@@ -1117,9 +1151,12 @@ func newStalledTabRows(
 		if err != nil {
 			return nil, err
 		}
+		// ONE listing per tick: without it every stalled session re-listed each
+		// vault and kind, which is N × 3 × vaults whole-vault downloads per tick.
+		listing := newStalledPageListing(pages)
 		rows := make([]pkg.StalledTab, 0, len(sessions))
 		for _, sessionID := range sortedKeys(sessions) {
-			rows = append(rows, stalledRowsForSession(ctx, run, vaults, sessionID, sessions[sessionID])...)
+			rows = append(rows, stalledRowsForSession(ctx, run, listing, vaults, sessionID, sessions[sessionID])...)
 		}
 		return rows, nil
 	}
@@ -1168,50 +1205,12 @@ func sortedKeys(sessions map[string]fleetSnapshotRow) []string {
 	return keys
 }
 
-// isManagerPage reports whether path is a goal or topic page, which is never a
-// restart candidate: restart-worker.py refuses busy-target, so a card for one is
-// noise about a session nobody would restart.
-func isManagerPage(path string) bool {
-	switch pageTypeOf(path) {
-	case "goal", "topic":
-		return true
-	}
-	switch filepath.Base(filepath.Dir(path)) {
-	case "22 Topics", "23 Topics", "23 Goals", "24 Goals":
-		return true
-	}
-	return false
-}
-
-// pageTypeOf reads a page's `page_type` frontmatter, or "" when it carries none.
-func pageTypeOf(path string) string {
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
-		return ""
-	}
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "---" {
-			return ""
-		}
-		if strings.HasPrefix(line, "page_type:") {
-			value := strings.TrimSpace(strings.TrimPrefix(line, "page_type:"))
-			return strings.ToLower(strings.Trim(value, "\"'"))
-		}
-	}
-	return ""
-}
-
 // stalledRowsForSession returns one row per verdict for a single snapshot entry, or
 // a single `cannot-tell` row when the script or its output could not be read.
 func stalledRowsForSession(
 	ctx context.Context,
 	run pkg.KeepaliveScriptRunner,
+	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 	sessionID string,
 	row fleetSnapshotRow,
@@ -1222,16 +1221,28 @@ func stalledRowsForSession(
 	// ⚠️ The snapshot stores `task_file` as a BARE PAGE NAME with no directory and no
 	// `.md` (measured 2026-11-20: 3199 of 3248 rows, and the row carries no path
 	// field at all). `filepath.Dir` on it yields "." — which made both manager-page
-	// exclusions dead code and passed `--dir .` to the script. The path must be
+	// exclusions dead code and passed `--dir .` to the script. The page must be
 	// RESOLVED by name across the configured vaults first.
-	pagePath, vaultName, found := resolveStalledPagePath(ctx, vaults, row.TaskFile)
-	if !found || isManagerPage(pagePath) {
+	page, kind, vaultName, found, lookupErr := resolveStalledPage(ctx, pages, vaults, row.TaskFile)
+	if lookupErr != nil {
+		// An outage is "cannot tell", never "no page": skipping the row would
+		// report a stalled tab as healthy.
+		return []pkg.StalledTab{{
+			SessionID: sessionID,
+			Task:      strings.TrimSpace(row.TaskFile),
+			Verdict:   "cannot-tell",
+		}}
+	}
+	if !found || kind != "task" {
+		// A goal or topic page is never a restart candidate: restart-worker.py
+		// refuses busy-target, so a card for one is noise about a session nobody
+		// would restart.
 		return nil
 	}
-	task := strings.TrimSuffix(filepath.Base(pagePath), ".md")
+	task := strings.TrimSpace(page.Title)
 	undecidable := []pkg.StalledTab{{SessionID: sessionID, Task: task, Verdict: "cannot-tell"}}
 	out, _, runErr := run(ctx,
-		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(pagePath),
+		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(page.Path),
 		"--session-id", sessionID, "--stall-count", strconv.Itoa(row.StallCount),
 	)
 	if runErr != nil {
@@ -1249,30 +1260,89 @@ func stalledRowsForSession(
 	return parsed
 }
 
-// resolveStalledPagePath finds `<name>.md` across the configured vaults' task, goal
-// and topic folders and returns the page's full path with its vault name.
+// resolveStalledPage finds `<name>` across the configured vaults, tasks first and
+// then goals and topics, and returns the row it matched with its kind and vault.
 //
-// The folder resolution goes through the same `resolve-folders.py` seam the listers
-// use, so a renamed vault folder is honoured rather than guessed at. A name that
-// resolves nowhere returns found=false and the row is skipped — acting on an
-// unresolved page would pass `--dir .` again, which is the defect this replaces.
-func resolveStalledPagePath(
+// The kind order mirrors the folder order this replaces (`tasks_dir`, `goals_dir`,
+// `topics_dir`), so a name carried by both a task and a goal still resolves to the
+// task. The KIND is returned rather than derived from the path afterwards: it is
+// what tells the caller a match is a manager page, and deriving it from a folder
+// name was the guess that missed a page living anywhere else.
+//
+// A name that resolves nowhere returns found=false and the row is skipped — acting
+// on an unresolved page would pass `--dir .` again, which is the defect this
+// replaces.
+func resolveStalledPage(
 	ctx context.Context,
+	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 	name string,
-) (path string, vaultName string, found bool) {
-	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), require)
+) (pkg.VaultAPIRow, string, string, bool, error) {
+	var lookupErr error
+	for _, kind := range []string{"task", "goal", "topic"} {
 		for _, vault := range vaults {
-			dir, err := folderFor(ctx, vault)
-			if err != nil || dir == "" {
+			if ctx.Err() != nil {
+				return pkg.VaultAPIRow{}, "", "", false, ctx.Err()
+			}
+			row, found, err := pkg.RowByTitle(ctx, pages, kind, vaultNameOf(vault.Name, vault.Path), name)
+			if err != nil {
+				// Remember the outage: it is "cannot tell", not "no page", and the
+				// caller must not read it as a healthy tab.
+				if lookupErr == nil {
+					lookupErr = err
+				}
 				continue
 			}
-			candidate := filepath.Join(dir, name+".md")
-			if _, statErr := os.Stat(candidate); statErr == nil {
-				return candidate, vault.Name, true
+			if found {
+				// vault-api serves the path RELATIVE to the vault root. The caller
+				// hands `filepath.Dir` to a script, so a relative path would resolve
+				// against the daemon's cwd — join it onto the configured vault path.
+				if !filepath.IsAbs(row.Path) && strings.TrimSpace(vault.Path) != "" {
+					row.Path = filepath.Join(vault.Path, row.Path)
+				}
+				return row, kind, vaultNameOf(vault.Name, vault.Path), true, nil
 			}
 		}
 	}
-	return "", "", false
+	return pkg.VaultAPIRow{}, "", "", false, lookupErr
+}
+
+// stalledPageListing memoises ListVault per (kind, vault) for ONE tick, so the
+// stall-clock leg lists each vault and kind once instead of once per stalled
+// session.
+type stalledPageListing struct {
+	inner pkg.VaultTaskRows
+	rows  map[string][]pkg.VaultAPIRow
+	errs  map[string]error
+}
+
+func newStalledPageListing(inner pkg.VaultTaskRows) *stalledPageListing {
+	return &stalledPageListing{
+		inner: inner,
+		rows:  map[string][]pkg.VaultAPIRow{},
+		errs:  map[string]error{},
+	}
+}
+
+func (l *stalledPageListing) ListVault(
+	ctx context.Context,
+	kind, vault string,
+) ([]pkg.VaultAPIRow, error) {
+	key := kind + "\x00" + vault
+	if rows, ok := l.rows[key]; ok {
+		return rows, nil
+	}
+	if err, ok := l.errs[key]; ok {
+		return nil, err
+	}
+	if l.inner == nil {
+		return nil, pkg.ErrVaultAPIUnavailable
+	}
+	rows, err := l.inner.ListVault(ctx, kind, vault)
+	if err != nil {
+		l.errs[key] = err
+		return nil, err
+	}
+	l.rows[key] = rows
+	return rows, nil
 }
