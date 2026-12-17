@@ -8,10 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.535.1
+## Unreleased
 
 - refactor: **the disk anchored-task resolver moves into a test file so `pkg/terminal_task.go` carries no frontmatter parse outside tests.** `NewDirAnchoredTaskResolver` and its `readFrontmatter` scan have no production construction (production resolves through `NewVaultAPIAnchoredTaskResolver`) and were used only by the resolver's behaviour specs, so they move to `pkg/terminal_task_disk_test.go`; `pkg/terminal_task.go` keeps `AnchoredTask`, `AnchoredTaskResolver` and the child close paths. Change set: `pkg/terminal_task.go`, `pkg/terminal_task_disk_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - refactor: **the disk progress-reading helpers move into a test file so `pkg/continuation.go` carries no frontmatter parse outside tests.** `progressReadingFor` and `readPageBody` are used only by the resolver specs (production reads the fingerprint from the vault-api body via `VaultAPIAnchoredTaskResolver`), so they move to `pkg/continuation_disk_test.go`; `pkg/continuation.go` drops the `os` and `sweepgate` imports. Change set: `pkg/continuation.go`, `pkg/continuation_disk_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
+## v0.535.1
+
 - refactor: **the subject-page reader reads a goal's `status` from the index's typed row instead of the page's frontmatter map.** `VaultAPISubjectSource.Page` reads the goal/topic record endpoint (new `HTTPVaultAPIClient.Row`) for the typed `status` and `/content` for the body and `members`; `sweepgate.PageDocument` carries a typed `Status` and `goalRow` renders it without a frontmatter lookup. Change set: `pkg/vaultapi_client.go`, `pkg/subject_source_vaultapi.go`, `pkg/subject_source_vaultapi_test.go`, `pkg/sweepgate/subject_source.go`, `pkg/sweepgate/pages_disk.go`, `pkg/sweepgate/render.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.535.0
