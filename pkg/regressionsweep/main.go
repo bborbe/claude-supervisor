@@ -198,7 +198,9 @@ func Main(argv []string, cfg Config) int {
 				RoundStartedAt: roundStarted,
 				RecordedAt:     nowISO(now),
 			}
-			_ = writeAtomic(expandHome(cfg, a.out), mustJSON(errDoc))
+			if writeErr := writeAtomic(expandHome(cfg, a.out), mustJSON(errDoc)); writeErr != nil {
+				fmt.Fprintf(cfg.Stderr, "regression-sweep: ERROR: write %s: %v\n", a.out, writeErr)
+			}
 		}
 		return code
 	}

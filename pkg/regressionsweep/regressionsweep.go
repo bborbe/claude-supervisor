@@ -898,6 +898,11 @@ func alreadyWritten(out string, roundStarted float64) bool {
 	if json.Unmarshal(content, &m) != nil {
 		return false
 	}
+	// A failed sweep writes an error document that still carries round_started_at
+	// (Python parity); it is not a recorded reading, so the round must be retried.
+	if _, isError := m["error"]; isError {
+		return false
+	}
 	if v, ok := m["round_started_at"].(float64); ok {
 		return v == roundStarted
 	}

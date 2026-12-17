@@ -135,5 +135,26 @@ var _ = Describe("regressionsweep", func() {
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
 			Expect(out.String()).To(ContainSubstring("already recorded — skip"))
 		})
+
+		It("retries a failed round instead of treating the error document as a recorded reading", func() {
+			receipt := filepath.Join(root, "r.json")
+			Expect(os.WriteFile(receipt, []byte(`{"round_started_at": 1765968000}`), 0o644)).To(Succeed())
+			outPath := filepath.Join(root, "o.json")
+			args := []string{
+				"--topic", "Nope", "--vault", vault, "--out", outPath, "--round-receipt", receipt,
+			}
+			var out, errOut bytes.Buffer
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(2))
+			written, err := os.ReadFile(outPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(written)).To(ContainSubstring(`"error"`))
+			Expect(string(written)).To(ContainSubstring(`"round_started_at": 1765968000`))
+			Expect(os.WriteFile(filepath.Join(topicDir, "Nope.md"), []byte("## Goals\n- [[G]]\n"), 0o644)).To(Succeed())
+			out.Reset()
+			errOut.Reset()
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			Expect(out.String()).To(ContainSubstring("[NO HISTORY"))
+			Expect(out.String()).NotTo(ContainSubstring("already recorded — skip"))
+		})
 	})
 })
