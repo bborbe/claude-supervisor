@@ -13,7 +13,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -65,25 +64,23 @@ func clock() time.Time {
 // `unknown`, never `no`. Folding a failed read into `no` is the defect this field
 // exists to remove: `no` is the value that authorises abandoning the row.
 func probeLiveness(ctx context.Context, sessionID string) string {
-	script := strings.TrimSpace(os.Getenv("PARK_EVENT_LIVENESS"))
-	if script == "" {
-		// ⚠️ The MARKETPLACE CLONE, not the binary's own directory. The Python
-		// resolved this beside its own file (`HERE`), which was the clone's
-		// `scripts/`; the Go binary lives at `~/.local/bin/park-event`, where no
-		// oracle ships, so resolving beside the executable would make every
-		// `live=` read `unknown` — the value that hides a live session.
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "unknown"
-		}
-		script = filepath.Join(home, ".claude", "plugins", "marketplaces",
-			"claude-supervisor", "scripts", "liveness-oracle.py")
-	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, LivenessTimeout)
 	defer cancel()
+	// `PARK_EVENT_LIVENESS` overrides the probe binary (tests point it at a stub);
+	// otherwise the Go home answers — `claude-wrapper liveness-oracle --check`,
+	// with no interpreter on the path.
+	binary := strings.TrimSpace(os.Getenv("PARK_EVENT_LIVENESS"))
+	args := []string{"--check", sessionID}
+	if binary == "" {
+		binary = strings.TrimSpace(os.Getenv("CLAUDE_WRAPPER_BIN"))
+		if binary == "" {
+			binary = "/opt/homebrew/bin/claude-wrapper"
+		}
+		args = append([]string{"liveness-oracle"}, args...)
+	}
 	// #nosec G702 -- argv, never a shell: the session id is one argument to
-	// python3 and cannot break out of it. The store is the only writer.
-	cmd := exec.CommandContext(timeoutCtx, "python3", script, "--check", sessionID)
+	// the probe and cannot break out of it. The store is the only writer.
+	cmd := exec.CommandContext(timeoutCtx, binary, args...)
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
