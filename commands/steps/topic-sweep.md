@@ -14,7 +14,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 
 1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **Goal
    managers exist and are an ownership source (2026-11-28)** — whether this tier or a goal's
-   own manager acts is decided per goal by `takeover-leg.py` at the act leg, not by a blanket
+   own manager acts is decided per goal by `claude-wrapper takeover-leg` at the act leg, not by a blanket
    probe here, so a goal page's `claude_session_id` is **not** probed in this step. Read each
    declared goal's `status`, `phase` and `# Success Criteria` tally from its page, and probe
    **the topic manager's own session** from the topic page:

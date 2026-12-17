@@ -46,10 +46,10 @@ You are the agent half of a command+agent pair, and the precedent is `supervisor
 <process>
 
 ⚠️ **The takeover gate is the first read of every row.** Before step 1 reaps or step 2 nudges
-any row, run the gate — `python3` and the plugin path, never a repo-relative call:
+any row, run the gate — the `claude-wrapper` subcommand, never a repo-relative call:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
+claude-wrapper takeover-leg \
   --vault "<vault>" --tier <the tier your dispatch named: topic, else goal> --action <reap|nudge> --goal "<goal>"
 ```
 
