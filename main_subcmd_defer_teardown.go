@@ -156,7 +156,7 @@ func (p *vaultAPIPages) Page(kind, name string) (deferteardown.PageInfo, bool) {
 		return deferteardown.PageInfo{
 			SessionID: row.SessionID,
 			Status:    row.Status,
-			Topics:    doc.TopicTags(),
+			Topics:    strings.Join(row.Topics, " "),
 			Body:      doc.Body,
 		}, true
 	}
