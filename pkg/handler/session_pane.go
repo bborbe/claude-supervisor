@@ -20,7 +20,7 @@ type sessionPaneResponse struct {
 }
 
 // handlePane resolves the WezTerm pane a session's terminal is attached to.
-// It replaces the board's own `wezterm cli list` + registry join.
+// It replaces the board's own pane list + registry join.
 func handlePane(
 	ctx context.Context,
 	resp http.ResponseWriter,

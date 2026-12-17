@@ -10,8 +10,11 @@ import (
 	stderrors "errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // PaneFailure names why a pane-list read failed; "" means it succeeded.
@@ -45,12 +48,14 @@ func (m PaneMap) Len() int {
 	return len(m.byID)
 }
 
-// weztermPanes reads the live pane list, retrying a timeout once.
+// weztermPanes reads the live pane list from the claude-wrapper pane route,
+// retrying a timeout once.
 func weztermPanes(ctx context.Context) (PaneMap, PaneFailure) {
+	client := paneclient.FromEnv()
 	failure := paneFailUnreadable
 	for _, budget := range []time.Duration{120 * time.Second, 30 * time.Second} {
 		cctx, cancel := context.WithTimeout(ctx, budget)
-		out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
+		list, err := client.List(cctx)
 		timedOut := stderrors.Is(cctx.Err(), context.DeadlineExceeded)
 		cancel()
 		if err != nil {
@@ -61,10 +66,13 @@ func weztermPanes(ctx context.Context) (PaneMap, PaneFailure) {
 			failure = paneFailUnreadable
 			break
 		}
-		panes, ok := parsePaneList(out)
-		if !ok {
-			failure = paneFailUnreadable
-			break
+		panes := PaneMap{byID: make(map[string]Pane, len(list))}
+		for _, pane := range list {
+			id := strconv.Itoa(pane.PaneID)
+			if _, exists := panes.byID[id]; !exists {
+				panes.order = append(panes.order, id)
+			}
+			panes.byID[id] = Pane{ID: id, Title: pane.Title}
 		}
 		return panes, ""
 	}
@@ -115,15 +123,20 @@ func pyStrValue(raw json.RawMessage) string {
 	return pyStr(value)
 }
 
-// paneShape reads the pane's visible screen for a permission or question modal.
+// paneShape reads the pane's visible screen for a permission or question modal
+// through the claude-wrapper pane text route.
 func paneShape(ctx context.Context, pane string) *string {
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(cctx, "wezterm", "cli", "get-text", "--pane-id", pane).Output()
+	paneID, err := strconv.Atoi(pane)
 	if err != nil {
 		return nil
 	}
-	for _, line := range pySplitLines(string(out)) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := paneclient.FromEnv().ReadText(cctx, paneID, false)
+	if err != nil {
+		return nil
+	}
+	for _, line := range pySplitLines(out) {
 		if strings.HasPrefix(line, markPermission) {
 			value := "permission"
 			return &value

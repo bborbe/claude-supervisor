@@ -552,7 +552,7 @@ class OrphanLiveness(unittest.TestCase):
         rec["ts"] = 0
         q = self.quiet([rec], [self.LIVE], {self.LIVE: 0})
         self.assertTrue(wnm.is_live(rec, {"7": {}}, q))
-        self.assertIn("activate-pane --pane-id 7",
+        self.assertIn("/api/1.0/panes/7/activate",
                       wnm.row(rec, {"7": {}}, "question", None))
 
     def test_store_vouched_row_with_a_dead_pane_is_still_dropped(self):
@@ -1096,7 +1096,7 @@ class AttentionStoreSource(unittest.TestCase):
     def test_valid_pane_renders_a_jump_line(self):
         rec = {"pane": 7, "ts": 0, "cwd": "/tmp/x", "kind": "question", "detail": "d"}
         self.assertTrue(wnm.is_routable(rec, {"7": {}}))
-        self.assertIn("activate-pane --pane-id 7", wnm.row(rec, {"7": {}}, "d"))
+        self.assertIn("/api/1.0/panes/7/activate", wnm.row(rec, {"7": {}}, "d"))
 
     def test_store_rows_still_render_an_age(self):
         """SC7(a) is a regression guard, not new behaviour.
@@ -1165,7 +1165,7 @@ class PaneOwnership(unittest.TestCase):
         rec = self.rec(name="worker-verify")
         pmap = {"7": {"title": "◐ worker-verify"}}
         self.assertTrue(wnm.is_routable(rec, pmap, {"s": "worker-verify"}))
-        self.assertIn("activate-pane --pane-id 7",
+        self.assertIn("/api/1.0/panes/7/activate",
                       wnm.row(rec, pmap, "d", {"s": "worker-verify"}))
 
     def test_the_status_glyph_is_stripped_from_both_sides(self):
@@ -1267,7 +1267,7 @@ class UnroutableHandover(unittest.TestCase):
                "detail": "d", "session_name": "worker-verify", "store_item_id": "abc123"}
         pmap, reg = {"7": {"title": "◐ worker-verify"}}, {"s2": "worker-verify"}
         rendered = wnm.row(rec, pmap, "d", reg)
-        self.assertIn("wezterm cli activate-pane --pane-id 7", rendered)
+        self.assertIn("/api/1.0/panes/7/activate", rendered)
         self.assertNotIn("claude-wrapper attention-answer", rendered)
 
     def test_the_store_id_is_carried_apart_from_the_log_join_key(self):
@@ -1343,7 +1343,7 @@ class HeadlessRowIsAnswerableNotUnroutable(unittest.TestCase):
         rec = {"session_id": "routable-sid", "pane": "417", "ts": 0, "cwd": "/x",
                "kind": "question", "detail": "d"}
         rendered = wnm.row(rec, {"417": {}}, "d")
-        self.assertIn("wezterm cli activate-pane --pane-id 417", rendered)
+        self.assertIn("/api/1.0/panes/417/activate", rendered)
         self.assertNotIn("owner:", rendered)
 
     def test_a_pane_less_row_with_nothing_to_answer_stays_unroutable(self):
@@ -3043,17 +3043,17 @@ class PaneReadFailureKind(unittest.TestCase):
         self.addCleanup(setattr, wnm, "_pane_read_failure", None)
 
     def _patch(self, *results):
-        """Patch `subprocess.run` with one outcome per call, in order."""
-        return mock.patch.object(wnm.subprocess, "run", side_effect=list(results))
+        """Patch `_wrapper_get` with one outcome per call, in order."""
+        return mock.patch.object(wnm, "_wrapper_get", side_effect=list(results))
 
     def _ok(self, panes):
-        return mock.Mock(returncode=0, stdout=json.dumps(panes), stderr="")
+        return 200, json.dumps({"panes": panes})
 
     def _dead(self):
-        return mock.Mock(returncode=1, stdout="", stderr="")
+        return 500, ""
 
     def _timeout(self, budget):
-        return subprocess.TimeoutExpired(["wezterm"], budget)
+        return TimeoutError("timed out")
 
     def test_a_timeout_refusal_names_slow_and_never_asserts_a_dead_socket(self):
         with self._patch(self._timeout(wnm.PANE_LIST_TIMEOUT),

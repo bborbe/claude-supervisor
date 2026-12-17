@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 const (
@@ -325,33 +327,13 @@ func taskDirsFor(ctx context.Context, explicit []string) []string {
 func livePanes(ctx context.Context) (map[string]bool, bool) {
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "wezterm", "cli", "list", "--format", "json")
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		return nil, false
-	}
-	var raw any
-	decoder := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
-	decoder.UseNumber()
-	if err := decoder.Decode(&raw); err != nil {
-		return nil, false
-	}
-	list, ok := raw.([]any)
-	if !ok {
+	list, err := paneclient.FromEnv().List(runCtx)
+	if err != nil {
 		return nil, false
 	}
 	panes := map[string]bool{}
-	for _, entry := range list {
-		object, ok := entry.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		paneID, ok := object["pane_id"]
-		if !ok {
-			return nil, false
-		}
-		panes[pythonStr(paneID)] = true
+	for _, pane := range list {
+		panes[strconv.Itoa(pane.PaneID)] = true
 	}
 	return panes, true
 }

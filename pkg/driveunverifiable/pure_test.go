@@ -7,6 +7,8 @@ package driveunverifiable_test
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -381,16 +383,29 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 	})
 
 	ginkgo.It("keeps an unreadable pane distinct from an empty one", func() {
-		readable := func(string, []string) (string, string, int, error) { return "screen", "", 0, nil }
-		text := driveunverifiable.PaneText(readable, "p1")
+		screen := "screen"
+		status := http.StatusOK
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if status != http.StatusOK {
+				http.Error(w, "no such pane", status)
+				return
+			}
+			w.Header().Set("content-type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"text": screen})
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		text := driveunverifiable.PaneText(nil, "1")
 		gomega.Expect(text).NotTo(gomega.BeNil())
 		gomega.Expect(*text).To(gomega.Equal("screen"))
 
-		unreadable := func(string, []string) (string, string, int, error) { return "", "no such pane", 1, nil }
-		gomega.Expect(driveunverifiable.PaneText(unreadable, "p1")).To(gomega.BeNil())
+		status = http.StatusNotFound
+		gomega.Expect(driveunverifiable.PaneText(nil, "1")).To(gomega.BeNil())
 
-		empty := func(string, []string) (string, string, int, error) { return "", "", 0, nil }
-		text = driveunverifiable.PaneText(empty, "p1")
+		status = http.StatusOK
+		screen = ""
+		text = driveunverifiable.PaneText(nil, "1")
 		gomega.Expect(text).NotTo(gomega.BeNil(), "an empty screen is readable, not nil")
 		gomega.Expect(*text).To(gomega.BeEmpty())
 	})

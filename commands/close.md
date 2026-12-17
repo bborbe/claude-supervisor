@@ -4,7 +4,7 @@ argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
   - Bash(close-worker:*)
-  - Bash(wezterm cli list:*)
+  - Bash(curl:*)
   - Bash(python3:*)
 ---
 
@@ -74,8 +74,7 @@ below it. Eight tokens, each terminal for this run:
 | `task-unresolved` | **Stop.** No task, goal or topic file carries this session id as `claude_session_id` or in its `metrics_sessions`, or a goal/topic lookup failed. Fail closed: absent evidence is not evidence of a finished task. |
 | `task-not-terminal` | **Stop.** The task is neither terminal, nor deferred to a future `defer_date`, nor stopped by the operator (`stopped: true` on the page, or for a goal/topic its `.stopped` marker) — or, for a goal/topic anchor (a goal or topic manager with no held task), the session still holds a page that is neither `completed`/`aborted`/`hold` nor parked on a future `defer_date`. `hold` does **not** refuse there: a held goal or topic is the operator's park, not live work — the row keeps its flag and its `running` field, and the tick reopens it when the hold is lifted, so its session must not keep a fleet slot. A handed-over page (the id only in `metrics_sessions`) does not refuse. |
 
-⚠️ **A refusal is terminal — never fall back to another teardown route.** `wezterm cli
-kill-pane` by hand, or closing the tab, is the same act with none of the guards. Falling
+⚠️ **A refusal is terminal — never fall back to another teardown route.** a raw `kill-pane` by hand, or closing the tab, is the same act with none of the guards. Falling
 back is not a retry; it is a close the gate never authorised.
 
 ⚠️ **`gate-held` is not `held-session`.** A hold is the operator's explicit

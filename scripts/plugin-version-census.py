@@ -52,6 +52,8 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SESSIONS = os.path.expanduser("~/.claude/sessions")
@@ -267,22 +269,48 @@ def census(sessions, installed, cache_dir=DEFAULT_CACHE, marketplace=DEFAULT_MAR
     return rows
 
 
+WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
+WRAPPER_DEFAULT_BASE = "http://localhost:18090"
+
+
+def _wrapper_base():
+    return (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).rstrip("/")
+
+
+def _wrapper_request(method, path, body=None, timeout=20):
+    """Call one claude-wrapper pane route and return (status, text).
+
+    Transport errors (unreachable wrapper, timeout) raise; a non-2xx answer is returned as
+    its status so the caller can report it as a read failure rather than a busy pane.
+    """
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["content-type"] = "application/json"
+    req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+
+
 def wezterm_panes():
     """{pane_id(str): {"tty": tty_name}} or None when the query could not run.
 
-    None, never {}: a failed `wezterm cli list` cannot prove a pane is absent any more
+    None, never {}: a failed pane list read cannot prove a pane is absent any more
     than it can prove one is live, so no caller may read it as "nothing to reach".
     """
     try:
-        proc = subprocess.run(["wezterm", "cli", "list", "--format", "json"],
-                              capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
+        status, text = _wrapper_request("GET", "/api/1.0/panes", timeout=20)
+    except Exception:
         return None
-    if proc.returncode != 0:
+    if status != 200:
         return None
     try:
-        return {str(p["pane_id"]): {"tty": p.get("tty_name") or ""} for p in json.loads(proc.stdout)}
-    except (ValueError, KeyError):
+        return {str(p["pane_id"]): {"tty": p.get("tty_name") or ""} for p in json.loads(text)["panes"]}
+    except (ValueError, KeyError, TypeError):
         return None
 
 
@@ -395,38 +423,40 @@ def reload_pane(pane_id, pid, cache_dir, marketplace, plugin):
     deadline = time.time() + RELOAD_READY_TIMEOUT
     while time.time() < deadline:
         try:
-            probe = subprocess.run(["wezterm", "cli", "get-text", "--pane-id", str(pane_id), "--escapes"],
-                                   capture_output=True, text=True, timeout=20)
-        except subprocess.TimeoutExpired:
+            status, text = _wrapper_request(
+                "GET", f"/api/1.0/panes/{pane_id}/text?escapes=1", timeout=20)
+        except TimeoutError:
             # ⚠️ A slow read is retried inside the readiness deadline, never aborted on:
-            # `TimeoutExpired` is a `SubprocessError`, and a busy machine — exactly when the
-            # pane is least likely to be idle — would otherwise end the whole lever here.
+            # a busy machine — exactly when the pane is least likely to be idle — would
+            # otherwise end the whole lever here.
             continue
-        except OSError as exc:
+        except Exception as exc:
             return {"pane": pane_id, "ok": False, "why": f"get-text failed: {exc}"}
-        # ⚠️ A non-zero exit is a READ failure, not a busy pane. Discarding the code would
-        # make `stdout` empty, `pane_is_ready("")` false, and the loop report `composer not
+        # ⚠️ A non-2xx answer is a READ failure, not a busy pane. Discarding the status would
+        # make the text empty, `pane_is_ready("")` false, and the loop report `composer not
         # empty` for every stale row — the same collapse-into-empty `_pid_ttys` was fixed
-        # for, re-entered under a new cause. An older `wezterm` rejecting `--escapes` lands
-        # exactly here.
-        if probe.returncode != 0:
+        # for, re-entered under a new cause.
+        if status != 200:
             return {"pane": pane_id, "ok": False,
-                    "why": f"get-text exited {probe.returncode}: {probe.stderr.strip()}"}
-        if pane_is_ready(probe.stdout):
+                    "why": f"get-text exited {status}: {text.strip()}"}
+        try:
+            visible = json.loads(text).get("text", "")
+        except ValueError:
+            return {"pane": pane_id, "ok": False, "why": "get-text returned unparseable JSON"}
+        if pane_is_ready(visible):
             break
         time.sleep(1)
     else:
         return {"pane": pane_id, "ok": False, "why": "composer not empty — pane not idle at a prompt"}
 
     try:
-        sent = subprocess.run(["wezterm", "cli", "send-text", "--pane-id", str(pane_id),
-                               "--no-paste", "/reload-plugins\r"],
-                              capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError) as exc:
+        status, text = _wrapper_request(
+            "POST", f"/api/1.0/panes/{pane_id}/text", body={"text": "/reload-plugins\r"}, timeout=20)
+    except Exception as exc:
         return {"pane": pane_id, "ok": False, "why": f"send-text failed: {exc}"}
-    if sent.returncode != 0:
+    if status != 200:
         return {"pane": pane_id, "ok": False,
-                "why": f"send-text exited {sent.returncode}: {sent.stderr.strip()}"}
+                "why": f"send-text exited {status}: {text.strip()}"}
 
     deadline = time.time() + RELOAD_SETTLE_TIMEOUT
     while time.time() < deadline:

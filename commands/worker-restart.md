@@ -3,9 +3,7 @@ description: DEPRECATED alias for `/supervisor:restart` — restart ONE named se
 argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
-  - Bash(wezterm cli get-text:*)
-  - Bash(wezterm cli send-text:*)
-  - Bash(wezterm cli list:*)
+  - Bash(curl:*)
   - Bash(python3:*)
   - Bash(ls:*)
   - Bash(sort:*)

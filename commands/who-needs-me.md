@@ -2,7 +2,7 @@
 description: Which Claude Code sessions need me right now — permission prompts, open questions, and sessions stuck in one tool call too long — each with a WezTerm pane jump. Read-only on the fleet; writes its own cause tally under ~/.claude/state/who-needs-me/.
 allowed-tools:
   - Bash(python3:*)
-  - Bash(wezterm cli activate-pane:*)
+  - Bash(curl:*)
 argument-hint: "[--stuck-min N]"
 ---
 
@@ -21,7 +21,7 @@ Only cards whose `target` is `operator` appear here. A card the controller addre
 - `Probably stuck` — sessions inside a single tool call longer than the threshold (default 20 min). Usually a PR watch or a build that overran.
 - `Idle` — turn ended, waiting for a prompt. Counted on the last line, never listed individually.
 
-A row ends with the `wezterm cli activate-pane --pane-id N` line **when that pane is provably the session's own**. When it is not, the row is one of two shapes, and the pane column tells them apart:
+A row ends with the `curl -sS -X POST http://localhost:18090/api/1.0/panes/N/activate` line **when that pane is provably the session's own**. When it is not, the row is one of two shapes, and the pane column tells them apart:
 
 - **`[ hst]`** — a headless worker, which owns no pane by construction. The row reads `headless — no pane to jump to; answer with the command below` and then carries an `answer:` line naming the `claude-wrapper attention-answer answer <item_id> --decision allow|deny` command that clears the gate. There is no pane to jump to, so that line is the handover.
 - **`[   ?]`** — a row with no pane *and* nothing to answer (a replayed log row, or one kept because the pane list was unreadable). It reads `unroutable — no pane recorded for this item` and carries no handover: it may be an exited session, and the feed does not claim otherwise.

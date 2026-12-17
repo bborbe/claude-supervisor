@@ -6,12 +6,13 @@ package pkg
 
 import (
 	"context"
-	"encoding/json"
 	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // PaneJoiner resolves a session's pid to the WezTerm pane its terminal is
@@ -19,7 +20,7 @@ import (
 //
 // This is the one piece claude-wrapper did not have. The registry is keyed by pid
 // and WezTerm is keyed by pane id, and the tty is the only value both carry — so
-// the join is pid → tty (`ps`) → pane (`wezterm cli list`). Ported from
+// the join is pid → tty (`ps`) → pane (the claude-wrapper pane list). Ported from
 // `plugin-version-census.py` `wezterm_panes` / `_pid_ttys` / `panes_for_pids`.
 type PaneJoiner interface {
 	// PanesForPIDs returns {pid: pane id} for every pid whose tty has a pane.
@@ -30,19 +31,14 @@ type PaneJoiner interface {
 	PanesForPIDs(ctx context.Context, pids []int) (map[int]string, error)
 }
 
-// NewWeztermPaneJoiner creates a PaneJoiner over the wezterm binary.
-//
-// bin defaults to "wezterm" when empty.
-func NewWeztermPaneJoiner(bin string) PaneJoiner {
-	if bin == "" {
-		bin = "wezterm"
-	}
-	return &weztermPaneJoiner{bin: bin}
+// NewWeztermPaneJoiner creates a PaneJoiner over the claude-wrapper pane list
+// route. The bin argument is retained for the callers' signature and is unused:
+// the wrapper is the single owner of the WezTerm CLI.
+func NewWeztermPaneJoiner(_ string) PaneJoiner {
+	return &weztermPaneJoiner{}
 }
 
-type weztermPaneJoiner struct {
-	bin string
-}
+type weztermPaneJoiner struct{}
 
 // PanesForPIDs performs the two reads and the join.
 func (j *weztermPaneJoiner) PanesForPIDs(
@@ -60,37 +56,27 @@ func (j *weztermPaneJoiner) PanesForPIDs(
 	return JoinPanes(panes, ttys), nil
 }
 
-// panes returns {pane id: tty name} from `wezterm cli list --format json`.
+// panes returns {pane id: tty name} from the claude-wrapper pane list route.
 func (j *weztermPaneJoiner) panes(ctx context.Context) (map[string]string, error) {
-	// #nosec G204 -- j.bin is the configured wezterm binary and the argument
-	// list is fixed.
-	output, err := exec.CommandContext(
-		ctx, j.bin, "cli", "list", "--format", "json",
-	).Output()
+	list, err := paneclient.FromEnv().List(ctx)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "wezterm cli list failed")
+		return nil, errors.Wrapf(ctx, err, "pane list read failed")
 	}
-	return parseWeztermPanes(ctx, output)
+	return paneRecordsToMap(list), nil
 }
 
-// parseWeztermPanes reads the `pane_id` / `tty_name` pairs out of the list JSON.
-func parseWeztermPanes(ctx context.Context, raw []byte) (map[string]string, error) {
-	var rows []struct {
-		PaneID  json.Number `json:"pane_id"`
-		TTYName string      `json:"tty_name"`
-	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return nil, errors.Wrapf(ctx, err, "parse wezterm panes failed")
-	}
+// paneRecordsToMap reads the `pane_id` / `tty_name` pairs out of the route's
+// listing.
+func paneRecordsToMap(rows []paneclient.Pane) map[string]string {
 	panes := make(map[string]string, len(rows))
 	for _, row := range rows {
-		paneID := row.PaneID.String()
+		paneID := strconv.Itoa(row.PaneID)
 		if paneID == "" {
 			continue
 		}
 		panes[paneID] = row.TTYName
 	}
-	return panes, nil
+	return panes
 }
 
 // pidTTYs returns {pid: tty} from `ps`, with the `/dev/` prefix removed so the
