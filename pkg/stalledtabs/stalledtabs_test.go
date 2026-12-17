@@ -184,6 +184,17 @@ func (w *fakeWorld) run(
 	}
 }
 
+// dryRunRefusal is the in-process restart-worker --dry-run seam: it records the same
+// parity call the Python child produced so the captured fixture still compares, while
+// production runs the ported guard without spawning anything.
+func (w *fakeWorld) dryRunRefusal(_ context.Context, sessionID string) (string, int) {
+	w.calls = append(w.calls, parityCall{
+		Script: "restart", Argv: []string{sessionID, "--reason", "lapse", "--dry-run"},
+	})
+	spec, _ := w.control["restart"].(map[string]any)["dry"].(map[string]any)
+	return strings.Join(stringsOf(spec["out"]), "\n"), intOf(spec["rc"])
+}
+
 // pollCard is the in-process attention-ask poll seam: it records the same parity call
 // the Python child produced so the captured fixture still compares, while production
 // runs pkg/attentionaskpoll without spawning anything.
@@ -259,15 +270,15 @@ var _ = ginkgo.Describe("the ported leg", func() {
 
 			world := &fakeWorld{control: specs[0].control}
 			deps := Deps{
-				StateDir:     filepath.Join(root, "state"),
-				RestartPath:  restartPath,
-				AskPath:      askPath,
-				Wrapper:      restartPath,
-				HoldsCmd:     []string{holdsPath},
-				PythonBin:    "python3",
-				SnapshotPath: filepath.Join(root, "fleet-snapshot.json"),
-				Run:          world.run,
-				PollCard:     world.pollCard,
+				StateDir:      filepath.Join(root, "state"),
+				DryRunRefusal: world.dryRunRefusal,
+				AskPath:       askPath,
+				Wrapper:       restartPath,
+				HoldsCmd:      []string{holdsPath},
+				PythonBin:     "python3",
+				SnapshotPath:  filepath.Join(root, "fleet-snapshot.json"),
+				Run:           world.run,
+				PollCard:      world.pollCard,
 			}
 
 			for index, spec := range specs {
