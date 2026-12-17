@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
+	"github.com/bborbe/claude-supervisor/pkg/ownership"
 	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
@@ -76,6 +78,10 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	if opts.release {
 		itemID := stripHST(opts.items[0])
 		ledger.Forget(itemID)
+		if closeErr := ledger.Close(); closeErr != nil {
+			_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+			return ExitRefused
+		}
 		_, _ = fmt.Fprintln(out, mustJSON(map[string]any{"item_id": itemID, "released": true}))
 		return ExitOK
 	}
@@ -117,6 +123,10 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 		item := readItem(loaded.storeBase, loaded.timeout, itemID)
 		if len(item) == 0 && sessionTokenRe.MatchString(itemID) {
 			if opts.answer {
+				if closeErr := ledger.Close(); closeErr != nil {
+					_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+					return ExitRefused
+				}
 				_, _ = fmt.Fprintf(out, "NOT_ANSWERED: %s is a session token, not an item id — re-run the check to list its open items\n", itemID)
 				return ExitNotAnswered
 			}
@@ -144,6 +154,10 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 		}
 		answerArgv := AnswerArgv(verdict, opts.by)
 		if answerArgv == nil {
+			if closeErr := ledger.Close(); closeErr != nil {
+				_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+				return ExitRefused
+			}
 			_, _ = fmt.Fprintf(out, "NOT_ANSWERED: re-check reads %v — %v\n", verdict["verdict"], verdict["why"])
 			return ExitNotAnswered
 		}
@@ -160,6 +174,10 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 			_, _ = fmt.Fprintf(out, "ARM_FAILED: exit %d — the card is still open; the ledger records `failed` so this item stays answerable\n", rc)
 		} else if delivery == "unconfirmed" {
 			_, _ = fmt.Fprintln(out, "ARM_RECORDED: exit 3 — the store accepted the answer; delivery is unconfirmed, so the ledger records `answered` (delivery unconfirmed)")
+		}
+		if closeErr := ledger.Close(); closeErr != nil {
+			_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+			return ExitRefused
 		}
 		return rc
 	}
@@ -213,7 +231,7 @@ func loadInputs(ctx context.Context, selfID string) inputs {
 		live:   pkg.LiveIDs(""),
 		ledger: pkg.ReadSpawnLedger(storeBase, timeout, os.Stderr, nil),
 	}
-	scope := loadScopeModel(selfID)
+	scope := loadScopeModel(ctx, selfID)
 	loaded.goalTitles, loaded.topicTitles, loaded.isFleet = scope.goals, scope.topics, scope.isFleet
 	loaded.scopeAdmit = scope.admit
 	return loaded
@@ -358,19 +376,45 @@ func obsidianRoot() string {
 	return filepath.Join(homeDir(), "Documents", "Obsidian")
 }
 
-func walkStampedPages() (map[string][]string, map[string]string) {
+var (
+	claudeStampRe  = regexp.MustCompile(`(?m)^claude_session_id:\s*["']?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
+	sessionEntryRe = regexp.MustCompile(`(?m)^\s*-\s+session_id:\s*["']?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
+	tasksHeadingRe = regexp.MustCompile(`(?m)^# Tasks\s*$`)
+	nextHeadingRe  = regexp.MustCompile(`(?m)^# `)
+	firstLinkRe    = regexp.MustCompile(`\[\[([^\]|#]+)`)
+)
+
+type pageFile struct {
+	Path  string
+	Dir   string
+	Title string
+	Text  string
+	Front string
+}
+
+func frontmatter(text string) string {
+	if !strings.HasPrefix(text, "---") {
+		return ""
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return ""
+	}
+	return text[3 : 3+end]
+}
+
+func walkPages() []pageFile {
 	root := obsidianRoot()
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
-	index := map[string][]string{}
-	texts := map[string]string{}
+	var pages []pageFile
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		for _, sub := range []string{"25 Tasks", "24 Goals", "23 Topics"} {
+		for _, sub := range []string{"25 Tasks", "24 Goals", "23 Topics", "24 Tasks", "23 Goals", "tasks", "goals", "topics"} {
 			dir := filepath.Join(root, entry.Name(), sub)
 			files, err := os.ReadDir(dir)
 			if err != nil {
@@ -385,28 +429,109 @@ func walkStampedPages() (map[string][]string, map[string]string) {
 				if err != nil {
 					continue
 				}
-				match := stampRe.FindStringSubmatch(string(raw))
-				if match == nil {
-					continue
-				}
-				index[match[1]] = append(index[match[1]], path)
-				texts[path] = string(raw)
+				text := string(raw)
+				pages = append(pages, pageFile{
+					Path: path, Dir: filepath.Base(dir), Title: strings.TrimSuffix(file.Name(), ".md"),
+					Text: text, Front: frontmatter(text),
+				})
 			}
 		}
 	}
-	return index, texts
+	return pages
+}
+
+func taskLinks(text string) []string {
+	match := tasksHeadingRe.FindStringIndex(text)
+	if match == nil {
+		return nil
+	}
+	rest := text[match[1]:]
+	if next := nextHeadingRe.FindStringIndex(rest); next != nil {
+		rest = rest[:next[0]]
+	}
+	var out []string
+	for _, line := range strings.Split(rest, "\n") {
+		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "-") {
+			continue
+		}
+		if links := firstLinkRe.FindAllStringSubmatch(line, -1); len(links) > 0 {
+			out = append(out, strings.TrimSpace(links[0][1]))
+		}
+	}
+	return out
+}
+
+func declaredGoals(text string) []string {
+	var out []string
+	for _, line := range ownership.GoalsSection(text) {
+		trimmed := strings.TrimLeft(line, " \t")
+		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
+			continue
+		}
+		start := strings.Index(line, "[[")
+		if start == -1 {
+			continue
+		}
+		end := -1
+		for _, sep := range []string{"]]", "|", "#"} {
+			if idx := strings.Index(line[start:], sep); idx != -1 {
+				if abs := start + idx; end == -1 || abs < end {
+					end = abs
+				}
+			}
+		}
+		if end == -1 {
+			continue
+		}
+		if target := strings.TrimSpace(line[start+2 : end]); target != "" {
+			out = append(out, target)
+		}
+	}
+	return out
 }
 
 func taskIndex() map[string][]string {
-	index, _ := walkStampedPages()
+	pages := walkPages()
+	if pages == nil {
+		return nil
+	}
+	index := map[string][]string{}
+	for _, page := range pages {
+		if page.Front == "" {
+			continue
+		}
+		ids := map[string]bool{}
+		for _, match := range claudeStampRe.FindAllStringSubmatch(page.Front, -1) {
+			ids[match[1]] = true
+		}
+		if isTaskDir(page.Dir) {
+			for _, match := range sessionEntryRe.FindAllStringSubmatch(page.Front, -1) {
+				ids[match[1]] = true
+			}
+		}
+		for id := range ids {
+			index[id] = append(index[id], page.Path)
+		}
+	}
 	return index
 }
 
-type pageInfo struct {
+func isTaskDir(dir string) bool {
+	return dir == "25 Tasks" || dir == "24 Tasks" || dir == "tasks"
+}
+
+func isGoalDir(dir string) bool {
+	return dir == "24 Goals" || dir == "23 Goals" || dir == "goals"
+}
+
+func isTopicDir(dir string) bool {
+	return dir == "23 Topics" || dir == "topics"
+}
+
+type pageEntry struct {
 	Title string
-	Dir   string
+	Kind  string
 	Goals []string
-	Tasks []string
 }
 
 type scopeModel struct {
@@ -414,96 +539,174 @@ type scopeModel struct {
 	goals     []string
 	topics    []string
 	ownTitles map[string]bool
-	pages     map[string][]pageInfo
+	pages     map[string][]pageEntry
 	isFleet   bool
 	manager   bool
+	reason    string
 }
 
-func loadScopeModel(selfID string) *scopeModel {
-	index, texts := walkStampedPages()
-	model := &scopeModel{selfID: selfID, ownTitles: map[string]bool{}, pages: map[string][]pageInfo{}}
-	if index == nil {
+func addSessionEntry(sessions map[string][]pageEntry, sid string, entry pageEntry) {
+	for _, existing := range sessions[sid] {
+		if existing.Title == entry.Title {
+			return
+		}
+	}
+	sessions[sid] = append(sessions[sid], entry)
+}
+
+func ownerCheck(ctx context.Context, selfID string) (bool, string) {
+	ownershipVerdict := pkg.OfSession(ctx, pkg.DefaultOwnershipProbes(), selfID, "", "")
+	if ownershipVerdict.Verdict == pkg.OwnershipNotOwner {
+		return false, ownershipVerdict.Reason
+	}
+	return true, ""
+}
+
+func loadScopeModel(ctx context.Context, selfID string) *scopeModel {
+	model := &scopeModel{selfID: selfID, ownTitles: map[string]bool{}, pages: map[string][]pageEntry{}}
+	pages := walkPages()
+	if pages == nil {
 		return model
 	}
-	var allGoals []string
-	for sid, paths := range index {
-		for _, path := range paths {
-			dir := filepath.Base(filepath.Dir(path))
-			title := strings.TrimSuffix(filepath.Base(path), ".md")
-			text := texts[path]
-			info := pageInfo{Title: title, Dir: dir}
-			switch dir {
-			case "24 Goals":
-				allGoals = append(allGoals, title)
-				info.Tasks = wikilinksInSection(text, "## Tasks")
-			case "23 Topics":
-				info.Goals = wikilinksInSection(text, "## Goals")
-			case "25 Tasks":
-				info.Goals = wikilinksInLine(text, "goals:")
-			}
-			model.pages[sid] = append(model.pages[sid], info)
-		}
-	}
-	entries := model.pages[selfID]
-	var goalPages, topicPages []pageInfo
-	for _, entry := range entries {
-		if entry.Dir == "24 Goals" {
-			goalPages = append(goalPages, entry)
-		} else if entry.Dir == "23 Topics" {
-			topicPages = append(topicPages, entry)
-		}
-	}
-	switch {
-	case len(goalPages) > 0:
-		for _, entry := range goalPages {
-			model.goals = append(model.goals, entry.Title)
-		}
-		model.manager = true
-	case len(topicPages) > 0:
-		for _, entry := range topicPages {
-			model.topics = append(model.topics, entry.Title)
-			model.goals = append(model.goals, entry.Goals...)
-		}
-		model.manager = true
-	case isFleetManager(selfID):
-		model.isFleet = true
-		model.manager = true
-		model.goals = allGoals
-	case len(entries) > 0:
-		model.ownTitles[entries[0].Title] = true
-		model.goals = append(model.goals, entries[0].Goals...)
-	}
-	model.goals = unique(model.goals)
-	model.topics = unique(model.topics)
-	for _, goal := range model.goals {
-		model.ownTitles[goal] = true
-	}
-	for _, topic := range model.topics {
-		model.ownTitles[topic] = true
-	}
-	for _, entries := range model.pages {
-		for _, entry := range entries {
-			if entry.Dir != "25 Tasks" {
+	sessions := map[string][]pageEntry{}
+	goalTasks := map[string]map[string]bool{}
+	declaring := map[string]map[string]bool{}
+	managers := map[string][]string{}
+	topics := map[string]map[string]bool{}
+	topicManagers := map[string][]string{}
+	allGoalsSet := map[string]bool{}
+	for _, page := range pages {
+		switch {
+		case isTaskDir(page.Dir):
+			if page.Front == "" {
 				continue
 			}
-			for _, goal := range entry.Goals {
-				if contains(model.goals, goal) {
-					model.ownTitles[entry.Title] = true
+			declared := goalsdeclaration.GoalNames(page.Front)
+			entry := pageEntry{Title: page.Title, Kind: "task", Goals: declared}
+			for _, goal := range declared {
+				if declaring[goal] == nil {
+					declaring[goal] = map[string]bool{}
 				}
+				declaring[goal][page.Title] = true
 			}
-			for _, goal := range model.goals {
-				for _, goalEntry := range model.pages[selfID] {
-					if goalEntry.Dir == "24 Goals" && goalEntry.Title == goal && contains(goalEntry.Tasks, entry.Title) {
-						model.ownTitles[entry.Title] = true
+			if match := claudeStampRe.FindStringSubmatch(page.Front); match != nil {
+				addSessionEntry(sessions, match[1], entry)
+			}
+			for _, match := range sessionEntryRe.FindAllStringSubmatch(page.Front, -1) {
+				addSessionEntry(sessions, match[1], entry)
+			}
+		case isGoalDir(page.Dir):
+			allGoalsSet[page.Title] = true
+			if goalTasks[page.Title] == nil {
+				goalTasks[page.Title] = map[string]bool{}
+			}
+			for _, task := range taskLinks(page.Text) {
+				goalTasks[page.Title][task] = true
+			}
+			if match := claudeStampRe.FindStringSubmatch(page.Front); match != nil {
+				managers[match[1]] = append(managers[match[1]], page.Title)
+			}
+		case isTopicDir(page.Dir):
+			if topics[page.Title] == nil {
+				topics[page.Title] = map[string]bool{}
+			}
+			for _, goal := range declaredGoals(page.Text) {
+				topics[page.Title][goal] = true
+			}
+			if match := claudeStampRe.FindStringSubmatch(page.Front); match != nil {
+				topicManagers[match[1]] = append(topicManagers[match[1]], page.Title)
+			}
+		}
+	}
+	allGoals := make([]string, 0, len(allGoalsSet))
+	for goal := range allGoalsSet {
+		allGoals = append(allGoals, goal)
+	}
+	sort.Strings(allGoals)
+	canon := map[string]string{}
+	for _, goal := range allGoals {
+		canon[strings.ToLower(goal)] = goal
+	}
+	model.pages = sessions
+
+	if titles, ok := managers[selfID]; ok {
+		stamped := unique(titles)
+		if owned, reason := ownerCheck(ctx, selfID); !owned {
+			model.reason = fmt.Sprintf("session %s is stamped as the manager of %s but is not an owner (%s)", shortID(selfID), strings.Join(stamped, ", "), reason)
+		} else {
+			model.goals = stamped
+			model.manager = true
+		}
+	} else if titles, ok := topicManagers[selfID]; ok {
+		stamped := unique(titles)
+		if owned, reason := ownerCheck(ctx, selfID); !owned {
+			model.reason = fmt.Sprintf("session %s is stamped as the manager of topic %s but is not an owner (%s)", shortID(selfID), strings.Join(stamped, ", "), reason)
+		} else {
+			model.topics = stamped
+			var memberGoals []string
+			for _, topic := range stamped {
+				for goal := range topics[topic] {
+					if canonical, ok := canon[strings.ToLower(goal)]; ok {
+						memberGoals = append(memberGoals, canonical)
+					} else {
+						memberGoals = append(memberGoals, goal)
 					}
 				}
 			}
+			model.goals = unique(memberGoals)
+			model.manager = true
 		}
+	} else if isFleetManager(selfID) {
+		model.goals = allGoals
+		model.manager = true
+		model.isFleet = true
+	} else {
+		entries := sessions[selfID]
+		titles := map[string]bool{}
+		for _, entry := range entries {
+			titles[entry.Title] = true
+		}
+		switch {
+		case len(titles) == 0:
+			model.reason = fmt.Sprintf("session %s is stamped on no task or goal page", shortID(selfID))
+		case len(titles) > 1:
+			model.reason = fmt.Sprintf("session %s is stamped on %d pages", shortID(selfID), len(titles))
+		case entries[0].Kind == "goal":
+			model.goals = []string{entries[0].Title}
+		default:
+			model.ownTitles[entries[0].Title] = true
+			model.goals = append(model.goals, entries[0].Goals...)
+		}
+	}
+	model.goals = unique(model.goals)
+	model.topics = unique(model.topics)
+	if model.reason == "" {
+		for _, topic := range model.topics {
+			model.ownTitles[topic] = true
+		}
+		for _, goal := range model.goals {
+			model.ownTitles[goal] = true
+			for task := range goalTasks[goal] {
+				model.ownTitles[task] = true
+			}
+			for task := range declaring[goal] {
+				model.ownTitles[task] = true
+			}
+		}
+		if len(model.ownTitles) == 0 {
+			model.reason = fmt.Sprintf("session %s resolves to a page with no tasks", shortID(selfID))
+		}
+	}
+	if model.reason != "" {
+		model.manager = false
 	}
 	return model
 }
 
 func (m *scopeModel) admit(producer, target string) (bool, string) {
+	if m.reason != "" {
+		return false, "scope unresolved: " + m.reason
+	}
 	if !m.manager {
 		return false, "not a manager session — no goal or topic page names " + shortID(m.selfID)
 	}
@@ -559,46 +762,6 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
-}
-
-func wikilinksInSection(text, heading string) []string {
-	lines := strings.Split(text, "\n")
-	collecting := false
-	var collected []string
-	for _, line := range lines {
-		if strings.TrimSpace(line) == heading {
-			collecting = true
-			continue
-		}
-		if collecting {
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
-				break
-			}
-			collected = append(collected, line)
-		}
-	}
-	if len(collected) == 0 {
-		return nil
-	}
-	return allWikilinks(strings.Join(collected, "\n"))
-}
-func wikilinksInLine(text, prefix string) []string {
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, prefix) {
-			return allWikilinks(line)
-		}
-	}
-	return nil
-}
-
-func allWikilinks(text string) []string {
-	var out []string
-	for _, match := range wikilinkRe.FindAllStringSubmatch(text, -1) {
-		if len(match) > 1 {
-			out = append(out, strings.TrimSpace(match[1]))
-		}
-	}
-	return out
 }
 
 func unique(values []string) []string {

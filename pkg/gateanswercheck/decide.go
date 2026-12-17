@@ -263,6 +263,8 @@ func Decide(in DecideInput) map[string]any {
 		target, _ := in.Item["target"].(string)
 		if admit, reason := in.ScopeAdmission(producer, target); admit {
 			own, why = true, "in this manager's subject — "+reason
+		} else {
+			why = why + "; " + reason
 		}
 	}
 	if !own {

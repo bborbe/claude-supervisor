@@ -80,10 +80,10 @@ func LedgerDir() string {
 		return defaultDir
 	}
 	expanded := expandHome(value, home)
-	real := realOrSelf(expanded)
+	real := filepath.Clean(resolveReal(expanded))
 	roots := []string{
-		realOrSelf(filepath.Join(home, ".claude", "state")),
-		realOrSelf(filepath.Join(xdg, "claude-supervisor")),
+		filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))),
+		filepath.Clean(resolveReal(filepath.Join(xdg, "claude-supervisor"))),
 	}
 	for _, root := range roots {
 		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
@@ -336,7 +336,12 @@ func OpenLedger(path string) (*Ledger, error) {
 	data, readErr := os.ReadFile(path) // #nosec G304 -- a UUID-keyed path.
 	if readErr != nil && os.IsNotExist(readErr) && os.Getenv("SUPERVISOR_GATE_ANSWER_DIR") == "" {
 		legacy := filepath.Join(mustHomeDir(), ".claude", "state", "gate-answer", filepath.Base(path))
-		if legacyData, legacyErr := os.ReadFile(legacy); legacyErr == nil { // #nosec G304 -- a UUID-keyed path.
+		if info, statErr := os.Stat(legacy); statErr == nil && !info.IsDir() {
+			legacyData, legacyErr := os.ReadFile(legacy) // #nosec G304 -- a UUID-keyed path.
+			if legacyErr != nil {
+				ledger.Items = nil
+				return ledger, nil
+			}
 			data, readErr = legacyData, nil
 		}
 	}
@@ -475,6 +480,10 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 	if opts.release {
 		itemID := stripHST(opts.items[0])
 		ledger.Forget(itemID)
+		if closeErr := ledger.Close(); closeErr != nil {
+			_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+			return ExitRefused
+		}
 		_, _ = fmt.Fprintln(out, mustJSON(map[string]any{"item_id": itemID, "released": true}))
 		return ExitOK
 	}
@@ -543,6 +552,10 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 				_, _ = fmt.Fprintf(out, "ARM_FAILED: exit %d — the card is still open; the ledger records `failed` so this item stays answerable\n", rc)
 			} else if delivery == "unconfirmed" {
 				_, _ = fmt.Fprintln(out, "ARM_RECORDED: exit 3 — the store accepted the answer; delivery is unconfirmed, so the ledger records `answered` (delivery unconfirmed)")
+			}
+			if closeErr := ledger.Close(); closeErr != nil {
+				_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+				return ExitRefused
 			}
 			return rc
 		}

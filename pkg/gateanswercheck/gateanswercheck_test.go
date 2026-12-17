@@ -718,3 +718,30 @@ var _ = ginkgo.Describe("Decide", func() {
 		}))
 	})
 })
+
+var _ = ginkgo.Describe("RunsScriptFile", func() {
+	ginkgo.It("catches script files and wrappers", func() {
+		for _, cmd := range []string{
+			"bash x.sh", "sh ./run.sh", "python3 tool.py", "python3 -m pytest", "./x",
+			"cd /work/repo && ./build", "node scripts/a.mjs", "env FOO=1 python3 f.py",
+			"ls && /work/repo/scripts/do.sh", "echo $(python3 g.py)",
+			"python3 - <<'EOF'\nprint(1)\nEOF",
+			"bash -c './evil.sh'", "sh -c 'sh x.sh'", "ls; bash -c ./x.sh",
+			"python3 -c 'exec(open(\"f.py\").read())'", "python3 -c 'import evil'",
+			"node -e 'require(\"./x\")'", "bash<x.sh", "xargs bash < list",
+			"xargs -I{} sh {}", "find . -name '*.sh' -exec sh {} \\;", "find . -execdir ./x \\;",
+			"env -S 'python3 f.py'", "uv run tool.py", "npx some-tool",
+			"git -c alias.x='!sh x.sh' x", "git -c core.pager='!./p' log",
+		} {
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeTrue(), cmd)
+		}
+	})
+	ginkgo.It("allows inline programs and plain commands", func() {
+		for _, cmd := range []string{
+			"ls -la /tmp", "bash -c 'ls -la /tmp'", "git -C /work/repo status", "jq . f.json",
+			"/usr/bin/git log", "xargs -n 1 grep foo", "find . -name '*.md'",
+		} {
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeFalse(), cmd)
+		}
+	})
+})

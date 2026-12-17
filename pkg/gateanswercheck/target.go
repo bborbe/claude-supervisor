@@ -43,13 +43,13 @@ func WriteTargetRefusal(tool string, input map[string]any, cwd string) string {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(cwd, target)
 	}
-	target = resolveReal(target)
+	target = filepath.Clean(resolveReal(target))
 	claudeDir := resolveReal(filepath.Join(home, ".claude"))
 	if target == claudeDir || strings.HasPrefix(target, claudeDir+string(os.PathSeparator)) {
 		return "write into ~/.claude is operator-only"
 	}
-	for _, root := range []string{resolveReal(cwd), resolveReal("/tmp")} {
-		if root == "/" {
+	for _, root := range []string{filepath.Clean(resolveReal(cwd)), filepath.Clean(resolveReal("/tmp"))} {
+		if root == "/" || root == "." {
 			continue
 		}
 		if target == root || strings.HasPrefix(target, root+string(os.PathSeparator)) {
@@ -78,7 +78,7 @@ func CommandMismatch(tool string, cardInput, parkInput map[string]any, payload s
 	if fmt.Sprint(displayed) == fmt.Sprint(parked) {
 		return ""
 	}
-	if len(payload) >= CardPayloadCap {
+	if runesLen(payload) >= CardPayloadCap {
 		return fmt.Sprintf("card payload truncated at %d runes — cannot verify it names this park's %s",
 			CardPayloadCap, field)
 	}
@@ -120,20 +120,26 @@ func resolveReal(path string) string {
 	if err == nil {
 		path = abs
 	}
-	cur := path
-	var tail []string
-	for {
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				real = filepath.Join(real, tail[i])
-			}
-			return real
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return path
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
+	clean := filepath.Clean(path)
+	if clean == string(filepath.Separator) {
+		return clean
 	}
+	parts := strings.Split(strings.TrimPrefix(clean, string(filepath.Separator)), string(filepath.Separator))
+	current := string(filepath.Separator)
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			current = filepath.Dir(current)
+			continue
+		}
+		candidate := filepath.Join(current, part)
+		if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+			current = resolved
+			continue
+		}
+		current = candidate
+	}
+	return current
 }

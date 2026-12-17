@@ -165,6 +165,9 @@ func inlineProgramIndex(argv []string, letters string) int {
 }
 
 func inlineBodySafe(body string, entries []permissiontier.AllowlistEntry, depth int) bool {
+	if entries == nil {
+		entries = loadAllowlist()
+	}
 	reading := permissiontier.TierFor("Bash", map[string]any{"command": body}, entries, permissiontier.Context{})
 	return reading.Tier == "allowlist" && !runsScriptFileDepth(body, entries, depth+1)
 }
