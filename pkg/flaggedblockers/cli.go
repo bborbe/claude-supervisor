@@ -332,7 +332,7 @@ func ReadSlot(deps MainDeps) *Slot {
 	if value, ok := countValue.(int); ok {
 		count = &value
 	}
-	target := one([]string{"python3", filepath.Join(deps.ScriptsDir, "worker-target.py")})
+	target := one([]string{deps.WrapperBin, "worker-target"})
 	return &Slot{Count: count, Target: target}
 }
 
