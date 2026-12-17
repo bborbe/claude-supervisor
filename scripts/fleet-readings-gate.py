@@ -105,7 +105,7 @@ import sys
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_PREDISPATCH = os.path.join(_HERE, "manager-predispatch.py")
+_PREDISPATCH = os.path.join(_HERE, "predispatch-api.py")
 DEFAULT_PLUGIN_ROOT = os.path.dirname(_HERE)
 
 DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
@@ -172,7 +172,7 @@ def _load(name: str, path: str):
 
 
 def _predispatch():
-    return _load("manager_predispatch", _PREDISPATCH)
+    return _load("predispatch_api", _PREDISPATCH)
 
 
 def _sha(text: str) -> str:

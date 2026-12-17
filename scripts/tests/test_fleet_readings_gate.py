@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,16 @@ from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "fleet-readings-gate.py")
+
+
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="predispatch-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
 
 TASK_TEMPLATE = """---
 status: {status}

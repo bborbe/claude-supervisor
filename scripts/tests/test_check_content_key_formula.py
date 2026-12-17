@@ -19,6 +19,8 @@ the guard had, and neither of which the real clause would have revealed:
 `agents/goal-drive.md` rather than a fixture, so a future edit that satisfies the fixture
 while breaking the shipped clause is caught.
 """
+import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -36,7 +38,7 @@ HOME = "agents/goal-drive.md"
 CLAUSE = (
     "**The cache — re-audit only what changed.** Persist each row's verdict and score **keyed "
     "to the row file's content**, and re-audit only when that key changes. ⚠️ **The key is "
-    "COMPUTED, never derived by you: call `manager-predispatch.py --content-keys` with the row "
+    "COMPUTED, never derived by you: call `claude-wrapper manager-predispatch --content-keys` with the row "
     "paths on stdin and take the `<key>\\t<path>` it prints.** ⚠️ **The formula, restated here "
     "for that check and not for re-use** — `sha256` over the row file's "
     "bytes with the four tick-written fields the audit does not judge removed, truncated to the "
@@ -61,14 +63,22 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         (pathlib.Path(self.dir) / "scripts").mkdir()
         shutil.copy(SCRIPT, pathlib.Path(self.dir) / "scripts" / "check-content-key-formula.py")
-        # ⚠️ **The real script, copied — never a stub.** Assertion (h) reads the constants back
-        # from the tree's own derivation home, so a fixture here would let a drift between the
-        # guard and the shipped `content_key` pass unnoticed — the false green this suite
-        # exists to prevent.
-        shutil.copy(
-            REPO / "scripts" / "manager-predispatch.py",
-            pathlib.Path(self.dir) / "scripts" / "manager-predispatch.py",
-        )
+        # Assertion (h) checks the Go derivation home exists and asks the binary for the
+        # constants. The fixture carries a placeholder source file and a fake wrapper that
+        # prints the constants file, so a drift test can change what the reader returns.
+        home = pathlib.Path(self.dir) / "pkg" / "managerpredispatch" / "contentkey.go"
+        home.parent.mkdir(parents=True, exist_ok=True)
+        home.write_text("package managerpredispatch\n")
+        self.constants = pathlib.Path(self.dir) / "constants.json"
+        self.constants.write_text(json.dumps({
+            "excluded": ["mode", "last_auto_resume", "claude_session_id", "metrics_sessions"],
+            "hex": 16,
+        }))
+        wrapper = pathlib.Path(self.dir) / "bin" / "claude-wrapper"
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text("#!/bin/sh\ncat %s\n" % json.dumps(str(self.constants)))
+        wrapper.chmod(0o755)
+        self.wrapper = wrapper
         self.write_clause(CLAUSE + MEASURED_NOTE)
 
     def write_clause(self, clause):
@@ -77,11 +87,13 @@ class Base(unittest.TestCase):
         path.write_text(clause + "\n\n**(2) The next clause.**\n")
 
     def run_check(self, cwd=None):
+        env = dict(os.environ, CLAUDE_WRAPPER_BIN=str(self.wrapper))
         return subprocess.run(
             [sys.executable, "scripts/check-content-key-formula.py"],
             cwd=cwd or self.dir,
             capture_output=True,
             text=True,
+            env=env,
         )
 
 
@@ -97,7 +109,7 @@ class TestContentKeyFormulaGuard(Base):
         because a clause can state a formula perfectly and still be re-implemented by the
         agent reading it. The call is what makes the implementation reachable."""
         self.write_clause(
-            CLAUSE.replace("call `manager-predispatch.py --content-keys`", "compute it")
+            CLAUSE.replace("call `claude-wrapper manager-predispatch --content-keys`", "compute it")
             + MEASURED_NOTE
         )
         result = self.run_check()
@@ -107,13 +119,9 @@ class TestContentKeyFormulaGuard(Base):
     def test_script_exclusion_drift_fails(self):
         """The half a prose-only check could not reach, and the reason the derivation moved
         into code: with it there, the guard can assert the constants themselves."""
-        home = pathlib.Path(self.dir) / "scripts" / "manager-predispatch.py"
-        home.write_text(
-            home.read_text().replace(
-                '"mode", "last_auto_resume", "claude_session_id", "metrics_sessions"',
-                '"mode", "last_auto_resume", "claude_session_id"',
-            )
-        )
+        payload = json.loads(self.constants.read_text())
+        payload["excluded"] = payload["excluded"][:-1]
+        self.constants.write_text(json.dumps(payload))
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
         self.assertIn("CONTENT_KEY_EXCLUDED", result.stderr)

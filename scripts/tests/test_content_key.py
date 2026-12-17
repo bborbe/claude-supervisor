@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the verdicts cache's content-key derivation (`manager-predispatch.py`).
+"""Tests for the verdicts cache's content-key derivation (`pkg/managerpredispatch`).
 
 `content_key` is the single home of a derivation that used to live only as **prose**, in
 `agents/goal-drive.md` clause (1). The drive leg is an agent, so every leg re-implemented
@@ -23,7 +23,7 @@ Each case guards a defect the derivation has actually shipped or was filed again
     `metrics_sessions` is written as a multi-line YAML block, and its `- session_id:`
     entries carry a uuid that changes on every worker run. A key-line-only deletion leaves
     those entries in the key and the exclusion buys nothing.
-  * **the hash is over RAW BYTES** — a parse-and-re-serialise route agrees with the byte
+  * **the hash is over RAW BYTES** — a parse-and-re-serialize route agrees with the byte
     route on the fixtures everyone writes and disagrees on the ones that matter (CRLF, a
     trailing newline, a quoted value), so one case asserts a body-whitespace change moves
     the key.
@@ -33,22 +33,29 @@ Run: python3 -m unittest discover -s scripts/tests -v
 
 import importlib.util
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_SCRIPT = os.path.join(os.path.dirname(_HERE), "manager-predispatch.py")
+_CLIENT = os.path.join(os.path.dirname(_HERE), "predispatch-api.py")
 
-_spec = importlib.util.spec_from_file_location("manager_predispatch", _SCRIPT)
-mp = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(mp)
 
-#: A row file carrying all four excluded fields, one of them as a multi-line block, plus the
-#: two fields the clause deliberately keeps. Deliberately *not* minimal: a fixture without a
-#: continuation block cannot fail the block-extent case, and a fixture without `phase:`
-#: cannot fail the phase case.
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="content-key-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+
+_spec = importlib.util.spec_from_file_location("predispatch_api", _CLIENT)
+pa = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pa)
+
 ROW = """---
 task_identifier: 11111111-2222-3333-4444-555555555555
 status: in_progress
@@ -89,7 +96,7 @@ class ContentKeyTest(unittest.TestCase):
         return path
 
     def key_of(self, text):
-        return mp.content_key(self.write(text))
+        return pa.content_key(self.write(text))
 
     # -- the key is a function of the bytes, and nothing else ----------------------------
 
@@ -142,7 +149,7 @@ class ContentKeyTest(unittest.TestCase):
     # -- raw bytes, not a YAML round-trip ------------------------------------------------
 
     def test_body_whitespace_moves_the_key(self):
-        """A parse-and-re-serialise route normalises this away; the clause forbids it, and
+        """A parse-and-re-serialize route normalises this away; the clause forbids it, and
         the two routes disagree on CRLF, on a trailing newline, and on quoted values."""
         self.assertNotEqual(self.key_of(ROW), self.key_of(ROW.replace("Body line one.", "Body line one. ")))
 
@@ -154,7 +161,8 @@ class ContentKeyTest(unittest.TestCase):
         a = self.write(ROW, "a.md")
         b = self.write(ROW.replace("phase: planning", "phase: execution"), "b.md")
         out = subprocess.run(
-            [sys.executable, _SCRIPT, "--vault", self._tmp.name, "--subject", "smoke", "--content-keys"],
+            [os.environ["CLAUDE_WRAPPER_BIN"], "manager-predispatch",
+             "--vault", self._tmp.name, "--subject", "smoke", "--content-keys"],
             input=f"{b}\n{a}\n",
             capture_output=True,
             text=True,
@@ -162,14 +170,15 @@ class ContentKeyTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         lines = out.stdout.strip().splitlines()
         self.assertEqual([ln.split("\t", 1)[1] for ln in lines], [b, a])
-        self.assertEqual(lines[0].split("\t", 1)[0], mp.content_key(b))
+        self.assertEqual(lines[0].split("\t", 1)[0], pa.content_key(b))
 
     def test_cli_reports_an_unreadable_path_rather_than_skipping_it(self):
         """⚠️ **A silently dropped row is indistinguishable, to the caller, from one that was
         never passed** — which is the omission this mode exists to remove."""
         missing = os.path.join(self._tmp.name, "nope.md")
         out = subprocess.run(
-            [sys.executable, _SCRIPT, "--vault", self._tmp.name, "--subject", "smoke", "--content-keys"],
+            [os.environ["CLAUDE_WRAPPER_BIN"], "manager-predispatch",
+             "--vault", self._tmp.name, "--subject", "smoke", "--content-keys"],
             input=f"{missing}\n",
             capture_output=True,
             text=True,
