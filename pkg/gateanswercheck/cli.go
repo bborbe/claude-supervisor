@@ -120,8 +120,8 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 
 	for _, raw := range opts.items {
 		itemID := stripHST(raw)
-		item := readItem(loaded.storeBase, loaded.timeout, itemID)
-		if len(item) == 0 && sessionTokenRe.MatchString(itemID) {
+		item, itemOK := readItem(loaded.storeBase, loaded.timeout, itemID)
+		if itemOK && len(item) == 0 && sessionTokenRe.MatchString(itemID) {
 			if opts.answer {
 				if closeErr := ledger.Close(); closeErr != nil {
 					_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
@@ -315,16 +315,19 @@ func httpGetJSON(url string, timeout time.Duration) (any, int, bool) {
 	return body, resp.StatusCode, true
 }
 
-func readItem(storeBase string, timeout time.Duration, itemID string) map[string]any {
-	body, _, ok := httpGetJSON(storeBase+"/api/1.0/attention/"+itemID, timeout)
+func readItem(storeBase string, timeout time.Duration, itemID string) (map[string]any, bool) {
+	body, status, ok := httpGetJSON(storeBase+"/api/1.0/attention/"+itemID, timeout)
 	if !ok {
-		return nil
+		return nil, false
+	}
+	if status == http.StatusNotFound {
+		return map[string]any{}, true
 	}
 	record, ok := body.(map[string]any)
 	if !ok {
-		return nil
+		return nil, false
 	}
-	return record
+	return record, true
 }
 
 func readSessions(wrapperBase string, timeout time.Duration) []map[string]any {

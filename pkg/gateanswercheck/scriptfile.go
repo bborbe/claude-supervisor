@@ -62,8 +62,59 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 	return false
 }
 
+func splitShellWords(segment string) []string {
+	var words []string
+	var buf strings.Builder
+	var quote rune
+	inWord := false
+	runes := []rune(segment)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch quote {
+		case 0:
+			switch {
+			case r == ' ' || r == '\t' || r == '\n':
+				if inWord {
+					words = append(words, buf.String())
+					buf.Reset()
+					inWord = false
+				}
+			case r == '\'' || r == '"':
+				quote = r
+				inWord = true
+			case r == '\\' && i+1 < len(runes):
+				i++
+				buf.WriteRune(runes[i])
+				inWord = true
+			default:
+				buf.WriteRune(r)
+				inWord = true
+			}
+		case '\'':
+			if r == '\'' {
+				quote = 0
+			} else {
+				buf.WriteRune(r)
+			}
+		case '"':
+			if r == '"' {
+				quote = 0
+			} else if r == '\\' && i+1 < len(runes) {
+				i++
+				buf.WriteRune(runes[i])
+			} else {
+				buf.WriteRune(r)
+			}
+		}
+	}
+	if inWord {
+		words = append(words, buf.String())
+	}
+	return words
+}
+
 func wrapperOperandTakesValue(segment string) bool {
-	fields := strings.Fields(segment)
+	fields := splitShellWords(segment)
 	i := 0
 	for i < len(fields) && assignmentRe.MatchString(fields[i]) {
 		i++
@@ -194,8 +245,11 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if interpreterWords[base] {
 		letters := "c"
-		if base == "node" || base == "deno" || base == "bun" || base == "perl" || base == "ruby" || base == "php" {
+		switch base {
+		case "node", "deno", "bun", "perl", "ruby":
 			letters = "e"
+		case "php":
+			letters = "r"
 		}
 		if attachedInlineProgram(argv, letters) {
 			return true
@@ -221,18 +275,34 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
 }
 
+var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
+
 func attachedInlineProgram(argv []string, letters string) bool {
-	for _, arg := range argv[1:] {
-		if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") || len(arg) <= 2 {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if strings.HasPrefix(arg, "--") {
+			name := arg
+			if idx := strings.Index(arg, "="); idx >= 0 {
+				name = arg[:idx]
+				if longInlineOptions[name] {
+					return true
+				}
+			}
+			if longInlineOptions[name] && i+1 < len(argv) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || len(arg) <= 2 {
 			continue
 		}
 		body := arg[1:]
-		for i := 0; i < len(body); i++ {
-			ch := body[i]
+		for j := 0; j < len(body); j++ {
+			ch := body[j]
 			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
 				break
 			}
-			if strings.ContainsRune(letters, rune(ch)) {
+			if strings.ContainsRune(letters, rune(strings.ToLower(string(ch))[0])) {
 				return true
 			}
 		}
@@ -243,7 +313,17 @@ func attachedInlineProgram(argv []string, letters string) bool {
 func inlineProgramIndex(argv []string, letters string) int {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
-		if shortFlagRe.MatchString(arg) && strings.Contains(letters, string(arg[len(arg)-1])) {
+		if strings.HasPrefix(arg, "--") {
+			name := arg
+			if idx := strings.Index(arg, "="); idx >= 0 {
+				name = arg[:idx]
+			}
+			if longInlineOptions[name] && i+1 < len(argv) {
+				return i + 1
+			}
+			continue
+		}
+		if shortFlagRe.MatchString(arg) && strings.Contains(letters, strings.ToLower(string(arg[len(arg)-1]))) {
 			return i + 1
 		}
 	}

@@ -756,7 +756,7 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 			"node -e 'require(\"./x\")'", "bash<x.sh", "xargs bash < list",
 			"xargs -I{} sh {}", "find . -name '*.sh' -exec sh {} \\;", "find . -execdir ./x \\;",
 			"env -S 'python3 f.py'", "uv run tool.py", "npx some-tool",
-			"git -c alias.x='!sh x.sh' x", "git -c core.pager='!./p' log", "env>out bash x.sh", "bash -c'./evil.sh'", "python3 -c'import os'", "env -u FOO python3 f.py", "timeout -s KILL 30 python3 f.py", "nice -n 10 python3 f.py", "stdbuf -oL python3 f.py", "setsid bash x.sh", "env FOO=1 timeout 10 python3 f.py",
+			"git -c alias.x='!sh x.sh' x", "git -c core.pager='!./p' log", "env>out bash x.sh", "bash -c'./evil.sh'", "python3 -c'import os'", "env -u FOO python3 f.py", "timeout -s KILL 30 python3 f.py", "nice -n 10 python3 f.py", "stdbuf -oL python3 f.py", "setsid bash x.sh", "env FOO=1 timeout 10 python3 f.py", "env '-u' FOO python3 f.py", "timeout '-s' KILL 30 python3 f.py", "node --eval='require(\"x\")'", "perl -E'print 1'", "php -r'echo 1;'",
 		} {
 			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, allowlist())).To(gomega.BeTrue(), cmd)
 		}
@@ -798,6 +798,34 @@ var _ = ginkgo.Describe("path confinement and ceiling edges", func() {
 })
 
 var _ = ginkgo.Describe("Main", func() {
+	ginkgo.It("treats an unreadable store as unreadable, not as a 404 session token", func() {
+		selfID := "11111111-1111-4111-8111-111111111111"
+		tmp := ginkgo.GinkgoT().TempDir()
+		store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		defer store.Close()
+		wrapper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		defer wrapper.Close()
+		ginkgo.GinkgoT().Setenv("CLAUDE_CODE_SESSION_ID", selfID)
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", store.URL)
+		ginkgo.GinkgoT().Setenv("CLAUDE_WRAPPER_URL", wrapper.URL)
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", filepath.Join(tmp, "obsidian"))
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", filepath.Join(tmp, "state"))
+		holds := filepath.Join(tmp, "holds.json")
+		gomega.Expect(os.WriteFile(holds, []byte(`{"holds":{}}`), 0o600)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS", holds)
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", "")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WORKER_MANAGER_DIR", filepath.Join(tmp, "wm"))
+		var stdout, stderr bytes.Buffer
+		code := gateanswercheck.Main(context.Background(),
+			[]string{"--self", selfID, "--item", "abcdef12"}, &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"verdict":"skip"`))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("store unreadable"))
+	})
 	ginkgo.It("answers a real pick card through the HTTP store and vault walk", func() {
 		selfID := "11111111-1111-4111-8111-111111111111"
 		producer := "22222222-2222-4222-8222-222222222222"
