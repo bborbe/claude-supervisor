@@ -59,7 +59,7 @@ import sys
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_PREDISPATCH = os.path.join(_HERE, "manager-predispatch.py")
+_PREDISPATCH = os.path.join(_HERE, "predispatch-api.py")
 
 DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
     os.environ.get("XDG_STATE_HOME") or "~/.local/state",
@@ -82,8 +82,8 @@ TERMINAL_STATUSES = ("completed", "aborted")
 
 
 def _load_predispatch():
-    """Load `manager-predispatch.py` by path — its filename is hyphenated."""
-    spec = importlib.util.spec_from_file_location("manager_predispatch", _PREDISPATCH)
+    """Load the Go `manager-predispatch --api` client by path — its filename is hyphenated."""
+    spec = importlib.util.spec_from_file_location("predispatch_api", _PREDISPATCH)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {_PREDISPATCH}")
     mod = importlib.util.module_from_spec(spec)

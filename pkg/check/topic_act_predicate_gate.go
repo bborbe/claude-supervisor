@@ -16,8 +16,12 @@ const (
 	// topicActGateAct is the one file that may carry the per-goal gate.
 	topicActGateAct = "agents/topic-drive-act.md"
 
-	// topicActGateScript is the script the gate must call.
-	topicActGateScript = "manager-predispatch.py"
+	// topicActGateScript is the command the gate must call.
+	topicActGateScript = "claude-wrapper manager-predispatch"
+
+	// topicActGateHome is the Go package that owns the subcommand, checked in place of
+	// the deleted Python script.
+	topicActGateHome = "pkg/managerpredispatch/run.go"
 
 	// topicActGateMode is the mode the gate must run it in. A leg that calls the script
 	// only for `--save` has the writer and not the reader, which is the defect this check
@@ -56,12 +60,12 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 	var failures []string
 
 	// (a) the callee exists. A name is exactly what a mention cannot tell from a call.
-	script := filepath.Join(root, "scripts", topicActGateScript)
-	if _, statErr := os.Stat(script); statErr != nil {
+	home := filepath.Join(root, topicActGateHome)
+	if _, statErr := os.Stat(home); statErr != nil {
 		failures = append(failures, fmt.Sprintf(
-			"%s names `%s` but scripts/%s does not exist -- the leg would run a command "+
+			"%s names `%s` but %s does not exist -- the leg would run a command "+
 				"that is not there",
-			topicActGateAct, topicActGateScript, topicActGateScript))
+			topicActGateAct, topicActGateScript, topicActGateHome))
 	}
 
 	// (b) the gate mode is actually wired in. Naming the script alone is satisfied by the
@@ -160,11 +164,11 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 	}
 
 	fmt.Fprintf(stdout,
-		"topic-act-predicate-gate ok: scripts/%s exists, %s passes `%s` before the "+
+		"topic-act-predicate-gate ok: %s exists, %s passes `%s` before the "+
 			"`%s` dispatch, all %d branch tokens survive, the gate is per `--subject`, "+
 			"it carries no age bound, it still names the `goal-drive` dispatch, and the "+
 			"report carries `%s`\n",
-		topicActGateScript, topicActGateAct, topicActGateMode, topicActGateDispatch,
+		topicActGateHome, topicActGateAct, topicActGateMode, topicActGateDispatch,
 		len(topicActGateBranches), topicActGateReportToken)
 	return 0
 }
