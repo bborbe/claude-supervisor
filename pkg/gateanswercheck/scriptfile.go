@@ -18,9 +18,10 @@ var (
 	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
 	envSplitRe   = regexp.MustCompile(`(^|\s)env\s(.*\s)?(-S|--split-string)`)
 	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=.*`)
+	durationRe   = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
 )
 
-var wrapperWords = map[string]bool{"env": true, "time": true, "nohup": true, "exec": true, "nice": true, "command": true, "builtin": true}
+var wrapperWords = map[string]bool{"env": true, "time": true, "nohup": true, "exec": true, "nice": true, "command": true, "builtin": true, "stdbuf": true, "setsid": true, "timeout": true}
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "python": true, "python3": true, "node": true, "deno": true, "bun": true, "perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true}
 var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
@@ -63,28 +64,41 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 
 func wrapperOperandTakesValue(segment string) bool {
 	fields := strings.Fields(segment)
-	for i, field := range fields {
-		head := filepath.Base(field)
-		if !wrapperWords[head] && head != "timeout" && head != "nice" && head != "time" {
-			continue
-		}
-		for j := i + 1; j < len(fields); j++ {
-			token := fields[j]
-			if !strings.HasPrefix(token, "-") {
-				if assignmentRe.MatchString(token) {
-					continue
+	i := 0
+	for i < len(fields) && assignmentRe.MatchString(fields[i]) {
+		i++
+	}
+	if i >= len(fields) || !wrapperWords[filepath.Base(fields[i])] {
+		return false
+	}
+	for i < len(fields) && wrapperWords[filepath.Base(fields[i])] {
+		head := filepath.Base(fields[i])
+		i++
+		for i < len(fields) {
+			token := fields[i]
+			if assignmentRe.MatchString(token) {
+				i++
+				continue
+			}
+			if strings.HasPrefix(token, "-") {
+				name := token
+				if idx := strings.Index(token, "="); idx >= 0 {
+					name = token[:idx]
 				}
-				break
-			}
-			name := token
-			if idx := strings.Index(token, "="); idx >= 0 {
-				name = token[:idx]
-			}
-			if wrapperOperandOption(head, name) {
-				if strings.Contains(token, "=") || j+1 < len(fields) {
+				if wrapperOperandOption(head, name) {
 					return true
 				}
+				i++
+				continue
 			}
+			if head == "timeout" && durationRe.MatchString(token) {
+				i++
+				continue
+			}
+			break
+		}
+		if head == "timeout" || head == "stdbuf" || head == "setsid" {
+			return i < len(fields)
 		}
 	}
 	return false
