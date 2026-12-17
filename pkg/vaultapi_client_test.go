@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"net"
 	"net/http"
@@ -618,20 +619,18 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient transport failure classes", func() {
 	})
 })
 
-var _ = ginkgo.Describe("VaultAPIPage.TopicTags", func() {
-	ginkgo.It("returns the topics value as a string", func() {
-		page := VaultAPIPage{Frontmatter: map[string]any{"topics": "[[T]]"}}
-		gomega.Expect(page.TopicTags()).To(gomega.Equal("[[T]]"))
+var _ = ginkgo.Describe("VaultAPIRow.Topics", func() {
+	ginkgo.It("decodes the topics list the goal projection serves", func() {
+		var row VaultAPIRow
+		gomega.Expect(json.Unmarshal(
+			[]byte(`{"id":"g1","title":"G","topics":["[[T]]","[[Other]]"]}`), &row,
+		)).To(gomega.Succeed())
+		gomega.Expect(row.Topics).To(gomega.Equal([]string{"[[T]]", "[[Other]]"}))
 	})
 
-	ginkgo.It("joins a list topics value with spaces", func() {
-		page := VaultAPIPage{Frontmatter: map[string]any{"topics": []any{"[[T]]", "[[Other]]"}}}
-		gomega.Expect(page.TopicTags()).To(gomega.Equal("[[T]] [[Other]]"))
-	})
-
-	ginkgo.It("returns an empty string when the page has no topics", func() {
-		gomega.Expect(VaultAPIPage{}.TopicTags()).To(gomega.Equal(""))
-		gomega.Expect(VaultAPIPage{Frontmatter: map[string]any{"topics": nil}}.TopicTags()).
-			To(gomega.Equal(""))
+	ginkgo.It("leaves Topics empty when the row carries none", func() {
+		var row VaultAPIRow
+		gomega.Expect(json.Unmarshal([]byte(`{"id":"g1","title":"G"}`), &row)).To(gomega.Succeed())
+		gomega.Expect(row.Topics).To(gomega.BeEmpty())
 	})
 })
