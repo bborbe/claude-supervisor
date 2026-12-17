@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the readings gate hashes a fully-degraded liveness list instead of refusing it.** When the heartbeat endpoint has no live rows `liveness-oracle --list` builds from the on-disk channels and marks every row `degraded: true` — the same set `keeper-census`, `approved-not-started` and `plugin-version-census` render from. The gate refused on that list, so with the endpoint empty for four days it refused every fleet round and the skip never fired. Each degraded row is already hashed as `degraded|<sid>`, so a session entering or leaving degradation still moves the digest. Task: f35d4d49-2295-4403-a42e-d1aecbd6877a
+
 ## v0.533.0
 
 - test: **the six ported fleet-board.py loader packages carry committed fixture vaults, Python parity goldens and held-out Python goldens.** `pkg/answertier/testdata/vault/` grows from 6 to 8 task pages (`Task Five.md`, `Task Six.md`); each of `pkg/answertier`, `pkg/openqueue`, `pkg/approvednotstarted`, `pkg/managerfor`, `pkg/resolvelauncher` and `pkg/proposemanagers` adds a `testdata/held_out.json` golden captured from the pre-deletion Python script and a Go spec asserting the output the Python produced for an input absent from the parity table (`w-five`/`Task Five`, live 1 target 3 selection, `--json --threshold 1`, `--tick-minutes 60 --json`, `No Such Goal` text, `s9`), with the parity replay refactored into a shared helper. Task: 99b994a7-dd34-48a2-bbf4-4f0daf9f84e7
