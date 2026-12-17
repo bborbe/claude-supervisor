@@ -390,6 +390,10 @@ func openTestRowFromPage(title, relativePath, raw string) pkg.VaultAPIRow {
 		Stopped:    fields["stopped"] == true,
 		Role:       openTestString(fields["role"]),
 		Mode:       openTestString(fields["mode"]),
+		SessionID:  openTestString(fields["claude_session_id"]),
+		GoalLoop:   fields["goal_loop"] == true,
+		Target:     openTestString(fields["target"]),
+		Shipping:   fields["shipping"] == true,
 	}
 }
 
