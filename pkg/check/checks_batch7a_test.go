@@ -140,6 +140,6 @@ var _ = ginkgo.Describe("batch-7a checks on the shipped tree", func() {
 		stdout, stderr, code := runCheck(runBudget, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
-			"budget ok: 12 baselined file(s) at or under their recorded max; no new oversized body\n"))
+			"budget ok: 11 baselined file(s) at or under their recorded max; no new oversized body\n"))
 	})
 })

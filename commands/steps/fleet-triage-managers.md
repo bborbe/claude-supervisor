@@ -17,7 +17,7 @@ this step reads it, acts on it once, and reads it again.
 - **Four buckets, no fifth** — WORKING, WAIT-OPERATOR, WAIT-EXTERNAL, READY-CLOSE. `UNRESOLVED` is the census failing to place a row, never a place to leave one.
 - **Unblock before close** — a waiting manager is driven first; a park is only ever the second visit, because a manager closed over a wait nobody tried to clear just moves the wait.
 - **A wait under 60 minutes keeps the manager running** (`skip:short-wait`) — closing and reopening costs more than the wait.
-- **Close only when every worker of the subject is gone** (`skip:live-workers` on a park, `close-worker.py`'s own `live-workers` refusal on a close) — a closed manager over a live worker leaves that worker unmanaged.
+- **Close only when every worker of the subject is gone** (`skip:live-workers` on a park, `close-worker`'s own `live-workers` refusal on a close) — a closed manager over a live worker leaves that worker unmanaged.
 - **The wake is a `defer_date` on the subject page** — a future date the subject already carries is never overwritten and becomes the wake; otherwise a known time is used as written, otherwise now + 4 h. A requested wake more than 7 days out is refused (HTTP `400`). The page outlives the session, a timer inside it does not.
 - **A stood-down manager over runnable work is WAIT-OPERATOR and is never parked** (`skip:deliberate-stop`) — the stand-down was a decision, and only its author reverses it.
 - **Triage never opens a manager and never raises the spawn cap.**
@@ -80,7 +80,7 @@ req = urllib.request.Request(
     data=json.dumps({"session_id": sid}).encode() if sid else None,
     headers={"Content-Type": "application/json",
              "X-Claude-Code-Session-Id": os.environ.get("CLAUDE_CODE_SESSION_ID", "")})
-# A park runs close-worker.py, which the daemon bounds at three minutes — wait longer than that.
+# A park runs close-worker, which the daemon bounds at three minutes — wait longer than that.
 timeout = 240 if path.endswith("/park") else 60
 try:
     print(opener.open(req, timeout=timeout).read().decode())
@@ -136,12 +136,12 @@ action the log cannot show is one § 3 cannot attribute.
 The same script, guards and refusal tokens as `commands/steps/fleet-triage-act.md` § CLOSED:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/close-worker.py" <session-id>
+close-worker <session-id>
 ```
 
 ⚠️ **The bucket says only that the subject page is terminal.** The daemon decides it *before*
 it looks at live workers, so a READY-CLOSE row may still have workers running. What protects
-such a manager is `close-worker.py`'s own `live-workers` refusal, not the census — which is why
+such a manager is `close-worker`'s own `live-workers` refusal, not the census — which is why
 the close goes through the script and never around it.
 
 ⚠️ **Close only your own vault family — the daemon runs no family check on this bucket.** Drive
@@ -185,7 +185,7 @@ driving and parking in one pass is closing without having unblocked.
 `mcp__supervisor__manager_park {session_id}` (REST:
 `python3 - POST /api/1.0/managers/park <session-id>`). Record its `result`. **`parked` is the
 only park that happened** — the wrapper deferred the subject and closed the session itself, so
-send no `close-worker.py` after it. Everything else left the manager open:
+send no `close-worker` after it. Everything else left the manager open:
 
 - `skip:short-wait`, `skip:deliberate-stop`, `skip:live-workers`, `skip:not-driven`,
   `skip:not-wait-bucket`, `skip:no-pane`, `skip:sleeping`, `skip:operator-ask`, and the pane
@@ -194,7 +194,7 @@ send no `close-worker.py` after it. Everything else left the manager open:
   `refused:unresolved`, `refused:pane-join-failed`, `refused:subject-state-unreadable`,
   `refused:ledger-unreadable`, `refused:pending-record-failed`, `refused:defer-failed`;
 - the close refused and the date was put back: `refused:close-worker-error`,
-  `refused:close-worker-unrunnable`, and `refused:<token>` — the `close-worker.py` reason
+  `refused:close-worker-unrunnable`, and `refused:<token>` — the `close-worker` reason
   token, verbatim.
 
 ⚠️ **ANY token ending `; restore-failed` is RED and gets its own finding** — whatever precedes
