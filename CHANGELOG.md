@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.528.0
 
 - feat: **who-needs-me reads the attention endpoint instead of spawning the Python script.** `commands/who-needs-me.md` (whole feed), `agents/fleet-sweep-reader.md` (whole feed, `--section last-closers`, `--ages` → `sessions[].classification`/`age_seconds`, `--pane-for` → `sessions[].pane`) and `commands/steps/drive.md` (`--section needs-you --section board-missing --all`, `--all`) now call `GET /api/1.0/who-needs-me` via `curl` + `jq`; `--jump` stays in the script. Task: 83d6b538-55c9-453c-bb34-f4e6ad3dddb1
 
