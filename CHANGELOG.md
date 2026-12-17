@@ -30,6 +30,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## v0.530.0
 
+- refactor: **`pkg/vaultapi_client.go` reads a goal's `topics` from the typed row projection instead of the frontmatter map.** `VaultAPIRow` gains `Topics []string` (vault-api serves it on `GoalItem` since v0.82.0; `TopicItem` carries none), `VaultAPIPage.TopicTags()` is deleted, and `main_subcmd_defer_teardown.go` reads `strings.Join(row.Topics, " ")`. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main_subcmd_defer_teardown.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - feat: **the pane routes carry `window_id` and a kill action.** `GET /api/1.0/panes` returns `window_id` per pane record (`pkg.PaneRecord.WindowID`), and `POST /api/1.0/panes/{pane_id}/kill` closes a pane through `PaneDriver.Kill` (`wezterm cli --no-auto-start kill-pane --pane-id`), resolving the pane against the live listing first so a stale id maps to 404. The kill route is documented in README's interaction table. Change set: `pkg/pane_driver.go`, `pkg/pane_driver_test.go`, `pkg/handler/panes.go`, `pkg/handler/panes_test.go`, `main.go`, `README.md`, `CHANGELOG.md`. Task: 7C4E2B1A-9D63-4F80-A5E2-3B7D91C06F48
 
 ## v0.529.0
