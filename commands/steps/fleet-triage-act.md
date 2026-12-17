@@ -13,10 +13,10 @@ When: every row whose state is not WORKING, unless `--dry-run`
 ### CLOSED → close
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/close-worker.py" <session-id>
+close-worker <session-id>
 ```
 
-**One close path for both tiers.** `close-worker.py` kills the pane of a tab session and sends
+**One close path for both tiers.** `close-worker` kills the pane of a tab session and sends
 SIGTERM to the registry pid of a headless one, waiting `EXIT_DEADLINE` for the pid and its
 registry entry to disappear before printing `✅ closed pane <N> · pid <pid> dead · registry entry
 removed` for a tab session, and `✅ closed headless session (sdk-cli) · pid <pid> dead · registry entry
@@ -34,7 +34,7 @@ already gathered is re-checked against the same sources rather than trusted from
 | `busy-target` | it is WORKING — skip |
 | `held-session` | operator hold; report and skip |
 | `dirty-worktree` | report; the operator chooses commit / stash / another target |
-| `headless-target` | **retired** — `close-worker.py` now closes a headless worker itself. A token means the deployed plugin predates the change; update it, never fall back to `kill` |
+| `headless-target` | **retired** — `close-worker` now closes a headless worker itself. A token means the deployed plugin predates the change; update it, never fall back to `kill` |
 | `task-unresolved` | report and skip |
 | `unknown-session-id` / `ambiguous-pid` | stop that row, continue |
 
@@ -49,7 +49,7 @@ still see that token, the deployed plugin predates this change; re-run
 ⚠️ **Never signal a pid by hand here.** The hand-rolled `kill` / `kill -9` block this branch
 used to carry had none of the guards — it could not tell a finished worker from a parked one,
 and a headless worker that ended its turn is **parked**, waiting for a continuation. A refusal
-from `close-worker.py` is terminal for that row: report the token and move on.
+from `close-worker` is terminal for that row: report the token and move on.
 
 ⚠️ **Report every close with its session label and the token the script printed.** A silent
 close is indistinguishable from a worker that crashed.
@@ -225,7 +225,7 @@ channel that does reach it is a cross-session `SendMessage`.
 3. **Re-read its status once, after the send.** Still `idle` with the same open box and no
    reply → it is parked, not stuck.
 4. **Card a kill only if the send produced no reply and the task is finished** — an OPERATOR row
-   carrying the session id, the question, and the `close-worker.py` command you propose. Never
+   carrying the session id, the question, and the `close-worker` command you propose. Never
    signal a headless pid by hand, and never close a live worker that still has open work.
 5. ⚠️ **A nudge unanswered on two consecutive runs is a card either way, finished task or not**
    — that is step 2's second branch, and it is the reason the record exists. The question changes

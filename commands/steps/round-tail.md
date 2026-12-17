@@ -43,7 +43,7 @@ When: end of every tick
 10. **The self-close — wait-then-close, after the round is recorded.** If this round's quiet check (`round-quiet.md`, step 2b) returned `self-close` (every task terminal, no live worker), close this session now — after step 8's receipt check and step 9's beat:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/close-worker.py --self "$CLAUDE_CODE_SESSION_ID"
+   close-worker --self "$CLAUDE_CODE_SESSION_ID"
    ```
 
    `--self` exempts `busy-target` only: obey any other refusal (`live-workers` — a worker returned live, stay armed; `gate-held`; `dirty-worktree`; `task-terminal`; `task-unresolved`) and keep the session. A successful close prints `self-close`; the round ends.
