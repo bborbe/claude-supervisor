@@ -11,7 +11,7 @@ When: every tick, after the readings
 2b. **A subject with nothing left to drive stands itself down, instead of spending a full-context tick every interval until the operator stops it by hand.** Run the check for this round's subject:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/manager-quiet.py \
+   claude-wrapper manager-quiet \
      --subject "<subject>" --vault "<vault>"
    ```
 
