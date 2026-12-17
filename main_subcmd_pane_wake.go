@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 	"github.com/bborbe/claude-supervisor/pkg/panewake"
 )
@@ -46,7 +47,7 @@ func runPaneWake(argv []string) int {
 //   - manager-quiet — Go (`runManagerQuiet`, in-process, `--read-only`)
 //   - manager-liveness — Go (`pkg/managerliveness`, in-process)
 //   - liveness-oracle `--list --json` — NO Go home yet; exec'd via `pkg.PythonBin`
-//   - attention-ask `poll` — NO Go home yet; exec'd via `pkg.PythonBin`
+//   - attention-ask `poll` — Go (`pkg/attentionaskpoll`, in-process)
 func paneWakeEffects() panewake.Effects {
 	scriptsDir := expandHome(pkg.SupervisorScriptsDir)
 	attentionDir := os.Getenv("ATTENTION_STATE_DIR")
@@ -83,7 +84,7 @@ func paneWakeEffects() panewake.Effects {
 		OpenCard: func(ctx context.Context, sessionID string) *string {
 			return panewake.OpenCardFromDir(ctx, sessionID, attentionDir,
 				func(pollCtx context.Context, itemID string) *string {
-					return paneWakePoll(pollCtx, scriptsDir, itemID)
+					return paneWakePoll(pollCtx, itemID)
 				})
 		},
 		SubjectOf: func(sessionID string) (string, string, string, bool) {
@@ -191,17 +192,14 @@ func allDigits(value string) bool {
 	return true
 }
 
-// paneWakePoll runs `attention-ask.py poll <id>` and returns its first stdout line.
-func paneWakePoll(ctx context.Context, scriptsDir, itemID string) *string {
-	script := filepath.Join(scriptsDir, "attention-ask.py")
+// paneWakePoll runs the in-process attention-ask poll for itemID and returns its first
+// stdout line, or nil on a non-zero exit or empty output.
+func paneWakePoll(ctx context.Context, itemID string) *string {
 	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	// #nosec G204 -- fixed interpreter, fixed script path.
-	command := exec.CommandContext(runCtx, pkg.PythonBin, script, "poll", itemID)
 	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
+	code := attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &stdout, &stderr)
+	if code != 0 {
 		return nil
 	}
 	trimmed := strings.TrimSpace(stdout.String())
