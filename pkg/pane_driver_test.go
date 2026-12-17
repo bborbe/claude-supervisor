@@ -19,16 +19,16 @@ import (
 const fakeWeztermScript = `#!/bin/sh
 case "$*" in
   *get-text*) printf 'hello pane\n' ;;
-  *list*) echo '[{"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]' ;;
+  *list*) echo '[{"window_id":3,"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]' ;;
   *) exit 0 ;;
 esac
 `
 
-// failingWeztermScript lists panes but fails send-text and get-text, so the
-// driver's error paths are exercised against a real non-zero subprocess.
+// failingWeztermScript lists panes but fails send-text, get-text and kill-pane,
+// so the driver's error paths are exercised against a real non-zero subprocess.
 const failingWeztermScript = `#!/bin/sh
 case "$*" in
-  *list*) echo '[{"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]' ;;
+  *list*) echo '[{"window_id":3,"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]' ;;
   *) exit 1 ;;
 esac
 `
@@ -54,7 +54,7 @@ var _ = ginkgo.Describe("WeztermPaneDriver", func() {
 		panes, err := driver.List(context.Background())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(panes).To(gomega.Equal([]PaneRecord{
-			{PaneID: 11, Title: "t", TTYName: "/dev/ttys008"},
+			{WindowID: 3, PaneID: 11, Title: "t", TTYName: "/dev/ttys008"},
 		}))
 	})
 
@@ -83,5 +83,20 @@ var _ = ginkgo.Describe("WeztermPaneDriver", func() {
 		err := driver.Activate(context.Background(), 999)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(errors.Is(err, ErrPaneNotFound)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("kills a live pane", func() {
+		gomega.Expect(driver.Kill(context.Background(), 11)).To(gomega.Succeed())
+	})
+
+	ginkgo.It("refuses to kill a pane id that is not in the live listing", func() {
+		err := driver.Kill(context.Background(), 999)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(errors.Is(err, ErrPaneNotFound)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("surfaces a kill-pane failure as an error", func() {
+		failing := NewWeztermPaneDriver(writeFakeBinary(failingWeztermScript))
+		gomega.Expect(failing.Kill(context.Background(), 11)).NotTo(gomega.Succeed())
 	})
 })
