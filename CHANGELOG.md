@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the child token is registered before the first session-record post, and a tab record writer re-binds its token on a 403.** `childTokenEnv` returns a channel closed when registration completes and `runRecordPoster` waits on it before its first post, closing the spawn race that left attention-controller refusing `session-record write refused`; `TabRecordWriter` re-binds through its binder and re-posts when the store answers 403 `ErrNotSessionWriter`, instead of staying refused until a daemon restart. Change set: `pkg/child-token.go`, `pkg/supervisor.go`, `pkg/session_record_writer.go`, `pkg/tab_record_writer.go`, `pkg/child-token_test.go`, `pkg/tab_record_writer_test.go`, `CHANGELOG.md`. Task: af7fcbf9-6acd-4493-a3e3-fb9420590290
+
 ## v0.526.0
 
 - feat: **`POST /api/1.0/stop` accepts `"force": true`, closing a session with no guards.** The operator's second press on Force Close: `Stopper.StopForce` clears `running` as before, then SIGKILLs a wrapper-spawned child through the child table regardless of busy or gate state, and SIGTERMs any other session on its harness-registry pid through the shared `sessionterminate` terminator (identity-checked, same as `/api/1.0/terminate`). No guard refuses a force close. Change set: `pkg/managerfleet/stop.go`, `pkg/managerfleet/stop_force_test.go`, `main_jobs.go`, `docs/stop-endpoint.md`, `CHANGELOG.md`. Task: 2405a703-03f1-4af4-aa13-bca0b2b40c2e

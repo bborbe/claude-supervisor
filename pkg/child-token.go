@@ -81,18 +81,26 @@ const (
 // It returns the caller's map untouched when there is no attention URL, and a
 // copy when there is: the token is minted for this spawn and must not reach the
 // session record, which is the caller's own configuration.
+//
+// The third return is a channel closed when the registration completes. The
+// registration runs off the spawn path — a slow or unreachable controller must
+// not delay the child — so the record poster awaits this channel before its
+// first post. Without that wait the first record post races the registration
+// and the controller refuses it 403 `no token matched session` (measured: the
+// first post lands ~19 ms after spawn, before the binding is persisted). It is
+// nil when no registration was started, which means nothing to await.
 func (s *supervisor) childTokenEnv(
 	ctx context.Context,
 	id string,
 	overrides map[string]string,
-) (map[string]string, string) {
+) (map[string]string, string, <-chan struct{}) {
 	if s.attentionURL == "" {
-		return overrides, ""
+		return overrides, "", nil
 	}
 	token, err := mintChildToken()
 	if err != nil {
 		glog.V(2).Infof("child token mint failed: session=%s err=%v", id, err)
-		return overrides, ""
+		return overrides, "", nil
 	}
 	merged := make(map[string]string, len(overrides)+2)
 	for key, value := range overrides {
@@ -103,12 +111,14 @@ func (s *supervisor) childTokenEnv(
 	// Registered off the spawn path: a slow or unreachable controller must not
 	// delay the child, and an unregistered token only means its answers read
 	// unverified.
+	registered := make(chan struct{})
 	go func() {
+		defer close(registered)
 		if err := registerChildToken(ctx, s.attentionURL, id, token); err != nil {
 			glog.V(2).Infof("child token registration failed: session=%s err=%v", id, err)
 		}
 	}()
-	return merged, token
+	return merged, token, registered
 }
 
 // mintChildToken returns a fresh 256-bit token, hex encoded.
