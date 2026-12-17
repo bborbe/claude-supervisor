@@ -26,7 +26,8 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/bborbe/claude-supervisor/pkg"
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
 
@@ -64,8 +65,6 @@ type Deps struct {
 	LoopSlugs func() map[string]bool
 	// Now returns the clock when --now is absent.
 	Now func() time.Time
-	// ClaimsPath is the ledger path (tests override it).
-	ClaimsPath string
 }
 
 // DefaultDeps wires the entry point to the real machine.
@@ -80,7 +79,7 @@ func DefaultDeps() Deps {
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())
 		},
-		Now: func() time.Time { return time.Now().UTC() },
+		Now: func() time.Time { return libtime.NewCurrentDateTime().Now().Time().UTC() },
 	}
 }
 
@@ -91,7 +90,6 @@ type options struct {
 	registryDir  string
 	heartbeatDir string
 	tickMinutes  int
-	haveTick     bool
 	now          *string
 	asJSON       bool
 	cohort       string
@@ -117,10 +115,11 @@ func Main(argv []string, deps Deps) int {
 	}
 	ctx := deps.Context
 	if ctx == nil {
-		ctx = context.Background()
+		fmt.Fprintln(stderr, "❌ approved-not-started requires a context")
+		return 1
 	}
 	var now time.Time
-	if opts.now != nil {
+	if opts.now != nil && *opts.now != "" {
 		parsed := parseISO(opts.now)
 		if parsed == nil {
 			fmt.Fprintf(stderr, "❌ --now is not an ISO-8601 timestamp: %s\n", *opts.now)
@@ -148,7 +147,7 @@ func Main(argv []string, deps Deps) int {
 	for sid := range registry {
 		liveIDs[strings.ToLower(sid)] = true
 	}
-	rows := collect(collectOptions{
+	rows, collectErr := collect(collectOptions{
 		tasksDir: opts.tasksDir,
 		liveIDs:  liveIDs,
 		now:      now,
@@ -160,6 +159,10 @@ func Main(argv []string, deps Deps) int {
 		slugs:    deps.LoopSlugs(),
 		cache:    map[string]string{},
 	})
+	if collectErr != nil {
+		fmt.Fprintf(stderr, "❌ cannot read tasks dir: %s\n", opts.tasksDir)
+		return 1
+	}
 	if opts.cohort != "" {
 		result, errText := cohortRead(rows, opts.cohort, claims, claimsOK, opts.tasksDir)
 		if errText != "" {
@@ -331,7 +334,7 @@ func parseValueFlag(
 					value)
 				return index, true, 2
 			}
-			opts.tickMinutes, opts.haveTick = parsed, true
+			opts.tickMinutes = parsed
 		case "--now":
 			opts.now = &value
 		case "--cohort":
@@ -509,6 +512,3 @@ func stringValue(value any) string {
 		return ""
 	}
 }
-
-// compile-time use of pkg keeps the import tied to ApprovalInstant.
-var _ = pkg.ApprovalInstant

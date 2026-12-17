@@ -77,5 +77,8 @@ func ReadLiveRegistry(
 			}
 		}
 	}
+	if len(out) == 0 {
+		return nil, false
+	}
 	return out, true
 }

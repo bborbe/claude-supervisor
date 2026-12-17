@@ -5,6 +5,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/bborbe/claude-supervisor/pkg/managerfor"
 )
 
@@ -22,5 +24,7 @@ func init() {
 
 // managerForDeps wires the entry point to the real machine.
 func managerForDeps() managerfor.Deps {
-	return managerfor.DefaultDeps()
+	deps := managerfor.DefaultDeps()
+	deps.Context = context.Background()
+	return deps
 }

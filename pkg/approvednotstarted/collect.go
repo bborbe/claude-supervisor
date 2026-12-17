@@ -149,7 +149,11 @@ func loadClaims(tasksDir string) (map[string]any, bool) {
 	if !ok {
 		return nil, false
 	}
-	vault := filepath.Base(filepath.Dir(tasksDir))
+	absTasks, err := filepath.Abs(tasksDir)
+	if err != nil {
+		absTasks = tasksDir
+	}
+	vault := filepath.Base(filepath.Dir(absTasks))
 	out := map[string]any{}
 	for _, value := range claims {
 		entry, ok := value.(map[string]any)
@@ -253,12 +257,13 @@ func (o *collectOptions) managerFor(goals []string, managedBy *string) *string {
 	return nil
 }
 
-// collect returns every approved-not-started row, oldest first.
-func collect(o collectOptions) []Row {
+// collect returns every approved-not-started row, oldest first. An unreadable
+// tasks directory is an error, never an empty result.
+func collect(o collectOptions) ([]Row, error) {
 	rows := []Row{}
 	entries, err := os.ReadDir(o.tasksDir)
 	if err != nil {
-		return rows
+		return nil, err
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -337,7 +342,7 @@ func collect(o collectOptions) []Row {
 	sort.SliceStable(rows, func(i, j int) bool {
 		return rows[i].AgeSeconds > rows[j].AgeSeconds
 	})
-	return rows
+	return rows, nil
 }
 
 // pythonISO renders a time like Python's aware datetime.isoformat(): six

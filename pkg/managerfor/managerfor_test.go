@@ -107,6 +107,22 @@ var _ = Describe("manager-for", func() {
 		Expect(stderr.String()).To(ContainSubstring("--vault"))
 	})
 
+	It("reports a timed-out context as exit 2", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Context = ctx
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		code := managerfor.Main([]string{
+			"--goal", "Sample Goal",
+			"--vault", filepath.Join(testdataPath(), "vault"),
+		}, deps)
+		Expect(code).To(Equal(2))
+		Expect(stderr.String()).To(ContainSubstring("timed out"))
+	})
+
 	It("answers no manager for an unknown goal in text mode", func() {
 		var stdout, stderr bytes.Buffer
 		deps := fixtureDeps()

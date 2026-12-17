@@ -147,8 +147,8 @@ var _ = Describe("approved-not-started", func() {
 var _ = Describe("ReadLiveRegistry", func() {
 	It("keeps a live session and drops a dead one", func() {
 		dir := GinkgoT().TempDir()
-		Expect(os.Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:1")).To(Succeed())
-		Expect(os.Setenv("SUPERVISOR_HEARTBEAT_DIR", GinkgoT().TempDir())).To(Succeed())
+		GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:1")
+		GinkgoT().Setenv("SUPERVISOR_HEARTBEAT_DIR", GinkgoT().TempDir())
 		live := map[string]any{
 			"sessionId": "aaaabbbb-0000-0000-0000-000000000001",
 			"pid":       os.Getpid(),
@@ -175,6 +175,17 @@ var _ = Describe("ReadLiveRegistry", func() {
 		Expect(registry).To(HaveKey("aaaabbbb-0000-0000-0000-000000000001"))
 		Expect(registry["aaaabbbb-0000-0000-0000-000000000001"].Name).To(Equal("Live Manager"))
 		Expect(registry).NotTo(HaveKey("aaaabbbb-0000-0000-0000-0000000000ff"))
+	})
+
+	It("refuses an empty degraded read (store unreachable, nothing live locally)", func() {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:1")
+		GinkgoT().Setenv("SUPERVISOR_HEARTBEAT_DIR", GinkgoT().TempDir())
+		registry, ok := approvednotstarted.ReadLiveRegistry(
+			context.Background(), dir, "", mustParseTime("2026-10-30T12:00:00Z"),
+		)
+		Expect(ok).To(BeFalse())
+		Expect(registry).To(BeNil())
 	})
 
 	It("refuses an unreadable registry directory", func() {

@@ -61,6 +61,9 @@ func taskClaimManagerFor(goal, vault string) (string, bool, string) {
 	deps.Stderr = &stderr
 	deps.Context = ctx
 	code := managerfor.Main([]string{"--goal", goal, "--vault", vault, "--json"}, deps)
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", false, "manager-for did not answer in 30s (fleet UNKNOWN)"
+	}
 	if code != 0 {
 		detail := strings.TrimSpace(stderr.String())
 		if detail == "" {

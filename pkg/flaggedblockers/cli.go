@@ -288,6 +288,9 @@ func managerResolver(deps MainDeps, paths map[string]string) func(string, string
 		answerDeps.Stderr = &stderr
 		answerDeps.Context = ctx
 		code := managerfor.Main([]string{"--goal", subject, "--vault", path, "--json"}, answerDeps)
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", fmt.Errorf("manager-for did not answer in 30s for %s", pyRepr(subject))
+		}
 		if code != 0 {
 			message := strings.TrimSpace(stderr.String())
 			if message == "" {

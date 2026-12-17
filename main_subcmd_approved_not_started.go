@@ -5,6 +5,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/bborbe/claude-supervisor/pkg/approvednotstarted"
 )
 
@@ -23,5 +25,7 @@ func init() {
 
 // approvedNotStartedDeps wires the entry point to the real machine.
 func approvedNotStartedDeps() approvednotstarted.Deps {
-	return approvednotstarted.DefaultDeps()
+	deps := approvednotstarted.DefaultDeps()
+	deps.Context = context.Background()
+	return deps
 }

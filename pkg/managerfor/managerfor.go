@@ -118,16 +118,29 @@ func Main(argv []string, deps Deps) int {
 		fmt.Fprintf(stderr, "manager-for: vault not found: %s\n", opts.vault)
 		return 2
 	}
+	ctx := deps.Context
+	if ctx == nil {
+		fmt.Fprintln(stderr, "manager-for: missing context")
+		return 2
+	}
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "manager-for: timed out")
+		return 2
+	}
 	registry, ok := deps.LiveRegistry(opts.registryDir)
 	if !ok {
 		fmt.Fprintln(stderr, "manager-for: live session read failed")
 		return 2
 	}
-	ctx := deps.Context
-	if ctx == nil {
-		ctx = context.Background()
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "manager-for: timed out")
+		return 2
 	}
 	index := deps.VaultIndex([]string{opts.vault})
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "manager-for: timed out")
+		return 2
+	}
 	name, source := fleetboard.ManagerForGoal(
 		opts.goal,
 		index,
