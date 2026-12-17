@@ -32,23 +32,26 @@ reach arrived anyway: measured **2026-10-12T15:49:30Z**, a drive leg's own `Audi
 reported that its stored keys reproduced under a `mode:`-only exclusion while the clause
 named four fields — so the writer and the reader keyed the same row differently and the row
 read as cold on every tick. The derivation now has a **single home in code** (`content_key`
-in `scripts/manager-predispatch.py`), the clause points at it, and this check asserts both
+in `pkg/managerpredispatch`), the clause points at it, and this check asserts both
 halves:
 
   * the clause still **names the call** (`--content-keys`) and still carries the four
     excluded fields and the `status:` / `phase:` carve-out — so a reader never has to open
     the script to know what the key ignores, and never re-implements it from prose; and
-  * the script's **constants** — the four excluded names and the 16-hex truncation — which
-    a prose-only check explicitly could not reach.
+  * the Go implementation's **constants** — the four excluded names and the 16-hex
+    truncation, read through `claude-wrapper manager-predispatch --content-key-constants`
+    — which a prose-only check explicitly could not reach.
 
 The derivation's *behaviour* (a tick-written field does not move the key, `phase:` does, the
 exclusion reaches the continuation block, the hash is over raw bytes) is asserted by
 `scripts/tests/test_content_key.py`. The end-to-end half remains the live-tick measurement —
 a row prepared on tick N reporting a cache hit on tick N+1 — which no grep can fake.
 """
-import importlib.util
+import json
+import os
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -119,11 +122,14 @@ SINGLE_HOME_CALL = "--content-keys"
 #: as an option; this is the instruction.
 SINGLE_HOME_RULE = "never derived by you"
 
-#: (h) — the script holding the derivation, and the two constants read back from it. ⚠️
+#: (h) — the Go home holding the derivation, and the two constants read back from it. ⚠️
 #: **This is the half the prose-only check explicitly could not reach** (see the docstring):
 #: with the derivation in code there are constants to assert against, so a later edit that
 #: widens the exclusion set or changes the truncation fails here rather than in production.
-SCRIPT_HOME = "scripts/manager-predispatch.py"
+SCRIPT_HOME = "pkg/managerpredispatch/contentkey.go"
+
+#: The binary that answers the constants query — the Go implementation's own reader.
+WRAPPER_BIN = os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper"
 
 #: (h) — the excluded fields as the SCRIPT must carry them, bare names without their colons.
 #: Kept separate from `EXCLUDED` above, which is the markdown form: the two are read from
@@ -268,34 +274,47 @@ def check(root):
             f"`{SINGLE_HOME_RULE}` — a call that reads as an option is one a leg may skip"
         )
 
-    # (h) — the constants, read back from the script. ⚠️ **Import it; never grep it.** A text
-    # scan for `CONTENT_KEY_EXCLUDED = (...)` passes on a commented-out line or a docstring
-    # example, which is the same class of false green this check's own history is made of.
+    # (h) — the constants, read back from the Go implementation. ⚠️ **Execute it; never
+    # grep it.** A text scan for the exclusion names passes on a commented-out line or a
+    # docstring example, which is the same class of false green this check's own history
+    # is made of.
     script_path = root / SCRIPT_HOME
     if not script_path.exists():
         failures.append(f"{SCRIPT_HOME}: the derivation's single home is missing")
     else:
-        spec = importlib.util.spec_from_file_location("_content_key_checked", script_path)
-        module = importlib.util.module_from_spec(spec)
         try:
-            spec.loader.exec_module(module)
-        except Exception as exc:  # any load failure is the same verdict on this path
-            failures.append(f"{SCRIPT_HOME}: cannot be loaded to read its key constants: {exc}")
+            proc = subprocess.run(
+                [WRAPPER_BIN, "manager-predispatch", "--content-key-constants"],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            failures.append(f"{SCRIPT_HOME}: cannot run the constants reader: {exc}")
         else:
-            got = tuple(getattr(module, "CONTENT_KEY_EXCLUDED", ()))
-            if got != SCRIPT_EXCLUDED:
+            if proc.returncode != 0:
                 failures.append(
-                    f"{SCRIPT_HOME}: CONTENT_KEY_EXCLUDED is {got!r}, not {SCRIPT_EXCLUDED!r} — "
-                    f"the script's exclusion set and the clause's list are the two halves of "
-                    f"one contract, and a drift between them is the 2026-10-12 defect"
+                    f"{SCRIPT_HOME}: the constants reader exited {proc.returncode}: "
+                    f"{(proc.stderr or proc.stdout or '').strip()}"
                 )
-            hex_len = getattr(module, "CONTENT_KEY_HEX", None)
-            if hex_len != SCRIPT_HEX:
-                failures.append(
-                    f"{SCRIPT_HOME}: CONTENT_KEY_HEX is {hex_len!r}, not "
-                    f"{SCRIPT_HEX} — a key written at one length can never match another, so "
-                    f"a drifted subject re-audits every one of its rows"
-                )
+            else:
+                try:
+                    payload = json.loads(proc.stdout)
+                except ValueError as exc:
+                    failures.append(f"{SCRIPT_HOME}: the constants reader output is not JSON: {exc}")
+                else:
+                    got = tuple(payload.get("excluded", ()))
+                    if got != SCRIPT_EXCLUDED:
+                        failures.append(
+                            f"{SCRIPT_HOME}: CONTENT_KEY_EXCLUDED is {got!r}, not {SCRIPT_EXCLUDED!r} — "
+                            f"the implementation's exclusion set and the clause's list are the two halves of "
+                            f"one contract, and a drift between them is the 2026-10-12 defect"
+                        )
+                    hex_len = payload.get("hex")
+                    if hex_len != SCRIPT_HEX:
+                        failures.append(
+                            f"{SCRIPT_HOME}: CONTENT_KEY_HEX is {hex_len!r}, not "
+                            f"{SCRIPT_HEX} — a key written at one length can never match another, so "
+                            f"a drifted subject re-audits every one of its rows"
+                        )
 
     return failures
 

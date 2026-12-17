@@ -15,26 +15,26 @@ const saveOutputValidWarning = "   ⚠️ **Never pipe this call through `tail`/
 
 const saveOutputValidTopicSweep = "7. **Persist the record.**\n\n" +
 	"   ```bash\n" +
-	"   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py \\\n" +
+	"   claude-wrapper manager-predispatch \\\n" +
 	"     --vault \"<vault root>\" --subject \"<subject>\" --save \\\n" +
 	"     --payload ~/.claude/state/manager-receipts/<slug>.sweep < /dev/null\n" +
 	"   echo \"SAVE_EXIT=$?\"\n" +
 	"   ```\n\n" +
 	saveOutputValidWarning
 
-const saveOutputValidGoalBlock = "       python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault \"<vault-root>\" --subject \"<subject>\" --save < /dev/null\n" +
+const saveOutputValidGoalBlock = "       claude-wrapper manager-predispatch --vault \"<vault-root>\" --subject \"<subject>\" --save < /dev/null\n" +
 	"       echo \"SAVE_EXIT=$?\"\n\n" +
 	saveOutputValidWarning
 
 const saveOutputValidGoalSweep = "  - **Persist the snapshot.**\n\n" + saveOutputValidGoalBlock
 
 const saveOutputValidGoalStatus = "   ```bash\n" +
-	"   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault \"<vault-root>\" --subject \"<subject>\" --save < /dev/null\n" +
+	"   claude-wrapper manager-predispatch --vault \"<vault-root>\" --subject \"<subject>\" --save < /dev/null\n" +
 	"   echo \"SAVE_EXIT=$?\"\n" +
 	"   ```\n\n" +
 	saveOutputValidWarning
 
-const saveOutputValidTopicAct = "   - **Save** — `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --save < /dev/null`,\n" +
+const saveOutputValidTopicAct = "   - **Save** — `manager-predispatch --vault \"<vault-root>\" --subject \"<goal>\" --save < /dev/null`,\n" +
 	"     then `echo \"SAVE_EXIT=$?\"` — run both unpiped (exit **10** is success; never feed it a\n" +
 	"     table on stdin). ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its\n" +
 	"     full output and exit code in the round's transcript.** `SAVED digest differs` is the line a\n" +
@@ -113,6 +113,6 @@ var _ = ginkgo.Describe("save-output", func() {
 		writeFixture(root, "commands/steps/topic-sweep.md", "no save here\n")
 		_, stderr, code := runCheck(runSaveOutput, root)
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("carries no `manager-predispatch.py ... --save`"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("carries no `manager-predispatch ... --save`"))
 	})
 })
