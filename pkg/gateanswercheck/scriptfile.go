@@ -61,6 +61,11 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 			return true
 		}
 	}
+	for _, heredoc := range lex.Heredocs {
+		if !heredoc.Quoted && (strings.Contains(heredoc.Body, "$(") || strings.Contains(heredoc.Body, "`")) {
+			return true
+		}
+	}
 	for _, segment := range lex.Segments {
 		argv, force := rawSegmentArgv(segment)
 		if force {
@@ -211,11 +216,36 @@ func wrapperOptionOperand(head, token string) (bool, bool) {
 		}
 		return false, false
 	}
-	short := "-" + token[1:2]
-	if wrapperOperandOption(head, short) {
+	letters := wrapperShortOperandLetters(head)
+	body := token[1:]
+	for idx := 0; idx < len(body); idx++ {
+		if !strings.ContainsRune(letters, rune(body[idx])) {
+			continue
+		}
+		if idx == len(body)-1 {
+			return true, true
+		}
 		return false, true
 	}
 	return false, false
+}
+
+func wrapperShortOperandLetters(head string) string {
+	switch head {
+	case "env":
+		return "uCS"
+	case "nice":
+		return "n"
+	case "timeout":
+		return "sk"
+	case "time":
+		return "of"
+	case "stdbuf":
+		return "ioe"
+	case "exec":
+		return "a"
+	}
+	return ""
 }
 
 func wrapperOperandOption(head, option string) bool {
@@ -321,7 +351,8 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 				return true
 			}
 		}
-		return false
+		// All-flags interpreter invocation reads its program from stdin.
+		return true
 	}
 	return strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") || strings.HasPrefix(word, "~/") ||
 		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
