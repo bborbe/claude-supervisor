@@ -27,6 +27,9 @@ type OracleProbeSources struct {
 	PS         PsReader
 	Cluster    OracleClusterSource
 	Transcript OracleTranscriptSource
+	// RegistryDir is the registry directory the read used; "" means the default.
+	// It appears in the unreadable-registry message, as the Python prints it.
+	RegistryDir string
 }
 
 // DefaultOracleProbeSources builds the sources from the daemon's own defaults.
@@ -128,7 +131,7 @@ func InProcessOracleVerdict(
 	if s.Cluster != nil {
 		reachable = s.Cluster.Reachable(ctx)
 	}
-	holder := inProcessHolder(ctx, s, sessionID)
+	holder, holderDetail := inProcessHolder(ctx, s, sessionID)
 	var idle *time.Duration
 	if s.Transcript != nil {
 		idle = s.Transcript.Snapshot(ctx).Idle(sessionID)
@@ -138,10 +141,12 @@ func InProcessOracleVerdict(
 		Rows:             rows,
 		Readable:         rowsReadable,
 		Registry:         registry,
+		RegistryDir:      s.RegistryDir,
 		StoreLiveIDs:     storeLiveIDs,
 		StoreReadable:    rowsReadable,
 		ClusterReachable: reachable,
 		Holder:           holder,
+		HolderDetail:     holderDetail,
 		TranscriptIdle:   idle,
 		Row:              row,
 		RowFound:         rowFound,
@@ -169,25 +174,28 @@ func inProcessRegistry(s OracleProbeSources) OracleRegistry {
 	// pid it cannot prove. Collapsing either into "no entry" would change which
 	// verdicts ABSENT is licensed for.
 	for sid, entry := range entries {
-		registry.Entries[sid] = OracleEntry{Alive: entry.Alive}
+		pid := entry.PID
+		registry.Entries[sid] = OracleEntry{Alive: entry.Alive, PID: &pid}
 	}
 	return registry
 }
 
 // inProcessHolder scans the process table for a live holder of the id; an
-// unwired or failing table is unreadable.
+// unwired or failing table is unreadable. The detail text is the scan's own,
+// matching the Python `_live_holder`.
 func inProcessHolder(
 	ctx context.Context,
 	s OracleProbeSources,
 	sessionID string,
-) OracleHolderState {
+) (OracleHolderState, string) {
 	holder := OracleHolderUnreadable
+	detail := "the process table could not be read"
 	if s.PS != nil {
 		if table, tableErr := s.PS.Table(ctx); tableErr == nil {
-			holder, _ = NewHolderIndex(table).Lookup(table, sessionID)
+			holder, detail = NewHolderIndex(table).Lookup(table, sessionID)
 		}
 	}
-	return holder
+	return holder, detail
 }
 
 // inProcessStoreRows reads the heartbeat list for the in-process oracle and

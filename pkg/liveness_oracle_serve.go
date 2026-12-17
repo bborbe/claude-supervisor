@@ -49,8 +49,9 @@ func OracleVerdicts(req OracleRequest) []OracleVerdictResult {
 	out := make([]OracleVerdictResult, 0, len(ids))
 	for _, sid := range ids {
 		holder := OracleHolderNone
+		holderDetail := ""
 		if req.Holder != nil {
-			holder, _ = req.Holder(sid)
+			holder, holderDetail = req.Holder(sid)
 		}
 		var idle *time.Duration
 		if req.Transcript != nil {
@@ -64,6 +65,7 @@ func OracleVerdicts(req OracleRequest) []OracleVerdictResult {
 			StoreLiveIDs:     req.StoreLiveIDs,
 			StoreReadable:    req.StoreReadable,
 			Holder:           holder,
+			HolderDetail:     holderDetail,
 			ClusterReachable: req.ClusterReachable,
 			TranscriptIdle:   idle,
 		})
@@ -133,7 +135,8 @@ func NewOracleRequest(
 	var ids []string
 	for _, entry := range live {
 		alive := true
-		oracleRegistry.Entries[entry.SessionID] = OracleEntry{Alive: &alive}
+		pid := entry.PID
+		oracleRegistry.Entries[entry.SessionID] = OracleEntry{Alive: &alive, PID: &pid}
 		ids = append(ids, entry.SessionID)
 	}
 	var storeLiveIDs []string
