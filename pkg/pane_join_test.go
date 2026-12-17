@@ -5,10 +5,10 @@
 package pkg
 
 import (
-	"context"
-
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 var _ = ginkgo.Describe("PaneJoin", func() {
@@ -32,13 +32,12 @@ var _ = ginkgo.Describe("PaneJoin", func() {
 		})
 	})
 
-	ginkgo.Describe("parseWeztermPanes", func() {
+	ginkgo.Describe("paneRecordsToMap", func() {
 		ginkgo.It("reads pane_id and tty_name pairs", func() {
-			panes, err := parseWeztermPanes(context.Background(), []byte(
-				`[{"pane_id": 11, "tty_name": "/dev/ttys008"},`+
-					`{"pane_id": 16, "tty_name": "/dev/ttys023"}]`,
-			))
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			panes := paneRecordsToMap([]paneclient.Pane{
+				{PaneID: 11, TTYName: "/dev/ttys008"},
+				{PaneID: 16, TTYName: "/dev/ttys023"},
+			})
 			gomega.Expect(panes).To(gomega.Equal(map[string]string{
 				"11": "/dev/ttys008",
 				"16": "/dev/ttys023",
