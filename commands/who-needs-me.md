@@ -14,8 +14,9 @@ Read the attention endpoint and print the rendered feed:
 if [ -n "$ARGUMENTS" ]; then python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py" $ARGUMENTS; exit $?; fi
 base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${CLAUDE_CODE_SESSION_ID:-}"; if feed=$(curl -fsS --max-time 15 "$base/api/1.0/who-needs-me") && [ -n "$feed" ]; then printf '%s' "$feed" | jq -r --arg me "$me" '
   . as $f |
-  def norm: ((. // "") | gsub("\\s+"; " ") | gsub("^ +| +$"; ""));
-  def base_gate: (((.kind // "") == "permission" or (.kind // "") == "question") and ((.state // "open") == "open") and (($me == "") or ((.session_id // "") != $me)) and (((.target // "") == "") or (.target == "operator")) and ((((.text // "") | norm) | startswith("later (on")) | not));
+  def norm: ((. // "") | gsub("&nbsp;|&#160;|&#xa0;"; " ") | gsub("\\s+"; " ") | gsub("^ +| +$"; ""));
+  def base_gate: (((.kind // "") == "permission" or (.kind // "") == "question") and ((.state // "open") == "open") and (($me == "") or ((.session_id // "") != $me)) and (((.target // "") == "") or (.target == "operator")) and ((((.text // "") | norm) | startswith("later (on ")) | not));
+  def others: map(select((.session_id // "") != $me));
   def in_sec($name): (.item_id as $i | .dedup_key as $d | any($f[$name][]?; (.item_id == $i) or (.item_id == $d)));
   def pane_refs: ((.text // "") | [match("pane\\s*#?\\s*([0-9]+)"; "gi").captures[0].string]);
   def pane_col: if (.pane // "") != "" then .pane elif .headless then " hst" else "   ?" end;
@@ -27,17 +28,17 @@ base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${C
   (if ($f.source // "") != "store" or (($f.sources.store // "") != "ok") then "⚠️ PARTIAL READ — store \($f.sources.store // "unknown"), source \($f.source // "unknown"); ⟳ rows are not live" else empty end),
   "Needs you (\($open | length))",
   ($open[] | "  [\(pane_col)] \(.age_seconds // 0)s  \(if (.session_name // "") != "" then .session_name else "-" end)  \(.kind): \(((.text // "") | gsub("\n"; " "))[0:60])\(if .replayed then "  ⟳replay" else "" end)\(jump_line)"),
-  "Rendered panels (\(($f.rendered_panels // []) | length))",
-  (($f.rendered_panels // [])[] | srow),
-  "Probably stuck (\(($f.stuck // []) | length))",
-  (($f.stuck // [])[] | srow),
-  "Reapable (\(($f.reapable // []) | length))",
-  (($f.reapable // [])[] | srow),
-  "Board card missing (\(($f.board_missing // []) | length))",
-  (($f.board_missing // [])[] | srow),
-  "Idle, turn ended: \(($f.idle_turn_ended // []) | length)",
-  "Last closers (\(($f.last_closers // []) | length))",
-  (($f.last_closers // [])[] | "  [\(if (.pane // "") != "" then .pane else " hst" end)] \(.age_seconds // 0)s  \(.session_id)  \(.class // "none"): \(.closer // "")\(if (.item_id // "") != "" then "  · item=\(.item_id)" else "" end)")
+  "Rendered panels (\(($f.rendered_panels // [] | others) | length))",
+  (($f.rendered_panels // [] | others)[] | srow),
+  "Probably stuck (\(($f.stuck // [] | others) | length))",
+  (($f.stuck // [] | others)[] | srow),
+  "Reapable (\(($f.reapable // [] | others) | length))",
+  (($f.reapable // [] | others)[] | srow),
+  "Board card missing (\(($f.board_missing // [] | others) | length))",
+  (($f.board_missing // [] | others)[] | srow),
+  "Idle, turn ended: \(($f.idle_turn_ended // [] | others) | length)",
+  "Last closers (\(($f.last_closers // [] | others) | length))",
+  (($f.last_closers // [] | others)[] | "  [\(if (.pane // "") != "" then .pane else " hst" end)] \(.age_seconds // 0)s  \(.session_id)  \(.class // "none"): \(.closer // "")\(if (.item_id // "") != "" then "  · item=\(.item_id)" else "" end)")
 '
 else echo "who-needs-me: UNREADABLE — the store did not answer or returned an empty body; every gate is unread, never clear"; fi
 ```
