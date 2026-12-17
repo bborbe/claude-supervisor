@@ -21,7 +21,7 @@ Three parts, kept separate so each can change without the others:
 
 | Part | Owner | Writes |
 |---|---|---|
-| **Collect** — read the window's artifacts | `scripts/progress-window.py` (deterministic) | nothing |
+| **Collect** — read the window's artifacts | `claude-wrapper progress-window` (deterministic) | nothing |
 | **Classify** — evidence → verdict | the same script | nothing |
 | **Drive** — verdict → the cheapest lever | the tier's drive command | its own ledger |
 
@@ -125,7 +125,7 @@ the session:
 ```
 ⏱ Window 12:41–12:58 (since last drive, measured): PROGRESSING
   Moved:     A  SC2 ticked — coverage measured (commit 3f2a1c9)
-             B  scripts/progress-window.py +212 −0 (persists to window end)
+             B  pkg/progresswindow/measure.go +212 −0 (persists to window end)
   Toward:    Task SC2 → Goal SC2
   Activity:  41 tool calls · 6 wrote · 3 identical repeats (`gh pr checks 412`)
   Claim:     {box: SC2, kind: tick, ref: 3f2a1c9} — backed
