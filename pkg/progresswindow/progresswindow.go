@@ -416,8 +416,8 @@ func RuledOut(paths, ruled []string) bool {
 
 // Blocked is the anchor's own operator-gate marker.
 type Blocked struct {
-	Class  string
-	Reason string
+	Class  string `json:"class"`
+	Reason string `json:"reason"`
 }
 
 // BlockedState reads the anchor's own operator-gate markers, or nil.
