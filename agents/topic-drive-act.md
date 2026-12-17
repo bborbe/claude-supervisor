@@ -150,7 +150,7 @@ tier down. The sweep is the product; everything else is delegated.
      not to this leg.
 
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
-     and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
+     and write the set with `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
      later leg reads the set off disk. ⚠️ **Without this call the sweep reader has no tracked
      set and drives nothing** (the round-9 finding). ⚠️ **Pipe names in whatever shape your
