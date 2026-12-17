@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.532.0
 
 - fix: **a re-park of a due deferral watch updates the existing record in place instead of minting a second watch.** Time-boxed deferral watches embed the defer instant in their event text, so a re-park slugged to a new file and left the due record behind (measured 2026-12-17: 23 of 30 watches created in 5 days were time-boxed deferrals, ~4.6/day of ~6.0/day). `park-event register` gains `--subject <identity>` (defaulting to `task:<task>` when `--task` is given), `Watch` carries an optional `subject` (omitted from `list --json`/`due --json` when empty so the captured Python fixtures stay byte-identical), and a register against a DUE watch of the same subject reuses its slug and `created_at` with the new `recheck_at` and event text, incrementing `repark_count` and moving the watch's members to the new instant; the store resolves a record by its stored slug (its event text no longer derives the filename after a re-park), so a second cycle, a join by the new text, and `release` by slug or event text all reach the same file; `/supervisor:defer` passes `--subject "<branch>:<name>"`. Change set: `pkg/parkevent/`, `commands/defer.md`, `CHANGELOG.md`. Task: e908fd1c-5ee3-4c01-8300-a635b95ff87e
 
