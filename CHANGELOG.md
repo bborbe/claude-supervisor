@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.526.0
 
 - feat: **`POST /api/1.0/stop` accepts `"force": true`, closing a session with no guards.** The operator's second press on Force Close: `Stopper.StopForce` clears `running` as before, then SIGKILLs a wrapper-spawned child through the child table regardless of busy or gate state, and SIGTERMs any other session on its harness-registry pid through the shared `sessionterminate` terminator (identity-checked, same as `/api/1.0/terminate`). No guard refuses a force close. Change set: `pkg/managerfleet/stop.go`, `pkg/managerfleet/stop_force_test.go`, `main_jobs.go`, `docs/stop-endpoint.md`, `CHANGELOG.md`. Task: 2405a703-03f1-4af4-aa13-bca0b2b40c2e
 
