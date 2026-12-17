@@ -56,6 +56,17 @@ const (
 	TokenCloseFailed = "close-failed"
 )
 
+// LiveTaskRefusals is `LIVE_TASK_REFUSALS`: the refusals that mean "the task is
+// alive, this session's work is not finished".
+//
+// One definition, every consumer: a new live-task refusal goes here, and no
+// consumer compares against a literal. Adding a token without widening the
+// consumers would silently reclassify a gated row as `task-unresolved`.
+var LiveTaskRefusals = map[string]bool{
+	TokenTaskNotTerminal: true,
+	TokenGateUncarded:    true,
+}
+
 // PaneResolver resolves a session's pid to the pane it runs in.
 //
 // Narrower than the fleet's Pane interface on purpose: the close path resolves and
