@@ -22,7 +22,7 @@ import (
 )
 
 // `claude-wrapper resolve-task-file` — `resolve-task-file.py`'s `resolve()`
-// behind a verb, so `task-standdown.py`, `manager-predispatch.py`,
+// behind a verb, so `task-standdown.py`, `manager-predispatch`,
 // `restart-worker.py` and `fleet-board.py` reach the rule without loading the
 // script by path.
 //

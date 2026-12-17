@@ -18,7 +18,7 @@ import (
 // reference by design — see docs/sweep-gate.md § Divergences. The reference
 // (`testdata/sweepgate/reference/sweep-gate.py`) is retained unedited as the
 // record of what was ported; this port is classification-keyed, mirroring
-// `scripts/manager-predispatch.py`'s `digest_of` (changed 2026-12-09) so the two
+// `claude-wrapper manager-predispatch`'s `digest_of` (changed 2026-12-09) so the two
 // gates in this system agree on what "unchanged" means.
 //
 // Per task, sorted by name:

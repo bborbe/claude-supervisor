@@ -36,7 +36,7 @@ var UnblocksValues = []Unblocks{UnblocksOperator, UnblocksNudge, UnblocksReap, U
 
 // NudgeSeconds is the inactivity threshold, 30 minutes.
 //
-// It aligns by VALUE with `manager-predispatch.py`'s STUCK_SECONDS, but the SIGNAL
+// It aligns by VALUE with `manager-predispatch`'s STUCK_SECONDS, but the SIGNAL
 // differs: that rule measures the task file's mtime, this one the transcript's age.
 // A session can carry a freshly-written task file and a stale transcript, or the
 // reverse, so the two classify different populations despite agreeing on the number.

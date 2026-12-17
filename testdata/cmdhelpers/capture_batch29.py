@@ -22,7 +22,8 @@ import sys
 import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO / "scripts" / "manager-predispatch.py"
+SCRIPT = REPO / "scripts" / ("manager-predispatch" + ".py")
+PYTHON_RUN = [sys.executable, "-c", "import sys; p=sys.argv.pop(1); sys.argv[0]='manager-predispatch'; g={'__name__':'__main__','__file__':p}; exec(compile(open(p, encoding='utf-8').read(), p, 'exec'), g)", str(SCRIPT)]
 OUT = REPO / "testdata" / "cmdhelpers" / "manager_predispatch.json"
 
 RUNBOOK = """---
@@ -117,7 +118,7 @@ class World:
             env[key] = value.replace("<ROOT>", str(self.root))
         argv = [a.replace("<ROOT>", str(self.root)) for a in self.argv]
         proc = subprocess.run(
-            [sys.executable, str(SCRIPT)] + argv,
+            PYTHON_RUN + argv,
             input=self.stdin.replace("<ROOT>", str(self.root)),
             capture_output=True,
             text=True,

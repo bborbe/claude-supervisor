@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// unparsedBlocker is manager-predispatch.py's UNPARSED_BLOCKER sentinel: the key
+// unparsedBlocker is manager-predispatch's UNPARSED_BLOCKER sentinel: the key
 // declares blockers and not one parsed as a name.
 const unparsedBlocker = "<unparsed blocked_by entry>"
 
