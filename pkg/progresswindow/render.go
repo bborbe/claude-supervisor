@@ -46,11 +46,6 @@ func (c ClaimResult) MarshalJSON() ([]byte, error) {
 	return []byte(PyJSON(object, false, false)), nil
 }
 
-// MarshalJSON renders an ordered JSON object through the Python encoder.
-func (o *JSONObject) MarshalJSON() ([]byte, error) {
-	return []byte(PyJSON(o, false, false)), nil
-}
-
 // MarshalIndent renders the report as Python's json.dumps(indent=2, ensure_ascii=False).
 func MarshalIndent(value any) (string, error) {
 	body, err := json.Marshal(value)
