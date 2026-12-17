@@ -120,7 +120,7 @@ Measured 2026-09-14: the live registry held 13 entries against 13 live processes
 
 ## The incident ledger
 
-Every worker blocker — a permission prompt, a question, a stall — is a record at `~/.claude/state/incidents/ledger.json`, written only by `scripts/incident-ledger.py` (`open | close | escalate | share | list | prune`). Override with `SUPERVISOR_INCIDENTS_LEDGER`.
+Every worker blocker — a permission prompt, a question, a stall — is a record at `~/.claude/state/incidents/ledger.json`, written only by `claude-wrapper incident-ledger` (`open | close | escalate | share | list | prune`). Override with `SUPERVISOR_INCIDENTS_LEDGER`.
 
 **An incident closes on a verified resume, never on a card close.** That is the whole point of the store, and it is why `close` requires `--resume-evidence`. A close is not a resolution: the attention store records `open` → `closed` as CLEARED with `answered_at` and `decision` unset and no answer routed (`attention-controller` `pkg/attention-store-attempt.go`), and `manager-attention-watch.py` emits `CLEARED` on a settle at `idle`, which is a transcript shape rather than proof the worker acted.
 
@@ -145,7 +145,7 @@ Every worker blocker — a permission prompt, a question, a stall — is a recor
 .claude-plugin/plugin.json               plugin manifest
 (no .mcp.json)                           deliberately absent — the plugin declares no MCP server; sessions reach `supervisor` over the daemon's HTTP endpoint (`make check` fails if the file reappears)
 skills/supervising-workers/SKILL.md
-skills/open-items/SKILL.md               the operator-asks ledger — rules + /supervisor:open-items (script stays at scripts/open-items.py)
+skills/open-items/SKILL.md               the operator-asks ledger — rules + /supervisor:open-items (`claude-wrapper open-items`)
 skills/mcp-reconnect/SKILL.md            the reconnect decision — reconnect / restart / neither, per-outcome obligations, worker-may-not, and the verification step
 commands/{goal-spawn,fleet-workers,goal-answer,goal-drain}.md
 commands/{jump,who-needs-me}.md                  find and reach a session
@@ -192,9 +192,9 @@ scripts/owner.py                                 THE ownership definition (`docs
 docs/voice-asks.md                               a voiced question is also a board card — rule + detector (canonical)
 docs/orphan-recovery.md                          stop + recreate a remote worker whose container or pod is gone (canonical)
 claude-wrapper voice-ask-pairing                 flags question `say`s with no `attention-ask.py post` within 60 s
-scripts/manager-predispatch.py                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/)
+scripts/manager-predispatch.py                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/) — its staging/inspection modes are the Go subcommand `claude-wrapper manager-predispatch` (`pkg/managerpredispatch`); the gate verdict modes (`--check`, `--print`, `--save`, `--predicate`) remain in the script
 scripts/plugin-version-census.py                 the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
-scripts/approved-not-started.py                  the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
+claude-wrapper approved-not-started             the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
 scripts/adopt-orphans.py                         adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session
 scripts/session-scope.py                         that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store)
 commands/read-guides.md                          load every guide in docs/
@@ -220,7 +220,6 @@ server/supervisor.mjs                    the DEPRECATED MCP server — drill scr
 server/policy.json                       bundled approval rules (see README § The approval policy)
 launchd/com.bborbe.fleet-keeper.plist    the fleet keeper — one tick a minute, no Claude session as its parent
 launchd/com.bborbe.rebase-agent.plist    the rebase agent
-launchd/com.bborbe.session-exit-daily.plist  the daily session exit
 docs/fleet-pusher.md                     the cheap wake cadence — now in-process in `bborbe/claude-wrapper`
 ```
 

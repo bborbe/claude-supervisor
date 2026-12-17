@@ -19,7 +19,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
   - **record the act artifact on the TOPIC receipt** — write the agent's aggregate report to `~/.claude/state/manager-receipts/<topic-slug>.drive`, then:
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+    claude-wrapper manager-receipt \
       --record --topic "<topic>" --tier topic --step drive --path ~/.claude/state/manager-receipts/<topic-slug>.drive
     ```
 

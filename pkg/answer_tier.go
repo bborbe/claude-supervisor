@@ -6,9 +6,6 @@ package pkg
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"strings"
 	"time"
 )
 
@@ -17,12 +14,7 @@ import (
 // this much — and a timeout is a read failure (cannot-tell), never a refusal.
 const answerTierProbeTimeout = 10 * time.Second
 
-// DefaultAnswerTierScript resolves the manager tier a worker's park must be
-// answered by. It lives beside permission-tier.py and answer-path-check.py — the
-// same claude-supervisor scripts directory the other answer-path probes read.
-const DefaultAnswerTierScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/answer-tier.py"
-
-// AnswerTier is answer-tier.py's verdict: which manager session must answer a
+// AnswerTier is the answer-tier resolver's verdict: which manager session must answer a
 // worker's park, and whether the caller is that session.
 //
 // ⚠️ **It is an OBSERVATION, not a gate.** Refusing the spawner here would strand
@@ -79,40 +71,6 @@ type AnswerTierResolver interface {
 	Resolve(ctx context.Context, worker, answerer string) (AnswerTier, string)
 }
 
-// ExecAnswerTierResolver runs answer-tier.py through the daemon's script runner.
-type ExecAnswerTierResolver struct {
-	Scripts ScriptRunner
-	Script  string
-}
-
-// Resolve implements AnswerTierResolver.
-func (r ExecAnswerTierResolver) Resolve(
-	ctx context.Context,
-	worker string,
-	answerer string,
-) (AnswerTier, string) {
-	if r.Scripts == nil {
-		return AnswerTier{}, "the answer-tier probe is not wired"
-	}
-	if strings.TrimSpace(r.Script) == "" {
-		return AnswerTier{}, "the answer-tier probe path is not configured"
-	}
-	result, err := r.Scripts.RunScript(
-		ctx, openPython, r.Script, "--worker", worker, "--answerer", answerer,
-	)
-	if err != nil {
-		return AnswerTier{}, fmt.Sprintf("the answer-tier probe could not run: %v", err)
-	}
-	// The probe exits 0 (allowed) or 1 (not allowed), both carrying JSON. A
-	// malformed call exits 2 with no JSON, which the decode below reports as
-	// cannot-tell rather than as a refusal.
-	var out AnswerTier
-	if err := json.Unmarshal([]byte(result.Stdout), &out); err != nil {
-		return AnswerTier{}, "the answer-tier probe returned unparseable output"
-	}
-	return out, ""
-}
-
 // answerTier resolves the expected tier for one worker. An unwired probe returns
 // a read-failure reason rather than an empty verdict, so the caller degrades to
 // cannot-tell instead of reading a zero AnswerTier as a real answer.
@@ -121,12 +79,10 @@ func (s *RosterToolServer) answerTier(
 	worker string,
 	answerer string,
 ) (AnswerTier, string) {
-	if strings.TrimSpace(s.AnswerTierScript) == "" {
-		return AnswerTier{}, "the answer-tier probe path is not configured"
+	if s.AnswerTier == nil {
+		return AnswerTier{}, "the answer-tier probe is not wired"
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, answerTierProbeTimeout)
 	defer cancel()
-	return ExecAnswerTierResolver{Scripts: s.Scripts, Script: s.AnswerTierScript}.Resolve(
-		probeCtx, worker, answerer,
-	)
+	return s.AnswerTier.Resolve(probeCtx, worker, answerer)
 }

@@ -86,17 +86,35 @@ func ReadSpawnLedger(
 	errOut io.Writer,
 	onFailure func(string),
 ) SpawnLedger {
+	return ReadSpawnLedgerContext(context.Background(), endpoint, timeout, errOut, onFailure)
+}
+
+// ReadSpawnLedgerContext is ReadSpawnLedger bounded by ctx: a cancelled context
+// stops the retry wait and aborts the in-flight request, returning nil without
+// writing a failure line after the caller has already given up.
+func ReadSpawnLedgerContext(
+	ctx context.Context,
+	endpoint string,
+	timeout time.Duration,
+	errOut io.Writer,
+	onFailure func(string),
+) SpawnLedger {
 	url := SpawnLedgerEndpointBase(endpoint) + SpawnLedgerPath
 	started := time.Now()
 	cause := "the read was never attempted"
 	for attempt := 1; attempt <= spawnLedgerAttempts; attempt++ {
 		if attempt > 1 {
-			time.Sleep(spawnLedgerRetryDelay)
+			if err := sleepContext(ctx, spawnLedgerRetryDelay); err != nil {
+				return nil
+			}
 		}
-		payload, readCause := readSpawnLedgerOnce(url, timeout)
+		payload, readCause := readSpawnLedgerOnce(ctx, url, timeout)
 		cause = readCause
 		if payload != nil {
 			return indexSpawnLedger(payload)
+		}
+		if ctx.Err() != nil {
+			return nil
 		}
 		if attempt < spawnLedgerAttempts {
 			logSpawnLedgerFailure(errOut, onFailure, started,
@@ -109,8 +127,8 @@ func ReadSpawnLedger(
 
 // readSpawnLedgerOnce is `(rows, cause)`: the rows on success, the failure cause
 // otherwise. A nil slice with a nil cause is impossible by construction.
-func readSpawnLedgerOnce(url string, timeout time.Duration) ([]interface{}, string) {
-	status, payload, err := getSpawnLedgerJSON(url, timeout)
+func readSpawnLedgerOnce(ctx context.Context, url string, timeout time.Duration) ([]interface{}, string) {
+	status, payload, err := getSpawnLedgerJSON(ctx, url, timeout)
 	if err != nil {
 		return nil, describeSpawnLedgerFailure(err)
 	}
@@ -126,8 +144,8 @@ func readSpawnLedgerOnce(url string, timeout time.Duration) ([]interface{}, stri
 
 // getSpawnLedgerJSON is `(status, payload)` for one GET — the status whatever it is.
 // A non-JSON body is a nil payload rather than an error, as in the Python.
-func getSpawnLedgerJSON(url string, timeout time.Duration) (int, interface{}, error) {
-	request, err := http.NewRequest(http.MethodGet, url, nil)
+func getSpawnLedgerJSON(ctx context.Context, url string, timeout time.Duration) (int, interface{}, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, nil, err
 	}

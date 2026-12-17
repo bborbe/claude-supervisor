@@ -10,9 +10,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+)
+
+var (
+	boxToken      = regexp.MustCompile(`\b((?:SC|DoD)\d+)\b`)
+	pathToken     = regexp.MustCompile("`([^`\\s]*/[^`\\s]*)`")
+	checkboxStrip = regexp.MustCompile(`^-?\s*\[[ xX/]\]\s*`)
+	coverageToken = regexp.MustCompile(`^\[?((?:SC|DoD)\d+)\b\]?`)
 )
 
 // Observation is one graded artifact in the window.
@@ -93,29 +101,6 @@ func coverageIdent(box string, anchorBoxes BoxSet) string {
 	return ""
 }
 
-func findSHATokens(text string) []string {
-	var found []string
-	for _, token := range shaToken.FindAllString(text, -1) {
-		if hasHexLetterAndDigit(token) {
-			found = append(found, token)
-		}
-	}
-	return found
-}
-
-func hasHexLetterAndDigit(token string) bool {
-	hasLetter, hasDigit := false, false
-	for _, r := range token {
-		if r >= 'a' && r <= 'f' {
-			hasLetter = true
-		}
-		if r >= '0' && r <= '9' {
-			hasDigit = true
-		}
-	}
-	return hasLetter && hasDigit
-}
-
 func normalizeSpace(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
@@ -130,7 +115,7 @@ func truncateRunes(value string, limit int) string {
 
 // Resolves reports whether a commit token resolves in any repo.
 func Resolves(token string, repos []string) bool {
-	if !shaTokenFull.MatchString(token) || !hasHexLetterAndDigit(token) {
+	if !isSHAToken(token) {
 		return false
 	}
 	for _, repo := range repos {
@@ -624,4 +609,12 @@ func pyStrValue(value any) string {
 	default:
 		return ""
 	}
+}
+
+// pyJoin mirrors os.path.join for the absolute-rel edge case.
+func pyJoin(root, rel string) string {
+	if filepath.IsAbs(rel) {
+		return rel
+	}
+	return filepath.Join(root, rel)
 }

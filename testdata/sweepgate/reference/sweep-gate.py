@@ -2446,7 +2446,7 @@ def apply_declared_waits(tracked: list[dict]) -> None:
         says the id is the caller's and *"this agent may not share it"*, and the
         constraints ban the means of recovering one. A directory scan instead reads
         **every other manager's** asks, suppressing a row on someone else's business.
-      - **The store does not record the fact this cell reads.** `scripts/open-items.py`
+      - **The store does not record the fact this cell reads.** the retired Python open-items script
         defines exactly three kinds — `asked-of-me` (an operator instruction, which
         *"resolves when its task reads `status: completed`"*), `asked-of-you` (a
         question put to the operator) and `pushed` (a task filed on the operator's

@@ -120,7 +120,7 @@ class RoleResolution(unittest.TestCase):
               "    frontmatter:\n      role: human\n      mode: interactive\n")
 
     def role(self, text):
-        return fr.resolve_role(fr.open_queue.frontmatter(text), text, self.root)
+        return fr.resolve_role(fr._frontmatter(text), text, self.root)
 
     def test_template_wins_over_a_disagreeing_on_disk_role(self):
         # The live Start Day case: a writer flipped the instance to `agent`.
@@ -136,7 +136,7 @@ class RoleResolution(unittest.TestCase):
         text = page("role: agent",
                     "Generated from `bborbe/nuke/task/recurring-schedules/prod/"
                     "start-day.yaml`.\n")
-        self.assertNotIn("bborbe/nuke", fr.open_queue.frontmatter(text))
+        self.assertNotIn("bborbe/nuke", fr._frontmatter(text))
         self.assertEqual(self.role(text), ("human", "template"))
 
     def test_on_disk_role_when_no_template(self):

@@ -24,7 +24,7 @@ import (
 // pipeline over the store.
 //
 // It replaces `com.bborbe.session-exit-daily`, which ran
-// `session-exit-record.py daily --line --days 1` from launchd at 23:50. The
+// the retired Python daily script from launchd at 23:50. The
 // store held a jump from 2 unexplained deaths on 2026-10-27 to 37 on
 // 2026-10-28 and nobody saw it for four days, because seeing it meant
 // remembering to run a shell pipeline over 200+ files. A metric that only
@@ -359,7 +359,7 @@ func parseSessionExitRecord(line, day string) (sessionExitRecord, bool) {
 // sessionExitEndBucket maps a record's `kind=` to the bucket it is counted in,
 // and says whether it is an end at all.
 //
-// ⚠️ **Two vocabularies, one store.** `session-exit-record.py` writes
+// ⚠️ **Two vocabularies, one store.** The retired Python recorder wrote
 // `signalled kill` and `unknown-end`; the daemon writes `signalled` and
 // `unknown`. Both are ends, and recognising only one spelling is how a reader
 // silently reports zero. `spawn` and `heartbeat` are markers, not ends: folding

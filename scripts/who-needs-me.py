@@ -2794,7 +2794,7 @@ def pane_read_refusal(subject="record can be proven live",
 
     `subject` and `consequence` are the only parts that differ between callers — the
     sentence itself is one definition, so a wording fix cannot leave a sibling asserting
-    the claim this exists to retire. `who-needs-my-help.py` and the menu-footer consumer both call this rather than
+    the claim this exists to retire. `claude-wrapper who-needs-my-help` and the menu-footer consumer both call this rather than
     carrying a copy.
     """
     kind = pane_read_failure()

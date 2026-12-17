@@ -494,7 +494,7 @@ class CensusTest(unittest.TestCase):
         argv = seen["argv"]
         self.assertIn("--producer-id", argv)
         self.assertEqual("keeper-census", argv[argv.index("--producer-id") + 1])
-        self.assertEqual("manager", argv[argv.index("--producer-kind") + 1])
+        self.assertEqual("cron", argv[argv.index("--producer-kind") + 1])
         self.assertEqual("key-1", argv[argv.index("--dedup-key") + 1])
         self.assertEqual(["acknowledge"], [argv[i + 1] for i, a in enumerate(argv)
                                            if a == "--option"])

@@ -88,10 +88,10 @@ Goal: <status> · <n>/<m> SC          ← goal branch only
 Tracked (N): <task> · <task> …
 ```
 
-⚠️ **Write the set you just printed to a file — through `manager-predispatch.py --write-tracked`, never a shell redirect — and carry its *path* from here on, never the names.**
+⚠️ **Write the set you just printed to a file — through `claude-wrapper manager-predispatch --write-tracked`, never a shell redirect — and carry its *path* from here on, never the names.**
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --write-tracked <<'TRACKED'
+claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" --write-tracked <<'TRACKED'
 <the names you just resolved, one per line>
 TRACKED
 ```
@@ -99,7 +99,7 @@ TRACKED
 It prints the path it wrote (`~/.claude/state/manager-predispatch/<slug>.tracked.txt`) and refuses an empty stdin rather than clobbering a good set. ⚠️ **The first token is `python3` so the call matches this command's `Bash(python3:*)` grant and raises no prompt** — **`Write` is granted by none of the three commands**, so a bare redirect or heredoc would prompt. The printed `Tracked (N):` line is for the operator; **the file is what the dispatch below carries.** It must be produced by **this run's own scan** — never reconstructed from the roster, a checkpoint, or a previous snapshot. A recalled list is indistinguishable from the right one at the point of use, and a measured one omitted **46%** of the tracked set while every probe passed. ⚠️ **Then compare that set against the gate's own membership before dispatching** — the two are derived by different code from the same declarations, so each reads as self-consistent while they disagree:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --compare-tracked
+claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" --compare-tracked
 ```
 
 It prints **both counts**, and on a disagreement a **named cause** rather than one undifferentiated line. Exit **0** = identical **or** the known healthy asymmetry; **10** = a divergence **or** the snapshot could not be read; **11** = `caller-format` — **the two sets share no name at all**, and this is a hard stop: report it, dispatch no round, sweep nothing. **2** = usage error. ⚠️ **Read the label, not the counts — two causally different cases can share them.** `✅ COMPARE healthy` (caller-only within the page's declared membership, gate-only empty) is what a *correct* tick renders: not a warning, no action. `caller-scan-suspect` (gate-only present while caller-only stayed within the declaration) means **your own scan dropped something**. `caller-overshoot` (caller-only beyond the declaration, gate-only empty) means the scan is too large **or** the gate's snapshot is a refresh behind. `both-sides-moved` exonerates neither side. `caller-format` (the two sets share **no** name at all) is a caller-side format error. ⚠️ **A heuristic, not a proof** — a label names the side to check *first*, never the side already convicted. Full rationale and limits: `scripts/manager-predispatch.py` § `classify_divergence`. ⚠️ **Never collapse the two 10s** — "I could not check" must not read as "they match", and an unreadable *declaration* renders `unclassified` for the same reason. ⚠️ **Report a divergence, never reconcile it here:** the case that motivated the check was one name differing only by a capital `The` against a case-sensitive membership compare, invisible to every other probe because APFS is case-insensitive. Print it; reconciling the sources is a separate task's.
@@ -144,11 +144,11 @@ The `Subject:` line leads so a mis-resolution is visible before the table render
 
    ```text
    ⌛ Blocked by you (N waiting — waiting ≠ confirmed blocked; verify before acting)
-     1. <name> — <age> · jump: <jump-link.py PANEID>
-     Next blocker to jump to: <name> → <jump-link.py PANEID --label>
+     1. <name> — <age> · jump: <claude-wrapper jump-link PANEID>
+     Next blocker to jump to: <name> → <claude-wrapper jump-link PANEID --label>
    ```
 
-   **Each `jump:` field is the one-line output of `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/jump-link.py <PANEID>` — never a hand-written URL, and never the token.** With the fleet-jump server configured that is a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…` link, followed with **SHIFT+CMD+click**; without it the script prints the `/supervisor:jump <N>` command, so the row is always usable. **Never print a bare URL you built yourself** — the token lives in a 0600 file outside every repo, so a hand-written link is either broken or leaks it into the repo. Printing a URL mutates nothing, which is what keeps this command inside its no-mutation contract.
+   **Each `jump:` field is the one-line output of `claude-wrapper jump-link <PANEID>` — never a hand-written URL, and never the token.** With the fleet-jump server configured that is a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…` link, followed with **SHIFT+CMD+click**; without it the script prints the `/supervisor:jump <N>` command, so the row is always usable. **Never print a bare URL you built yourself** — the token lives in a 0600 file outside every repo, so a hand-written link is either broken or leaks it into the repo. Printing a URL mutates nothing, which is what keeps this command inside its no-mutation contract.
 
    **Emit the link — never a raw `wezterm cli activate-tab` line, and never a tab id.** The reasons are measured, not stylistic. `activate-tab` **cannot cross WezTerm windows**: called from another window it succeeds and nothing visibly moves, so the operator gets a silent no-op instead of a jump. A tab id is **renumbered when its tab moves windows**, so a handed-over `--tab-id` goes dead within the hour — 2026-09-18, three spawned workers routed as tabs 158/159/160 in window 0 became tabs 163/164/165 in window 2, and `activate-tab --tab-id 159` failed outright with *"could not determine which pane should be active"* while `activate-pane --pane-id 239` worked immediately. And a **full WezTerm restart renumbers both namespaces at once**, collapsing them to small integers — the same day, every worker's pane id changed (238 → 33, 241 → 31, 257 → 36, 239 → 39, 255 → 44). `/supervisor:jump` resolves the coordinate at run time and prints the window id, so a cross-window no-op is legible rather than confusing. **Hand over a pane id** — the more stable of the two handles — and re-resolve it after any restart; never trust a coordinate recorded earlier in the session. ⚠️ **A bare `/supervisor:jump <N>` can refuse when tab N and pane N are both live and disagree** — the ambiguity rule. That is correct behaviour, not a failure: re-emit as `/supervisor:jump pane:<N>` and it resolves.
 7. **Names lead, numbers serve the command.** Every row and every mention leads with the task/session name; the `[ref]` and pane id are secondary, for the command only — never reference a session by bare number in prose.

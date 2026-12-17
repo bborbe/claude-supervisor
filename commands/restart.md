@@ -110,7 +110,7 @@ Branch on Step 1's `classification:`. **The transcript tail classifies; the pane
 wezterm cli get-text --pane-id <NEW-PANE-ID>
 ```
 
-**Veto — type nothing, and report `vetoed` with the pane's `jump-link.py` line — when either holds:**
+**Veto — type nothing, and report `vetoed` with the pane's `claude-wrapper jump-link` line — when either holds:**
 
 - the pane carries `Enter to select` at the start of a line (a selection modal), or
 - the composer is not empty.
@@ -142,7 +142,7 @@ One block. Name the **new** pane id, the session id, the killed pid, the role, t
 Hand over the jump link, generated — never hand-built, never a tab id:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/jump-link.py <NEW-PANE-ID>
+claude-wrapper jump-link <NEW-PANE-ID>
 ```
 
 ## Rules

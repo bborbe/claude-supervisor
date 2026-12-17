@@ -39,6 +39,9 @@ type MainDeps struct {
 	RunCommand func(argv []string, timeout time.Duration) (string, int, error)
 	ScriptsDir string
 	WrapperBin string
+	// ManagerFor resolves the live manager for a goal; main wires the in-process
+	// manager-for subcommand here.
+	ManagerFor func(goal, vault string) (string, error)
 }
 
 // DefaultMainDeps wires the real system.
@@ -262,7 +265,6 @@ func vaultPaths(run func([]string, time.Duration) (string, int, error)) (map[str
 func managerResolver(deps MainDeps, paths map[string]string) func(string, string) (string, error) {
 	resolvedPaths := paths
 	cache := map[string]string{}
-	script := filepath.Join(deps.ScriptsDir, "manager-for.py")
 	return func(vault, subject string) (string, error) {
 		if resolvedPaths == nil {
 			var err error
@@ -279,19 +281,13 @@ func managerResolver(deps MainDeps, paths map[string]string) func(string, string
 		if value, ok := cache[key]; ok {
 			return value, nil
 		}
-		stdout, code, err := deps.RunCommand([]string{"python3", script, "--goal", subject, "--vault", path, "--json"}, 30*time.Second)
-		if code != 0 {
-			message := ""
-			if err != nil {
-				message = err.Error()
-			}
-			return "", fmt.Errorf("manager-for.py exited %d for %s: %s", code, pyRepr(subject), strings.TrimSpace(message))
+		if deps.ManagerFor == nil {
+			return "", errors.New("manager-for is not configured")
 		}
-		var payload map[string]any
-		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
-			return "", fmt.Errorf("manager-for.py printed unparseable JSON: %v", err)
+		manager, err := deps.ManagerFor(subject, path)
+		if err != nil {
+			return "", err
 		}
-		manager := strOf(payload["manager"])
 		cache[key] = manager
 		return manager, nil
 	}
@@ -321,7 +317,7 @@ func ReadSlot(deps MainDeps) *Slot {
 	if value, ok := countValue.(int); ok {
 		count = &value
 	}
-	target := one([]string{"python3", filepath.Join(deps.ScriptsDir, "worker-target.py")})
+	target := one([]string{deps.WrapperBin, "worker-target"})
 	return &Slot{Count: count, Target: target}
 }
 
