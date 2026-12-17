@@ -79,8 +79,8 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		state = ginkgo.GinkgoT().TempDir()
 	})
 
-	// SC1's read half: a stand-down marker is the state the pusher was blind to.
-	ginkgo.It("reports a subject with a stand-down marker as STOPPED", func() {
+	// The `.stopped` marker is no longer read: the stop path stopped writing it.
+	ginkgo.It("ignores a stand-down marker when no page says running: false", func() {
 		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "topic")).
 			To(gomega.Succeed())
 		gomega.Expect(writeMarker(state, "topic--trading-strategy-factory.stopped")).
@@ -90,7 +90,7 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		got, resolved, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(resolved).To(gomega.BeTrue())
-		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
 	// The page's `running` is the preferred stand-down: an explicit false retires
@@ -130,9 +130,9 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
-	// ⚠️ CUTOVER-DELETABLE: a page with no `running` field must fall back to the
-	// marker, or every pre-cutover stand-down is lost on deploy.
-	ginkgo.It("falls back to the marker when the page carries no running field", func() {
+	// A page with no `running` field must not fall back to the marker: the
+	// marker is no longer a stand-down signal.
+	ginkgo.It("ignores a stand-down marker when the page carries no running field", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(writePage(vault, "24 Goals", "Trading Strategy Factory", "---\nstatus: next\n---\n")).
 			To(gomega.Succeed())
@@ -146,7 +146,7 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		}, subjectStatePages{dir: vault}, libtime.NewCurrentDateTime())
 		got, _, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
 	// A page with no `running` and no marker is simply running.
@@ -191,9 +191,9 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
 	})
 
-	// An unreadable vault must NOT abort the read: the marker is still the live stop
-	// source, and an error here fails the guard closed for every subject at once.
-	ginkgo.It("falls back to the markers when the vault list is unreadable", func() {
+	// An unreadable vault list must NOT abort the read: the guard reads the page
+	// only, and an unreadable vault leaves it with no stand-down signal.
+	ginkgo.It("leaves a subject awake when the vault list is unreadable", func() {
 		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
 			To(gomega.Succeed())
 		gomega.Expect(writeMarker(state, "goal--trading-strategy-factory.stopped")).
@@ -204,12 +204,12 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		got, resolved, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(resolved).To(gomega.BeTrue())
-		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
-	// A page that exists but cannot be READ must not fail the guard closed either: one
-	// unreadable page would stop the whole fleet waking. The marker decides instead.
-	ginkgo.It("falls back to the markers when a page cannot be read", func() {
+	// A page that exists but cannot be READ must not fail the guard closed: one
+	// unreadable page would stop the whole fleet waking.
+	ginkgo.It("leaves a subject awake when a page cannot be read", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		// A DIRECTORY at the page path: the stat succeeds, the read fails.
 		dir := filepath.Join(vault, "24 Goals", "Trading Strategy Factory.md")
@@ -225,12 +225,11 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		got, resolved, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(resolved).To(gomega.BeTrue())
-		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
-	// ⚠️ CUTOVER-DELETABLE: a topic stop wrote `stopped: true` and no `running`, so the
-	// legacy pair must still read as stopped or the fleet restarts it.
-	ginkgo.It("honours a legacy page stopped field with no running", func() {
+	// The legacy `stopped` field is no longer read: only `running` is.
+	ginkgo.It("ignores a legacy page stopped field with no running", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(writePage(vault, "23 Topics", "Echo Sky Run", "---\nstopped: true\n---\n")).
 			To(gomega.Succeed())
@@ -241,19 +240,18 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		}, subjectStatePages{dir: vault}, libtime.NewCurrentDateTime())
 		got, _, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
-	// Pre-split records live under the bare base name; the reference `resolve()`
-	// honours them, so a subject that never re-armed is still recognised.
-	ginkgo.It("honours a legacy pre-split stand-down marker", func() {
+	// The legacy pre-split marker is no longer read either.
+	ginkgo.It("ignores a legacy pre-split stand-down marker", func() {
 		gomega.Expect(writeRecord(records, "s1", "Driftline", "topic")).To(gomega.Succeed())
 		gomega.Expect(writeMarker(state, "driftline.stopped")).To(gomega.Succeed())
 
 		reader := NewSubjectStateReader(records, state, libtime.NewCurrentDateTime())
 		got, _, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
 	// ⚠️ One tier only. A topic and a goal may share a name, so a marker on
@@ -354,6 +352,7 @@ func (p subjectStatePages) ListVault(
 		rows = append(rows, VaultAPIRow{
 			ID:         title,
 			Title:      title,
+			Path:       filepath.Join(folder, entry.Name()),
 			Vault:      "v",
 			Status:     subjectStateScalar(fields["status"]),
 			Running:    running == true,
