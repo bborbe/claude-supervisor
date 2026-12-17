@@ -109,11 +109,13 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		gomega.Expect(os.MkdirAll(managerDir, 0o755)).To(gomega.Succeed())
 		registration, err := json.Marshal(map[string]any{
 			"subject": "Waiting Goal", "branch": "goal",
+			"vault": "/Users/x/Documents/Obsidian/Private-Personal",
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(os.WriteFile(filepath.Join(managerDir, sessionID+".json"), registration, 0o600)).To(gomega.Succeed())
 
 		marker := &fakeMarker{slug: "waiting-goal--goal"}
+		clearer := &fakeRunningClearer{}
 		deps := managerfleet.CloseDeps{
 			RegistryDir:      registryDir,
 			ProjectsDir:      filepath.Join(root, "projects"),
@@ -121,6 +123,7 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 			Lister:           fixtureLister{known: true},
 			WorkerManagerDir: managerDir,
 			Marker:           marker,
+			RunningClearer:   clearer,
 			Anchor: &managerfleet.VaultAnchor{Client: fakeVault{
 				rows: map[string][]pkg.VaultAPIRow{
 					"goal": {{ID: "g1", SessionID: sessionID, Status: "completed"}},
@@ -133,6 +136,7 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		gomega.Expect(closeErr).To(gomega.BeNil())
 		gomega.Expect(refusal).To(gomega.BeEmpty(), "detail: %s", detail)
 		gomega.Expect(marker.written).To(gomega.Equal([]string{"Waiting Goal/goal"}))
+		gomega.Expect(clearer.calls).To(gomega.Equal([]string{"goal/private-personal/Waiting Goal"}))
 		<-waited
 	})
 
@@ -192,4 +196,14 @@ type fakeMarker struct {
 func (f *fakeMarker) WriteStanddown(_ context.Context, subject, branch string) (string, error) {
 	f.written = append(f.written, subject+"/"+branch)
 	return f.slug, nil
+}
+
+// fakeRunningClearer records the page clears the close path asked for.
+type fakeRunningClearer struct {
+	calls []string
+}
+
+func (f *fakeRunningClearer) ClearRunning(_ context.Context, kind, vault, subject string) error {
+	f.calls = append(f.calls, kind+"/"+vault+"/"+subject)
+	return nil
 }

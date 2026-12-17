@@ -14,16 +14,17 @@ import (
 
 // StanddownMarkerWriter records a manager's deliberate end.
 //
-// It exists so the close path can write the marker IN PROCESS. `close-worker.py`
+// It exists so the close path can run the stop path IN PROCESS. `close-worker.py`
 // shelled to `claude-wrapper manager-liveness --stop`; the Go close path calls the
-// same runner directly, which is the whole point of the port.
+// same runner directly, which is the whole point of the port. The stop records the
+// `.reset` epoch the next arm consumes and writes no `.stopped` marker.
 type StanddownMarkerWriter interface {
-	// WriteStanddown writes the stand-off marker for one subject and returns its
-	// slug. A refused or failed write is an error — the caller reports it and never
-	// undoes a close that already happened.
+	// WriteStanddown runs the stop path for one subject and returns its slug. A
+	// refused or failed write is an error — the caller reports it and never undoes a
+	// close that already happened.
 	WriteStanddown(ctx context.Context, subject, branch string) (string, error)
 
-	// ClearStanddown removes the stand-off marker for one subject — the
+	// ClearStanddown removes any legacy `.stopped` marker for one subject — the
 	// `--clear-standdown` verb that `task-standdown.py --clear` ran.
 	//
 	// ⚠️ It calls the runner rather than removing a path it composes itself: the
@@ -45,17 +46,17 @@ type standdownMarkerWriter struct {
 }
 
 // WriteStanddown is `close-worker.py`'s `_stop()`: `--stop`, then read the slug
-// back from `--json`.
+// back from `--json`. It records the `.reset` epoch and writes no `.stopped` marker.
 //
 // The read-back is not decoration — `--stop` prints only `stopped <slug>` on
-// stdout, while the marker's canonical slug is the `--json` view's, and the two
-// can differ once a legacy twin is migrated.
+// stdout, while the canonical slug is the `--json` view's, and the two can differ
+// once a legacy twin is migrated.
 func (w *standdownMarkerWriter) WriteStanddown(
 	ctx context.Context,
 	subject, branch string,
 ) (string, error) {
 	if strings.TrimSpace(subject) == "" || strings.TrimSpace(branch) == "" {
-		return "", errors.New(ctx, "stand-down marker needs a subject and a branch")
+		return "", errors.New(ctx, "a stop needs a subject and a branch")
 	}
 	_, errOut, code, err := w.invoke(ctx, "--stop", "--subject", subject, "--branch", branch)
 	if err != nil {

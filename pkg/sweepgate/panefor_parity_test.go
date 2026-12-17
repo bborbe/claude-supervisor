@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -171,41 +170,20 @@ func atoiOr(text string) int {
 }
 
 var _ = ginkgo.Describe("resolveJumpURL", func() {
-	// A future change that reintroduces the interpreter is caught here rather than
-	// by a grep: the runner records every argv the resolver spawns.
-	ginkgo.It("spawns no interpreter — only jump-link.py", func() {
-		runner := &paneForRecordingRunner{}
+	// The jump target is rendered in-process by pkg/jumplink; with no readable
+	// token the port degrades to the `/supervisor:jump <pane>` fallback, which is
+	// not an http URL and therefore yields "".
+	ginkgo.It("yields no link when no jump token is configured", func() {
+		tokenPath := filepath.Join(paneForGoldenDir, "no-such-token")
+		gomega.Expect(os.Setenv("JUMP_TOKEN_PATH", tokenPath)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("JUMP_TOKEN_PATH") }()
 		resolver := &PaneResolver{
 			RegistryDir: filepath.Join(paneForGoldenDir, "registry"),
 			ListPanes: func(context.Context) (map[string]Pane, PaneReadFailure) {
 				return paneForPanes()
 			},
 		}
-		url := resolveJumpURL(context.Background(), runner, resolver, "bbbbbbbb")
-		gomega.Expect(url).To(gomega.Equal("https://example.invalid/jump?pane=7"))
-		gomega.Expect(runner.calls).To(gomega.HaveLen(1))
-		gomega.Expect(runner.calls[0]).To(gomega.ContainSubstring("jump-link.py"))
-		for _, call := range runner.calls {
-			gomega.Expect(strings.Contains(call, "who-needs-me.py")).To(gomega.BeFalse())
-			gomega.Expect(strings.HasPrefix(call, "python")).To(gomega.BeFalse())
-		}
+		url := resolveJumpURL(context.Background(), resolver, "bbbbbbbb")
+		gomega.Expect(url).To(gomega.BeEmpty())
 	})
 })
-
-// paneForRecordingRunner records every spawned argv and answers jump-link.py with
-// a fixed URL.
-type paneForRecordingRunner struct {
-	calls []string
-}
-
-func (r *paneForRecordingRunner) Run(
-	_ context.Context,
-	name string,
-	args ...string,
-) ([]byte, int, error) {
-	r.calls = append(r.calls, strings.Join(append([]string{name}, args...), " "))
-	if strings.HasSuffix(name, "jump-link.py") {
-		return []byte("https://example.invalid/jump?pane=" + strings.Join(args, " ")), 0, nil
-	}
-	return nil, 0, nil
-}

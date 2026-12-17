@@ -395,13 +395,6 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 		gomega.Expect(*text).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("takes the last non-empty line of a jump link", func() {
-		run := func(string, []string) (string, string, int, error) {
-			return "noise\n\n  wezterm://jump/42  \n\n", "", 0, nil
-		}
-		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "p1")).To(gomega.Equal("wezterm://jump/42"))
-		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "")).To(gomega.BeEmpty())
-	})
 })
 
 var _ = ginkgo.Describe("the round command", func() {

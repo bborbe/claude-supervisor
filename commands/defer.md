@@ -213,7 +213,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
     - `SendMessage` the session (`to:` the name `ListAgents` prints for that session id): *"Parked by /supervisor:defer until `<instant>`. End this turn on a park closer — `🟡 WAITING` · `👤 You: nothing` · `⏰ Ends: defer_date <instant>` — and nothing else."* with `notify_when_idle: true`.
     - Wait for its idle notice, **at most 600 s**. Then re-run `close-worker.py <sid>` once.
 
-    For `busy-target`: wait for the idle notice (same 600 s bound), retry once. Any other refusal is not retried. After the retries, re-run step 11 so the tiers above a now-closed row get their turn. A row still refusing is reported with its jump link (`/supervisor:jump <pane>` from the `jump-link.py` output) as **blocking** — never forced.
+    For `busy-target`: wait for the idle notice (same 600 s bound), retry once. Any other refusal is not retried. After the retries, re-run step 11 so the tiers above a now-closed row get their turn. A row still refusing is reported with its jump link (`/supervisor:jump <pane>` from the `claude-wrapper jump-link` output) as **blocking** — never forced.
 
 13. **Close the caller last.** Skip under `--dry-run`. When the caller is the subject's own manager (or the subject is its own task) **and** step 11's final run reports `all closed`, end with `Skill: vault-cli:session-close` — the park watch from step 9 is registered, so `session-self-exit` does not refuse. When any row is still blocking, the caller stays open, names the blocking session, and closes on `🔴 BLOCKED` with that jump link.
 </process>

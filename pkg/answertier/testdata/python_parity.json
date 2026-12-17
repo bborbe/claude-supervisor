@@ -1,0 +1,62 @@
+[
+ {
+  "worker": "w-one-goal",
+  "answerer": "goal-mgr",
+  "code": 1,
+  "verdict": {
+   "allowed": false,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "goal-mgr",
+   "reason": "no goal or topic manager keeps 'Task One'"
+  }
+ },
+ {
+  "worker": "w-one-wrong",
+  "answerer": "fleet",
+  "code": 0,
+  "verdict": {
+   "allowed": true,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "fleet",
+   "reason": "no goal or topic manager keeps 'Task One'"
+  }
+ },
+ {
+  "worker": "w-managed-topic",
+  "answerer": "topic-mgr",
+  "code": 1,
+  "verdict": {
+   "allowed": false,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "topic-mgr",
+   "reason": "no goal or topic manager keeps 'Task Managed'"
+  }
+ },
+ {
+  "worker": "w-direct",
+  "answerer": "fleet",
+  "code": 0,
+  "verdict": {
+   "allowed": true,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "fleet",
+   "reason": "no goal or topic manager keeps 'Task Direct'"
+  }
+ },
+ {
+  "worker": "w-nofile",
+  "answerer": "fleet",
+  "code": 0,
+  "verdict": {
+   "allowed": true,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "fleet",
+   "reason": "the worker has no task file, so no goal or topic owns it"
+  }
+ }
+]

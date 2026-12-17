@@ -120,7 +120,7 @@ cross-session state for every later tick.
    whose stdin contract is `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`.
 
 5. **Blocked-by-you jump list** — the topic's `waiting` sessions, resolved to **pane ids**
-   via `wezterm cli list`, one `python3 .../scripts/jump-link.py <PANEID>` line each. **Never
+   via `wezterm cli list`, one `claude-wrapper jump-link <PANEID>` line each. **Never
    a hand-written URL** — the token lives in a 0600 file, so a hand-built link is either
    broken or leaks it.
 
