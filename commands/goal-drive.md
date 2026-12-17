@@ -28,9 +28,6 @@ allowed-tools:
   - Bash(gh:*)
   - Bash(git tag:*)
   - Bash(kubectl*:*)
-  - Bash(wezterm cli spawn:*)
-  - Bash(wezterm cli list:*)
-  - Bash(wezterm cli get-text:*)
   - ListAgents
   - SendMessage
   - mcp__tts__say
