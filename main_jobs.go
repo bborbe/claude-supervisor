@@ -464,7 +464,9 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(),
+		registry,
+		newVaultAPILister(),
+		vaultAPI,
 		sweepgate.Config{
 			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
 			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
