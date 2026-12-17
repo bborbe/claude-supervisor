@@ -14,7 +14,8 @@ import (
 
 // headlessReapClose files and thresholds.
 const (
-	headlessScript        = "close-worker.py"
+	headlessScript        = "close-worker"
+	headlessCloseSource   = "cmd/close-worker/main.go"
 	headlessDrive         = "agents/fleet-drive.md"
 	headlessDriveStep     = "commands/steps/drive.md"
 	headlessGoalDrive     = "agents/goal-drive.md"
@@ -30,17 +31,17 @@ const (
 func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int {
 	var failures []string
 
-	if _, err := os.Stat(filepath.Join(root, "scripts", headlessScript)); err != nil {
+	if _, err := os.Stat(filepath.Join(root, headlessCloseSource)); err != nil {
 		failures = append(failures, fmt.Sprintf(
-			"scripts/%s does not exist — every leg below names a script the round would run "+
-				"and fail to find", headlessScript))
+			"%s does not exist — every leg below names a command the round would run "+
+				"and fail to find", headlessCloseSource))
 	}
 
 	step, ok := headlessRead(root, headlessDriveStep)
 	if !ok {
 		failures = append(failures, fmt.Sprintf("%s does not exist — the caller that holds python3 has no body", headlessDriveStep))
 	} else {
-		mentions := strings.Count(step, headlessScript)
+		mentions := headlessMentions(step, headlessScript)
 		if mentions < headlessCallerMention {
 			failures = append(failures, fmt.Sprintf(
 				"%s names `%s` %d time(s), fewer than the %d a tier read and a real close need "+
@@ -57,7 +58,7 @@ func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int
 	if drive, ok := headlessRead(root, headlessDrive); !ok {
 		failures = append(failures, fmt.Sprintf("%s does not exist — the fleet reap leg has no body", headlessDrive))
 	} else {
-		if !strings.Contains(drive, headlessScript) {
+		if headlessMentions(drive, headlessScript) == 0 {
 			failures = append(failures, fmt.Sprintf(
 				"%s never names `%s` — the leg does not say how a finished headless row is closed",
 				headlessDrive, headlessScript))
@@ -77,7 +78,7 @@ func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int
 	if !goalOK {
 		failures = append(failures, fmt.Sprintf("%s does not exist — the goal reap leg has no body", headlessGoalDrive))
 	} else {
-		mentions := strings.Count(goal, headlessScript)
+		mentions := headlessMentions(goal, headlessScript)
 		if mentions < headlessGoalMention {
 			failures = append(failures, fmt.Sprintf(
 				"%s names `%s` %d time(s), fewer than the %d a tier read and a real close need "+
@@ -93,7 +94,7 @@ func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int
 	if cmd, ok := headlessRead(root, headlessDriveCmd); !ok {
 		failures = append(failures, fmt.Sprintf("%s does not exist", headlessDriveCmd))
 	} else {
-		if !strings.Contains(cmd, headlessScript) {
+		if headlessMentions(cmd, headlessScript) == 0 {
 			failures = append(failures, fmt.Sprintf(
 				"%s never names `%s` — the round's close rule still points only at `\\/supervisor:close`",
 				headlessDriveCmd, headlessScript))
@@ -107,7 +108,7 @@ func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int
 
 	if reap, ok := headlessRead(root, headlessReap); !ok {
 		failures = append(failures, fmt.Sprintf("%s does not exist", headlessReap))
-	} else if !strings.Contains(reap, headlessScript) {
+	} else if headlessMentions(reap, headlessScript) == 0 {
 		failures = append(failures, fmt.Sprintf(
 			"%s never names `%s` — the reap contract still says the close is never a kill, "+
 				"contradicting the leg that closes a headless row", headlessReap, headlessScript))
@@ -121,12 +122,32 @@ func runHeadlessReapClose(root string, _ []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	fmt.Fprintf(stdout,
-		"headless-reap-close ok: scripts/%s exists, %s names it %d time(s) and `sdk-cli`, "+
-			"%s points at the caller, %s names it %d time(s) and `sdk-cli`, %s carries the rule "+
+		"headless-reap-close ok: %s exists, %s names `%s` %d time(s) and `sdk-cli`, "+
+			"%s points at the caller, %s names `%s` %d time(s) and `sdk-cli`, %s carries the rule "+
 			"without the retired literal, and %s carries the carve-out\n",
-		headlessScript, headlessDriveStep, strings.Count(step, headlessScript), headlessDrive,
-		headlessGoalDrive, strings.Count(goal, headlessScript), headlessDriveCmd, headlessReap)
+		headlessCloseSource, headlessDriveStep, headlessScript, headlessMentions(step, headlessScript), headlessDrive,
+		headlessGoalDrive, headlessScript, headlessMentions(goal, headlessScript), headlessDriveCmd, headlessReap)
 	return 0
+}
+
+// headlessMentions counts token occurrences in text, excluding the `.py` form so the
+// repointed check cannot pass on a stale `close-worker.py` mention.
+func headlessMentions(text, token string) int {
+	count := 0
+	for i := 0; i+len(token) <= len(text); {
+		j := strings.Index(text[i:], token)
+		if j < 0 {
+			break
+		}
+		end := i + j + len(token)
+		if strings.HasPrefix(text[end:], ".py") {
+			i = end
+			continue
+		}
+		count++
+		i = end
+	}
+	return count
 }
 
 // headlessRead reads rel, reporting whether it exists.

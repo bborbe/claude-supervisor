@@ -196,7 +196,7 @@ NOTES   runbook/command disagreements, unreadable inputs
 
 ⚠️ **`expired-defer=<n>` is produced by the `claude-wrapper -expired-defer-mode` port, one call per round.** A
 task at `status: in_progress` with a `defer_date` earlier than today is a dead park: the date
-has passed, nothing moves it, and `close-worker.py` refuses to close it — so it reads as live
+has passed, nothing moves it, and `close-worker` refuses to close it — so it reads as live
 work while no rotation can reach it. Run `claude-wrapper -expired-defer-mode text` and paste its single
 `expired-defer=<n>` line verbatim; the port is the one parse shared with `vault-cli`'s
 `EXPIRED_DEFER_DATE` lint rule, so do not re-derive the count with a `grep`. ⚠️ **A failed run
