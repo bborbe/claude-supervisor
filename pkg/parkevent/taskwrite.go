@@ -212,13 +212,13 @@ func advanceMembers(
 	ctx context.Context,
 	cli VaultCLI,
 	record *Watch,
+	key string,
 	recheck string,
 	vault string,
 	skip string,
 	action string,
 	now time.Time,
 ) ([]string, error) {
-	key := record.Event
 	seen := map[string]struct{}{}
 	names := make([]string, 0, len(record.Tasks))
 	for _, task := range record.Tasks {

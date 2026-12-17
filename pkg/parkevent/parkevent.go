@@ -92,6 +92,13 @@ type Watch struct {
 	// ReparkCount is persisted because the parked session has exited by the time
 	// the round re-checks; nothing else survives to count re-parks.
 	ReparkCount int `json:"repark_count"`
+	// Subject is the stable identity of the deferred subject — e.g.
+	// "topic:AI Character Studio" or "task:Some Task". A re-park of a DUE watch
+	// carrying the same subject reuses that record in place (same slug and
+	// created_at, new event text and recheck instant) instead of minting a new
+	// record under a slug derived from the new event text, which embeds the new
+	// defer instant. Empty on records written before this field existed.
+	Subject string `json:"subject,omitempty"`
 }
 
 // WatchMissingError reports that no watch file exists for a key. Distinct from an

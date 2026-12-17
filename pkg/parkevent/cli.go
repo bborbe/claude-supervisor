@@ -197,15 +197,35 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	vault := flags.String("vault", "", "vault name for the task write")
 	action := flags.String("action", "", "what replaces the session's live watcher")
 	repark := flags.Bool("repark", false, "count this as a re-park of the same event")
+	subjectFlag := flags.String("subject", "", "stable subject identity (e.g. topic:<name>, goal:<name>, task:<name>); a re-park of a due watch with the same subject updates that watch in place")
 	if err := flags.Parse(argv); err != nil {
 		return errors.Wrap(ctx, err, "parse register flags")
 	}
 	if strings.TrimSpace(*event) == "" {
 		return errors.New(ctx, "--event is required — name the event, not 'waiting'")
 	}
+	subject := strings.TrimSpace(*subjectFlag)
+	if subject == "" && strings.TrimSpace(*task) != "" {
+		subject = "task:" + strings.TrimSpace(*task)
+	}
 	key, err := deps.Store.Resolve(*event)
 	if err != nil {
 		return err
+	}
+	reusing := false
+	if subject != "" {
+		// An exact event-key match keeps the join path. Only a NEW event text —
+		// the re-park case, where the new defer instant is embedded in the text —
+		// looks for a due watch of the same subject to update in place.
+		if _, readErr := deps.Store.Read(ctx, key); readErr != nil {
+			var missing WatchMissingError
+			if errors.As(readErr, &missing) {
+				if due := deps.Store.FindDueBySubject(subject, deps.Now()); due != nil && due.Event != "" {
+					key = due.Event
+					reusing = true
+				}
+			}
+		}
 	}
 	recheck, err := ParseInstant(*recheckRaw, "--recheck")
 	if err != nil {
@@ -222,7 +242,7 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	var result *registerResult
 	lockErr := deps.Store.WithLock(ctx, key, func() error {
 		var registerErr error
-		result, registerErr = registerLocked(ctx, deps, key, recheck, session, *task, *vault, *action, *repark)
+		result, registerErr = registerLocked(ctx, deps, key, *event, subject, recheck, session, *task, *vault, *action, *repark || reusing)
 		return registerErr
 	})
 	if lockErr != nil {
@@ -244,6 +264,8 @@ func registerLocked(
 	ctx context.Context,
 	deps *Deps,
 	key string,
+	event string,
+	subject string,
 	recheck time.Time,
 	session string,
 	task string,
@@ -260,23 +282,43 @@ func registerLocked(
 		return nil, err
 	}
 	created := record == nil
+	reparked := false
 	if created {
 		record = &Watch{
-			Event:       key,
+			Event:       event,
 			Slug:        mustSlug(key),
 			RecheckAt:   Iso(recheck),
 			CreatedAt:   Iso(deps.Now()),
 			Sessions:    []string{},
 			Tasks:       map[string]string{},
 			ReparkCount: 0,
+			Subject:     subject,
 		}
-	} else if repark || heldInstant(record.RecheckAt) == nil || recheck.Before(*heldInstant(record.RecheckAt)) {
-		// A later re-check never shortens a watch another session is already
-		// parked on — the earliest wake wins, so joining cannot delay a peer. A
-		// RE-PARK sets the instant unconditionally: the event has not fired, the
-		// old instant is in the past, and keeping it would leave the watch due so
-		// `due` re-fired it every round.
-		record.RecheckAt = Iso(recheck)
+	} else {
+		held := heldInstant(record.RecheckAt)
+		// A watch whose re-check has passed is DUE: the cycle it recorded has
+		// come due, so a register against it is a RE-PARK of that subject, not a
+		// join. It reuses the record in place — same slug and created_at — with
+		// the new event text and recheck instant, and the old cycle's members
+		// are replaced by this registrant.
+		due := held == nil || !held.After(deps.Now())
+		reparked = repark || due
+		if reparked || recheck.Before(*held) {
+			// A later re-check never shortens a watch another session is already
+			// parked on — the earliest wake wins, so joining cannot delay a peer. A
+			// RE-PARK sets the instant unconditionally: the event has not fired, the
+			// old instant is in the past, and keeping it would leave the watch due so
+			// `due` re-fired it every round.
+			record.RecheckAt = Iso(recheck)
+		}
+		if reparked {
+			record.Event = event
+			if subject != "" {
+				record.Subject = subject
+			}
+			record.Sessions = []string{session}
+			record.Tasks = map[string]string{}
+		}
 	}
 	if !containsString(record.Sessions, session) {
 		record.Sessions = append(record.Sessions, session)
@@ -287,7 +329,7 @@ func registerLocked(
 		}
 		record.Tasks[session] = task
 	}
-	if repark {
+	if reparked {
 		record.ReparkCount++
 	}
 	if _, err := deps.Store.Write(ctx, key, record); err != nil {
@@ -299,8 +341,8 @@ func registerLocked(
 		}
 	}
 	result := &registerResult{record: record, created: created}
-	if repark {
-		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, record.RecheckAt, vault, task, action, deps.Now())
+	if reparked {
+		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, key, record.RecheckAt, vault, task, action, deps.Now())
 		if moveErr != nil {
 			result.moved = moved
 			return result, moveErr
@@ -661,7 +703,7 @@ func watchMap(record *Watch) map[string]any {
 	if tasks == nil {
 		tasks = map[string]string{}
 	}
-	return map[string]any{
+	payload := map[string]any{
 		"event":        record.Event,
 		"slug":         record.Slug,
 		"recheck_at":   record.RecheckAt,
@@ -670,4 +712,10 @@ func watchMap(record *Watch) map[string]any {
 		"tasks":        tasks,
 		"repark_count": record.ReparkCount,
 	}
+	// Omitted when empty so the captured Python oracle fixtures — whose records
+	// carry no subject — stay byte-identical.
+	if record.Subject != "" {
+		payload["subject"] = record.Subject
+	}
+	return payload
 }

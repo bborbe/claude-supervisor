@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
@@ -171,6 +172,35 @@ func (s *Store) Remove(ctx context.Context, key string) error {
 		return errors.Wrap(ctx, rmErr, "remove watch "+path)
 	}
 	return nil
+}
+
+// FindDueBySubject returns the most recently rechecked watch carrying the given
+// subject whose recheck instant has passed, or nil.
+//
+// A re-park of a subject whose watch has come due reuses that record in place.
+// The event text is not a usable identity across a re-park: it embeds the defer
+// instant, so the new text slugs to a different file and the old due watch is
+// left behind as a second record.
+func (s *Store) FindDueBySubject(subject string, now time.Time) *Watch {
+	if strings.TrimSpace(subject) == "" {
+		return nil
+	}
+	records, _ := s.All()
+	var found *Watch
+	var foundAt time.Time
+	for _, record := range records {
+		if record.Subject != subject {
+			continue
+		}
+		when, err := ParseInstant(record.RecheckAt, "recheck_at")
+		if err != nil || when.After(now) {
+			continue
+		}
+		if found == nil || when.After(foundAt) {
+			found, foundAt = record, when
+		}
+	}
+	return found
 }
 
 // Resolve maps an event key given as a description or as its slug back to the
