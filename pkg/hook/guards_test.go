@@ -981,12 +981,17 @@ var _ = Describe("MergeAllowGuard", func() {
 
 var _ = Describe("RegressionSweepGuard", func() {
 	var started []string
+	var startedArgs [][]string
 	guard := hook.NewRegressionSweepGuardWithStarter(func(logPath string, args []string) error {
 		started = append(started, logPath)
+		startedArgs = append(startedArgs, args)
 		return nil
 	})
 
-	BeforeEach(func() { started = nil })
+	BeforeEach(func() {
+		started = nil
+		startedArgs = nil
+	})
 
 	// roundInput builds the receipt call for the one goal the guard tracks.
 	roundInput := func() hook.Input {
@@ -1005,6 +1010,11 @@ var _ = Describe("RegressionSweepGuard", func() {
 			Expect(guard.Evaluate(roundInput()).Deny).To(BeFalse())
 			Expect(started).To(HaveLen(1))
 			Expect(started[0]).To(HaveSuffix(".regression-sweep.log"))
+			Expect(startedArgs).To(HaveLen(1))
+			Expect(startedArgs[0]).To(ContainElement("regression-sweep-round"))
+			for _, arg := range startedArgs[0] {
+				Expect(arg).NotTo(ContainSubstring("python3"))
+			}
 		})
 	})
 
