@@ -10,7 +10,7 @@
 // --blocked-verdicts, --staged-divergence) and the stateful gate modes
 // (--check, --print, --save, --predicate) — plus the shared usage and
 // vault-root boundary checks. The Go-only `--api` mode exposes the module API
-// the remaining Python scripts load through `scripts/predispatch-api.py`.
+// for the Python client added in the deletion slice.
 package managerpredispatch
 
 import (

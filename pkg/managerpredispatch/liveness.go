@@ -20,18 +20,17 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
 
 const (
 	heartbeatTTLSeconds = 60
 	truncationMinPrefix = 20
-	glyphPattern        = `^[^\w\s]{1,2}\s+`
 )
 
 var (
 	entityRe = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
-	glyphRe  = regexp.MustCompile(glyphPattern)
 )
 
 type registryRecord struct {
@@ -72,11 +71,11 @@ func newGateEnv(ctx context.Context) *gateEnv {
 		now:          time.Now(),
 		home:         home,
 		registryDir:  expandUser("~/.claude/sessions"),
-		feedDir:      envOr("ATTENTION_STATE_DIR", expandUser("~/.claude/state/attention")),
+		feedDir:      envOrEmpty("ATTENTION_STATE_DIR", expandUser("~/.claude/state/attention")),
 		heartbeatDir: heartbeatDir(),
 		openItemsDir: expandUser(envOr("SUPERVISOR_OPEN_ITEMS_DIR", "~/.claude/state/open-items")),
 		holdsPath:    expandUser(envOr("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")),
-		roleMapPath:  envOr("SUPERVISOR_ROLE_MAP", expandUser("~/.cache/wezterm-role-map.json")),
+		roleMapPath:  envOrEmpty("SUPERVISOR_ROLE_MAP", expandUser("~/.cache/wezterm-role-map.json")),
 		stateDir:     stateDir(),
 		loopBaseDir:  expandUser(envOr("SWEEP_GATE_BASE", "~/.claude/state/sweep-gate-loop")),
 	}
@@ -85,6 +84,14 @@ func newGateEnv(ctx context.Context) *gateEnv {
 
 func envOr(name, fallback string) string {
 	if value, ok := os.LookupEnv(name); ok {
+		return value
+	}
+	return fallback
+}
+
+// envOrEmpty falls back on an unset OR empty variable (Python's `or` form).
+func envOrEmpty(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
 		return value
 	}
 	return fallback
@@ -277,7 +284,32 @@ func normSessionName(name string) string {
 	}
 	text = string(runes[index:])
 	text = strings.Join(strings.Fields(text), " ")
-	return strings.ToLower(strings.TrimSpace(text))
+	return cases.Fold().String(strings.TrimSpace(text))
+}
+
+// stripGlyph removes the leading activity glyph the way Python's
+// `^[^\w\s]{1,2}\s+` does, treating Unicode letters/digits as word chars.
+func stripGlyph(title string) string {
+	runes := []rune(title)
+	count := 0
+	for count < len(runes) && count < 2 {
+		r := runes[count]
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || unicode.IsSpace(r) {
+			break
+		}
+		count++
+	}
+	if count == 0 || count >= len(runes) {
+		return title
+	}
+	spaces := 0
+	for count+spaces < len(runes) && unicode.IsSpace(runes[count+spaces]) {
+		spaces++
+	}
+	if spaces == 0 {
+		return title
+	}
+	return string(runes[count+spaces:])
 }
 
 // namesTheSameSession mirrors Python `_names_the_same_session`.
@@ -558,7 +590,7 @@ func (e *gateEnv) sessionPane(sessionID string, listing []map[string]any) (any, 
 		title := pyString(pane["title"])
 		name := title
 		if _, ok := names[title]; !ok {
-			name = glyphRe.ReplaceAllString(title, "")
+			name = stripGlyph(title)
 		}
 		if names[name] == sessionID {
 			return pane["pane_id"], true

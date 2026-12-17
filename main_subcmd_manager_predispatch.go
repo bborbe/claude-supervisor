@@ -12,7 +12,7 @@ import (
 )
 
 // `claude-wrapper manager-predispatch` — the pre-dispatch gate helper (all CLI
-// modes plus the Go-only `--api` mode the Python callers use). Registered through
+// modes plus the Go-only `--api` mode for the Python client added in the deletion slice). Registered through
 // the shared dispatcher in `main_subcommands.go`.
 
 // init registers the helper with the subcommand dispatcher.

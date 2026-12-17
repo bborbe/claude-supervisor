@@ -58,6 +58,7 @@ func runAPI(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) int 
 		var request apiRequest
 		if err := json.Unmarshal([]byte(line), &request); err != nil {
 			fmt.Fprintf(stderr, "manager-predispatch api: %s\n", err.Error())
+			writeAPIError(writer, err)
 			code = exitUsage
 			continue
 		}
@@ -65,6 +66,7 @@ func runAPI(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) int 
 		encoded, err := json.Marshal(response)
 		if err != nil {
 			fmt.Fprintf(stderr, "manager-predispatch api: %s\n", err.Error())
+			writeAPIError(writer, err)
 			code = exitUsage
 			continue
 		}
@@ -77,6 +79,18 @@ func runAPI(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) int 
 		return exitUsage
 	}
 	return code
+}
+
+// writeAPIError writes one error response line so a client waiting for a reply
+// to its request never hangs.
+func writeAPIError(writer *bufio.Writer, err error) {
+	encoded, marshalErr := json.Marshal(map[string]any{"error": err.Error()})
+	if marshalErr != nil {
+		encoded = []byte(`{"error":"internal"}`)
+	}
+	_, _ = writer.Write(encoded)
+	_ = writer.WriteByte('\n')
+	_ = writer.Flush()
 }
 
 func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
@@ -260,8 +274,6 @@ func jsonValueToAny(value any) any {
 			out[i] = jsonValueToAny(item)
 		}
 		return out
-	case json.Number:
-		return typed.String()
 	default:
 		return typed
 	}
