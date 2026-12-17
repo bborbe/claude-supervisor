@@ -338,17 +338,37 @@ func readStoppedMarker(
 ) (string, error) {
 	// Prefixed first, then the bare pre-split record: `resolve()`'s order, so a
 	// subject that never re-armed after the goal/topic split is still recognised.
-	for _, name := range []string{branch + "--" + subjectSlug, subjectSlug} {
-		marker := name + ".stopped"
-		_, err := os.Stat(filepath.Join(stateDir, marker))
-		if err == nil {
-			return marker, nil
-		}
-		if !os.IsNotExist(err) {
-			return "", errors.Wrapf(ctx, err, "stat stand-down marker %s", marker)
+	dirs := []string{stateDir}
+	if legacy := legacySweepGateDir(stateDir); legacy != "" {
+		dirs = append(dirs, legacy)
+	}
+	for _, dir := range dirs {
+		for _, name := range []string{branch + "--" + subjectSlug, subjectSlug} {
+			marker := name + ".stopped"
+			_, err := os.Stat(filepath.Join(dir, marker))
+			if err == nil {
+				return marker, nil
+			}
+			if !os.IsNotExist(err) {
+				return "", errors.Wrapf(ctx, err, "stat stand-down marker %s", marker)
+			}
 		}
 	}
 	return "", nil
+}
+
+// legacySweepGateDir is the pre-move sweep-gate dir when stateDir is the moved
+// default, else "". A custom stateDir has no legacy twin.
+func legacySweepGateDir(stateDir string) string {
+	root := defaultStateRoot()
+	if root == "" || stateDir != filepath.Join(root, "sweep-gate") {
+		return ""
+	}
+	home, err := userHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "sweep-gate")
 }
 
 // readSleepMarker returns the instant a `<slug>.sleeping` marker names.
@@ -358,6 +378,11 @@ func readStoppedMarker(
 // boolean is "a future instant was recorded", the instant is that instant.
 func readSleepMarker(ctx context.Context, stateDir, slug string) (time.Time, bool, error) {
 	raw, err := os.ReadFile(filepath.Join(stateDir, slug+".sleeping"))
+	if err != nil && os.IsNotExist(err) {
+		if legacy := legacySweepGateDir(stateDir); legacy != "" {
+			raw, err = os.ReadFile(filepath.Join(legacy, slug+".sleeping"))
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return time.Time{}, false, nil

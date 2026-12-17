@@ -325,6 +325,6 @@ five live goal managers).
 so whichever session ran the resume picked the value and nothing checked the result. Measured
 2026-11-07: two `role: agent` rows with no `launcher:` were resumed as
 `cc-private-claude --resume … /color cyan` because the manager session that resumed them ran on
-Opus. The call site now runs `scripts/resolve-launcher.py`, which prints
+Opus. The rule is exposed as `claude-wrapper resolve-launcher` (Go port; the open endpoint applies the same rule in code), which prints
 `<launcher>\t<source>\t<role>\t<chip>` from `resolve_launcher` — so the resume and the restart
 share one rule and one answer, and the chip follows the ROLE rather than the caller.

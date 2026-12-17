@@ -321,6 +321,9 @@ func (r *Runner) writeDebt(ctx context.Context, s string, steps []string) error 
 	}
 	if len(unique) == 0 {
 		_ = os.Remove(r.debtPath(s))
+		if legacy := legacyFile(r.cfg.LegacyStateDir, s+".debt"); legacy != "" {
+			_ = os.Remove(legacy)
+		}
 		return nil
 	}
 	return r.writeAtomic(r.debtPath(s), strings.Join(unique, "\n")+"\n")
@@ -444,6 +447,21 @@ func (r *Runner) livenessResolve(name, ext string) string {
 // livenessBranches are the liveness tiers in probe order.
 var livenessBranches = []string{"goal", "topic", "fleet", "task"}
 
+// livenessExists reports whether a liveness record exists under either the
+// moved or the legacy liveness state dir, without resolving across the
+// pre-split base twin (that twin is for the named record, not a branch probe).
+func (r *Runner) livenessExists(name, ext string) bool {
+	if _, err := os.Stat(r.livenessPath(name, ext)); err == nil {
+		return true
+	}
+	if legacy := legacyFile(r.cfg.LegacyLivenessStateDir, name+"."+ext); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // livenessSlug maps a receipt slug to the liveness record's name.
 func (r *Runner) livenessSlug(s string) string {
 	for _, branch := range livenessBranches {
@@ -453,12 +471,12 @@ func (r *Runner) livenessSlug(s string) string {
 	}
 	for _, branch := range livenessBranches {
 		name := branch + "--" + s
-		if _, err := os.Stat(r.livenessResolve(name, "cadence")); err == nil {
+		if r.livenessExists(name, "cadence") || r.livenessExists(name, "arms") {
 			return name
 		}
-		if _, err := os.Stat(r.livenessResolve(name, "arms")); err == nil {
-			return name
-		}
+	}
+	if r.livenessExists(s, "cadence") || r.livenessExists(s, "arms") {
+		return s
 	}
 	return s
 }
@@ -589,7 +607,11 @@ func (r *Runner) prevFile(subject, tier string) string {
 // prevReadFile resolves the snapshot for reading, with the pre-move store as
 // fallback.
 func (r *Runner) prevReadFile(subject, tier string) string {
-	return firstExisting(r.prevFile(subject, tier), r.payloadReadFile(subject, tier)+".prev")
+	legacy := legacyFile(r.cfg.LegacyPredispatchDir, baseSlug(subject)+".table.prev")
+	if tier == "topic" {
+		legacy = legacyFile(r.cfg.LegacyStateDir, baseSlug(subject)+".sweep.prev")
+	}
+	return firstExisting(r.prevFile(subject, tier), legacy)
 }
 
 // trackedPath returns the tracked set path the predispatch gate writes.

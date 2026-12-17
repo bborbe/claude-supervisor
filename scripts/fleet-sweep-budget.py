@@ -89,7 +89,14 @@ STATE_DIR = os.path.expanduser(
     os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
 )
 LIVENESS_STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "sweep-gate")
+)
+LEGACY_LIVENESS_STATE_DIR = (
+    None
+    if os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    else os.path.expanduser("~/.claude/state/sweep-gate")
 )
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"
@@ -122,6 +129,18 @@ def _liveness_resolve(name, ext):
         legacy = _liveness_path(base, ext)
         if os.path.exists(legacy):
             return legacy
+    if LEGACY_LIVENESS_STATE_DIR:
+        legacy_prefixed = os.path.join(
+            LEGACY_LIVENESS_STATE_DIR, "%s.%s" % (name, ext)
+        )
+        if os.path.exists(legacy_prefixed):
+            return legacy_prefixed
+        if base:
+            legacy_base = os.path.join(
+                LEGACY_LIVENESS_STATE_DIR, "%s.%s" % (base, ext)
+            )
+            if os.path.exists(legacy_base):
+                return legacy_base
     return prefixed
 
 

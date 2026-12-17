@@ -7446,7 +7446,7 @@
           "content": "[{\"name\": \"vault-a\", \"path\": \"<ROOT>/vault-a\", \"tasks_dir\": \"25 Tasks\", \"goals_dir\": \"24 Goals\"}]",
           "mode": "0644"
         },
-        "home/.claude/state/manager-propose/fleet-propose-manager-goal-a-4077c232.json": {
+        "home/.local/state/claude-supervisor/manager-propose/fleet-propose-manager-goal-a-4077c232.json": {
           "content": "{\n  \"goal\": \"Goal A\",\n  \"vault\": \"vault-a\",\n  \"dedup_key\": \"fleet-propose-manager:Goal A\",\n  \"card_item_id\": \"id-1\",\n  \"row_set\": [\n    \"task-a1\",\n    \"task-a2\"\n  ],\n  \"startability\": {\n    \"task-a1\": \"startable\",\n    \"task-a2\": \"startable\"\n  },\n  \"posted_at\": \"2026-12-16T12:00:00+01:00\"\n}\n",
           "mode": "0644"
         },

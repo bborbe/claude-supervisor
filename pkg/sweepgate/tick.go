@@ -53,7 +53,7 @@ func Tick(
 	// prints nothing is uncitable.
 	fmt.Fprintf(stderr, "park: %s\n", prepared.ParkBasis)
 
-	statePath, err := StatePath(ctx, cfg, cfg.Subject)
+	statePath, err := statePathForLoad(ctx, cfg, cfg.Subject)
 	if err != nil {
 		fmt.Fprintf(stderr, "fail-open: subject unreadable/unparseable: %v\n", err)
 		return ExitFailed

@@ -110,6 +110,46 @@ func RowsPathForRead(ctx context.Context, cfg Config, subject string) (string, e
 	return newestForRead(ctx, cfg, subject, ".rows.json")
 }
 
+// stateReadPath resolves a state-dir file for reading: moved first, then the
+// pre-move dir when the moved file is missing.
+func stateReadPath(cfg Config, name string) string {
+	primary := filepath.Join(cfg.StateDir, name)
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if cfg.LegacyStateDir != "" && cfg.LegacyStateDir != cfg.StateDir {
+		legacy := filepath.Join(cfg.LegacyStateDir, name)
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
+// stateReadDirs returns the dirs a read-only scan should visit: the moved dir
+// first, then the pre-move dir when it differs.
+func stateReadDirs(cfg Config) []string {
+	dirs := []string{cfg.StateDir}
+	if cfg.LegacyStateDir != "" && cfg.LegacyStateDir != cfg.StateDir {
+		dirs = append(dirs, cfg.LegacyStateDir)
+	}
+	return dirs
+}
+
+// statePathForLoad resolves the state file for a read, falling back to the
+// pre-move dir when the moved file is missing; writes still use StatePath.
+func statePathForLoad(ctx context.Context, cfg Config, subject string) (string, error) {
+	primary, err := StatePath(ctx, cfg, subject)
+	if err != nil {
+		return "", err
+	}
+	slug, slugErr := Slug(ctx, subject)
+	if slugErr != nil {
+		return primary, nil
+	}
+	return stateReadPath(cfg, slug+".json"), nil
+}
+
 // StatePathForRead returns the state file a READER should open for a subject.
 //
 // It is the same reader/writer split RowsPathForRead exists for, and the same
@@ -145,6 +185,15 @@ func newestForRead(ctx context.Context, cfg Config, subject, suffix string) (str
 		filepath.Join(cfg.StateDir, "vaults", "*", filepath.Base(primary)),
 	); globErr == nil {
 		candidates = append(candidates, matches...)
+	}
+	if cfg.LegacyStateDir != "" && cfg.LegacyStateDir != cfg.StateDir {
+		legacyPrimary := filepath.Join(cfg.LegacyStateDir, filepath.Base(primary))
+		candidates = append(candidates, legacyPrimary)
+		if matches, globErr := filepath.Glob(
+			filepath.Join(cfg.LegacyStateDir, "vaults", "*", filepath.Base(primary)),
+		); globErr == nil {
+			candidates = append(candidates, matches...)
+		}
 	}
 	newest, newestMod := "", time.Time{}
 	for _, candidate := range candidates {

@@ -32,8 +32,9 @@ def _paths():
     )
     return {
         "state_dir": os.path.expanduser(
-            os.environ.get("MANAGER_PREDISPATCH_STATE_DIR",
-                           "~/.claude/state/manager-predispatch")
+            os.environ.get("MANAGER_PREDISPATCH_STATE_DIR")
+            or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                            "claude-supervisor", "manager-predispatch")
         ),
         "registry_dir": os.path.expanduser("~/.claude/sessions"),
         "feed_dir": os.path.expanduser(
@@ -41,15 +42,20 @@ def _paths():
         ),
         "heartbeat_dir": heartbeat_dir,
         "open_items_dir": os.path.expanduser(
-            os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR", "~/.claude/state/open-items")
+            os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR")
+            or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                            "claude-supervisor", "open-items")
         ),
         "holds_path": os.path.expanduser(
-            os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+            os.environ.get("SUPERVISOR_SESSION_HOLDS")
+            or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                            "claude-supervisor", "session-holds.json")
         ),
         "role_map_path": os.environ.get("SUPERVISOR_ROLE_MAP")
         or os.path.expanduser("~/.cache/wezterm-role-map.json"),
         "loop_base_dir": os.path.expanduser(
-            os.environ.get("SWEEP_GATE_BASE", "~/.claude/state/sweep-gate-loop")
+            os.environ.get("SWEEP_GATE_BASE")
+            or "~/Library/Application Support/attention-controller/sweep-gate-loop"
         ),
     }
 

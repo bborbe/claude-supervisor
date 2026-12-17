@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Config carries every root and tunable the sweep reads, resolved once at Run.
@@ -18,20 +20,22 @@ import (
 // The Python reads these at import time; resolving them at Run keeps the package
 // testable and lets a parity replay point the whole sweep at a fixture tree.
 type Config struct {
-	Home             string
-	StateDir         string
-	ObsidianRoot     string
-	SessionsDir      string
-	ProjectsDir      string
-	StoreURL         string
-	StoreTimeout     time.Duration
-	WatcherDir       string
-	CauseStateDir    string
-	PersonalVault    string
-	WorkerManagerDir string
-	PostedCloserTTL  float64
-	SessionID        string
-	Now              func() time.Time
+	Home                string
+	StateDir            string
+	ObsidianRoot        string
+	SessionsDir         string
+	ProjectsDir         string
+	StoreURL            string
+	StoreTimeout        time.Duration
+	WatcherDir          string
+	LegacyWatcherDir    string
+	CauseStateDir       string
+	LegacyCauseStateDir string
+	PersonalVault       string
+	WorkerManagerDir    string
+	PostedCloserTTL     float64
+	SessionID           string
+	Now                 func() time.Time
 }
 
 // ConfigFromEnv resolves the config the way the Python resolves its module
@@ -47,21 +51,41 @@ func ConfigFromEnv() Config {
 	if value, ok := os.LookupEnv("ATTENTION_STORE_URL"); ok {
 		storeURL = value
 	}
+	watcherDir := statehome.ServiceStateDir("attention-watcher")
+	if watcherDir == "" {
+		watcherDir = filepath.Join(home, ".local", "state", "claude-supervisor", "attention-watcher")
+	}
+	legacyWatcherDir := filepath.Join(home, ".claude", "state", "attention-watcher")
+	if _, ok := os.LookupEnv("ATTENTION_WATCHER_DIR"); ok {
+		watcherDir = os.Getenv("ATTENTION_WATCHER_DIR")
+		legacyWatcherDir = ""
+	}
+	causeDir := statehome.ServiceStateDir("who-needs-me")
+	if causeDir == "" {
+		causeDir = filepath.Join(home, ".local", "state", "claude-supervisor", "who-needs-me")
+	}
+	legacyCauseDir := filepath.Join(home, ".claude", "state", "who-needs-me")
+	if _, ok := os.LookupEnv("WHO_NEEDS_ME_STATE_DIR"); ok {
+		causeDir = os.Getenv("WHO_NEEDS_ME_STATE_DIR")
+		legacyCauseDir = ""
+	}
 	return Config{
-		Home:             home,
-		StateDir:         envOr("ATTENTION_STATE_DIR", filepath.Join(home, ".claude", "state", "attention")),
-		ObsidianRoot:     filepath.Join(home, "Documents", "Obsidian"),
-		SessionsDir:      envOr("SESSIONS_DIR", filepath.Join(home, ".claude", "sessions")),
-		ProjectsDir:      envOr("PROJECTS_DIR", filepath.Join(home, ".claude", "projects")),
-		StoreURL:         strings.TrimRight(storeURL, "/"),
-		StoreTimeout:     time.Duration(envFloat("ATTENTION_STORE_TIMEOUT", 3) * float64(time.Second)),
-		WatcherDir:       envOr("ATTENTION_WATCHER_DIR", filepath.Join(home, ".claude", "state", "attention-watcher")),
-		CauseStateDir:    envOr("WHO_NEEDS_ME_STATE_DIR", filepath.Join(home, ".claude", "state", "who-needs-me")),
-		PersonalVault:    filepath.Join(home, "Documents", "Obsidian", "private-personal"),
-		WorkerManagerDir: filepath.Join(home, ".claude", "state", "worker-manager"),
-		PostedCloserTTL:  postedCloserTTLFromEnv(),
-		SessionID:        os.Getenv("CLAUDE_CODE_SESSION_ID"),
-		Now:              time.Now,
+		Home:                home,
+		StateDir:            envOr("ATTENTION_STATE_DIR", filepath.Join(home, ".claude", "state", "attention")),
+		ObsidianRoot:        filepath.Join(home, "Documents", "Obsidian"),
+		SessionsDir:         envOr("SESSIONS_DIR", filepath.Join(home, ".claude", "sessions")),
+		ProjectsDir:         envOr("PROJECTS_DIR", filepath.Join(home, ".claude", "projects")),
+		StoreURL:            strings.TrimRight(storeURL, "/"),
+		StoreTimeout:        time.Duration(envFloat("ATTENTION_STORE_TIMEOUT", 3) * float64(time.Second)),
+		WatcherDir:          watcherDir,
+		LegacyWatcherDir:    legacyWatcherDir,
+		CauseStateDir:       causeDir,
+		LegacyCauseStateDir: legacyCauseDir,
+		PersonalVault:       filepath.Join(home, "Documents", "Obsidian", "private-personal"),
+		WorkerManagerDir:    filepath.Join(home, ".claude", "state", "worker-manager"),
+		PostedCloserTTL:     postedCloserTTLFromEnv(),
+		SessionID:           os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		Now:                 time.Now,
 	}
 }
 

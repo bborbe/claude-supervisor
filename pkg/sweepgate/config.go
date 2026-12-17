@@ -125,6 +125,7 @@ type Config struct {
 	// REFUSE.
 	SubjectPages     SubjectSource
 	StateDir         string
+	LegacyStateDir   string
 	SettledDir       string
 	FeedDir          string
 	HoldsPath        string
@@ -195,9 +196,15 @@ func (c Config) Validate(ctx context.Context) error {
 // subject are never defaulted.
 func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 	var err error
+	stateExplicit := c.StateDir != "" || os.Getenv("SWEEP_GATE_STATE_DIR") != ""
 	if c.StateDir, err = resolveDir(ctx, c.StateDir, "SWEEP_GATE_STATE_DIR",
 		serviceStateDir("sweep-gate")); err != nil {
 		return Config{}, err
+	}
+	if c.LegacyStateDir == "" && !stateExplicit {
+		if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
+			c.LegacyStateDir = filepath.Join(home, ".claude", "state", "sweep-gate")
+		}
 	}
 	if c.SettledDir, err = resolveDir(ctx, c.SettledDir, "SWEEP_GATE_SETTLED_DIR",
 		".claude", "state", "sweep-gate-settled"); err != nil {

@@ -123,7 +123,16 @@ SERVICE_CONFIG = os.path.expanduser("~/.claude/state/service-guard.json")
 MARKETPLACE = "claude-supervisor"
 PLUGIN = "supervisor"
 MANAGER_STATE = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "sweep-gate")
+)
+#: Pre-move sweep-gate dir, read as a fallback when the moved dir lacks the file.
+#: An explicit MANAGER_LIVENESS_STATE_DIR disables the fallback.
+LEGACY_MANAGER_STATE = (
+    None
+    if os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    else os.path.expanduser("~/.claude/state/sweep-gate")
 )
 DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
 KEEPER_EPISODES = os.path.join(
@@ -409,23 +418,25 @@ def _manager_terms(records: list[dict], now_dt: datetime | None = None) -> list[
     silent-skip class. The bit is therefore `now < until` — a sleep that has expired
     reads `sleeping=0` and the crossing itself moves the digest.
     """
-    if not os.path.isdir(MANAGER_STATE):
+    dirs = [d for d in (MANAGER_STATE, LEGACY_MANAGER_STATE) if d and os.path.isdir(d)]
+    if not dirs:
         return ["manager-state|absent"]
     alive = {rec.get("sessionId") for rec in records if rec.get("sessionId")}
     subjects: dict[str, dict] = {}
-    for name in sorted(os.listdir(MANAGER_STATE)):
-        if name.endswith(".cadence"):
-            subjects.setdefault(name[: -len(".cadence")], {})["cadence"] = True
-        elif name.endswith(".session"):
-            subjects.setdefault(name[: -len(".session")], {})["session"] = os.path.join(
-                MANAGER_STATE, name
-            )
-        elif name.endswith(".stopped"):
-            subjects.setdefault(name[: -len(".stopped")], {})["stopped"] = True
-        elif name.endswith(".sleeping"):
-            subjects.setdefault(name[: -len(".sleeping")], {})["sleeping"] = os.path.join(
-                MANAGER_STATE, name
-            )
+    for directory in dirs:
+        for name in sorted(os.listdir(directory)):
+            if name.endswith(".cadence"):
+                subjects.setdefault(name[: -len(".cadence")], {}).setdefault("cadence", True)
+            elif name.endswith(".session"):
+                subjects.setdefault(name[: -len(".session")], {}).setdefault(
+                    "session", os.path.join(directory, name)
+                )
+            elif name.endswith(".stopped"):
+                subjects.setdefault(name[: -len(".stopped")], {}).setdefault("stopped", True)
+            elif name.endswith(".sleeping"):
+                subjects.setdefault(name[: -len(".sleeping")], {}).setdefault(
+                    "sleeping", os.path.join(directory, name)
+                )
     terms: list[str] = []
     for subject in sorted(subjects):
         record = subjects[subject]
