@@ -35,7 +35,6 @@ var _ = ginkgo.Describe("progress-window classify and wait", func() {
 		gomega.Expect(progresswindow.ClassifyBusy(map[progresswindow.GroupKey][]*progresswindow.Call{}, reads, nil)).To(gomega.Equal("READ-LOOP"))
 		gomega.Expect(progresswindow.ClassifyBusy(map[progresswindow.GroupKey][]*progresswindow.Call{}, reads, reads)).To(gomega.Equal(""))
 	})
-
 	ginkgo.It("grades declared waits against the wrapper clock", func() {
 		now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 		script := "#!/bin/sh\nif [ \"$2\" = \"--check\" ]; then printf '{\"verdict\":\"declared\",\"ts\":%s,\"ends\":\"2026-10-18T13:00:00Z\",\"mechanism\":\"m\"}\\n' \"$STUB_TS\"; else echo \"$STUB_CLOCK\"; fi\n"

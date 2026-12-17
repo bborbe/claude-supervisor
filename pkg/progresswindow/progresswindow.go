@@ -147,9 +147,13 @@ func EnvDir(name string, def ...string) string {
 // ResolveAnchor resolves --anchor to an absolute path, falling back to a unique basename
 // match under the Obsidian root when a relative anchor does not exist from the cwd.
 func ResolveAnchor(raw string) string {
-	direct, err := filepath.EvalSymlinks(raw)
+	abs, err := filepath.Abs(raw)
 	if err != nil {
-		direct, _ = filepath.Abs(raw)
+		abs = raw
+	}
+	direct, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		direct = abs
 	}
 	if filepath.IsAbs(raw) {
 		return direct

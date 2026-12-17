@@ -23,13 +23,12 @@ type world struct {
 
 func newWorld() *world {
 	root := ginkgo.GinkgoT().TempDir()
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 	w := &world{
 		root: root, projects: filepath.Join(root, "projects"), sessions: filepath.Join(root, "sessions"),
 		state: filepath.Join(root, "state"), sid: "11111111-2222-3333-4444-555555555555",
+		now: now, until: now, since: time.Date(2026, 10, 18, 11, 45, 0, 0, time.UTC),
 	}
-	w.now = time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
-	w.until = w.now
-	w.since = time.Date(2026, 10, 18, 11, 45, 0, 0, time.UTC)
 	gomega.Expect(os.MkdirAll(filepath.Join(w.projects, "proj"), 0o755)).To(gomega.Succeed())
 	gomega.Expect(os.MkdirAll(w.sessions, 0o755)).To(gomega.Succeed())
 	gomega.Expect(os.MkdirAll(w.state, 0o755)).To(gomega.Succeed())
@@ -57,7 +56,6 @@ func newWorld() *world {
 }
 
 func timePtr(value time.Time) *time.Time { return &value }
-
 func (w *world) writeTranscript(lines ...string) {
 	gomega.Expect(os.WriteFile(filepath.Join(w.projects, "proj", w.sid+".jsonl"),
 		[]byte(strings.Join(lines, "\n")+"\n"), 0o644)).To(gomega.Succeed())
