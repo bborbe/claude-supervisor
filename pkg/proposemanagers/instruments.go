@@ -5,6 +5,7 @@
 package proposemanagers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
@@ -272,19 +274,35 @@ func liveManagerLabels(boardJSON string) ([]string, bool) {
 	return labels, true
 }
 
+// FleetBoardJSON renders the fleet board's `--json` document and returns it with the
+// exit code. Production runs pkg/fleetboard in-process; a package variable so the
+// parity test can substitute the fixture's fake board script.
+var FleetBoardJSON = func(ctx context.Context) (string, int) {
+	opts, err := fleetboard.ParseArgs(ctx, []string{"--json"})
+	if err != nil {
+		return "", 2
+	}
+	var stdout, stderr bytes.Buffer
+	if err := fleetboard.Run(
+		ctx, opts, fleetboard.DefaultSources(ctx, opts.StuckMin), &stdout, &stderr,
+	); err != nil {
+		return stdout.String(), 1
+	}
+	return stdout.String(), 0
+}
+
 // liveManagers reads the board once and returns labels and registrations, or nil
 // when the board could not be read.
 func (r *runner) liveManagers() ([]string, []registration, bool) {
-	board := filepath.Join(r.env.scriptsDir, "fleet-board.py")
-	result := runCommand(r.ctx, "python3", []string{board, "--json"}, commandOptions{})
-	if result.err != nil || result.exit != 0 {
+	stdout, exit := FleetBoardJSON(r.ctx)
+	if exit != 0 {
 		return nil, nil, false
 	}
-	labels, ok := liveManagerLabels(result.stdout)
+	labels, ok := liveManagerLabels(stdout)
 	if !ok {
 		return nil, nil, false
 	}
-	return labels, r.liveRegistrations(result.stdout), true
+	return labels, r.liveRegistrations(stdout), true
 }
 
 // capFacts is the resolver's answer.
