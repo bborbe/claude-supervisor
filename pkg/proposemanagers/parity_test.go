@@ -154,6 +154,27 @@ func loadHeldOutFixture() fixtureDoc {
 	return doc
 }
 
+// fakeFleetBoard emulates the fixture's fake fleet-board.py script: FLEET_BOARD_OUT
+// names the JSON file to print and FLEET_BOARD_EXIT its exit code. Production runs
+// pkg/fleetboard in-process.
+func fakeFleetBoard(_ context.Context) (string, int) {
+	exit := 0
+	if raw := os.Getenv("FLEET_BOARD_EXIT"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			exit = parsed
+		}
+	}
+	outPath := os.Getenv("FLEET_BOARD_OUT")
+	if outPath == "" {
+		return "", exit
+	}
+	body, err := os.ReadFile(outPath)
+	if err != nil {
+		return "", exit
+	}
+	return string(body), exit
+}
+
 func runFixtureCases(doc fixtureDoc) {
 	for _, test := range doc.Cases {
 		root := ginkgo.GinkgoT().TempDir()
@@ -168,12 +189,15 @@ func runFixtureCases(doc fixtureDoc) {
 		}
 		writeTree(root, test.Before)
 		restore := applyEnv(test.Env, root)
+		oldBoard := proposemanagers.FleetBoardJSON
+		proposemanagers.FleetBoardJSON = fakeFleetBoard
 		argv := make([]string, 0, len(test.Argv))
 		for _, arg := range test.Argv {
 			argv = append(argv, strings.ReplaceAll(arg, "<ROOT>", root))
 		}
 		var stdout, stderr bytes.Buffer
 		exit := proposemanagers.Run(context.Background(), argv, &stdout, &stderr)
+		proposemanagers.FleetBoardJSON = oldBoard
 		restore()
 
 		gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")

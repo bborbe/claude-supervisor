@@ -265,4 +265,60 @@ claude_session_id: `+sid+`
 		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
 	})
+
+	ginkgo.It("keeps walk order when pages share a session id", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "A Page.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		writePage(dir, "B Page.md", `---
+status: next
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		index := cache.Index(context.Background(), newConfig(root))
+		gomega.Expect(index.Meta[sid].Title).To(gomega.Equal("A Page"))
+		gomega.Expect(index.Meta[sid].Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(index.Titles[sid]).To(gomega.Equal([]string{"A Page", "B Page"}))
+	})
+
+	ginkgo.It("reads every changed page when several change at once", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		ids := []string{
+			"11111111-2222-3333-4444-555555555551",
+			"11111111-2222-3333-4444-555555555552",
+			"11111111-2222-3333-4444-555555555553",
+		}
+		for i, id := range ids {
+			writePage(dir, "Page "+string(rune('A'+i))+".md", `---
+status: next
+claude_session_id: `+id+`
+---
+`)
+		}
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		first := cache.Index(context.Background(), cfg)
+		for _, id := range ids {
+			gomega.Expect(first.Meta[id].Status).To(gomega.Equal("next"))
+		}
+
+		for i, id := range ids {
+			writePage(dir, "Page "+string(rune('A'+i))+".md", `---
+status: in_progress
+claude_session_id: `+id+`
+---
+`)
+		}
+		second := cache.Index(context.Background(), cfg)
+		for _, id := range ids {
+			gomega.Expect(second.Meta[id].Status).To(gomega.Equal("in_progress"))
+		}
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(2)))
+	})
 })

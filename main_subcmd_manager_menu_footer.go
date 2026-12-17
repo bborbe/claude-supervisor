@@ -7,13 +7,14 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/managerrule"
 	"github.com/bborbe/claude-supervisor/pkg/menufooter"
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/golang/glog"
 )
 
@@ -37,13 +38,17 @@ func managerMenuFooterDeps() menufooter.MainDeps {
 			start := time.Now()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, "wezterm", "cli", "get-text", "--pane-id", paneID).Output()
-			glog.V(2).Infof("exec wezterm cli get-text pane_id=%s bytes=%d elapsed_ms=%d err=%v",
+			id, err := strconv.Atoi(paneID)
+			if err != nil {
+				return nil, false
+			}
+			out, err := paneclient.FromEnv().ReadText(ctx, id, false)
+			glog.V(2).Infof("read wrapper pane text pane_id=%s bytes=%d elapsed_ms=%d err=%v",
 				paneID, len(out), time.Since(start).Milliseconds(), err)
 			if err != nil {
 				return nil, false
 			}
-			return managerMenuFooterLines(string(out)), true
+			return managerMenuFooterLines(out), true
 		},
 		Index: func() *fleetboard.VaultIndex {
 			return fleetboard.VaultIndexFromDisk(nil)
