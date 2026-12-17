@@ -594,6 +594,21 @@ class StoodDown(Base):
         self.assertEqual(rows[0]["adopted"], [WORKER])
         self.assertNotIn("skipped", rows[0])
 
+    def test_an_unresolvable_vault_fails_closed_and_skips(self):
+        self.spawn(WORKER, parent=EXITED)
+        self.live(WORKER)
+        with open(os.path.join(self.subjects_dir, EXITED + ".json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"subject": SUBJECT, "vault": "unknown-vault", "branch": "topic"}, fh)
+
+        proc = self.run_script("--json")
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rows = json.loads(proc.stdout)
+        self.assertEqual(rows[0]["adopted"], [])
+        self.assertEqual(rows[0]["skipped"]["marker"], "vault unresolved")
+        self.assertEqual(self.holders(), {})
+
     def test_a_legacy_stopped_marker_no_longer_stands_the_subject_down(self):
         self.spawn(WORKER, parent=EXITED)
         self.live(WORKER)

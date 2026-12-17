@@ -328,6 +328,10 @@ def standdown_marker(subject, vault=""):
     if not subject:
         return None
     root = owner.vault_root(vault) if vault else ""
+    if not root:
+        # Fail CLOSED: without the vault root the page read would default to
+        # `.` and find no page, reading a stood-down subject as not stopped.
+        return "vault unresolved"
     for branch in LIVENESS_BRANCHES:
         # `--json`'s `stopped` is the decision (the same predicate `open-queue.py`
         # reads). One call into ONE implementation, never a second derivation.

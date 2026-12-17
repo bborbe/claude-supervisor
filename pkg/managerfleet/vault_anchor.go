@@ -160,6 +160,12 @@ func frontmatterRunning(frontmatter map[string]any) (bool, bool) {
 	switch typed := raw.(type) {
 	case bool:
 		return typed, true
+	case int:
+		return typed != 0, true
+	case int64:
+		return typed != 0, true
+	case float64:
+		return typed != 0, true
 	case string:
 		switch strings.ToLower(strings.TrimSpace(typed)) {
 		case "true", "yes", "1":
