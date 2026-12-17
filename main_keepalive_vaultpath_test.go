@@ -102,14 +102,6 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		}
 		ginkgo.DeferCleanup(func() { newWorkerDecide = originalWorkerDecide })
 
-		originalScript := keepaliveScript
-		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
-			return func(ctx context.Context, args ...string) (string, int, error) {
-				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
-			}
-		}
-		ginkgo.DeferCleanup(func() { keepaliveScript = originalScript })
-
 		// The decide steps resolve a folder per vault through the in-process
 		// resolve-folders runner. A fixture that answered it with a verdict line
 		// would hand the decide step a folder named after that word, so the two

@@ -355,6 +355,7 @@ Every call between claude-supervisor and attention-controller is an HTTP route w
 | GET | /api/1.0/sweep/verdict | attention-controller → claude-supervisor | Read a gate verdict |
 | GET | /api/1.0/panes | attention-controller → claude-supervisor | List panes |
 | POST | /api/1.0/panes/{paneID}/activate | attention-controller → claude-supervisor | Activate a pane |
+| POST | /api/1.0/panes/{paneID}/kill | attention-controller → claude-supervisor | Kill a pane |
 | GET | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Read a pane's text |
 | POST | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Type into a pane |
 <!-- interaction-table:end -->
