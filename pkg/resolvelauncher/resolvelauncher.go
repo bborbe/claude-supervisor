@@ -596,19 +596,8 @@ func isFile(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// vaultCLIFound reports whether vault-cli resolves on PATH or known locations.
+// vaultCLIFound reports whether vault-cli resolves via SUPERVISOR_VAULT_CLI,
+// PATH, GOPATH or the known install locations.
 func vaultCLIFound() bool {
-	if _, err := os.Stat(expandHome("/opt/homebrew/bin/vault-cli")); err == nil {
-		return true
-	}
-	if _, err := os.Stat(expandHome("/usr/local/bin/vault-cli")); err == nil {
-		return true
-	}
-	if _, err := os.Stat(expandHome("~/Documents/workspaces/go/bin/vault-cli")); err == nil {
-		return true
-	}
-	if _, err := os.Stat(expandHome("~/go/bin/vault-cli")); err == nil {
-		return true
-	}
-	return false
+	return pkg.FindVaultCLI() != ""
 }

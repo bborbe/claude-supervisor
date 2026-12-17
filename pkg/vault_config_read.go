@@ -25,7 +25,7 @@ func ReadVaultConfigs(ctx context.Context) ([]Vault, bool) {
 		}
 		return decodeVaultConfigs(raw)
 	}
-	vaultCLI := findVaultCLI()
+	vaultCLI := FindVaultCLI()
 	if vaultCLI == "" {
 		return nil, false
 	}
@@ -38,8 +38,12 @@ func ReadVaultConfigs(ctx context.Context) ([]Vault, bool) {
 	return decodeVaultConfigs(out)
 }
 
-// decodeVaultConfigs parses a vault-cli config list.
+// decodeVaultConfigs parses a vault-cli config list; a JSON null is unreadable,
+// never an empty vault list.
 func decodeVaultConfigs(raw []byte) ([]Vault, bool) {
+	if strings.TrimSpace(string(raw)) == "null" {
+		return nil, false
+	}
 	var vaults []Vault
 	if err := json.Unmarshal(raw, &vaults); err != nil {
 		return nil, false
@@ -47,8 +51,17 @@ func decodeVaultConfigs(raw []byte) ([]Vault, bool) {
 	return vaults, true
 }
 
-// findVaultCLI finds an executable vault-cli on PATH or the known locations.
-func findVaultCLI() string {
+// FindVaultCLI finds an executable vault-cli: SUPERVISOR_VAULT_CLI override,
+// PATH, GOPATH/bin, then the known install locations. "" means none found.
+func FindVaultCLI() string {
+	if override := strings.TrimSpace(os.Getenv("SUPERVISOR_VAULT_CLI")); override != "" {
+		path := expandHomePath(override)
+		info, err := os.Stat(path)
+		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return path
+		}
+		return ""
+	}
 	if found, err := exec.LookPath("vault-cli"); err == nil {
 		if abs, err := filepath.Abs(found); err == nil {
 			return abs
