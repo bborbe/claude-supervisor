@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.523.0
 
 - feat: **`manager-predispatch` gate modes and API are Go.** `pkg/managerpredispatch` + `main_subcmd_manager_predispatch.go` add the stateful gate modes (`--check`, `--print`, `--save`, `--predicate`, including bounded-stdin exit 3 and the `--payload`/`--buckets` options) and the Go-only `--api` NDJSON mode over the existing slice-1 transport/inspection modes. Parity: 85 slice-1 cases plus 36 gate cases captured from the Python (`testdata/cmdhelpers/capture_batch30.py` → `testdata/cmdhelpers/manager_predispatch_gate.json`), Python and Go agree 121/121 on stdout, stderr, exit code and resulting state; gate fixture covers exit codes 0/1/2/3/10 (11 covered in slice 1). The Python script deletion and caller repoints follow in the next slice. Change set: `pkg/managerpredispatch/`, `main_subcmd_manager_predispatch.go`, `CHANGELOG.md`.
 

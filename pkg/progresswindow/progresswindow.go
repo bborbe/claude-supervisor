@@ -8,6 +8,7 @@
 package progresswindow
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -69,19 +70,42 @@ func ParseTS(value any) (*time.Time, error) {
 	case nil:
 		return nil, nil
 	case float64:
-		stamp := time.UnixMilli(int64(v)).UTC()
-		return &stamp, nil
+		return parseTSFloat(v), nil
 	case int:
 		stamp := time.UnixMilli(int64(v)).UTC()
 		return &stamp, nil
 	case int64:
 		stamp := time.UnixMilli(v).UTC()
 		return &stamp, nil
+	case json.Number:
+		return parseTSNumber(v.String())
 	case string:
 		return parseTSString(v)
 	default:
 		return parseTSString(fmt.Sprint(v))
 	}
+}
+
+func parseTSFloat(millis float64) *time.Time {
+	micros := int64(math.Round(millis * 1000))
+	stamp := time.Unix(0, micros*1000).UTC()
+	return &stamp
+}
+
+// parseTSNumber handles DecodeJSON's json.Number shape: integers as epoch milliseconds,
+// fractions/exponents as Python's float seconds (`value / 1000.0`).
+func parseTSNumber(raw string) (*time.Time, error) {
+	if !strings.ContainsAny(raw, ".eE") {
+		if millis, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			stamp := time.UnixMilli(millis).UTC()
+			return &stamp, nil
+		}
+	}
+	millis, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return nil, &UnknownError{Message: "invalid timestamp " + raw}
+	}
+	return parseTSFloat(millis), nil
 }
 
 func parseTSString(value string) (*time.Time, error) {
