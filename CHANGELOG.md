@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.521.0
+## Unreleased
 
 - feat: **`scripts/manager-for.py` and `scripts/approved-not-started.py` are ported to Go and deleted.** `pkg/managerfor` + the `claude-wrapper manager-for` subcommand (`--goal`, `--vault`, `--json`, `--registry-dir`) and `pkg/approvednotstarted` + the `claude-wrapper approved-not-started` subcommand (`--tasks-dir`, `--registry-dir`, `--heartbeat-dir`, `--tick-minutes`, `--now`, `--json`, `--cohort`) replace the Python scripts; `fleetboard.ColourCensus` is exported; the live registry is read in process from the session-identity registry, the heartbeat store and the headless heartbeat store; callers re-pointed (`task-claim`, `flaggedblockers` manager resolver, `open-queue` approved reader, `commands/steps/goal-sweep.md`, `commands/steps/readings.md`, `CLAUDE.md`, `docs/fleet-surface.md`); `scripts/approved-not-started.py`, `scripts/manager-for.py`, `scripts/tests/test_approved_not_started.py` and `scripts/tests/test_manager_for.py` are deleted. Change set: `pkg/managerfor/`, `pkg/approvednotstarted/`, `pkg/fleetboard/defaultsources.go`, `main_subcmd_manager_for.go`, `main_subcmd_approved_not_started.go`, `main_subcmd_task_claim.go`, `pkg/flaggedblockers/cli.go`, `open_queue_deps.go`, `commands/steps/goal-sweep.md`, `commands/steps/readings.md`, `CLAUDE.md`, `docs/fleet-surface.md`, `scripts/approved-not-started.py` (deleted), `scripts/manager-for.py` (deleted), `scripts/tests/test_approved_not_started.py` (deleted), `scripts/tests/test_manager_for.py` (deleted), `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
+
+## v0.521.0
 
 - feat: **`scripts/manager-receipt.py` and its test are deleted — callers and docs name `claude-wrapper manager-receipt`.** Every caller is repointed to the Go subcommand, `scripts/fleet-sweep-budget.py` mirrors the receipt window locally, and the guard/tests/docs name the subcommand. Change set: `scripts/manager-receipt.py` (deleted), `scripts/tests/test_manager_receipt.py` (deleted), `scripts/fleet-sweep-budget.py`, `scripts/manager-quiet.py`, `pkg/hook/`, `agents/`, `commands/`, `docs/`, `main_subcmd_manager_quiet.go`, `main_subcmd_round_readings.go`, `pkg/fleetsnapshot/`, `pkg/keepaliveresumes/`, `pkg/roundreadings/`, `pkg/topic_keepalive*.go`, `CHANGELOG.md`.
 
