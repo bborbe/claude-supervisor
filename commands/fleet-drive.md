@@ -1,5 +1,5 @@
 ---
-description: ONE round of the fleet loop — sweep, diff against the previous sweep, classify every peer (progressing / stalled / parked / done), dispatch the drive leg, act within a strict autonomy boundary, render and re-arm. The same round the fleet loop's wakeup runs, and runnable by hand. Repeats by default at its `--interval` (default 15 min) via ScheduleWakeup; TTS on problems (voice-mode gated); routes to managers.
+description: ONE round of the fleet loop — sweep, diff against the previous sweep, classify every peer (progressing / stalled / parked / done), dispatch the drive leg, act within a strict autonomy boundary, render and re-arm. The same round the wakeup runs; runnable by hand. Repeats at `--interval` (default 15m) via ScheduleWakeup; TTS on problems (voice-mode gated); routes to managers.
 allowed-tools:
   - ListAgents
   - SendMessage
@@ -12,6 +12,8 @@ allowed-tools:
   - mcp__supervisor__answer_permission
   - mcp__tts__say
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(claude-wrapper:*)
   - Bash(attention-controller-board-count:*)
   - Bash(date:*)
