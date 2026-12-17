@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/bborbe/errors"
@@ -107,6 +108,9 @@ func RunWithDeps(
 	if panesResolved {
 		panes = resolvePanes(ctx, stale, deps.Joiner, stderr)
 		attachPanes(rows, panes)
+		// attachPanes writes into rows, so the pre-attach copy would keep every
+		// Pane nil and make the reload lever a no-op; re-filter after attaching.
+		stale = filterState(rows, "stale")
 	}
 	var lever *Lever
 	if parsed.reload {
@@ -124,6 +128,56 @@ func RunWithDeps(
 		fmt.Fprintf(stdout, "lever: reached %d pane(s)\n", lever.Reached)
 	}
 	return 0
+}
+
+// marshalNoEscape encodes one JSON value without Go's HTML escaping of <, >
+// and &, matching Python's json.dumps output.
+func marshalNoEscape(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buffer.Bytes(), "\n"), nil
+}
+
+// pythonRepr renders a string the way Python's repr() does inside argparse's
+// error messages.
+func pythonRepr(value string) string {
+	quote := byte('\'')
+	if strings.ContainsRune(value, '\'') && !strings.ContainsRune(value, '"') {
+		quote = '"'
+	}
+	var out strings.Builder
+	out.WriteByte(quote)
+	for _, r := range value {
+		switch {
+		case r == '\\':
+			out.WriteString(`\\`)
+		case r == rune(quote):
+			out.WriteByte('\\')
+			out.WriteRune(r)
+		case r == '\n':
+			out.WriteString(`\n`)
+		case r == '\r':
+			out.WriteString(`\r`)
+		case r == '\t':
+			out.WriteString(`\t`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&out, `\x%02x`, r)
+		case r > 0x7f && !unicode.IsPrint(r):
+			if r <= 0xffff {
+				fmt.Fprintf(&out, `\u%04x`, r)
+			} else {
+				fmt.Fprintf(&out, `\U%08x`, r)
+			}
+		default:
+			out.WriteRune(r)
+		}
+	}
+	out.WriteByte(quote)
+	return out.String()
 }
 
 // writePayload prints the JSON document with the script's two-space indent and
@@ -270,6 +324,10 @@ func applyLever(
 				ctx, *row.Pane, row.PID, parsed.cacheDir, parsed.marketplace, parsed.plugin,
 			)
 			result.SessionID = row.SessionID
+			if result.Pane == nil {
+				pane := *row.Pane
+				result.Pane = &pane
+			}
 			if result.OK {
 				lever.Reached++
 			}
@@ -295,39 +353,104 @@ func applyLever(
 	return lever
 }
 
+// longOption is one long option argparse accepts.
+type longOption struct {
+	name       string
+	takesValue bool
+}
+
+// longOptions lists the script's long options for exact and abbreviation
+// matching, in the order argparse's parser declares them.
+var longOptions = []longOption{
+	{"--help", false},
+	{"--json", false},
+	{"--reload", false},
+	{"--marketplace", true},
+	{"--plugin", true},
+	{"--cache-dir", true},
+	{"--installed-json", true},
+	{"--sessions-json", true},
+	{"--no-panes", false},
+}
+
+// resolveLong matches name against the long options the way argparse does:
+// an exact match, or a unique prefix abbreviation.
+func resolveLong(name string) (longOption, bool, bool) {
+	for _, option := range longOptions {
+		if option.name == name {
+			return option, true, false
+		}
+	}
+	matched := make([]longOption, 0)
+	for _, option := range longOptions {
+		if strings.HasPrefix(option.name, name) {
+			matched = append(matched, option)
+		}
+	}
+	if len(matched) == 1 {
+		return matched[0], true, false
+	}
+	return longOption{}, false, len(matched) > 1
+}
+
 // parseArgs reads the script's flags with argparse's contract: `--flag value`
-// and `--flag=value` both accepted; an unknown flag or missing value exits 2
-// with the usage block on stderr.
+// and `--flag=value` both accepted, unique prefixes abbreviated, unknown tokens
+// collected and reported together; a parse error exits 2 with the usage block
+// on stderr.
 func parseArgs(argv []string, stdout, stderr io.Writer) (args, int, bool) {
 	parsed := defaultArgs()
+	var extras []string
 	for index := 0; index < len(argv); index++ {
 		token := argv[index]
-		if token == "-h" || token == "--help" {
+		if token == "-h" {
 			printHelp(stdout)
 			return parsed, 0, true
 		}
+		if token == "--" {
+			extras = append(extras, argv[index:]...)
+			break
+		}
 		if !strings.HasPrefix(token, "--") {
-			return parsed, argparseError(stderr, "unrecognized arguments: "+token), true
+			extras = append(extras, token)
+			continue
 		}
 		name, value, hasValue := strings.Cut(token, "=")
-		switch name {
-		case "--json":
-			parsed.asJSON = true
-		case "--reload":
-			parsed.reload = true
-		case "--no-panes":
-			parsed.noPanes = true
-		case "--marketplace", "--plugin", "--cache-dir", "--installed-json", "--sessions-json":
-			next, ok := flagValue(value, hasValue, argv, &index)
-			if !ok {
+		option, ok, ambiguous := resolveLong(name)
+		if ambiguous {
+			return parsed, argparseError(stderr, "ambiguous option: "+name), true
+		}
+		if !ok {
+			extras = append(extras, token)
+			continue
+		}
+		if option.name == "--help" {
+			printHelp(stdout)
+			return parsed, 0, true
+		}
+		if !option.takesValue {
+			if hasValue {
 				return parsed, argparseError(
-					stderr, "argument "+name+": expected one argument",
+					stderr,
+					"argument "+option.name+": ignored explicit argument "+pythonRepr(value),
 				), true
 			}
-			assignValue(&parsed, name, next)
-		default:
-			return parsed, argparseError(stderr, "unrecognized arguments: "+token), true
+			assignBool(&parsed, option.name)
+			continue
 		}
+		if hasValue {
+			assignValue(&parsed, option.name, value)
+			continue
+		}
+		next, ok := flagValue(argv, &index)
+		if !ok {
+			return parsed, argparseError(
+				stderr, "argument "+option.name+": expected one argument",
+			), true
+		}
+		assignValue(&parsed, option.name, next)
+	}
+	if len(extras) > 0 {
+		return parsed, argparseError(stderr, "unrecognized arguments: "+strings.Join(extras, " ")), true
 	}
 	return parsed, 0, false
 }
@@ -347,17 +470,54 @@ func defaultArgs() args {
 	}
 }
 
-// flagValue returns a value-taking flag's argument, consuming the next argv
-// element when the value was not given inline.
-func flagValue(value string, hasValue bool, argv []string, index *int) (string, bool) {
-	if hasValue {
-		return value, true
-	}
+// flagValue consumes the next argv element for a value-taking flag. A token
+// that looks like an option is refused, as argparse does — except "-" and a
+// negative number, which argparse accepts as values.
+func flagValue(argv []string, index *int) (string, bool) {
 	if *index+1 >= len(argv) {
 		return "", false
 	}
+	next := argv[*index+1]
+	if looksLikeOption(next) {
+		return "", false
+	}
 	*index++
-	return argv[*index], true
+	return next, true
+}
+
+// looksLikeOption reports whether argparse would read token as an option
+// rather than a flag value.
+func looksLikeOption(token string) bool {
+	if token == "" || token == "-" || !strings.HasPrefix(token, "-") {
+		return false
+	}
+	return !isNegativeNumber(token)
+}
+
+// isNegativeNumber reports whether token is a negative number argparse would
+// accept as a value.
+func isNegativeNumber(token string) bool {
+	if len(token) < 2 || token[0] != '-' || token[1] == '-' {
+		return false
+	}
+	for _, r := range token[1:] {
+		if (r < '0' || r > '9') && r != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// assignBool stores one parsed boolean flag.
+func assignBool(parsed *args, name string) {
+	switch name {
+	case "--json":
+		parsed.asJSON = true
+	case "--reload":
+		parsed.reload = true
+	case "--no-panes":
+		parsed.noPanes = true
+	}
 }
 
 // assignValue stores one parsed flag value.
@@ -383,17 +543,21 @@ func argparseError(stderr io.Writer, message string) int {
 	return 2
 }
 
-// printHelp writes argparse's help to stdout.
+// printHelp writes argparse's help to stdout, byte-for-byte as the Python's
+// parser renders it.
 func printHelp(stdout io.Writer) {
 	fmt.Fprint(stdout, usageBlock)
 	fmt.Fprint(stdout, "\nWhich supervisor plugin version is each live session serving?\n\noptions:\n")
 	fmt.Fprint(stdout, "  -h, --help            show this help message and exit\n")
 	fmt.Fprint(stdout, "  --json                emit the rows as JSON\n")
-	fmt.Fprint(stdout, "  --reload              type /reload-plugins into every stale session's pane\n")
+	fmt.Fprint(stdout, "  --reload              THE LEVER: type /reload-plugins into every stale\n")
+	fmt.Fprint(stdout, "                        session's pane, then re-read\n")
 	fmt.Fprint(stdout, "  --marketplace MARKETPLACE\n")
 	fmt.Fprint(stdout, "  --plugin PLUGIN\n")
 	fmt.Fprint(stdout, "  --cache-dir CACHE_DIR\n")
 	fmt.Fprint(stdout, "  --installed-json INSTALLED_JSON\n")
 	fmt.Fprint(stdout, "  --sessions-json SESSIONS_JSON\n")
+	fmt.Fprint(stdout, "                        read the live-session records from this file instead\n")
+	fmt.Fprint(stdout, "                        of liveness-oracle"+".py\n")
 	fmt.Fprint(stdout, "  --no-panes            skip pane resolution (no jump targets)\n")
 }

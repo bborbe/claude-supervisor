@@ -382,6 +382,184 @@ var _ = Describe("refusals and contracts", func() {
 		Expect(stdout.String()).To(ContainSubstring("\"\\u2699 Scenario\""))
 		Expect(stdout.String()).NotTo(ContainSubstring("⚙"))
 	})
+
+	It("reloads a stale session's resolved pane through the injected lever", func() {
+		cacheDir := GinkgoT().TempDir()
+		writeMarker(cacheDir, "0.490.0", 1002, 2000)
+		installedPath := filepath.Join(GinkgoT().TempDir(), "installed.json")
+		Expect(os.WriteFile(
+			installedPath,
+			[]byte(`{"plugins":{"supervisor@claude-supervisor":[{"installPath":"/c/supervisor/0.500.0"}]}}`),
+			0o644,
+		)).To(Succeed())
+		sessionsPath := writeSessions("sessions", []map[string]any{
+			{"sessionId": "bbbbbbbb-0000-0000-0000-000000000002", "name": "worker-b", "pid": 1002},
+		})
+		var gotPanes []string
+		reload := func(
+			_ context.Context, paneID string, _ *int, _, _, _ string,
+		) pluginversioncensus.LeverResult {
+			gotPanes = append(gotPanes, paneID)
+			return pluginversioncensus.LeverResult{OK: true, Why: "marker moved 0.490.0 → 0.500.0"}
+		}
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.RunWithDeps(
+			context.Background(),
+			[]string{"--reload", "--installed-json", installedPath,
+				"--sessions-json", sessionsPath, "--cache-dir", cacheDir},
+			&stdout, &stderr,
+			pluginversioncensus.Deps{Joiner: mapJoiner{1002: "7"}, Reload: reload},
+		)
+		Expect(exit).To(Equal(0))
+		Expect(gotPanes).To(Equal([]string{"7"}))
+		Expect(stdout.String()).To(ContainSubstring("reloaded"))
+		Expect(stdout.String()).To(ContainSubstring("lever: reached 1 pane(s)"))
+	})
+
+	It("emits the lever JSON with pane, ok and why keys and omits pane when unresolved", func() {
+		cacheDir := GinkgoT().TempDir()
+		writeMarker(cacheDir, "0.490.0", 1002, 2000)
+		installedPath := filepath.Join(GinkgoT().TempDir(), "installed.json")
+		Expect(os.WriteFile(
+			installedPath,
+			[]byte(`{"plugins":{"supervisor@claude-supervisor":[{"installPath":"/c/supervisor/0.500.0"}]}}`),
+			0o644,
+		)).To(Succeed())
+		sessionsPath := writeSessions("sessions", []map[string]any{
+			{"sessionId": "bbbbbbbb-0000-0000-0000-000000000002", "name": "worker-b", "pid": 1002},
+		})
+		reload := func(
+			_ context.Context, paneID string, _ *int, _, _, _ string,
+		) pluginversioncensus.LeverResult {
+			return pluginversioncensus.LeverResult{OK: true, Why: "marker moved 0.490.0 → 0.500.0"}
+		}
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.RunWithDeps(
+			context.Background(),
+			[]string{"--json", "--reload", "--installed-json", installedPath,
+				"--sessions-json", sessionsPath, "--cache-dir", cacheDir},
+			&stdout, &stderr,
+			pluginversioncensus.Deps{Joiner: mapJoiner{1002: "7"}, Reload: reload},
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring(`"lever": {`))
+		Expect(stdout.String()).To(ContainSubstring(`"pane": "7"`))
+		Expect(stdout.String()).To(ContainSubstring(`"ok": true`))
+		decoded := decodeLever(stdout.Bytes())
+		Expect(decoded["bbbbbbbb-0000-0000-0000-000000000002"]).To(HaveKeyWithValue("pane", "7"))
+
+		stdout.Reset()
+		stderr.Reset()
+		exit = pluginversioncensus.RunWithDeps(
+			context.Background(),
+			[]string{"--json", "--reload", "--installed-json", installedPath,
+				"--sessions-json", sessionsPath, "--cache-dir", cacheDir},
+			&stdout, &stderr,
+			pluginversioncensus.Deps{Joiner: failingJoiner{}, Reload: reload},
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring(`"why": "no resolvable pane"`))
+		unresolved := decodeLever(stdout.Bytes())
+		Expect(unresolved["bbbbbbbb-0000-0000-0000-000000000002"]).NotTo(HaveKey("pane"))
+	})
+
+	It("includes pane and jump in JSON rows when panes were resolved", func() {
+		cacheDir := GinkgoT().TempDir()
+		writeMarker(cacheDir, "0.490.0", 1002, 2000)
+		installedPath := filepath.Join(GinkgoT().TempDir(), "installed.json")
+		Expect(os.WriteFile(
+			installedPath,
+			[]byte(`{"plugins":{"supervisor@claude-supervisor":[{"installPath":"/c/supervisor/0.500.0"}]}}`),
+			0o644,
+		)).To(Succeed())
+		sessionsPath := writeSessions("sessions", []map[string]any{
+			{"sessionId": "bbbbbbbb-0000-0000-0000-000000000002", "name": "worker-b", "pid": 1002},
+		})
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.RunWithDeps(
+			context.Background(),
+			[]string{"--json", "--installed-json", installedPath,
+				"--sessions-json", sessionsPath, "--cache-dir", cacheDir},
+			&stdout, &stderr,
+			pluginversioncensus.Deps{Joiner: mapJoiner{1002: "7"}},
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring(`"pane": "7"`))
+		Expect(stdout.String()).To(ContainSubstring(`"jump": "/supervisor:jump 7"`))
+	})
+
+	It("does not HTML-escape JSON row strings like Python json.dumps", func() {
+		home := GinkgoT().TempDir()
+		sessionsPath := filepath.Join(home, "sessions.json")
+		Expect(os.WriteFile(
+			sessionsPath,
+			[]byte(`[{"sessionId":"aaaaaaaa-0000-0000-0000-000000000001","name":"a<b>&c","pid":1001}]`),
+			0o644,
+		)).To(Succeed())
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.Run(
+			context.Background(),
+			[]string{"--json", "--no-panes", "--sessions-json", sessionsPath,
+				"--installed-json", filepath.Join(home, "absent.json")},
+			&stdout, &stderr,
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring(`"name": "a<b>&c"`))
+		Expect(stdout.String()).NotTo(ContainSubstring("\\u003c"))
+	})
+
+	It("rejects an explicit argument on a boolean flag as argparse does", func() {
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.Run(
+			context.Background(), []string{"--json=x"}, &stdout, &stderr,
+		)
+		Expect(exit).To(Equal(2))
+		Expect(stderr.String()).To(ContainSubstring("argument --json: ignored explicit argument 'x'"))
+	})
+
+	It("refuses an option-like token as a flag value as argparse does", func() {
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.Run(
+			context.Background(), []string{"--marketplace", "--plugin"}, &stdout, &stderr,
+		)
+		Expect(exit).To(Equal(2))
+		Expect(stderr.String()).To(ContainSubstring("argument --marketplace: expected one argument"))
+	})
+
+	It("accepts a unique long-option prefix as argparse does", func() {
+		home := GinkgoT().TempDir()
+		sessionsPath := filepath.Join(home, "sessions.json")
+		Expect(os.WriteFile(
+			sessionsPath,
+			[]byte(`[{"sessionId":"aaaaaaaa-0000-0000-0000-000000000001","name":"a","pid":1001}]`),
+			0o644,
+		)).To(Succeed())
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.Run(
+			context.Background(),
+			[]string{"--jso", "--no-panes", "--sessions-json", sessionsPath,
+				"--installed-json", filepath.Join(home, "absent.json")},
+			&stdout, &stderr,
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring(`"rows"`))
+	})
+
+	It("prints argparse's help text verbatim", func() {
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.Run(
+			context.Background(), []string{"--help"}, &stdout, &stderr,
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring(
+			"  --reload              THE LEVER: type /reload-plugins into every stale\n" +
+				"                        session's pane, then re-read\n",
+		))
+		Expect(stdout.String()).To(ContainSubstring(
+			"                        read the live-session records from this file instead\n" +
+				"                        of liveness-oracle" + ".py\n",
+		))
+	})
 })
 
 type failingJoiner struct{}
@@ -394,6 +572,29 @@ func (failingJoiner) PanesForPIDs(
 }
 
 var _ pkg.PaneJoiner = failingJoiner{}
+
+type mapJoiner map[int]string
+
+func (m mapJoiner) PanesForPIDs(context.Context, []int) (map[int]string, error) {
+	out := make(map[int]string, len(m))
+	for pid, pane := range m {
+		out[pid] = pane
+	}
+	return out, nil
+}
+
+var _ pkg.PaneJoiner = mapJoiner{}
+
+// decodeLever parses the `--json` payload's lever.results map.
+func decodeLever(raw []byte) map[string]map[string]any {
+	var payload struct {
+		Lever struct {
+			Results map[string]map[string]any `json:"results"`
+		} `json:"lever"`
+	}
+	Expect(json.Unmarshal(raw, &payload)).To(Succeed())
+	return payload.Lever.Results
+}
 
 func intPtr(value int) *int {
 	return &value

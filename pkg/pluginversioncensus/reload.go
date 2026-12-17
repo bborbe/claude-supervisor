@@ -5,12 +5,10 @@
 package pluginversioncensus
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +16,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 const (
@@ -41,7 +40,9 @@ type LeverResult struct {
 	Why       string
 }
 
-// MarshalJSON keeps the Python dict shape and the stale-row result order.
+// MarshalJSON keeps the Python dict shape and the stale-row result order. A
+// result with no pane omits the `pane` key, as the Python's "no resolvable
+// pane" entry does.
 func (l Lever) MarshalJSON() ([]byte, error) {
 	var out strings.Builder
 	out.WriteString(`{"reached":`)
@@ -51,14 +52,14 @@ func (l Lever) MarshalJSON() ([]byte, error) {
 		if index > 0 {
 			out.WriteString(",")
 		}
-		key, err := json.Marshal(result.SessionID)
+		key, err := marshalNoEscape(result.SessionID)
 		if err != nil {
 			return nil, err
 		}
 		out.Write(key)
 		out.WriteString(":")
-		value, err := json.Marshal(struct {
-			Pane *string `json:"pane"`
+		value, err := marshalNoEscape(struct {
+			Pane *string `json:"pane,omitempty"`
 			OK   bool    `json:"ok"`
 			Why  string  `json:"why"`
 		}{Pane: result.Pane, OK: result.OK, Why: result.Why})
@@ -71,8 +72,17 @@ func (l Lever) MarshalJSON() ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
-// ReloadPane types `/reload-plugins` into an idle pane and confirms the reload
-// landed by the newest marker for the pid changing.
+// paneTextClient is the wrapper pane-route surface the reload lever uses:
+// GET/POST /api/1.0/panes/{id}/text through the claude-wrapper daemon. The
+// daemon owns the WezTerm CLI, so the lever never shells out to wezterm.
+type paneTextClient interface {
+	ReadText(ctx context.Context, paneID int, escapes bool) (string, error)
+	TypeText(ctx context.Context, paneID int, text string) error
+}
+
+// ReloadPane types `/reload-plugins` into an idle pane through the wrapper
+// pane routes and confirms the reload landed by the newest marker for the pid
+// changing.
 //
 // Nothing is activated: `send-text --pane-id` reaches a pane in an inactive
 // tab. Success is the newest marker for the pid moving — never the pre-reload
@@ -82,6 +92,33 @@ func ReloadPane(
 	paneID string,
 	pid *int,
 	cacheDir, marketplace, plugin string,
+) LeverResult {
+	return reloadPaneWith(
+		ctx,
+		paneclient.FromEnv(),
+		paneID,
+		pid,
+		cacheDir,
+		marketplace,
+		plugin,
+		nowTime,
+	)
+}
+
+// nowTime is the clock the reload loops read; injectable so tests can drive
+// the deadlines without sleeping.
+func nowTime() time.Time {
+	return libtime.NewCurrentDateTime().Now().Time()
+}
+
+// reloadPaneWith is ReloadPane over an injected pane client and clock.
+func reloadPaneWith(
+	ctx context.Context,
+	client paneTextClient,
+	paneID string,
+	pid *int,
+	cacheDir, marketplace, plugin string,
+	now func() time.Time,
 ) LeverResult {
 	pane := paneID
 	result := LeverResult{Pane: &pane}
@@ -94,36 +131,51 @@ func ReloadPane(
 		result.Why = "no marker before the send — unverified"
 		return result
 	}
-	if why := waitComposerReady(ctx, paneID); why != "" {
+	if why := waitComposerReady(ctx, client, paneID, now); why != "" {
 		result.Why = why
 		return result
 	}
-	if why := sendReload(ctx, paneID); why != "" {
+	if why := sendReload(ctx, client, paneID); why != "" {
 		result.Why = why
 		return result
 	}
-	return waitMarkerMoved(ctx, paneID, pid, before, cacheDir, marketplace, plugin)
+	return waitMarkerMoved(ctx, paneID, pid, before, cacheDir, marketplace, plugin, now)
 }
 
-// waitComposerReady polls until the pane's composer is empty or the readiness
-// deadline passes; it returns "" on ready, else the refusal reason.
-func waitComposerReady(ctx context.Context, paneID string) string {
-	now := libtime.NewCurrentDateTime()
-	deadline := now.Now().Time().Add(reloadReadyTimeout)
-	for now.Now().Time().Before(deadline) {
-		stdout, stderr, code, err := runWezterm(
-			ctx, "cli", "get-text", "--pane-id", paneID, "--escapes",
-		)
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+// waitComposerReady polls the pane text until the composer is empty or the
+// readiness deadline passes; it returns "" on ready, else the refusal reason.
+func waitComposerReady(
+	ctx context.Context,
+	client paneTextClient,
+	paneID string,
+	now func() time.Time,
+) string {
+	id, err := strconv.Atoi(paneID)
+	if err != nil {
+		return "get-text failed: invalid pane id " + paneID
+	}
+	deadline := now().Add(reloadReadyTimeout)
+	for now().Before(deadline) {
+		if ctx.Err() != nil {
+			return "get-text failed: " + ctx.Err().Error()
+		}
+		requestCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+		text, readErr := client.ReadText(requestCtx, id, true)
+		cancel()
+		if readErr != nil {
+			if isRetryablePaneRead(readErr, ctx) {
+				if ctx.Err() != nil {
+					return "get-text failed: " + ctx.Err().Error()
+				}
+				sleepContext(ctx, time.Second)
 				continue
 			}
-			return "get-text failed: " + err.Error()
+			if strings.Contains(readErr.Error(), "parse pane text failed") {
+				return "get-text returned unparseable JSON"
+			}
+			return "get-text failed: " + readErr.Error()
 		}
-		if code != 0 {
-			return fmt.Sprintf("get-text exited %d: %s", code, strings.TrimSpace(stderr))
-		}
-		if pkg.PaneIsReady(stdout) {
+		if pkg.PaneIsReady(text) {
 			return ""
 		}
 		sleepContext(ctx, time.Second)
@@ -131,17 +183,30 @@ func waitComposerReady(ctx context.Context, paneID string) string {
 	return "composer not empty — pane not idle at a prompt"
 }
 
+// isRetryablePaneRead reports a read the wrapper timed out or cut off at its
+// subprocess deadline — a slow pane, retried inside the readiness deadline.
+func isRetryablePaneRead(err error, ctx context.Context) bool {
+	if errors.Is(err, paneclient.ErrPaneReadTimeout) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 // sendReload types `/reload-plugins` into the pane; it returns "" on success,
 // else the refusal reason.
-func sendReload(ctx context.Context, paneID string) string {
-	_, stderr, code, err := runWezterm(
-		ctx, "cli", "send-text", "--pane-id", paneID, "--no-paste", "/reload-plugins\r",
-	)
+func sendReload(ctx context.Context, client paneTextClient, paneID string) string {
+	id, err := strconv.Atoi(paneID)
 	if err != nil {
-		return "send-text failed: " + err.Error()
+		return "send-text failed: invalid pane id " + paneID
 	}
-	if code != 0 {
-		return fmt.Sprintf("send-text exited %d: %s", code, strings.TrimSpace(stderr))
+	requestCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	if err := client.TypeText(requestCtx, id, "/reload-plugins\r"); err != nil {
+		return "send-text failed: " + err.Error()
 	}
 	return ""
 }
@@ -153,12 +218,15 @@ func waitMarkerMoved(
 	pid *int,
 	before *Marker,
 	cacheDir, marketplace, plugin string,
+	now func() time.Time,
 ) LeverResult {
 	pane := paneID
 	result := LeverResult{Pane: &pane}
-	now := libtime.NewCurrentDateTime()
-	deadline := now.Now().Time().Add(reloadSettleTimeout)
-	for now.Now().Time().Before(deadline) {
+	deadline := now().Add(reloadSettleTimeout)
+	for now().Before(deadline) {
+		if ctx.Err() != nil {
+			break
+		}
 		after := NewestMarker(cacheDir, marketplace, plugin, *pid)
 		if after != nil && (after.Version != before.Version || after.Mtime > before.Mtime) {
 			result.OK = true
@@ -169,28 +237,6 @@ func waitMarkerMoved(
 	}
 	result.Why = "marker did not move — reload unconfirmed"
 	return result
-}
-
-// runWezterm runs one wezterm command with the command timeout and returns
-// stdout, stderr, the exit code and any non-exit error.
-func runWezterm(ctx context.Context, args ...string) (string, string, int, error) {
-	commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
-	// #nosec G204 -- the binary is the fixed `wezterm` command and the argument
-	// list is fixed or a numeric pane id read from the pane join.
-	cmd := exec.CommandContext(commandCtx, "wezterm", args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
-		}
-		return stdout.String(), stderr.String(), -1, err
-	}
-	return stdout.String(), stderr.String(), 0, nil
 }
 
 // sleepContext waits for the duration or until the context is done.

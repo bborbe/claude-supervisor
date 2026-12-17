@@ -83,7 +83,7 @@ func (f PythonFloat) MarshalJSON() ([]byte, error) {
 // ran.
 func (r Row) MarshalJSON() ([]byte, error) {
 	if !r.PanesResolved {
-		return json.Marshal(struct {
+		return marshalNoEscape(struct {
 			SessionID   string       `json:"session_id"`
 			SID8        string       `json:"sid8"`
 			Name        string       `json:"name"`
@@ -96,7 +96,7 @@ func (r Row) MarshalJSON() ([]byte, error) {
 			Loaded: r.Loaded, MarkerMtime: r.MarkerMtime, State: r.State,
 		})
 	}
-	return json.Marshal(struct {
+	return marshalNoEscape(struct {
 		SessionID   string       `json:"session_id"`
 		SID8        string       `json:"sid8"`
 		Name        string       `json:"name"`
