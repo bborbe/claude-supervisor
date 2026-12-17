@@ -160,7 +160,7 @@ var _ = ginkgo.Describe("Main", func() {
 	})
 
 	ginkgo.It("exits 0 when the answerer is the expected goal manager", func() {
-		code, verdict, _, _ := runMain(
+		code, verdict, stdout, _ := runMain(
 			[]string{"--worker", "w-task", "--answerer", "goal-mgr"},
 			readable(fleetRegistry()),
 			f.inputs(f.probes(nil, nil)),
@@ -171,6 +171,9 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierGoal))
 		gomega.Expect(verdict.Answerer).To(gomega.Equal("goal-mgr"))
 		gomega.Expect(verdict.Reason).To(gomega.Equal("the goal manager owns 'Task One'"))
+		gomega.Expect(stdout).To(gomega.Equal(
+			"{\"allowed\": true, \"expected\": \"goal-mgr\", \"tier\": \"goal\", " +
+				"\"answerer\": \"goal-mgr\", \"reason\": \"the goal manager owns 'Task One'\"}\n"))
 	})
 
 	ginkgo.It("accepts --flag=value spellings", func() {
@@ -511,6 +514,40 @@ var _ = ginkgo.Describe("Python parity", func() {
 			add("w-managed-topic", "Task Managed")
 			add("w-direct", "Task Direct")
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: meta}
+		}
+		registry := fleetboard.Registry{"fleet": {Name: "Fleet Manager"}}
+
+		for _, c := range cases {
+			got, code := answertier.VerdictOf(
+				context.Background(), c.Worker, c.Answerer, registry, inputs)
+			gomega.Expect(code).To(gomega.Equal(c.Code), c.Worker+": code")
+			gomega.Expect(got).To(gomega.Equal(c.Verdict), c.Worker+": verdict")
+		}
+	})
+
+	ginkgo.It("matches the held-out Python golden (w-five on Task Five)", func() {
+		body, err := os.ReadFile(filepath.Join("testdata", "held_out.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []parityCase
+		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+
+		f := newFixture()
+		probes := f.probes(nil, nil)
+		probes.SessionVerdict = func(context.Context, string) (string, error) {
+			return pkg.SessionVerdictAbsent, nil
+		}
+		inputs := f.inputs(probes)
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{},
+				Meta: map[string]fleetsessions.TaskMeta{
+					"w-five": {
+						Title: "Task Five",
+						Path:  filepath.Join(f.vault, "25 Tasks", "Task Five.md"),
+					},
+				},
+			}
 		}
 		registry := fleetboard.Registry{"fleet": {Name: "Fleet Manager"}}
 
