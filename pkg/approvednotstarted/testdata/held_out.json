@@ -1,0 +1,18 @@
+[
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--now",
+      "2026-10-30T12:00:00Z",
+      "--tick-minutes",
+      "60",
+      "--json"
+    ],
+    "exit": 0,
+    "stdout": "{\n  \"rows\": [\n    {\n      \"name\": \"Managed By Approved Task\",\n      \"approved_at\": \"2026-10-30T05:00:00+00:00\",\n      \"age_seconds\": 25200.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": \"bborbe\",\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Claimed Approved Task\",\n      \"approved_at\": \"2026-10-30T06:00:00+00:00\",\n      \"age_seconds\": 21600.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": \"bborbe\",\n      \"role\": null,\n      \"task_identifier\": \"11111111-1111-1111-1111-111111111111\",\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": {\n        \"claimed_at\": \"2026-10-30T06:05:00Z\",\n        \"manager\": \"Sample Topic Manager\",\n        \"task\": \"Claimed Approved Task\",\n        \"vault\": \"vault\",\n        \"worker_session_id\": \"\"\n      }\n    },\n    {\n      \"name\": \"Deferred Approved Task\",\n      \"approved_at\": \"2026-10-30T07:00:00+00:00\",\n      \"age_seconds\": 18000.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": null,\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Orphaned Approved Task\",\n      \"approved_at\": \"2026-10-30T09:00:00+00:00\",\n      \"age_seconds\": 10800.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"orphaned\",\n      \"assignee\": null,\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Approved Never Started Task\",\n      \"approved_at\": \"2026-10-30T10:00:00+00:00\",\n      \"age_seconds\": 7200.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": \"bborbe\",\n      \"role\": null,\n      \"task_identifier\": \"22222222-2222-2222-2222-222222222222\",\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Flag Approved Task\",\n      \"approved_at\": \"2026-10-30T11:00:00+00:00\",\n      \"age_seconds\": 3600.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": null,\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    }\n  ],\n  \"tick_minutes\": 60,\n  \"count\": 6,\n  \"never_started\": 5,\n  \"orphaned\": 1,\n  \"claimed\": 1\n}\n",
+    "stderr": ""
+  }
+]

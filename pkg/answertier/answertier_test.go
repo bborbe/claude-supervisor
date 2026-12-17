@@ -521,6 +521,40 @@ var _ = ginkgo.Describe("Python parity", func() {
 			gomega.Expect(got).To(gomega.Equal(c.Verdict), c.Worker+": verdict")
 		}
 	})
+
+	ginkgo.It("matches the held-out Python golden (w-five on Task Five)", func() {
+		body, err := os.ReadFile(filepath.Join("testdata", "held_out.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []parityCase
+		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+
+		f := newFixture()
+		probes := f.probes(nil, nil)
+		probes.SessionVerdict = func(context.Context, string) (string, error) {
+			return pkg.SessionVerdictAbsent, nil
+		}
+		inputs := f.inputs(probes)
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{},
+				Meta: map[string]fleetsessions.TaskMeta{
+					"w-five": {
+						Title: "Task Five",
+						Path:  filepath.Join(f.vault, "25 Tasks", "Task Five.md"),
+					},
+				},
+			}
+		}
+		registry := fleetboard.Registry{"fleet": {Name: "Fleet Manager"}}
+
+		for _, c := range cases {
+			got, code := answertier.VerdictOf(
+				context.Background(), c.Worker, c.Answerer, registry, inputs)
+			gomega.Expect(code).To(gomega.Equal(c.Code), c.Worker+": code")
+			gomega.Expect(got).To(gomega.Equal(c.Verdict), c.Worker+": verdict")
+		}
+	})
 })
 
 var _ = ginkgo.Describe("pure helpers", func() {
