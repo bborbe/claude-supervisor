@@ -151,13 +151,20 @@ def _liveness_resolve(name, ext):
     return prefixed
 
 
+def _liveness_exists(name, ext):
+    if os.path.exists(_liveness_path(name, ext)):
+        return True
+    if LEGACY_LIVENESS_STATE_DIR:
+        return os.path.exists(os.path.join(LEGACY_LIVENESS_STATE_DIR, "%s.%s" % (name, ext)))
+    return False
+
+
 def _liveness_slug(s):
     if any(s.startswith("%s--" % b) for b in _LIVENESS_BRANCHES if b):
         return s
     for branch in _LIVENESS_BRANCHES:
         name = "%s--%s" % (branch, s)
-        if os.path.exists(_liveness_path(name, "cadence")) or os.path.exists(
-                _liveness_path(name, "arms")):
+        if _liveness_exists(name, "cadence") or _liveness_exists(name, "arms"):
             return name
     return s
 

@@ -88,6 +88,13 @@ STATE_DIR = os.path.expanduser(
     )
 )
 EPISODES = os.path.join(STATE_DIR, "episodes.json")
+#: Pre-move episodes file, read as a fallback when the moved file is absent.
+#: An explicit KEEPER_CENSUS_DIR disables the fallback.
+LEGACY_EPISODES = (
+    None
+    if os.environ.get("KEEPER_CENSUS_DIR")
+    else os.path.expanduser("~/.claude/state/keeper-census/episodes.json")
+)
 
 #: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask.py`
 #: REFUSES the post (the trap `fleet-keeper` documents).
@@ -683,10 +690,15 @@ def render(rows, mismatches, live_count, leg_state, vault, card=None, goal_canno
 
 
 def _load_episodes():
-    try:
-        with open(EPISODES, encoding="utf-8") as fh:
-            record = json.load(fh)
-    except (OSError, ValueError):
+    record = None
+    for path in [EPISODES] + ([LEGACY_EPISODES] if LEGACY_EPISODES else []):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                record = json.load(fh)
+            break
+        except (OSError, ValueError):
+            continue
+    if record is None:
         return {}
     return record if isinstance(record, dict) else {}
 

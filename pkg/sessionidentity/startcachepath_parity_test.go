@@ -54,6 +54,17 @@ func TestStartCachePathParity(t *testing.T) {
 	defer f.Close()
 
 	const name = "SUPERVISOR_START_CACHE"
+	// The golden default was captured with XDG_STATE_HOME unset; clear it so a
+	// developer or CI environment that sets it does not fail the default rows.
+	prevXDG, hadXDG := os.LookupEnv("XDG_STATE_HOME")
+	if err := os.Unsetenv("XDG_STATE_HOME"); err != nil {
+		t.Fatalf("unset XDG_STATE_HOME: %v", err)
+	}
+	t.Cleanup(func() {
+		if hadXDG {
+			_ = os.Setenv("XDG_STATE_HOME", prevXDG)
+		}
+	})
 	var cases []startCachePathCase
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {

@@ -118,9 +118,15 @@ func stateReadPathInDir(cfg Config, dir, name string) string {
 		return primary
 	}
 	if cfg.LegacyStateDir != "" && cfg.LegacyStateDir != dir {
-		legacy := filepath.Join(cfg.LegacyStateDir, name)
-		if _, err := os.Stat(legacy); err == nil {
-			return legacy
+		candidates := []string{filepath.Join(cfg.LegacyStateDir, name)}
+		if rel, relErr := filepath.Rel(cfg.StateDir, dir); relErr == nil &&
+			rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			candidates = append([]string{filepath.Join(cfg.LegacyStateDir, rel, name)}, candidates...)
+		}
+		for _, candidate := range candidates {
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
 		}
 	}
 	return primary

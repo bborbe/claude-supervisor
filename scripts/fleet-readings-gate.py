@@ -425,8 +425,11 @@ def _manager_terms(records: list[dict], now_dt: datetime | None = None) -> list[
     silent-skip class. The bit is therefore `now < until` — a sleep that has expired
     reads `sleeping=0` and the crossing itself moves the digest.
     """
-    dirs = [d for d in (MANAGER_STATE, LEGACY_MANAGER_STATE) if d and os.path.isdir(d)]
-    if not dirs:
+    if os.path.isdir(MANAGER_STATE):
+        dirs = [MANAGER_STATE]
+    elif LEGACY_MANAGER_STATE and os.path.isdir(LEGACY_MANAGER_STATE):
+        dirs = [LEGACY_MANAGER_STATE]
+    else:
         return ["manager-state|absent"]
     alive = {rec.get("sessionId") for rec in records if rec.get("sessionId")}
     subjects: dict[str, dict] = {}
