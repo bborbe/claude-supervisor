@@ -22,6 +22,9 @@ func TierCeiling(reading map[string]any, maxTier string) (string, string) {
 	if tier != "allowlist" && tier != "manager" {
 		return Escalate, fmt.Sprintf("unknown tier %q reads as operator", tier)
 	}
+	if _, known := tierRank[maxTier]; !known {
+		return Skip, fmt.Sprintf("unknown max tier %q — refusing to widen the ceiling", maxTier)
+	}
 	if rank(tier) > rank(maxTier) {
 		return Skip, fmt.Sprintf("tier %q is above this path's ceiling %q — left for the gate-answerer",
 			tier, maxTier)

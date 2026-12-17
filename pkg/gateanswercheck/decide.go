@@ -161,6 +161,7 @@ type DecideInput struct {
 	MaxTier        string
 	RoleHuman      bool
 	SpawnEdge      SpawnEdge
+	ScopeAdmission func(producer, target string) (bool, string)
 }
 
 // Decide returns one verdict dict in the Python's shape.
@@ -258,6 +259,12 @@ func Decide(in DecideInput) map[string]any {
 	own, why := DecideOwnership(OwnershipInput{
 		SelfID: in.SelfID, Producer: producer, Holds: nil, Claims: in.Claims, SpawnEdge: in.SpawnEdge,
 	})
+	if !own && in.ScopeAdmission != nil {
+		target, _ := in.Item["target"].(string)
+		if admit, reason := in.ScopeAdmission(producer, target); admit {
+			own, why = true, "in this manager's subject — "+reason
+		}
+	}
 	if !own {
 		if in.Claims[producer] == in.SelfID && in.SelfID != "" {
 			why = "adopted by this session (ownership claim)"
@@ -337,76 +344,21 @@ func Decide(in DecideInput) map[string]any {
 		}
 		return done(Escalate, fmt.Sprintf("wrapper park is a %s, not a permission", named))
 	}
-	tool, _ := question["tool_name"].(string)
-	out["tool"] = tool
-	if !UnattendedTools[tool] {
-		named := tool
-		if named == "" {
-			named = "unnamed"
-		}
-		return done(Escalate, fmt.Sprintf("tool not unattended-answerable: %s", named))
-	}
-	cardTool, _ := permissiontier.ParsePayload(payloadOf(in.Item))
-	if cardTool != tool {
-		return done(Escalate, fmt.Sprintf("card names tool %s but the park is %s", cardTool, tool))
-	}
-	if stale := FreshnessRefusal(in.Item, question); stale != "" {
-		return done(Escalate, stale)
-	}
-	text := commandText(question)
-	if runesLen(text) > CommandCap {
-		out["command"] = truncateRunes(text, CommandCap)
-		out["command_truncated"] = true
+	cwd, _ := row["cwd"].(string)
+	if cwd == "" {
+		out["cwd"] = nil
 	} else {
-		out["command"] = text
-	}
-	questionInput, _ := question["input"].(map[string]any)
-	if path, ok := questionInput["file_path"].(string); ok && path != "" {
-		out["file_path"] = path
-	}
-	if cwd, ok := row["cwd"].(string); ok && cwd != "" {
 		out["cwd"] = cwd
 	}
-	full := permissiontier.TierFor(tool, questionInput, in.Allowlist, permissiontier.Context{})
-	card := permissiontier.TierForPayload(payloadOf(in.Item), in.Allowlist, false)
-	reading := Stricter(tierMap(full), tierMap(card))
-	out["tier"], out["form"] = reading["tier"], reading["form"]
-	if verdict, why := TierCeiling(reading, maxTier); verdict != "" {
-		return done(verdict, why)
+	result := DecidePermission(PermissionInput{
+		Item: in.Item, Question: question, Cwd: cwd, Entries: in.Allowlist,
+		TaskFiles: in.TaskFiles, Producer: producer, Why: why, MaxTier: maxTier,
+		Answering: in.Answering, Expect: in.Expect,
+	})
+	if cwd == "" {
+		result["cwd"] = nil
 	}
-	if truncated, _ := out["command_truncated"].(bool); truncated {
-		return done(Escalate, fmt.Sprintf("%s input truncated at %d chars — not judgeable in full", tool, CommandCap))
-	}
-	cwd, _ := out["cwd"].(string)
-	if outside := WriteTargetRefusal(tool, questionInput, cwd); outside != "" {
-		return done(Escalate, outside)
-	}
-	if tool == "Bash" && runsScriptFile(text) {
-		return done(Escalate, "Bash runs a script file — unseen code")
-	}
-	if in.TaskFiles == nil {
-		return done(Escalate, "brief unreadable: vault pages could not be walked")
-	}
-	if len(in.TaskFiles) != 1 {
-		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(in.TaskFiles), shortID(producer)))
-	}
-	out["task_file"] = in.TaskFiles[0]
-	expect := QuestionHash(question)
-	out["expect"] = expect
-	if in.Answering && in.Expect != expect {
-		return done(Skip, "expect mismatch: the parked call changed since it was judged")
-	}
-	bound, _ := in.Item["request_id"].(string)
-	parkRequestID, _ := question["request_id"].(string)
-	if mismatch := RequestIDMismatch(bound, parkRequestID); mismatch != "" {
-		return done(Escalate, mismatch)
-	}
-	cardToolParsed, cardInput := permissiontier.ParsePayload(payloadOf(in.Item))
-	if mismatch := CommandMismatch(cardToolParsed, cardInput, questionInput, payloadOf(in.Item)); mismatch != "" {
-		return done(Escalate, mismatch)
-	}
-	reason, _ := reading["reason"].(string)
-	return done(Answerable, fmt.Sprintf("%s; %s", why, reason))
+	return mergeVerdict(out, result)
 }
 
 // AnswerArgv builds the `claude-wrapper attention-answer answer` argv for a verdict, or nil.

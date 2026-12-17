@@ -40,6 +40,7 @@ type inputs struct {
 	goalTitles  []string
 	topicTitles []string
 	isFleet     bool
+	scopeAdmit  func(producer, target string) (bool, string)
 }
 
 // Main is `claude-wrapper gate-answer-check`: the Python's main(argv).
@@ -105,6 +106,7 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 			IsFleetManager: loaded.isFleet, Allowlist: loaded.allowlist, Live: loaded.live,
 			Seen: seen, SeenUnreadable: seenUnreadable, Answering: answering,
 			Expect: expect, MaxTier: opts.maxTier, RoleHuman: roleHuman, SpawnEdge: spawnEdge,
+			ScopeAdmission: loaded.scopeAdmit,
 		})
 		_, _ = fmt.Fprintln(out, mustJSON(verdict))
 		return verdict
@@ -211,7 +213,9 @@ func loadInputs(ctx context.Context, selfID string) inputs {
 		live:   pkg.LiveIDs(""),
 		ledger: pkg.ReadSpawnLedger(storeBase, timeout, os.Stderr, nil),
 	}
-	loaded.goalTitles, loaded.topicTitles, loaded.isFleet = loadManagerScope(selfID)
+	scope := loadScopeModel(selfID)
+	loaded.goalTitles, loaded.topicTitles, loaded.isFleet = scope.goals, scope.topics, scope.isFleet
+	loaded.scopeAdmit = scope.admit
 	return loaded
 }
 
@@ -398,45 +402,186 @@ func taskIndex() map[string][]string {
 	return index
 }
 
-func loadManagerScope(selfID string) ([]string, []string, bool) {
+type pageInfo struct {
+	Title string
+	Dir   string
+	Goals []string
+	Tasks []string
+}
+
+type scopeModel struct {
+	selfID    string
+	goals     []string
+	topics    []string
+	ownTitles map[string]bool
+	pages     map[string][]pageInfo
+	isFleet   bool
+	manager   bool
+}
+
+func loadScopeModel(selfID string) *scopeModel {
 	index, texts := walkStampedPages()
+	model := &scopeModel{selfID: selfID, ownTitles: map[string]bool{}, pages: map[string][]pageInfo{}}
 	if index == nil {
-		return nil, nil, false
+		return model
 	}
-	var goals, topics []string
-	for _, path := range index[selfID] {
-		dir := filepath.Base(filepath.Dir(path))
-		title := strings.TrimSuffix(filepath.Base(path), ".md")
-		text := texts[path]
-		switch dir {
-		case "24 Goals":
-			goals = append(goals, title)
-		case "23 Topics":
-			topics = append(topics, title)
-			for _, link := range wikilinksInSection(text, "## Goals") {
-				goals = append(goals, link)
+	var allGoals []string
+	for sid, paths := range index {
+		for _, path := range paths {
+			dir := filepath.Base(filepath.Dir(path))
+			title := strings.TrimSuffix(filepath.Base(path), ".md")
+			text := texts[path]
+			info := pageInfo{Title: title, Dir: dir}
+			switch dir {
+			case "24 Goals":
+				allGoals = append(allGoals, title)
+				info.Tasks = wikilinksInSection(text, "## Tasks")
+			case "23 Topics":
+				info.Goals = wikilinksInSection(text, "## Goals")
+			case "25 Tasks":
+				info.Goals = wikilinksInLine(text, "goals:")
 			}
-		case "25 Tasks":
-			for _, link := range wikilinksInLine(text, "goals:") {
-				goals = append(goals, link)
+			model.pages[sid] = append(model.pages[sid], info)
+		}
+	}
+	entries := model.pages[selfID]
+	var goalPages, topicPages []pageInfo
+	for _, entry := range entries {
+		if entry.Dir == "24 Goals" {
+			goalPages = append(goalPages, entry)
+		} else if entry.Dir == "23 Topics" {
+			topicPages = append(topicPages, entry)
+		}
+	}
+	switch {
+	case len(goalPages) > 0:
+		for _, entry := range goalPages {
+			model.goals = append(model.goals, entry.Title)
+		}
+		model.manager = true
+	case len(topicPages) > 0:
+		for _, entry := range topicPages {
+			model.topics = append(model.topics, entry.Title)
+			model.goals = append(model.goals, entry.Goals...)
+		}
+		model.manager = true
+	case isFleetManager(selfID):
+		model.isFleet = true
+		model.manager = true
+		model.goals = allGoals
+	case len(entries) > 0:
+		model.ownTitles[entries[0].Title] = true
+		model.goals = append(model.goals, entries[0].Goals...)
+	}
+	model.goals = unique(model.goals)
+	model.topics = unique(model.topics)
+	for _, goal := range model.goals {
+		model.ownTitles[goal] = true
+	}
+	for _, topic := range model.topics {
+		model.ownTitles[topic] = true
+	}
+	for _, entries := range model.pages {
+		for _, entry := range entries {
+			if entry.Dir != "25 Tasks" {
+				continue
+			}
+			for _, goal := range entry.Goals {
+				if contains(model.goals, goal) {
+					model.ownTitles[entry.Title] = true
+				}
+			}
+			for _, goal := range model.goals {
+				for _, goalEntry := range model.pages[selfID] {
+					if goalEntry.Dir == "24 Goals" && goalEntry.Title == goal && contains(goalEntry.Tasks, entry.Title) {
+						model.ownTitles[entry.Title] = true
+					}
+				}
 			}
 		}
 	}
-	return unique(goals), unique(topics), isFleetManager(selfID)
+	return model
+}
+
+func (m *scopeModel) admit(producer, target string) (bool, string) {
+	if !m.manager {
+		return false, "not a manager session — no goal or topic page names " + shortID(m.selfID)
+	}
+	if producer == "" {
+		return false, "card names no producing session"
+	}
+	if producer == m.selfID {
+		return false, "this session's own card — self-approval"
+	}
+	if m.isFleet {
+		if target == "fleet" {
+			return true, "fleet tier: card is targeted " + pyRepr(target)
+		}
+		return false, "fleet manager answers only fleet-targeted cards (target " + pyRepr(target) + ")"
+	}
+	if strings.HasPrefix(target, "goal:") {
+		name := strings.TrimPrefix(target, "goal:")
+		if name != "" && contains(m.goals, name) {
+			return true, "climbed tier: card is targeted " + pyRepr(target)
+		}
+	}
+	if strings.HasPrefix(target, "topic:") {
+		name := strings.TrimPrefix(target, "topic:")
+		if name != "" && contains(m.topics, name) {
+			return true, "climbed tier: card is targeted " + pyRepr(target)
+		}
+	}
+	entries := m.pages[producer]
+	if len(entries) == 0 {
+		return false, "no vault page stamps " + shortID(producer)
+	}
+	titles := map[string]bool{}
+	for _, entry := range entries {
+		titles[entry.Title] = true
+	}
+	if len(titles) != 1 {
+		return false, fmt.Sprintf("%d vault pages stamp %s", len(titles), shortID(producer))
+	}
+	entry := entries[0]
+	if m.ownTitles[entry.Title] {
+		return true, "in this manager's subject: " + entry.Title
+	}
+	if len(entry.Goals) > 0 {
+		return false, "foreign-goal:" + entry.Goals[0]
+	}
+	return false, "owner-unknown"
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func wikilinksInSection(text, heading string) []string {
-	idx := strings.Index(text, heading)
-	if idx < 0 {
+	lines := strings.Split(text, "\n")
+	collecting := false
+	var collected []string
+	for _, line := range lines {
+		if strings.TrimSpace(line) == heading {
+			collecting = true
+			continue
+		}
+		if collecting {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				break
+			}
+			collected = append(collected, line)
+		}
+	}
+	if len(collected) == 0 {
 		return nil
 	}
-	rest := text[idx+len(heading):]
-	if next := strings.Index(rest, "\n## "); next >= 0 {
-		rest = rest[:next]
-	}
-	return allWikilinks(rest)
+	return allWikilinks(strings.Join(collected, "\n"))
 }
-
 func wikilinksInLine(text, prefix string) []string {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, prefix) {

@@ -271,8 +271,14 @@ var _ = ginkgo.Describe("the --max-tier ceiling", func() {
 var _ = ginkgo.Describe("the permission path", func() {
 	base := func() gateanswercheck.PermissionInput {
 		return gateanswercheck.PermissionInput{
-			Item:      map[string]any{"payload": "Bash: git status"},
-			Question:  map[string]any{"kind": "permission", "tool_name": "Bash", "input": map[string]any{"command": "git status"}},
+			Item: map[string]any{
+				"payload": "Bash: git status", "created_at": "2026-12-17T08:00:00Z",
+			},
+			Question: map[string]any{
+				"kind": "permission", "tool_name": "Bash",
+				"input":        map[string]any{"command": "git status"},
+				"requested_at": "2026-12-17T08:00:01Z",
+			},
 			Why:       "spawned by this session",
 			MaxTier:   "operator",
 			TaskFiles: []string{"/vault/25 Tasks/T.md"},
@@ -620,7 +626,7 @@ var _ = ginkgo.Describe("the ledger directory's confinement", func() {
 		// The Python's confined(): an unconfined override is a write anywhere the user can
 		// write, and `~/.claude` is where settings.json lives.
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", filepath.Join(mustHome(), ".claude"))
-		gomega.Expect(gateanswercheck.LedgerDir()).To(gomega.HaveSuffix(filepath.Join(".claude", "state", "gate-answer")))
+		gomega.Expect(gateanswercheck.LedgerDir()).To(gomega.HaveSuffix(filepath.Join("claude-supervisor", "gate-answer")))
 	})
 })
 

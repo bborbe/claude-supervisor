@@ -43,14 +43,12 @@ func WriteTargetRefusal(tool string, input map[string]any, cwd string) string {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(cwd, target)
 	}
-	if real, err := filepath.EvalSymlinks(target); err == nil {
-		target = real
-	}
-	claudeDir := realOrSelf(filepath.Join(home, ".claude"))
+	target = resolveReal(target)
+	claudeDir := resolveReal(filepath.Join(home, ".claude"))
 	if target == claudeDir || strings.HasPrefix(target, claudeDir+string(os.PathSeparator)) {
 		return "write into ~/.claude is operator-only"
 	}
-	for _, root := range []string{realOrSelf(cwd), realOrSelf("/tmp")} {
+	for _, root := range []string{resolveReal(cwd), resolveReal("/tmp")} {
 		if root == "/" {
 			continue
 		}
@@ -114,4 +112,28 @@ func realOrSelf(path string) string {
 		return real
 	}
 	return path
+}
+
+// resolveReal resolves symlinks in every existing ancestor, like Python's os.path.realpath.
+func resolveReal(path string) string {
+	abs, err := filepath.Abs(path)
+	if err == nil {
+		path = abs
+	}
+	cur := path
+	var tail []string
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return real
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return path
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }

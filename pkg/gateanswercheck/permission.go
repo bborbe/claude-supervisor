@@ -81,6 +81,9 @@ func DecidePermission(in PermissionInput) map[string]any {
 	if cardTool != tool {
 		return done(Escalate, fmt.Sprintf("card names tool %s but the park is %s", cardTool, tool))
 	}
+	if stale := FreshnessRefusal(in.Item, in.Question); stale != "" {
+		return done(Escalate, stale)
+	}
 
 	questionInput, _ := in.Question["input"].(map[string]any)
 	text := commandText(in.Question)
@@ -98,7 +101,7 @@ func DecidePermission(in PermissionInput) map[string]any {
 	// the `expect` hash covers only the call, so a payload edit can raise the tier while the
 	// hash still matches.
 	full := permissiontier.TierFor(tool, questionInput, in.Entries, permissiontier.Context{})
-	card := permissiontier.TierForPayload(payloadOf(in.Item), in.Entries, false)
+	card := permissiontier.TierForPayload(payloadOf(in.Item), in.Entries, true)
 	reading := Stricter(tierMap(full), tierMap(card))
 	out["tier"], out["form"] = reading["tier"], reading["form"]
 	if verdict, why := TierCeiling(reading, in.MaxTier); verdict != "" {
@@ -110,7 +113,7 @@ func DecidePermission(in PermissionInput) map[string]any {
 	if outside := WriteTargetRefusal(tool, questionInput, in.Cwd); outside != "" {
 		return done(Escalate, outside)
 	}
-	if tool == "Bash" && runsScriptFile(text) {
+	if tool == "Bash" && RunsScriptFile(text, in.Entries) {
 		return done(Escalate, "Bash runs a script file — unseen code")
 	}
 	if in.TaskFiles == nil {
@@ -159,16 +162,17 @@ func tierMap(verdict permissiontier.Verdict) map[string]any {
 // commandText is the command shown in full, from the park's own input.
 func commandText(question map[string]any) string {
 	input, _ := question["input"].(map[string]any)
-	command, _ := input["command"].(string)
-	return command
+	if tool, _ := question["tool_name"].(string); tool == "Bash" {
+		command, _ := input["command"].(string)
+		return command
+	}
+	if input == nil {
+		return ""
+	}
+	return pythonDumps(input)
 }
 
 // runsScriptFile reports whether a Bash command runs a file whose body no check here read.
 func runsScriptFile(command string) bool {
-	for _, prefix := range []string{"bash ", "sh ", "python ", "python3 ", "node ", "./"} {
-		if len(command) >= len(prefix) && command[:len(prefix)] == prefix {
-			return true
-		}
-	}
-	return false
+	return RunsScriptFile(command, nil)
 }

@@ -69,18 +69,28 @@ func stateRoot() string {
 // writes come from the process environment, so an unconfined override is a write anywhere the
 // user can write: a ledger pointed at `~/.claude` would overwrite `settings.json`.
 func LedgerDir() string {
-	root := stateRoot()
-	fallback := filepath.Join(root, "gate-answer")
+	home := mustHomeDir()
+	xdg := os.Getenv("XDG_STATE_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".local", "state")
+	}
+	defaultDir := filepath.Join(xdg, "claude-supervisor", "gate-answer")
 	value := os.Getenv("SUPERVISOR_GATE_ANSWER_DIR")
 	if value == "" {
-		return fallback
+		return defaultDir
 	}
-	expanded := expandHome(value, mustHomeDir())
+	expanded := expandHome(value, home)
 	real := realOrSelf(expanded)
-	if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
-		return real
+	roots := []string{
+		realOrSelf(filepath.Join(home, ".claude", "state")),
+		realOrSelf(filepath.Join(xdg, "claude-supervisor")),
 	}
-	return fallback
+	for _, root := range roots {
+		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
+			return real
+		}
+	}
+	return defaultDir
 }
 
 // mustHomeDir is the home directory, or "" when it cannot be read.
@@ -324,6 +334,12 @@ func OpenLedger(path string) (*Ledger, error) {
 	}
 	ledger := &Ledger{Path: path, Items: map[string]Entry{}, lock: lock, Now: time.Now}
 	data, readErr := os.ReadFile(path) // #nosec G304 -- a UUID-keyed path.
+	if readErr != nil && os.IsNotExist(readErr) && os.Getenv("SUPERVISOR_GATE_ANSWER_DIR") == "" {
+		legacy := filepath.Join(mustHomeDir(), ".claude", "state", "gate-answer", filepath.Base(path))
+		if legacyData, legacyErr := os.ReadFile(legacy); legacyErr == nil { // #nosec G304 -- a UUID-keyed path.
+			data, readErr = legacyData, nil
+		}
+	}
 	if readErr != nil {
 		if os.IsNotExist(readErr) {
 			return ledger, nil
@@ -621,6 +637,9 @@ func parseArgs(argv []string) (options, string) {
 		default:
 			return opts, fmt.Sprintf("unrecognized argument %s", strconv.Quote(argv[i]))
 		}
+	}
+	if opts.maxTier != "allowlist" && opts.maxTier != "manager" && opts.maxTier != "operator" {
+		return opts, fmt.Sprintf("argument --max-tier: invalid choice: '%s' (choose from 'allowlist', 'manager', 'operator')", opts.maxTier)
 	}
 	if !strings.HasPrefix(opts.by, "supervisor:") {
 		return opts, "--by must start with 'supervisor:' — a manager never answers in the operator's name"

@@ -1,0 +1,170 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package gateanswercheck
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
+)
+
+var (
+	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
+	python3Re    = regexp.MustCompile(`^python3(\.\d+)?$`)
+	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
+	envSplitRe   = regexp.MustCompile(`(^|\s)env\s(.*\s)?(-S|--split-string)`)
+	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=.*`)
+)
+
+var wrapperWords = map[string]bool{"env": true, "time": true, "nohup": true, "exec": true, "nice": true, "command": true, "builtin": true}
+var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
+var interpreterWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "python": true, "python3": true, "node": true, "deno": true, "bun": true, "perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true}
+var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
+
+// RunsScriptFile reports whether any segment runs code no check here has read.
+func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
+	return runsScriptFileDepth(cmd, entries, 0)
+}
+
+func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, depth int) bool {
+	if depth > 8 {
+		return true
+	}
+	lex, err := permissiontier.Lex(cmd)
+	if err != nil {
+		return true
+	}
+	for _, inner := range lex.Nested {
+		if runsScriptFileDepth(inner, entries, depth+1) {
+			return true
+		}
+	}
+	for _, segment := range lex.Segments {
+		if envSplitRe.MatchString(segment) {
+			return true
+		}
+		_, argv, _, err := permissiontier.SegmentWords(segment)
+		if err != nil {
+			return true
+		}
+		if len(argv) > 0 && strings.ContainsAny(argv[0], " \t\n") {
+			return true
+		}
+		if argvRunsScript(argv, entries, depth) {
+			return true
+		}
+	}
+	return false
+}
+
+func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
+	for len(argv) > 0 {
+		head := filepath.Base(strings.SplitN(argv[0], "<", 2)[0])
+		if !wrapperWords[head] {
+			break
+		}
+		rest := argv[1:]
+		if head == "env" {
+			for _, arg := range rest {
+				if arg == "-S" || strings.HasPrefix(arg, "-S") || strings.HasPrefix(arg, "--split-string") {
+					return true
+				}
+			}
+		}
+		argv = rest
+		for len(argv) > 0 && (assignmentRe.MatchString(argv[0]) || strings.HasPrefix(argv[0], "-")) {
+			argv = argv[1:]
+		}
+	}
+	if len(argv) == 0 {
+		return false
+	}
+	word := argv[0]
+	if strings.Contains(word, "<") {
+		return true
+	}
+	base := filepath.Base(word)
+	if python3Re.MatchString(base) {
+		base = "python3"
+	}
+	if base == "xargs" {
+		for _, arg := range argv[1:] {
+			b := filepath.Base(arg)
+			if python3Re.MatchString(b) || interpreterWords[b] || runnerWords[b] ||
+				strings.HasPrefix(arg, "./") || strings.HasPrefix(arg, "../") || strings.HasPrefix(arg, "~/") ||
+				scriptExtRe.MatchString(arg) {
+				return true
+			}
+		}
+		return false
+	}
+	if base == "find" {
+		for _, arg := range argv[1:] {
+			if arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir" {
+				return true
+			}
+		}
+		return false
+	}
+	if runnerWords[base] {
+		return true
+	}
+	if base == "git" {
+		args := argv[1:]
+		for i, arg := range args {
+			value := ""
+			if arg == "-c" && i+1 < len(args) {
+				value = args[i+1]
+			} else if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
+				value = arg[2:]
+			}
+			if value != "" && (strings.Contains(value, "!") || strings.HasPrefix(strings.ToLower(value), "alias.")) {
+				return true
+			}
+		}
+		return false
+	}
+	if interpreterWords[base] {
+		letters := "c"
+		if base == "node" || base == "deno" || base == "bun" || base == "perl" || base == "ruby" || base == "php" {
+			letters = "e"
+		}
+		if index := inlineProgramIndex(argv, letters); index >= 0 {
+			if shellWords[base] && index < len(argv) {
+				return !inlineBodySafe(argv[index], entries, depth)
+			}
+			return true
+		}
+		rest := argv[1:]
+		if len(rest) == 0 {
+			return true
+		}
+		for _, arg := range rest {
+			if arg == "-m" || arg == "-" || !strings.HasPrefix(arg, "-") {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.HasPrefix(word, "./") || strings.HasPrefix(word, "../") || strings.HasPrefix(word, "~/") ||
+		(strings.Contains(word, "/") && scriptExtRe.MatchString(word))
+}
+
+func inlineProgramIndex(argv []string, letters string) int {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if shortFlagRe.MatchString(arg) && strings.Contains(letters, string(arg[len(arg)-1])) {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+func inlineBodySafe(body string, entries []permissiontier.AllowlistEntry, depth int) bool {
+	reading := permissiontier.TierFor("Bash", map[string]any{"command": body}, entries, permissiontier.Context{})
+	return reading.Tier == "allowlist" && !runsScriptFileDepth(body, entries, depth+1)
+}

@@ -140,7 +140,7 @@ func DecideApprove(in ApproveInput) map[string]any {
 	if verdict, why := TierCeiling(reading, in.MaxTier); verdict != "" {
 		return done(verdict, why)
 	}
-	if runsScriptFile(command) {
+	if RunsScriptFile(command, in.Entries) {
 		// The permission arm refuses this at its own step; the same command must not ride an
 		// approve card instead, where its body is code no check here has read.
 		return done(Escalate, "Bash runs a script file — unseen code")
