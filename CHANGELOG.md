@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.524.0
 
 - feat: **`scripts/manager-predispatch.py` and its test are deleted — callers and docs name `claude-wrapper manager-predispatch`.** Every caller, guard, test and doc is repointed; `scripts/predispatch-api.py` is the client the remaining Python scripts load; the capture fixtures were recaptured from the Python with the normalized program name. Change set: `scripts/manager-predispatch.py` (deleted), `scripts/tests/test_manager_predispatch.py` (deleted), `scripts/predispatch-api.py`, `scripts/`, `pkg/`, `agents/`, `commands/`, `docs/`, `Makefile`, `README.md`, `CLAUDE.md`, `llms.txt`, `testdata/cmdhelpers/`, `CHANGELOG.md`.
 
