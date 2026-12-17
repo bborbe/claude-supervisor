@@ -344,6 +344,44 @@ var _ = Describe("refusals and contracts", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("liveness-oracle exited"))
 	})
+
+	It("formats marker_mtime like Python's repr(float)", func() {
+		cases := []struct {
+			value float64
+			want  string
+		}{
+			{value: 2000, want: "2000.0"},
+			{value: 1797529664.1876829, want: "1797529664.1876829"},
+			{value: 1e16, want: "1e+16"},
+			{value: 1e-5, want: "1e-05"},
+		}
+		for _, tc := range cases {
+			raw, err := json.Marshal(pluginversioncensus.PythonFloat(tc.value))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(raw)).To(Equal(tc.want))
+		}
+	})
+
+	It("escapes non-ASCII JSON output like Python's ensure_ascii", func() {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		sessionsPath := filepath.Join(home, "sessions.json")
+		Expect(os.WriteFile(
+			sessionsPath,
+			[]byte(`[{"sessionId":"aaaaaaaa-0000-0000-0000-000000000001","name":"⚙ Scenario","pid":1001}]`),
+			0o644,
+		)).To(Succeed())
+		var stdout, stderr bytes.Buffer
+		exit := pluginversioncensus.Run(
+			context.Background(),
+			[]string{"--json", "--no-panes", "--sessions-json", sessionsPath,
+				"--installed-json", filepath.Join(home, "absent.json")},
+			&stdout, &stderr,
+		)
+		Expect(exit).To(Equal(0))
+		Expect(stdout.String()).To(ContainSubstring("\"\\u2699 Scenario\""))
+		Expect(stdout.String()).NotTo(ContainSubstring("⚙"))
+	})
 })
 
 type failingJoiner struct{}

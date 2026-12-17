@@ -5,6 +5,7 @@
 package pluginversioncensus
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bborbe/errors"
 
@@ -124,16 +126,50 @@ func RunWithDeps(
 	return 0
 }
 
-// writePayload prints the JSON document with the script's two-space indent.
+// writePayload prints the JSON document with the script's two-space indent and
+// Python's ensure_ascii escaping.
 func writePayload(stdout, stderr io.Writer, doc payload) int {
-	encoder := json.NewEncoder(stdout)
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
 	encoder.SetIndent("", "  ")
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(doc); err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 2
 	}
+	if _, err := stdout.Write(pythonASCIIEscapes(buffer.Bytes())); err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 2
+	}
 	return 0
+}
+
+// pythonASCIIEscapes rewrites non-ASCII runes inside a JSON document as Python
+// json.dumps does with its default ensure_ascii=True.
+func pythonASCIIEscapes(raw []byte) []byte {
+	var out bytes.Buffer
+	out.Grow(len(raw))
+	for index := 0; index < len(raw); {
+		if raw[index] < utf8.RuneSelf {
+			out.WriteByte(raw[index])
+			index++
+			continue
+		}
+		r, size := utf8.DecodeRune(raw[index:])
+		writePythonUnicodeEscape(&out, r)
+		index += size
+	}
+	return out.Bytes()
+}
+
+// writePythonUnicodeEscape writes one Python \uXXXX or surrogate pair escape.
+func writePythonUnicodeEscape(out *bytes.Buffer, r rune) {
+	if r <= 0xFFFF {
+		fmt.Fprintf(out, `\u%04x`, r)
+		return
+	}
+	r -= 0x10000
+	fmt.Fprintf(out, `\u%04x\u%04x`, 0xD800+(r>>10), 0xDC00+(r&0x3FF))
 }
 
 // readSessions reads the live-session records from `--sessions-json` when set,

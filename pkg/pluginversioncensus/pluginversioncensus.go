@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -59,11 +60,20 @@ type Row struct {
 // value keeps its trailing `.0`, which `encoding/json` would drop.
 type PythonFloat float64
 
-// MarshalJSON writes the float the way Python's `repr(float)` does.
+// MarshalJSON writes the float the way Python's `repr(float)` does: fixed
+// notation between 1e-4 and 1e16 (with a trailing `.0` for whole numbers),
+// scientific outside that range.
 func (f PythonFloat) MarshalJSON() ([]byte, error) {
-	text := strconv.FormatFloat(float64(f), 'g', -1, 64)
-	if !strings.ContainsAny(text, ".eE") {
-		text += ".0"
+	value := float64(f)
+	abs := math.Abs(value)
+	var text string
+	if abs != 0 && (abs < 1e-4 || abs >= 1e16) {
+		text = strconv.FormatFloat(value, 'e', -1, 64)
+	} else {
+		text = strconv.FormatFloat(value, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += ".0"
+		}
 	}
 	return []byte(text), nil
 }
