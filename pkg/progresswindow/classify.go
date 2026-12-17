@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/golang/glog"
 )
 
 // Thresholds.
@@ -89,15 +91,22 @@ func runWrapper(args ...string) (int, string, string, error) {
 	var out, errBuf strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return 0, "", "", err
+	}
+	timer := time.AfterFunc(60*time.Second, func() { _ = cmd.Process.Kill() })
+	err := cmd.Wait()
+	timer.Stop()
 	code := 0
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			code = exitErr.ExitCode()
 		} else {
+			glog.V(2).Infof("claude-wrapper %v failed: %v", args, err)
 			return 0, out.String(), errBuf.String(), err
 		}
 	}
+	glog.V(2).Infof("claude-wrapper %v exit=%d", args, code)
 	return code, out.String(), errBuf.String(), nil
 }
 
@@ -119,7 +128,7 @@ func declaredWaitRecord(sid string, now float64) (any, error) {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("declared-wait refused: %s", strings.TrimSpace(stderr))
+		return nil, &UnknownError{Message: "declared-wait refused: " + strings.TrimSpace(stderr)}
 	}
 	text := stdout
 	if strings.TrimSpace(text) == "" {
@@ -127,7 +136,7 @@ func declaredWaitRecord(sid string, now float64) (any, error) {
 	}
 	decoded, ok := DecodeJSON(text)
 	if !ok {
-		return nil, fmt.Errorf("invalid declared-wait output")
+		return nil, &UnknownError{Message: "invalid declared-wait output"}
 	}
 	return decoded, nil
 }
