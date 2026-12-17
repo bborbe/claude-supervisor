@@ -250,13 +250,22 @@ func (s *RosterToolServer) planRestart(
 	// A mode CHANGE is a genuine difference even when nothing on disk changed: the
 	// session comes back as a headless child instead of a tab (or the reverse), so the
 	// stale-load-path guard — which asks "would a restart reload identical code and buy
-	// nothing?" — does not apply. ⚠️ It must be a real change: `resolveRestartMode` marks
-	// any explicit headless/interactive request as an override, INCLUDING one identical to
-	// the recorded mode, and such a no-op must still be refused when nothing would load
-	// differently. A carried restart likewise keeps the mode, so for it the guard stands.
-	recordedMode := restartRowMode(row)
-	modeChanged := (recordedMode == SpawnModeHeadless || recordedMode == SpawnModeInteractive) &&
-		mode != recordedMode
+	// nothing?" — does not apply. ⚠️ "Change" is measured against what the session is
+	// ACTUALLY running as (the registry entrypoint), NOT its recorded ledger mode: a tab
+	// whose task reads `mode: headless` was spawned headless and later resumed as a tab,
+	// so its recorded mode already says headless while it is in fact interactive — the
+	// conversion to headless IS a change there, and keying on the recorded mode would
+	// refuse exactly the population this exists for. An override that matches the
+	// session's actual mode is a no-op and still refuses; an unknown entrypoint cannot
+	// prove a change, so the guard stands.
+	actualMode := ""
+	switch strings.ToLower(strings.TrimSpace(entry.Entrypoint)) {
+	case "cli":
+		actualMode = SpawnModeInteractive
+	case "sdk-cli":
+		actualMode = SpawnModeHeadless
+	}
+	modeChanged := actualMode != "" && mode != actualMode
 	if !modeChanged && s.restartLoadPathStale(ctx, row, cwd) {
 		return restartPlan{}, restartRefusal(
 			ctx, RestartRefusalStaleLoadPath, sessionID,
