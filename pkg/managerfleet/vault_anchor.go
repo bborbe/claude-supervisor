@@ -132,7 +132,9 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	if row.kind == "task" {
 		page, err := a.Client.Page(ctx, row.kind, row.id, row.vault)
 		if err != nil {
-			return false
+			// Cannot tell whether the task is non-terminal: fail CLOSED and refuse
+			// the close rather than read an unreadable page as terminal.
+			return true
 		}
 		row.running, row.runningSet = frontmatterRunning(page.Frontmatter)
 	}

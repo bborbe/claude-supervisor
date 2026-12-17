@@ -91,6 +91,16 @@ var _ = ginkgo.Describe("FileSubjectReader", func() {
 		}
 	})
 
+	ginkgo.It("matches the folded subject against a mixed-case page title", func() {
+		gomega.Expect(writePage(vault, "24 Goals", "Personal Work", "---\nrunning: false\n---\n")).
+			To(gomega.Succeed())
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("ignores a planted marker when the page says running: true", func() {
 		gomega.Expect(writePage(vault, "24 Goals", "Personal Work", "---\nrunning: true\n---\n")).
 			To(gomega.Succeed())

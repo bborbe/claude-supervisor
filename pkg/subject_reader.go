@@ -97,10 +97,13 @@ func (r *FileSubjectReader) Stopped(
 	}
 	for _, vault := range vaults {
 		for _, kind := range standdownPageKinds {
-			page := ReadOpenPage(ctx, r.Pages, vault, kind, subject)
-			if page.ReadErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", false, errors.Wrapf(ctx, ctxErr, "read %s page %q", kind, subject)
+			}
+			page, err := r.subjectPage(ctx, vault, kind, subject)
+			if err != nil {
 				return "", false, errors.Wrapf(
-					ctx, page.ReadErr, "read %s page %q in %s", kind, subject, vault.Name,
+					ctx, err, "read %s page %q in %s", kind, subject, vault.Name,
 				)
 			}
 			if page.Found && pageSaysNotRunning(page.Fields) {
@@ -109,6 +112,46 @@ func (r *FileSubjectReader) Stopped(
 		}
 	}
 	return "", false, nil
+}
+
+// subjectPage reads the subject's page of one kind in one vault, matching the
+// title case-insensitively.
+//
+// The subject this reader receives is folded (lowercased) by Subject(), so an
+// exact-case title lookup would miss a mixed-case page and silently read a
+// stood-down subject as not stopped.
+func (r *FileSubjectReader) subjectPage(
+	ctx context.Context,
+	vault Vault,
+	kind, subject string,
+) (OpenPage, error) {
+	list, err := r.Pages.ListVault(ctx, kind, vault.Name)
+	if err != nil {
+		return OpenPage{}, err
+	}
+	var matched *VaultAPIRow
+	for i := range list {
+		if strings.EqualFold(strings.TrimSpace(list[i].Title), strings.TrimSpace(subject)) {
+			matched = &list[i]
+			break
+		}
+	}
+	if matched == nil {
+		return OpenPage{}, nil
+	}
+	pagePath := openPagePath(vault, matched.Path)
+	if kind != OpenKindTask {
+		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(*matched)}, nil
+	}
+	page, err := r.Pages.Page(ctx, "task", matched.ID, vault.Name)
+	if err != nil {
+		return OpenPage{Found: true, Path: pagePath, ReadErr: err}, err
+	}
+	return OpenPage{
+		Found:  true,
+		Path:   pagePath,
+		Fields: openPageFieldsFromFrontmatter(page.Frontmatter),
+	}, nil
 }
 
 // normaliseSubject folds a subject for comparison: casefolded and

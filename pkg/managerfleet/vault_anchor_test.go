@@ -21,6 +21,7 @@ type fakeVault struct {
 	rows     map[string][]pkg.VaultAPIRow
 	pages    map[string]pkg.VaultAPIPage
 	err      error
+	pageErr  error
 	requests *[]fieldRequest
 }
 
@@ -97,6 +98,9 @@ func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRo
 }
 
 func (f fakeVault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	if f.pageErr != nil {
+		return pkg.VaultAPIPage{}, f.pageErr
+	}
 	return f.pages[id], nil
 }
 
@@ -170,6 +174,16 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 			"goal": {{ID: "g1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
 		}}}
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses the close when the task page cannot be read", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pageErr: stderrors.New("vault-api down"),
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("does not refuse a close when running is absent", func() {

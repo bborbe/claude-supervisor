@@ -79,7 +79,9 @@ class Base(unittest.TestCase):
         # `<branch>--<slug>.stopped` marker there would skip a case for the wrong reason,
         # and a case that planted one would stand a live manager down.
         self.state_dir = os.path.join(self.tmp, "sweep-gate")
-        for path in (self.registry_dir, self.heartbeat_dir, self.subjects_dir, self.state_dir):
+        self.vault = os.path.join(self.tmp, "vault")
+        for path in (self.registry_dir, self.heartbeat_dir, self.subjects_dir, self.state_dir,
+                     os.path.join(self.vault, "24 Goals")):
             os.makedirs(path)
         # ⚠️ **Both halves of the store redirection.** `run_script()` passes the env var to
         # the subprocess, and the in-process `ao.main()` cases read the module attribute —
@@ -144,7 +146,7 @@ class Base(unittest.TestCase):
             os.path.join(self.subjects_dir, session_id + ".json"), "w", encoding="utf-8"
         ) as fh:
             json.dump(
-                {"subject": text, "vault": "personal", "branch": "topic", "resolved_at": "x"}, fh
+                {"subject": text, "vault": self.vault, "branch": "topic", "resolved_at": "x"}, fh
             )
 
     def run_script(self, *extra):
@@ -542,11 +544,16 @@ class StoodDown(Base):
         with open(os.path.join(self.state_dir, name), "w", encoding="utf-8") as fh:
             fh.write("2026-11-12T20:45:58+0100\n")
 
+    def stopped_page(self, subject=SUBJECT, running="false"):
+        with open(os.path.join(self.vault, "24 Goals", subject + ".md"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("---\nrunning: %s\n---\n" % running)
+
     def test_a_stood_down_subject_is_skipped_and_named(self):
         self.spawn(WORKER, parent=EXITED)
         self.live(WORKER)
         self.subject(EXITED, SUBJECT)
-        self.marker("goal--manager-layer.stopped")
+        self.stopped_page()
 
         proc = self.run_script("--json")
 
@@ -554,20 +561,20 @@ class StoodDown(Base):
         rows = json.loads(proc.stdout)
         self.assertEqual(rows[0]["adopted"], [])
         self.assertEqual(rows[0]["skipped"]["subject"], SUBJECT.lower())
-        self.assertEqual(rows[0]["skipped"]["marker"], "goal--manager-layer.stopped")
+        self.assertEqual(rows[0]["skipped"]["marker"], "running: false")
         self.assertEqual(self.holders(), {})
 
     def test_the_text_line_names_the_subject_and_the_marker(self):
         self.spawn(WORKER, parent=EXITED)
         self.live(WORKER)
         self.subject(EXITED, SUBJECT)
-        self.marker("goal--manager-layer.stopped")
+        self.stopped_page()
 
         proc = self.run_script()
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn(
-            'skipped: manager %s — subject "%s" stood down (goal--manager-layer.stopped)'
+            'skipped: manager %s — subject "%s" stood down (running: false)'
             % (EXITED[:8], SUBJECT.lower()),
             proc.stdout,
         )
@@ -578,6 +585,20 @@ class StoodDown(Base):
         self.spawn(WORKER, parent=EXITED)
         self.live(WORKER)
         self.subject(EXITED, SUBJECT)
+        self.stopped_page(running="true")
+
+        proc = self.run_script("--json")
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        rows = json.loads(proc.stdout)
+        self.assertEqual(rows[0]["adopted"], [WORKER])
+        self.assertNotIn("skipped", rows[0])
+
+    def test_a_legacy_stopped_marker_no_longer_stands_the_subject_down(self):
+        self.spawn(WORKER, parent=EXITED)
+        self.live(WORKER)
+        self.subject(EXITED, SUBJECT)
+        self.marker("goal--manager-layer.stopped")
 
         proc = self.run_script("--json")
 

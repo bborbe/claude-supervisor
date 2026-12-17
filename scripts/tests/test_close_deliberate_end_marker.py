@@ -200,15 +200,13 @@ sys.exit(0)
         self.assertFalse(os.path.exists(os.path.join(self.state, "goal--some-goal.stopped")))
         self.assertFalse(self.go_stopped())
 
-    def test_an_unreadable_marker_is_still_a_deliberate_end(self):
-        # Existence, not readability, is the load-bearing fact: an unreadable marker keeps the
-        # module's fail-closed policy and is never woken.
+    def test_a_legacy_marker_no_longer_stands_the_subject_down(self):
+        # The stop path writes the page's `running: false`; a leftover `.stopped`
+        # marker is not read, so it does not stand the subject down.
         path = os.path.join(self.state, "goal--some-goal.stopped")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("garbage")
-        os.chmod(path, 0o000)
-        self.addCleanup(os.chmod, path, 0o600)
-        self.assertTrue(self.go_stopped())
+        self.assertFalse(self.go_stopped())
 
 
 if __name__ == "__main__":
