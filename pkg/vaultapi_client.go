@@ -788,6 +788,38 @@ func (c HTTPVaultAPIClient) Page(
 	return page, nil
 }
 
+// Row returns one goal or topic row as the record endpoint projects it.
+//
+// A goal's or a topic's record endpoint (the route without `/content`) answers
+// the same typed row the list endpoints serve — `status`, `running` and
+// `running_set` included — where `/content` answers the page's frontmatter map
+// and body. A consumer that needs both reads the row for the typed fields and
+// `/content` for the body, instead of parsing the frontmatter map.
+//
+// A task has no such row route: its record endpoint serves `{frontmatter, body}`
+// (see Page), so a task kind is refused here rather than decoded into a zero row.
+func (c HTTPVaultAPIClient) Row(
+	ctx context.Context,
+	kind, id, vault string,
+) (VaultAPIRow, error) {
+	if kind != "goal" && kind != "topic" {
+		return VaultAPIRow{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "no typed row route for kind %q", kind)
+	}
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return VaultAPIRow{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	path := segment + "/" + url.PathEscape(id)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	var row VaultAPIRow
+	if err := c.get(ctx, path, &row); err != nil {
+		return VaultAPIRow{}, err
+	}
+	return row, nil
+}
+
 // Decision returns one `40 Decisions` record by its filename stem in vault.
 //
 // found is false for a 404: the record does not exist in that vault, or the vault
