@@ -51,6 +51,7 @@ import os
 import re
 import subprocess
 import sys
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -425,11 +426,15 @@ def reload_pane(pane_id, pid, cache_dir, marketplace, plugin):
         try:
             status, text = _wrapper_request(
                 "GET", f"/api/1.0/panes/{pane_id}/text?escapes=1", timeout=20)
-        except TimeoutError:
+        except (TimeoutError, socket.timeout):
             # ⚠️ A slow read is retried inside the readiness deadline, never aborted on:
             # a busy machine — exactly when the pane is least likely to be idle — would
             # otherwise end the whole lever here.
             continue
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                continue
+            return {"pane": pane_id, "ok": False, "why": f"get-text failed: {exc}"}
         except Exception as exc:
             return {"pane": pane_id, "ok": False, "why": f"get-text failed: {exc}"}
         # ⚠️ A non-2xx answer is a READ failure, not a busy pane. Discarding the status would

@@ -4,7 +4,6 @@ allowed-tools:
   - Bash(curl:*)
   - Bash(jq:*)
   - Bash(python3:*)
-  - Bash(curl:*)
 argument-hint: "[--jump N]"
 ---
 

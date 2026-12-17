@@ -3120,6 +3120,22 @@ class PaneReadFailureKind(unittest.TestCase):
         self.assertGreater(wnm.PANE_LIST_TIMEOUT, 88.78)
 
 
+class WrapperBaseTest(unittest.TestCase):
+    """The rendered activate command uses the env origin, quoted, and falls back on a bad URL."""
+
+    def test_activate_command_uses_the_env_origin_and_quotes_it(self):
+        with mock.patch.dict(os.environ, {"SUPERVISOR_WRAPPER_URL": "http://127.0.0.1:19999/extra"}):
+            self.assertEqual(
+                "curl -fsS -X POST 'http://127.0.0.1:19999/api/1.0/panes/7/activate'",
+                wnm.activate_command("7"))
+
+    def test_an_invalid_wrapper_url_falls_back_to_the_default(self):
+        with mock.patch.dict(os.environ, {"SUPERVISOR_WRAPPER_URL": "not-a-url"}):
+            self.assertEqual(
+                "curl -fsS -X POST 'http://localhost:18090/api/1.0/panes/7/activate'",
+                wnm.activate_command("7"))
+
+
 class AgesFlagTest(unittest.TestCase):
     """`--ages` is the clock the fleet digest renders, and the quiet half of `stalled`.
 

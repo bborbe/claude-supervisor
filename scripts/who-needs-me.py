@@ -576,7 +576,11 @@ WRAPPER_DEFAULT_BASE = "http://localhost:18090"
 
 
 def _wrapper_base():
-    return (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).rstrip("/")
+    raw = (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).strip()
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return WRAPPER_DEFAULT_BASE
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def _wrapper_get(path, timeout):
@@ -609,7 +613,7 @@ def _wrapper_post(path, body, timeout):
 
 def activate_command(pane):
     """The one-line command that activates a pane through the claude-wrapper route."""
-    return f"curl -fsS -X POST {_wrapper_base()}/api/1.0/panes/{pane}/activate"
+    return f"curl -fsS -X POST '{_wrapper_base()}/api/1.0/panes/{pane}/activate'"
 
 
 def wezterm_panes():

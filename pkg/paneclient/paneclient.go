@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 const (
@@ -33,8 +34,9 @@ const (
 	// EnvBaseURL names the environment variable that overrides DefaultBaseURL.
 	EnvBaseURL = "SUPERVISOR_WRAPPER_URL"
 	// DefaultTimeout bounds one request when the caller's context carries no
-	// deadline of its own.
-	DefaultTimeout = 10 * time.Second
+	// deadline of its own. It matches the wrapper's longest pane-list budget (120 s)
+	// so a default-context read never undercuts the wrapper's own subprocess budget.
+	DefaultTimeout = 120 * time.Second
 )
 
 // ErrPaneNotFound marks a pane id the wrapper does not know as live. It is the
@@ -198,11 +200,16 @@ func (c *Client) request(
 	if body != nil {
 		req.Header.Set("content-type", "application/json")
 	}
+	start := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
+		glog.V(2).Infof("pane route %s %s elapsed_ms=%d err=%v",
+			method, path, time.Since(start).Milliseconds(), err)
 		return nil, errors.Wrapf(ctx, err, "pane request %s %s failed", method, path)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	glog.V(2).Infof("pane route %s %s status=%d elapsed_ms=%d",
+		method, path, resp.StatusCode, time.Since(start).Milliseconds())
 	payload, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errors.Wrapf(ctx, ErrPaneNotFound, "pane route %s answered 404", path)

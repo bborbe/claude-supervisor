@@ -28,6 +28,13 @@ import (
 func Panes(driver pkg.PaneDriver) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
+		// A slow mux may take up to the driver's 120 s list budget; the server's
+		// 60 s write timeout would cut the response first and the caller would read
+		// a transport error instead of the listing.
+		if err := clearWriteDeadline(ctx, resp); err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
 		if req.Method != http.MethodGet {
 			writeError(resp, http.StatusMethodNotAllowed,
 				errors.Errorf(ctx, "method %q not allowed", req.Method))
@@ -59,6 +66,10 @@ func Panes(driver pkg.PaneDriver) http.Handler {
 func Pane(driver pkg.PaneDriver) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
+		if err := clearWriteDeadline(ctx, resp); err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
 		rest := strings.TrimPrefix(req.URL.Path, "/api/1.0/panes/")
 		parts := strings.Split(strings.Trim(rest, "/"), "/")
 		if len(parts) == 0 || parts[0] == "" {

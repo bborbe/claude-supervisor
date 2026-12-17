@@ -12,7 +12,7 @@ allowed-tools:
   - Bash(fleet-board:*)
   - Bash(python3:*)
   - Bash(claude-wrapper:*)
-  - Bash(curl:*)
+  - Bash(curl -fsS http://localhost:18090/api/1.0/panes:*)
   - Bash(close-worker:*)
   - Bash(vault-cli:*)
   - Bash(echo:*)

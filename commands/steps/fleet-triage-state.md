@@ -167,7 +167,7 @@ something specific by y, name it and I'll act on it"*, and the board called it w
 Read the pane for any row that is `idle` or older than ~20 minutes:
 
 ```bash
-curl -sS http://localhost:18090/api/1.0/panes/<pane-id>/text
+curl -fsS http://localhost:18090/api/1.0/panes/<pane-id>/text
 ```
 
 The pane's visible screen is the JSON `text` field of that response.

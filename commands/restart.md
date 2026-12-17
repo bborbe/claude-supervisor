@@ -105,7 +105,7 @@ Branch on Step 1's `classification:`. **The transcript tail classifies; the pane
 **Read the pane before typing:**
 
 ```bash
-curl -sS http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text
+curl -fsS http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text
 ```
 
 The pane's visible screen is the JSON `text` field of that response.
@@ -122,16 +122,16 @@ A pane that came up holding a modal is precisely the state the 2026-09-20 run mi
 For a **worker**:
 
 ```bash
-curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Nothing about your task changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
+curl -fsS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Nothing about your task changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
 ```
 
 For a **manager**, the loop is **already armed by the resume prompt** — Step 2's loop command (`/supervisor:goal-loop "<subject>"`, `/supervisor:topic-loop "<subject>"`, or `/supervisor:fleet-loop`) rides as the resumed session's first turn, so a manager that comes back is sweeping again with no keystroke. The note is therefore **informational only** — never tell it to re-arm a second time, which would run the loop command twice:
 
 ```bash
-curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Your loop was armed by the resume prompt. Nothing about your subject changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
+curl -fsS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"You were restarted by /supervisor:restart. Your loop was armed by the resume prompt. Nothing about your subject changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours."}'
 ```
 
-**How to submit it — and why a trailing `\r` on the text is not enough.** The pane text POST types the text without submitting it: POST the note, wait for it to draw, then POST a bare carriage return to send Enter — `curl -sS -X POST http://localhost:18090/api/1.0/panes/<NEW-PANE-ID>/text -H 'content-type: application/json' -d '{"text":"\r"}'`. One burst with a trailing `\r` lets the TUI swallow the Enter.
+**How to submit it.** The pane text POST types the text without submitting it: after the text POST, send Enter as a second POST carrying a bare carriage return (`{"text":"\r"}`). `docs/fleet-surface.md` § Spawn a worker's shared recipe is outside this conversion and still names the old CLI command; the route form here is authoritative for this command.
 
 ⚠️ **Typing is legitimate only into the pane this command just spawned, while it is idle** — the idle-only rule stated above applies to every call site. Answering another session's operator gate by a pane text POST stays forbidden.
 

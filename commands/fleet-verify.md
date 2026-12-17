@@ -9,7 +9,7 @@ allowed-tools:
   - Bash(fleet-board:*)
   - Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/*)
   - Bash(claude-wrapper:*)
-  - Bash(curl:*)
+  - Bash(curl -fsS http://localhost:18090/api/1.0/panes:*)
   - Bash(git status *)
   - Bash(grep:*)
   - Bash(awk:*)
@@ -59,7 +59,7 @@ render the same.
    | source | invocation | readable when |
    |---|---|---|
    | board | `fleet-board --json` | exit 0 **and** stdout parses as JSON |
-   | panes | `curl -sS http://localhost:18090/api/1.0/panes` | exit 0 and the `panes` array is non-empty |
+   | panes | `curl -fsS http://localhost:18090/api/1.0/panes` | exit 0 and the `panes` array is non-empty |
    | context | `claude-wrapper context-usage` | exit 0 (text only — there is no `--json`) |
    | colours | `claude-wrapper fleet-colours --json` | exit 0 **and** stdout parses as JSON |
 
@@ -75,7 +75,7 @@ render the same.
    only on the worker's next tool call, so a cleared gate and a live one are byte-identical.
    Report the **delta and its direction** — `board N · live M · delta ±D`. A **negative** delta
    (board over-counts) is the known defect; a positive one means panes the board does not see.
-   Count live panes from `curl -sS http://localhost:18090/api/1.0/panes`; take the board's count from
+   Count live panes from `curl -fsS http://localhost:18090/api/1.0/panes`; take the board's count from
    `counts["needs-input"]` in the `--json` document. ⚠️ Do **not** read the count from the rendered
    box table — parse the JSON document.
 
@@ -85,7 +85,7 @@ render the same.
    exits 0 while doing so, which is why it cannot self-report this. Extract the `pane N` column
    from its text output and intersect against the live pane ids; **name every id that does not
    exist**, with the session name and usage next to it. Take the live id set from
-   `curl -sS http://localhost:18090/api/1.0/panes` (`pane_id`). `claude-wrapper fleet-colours --json` carries a real `pane`
+   `curl -fsS http://localhost:18090/api/1.0/panes` (`pane_id`). `claude-wrapper fleet-colours --json` carries a real `pane`
    int or `null` per session and is the cleanest join for attributing an id back to a session —
    but read its `panes_read` flag first: when that is `false` the pane read itself failed, so
    every `null` means UNKNOWN rather than "headless" and the join proves nothing.
@@ -109,7 +109,7 @@ render the same.
    is no stamp — a `\s*` parse crossed its newline and read `goals:` as a stamp shared by three files.
 
 4. **CLASSIFICATION vs PANE READ (read).** For **every** session in the board's `needs-input`
-   bucket — not a sample — compare the board's bucket against that pane's **visible screen**, with any marker matched **at the start of a line** — `Enter to select` and `Esc to cancel` are the anchors (`curl -sS http://localhost:18090/api/1.0/panes/<N>/text` returns the visible screen only, in the JSON `text` field). ⚠️ **Anchor the match — a bare containment test reports a gate on any pane that merely *discusses* one:** measured 2026-10-03, `grep -cE 'Enter to select|Esc to cancel'` returned **1** on a pane holding no modal, the hit being a task page's own sentence rendered in the viewport. A footer is a line of its own; a quotation is not. ⚠️ **Never the last non-empty line and never a fixed `tail -N`**: every Claude Code pane's last non-empty line is its status bar (`⏵⏵ auto mode on …`), and a pane that draws content below its own modal puts the footer above trailing output — measured 2026-10-03, pane 703's live permission prompt sat 8 non-empty lines from the end.
+   bucket — not a sample — compare the board's bucket against that pane's **visible screen**, with any marker matched **at the start of a line** — `Enter to select` and `Esc to cancel` are the anchors (`curl -fsS http://localhost:18090/api/1.0/panes/<N>/text` returns the visible screen only, in the JSON `text` field). ⚠️ **Anchor the match — a bare containment test reports a gate on any pane that merely *discusses* one:** measured 2026-10-03, `grep -cE 'Enter to select|Esc to cancel'` returned **1** on a pane holding no modal, the hit being a task page's own sentence rendered in the viewport. A footer is a line of its own; a quotation is not. ⚠️ **Never the last non-empty line and never a fixed `tail -N`**: every Claude Code pane's last non-empty line is its status bar (`⏵⏵ auto mode on …`), and a pane that draws content below its own modal puts the footer above trailing output — measured 2026-10-03, pane 703's live permission prompt sat 8 non-empty lines from the end.
    Report each disagreement with **both readings**. A bucket of `needs-input` whose pane shows no
    open gate is the board over-counting; the reverse is the board under-reporting a blocker.
    ⚠️ The board's rows are **lists of cell strings, not dicts**, so session identity comes from the
