@@ -84,6 +84,14 @@ func TestPaneTextForwardsEscapes(t *testing.T) {
 	}
 }
 
+func TestPaneReadSubcommandsRegistered(t *testing.T) {
+	for _, name := range []string{"pane-list", "pane-text"} {
+		if _, ok := subcommands[name]; !ok {
+			t.Fatalf("subcommand %q is not registered", name)
+		}
+	}
+}
+
 func TestPaneListFailureExitsNonZero(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "list failed", http.StatusInternalServerError)

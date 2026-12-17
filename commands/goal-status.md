@@ -19,7 +19,6 @@ allowed-tools:
   - Bash(pgrep:*)
   - Bash(ps:*)
   - Bash(vault-cli:*)
-  - Bash(curl:*)
   - Read
 argument-hint: "[goal|topic] (detected when omitted)"
 ---

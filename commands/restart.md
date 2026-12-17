@@ -3,7 +3,8 @@ description: Restart ONE named session — worker or manager — in a single ver
 argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
-  - Bash(curl:*)
+  - Bash(curl -fsS http://localhost:18090/api/1.0/panes:*)
+  - Bash(curl -fsS -X POST http://localhost:18090/api/1.0/panes:*)
   - Bash(python3:*)
   - Bash(ls:*)
   - Bash(sort:*)

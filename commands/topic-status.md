@@ -9,7 +9,6 @@ allowed-tools:
   - Bash(python3:*)
   - Bash(mkdir:*)
   - Bash(vault-cli:*)
-  - Bash(curl -fsS http://localhost:18090/api/1.0/panes:*)
   - Read
 argument-hint: "[topic] (detected when omitted)"
 ---
