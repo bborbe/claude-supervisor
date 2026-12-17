@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`NewTaskIndexFromRows` sizes its session-id map by the rows that carry a session id, and allocates the duplicated set lazily.** The map was pre-sized to `len(rows)`, allocating buckets for every never-opened task row the loop then skipped; the index retained **9.11 MiB** on the 2026-12-17 01:03:01 inuse_space profile of pid 53635 (`v0.514.0`, total 97.83 MiB). Change set: `pkg/spawn_cwd.go`, `CHANGELOG.md`. Task: db27bf77-ced1-4e2d-96e3-ec251f85b2fd
+
 ## v0.518.0
 
 - feat: **`scripts/open-queue.py` is ported to Go and deleted.** `pkg/openqueue` (`Main` at `openqueue.go:122`, `Select` at `:308`, `Render` at `:346`) + the `claude-wrapper open-queue` subcommand replace the Python script; 15 Ginkgo specs; fixture vault + `python_parity.json` captured from the Python before deletion; `scripts/flagged-rows.py` and three Python tests re-pointed; `pkg/managerliveness.SubjectStopped` carries the stand-down marker read. `open_queue_deps.go` still reads the approved queue through `approved-not-started.py` until that script is ported (its own row). Change set: `pkg/openqueue/`, `main_subcmd_open_queue.go`, `open_queue_deps.go`, `pkg/managerliveness/store.go`, `scripts/open-queue.py` (deleted), `scripts/tests/test_open_queue.py` (deleted), `scripts/flagged-rows.py`, `scripts/tests/test_flag_opens_callers.py`, `scripts/tests/test_flagged_rows.py`, `scripts/tests/test_standdown_auto_reopen.py`, `CHANGELOG.md`. Task: a16630e1-95a4-467a-83bc-6bad61ad9d2b
