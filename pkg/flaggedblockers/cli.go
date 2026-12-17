@@ -6,6 +6,7 @@ package flaggedblockers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
 // Default endpoints.
@@ -37,6 +39,9 @@ type MainDeps struct {
 	Now        func() time.Time
 	FetchJSON  func(url string) (any, error)
 	RunCommand func(argv []string, timeout time.Duration) (string, int, error)
+	// PollCard runs the in-process attention-ask poll for one item and returns its
+	// stdout; nil means pkg/attentionaskpoll against the configured store.
+	PollCard   func(ctx context.Context, itemID string) string
 	ScriptsDir string
 	WrapperBin string
 	// ManagerFor resolves the live manager for a goal; main wires the in-process
@@ -321,8 +326,10 @@ func ReadSlot(deps MainDeps) *Slot {
 	return &Slot{Count: count, Target: target}
 }
 
-// ActState acts on stored cards with answers.
-func Act(stateDir, attentionAsk string, deps MainDeps, readRow func(string, string) (map[string]any, error), liveOf func() map[string]bool) int {
+// Act acts on stored cards with answers. The poll runs in-process through
+// pkg/attentionaskpoll (or deps.PollCard in tests); the `--attention-ask` script path
+// the CLI still accepts is no longer executed.
+func Act(stateDir string, deps MainDeps, readRow func(string, string) (map[string]any, error), liveOf func() map[string]bool) int {
 	if readRow == nil {
 		if deps.FetchJSON == nil {
 			deps.FetchJSON = DefaultMainDeps().FetchJSON
@@ -363,7 +370,7 @@ func Act(stateDir, attentionAsk string, deps MainDeps, readRow func(string, stri
 		if len(short) > 8 {
 			short = short[:8]
 		}
-		stdout, _, _ := deps.RunCommand([]string{"python3", attentionAsk, "poll", itemID}, 30*time.Second)
+		stdout := pollAttentionAskCard(context.Background(), deps, itemID)
 		state, answer := ParsePoll(stdout)
 		if state == "declined" || state == "gone" {
 			_ = os.WriteFile(stem+".acted", []byte(state+"\n"), 0o600)
@@ -692,6 +699,19 @@ func runAct(argv []string, deps MainDeps) int {
 		fmt.Fprintln(deps.Stderr, "flagged-blockers: the following arguments are required: --state-dir, --attention-ask")
 		return 2
 	}
-	Act(flags["state-dir"], flags["attention-ask"], deps, nil, nil)
+	Act(flags["state-dir"], deps, nil, nil)
 	return 0
+}
+
+// pollAttentionAskCard returns the attention-ask poll stdout for one item, in-process
+// unless deps supplies a test seam.
+func pollAttentionAskCard(ctx context.Context, deps MainDeps, itemID string) string {
+	if deps.PollCard != nil {
+		return deps.PollCard(ctx, itemID)
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &stdout, &stderr)
+	return stdout.String()
 }

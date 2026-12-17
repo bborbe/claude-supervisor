@@ -14,16 +14,16 @@ You take that and you **drive** — for each declared goal, run the goal-drive a
 goal's task rows.
 
 ⚠️ **A goal manager IS an ownership source again (2026-11-28).** Before acting on any row of a
-declared goal, ask the takeover gate — it composes `owner.py`'s `keeper_detail()` and is the
-single home of the takeover rule. Never call the resolver directly:
+declared goal, ask the takeover gate — it composes the keeper resolver (`keeper_detail`, now
+in Go) and is the single home of the takeover rule. Never call the resolver directly:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
+claude-wrapper takeover-leg \
   --vault "<vault-root>" --tier topic --action <nudge|reap|open> --goal "<goal>"
 ```
 
-Line 1 is `act`, `hold`, `waiting` or `report`; `scripts/takeover-leg.py`'s docstring is the
-rule, so read it there rather than re-deriving it here. Act on line 1, never on a page's
+Line 1 is `act`, `hold`, `waiting` or `report`; `claude-wrapper takeover-leg`'s docstring is
+the rule, so read it there rather than re-deriving it here. Act on line 1, never on a page's
 `claude_session_id` alone:
 
 - **`act`** — this tier is the keeper. Perform the action: keep the row alive, nudge it, answer
@@ -52,7 +52,7 @@ spawn-recipe rules — the exact failure this split exists to stop.
 <constraints>
 - ALWAYS take the rows from **this tick's** classification. A recalled row is
   indistinguishable from a computed one at the point of use.
-- ALWAYS ask the takeover gate (`takeover-leg.py`) before driving a declared goal, and act on
+- ALWAYS ask the takeover gate (`claude-wrapper takeover-leg`) before driving a declared goal, and act on
   its answer.
   The goal manager is the first answerer while it reads `owner`; this tier is the second.
 - ALWAYS drive a goal through `agents/goal-drive.md` — never by acting on a worker yourself.
