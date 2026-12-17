@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.521.0
 
 - feat: **`scripts/manager-receipt.py` and its test are deleted — callers and docs name `claude-wrapper manager-receipt`.** Every caller is repointed to the Go subcommand, `scripts/fleet-sweep-budget.py` mirrors the receipt window locally, and the guard/tests/docs name the subcommand. Change set: `scripts/manager-receipt.py` (deleted), `scripts/tests/test_manager_receipt.py` (deleted), `scripts/fleet-sweep-budget.py`, `scripts/manager-quiet.py`, `pkg/hook/`, `agents/`, `commands/`, `docs/`, `main_subcmd_manager_quiet.go`, `main_subcmd_round_readings.go`, `pkg/fleetsnapshot/`, `pkg/keepaliveresumes/`, `pkg/roundreadings/`, `pkg/topic_keepalive*.go`, `CHANGELOG.md`.
 
