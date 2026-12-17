@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.535.2
 
 - refactor: **the disk anchored-task resolver moves into a test file so `pkg/terminal_task.go` carries no frontmatter parse outside tests.** `NewDirAnchoredTaskResolver` and its `readFrontmatter` scan have no production construction (production resolves through `NewVaultAPIAnchoredTaskResolver`) and were used only by the resolver's behaviour specs, so they move to `pkg/terminal_task_disk_test.go`; `pkg/terminal_task.go` keeps `AnchoredTask`, `AnchoredTaskResolver` and the child close paths. Change set: `pkg/terminal_task.go`, `pkg/terminal_task_disk_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - refactor: **the disk progress-reading helpers move into a test file so `pkg/continuation.go` carries no frontmatter parse outside tests.** `progressReadingFor` and `readPageBody` are used only by the resolver specs (production reads the fingerprint from the vault-api body via `VaultAPIAnchoredTaskResolver`), so they move to `pkg/continuation_disk_test.go`; `pkg/continuation.go` drops the `os` and `sweepgate` imports. Change set: `pkg/continuation.go`, `pkg/continuation_disk_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
