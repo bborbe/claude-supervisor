@@ -170,7 +170,7 @@ commands/close.md                                close ONE finished session — 
 commands/slash.md                                run one allowlisted slash command (`/effort`, `/model`, `/reload-plugins` …) in named sessions or `--all`, through `fleet_slash_command`
 scripts/restart-precheck.py                      its read-only pre-kill probe: worktree, transcript, cause of death
 scripts/restart-worker.py                        the kill+resume leg — eight refusals, never a broad `kill`
-claude-wrapper resolve-launcher                      the resume's launcher + chip, resolved by code — a thin CLI over `restart-worker.py`'s `resolve_launcher`, called by `commands/open.md` § 3.1
+claude-wrapper resolve-launcher                      the resume's launcher + chip, resolved by code — Go port carrying `restart-worker.py`'s `resume_role`/`resolve_launcher` and `manager-launcher.py`'s resolve; the open endpoint applies the same rule in code (`commands/open.md` is a thin caller)
 scripts/close-worker.py                          the close leg — reuses restart-worker/restart-precheck/jump, adds the task gate
 commands/open.md                                 resolve a name → jump / resume / spawn (manager-only)
 commands/ready.md                                ready ONE named task to the bar, then open it (cross-tier)

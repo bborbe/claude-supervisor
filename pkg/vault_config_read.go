@@ -92,7 +92,7 @@ func anyString(value any) string {
 // FindVaultCLI finds an executable vault-cli: SUPERVISOR_VAULT_CLI override,
 // PATH, GOPATH/bin, then the known install locations. "" means none found.
 func FindVaultCLI() string {
-	if override := strings.TrimSpace(os.Getenv("SUPERVISOR_VAULT_CLI")); override != "" {
+	if override, set := os.LookupEnv("SUPERVISOR_VAULT_CLI"); set {
 		path := expandHomePath(override)
 		info, err := os.Stat(path)
 		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {

@@ -425,7 +425,7 @@ func managerLauncherResolve(launcher, page, defaultSource string) (string, strin
 		if defaultSource == "manager-default" {
 			name, source = launcher, "manager-default"
 		} else {
-			sibling := launcherSibling(launcher)
+			sibling := expandHome(launcherSibling(launcher))
 			if isFile(sibling) {
 				name, source = sibling, "claude-sibling"
 			} else {
