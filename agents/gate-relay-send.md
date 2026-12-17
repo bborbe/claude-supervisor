@@ -34,9 +34,7 @@ The caller passes **every** answer for this round in one dispatch — for each p
 
 The caller does **not** pass a gate-triage class. You derive it yourself at step 4b; a caller-supplied class is a hint, never a substitute.
 
-`P=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts`
-
-The pane routes below use the default wrapper base `http://localhost:18090`; when `SUPERVISOR_WRAPPER_URL` is set, substitute it.
+The pane routes below use the wrapper base `http://localhost:18090`, which the `allowed-tools` prefixes pin literally; a non-default `SUPERVISOR_WRAPPER_URL` is outside the grant.
 </inputs>
 
 <process>
@@ -55,12 +53,11 @@ For each pane, in the order given:
 4b. **Classify the question against gate-triage classes D and E yourself**, from its own text — deploy · merge · release · `make apply` · `buca` · tag · trade-create / trade-close · a TDR decision field · any wording the runbook places in class D or E. Any hit → **`handover (class D/E)`**, print the jump link, send nothing. This check is independent of the caller on purpose: the manager may have mis-triaged, and the cost of agreeing with it is an unrecoverable action.
 5. **Send the answer verbatim**, prefixed:
    ```
-   python3 -c 'import json,sys; open("/tmp/gate-relay-send.json","w").write(json.dumps({"text": sys.argv[1]}))' 'Operator answer, relayed verbatim from the manager session (not a peer inference): <answer>'
-   curl -fsS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' --data-binary @/tmp/gate-relay-send.json
+   python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' 'Operator answer, relayed verbatim from the manager session (not a peer inference): <answer>' | curl -fsS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' --data-binary @-
    sleep 1
    curl -fsS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' -d '{"text":"\r"}'
    ```
-   The answer is JSON-escaped by `python3` (it may contain quotes or newlines) into a body file the text POST reads. Send the text first, wait for it to draw (`sleep 1`; re-read the pane if unsure), then send the bare `\r` in its own POST: one burst lets the TUI swallow the Enter, and a bare `\n` leaves the text unsubmitted.
+   The answer is JSON-escaped by `python3` (it may contain quotes or newlines) and piped straight into the text POST's body (`--data-binary @-`); nothing is staged on disk, so concurrent relays cannot clobber each other. Send the text first, wait for it to draw (`sleep 1`; re-read the pane if unsure), then send the bare `\r` in its own POST: one burst lets the TUI swallow the Enter, and a bare `\n` leaves the text unsubmitted.
 6. **Verify submission.** Re-read the pane. Repeat a bare `\r` — `curl -fsS -X POST http://localhost:18090/api/1.0/panes/<N>/text -H 'content-type: application/json' -d '{"text":"\r"}'` — until the composer clears **and** the worker is visibly working. **Three** bare Enters without a clear composer is the abort: stop and report `submitted: unverified` rather than sending the answer again — a duplicate answer is worse than an unverified one.
 7. **Report one line** and move to the next pane.
 </process>

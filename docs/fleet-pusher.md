@@ -48,7 +48,7 @@ Flags on the daemon:
    next-prompt suggestion is only distinguishable from typed text by its SGR attributes.
 5. **Send** through the wrapper's own `SendWhenReady` (`pkg/tab.go`), with the wake path's own
    readiness and confirmation rules: `PaneIsReady` accepts a dim placeholder, and `WakeConfirmed`
-   takes a spinner over an empty composer as proof — the same signal `pane-wake.py` used.
+   takes a spinner over an empty composer as proof — the same signal `claude-wrapper pane-wake` uses.
 
 A wake is never an authorisation; the typed line says so.
 

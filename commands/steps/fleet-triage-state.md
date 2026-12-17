@@ -133,7 +133,7 @@ sessions only. Send it, wake the pane through `commands/steps/fleet-triage-act.m
 item 3 (a bare `SendMessage` reports as `sendmessage`, not a delivered nudge), and record the
 unarmed loop as the fleet finding it is.
 
-⚠️ **Never type into a pane except through `scripts/pane-wake.py`** — never a raw pane text
+⚠️ **Never type into a pane except through `claude-wrapper pane-wake`** — never a raw pane text
 POST. Unguarded typing turns a question into a menu selection.
 
 ⚠️ **A fleet session does not release another manager's gate — and this is mechanical, not
@@ -404,7 +404,7 @@ claude-wrapper manager-liveness \
 vault's manager is refused.
 
 ⚠️ **`--state` cannot tell an auto-quiet stand-down from a deliberate `/supervisor:stop`** — both
-read `STOPPED` with a marker. The distinguishing read is `manager-quiet.py`, which prints
+read `STOPPED` with a marker. The distinguishing read is `claude-wrapper manager-quiet`, which prints
 `<verdict>` TAB `<n_runnable>` TAB `<n_quiet>` TAB `<consecutive_quiet>` on stdout — **four
 fields**; `stood-down` is the auto-quiet verdict (field 1), so the decision reads the verdict
 without parsing the rest,
@@ -415,8 +415,8 @@ never reaches this branch:** a date-gated subject writes `<slug>.sleeping` (stat
 
 
 ⚠️ **`--vault` takes the vault's ABSOLUTE ROOT, and neither the board nor this step supplies
-one.** The sweep's `sessions[]` carries no vault field, and `manager-quiet.py` runs
-`vault_root_error()` first, which rejects a registered *name* as well as a relative path — a
+one.** The sweep's `sessions[]` carries no vault field, and `claude-wrapper manager-quiet`
+validates the vault root first, rejecting a registered *name* as well as a relative path — a
 name exits 2 and would then read as "unreadable" rather than as "auto-quiet". Resolve the root
 from the subject's own page: the vault is whichever registered entry's goals folder holds it.
 
@@ -446,7 +446,7 @@ value is "not this vault", so the loop continues and an unmatched subject still 
 (`claude-wrapper resolve-folders` resolves the **current session's** vault, not a subject's.)
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-quiet.py" \
+claude-wrapper manager-quiet \
   --subject '<subject>' --vault '<the absolute vault root from above>'
 ```
 
@@ -459,7 +459,7 @@ verdict**: report the manager as unread and leave the loop alone.
 | `WORKING` / `LAPSED` / `IDLE` | mid-turn, no round / armed, no round, no work | **no** — never drive a re-arm or restart |
 | `STOPPED` + subject page reads `status: completed` / `aborted` | the subject is **terminal** | **no** — a loop on a closed subject is the bug |
 | `STOPPED` + subject page reads `status: hold` | a **pause**, not a closure — see `commands/steps/goal-closure.md` | **no** — a `hold` subject never closes and never authorises a stop, so an armed loop on one is correct, not a defect |
-| `STOPPED` + `manager-quiet.py` reports `stood-down` for the subject | **auto-quiet** | **no** — re-arming without adding work just reproduces the stand-down. The lever is the quiet threshold, not the marker |
+| `STOPPED` + `claude-wrapper manager-quiet` reports `stood-down` for the subject | **auto-quiet** | **no** — re-arming without adding work just reproduces the stand-down. The lever is the quiet threshold, not the marker |
 | `STOPPED` with a marker and a **live, non-terminal** subject carrying runnable work | a deliberate `/supervisor:stop` | **operator row** — only they release it |
 | `UNARMED`, or `STALE` beyond one full observed period **and** the subject has runnable work | a genuine lapse | **drive it** — tell the manager to re-arm in its own pane |
 | `STALE` inside one observed period | round duration exceeded the declared interval | **no** — see the calibration note below |

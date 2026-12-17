@@ -26,7 +26,7 @@ Under it, and only for rows that are not WORKING:
 **Drove** — `action | what it targeted | wake path | observed result`. The **wake path** is
 one of:
 
-- `pane:<target-resolution>` — `pane-wake.py --send` returned `delivered`. The resolution is
+- `pane:<target-resolution>` — `claude-wrapper pane-wake --send` returned `delivered`. The resolution is
   `manager-idle-tab`, `worker:no-manager`, `worker:manager-paneless` or `worker:manager-absent`.
 - `sendmessage` — only a cross-session `SendMessage` went out. That is a delivered nudge for a
   **headless** session (§ 4b). For a **tab** session it is not one, because the message waits for
@@ -45,7 +45,7 @@ claude-wrapper jump-link <pane-id>
 ```
 
 ⚠️ **`claude-wrapper jump-link` takes an integer pane id only.** Resolve it by joining `label` against
-the wrapper pane list (`curl -sS http://localhost:18090/api/1.0/panes`).
+the wrapper pane list (`curl -fsS http://localhost:18090/api/1.0/panes`).
 
 ⚠️ **A pane-less OPERATOR row has no pane, so no jump link can exist for it — hand over the card
 instead.** This is the headless session § 3.2d classifies OPERATOR (a `👤 You:` closer with no

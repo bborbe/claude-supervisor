@@ -60,4 +60,42 @@ func TestPaneListAndPaneText(t *testing.T) {
 	if code := runPaneText(nil, &out, &errOut); code != 2 {
 		t.Fatalf("pane-text without --pane-id exit %d, want 2", code)
 	}
+	if code := runPaneText([]string{"--pane-id", "abc"}, &out, &errOut); code != 2 {
+		t.Fatalf("pane-text with a non-integer pane id exit %d, want 2", code)
+	}
+}
+
+func TestPaneTextForwardsEscapes(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"hi"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+	var out, errOut bytes.Buffer
+	if code := runPaneText([]string{"--pane-id", "11", "--escapes"}, &out, &errOut); code != 0 {
+		t.Fatalf("pane-text --escapes exit %d: %s", code, errOut.String())
+	}
+	if gotQuery != "escapes=1" {
+		t.Fatalf("escapes query %q, want %q", gotQuery, "escapes=1")
+	}
+}
+
+func TestPaneListFailureExitsNonZero(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "list failed", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	t.Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+	var out, errOut bytes.Buffer
+	if code := runPaneList(nil, &out, &errOut); code != 1 {
+		t.Fatalf("pane-list on a 500 exit %d, want 1", code)
+	}
+	if errOut.Len() == 0 {
+		t.Fatalf("pane-list on a 500 printed no error")
+	}
 }
