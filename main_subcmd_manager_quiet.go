@@ -186,7 +186,7 @@ func runManagerQuiet(argv []string, out, errOut io.Writer) int {
 	case managerquiet.VerdictSelfClose:
 		// The wait-then-close arm: every task terminal and no live worker. The
 		// step closes this session with `close-worker.py --self` AFTER
-		// `manager-receipt.py --finish`.
+		// `manager-receipt --finish`.
 		fmt.Fprintln(out,
 			"Self-close: every task terminal, no live workers — close this session "+
 				"(close-worker.py --self)")

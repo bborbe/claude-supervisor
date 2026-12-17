@@ -147,7 +147,7 @@ var _ = ginkgo.Describe("round-readings head guard", func() {
 
 		gomega.Expect(code).To(gomega.Equal(roundreadings.ExitRefused))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("REFUSED: no receipt window open"))
-		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("manager-receipt.py --start"))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("manager-receipt --start"))
 		// The refusal must leave no document behind: a readings file the sweep reader would
 		// then verify is exactly the false green this guard exists to prevent.
 		_, err := os.Stat(outPath)

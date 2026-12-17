@@ -544,7 +544,7 @@ def read_capacity(live, target, plugin):
                 capture_output=True, text=True, timeout=30).stdout.strip())
         if target is None:
             target = int(subprocess.run(
-                [sys.executable, str(script_dir / "worker-target.py")],
+                [CLAUDE_WRAPPER, "worker-target"],
                 capture_output=True, text=True, timeout=30).stdout.strip())
     except (OSError, ValueError, subprocess.SubprocessError):
         # Keep whatever WAS read or supplied: a `--live 3` that the caller passed must not
