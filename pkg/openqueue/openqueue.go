@@ -52,8 +52,9 @@ type Inputs struct {
 	// Capacity returns live workers and the target (nil = unlimited); ok false is
 	// an unreadable capacity store, never zero free slots.
 	Capacity func(ctx context.Context) (live int, target *int, ok bool)
-	// Stopped reports whether the subject (goal or topic) is stood down.
-	Stopped func(subject, branch string) bool
+	// Stopped reports whether the subject (goal or topic) is stood down; vault
+	// is the vault root the subject's page lives in.
+	Stopped func(vault, subject, branch string) bool
 	// DeclaredWait returns the declared-wait verdict and mechanism for one session.
 	DeclaredWait func(sid, stateDir string, now time.Time) (verdict, mechanism string, err error)
 	// AttentionDir is the Stop-event log directory. "" resolves ATTENTION_STATE_DIR,
@@ -496,11 +497,11 @@ func (in Inputs) approved(ctx context.Context, tasksDir string) (ApprovedPayload
 }
 
 // stopped returns whether the subject is stood down; a nil reader answers false.
-func (in Inputs) stopped(subject, branch string) bool {
+func (in Inputs) stopped(vault, subject, branch string) bool {
 	if in.Stopped == nil {
 		return false
 	}
-	return in.Stopped(subject, branch)
+	return in.Stopped(vault, subject, branch)
 }
 
 // declaredWait returns the declared-wait verdict; a nil reader answers no wait.

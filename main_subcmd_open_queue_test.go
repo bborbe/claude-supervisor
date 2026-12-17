@@ -60,15 +60,24 @@ var _ = ginkgo.Describe("open-queue subcommand wiring", func() {
 		gomega.Expect(*target).To(gomega.Equal(pkg.DefaultMaxConcurrent))
 	})
 
-	ginkgo.It("reads the subject stand-down marker from the manager-liveness state dir", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		ginkgo.GinkgoT().Setenv("MANAGER_LIVENESS_STATE_DIR", dir)
+	ginkgo.It("reads the subject stand-down from the page's running field", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		page := filepath.Join(vault, "24 Goals", "Some Goal.md")
+		gomega.Expect(os.MkdirAll(filepath.Dir(page), 0o700)).To(gomega.Succeed())
 
-		gomega.Expect(openQueueStopped("Some Goal", "goal")).To(gomega.BeFalse())
+		gomega.Expect(os.WriteFile(page, []byte("---\nrunning: false\n---\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(openQueueStopped(vault, "Some Goal", "goal")).To(gomega.BeTrue())
+
+		stateDir := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_LIVENESS_STATE_DIR", stateDir)
 		gomega.Expect(os.WriteFile(
-			filepath.Join(dir, "goal--some-goal.stopped"), []byte(""), 0o600,
+			filepath.Join(stateDir, "goal--some-goal.stopped"), []byte(""), 0o600,
 		)).To(gomega.Succeed())
-		gomega.Expect(openQueueStopped("Some Goal", "goal")).To(gomega.BeTrue())
+		gomega.Expect(os.WriteFile(page, []byte("---\nrunning: true\n---\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(openQueueStopped(vault, "Some Goal", "goal")).To(gomega.BeFalse())
+
+		gomega.Expect(os.WriteFile(page, []byte("---\nstatus: in_progress\n---\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(openQueueStopped(vault, "Some Goal", "goal")).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("reports a missing approved-not-started script as an error, never an empty queue", func() {
