@@ -83,7 +83,7 @@ cross-session state for every later tick.
 
    - `status` and `phase` from the frontmatter;
    - the `# Success Criteria` tally — `n` ticked of `m` total;
-   - a goal's own manager is resolved per goal by `takeover-leg.py` at the act leg, not probed
+   - a goal's own manager is resolved per goal by `claude-wrapper takeover-leg` at the act leg, not probed
      here; the topic manager's own state is the loop cadence below;
    - the loop cadence — `manager-liveness --state --subject "<topic>" --branch topic --vault "<vault-root>"` →
      `OK` / `STALE` / `STOPPED` / `SLEEPING` / `UNARMED` / `INVALID` / `WRONG-BRANCH`; a non-zero
