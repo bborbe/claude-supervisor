@@ -104,6 +104,64 @@ var _ = ginkgo.Describe("buildObservedRecord", func() {
 		gomega.Expect(record.Question.OpenedAt).NotTo(gomega.BeNil())
 	})
 
+	// A resume re-mints the request id; the question id must not move with it.
+	ginkgo.It("gives the same question id across a resume with a new request id", func() {
+		before := buildObservedRecord(Session{
+			ID:       "abc",
+			State:    StateGenerating,
+			Controls: Controls{ControlAnswer, ControlMessage},
+			Question: &Question{
+				RequestID:   "req-1",
+				Kind:        AnswerKindPermission,
+				ToolUseID:   "toolu_01",
+				RequestedAt: time.Unix(1700000000, 0).UTC(),
+			},
+		}, "", "")
+		after := buildObservedRecord(Session{
+			ID:       "abc",
+			State:    StateGenerating,
+			Controls: Controls{ControlAnswer, ControlMessage},
+			Question: &Question{
+				RequestID:   "req-2",
+				Kind:        AnswerKindPermission,
+				ToolUseID:   "toolu_01",
+				RequestedAt: time.Unix(1700000000, 0).UTC(),
+			},
+		}, "", "")
+
+		gomega.Expect(before.Question).NotTo(gomega.BeNil())
+		gomega.Expect(after.Question).NotTo(gomega.BeNil())
+		gomega.Expect(after.Question.ID).To(gomega.Equal(before.Question.ID))
+		gomega.Expect(after.Question.ID).To(gomega.Equal("toolu_01"))
+	})
+
+	// Two identical re-asks are two tool calls and carry two ids. Control: a
+	// content-hash id would return the same id for both.
+	ginkgo.It("gives two identical re-asks different ids", func() {
+		ask := func(toolUseID string) *ObservedQuestion {
+			return buildObservedRecord(Session{
+				ID:       "abc",
+				State:    StateGenerating,
+				Controls: Controls{ControlAnswer, ControlMessage},
+				Question: &Question{
+					RequestID:   "req-" + toolUseID,
+					Kind:        AnswerKindPermission,
+					ToolUseID:   toolUseID,
+					RequestedAt: time.Unix(1700000000, 0).UTC(),
+				},
+			}, "", "").Question
+		}
+
+		first := ask("toolu_01")
+		second := ask("toolu_02")
+
+		gomega.Expect(first).NotTo(gomega.BeNil())
+		gomega.Expect(second).NotTo(gomega.BeNil())
+		gomega.Expect(first.ID).To(gomega.Equal("toolu_01"))
+		gomega.Expect(second.ID).To(gomega.Equal("toolu_02"))
+		gomega.Expect(first.ID).NotTo(gomega.Equal(second.ID))
+	})
+
 	ginkgo.It("maps an AskUserQuestion park to the choice kind and carries its prompt", func() {
 		session := Session{
 			ID:       "abc",
