@@ -1372,6 +1372,14 @@ func startFleetFaces(
 //
 // The read half reports what every family's tick would open or hold, from the
 // ticks' own gates: one merged payload, so the board keeps its single URL.
+//
+// A family whose interval is <= 0 is skipped, and the skip is logged: an
+// operator who disables the tick (`-flagged-tick-interval=0`) must be able to
+// tell an intentional disable from a broken tick-less daemon in the log, which
+// is why the skip cannot be silent. Measured 2026-12-17: a daemon deliberately
+// started with the tick disabled logged no `flagged-tick` line for its whole
+// 11m22s life, and the 24 h window measurement read the gap as a tick-less
+// daemon defect.
 func startFamilyTicks(
 	ctx context.Context,
 	mux *http.ServeMux,
@@ -1385,6 +1393,10 @@ func startFamilyTicks(
 	stateSources := make([]handler.FlaggedStatesSource, 0, len(families))
 	for _, family := range families {
 		if family.Interval <= 0 {
+			log.Printf(
+				"flagged tick disabled family=%s (--flagged-tick-interval=%s)",
+				family.Vault.Family(), family.Interval,
+			)
 			continue
 		}
 		tick := makeTick(family)
