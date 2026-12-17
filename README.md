@@ -212,7 +212,7 @@ Everything else a worker can reach is **excluded on purpose**:
 
 **The operator owns this list.** Adding, removing or narrowing an entry is the operator's decision, taken on an attention card: a worker proposes with the tier-guard evidence for each entry and never writes it itself.
 
-⚠️ **The file is read once, at daemon start.** There is no watcher and no SIGHUP handler, so an edit here does nothing until `de.bborbe.claude-wrapper` restarts. `launchctl print gui/$UID/de.bborbe.claude-wrapper` reports the pid; compare its start time against the file's mtime to know whether the running process holds the edit.
+⚠️ **The file is read once, at daemon start.** There is no watcher and no SIGHUP handler, so an edit here does nothing until `com.github.bborbe.claude-wrapper` restarts. `launchctl print gui/$UID/com.github.bborbe.claude-wrapper` reports the pid; compare its start time against the file's mtime to know whether the running process holds the edit.
 
 ## The approval policy
 
