@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.532.1
 
 - fix: **a mode-changing restart keys the `stale-load-path` exemption on the session's running entrypoint, not its recorded ledger mode.** A tab whose task reads `mode: headless` was spawned headless and later resumed as a tab, so its ledger `mode` already says headless while its registry `entrypoint` is `cli` — comparing the resolved mode to the recorded mode read that conversion as a no-op and still refused `stale-load-path`, leaving exactly the target population unconvertible. `planRestart` now derives the actual mode from `entry.Entrypoint` (`cli` → interactive, `sdk-cli` → headless) and skips the guard only when the resolved mode differs from it; an unknown entrypoint or a no-op override still refuses. Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`. Task: efe3d6ab-19d7-4835-9c93-6c1db9f38318
 
