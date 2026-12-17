@@ -20,7 +20,7 @@ import (
 )
 
 // Parity test for `takeover-leg`, asserted against the fixture captured from the
-// Python (`testdata/cmdhelpers/capture_batch34.py`) before it was deleted.
+// Python (`testdata/cmdhelpers/capture_batch35.py`) before it was deleted.
 //
 // ⚠️ The fixture is the oracle and is never regenerated from this code.
 

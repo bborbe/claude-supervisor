@@ -1,183 +1,262 @@
 #!/usr/bin/env python3
-"""Capture the parity fixture for `takeover-leg` from the Python before the Go port.
+"""Capture the parity fixture for `regression-sweep` and `regression-repair-file`
+from the PYTHON, before deletion.
 
-Runs the real `scripts/takeover-leg.py` `main()` over a throwaway vault root. Only
-the resolver is stubbed (`owner.keeper_detail`), exactly as the Python suite does, so
-no case reads this machine's live session state. The two interpreter-only fail-closed
-branches (`resolver unavailable` when owner.py cannot load, and `resolver error` when
-the resolver raises) have no Go analogue because the resolver is compiled in; they are
-recorded as a deviation in testdata/cmdhelpers/README.md and not captured here.
+Each case builds a temp vault world (topic page, task pages, optional history
+dir), runs a copy of the Python with its clock and UUID pinned, and records the
+world description plus stdout, stderr, exit code and every file written. The Go
+parity test rebuilds the world and replays the command.
 
 Run from the repo root:
 
     python3 testdata/cmdhelpers/capture_batch34.py
 
-Writes testdata/cmdhelpers/takeover_leg.json. Never regenerated from the Go.
+Writes testdata/cmdhelpers/regression_sweep.json. Never regenerated from the Go.
 """
-import contextlib
-import importlib.util
-import io
 import json
 import os
+import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-SCRIPT = os.path.join(ROOT, "scripts", "takeover-leg.py")
+REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+SWEEP = pathlib.Path.home() / ".claude" / "scripts" / "regression-sweep.py"
+REPAIR = pathlib.Path.home() / ".claude" / "scripts" / "regression-repair-file.py"
+OUT = REPO / "testdata" / "cmdhelpers" / "regression_sweep.json"
 
-spec = importlib.util.spec_from_file_location("takeover_leg", SCRIPT)
-tl = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tl)
-
-OWNER = "owner"
-CANNOT_TELL = "cannot-tell"
-
-
-def own(verdict, reason, session, loop, session_id="", detail=""):
-    return tl.owner.Ownership(verdict, reason, session, loop, session_id, detail)
+NOW = "2026-12-17T17:00:00+01:00"
+TODAY = "2026-12-17"
+UUID = "11111111-2222-4333-8444-555555555555"
+ROUND = 1765968000
+TOPIC = "Development Pipeline Throughput"
+GOAL = "Throughput Is Measured as Goals Delivered per Week at Bounded Operator Attention"
+VAULT_ARG = "<VAULT_ARG>"
 
 
-def live(verdict=OWNER, reason="live-armed"):
-    return own(verdict, reason, "LIVE", "OK")
+def task(title, goals, created, body):
+    goal_list = [goals] if isinstance(goals, str) else goals
+    goals_yaml = "".join(f"    - '[[{g}]]'\n" for g in goal_list)
+    return (
+        "---\n"
+        f"created_date: \"{created}\"\n"
+        "page_type: task\n"
+        "status: next\n"
+        "goals:\n"
+        f"{goals_yaml}"
+        "---\n"
+        "Tags: [[Task]]\n\n"
+        "---\n\n"
+        f"{body}\n"
+    )
 
 
-def absent(verdict=CANNOT_TELL, reason="session UNKNOWN"):
-    return own(verdict, reason, "UNKNOWN", "UNKNOWN")
+def metric_body(summary="The row regresses silently."):
+    return (
+        f"{summary}\n\n"
+        "# Regression metric\n\n"
+        "**Command:**\n\n"
+        "```\nclaude-wrapper progress-window --session x\n```\n\n"
+        "**Reading:** 12 rows\n"
+    )
 
 
-# (name, argv template, outcome (tier, Ownership|None) or None for no resolver call,
-#  held_out)
-CASES = [
-    ("a live goal manager holds the topic nudge",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("goal", live()), False),
-    ("a taken-over goal is nudged by the topic",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("topic", live()), False),
-    ("a taken-over goal is reaped by the topic",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "reap",
-      "--goal", "A Goal"],
-     ("topic", live()), False),
-    ("a higher goal tier reports when the topic keeps the row",
-     ["--vault", "<ROOT>/vault", "--tier", "goal", "--action", "reap",
-      "--goal", "A Goal"],
-     ("topic", live()), True),
-    ("a fleet tier holds when the topic keeps the row",
-     ["--vault", "<ROOT>/vault", "--tier", "fleet", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("topic", live()), False),
-    ("the takeover gate never opens a worker",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "open",
-      "--goal", "A Goal"],
-     ("topic", live()), False),
-    ("an open action from the goal tier is still waiting",
-     ["--vault", "<ROOT>/vault", "--tier", "goal", "--action", "open",
-      "--goal", "A Goal"],
-     ("goal", live()), False),
-    ("a goal tier acts on its own row",
-     ["--vault", "<ROOT>/vault", "--tier", "goal", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("goal", live()), False),
-    ("a fleet tier acts on a fleet-owned row",
-     ["--vault", "<ROOT>/vault", "--tier", "fleet", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("fleet", None), False),
-    ("a fleet-owned row is reported by the topic tier",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("fleet", None), False),
-    ("a goal-less task under a live topic is the topic's",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "nudge",
-      "--task-topic", "A Topic"],
-     ("topic", live()), False),
-    ("a cannot-tell owner holds",
-     ["--vault", "<ROOT>/vault", "--tier", "topic", "--action", "nudge",
-      "--goal", "A Goal"],
-     ("topic", absent()), False),
-    ("missing --vault holds with exit 2",
-     ["--tier", "topic", "--action", "nudge", "--goal", "A Goal"],
-     None, False),
-    ("a vault path that does not exist holds with exit 2",
-     ["--vault", "<ROOT>/missing", "--tier", "topic", "--action", "nudge",
-      "--goal", "A Goal"],
-     None, False),
-    ("missing subject holds with exit 2",
-     ["--vault", "<ROOT>/vault", "--tier", "topic"],
-     None, False),
-    ("an invalid tier is an argparse refusal",
-     ["--tier", "nope"],
-     None, False),
-    ("--help prints the parser help",
-     ["--help"],
-     None, False),
-]
+def plain_body(summary="The row regresses silently."):
+    return f"{summary}\n"
 
 
-def outcome_record(outcome):
-    if outcome is None:
-        return None
-    tier, ownership = outcome
-    if ownership is None:
-        return {"tier": tier, "own": None}
-    return {
-        "tier": tier,
-        "own": {
-            "verdict": ownership.verdict,
-            "reason": ownership.reason,
-            "session": ownership.session,
-            "loop": ownership.loop,
-            "session_id": ownership.session_id,
-            "detail": ownership.detail,
-        },
+def build_world(root, variant):
+    vault = root / "vault"
+    (vault / "23 Topics").mkdir(parents=True, exist_ok=True)
+    (vault / "25 Tasks").mkdir(parents=True, exist_ok=True)
+    (vault / "23 Topics" / f"{TOPIC}.md").write_text(
+        "# Topic\n\n## Goals\n\n"
+        f"- [[{GOAL}]] — the goal\n"
+        "- [[Other Goal]] — not linked by any task\n\n"
+        "## Notes\n\n- [[Another Goal]]\n",
+        encoding="utf-8",
+    )
+    tasks = {
+        "Has Metric.md": task("Has Metric", GOAL, "2026-11-01", metric_body()),
+        "Departs.md": task("Departs", GOAL, "2026-11-06", metric_body()),
+        "Missing Metric One.md": task("Missing Metric One", GOAL, "2026-11-02", plain_body()),
+        "Missing Metric Two.md": task("Missing Metric Two", GOAL, "2026-11-03", plain_body()),
+        "Hollow Heading.md": task(
+            "Hollow Heading", GOAL, "2026-11-04",
+            "Hollow.\n\n# Regression metric\n\nprose only\n",
+        ),
+        "Unrelated.md": task("Unrelated", "Unlisted Goal", "2026-11-05", plain_body()),
     }
+    if variant >= 2:
+        # round 2: one missing row gains the metric, one new metric-less arrives,
+        # one metric-carrying row loses its metric (dropped), one departs.
+        tasks["Missing Metric One.md"] = task("Missing Metric One", GOAL, "2026-11-02", metric_body())
+        tasks["Has Metric.md"] = task("Has Metric", GOAL, "2026-11-01", plain_body("Lost its metric."))
+        tasks["Arrived Missing.md"] = task("Arrived Missing", GOAL, "2026-12-01", plain_body("Arrived without a metric."))
+        tasks.pop("Departs.md")
+    tasks_dir = vault / "25 Tasks"
+    for existing in tasks_dir.glob("*.md"):
+        existing.unlink()
+    for name, content in tasks.items():
+        (tasks_dir / name).write_text(content, encoding="utf-8")
+    return vault
 
 
 def main():
+    if not SWEEP.exists() or not REPAIR.exists():
+        raise SystemExit("missing python scripts")
+    tmp = tempfile.TemporaryDirectory()
+    root = pathlib.Path(tmp.name)
+    sweep_py = root / "regression-sweep.py"
+    repair_py = root / "regression-repair-file.py"
+    sweep_src = SWEEP.read_text()
+    sweep_src = sweep_src.replace(
+        'dt.datetime.now().astimezone().isoformat(timespec="seconds")',
+        'os.environ["RS_NOW"]',
+    )
+    sweep_py.write_text(sweep_src)
+    repair_src = REPAIR.read_text()
+    repair_src = repair_src.replace('dt.date.today().isoformat()', 'os.environ["RR_TODAY"]')
+    repair_src = repair_src.replace("uuid.uuid4()", 'os.environ["RR_UUID"]')
+    repair_py.write_text(repair_src)
+
+    vault = build_world(root, 1)
+    hist = root / "history"
+    out_dir = root / "out"
+    out_dir.mkdir()
+    vault_resolved = str(vault.resolve())
     cases = []
-    saved_argv0 = sys.argv[0]
-    sys.argv[0] = "takeover-leg.py"
-    try:
-        for index, (name, argv, outcome, held_out) in enumerate(CASES):
-            root = tempfile.mkdtemp()
-            os.makedirs(os.path.join(root, "vault"), exist_ok=True)
-            if outcome is not None:
-                tier, ownership = outcome
-                tl.owner.keeper_detail = lambda *_a, _o=ownership, _t=tier, **_k: (
-                    _t, _o, [])
-            argv_resolved = [a.replace("<ROOT>", root) for a in argv]
-            stdout, stderr = io.StringIO(), io.StringIO()
-            try:
-                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                    try:
-                        exit_code = tl.main(argv_resolved)
-                    except SystemExit as exc:
-                        exit_code = exc.code if isinstance(exc.code, int) else 2
-            finally:
-                pass
-            record = {
-                "name": name,
-                "held_out": held_out,
-                "index": index,
-                "argv": argv,
-                "outcome": outcome_record(outcome),
-                "exit": exit_code,
-                "stdout": stdout.getvalue().replace(root, "<ROOT>"),
-                "stderr": stderr.getvalue().replace(root, "<ROOT>"),
-            }
-            cases.append(record)
-    finally:
-        sys.argv[0] = saved_argv0
-    out = os.path.join(HERE, "takeover_leg.json")
-    with open(out, "w", encoding="utf-8") as handle:
-        handle.write("[\n")
-        for i, record in enumerate(cases):
-            line = json.dumps(record)
-            handle.write(line + (",\n" if i < len(cases) - 1 else "\n"))
-        handle.write("]\n")
-    print(f"captured {len(cases)} cases -> {out}")
+
+    def scrub(text):
+        return (
+            text.replace("python3 ~" + "/.claude/scripts/regression-sweep.py", "claude-wrapper regression-sweep")
+            .replace(vault_resolved, "<VAULT>")
+            .replace(str(vault), "<VAULT>")
+            .replace(str(root.resolve()), "<ROOT>")
+            .replace(str(root), "<ROOT>")
+        )
+
+    def snapshot_tree():
+        files = {}
+        for d in ("vault", "history", "out", "no-goals", "no-tasks"):
+            base = root / d
+            if not base.exists():
+                continue
+            for p in sorted(base.rglob("*")):
+                if p.is_file():
+                    files[str(p.relative_to(root))] = scrub(p.read_text(encoding="utf-8"))
+        return files
+
+    def run_case(name, argv, tool, tracked=None):
+        before = snapshot_tree()
+        env = dict(os.environ)
+        env["RS_NOW"] = NOW
+        env["RR_TODAY"] = TODAY
+        env["RR_UUID"] = UUID
+        resolved = [a.replace("<VAULT>", vault_resolved).replace("<ROOT>", str(root)) for a in argv]
+        proc = subprocess.run(
+            [sys.executable, str(tool), *resolved],
+            capture_output=True, text=True, env=env,
+        )
+        after = snapshot_tree()
+        cases.append({
+            "name": name,
+            "argv": [scrub(a) for a in argv],
+            "stdout": scrub(proc.stdout),
+            "stderr": scrub(proc.stderr),
+            "exit": proc.returncode,
+            "files_before": before,
+            "files_after": after,
+        })
+
+    vault_files = list((vault / "25 Tasks").glob("*.md")) + list((vault / "23 Topics").glob("*.md"))
+    out1 = out_dir / "reading1.json"
+    run_case("round1 json", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--out", str(out1),
+        "--history-dir", str(hist),
+    ], sweep_py, [out1, hist / "0001.json"])
+
+    # round 2
+    build_world(root, 2)
+    out2 = out_dir / "reading2.json"
+    run_case("round2 diff", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--out", str(out2),
+        "--history-dir", str(hist),
+    ], sweep_py, [out2, hist / "0002.json"])
+
+    # round 3: same population as round 2, so round 2's pending rows become uncaught
+    out3 = out_dir / "reading3.json"
+    run_case("round3 uncaught", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--out", str(out3),
+        "--history-dir", str(hist),
+    ], sweep_py, [out3, hist / "0003.json"])
+
+    # repair-file files one repair per uncaught row
+    repair_before = set(str(p.relative_to(root)) for p in (vault / "25 Tasks").glob("*.md"))
+    run_case("repair file", [
+        "--reading", str(out3), "--vault", "<VAULT>", "--topic", TOPIC,
+        "--goal", GOAL, "--history-dir", str(hist),
+    ], repair_py, [out3] + list((vault / "25 Tasks").glob("*.md")))
+    repair_written = sorted(
+        set(str(p.relative_to(root)) for p in (vault / "25 Tasks").glob("*.md")) - repair_before
+    )
+    # re-run is idempotent
+    run_case("repair file idempotent", [
+        "--reading", str(out3), "--vault", "<VAULT>", "--topic", TOPIC,
+        "--goal", GOAL, "--history-dir", str(hist),
+    ], repair_py, [out3] + list((vault / "25 Tasks").glob("*.md")))
+
+    # round receipt: one write per round, then skip
+    receipt = out_dir / "receipt.json"
+    receipt.write_text(json.dumps({"round_started_at": ROUND}), encoding="utf-8")
+    out4 = out_dir / "reading4.json"
+    run_case("round receipt first", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--out", str(out4),
+        "--history-dir", str(hist), "--round-receipt", str(receipt),
+    ], sweep_py, [out4, hist / "0004.json"])
+    run_case("round receipt skip", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--out", str(out4),
+        "--history-dir", str(hist), "--round-receipt", str(receipt),
+    ], sweep_py, [out4])
+    bad_receipt = out_dir / "bad-receipt.json"
+    bad_receipt.write_text(json.dumps({"other": 1}), encoding="utf-8")
+    run_case("round receipt missing field", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--out", str(out4),
+        "--round-receipt", str(bad_receipt),
+    ], sweep_py, [out4])
+    run_case("round receipt without out", [
+        "--topic", TOPIC, "--vault", "<VAULT>", "--round-receipt", str(receipt),
+    ], sweep_py, [])
+
+    # error cases
+    err_out = out_dir / "err.json"
+    run_case("topic not found", [
+        "--topic", "No Such Topic", "--vault", "<VAULT>", "--out", str(err_out),
+    ], sweep_py, [err_out])
+    no_goals_vault = root / "no-goals"
+    (no_goals_vault / "23 Topics").mkdir(parents=True)
+    (no_goals_vault / "25 Tasks").mkdir(parents=True)
+    (no_goals_vault / "23 Topics" / f"{TOPIC}.md").write_text("# Topic\n\n## Goals\n\n- none\n", encoding="utf-8")
+    run_case("no goals declared", [
+        "--topic", TOPIC, "--vault", str(no_goals_vault),
+    ], sweep_py, [])
+    no_tasks_vault = root / "no-tasks"
+    (no_tasks_vault / "23 Topics").mkdir(parents=True)
+    (no_tasks_vault / "25 Tasks").mkdir(parents=True)
+    (no_tasks_vault / "23 Topics" / f"{TOPIC}.md").write_text(
+        f"# Topic\n\n## Goals\n\n- [[{GOAL}]]\n", encoding="utf-8",
+    )
+    run_case("zero linked tasks", [
+        "--topic", TOPIC, "--vault", str(no_tasks_vault),
+    ], sweep_py, [])
+
+    result = {
+        "captured_from": "regression-sweep.py + regression-repair-file.py",
+        "cases": cases,
+    }
+    OUT.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+    print(f"wrote {OUT} with {len(cases)} cases; repair files: {repair_written}")
 
 
 if __name__ == "__main__":

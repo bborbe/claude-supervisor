@@ -189,7 +189,7 @@ deliberately — never to make a failing Go test pass.
   normalise those two spans; the exit codes, the refusal prefixes and the message tails
   are pinned. State files written by the Go use 0600/0700 (the Python's `open` left 0644
   and default dirs), so the fixture compares file contents and sets, not modes.
-- **`takeover-leg` (`capture_batch34.py`, `takeover_leg.json`) — 17 cases, exits {0, 2},
+- **`takeover-leg` (`capture_batch35.py`, `takeover_leg.json`) — 17 cases, exits {0, 2},
   one held out (index 3, the `report` branch).** Each case pins the resolver answer
   (`outcome.tier` + `outcome.own`), argv, stdout, stderr and exit code. The Python's two
   interpreter-only fail-closed branches — `resolver unavailable` (owner.py fails to load)
