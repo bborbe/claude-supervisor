@@ -93,9 +93,7 @@ func (f *deliberateEndFixture) startSession() {
 		To(gomega.Succeed())
 }
 
-func (f *deliberateEndFixture) deps(
-	vaultCLI string, clearer managerfleet.RunningClearer,
-) managerfleet.CloseDeps {
+func (f *deliberateEndFixture) deps(clearer managerfleet.RunningClearer) managerfleet.CloseDeps {
 	return managerfleet.CloseDeps{
 		RegistryDir:      f.registry,
 		ProjectsDir:      filepath.Join(f.root, "projects"),
@@ -113,16 +111,16 @@ func (f *deliberateEndFixture) deps(
 }
 
 func (f *deliberateEndFixture) ownership() pkg.Ownership {
-	loopProbe := pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness())
 	probes := pkg.OwnershipProbes{
 		SessionVerdict: func(context.Context, string) (string, error) {
 			return pkg.SessionVerdictAbsent, nil
 		},
-		LoopState: func(ctx context.Context, subject, branch, _ string) (string, string, error) {
-			return loopProbe(ctx, subject, branch, f.vaultDir)
-		},
+		LoopState: pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
 		Registration: func(sessionID string) (string, string, string) {
 			return pkg.ManagerRegistrationIn(f.managerDir, sessionID)
+		},
+		RegistrationVault: func(sessionID string) string {
+			return pkg.ManagerRegistrationVaultIn(f.managerDir, sessionID)
 		},
 	}
 	return pkg.OfSession(context.Background(), probes, deliberateEndSessionID, "", "")
@@ -170,7 +168,7 @@ var _ = ginkgo.Describe("the deliberate-end stop seam", func() {
 		vaultCLI := fixture.writeVaultCLI(
 			"printf '%s\\n' '---' 'running: false' '---' > '" + fixture.pagePath + "'",
 		)
-		deps := fixture.deps(vaultCLI, managerfleet.VaultCLIRunningClearer{Binary: vaultCLI})
+		deps := fixture.deps(managerfleet.VaultCLIRunningClearer{Binary: vaultCLI})
 
 		verdict := managerfleet.RunClose(context.Background(), deps, deliberateEndSessionID, false, false)
 
@@ -188,7 +186,7 @@ var _ = ginkgo.Describe("the deliberate-end stop seam", func() {
 		fixture.writeRegistration()
 		fixture.startSession()
 		vaultCLI := fixture.writeVaultCLI("echo 'vault not found' >&2\nexit 1")
-		deps := fixture.deps(vaultCLI, managerfleet.VaultCLIRunningClearer{Binary: vaultCLI})
+		deps := fixture.deps(managerfleet.VaultCLIRunningClearer{Binary: vaultCLI})
 
 		verdict := managerfleet.RunClose(context.Background(), deps, deliberateEndSessionID, false, false)
 
@@ -213,7 +211,7 @@ var _ = ginkgo.Describe("the deliberate-end stop seam", func() {
 	ginkgo.It("records no deliberate end for a session with no registration", func() {
 		fixture.startSession()
 		clearer := &fakeRunningClearer{}
-		deps := fixture.deps(fixture.writeVaultCLI("exit 0"), clearer)
+		deps := fixture.deps(clearer)
 
 		verdict := managerfleet.RunClose(context.Background(), deps, deliberateEndSessionID, false, false)
 
