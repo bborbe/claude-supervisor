@@ -586,7 +586,7 @@ def _wrapper_get(path, timeout):
     """
     req = urllib.request.Request(_wrapper_base() + path, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -601,7 +601,7 @@ def _wrapper_post(path, body, timeout):
         headers["content-type"] = "application/json"
     req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
