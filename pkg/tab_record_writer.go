@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"log"
 	"net/http"
 	"os"
@@ -343,7 +344,48 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		WasTracked: wasTracked,
 	})
 	if err := w.writer.Post(ctx, token, record); err != nil {
+		if stderrors.Is(err, ErrNotSessionWriter) {
+			w.rebind(ctx, sessionID, err, record)
+			return
+		}
 		log.Printf("WARNING: tab session %s record post failed: %v", sessionID, err)
+	}
+}
+
+// rebind replaces a token the store refused (403) with a fresh one and re-posts.
+//
+// ⚠️ A 403 means the binding this writer holds was replaced — another daemon or
+// a re-registration minted a new token for the same session. Retrying the old
+// token can never succeed, and waiting for a daemon restart left the session
+// refused for its whole life (measured: `f196f0e1` 42 refusal lines over 32
+// minutes, `5537e816` 164 over 4.5 hours, both healed only by a restart).
+// Re-binding here heals it on the next post instead.
+func (w *TabRecordWriter) rebind(
+	ctx context.Context,
+	sessionID string,
+	refusal error,
+	record ObservedRecord,
+) {
+	log.Printf(
+		"WARNING: tab session %s record post refused (403): %v — re-binding token",
+		sessionID, refusal,
+	)
+	if w.binder == nil {
+		return
+	}
+	token, err := w.binder(ctx, sessionID)
+	if err != nil {
+		log.Printf("WARNING: tab session %s record token re-bind failed: %v", sessionID, err)
+		return
+	}
+	w.mutex.Lock()
+	if tracked := w.sessions[sessionID]; tracked != nil {
+		tracked.token = token
+	}
+	w.mutex.Unlock()
+	log.Printf("tab session %s record token re-bound after 403 refusal", sessionID)
+	if err := w.writer.Post(ctx, token, record); err != nil {
+		log.Printf("WARNING: tab session %s record post failed after re-bind: %v", sessionID, err)
 	}
 }
 
