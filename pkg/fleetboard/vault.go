@@ -29,7 +29,7 @@ var (
 // characters on 2026-10-07. A short name that happens to open a title is a
 // coincidence, not a truncation, so the prefix branch is gated on a length no role
 // name reaches (`boss`, `alerts`, `agent_7`). The same constant is duplicated in
-// `manager-predispatch.py` and `resolve-task-file.py`; all three must agree.
+// `manager-predispatch` and `resolve-task-file.py`; all three must agree.
 const truncationMinPrefix = 20
 
 // Slug is the base slug: lowercased, runs of non-alphanumerics folded to `-`,

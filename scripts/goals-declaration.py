@@ -2,7 +2,7 @@
 """The `goals:` declaration reader — ONE normaliser for every shape the vault writes.
 
 **One home for the read, because THREE consumers in this repo take it.**
-`scripts/manager-predispatch.py` (`read_task` → `resolve_tracked` → the tracked set),
+`claude-wrapper manager-predispatch` (`read_task` → `resolve_tracked` → the tracked set),
 `scripts/reset.py` (`goals_of` → the re-discovered tracked set) and
 `scripts/topic-spawn.py` (`goals_of` → the startable-task count per goal) each carried
 their own extractor, and they disagreed: `manager-predispatch` read wikilinks only,
@@ -14,7 +14,7 @@ copies.
 ⚠️ **A FOURTH copy exists outside this repository and cannot import this one.** The
 vault-local `<vault>/.claude/scripts/sweep-gate.py` carries the same reader as a
 deliberate fork — it runs where `${CLAUDE_PLUGIN_ROOT}` is not set, so importing the
-plugin's copy would be a fail-open. Its own docstring calls `manager-predispatch.py`
+plugin's copy would be a fail-open. Its own docstring calls `manager-predispatch`
 "the plugin's port", and the two must be edited in lockstep by hand. Fixing one of them
 alone leaves `--compare-tracked` divergent while every test in either repo stays green.
 

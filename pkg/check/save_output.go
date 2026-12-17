@@ -51,7 +51,7 @@ func runSaveOutput(root string, _ []string, stdout, stderr io.Writer) int {
 		commands := saveCommands(body)
 		if len(commands) == 0 {
 			failures = append(failures, fmt.Sprintf(
-				"%s carries no `manager-predispatch.py ... --save` command -- the save call "+
+				"%s carries no `manager-predispatch ... --save` command -- the save call "+
 					"site has no single home to check", rel))
 			continue
 		}
@@ -112,7 +112,7 @@ type saveCommand struct {
 }
 
 // saveCommands returns every logical command line in body that invokes
-// manager-predispatch.py with --save. Continuations are joined so a multi-line
+// manager-predispatch with --save. Continuations are joined so a multi-line
 // command is read as one command.
 func saveCommands(body string) []saveCommand {
 	lines := strings.Split(body, "\n")
@@ -133,7 +133,7 @@ func saveCommands(body string) []saveCommand {
 		joined := strings.Join(parts, " ")
 		// A prose mention writes the flag as `--save` (backtick-wrapped); the command
 		// itself carries `--save` bare, so the backtick form is not a call site.
-		if strings.Contains(joined, "manager-predispatch.py") &&
+		if strings.Contains(joined, "manager-predispatch") &&
 			strings.Contains(joined, "--save") &&
 			!strings.Contains(joined, "`--save`") {
 			found = append(found, saveCommand{text: joined, line: start + 1})

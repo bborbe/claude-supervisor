@@ -102,7 +102,7 @@ def _env_float(name, default, minimum=0.0):
     """A tunable read from the environment, parsed tolerantly.
 
     ⚠️ **Tolerant because this module is imported by seven other scripts** —
-    `approved-not-started.py`, `who-needs-me.py`, `manager-predispatch.py`, `fleet-board.py`,
+    `approved-not-started.py`, `who-needs-me.py`, `manager-predispatch`, `fleet-board.py`,
     `cluster-heartbeat.py`, `worker-sessions.py` and `restart-worker.py` — so a `ValueError`
     raised here at import does not disable the probe, it disables every one of them. A bare
     `float(os.environ.get(...) or default)` turns a typo'd `SUPERVISOR_PS_TIMEOUT=5s` into a
@@ -210,7 +210,7 @@ def _save_start_cache(cache):
     once per process and never re-read, so a caller that outlives a few seconds writes back the
     world as it looked when it started, clobbering whatever another process learned meanwhile.
     That is acceptable only because every importer of this module is a single-shot script
-    (`approved-not-started.py`, `who-needs-me.py`, `manager-predispatch.py`, `fleet-board.py`,
+    (`approved-not-started.py`, `who-needs-me.py`, `manager-predispatch`, `fleet-board.py`,
     `cluster-heartbeat.py`, `worker-sessions.py`, `restart-worker.py`) — checked, not assumed.
     A long-lived importer would need the memo re-read before the merge.
     """
@@ -222,7 +222,7 @@ def _save_start_cache(cache):
         if parent:
             os.makedirs(parent, exist_ok=True)
         # ⚠️ **`os.open` with an explicit `0o600`, not a bare `open()`.** The repo's other
-        # `~/.claude/state/` writers do the same (`manager-predispatch.py`), for the reason its
+        # `~/.claude/state/` writers do the same (`manager-predispatch`), for the reason its
         # comment gives: the file is never world-readable, *not even for the instant between
         # the write and a later chmod*. A bare `open()` lands at the umask — typically 0644 —
         # and this file is read as an identity assertion, so a writable-by-others store is a

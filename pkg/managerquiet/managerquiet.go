@@ -29,7 +29,7 @@
 // function it called already has a Go implementation:
 //
 //   - `defer-date.py` -> pkg.ParseDeferDate / pkg.DeferState / pkg.Display / pkg.AsNow
-//   - `manager-predispatch.py` -> sweepgate.SplitFrontmatter / FMScalar /
+//   - `manager-predispatch` -> sweepgate.SplitFrontmatter / FMScalar /
 //     ResolveSubject / ResolveTracked / BlockerStatuses / ApplyBlockedUpstream.
 //     Its `vault_root_error` had no Go home and is VaultRootError here.
 //   - `close-worker.py` -> pkg.NewLiveSpawnedWorkers, injected as LiveWorkerReader.
@@ -213,7 +213,7 @@ type Options struct {
 // unresolvable SUBJECT sends the reader hunting for a page that is present on
 // disk.
 //
-// Ported from `manager-predispatch.py:vault_root_error`, which had no Go home.
+// Ported from `manager-predispatch:vault_root_error`, which had no Go home.
 func VaultRootError(vault string) string {
 	if !filepath.IsAbs(vault) {
 		return fmt.Sprintf(

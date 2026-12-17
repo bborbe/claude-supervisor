@@ -85,8 +85,10 @@ check-recording-step: $(CHECK_BIN)
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
 
-check-content-key-formula:
-	@python3 scripts/check-content-key-formula.py
+TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
+
+check-content-key-formula: $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 scripts/check-content-key-formula.py
 
 check-subject-write-scope:
 	@python3 scripts/check-subject-write-scope.py

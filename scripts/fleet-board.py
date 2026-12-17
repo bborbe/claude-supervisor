@@ -257,7 +257,7 @@ def _norm_session_name(name):
     """Casefolded, decoration-stripped session label, for the task-file match.
 
     A registry label carries the `⚙ ` marker a task title does not, so a raw equality
-    test never matches. Mirrors `manager-predispatch.py`'s helper of the same name and
+    test never matches. Mirrors `manager-predispatch`'s helper of the same name and
     job, so the two name fallbacks agree about what a name *is*.
     """
     text = unicodedata.normalize("NFKC", name or "").strip()
@@ -273,7 +273,7 @@ def _norm_session_name(name):
 # 1** — a role name is not manager-detected and does reach this predicate; it is refused
 # by the floor, not by the classification.
 #
-# ⚠️ **The same constant is duplicated in `manager-predispatch.py` and
+# ⚠️ **The same constant is duplicated in `manager-predispatch` and
 # `resolve-task-file.py`; all three values must agree**, and
 # `test_manager_predispatch.py` pins them together.
 _TRUNCATION_MIN_PREFIX = 20
@@ -731,7 +731,7 @@ UNBLOCKS_REAP = "reap/close"
 UNBLOCKS_WORKING = "working"
 UNBLOCKS_VALUES = (UNBLOCKS_OPERATOR, UNBLOCKS_NUDGE, UNBLOCKS_REAP, UNBLOCKS_WORKING)
 
-# Value-only alignment with `manager-predispatch.py`'s `STUCK_SECONDS` (30 min).
+# Value-only alignment with `manager-predispatch`'s `STUCK_SECONDS` (30 min).
 # ⚠️ The SIGNAL differs, and the shared number hides it: that rule measures the
 # *task file's* mtime, this one the *transcript's* age. A session can carry a
 # freshly-written task file and a stale transcript, or the reverse, so the two

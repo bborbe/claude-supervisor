@@ -94,7 +94,7 @@ def declared_wait_set():
     """The live `⏰ Ends:` ids, read ONCE per run through the shipped reader.
 
     One call for the whole run, never one per row: `--json` is the reader's set form,
-    and `manager-predispatch.py` memoises the same call. A failed read is an EMPTY set
+    and `manager-predispatch` memoises the same call. A failed read is an EMPTY set
     — the reader's own failed-read rule: an unanswerable probe must not suppress work.
     """
     try:
@@ -1130,7 +1130,7 @@ def parked_for(ctx, sid):
     """Is `sid`'s newest `Stop` record declaring a live `⏰ Ends:`? Cached per run.
 
     The set is read ONCE per run and cached in `ctx["parked_ids"]` — the whole-store
-    cost the old per-row note measured is paid once, the shape `manager-predispatch.py`
+    cost the old per-row note measured is paid once, the shape `manager-predispatch`
     already uses for the same call. A missing sid, an unreadable store and
     `--no-wait`/`--no-liveness` all answer `False`, which is the reader's own failed-read
     rule: an unanswerable probe must not suppress work.
