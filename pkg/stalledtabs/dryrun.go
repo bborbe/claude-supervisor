@@ -34,16 +34,21 @@ const (
 // the guard probe that prints the refusal token (or `would-restart`) and signals nothing.
 // It returns the stdout text and the exit code the script would have produced.
 func dryRunRefusal(ctx context.Context, sessionID string) (string, int) {
+	if ctx.Err() != nil {
+		return dryRunRefuse(dryRunCannotTell, "the guard was cancelled"), 1
+	}
 	entries, ok := sessionidentity.NewRegistry("").ReadEntries()
 	if !ok {
 		return dryRunRefuse(dryRunCannotTell, "the registry is unreadable"), 1
 	}
-	target, token := resolveOwnedTarget(entries, sessionID)
+	target, token := resolveOwnedTarget(ctx, entries, sessionID)
 	switch token {
 	case dryRunUnknownSessionID:
 		return dryRunRefuse(dryRunUnknownSessionID, "the registry does not list the id"), 1
 	case dryRunAmbiguousPID:
 		return dryRunRefuse(dryRunAmbiguousPID, "two live records claim the id"), 1
+	case dryRunCannotTell:
+		return dryRunRefuse(dryRunCannotTell, "the guard was cancelled"), 1
 	}
 	status := recordStatus(target.data)
 	if status != "" && status != "idle" {
@@ -69,9 +74,14 @@ type resolvedTarget struct {
 // resolveOwnedTarget mirrors `restart-worker.py`'s `resolve_owned_target`: several entries
 // for one id resolve to the only live pid, or to the one live descendant, and refuse
 // ambiguous-pid otherwise.
-func resolveOwnedTarget(entries []sessionidentity.Record, sid string) (resolvedTarget, string) {
+func resolveOwnedTarget(
+	ctx context.Context, entries []sessionidentity.Record, sid string,
+) (resolvedTarget, string) {
 	matches := make([]sessionidentity.Record, 0, 1)
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return resolvedTarget{}, dryRunCannotTell
+		}
 		if sessionIDOf(entry.Data) == sid {
 			matches = append(matches, entry)
 		}
@@ -84,7 +94,10 @@ func resolveOwnedTarget(entries []sessionidentity.Record, sid string) (resolvedT
 	}
 	live := make([]sessionidentity.Record, 0, len(matches))
 	for _, match := range matches {
-		if pidAlive(match.Data["pid"]) {
+		if ctx.Err() != nil {
+			return resolvedTarget{}, dryRunCannotTell
+		}
+		if pidAliveFn(match.Data["pid"]) {
 			live = append(live, match)
 		}
 	}
@@ -97,16 +110,22 @@ func resolveOwnedTarget(entries []sessionidentity.Record, sid string) (resolvedT
 	ancestors := map[string]bool{}
 	for _, rec := range live {
 		for _, other := range live {
+			if ctx.Err() != nil {
+				return resolvedTarget{}, dryRunCannotTell
+			}
 			if other.Path == rec.Path {
 				continue
 			}
-			if isAncestor(pidOf(rec.Data), pidOf(other.Data)) {
+			if isAncestor(ctx, pidOf(rec.Data), pidOf(other.Data)) {
 				ancestors[rec.Path] = true
 			}
 		}
 	}
 	descendants := make([]sessionidentity.Record, 0, len(live))
 	for _, rec := range live {
+		if ctx.Err() != nil {
+			return resolvedTarget{}, dryRunCannotTell
+		}
 		if !ancestors[rec.Path] {
 			descendants = append(descendants, rec)
 		}
@@ -128,6 +147,10 @@ func pidOf(data map[string]any) int {
 	pid, _ := pidInt(data["pid"])
 	return pid
 }
+
+// pidAliveFn reports whether a pid is alive; a package variable so a test can make the
+// liveness check deterministic.
+var pidAliveFn = pidAlive
 
 // pidAlive reports whether pid names a running process. EPERM is a live process this user
 // does not own; folding it into "dead" would make a sibling user's session look gone.
@@ -155,9 +178,16 @@ func pidInt(value any) (int, bool) {
 	return int(number), true
 }
 
+// parentPidFn reads pid's parent; a package variable so a test can make the
+// process-tree walk deterministic.
+var parentPidFn = parentPid
+
 // parentPid returns pid's parent, 0 when the query reported none, or 0 when unreadable.
-func parentPid(pid int) int {
-	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func parentPid(ctx context.Context, pid int) int {
+	if ctx.Err() != nil {
+		return 0
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(runCtx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
@@ -175,15 +205,18 @@ func parentPid(pid int) int {
 }
 
 // isAncestor reports whether ancestorPid sits anywhere above descendantPid.
-func isAncestor(ancestorPid, descendantPid int) bool {
+func isAncestor(ctx context.Context, ancestorPid, descendantPid int) bool {
 	seen := map[int]bool{}
-	pid := parentPid(descendantPid)
+	pid := parentPidFn(ctx, descendantPid)
 	for pid > 1 && !seen[pid] {
+		if ctx.Err() != nil {
+			return false
+		}
 		if pid == ancestorPid {
 			return true
 		}
 		seen[pid] = true
-		pid = parentPid(pid)
+		pid = parentPidFn(ctx, pid)
 	}
 	return false
 }
@@ -218,9 +251,19 @@ func heldReason(sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	path := os.Getenv("SUPERVISOR_SESSION_HOLDS")
-	if path == "" {
+	path, set := os.LookupEnv("SUPERVISOR_SESSION_HOLDS")
+	if !set {
 		path = filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	}
+	if strings.HasPrefix(path, "~") {
+		if path == "~" {
+			path = homeDir()
+		} else if strings.HasPrefix(path, "~/") {
+			path = filepath.Join(homeDir(), path[2:])
+		}
+	}
+	if path == "" {
+		return ""
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
