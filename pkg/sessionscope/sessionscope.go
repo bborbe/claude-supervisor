@@ -302,11 +302,11 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 	if selfID == "" {
 		return empty(noSelfReason)
 	}
-	dirs, reason := vaultDirs(vaultPaths, opts.VaultsRoot)
+	dirs, reason := vaultDirs(ctx, vaultPaths, opts.VaultsRoot)
 	if reason != "" {
 		return empty(reason)
 	}
-	taskPages, goalPages, topicPages := walk(dirs)
+	taskPages, goalPages, topicPages := walk(ctx, dirs)
 	if len(taskPages) == 0 && len(goalPages) == 0 && len(topicPages) == 0 {
 		return empty(noPagesReason)
 	}
@@ -513,7 +513,7 @@ type vaultDirsTriple struct {
 }
 
 //nolint:gocognit // faithful port of Python _vault_dirs()
-func vaultDirs(explicit []string, vaultsRoot string) ([]vaultDirsTriple, string) {
+func vaultDirs(ctx context.Context, explicit []string, vaultsRoot string) ([]vaultDirsTriple, string) {
 	if len(explicit) > 0 {
 		out := make([]vaultDirsTriple, 0, len(explicit))
 		for _, root := range explicit {
@@ -525,9 +525,9 @@ func vaultDirs(explicit []string, vaultsRoot string) ([]vaultDirsTriple, string)
 		}
 		return out, ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), vaultCLITimeout)
+	runCtx, cancel := context.WithTimeout(ctx, vaultCLITimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, "vault-cli", "--output", "json", "config", "list")
+	command := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
 	output, err := command.Output()
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
@@ -632,10 +632,13 @@ type page struct {
 }
 
 //nolint:gocognit // faithful port of Python _walk()
-func walk(dirs []vaultDirsTriple) ([]page, []page, []page) {
+func walk(ctx context.Context, dirs []vaultDirsTriple) ([]page, []page, []page) {
 	var tasks, goals, topics []page
 	seen := map[string]bool{}
 	for _, triple := range dirs {
+		if ctx.Err() != nil {
+			return nil, nil, nil
+		}
 		for _, directory := range triple.tasks {
 			real := realPath(directory)
 			if seen[real] {
@@ -656,6 +659,9 @@ func walk(dirs []vaultDirsTriple) ([]page, []page, []page) {
 	}{{tripleGoals(dirs), &goals}, {tripleTopics(dirs), &topics}} {
 		seen := map[string]bool{}
 		for _, directory := range leg.dirs {
+			if ctx.Err() != nil {
+				return nil, nil, nil
+			}
 			real := realPath(directory)
 			if seen[real] {
 				continue

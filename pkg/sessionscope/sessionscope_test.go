@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -149,4 +150,55 @@ var _ = ginkgo.Describe("session-scope", func() {
 		admit, _ = scope.Admission("00000000-0000-4000-8000-000000000000", me, "goal:"+selfGoal)
 		gomega.Expect(admit).To(gomega.BeTrue())
 	})
+
+	ginkgo.It("reports a missing explicit vault path and falls back to probing the vaults root", func() {
+		missing := filepath.Join(ginkgo.GinkgoT().TempDir(), "missing")
+		scope := sessionscope.Load(context.Background(), me, []string{missing}, sessionscope.LoadOptions{Ownership: ownerVerdictOf(ownerVerdict, "live-armed")})
+		gomega.Expect(scope.Resolved()).To(gomega.BeFalse())
+		gomega.Expect(scope.Reason).To(gomega.Equal("vault path does not exist: " + missing))
+
+		root := ginkgo.GinkgoT().TempDir()
+		write(root, "vault/24 Goals/"+selfGoal+".md", goalPage("claude_session_id: "+me+"\n", []string{"Own Task"}))
+		write(root, "vault/25 Tasks/Own Task.md", taskPage("claude_session_id: "+ownSession+"\n"))
+		ginkgo.GinkgoT().Setenv("PATH", "/nonexistent")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_VAULTS_ROOT", root)
+		probed := sessionscope.Load(context.Background(), me, nil, sessionscope.LoadOptions{Ownership: ownerVerdictOf(ownerVerdict, "live-armed")})
+		gomega.Expect(probed.Resolved()).To(gomega.BeTrue())
+		gomega.Expect(probed.OwnTitles).To(gomega.HaveKey("Own Task"))
+	})
+
+	ginkgo.It("resolves the keeper through the ownership probes and caches it", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(root, "vault")
+		write(vault, "24 Goals/"+memberGoal+".md", goalPage("claude_session_id: 12121212-1212-4212-8212-121212121212\n", []string{"My Task"}))
+		write(vault, "25 Tasks/My Task.md", taskPage("claude_session_id: "+ownSession+"\ngoals:\n    - '[[A Member Goal]]'\n"))
+		scope := sessionscope.Load(context.Background(), me, []string{vault}, sessionscope.LoadOptions{Ownership: ownerVerdictOf(ownerVerdict, "live-armed")})
+		probes := pkg.OwnershipProbes{
+			SessionVerdict: func(ctx context.Context, sessionID string) (string, error) {
+				return pkg.SessionVerdictLive, nil
+			},
+			LoopState: func(ctx context.Context, subject, branch, vault string) (string, string, error) {
+				return pkg.LoopStateOK, "", nil
+			},
+			PageLister: keeperLister{rows: []pkg.VaultAPIRow{{
+				Vault: "vault", Path: "24 Goals/" + memberGoal + ".md",
+				SessionID: "12121212-1212-4212-8212-121212121212",
+			}}},
+		}
+		tier, own := scope.KeeperOf(context.Background(), probes, ownSession, time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC))
+		gomega.Expect(tier).To(gomega.Equal("goal"))
+		gomega.Expect(own).NotTo(gomega.BeNil())
+		gomega.Expect(own.IsOwner()).To(gomega.BeTrue())
+		tier, own = scope.KeeperOf(context.Background(), probes, "00000000-0000-4000-8000-000000000000", time.Now())
+		gomega.Expect(tier).To(gomega.Equal(""))
+		gomega.Expect(own).To(gomega.BeNil())
+	})
 })
+
+type keeperLister struct {
+	rows []pkg.VaultAPIRow
+}
+
+func (k keeperLister) ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return k.rows, nil
+}
