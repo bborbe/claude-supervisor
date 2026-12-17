@@ -195,4 +195,74 @@ claude_session_id: `+sid+`
 `), 0o600)).To(gomega.Succeed())
 		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
 	})
+
+	ginkgo.It("reuses an unchanged page without rereading it", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		writePage(dir, "Second Page.md", `---
+status: next
+claude_session_id: 11111111-2222-3333-4444-555555555555
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+
+		// Make the second page unreadable while its stat stays unchanged: a cached
+		// refresh must reuse the entry without opening it again.
+		second := filepath.Join(dir, "Second Page.md")
+		gomega.Expect(os.Chmod(second, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(second, 0o600) })
+
+		index := cache.Index(context.Background(), cfg)
+		gomega.Expect(index.Meta["11111111-2222-3333-4444-555555555555"].Status).To(gomega.Equal("next"))
+	})
+
+	ginkgo.It("counts a rebuild only when the pages change", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", `---
+status: next
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		_ = cache.Index(context.Background(), cfg)
+		_ = cache.Index(context.Background(), cfg)
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
+
+		writePage(dir, "Second Page.md", `---
+status: next
+claude_session_id: 11111111-2222-3333-4444-555555555555
+---
+`)
+		_ = cache.Index(context.Background(), cfg)
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(2)))
+	})
+
+	ginkgo.It("keeps the cached index when a later call is canceled", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		cache := fleetsessions.NewTaskIndexCache()
+		cfg := newConfig(root)
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		gomega.Expect(cache.Index(ctx, cfg).Meta).To(gomega.BeEmpty())
+
+		// The canceled call must not clear the cached generation or force a rebuild.
+		gomega.Expect(cache.Index(context.Background(), cfg).Meta[sid].Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
+	})
 })

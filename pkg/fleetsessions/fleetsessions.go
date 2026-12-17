@@ -109,12 +109,21 @@ func BuildTaskIndex(ctx context.Context, cfg Config) Index {
 	return buildTaskIndexFrom(listPageFiles(ctx, cfg))
 }
 
+// pageState is the parsed state of one stamped page. Its strings are copies of
+// the read buffer, never substrings of it, so the page's full text can be freed.
+type pageState struct {
+	Status    string
+	Phase     string
+	OpenBoxes int
+	DeferDate string
+}
+
 // buildTaskIndexFrom builds the index from an already-listed page set, so the
 // cache can build from the very pages it fingerprinted.
 func buildTaskIndexFrom(pages []pageFile) Index {
 	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
 	for _, file := range pages {
-		sessionID, text, ok := readStamped(file.path)
+		sessionID, state, ok := readStamped(file.path)
 		if !ok {
 			continue
 		}
@@ -126,10 +135,10 @@ func buildTaskIndexFrom(pages []pageFile) Index {
 		index.Meta[sessionID] = TaskMeta{
 			Title:     title,
 			Path:      file.path,
-			Status:    firstSubmatch(taskStatusRe, text),
-			Phase:     firstSubmatch(taskPhaseRe, text),
-			OpenBoxes: len(openBoxRe.FindAllStringIndex(text, -1)),
-			DeferDate: unquote(firstSubmatch(taskDeferRe, text)),
+			Status:    state.Status,
+			Phase:     state.Phase,
+			OpenBoxes: state.OpenBoxes,
+			DeferDate: state.DeferDate,
 		}
 	}
 	return index
@@ -227,30 +236,46 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 	return out
 }
 
-// readStamped returns a page's stamp, its full text, and whether it is stamped.
+// readStamped returns a page's stamp, its parsed state, and whether it is stamped.
 //
-// Head first, whole file only when stamped.
-func readStamped(path string) (sessionID, text string, ok bool) {
+// Head first, whole file only when stamped. The regexes run over bytes and every
+// retained capture is copied with string([]byte), so no TaskMeta field pins the
+// page's full text in the heap.
+func readStamped(path string) (sessionID string, state pageState, ok bool) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", "", false
+		return "", pageState{}, false
 	}
 	defer func() { _ = file.Close() }()
 	head := make([]byte, headBytes)
 	read, err := io.ReadFull(file, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", "", false
+		return "", pageState{}, false
 	}
 	head = head[:read]
 	match := stampRe.FindSubmatch(head)
 	if match == nil {
-		return "", "", false
+		return "", pageState{}, false
 	}
 	rest, err := io.ReadAll(file)
 	if err != nil {
-		return "", "", false
+		return "", pageState{}, false
 	}
-	return string(match[1]), string(head) + string(rest), true
+	buf := make([]byte, 0, read+len(rest))
+	buf = append(buf, head...)
+	buf = append(buf, rest...)
+	return string(match[1]), parsePageState(buf), true
+}
+
+// parsePageState scans one stamped page's bytes for its frontmatter state and
+// open boxes. Every returned string is copied out of buf.
+func parsePageState(buf []byte) pageState {
+	return pageState{
+		Status:    firstBytesSubmatch(taskStatusRe, buf),
+		Phase:     firstBytesSubmatch(taskPhaseRe, buf),
+		OpenBoxes: len(openBoxRe.FindAllIndex(buf, -1)),
+		DeferDate: unquote(firstBytesSubmatch(taskDeferRe, buf)),
+	}
 }
 
 // readVaultDirs returns vault path → its [tasks dir, goals dir] subdirectories, read
@@ -320,13 +345,15 @@ func realPath(path string) string {
 	return resolved
 }
 
-// firstSubmatch returns the first capture group of the first match, or "".
-func firstSubmatch(pattern *regexp.Regexp, text string) string {
-	match := pattern.FindStringSubmatch(text)
+// firstBytesSubmatch returns a copy of the first capture group of the first
+// match, or "". The copy is load-bearing: a regexp submatch is a slice into the
+// input, so returning it directly would keep the whole page buffer alive.
+func firstBytesSubmatch(pattern *regexp.Regexp, buf []byte) string {
+	match := pattern.FindSubmatch(buf)
 	if len(match) < 2 {
 		return ""
 	}
-	return match[1]
+	return string(match[1])
 }
 
 // unquote strips a frontmatter scalar's surrounding quotes, then trims.
