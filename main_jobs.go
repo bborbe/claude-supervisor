@@ -23,6 +23,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
@@ -644,7 +645,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: answerTierResolver{},
+		AnswerTier: answerTierResolver{cache: fleetsessions.NewTaskIndexCache()},
 	}
 	go func() {
 		defer stopDelivery()
