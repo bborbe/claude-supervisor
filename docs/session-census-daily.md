@@ -46,9 +46,9 @@ Three readers, all in-process:
 | the goal page | a read through the writer | 45 s |
 | the compare-and-swap | retried on a moved signature | 3 attempts |
 
-Both readers are now Go ports: `pkg/sessionactivity` is the port of
-`~/.local/bin/session-activity.py` (it reads `~/.claude/projects/*.jsonl` with its
-own watching-state file), and `pkg/reapcloser` is the port of
+Both readers are now Go ports: `pkg/sessionactivity` is the port of the installed
+session-activity probe (it reads the Claude project transcripts with its own
+watching-state file), and `pkg/reapcloser` is the port of
 `scripts/reap-closer.py`; both this census and the sweep gate call `pkg/reapcloser`,
 so there is exactly one `PARKED_RE` — the classifier the fleet reaps on. The daily
 entry's activity line keeps the `session-activity.py --json` label the pinned parity

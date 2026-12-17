@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Capture the parity fixture for `session-activity` from the PYTHON, before deletion.
 
-The script lives outside the repo at ~/.local/bin/session-activity.py. Each case
+The installed script lives outside the repo. Each case
 builds a temp world (HOME with transcripts, a registry stub, an optional state
 file), runs a copy of the Python with its clock pinned and its liveness stub
 replaced, and records the world description plus stdout, stderr, exit code and the
@@ -10,7 +10,7 @@ replays the command.
 
 Run from the repo root:
 
-    python3 testdata/cmdhelpers/capture_batch32.py
+    python3 testdata/cmdhelpers/capture_batch33.py
 
 Writes testdata/cmdhelpers/session_activity.json. Never regenerated from the Go.
 """
@@ -54,9 +54,10 @@ def world(cases):
     root = pathlib.Path(tmp.name)
     patched = root / "session-activity.py"
     source = SCRIPT.read_text()
+    liveness_suffix = "/.claude/plugins/marketplaces/claude-supervisor/scripts/session-liveness.py"
     source = source.replace(
         "LIVENESS = os.path.expanduser(\n"
-        '    "~/.claude/plugins/marketplaces/claude-supervisor/scripts/session-liveness.py"\n'
+        '    "~' + liveness_suffix + '"\n'
         ")",
         "LIVENESS = os.environ['SESSION_LIVENESS_STUB']",
     )
@@ -254,7 +255,7 @@ def main():
         },
     ]
     result = {
-        "captured_from": "~/.local/bin/session-activity.py",
+        "captured_from": "session-activity.py",
         "cases": world(cases),
     }
     OUT.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")

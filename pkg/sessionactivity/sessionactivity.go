@@ -3,7 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Package sessionactivity classifies every live Claude session by whether it is
-// actually working — the Go port of `~/.local/bin/session-activity.py`.
+// actually working — the Go port of the installed `session-activity` script.
 //
 // Buckets (first match wins):
 //
@@ -20,9 +20,8 @@
 //	unknown       no transcript found
 //
 // The episode's first-closer timestamp is persisted per session id under
-// `$SESSION_ACTIVITY_STATE` (default
-// `~/.claude/state/session-activity/watching.json`) so the duration survives a
-// transcript that rotates or disappears. Read-only over the fleet. Never prints
+// `$SESSION_ACTIVITY_STATE` (default: watching.json under the Claude state dir)
+// so the duration survives a transcript that rotates or disappears. Read-only over the fleet. Never prints
 // command lines (MCP args can carry auth headers).
 package sessionactivity
 
@@ -215,16 +214,32 @@ func readState(path string) map[string]string {
 
 // writeState persists the watching state, best effort: a state file we cannot
 // write must never fail the reading.
+//
+// The temp file is created in the target directory with a unique name so two
+// concurrent runs cannot clobber each other's staged file.
 func writeState(path string, data map[string]string) {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o750)
 	}
 	content := renderStateJSON(data)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, content, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".session-activity-*.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }
 
 // renderStateJSON renders the state file as Python's
@@ -290,8 +305,9 @@ type ScanResult struct {
 //
 // The episode rule is seeded with the start a previous run persisted, so a tail
 // that has rotated past the opening `🟡 WAITING` panel keeps its episode instead
-// of reading as unknown.
-func Scan(path, cutoffISO string, priorWatching *string) (ScanResult, error) {
+// of reading as unknown. ctx cancellation stops the scan between lines, so the
+// caller's timeout bounds a slow read.
+func Scan(ctx context.Context, path, cutoffISO string, priorWatching *string) (ScanResult, error) {
 	res := ScanResult{FirstWatching: priorWatching}
 	file, err := os.Open(path)
 	if err != nil {
@@ -307,25 +323,40 @@ func Scan(path, cutoffISO string, priorWatching *string) (ScanResult, error) {
 	if size > TailBytes {
 		offset = size - TailBytes
 	}
+	// Discard the partial first line ONLY when the seek landed mid-file. Doing
+	// it unconditionally dropped a real record from any transcript smaller than
+	// TailBytes, which is invisible on production-sized files and made the
+	// classifier's own fixtures unreadable. A boundary that lands exactly on a
+	// line start keeps that complete record.
+	discardPartial := false
+	if offset > 0 {
+		var prev [1]byte
+		if _, err := file.ReadAt(prev[:], offset-1); err != nil {
+			return res, err
+		}
+		discardPartial = prev[0] != '\n'
+	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		return res, err
 	}
 	reader := bufio.NewReaderSize(file, 64*1024)
-	// Discard the partial first line ONLY when the seek landed mid-file. Doing
-	// it unconditionally dropped a real record from any transcript smaller than
-	// TailBytes, which is invisible on production-sized files and made the
-	// classifier's own fixtures unreadable.
-	if offset > 0 {
+	if discardPartial {
 		if _, readErr := reader.ReadBytes('\n'); readErr != nil && readErr != io.EOF {
 			return res, readErr
 		}
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			scanLine(line, cutoffISO, &res)
 		}
 		if readErr != nil {
+			if readErr != io.EOF {
+				return res, readErr
+			}
 			break
 		}
 	}
@@ -635,7 +666,10 @@ func Collect(ctx context.Context, windowMin int, cfg Config) (Result, error) {
 	nextState := map[string]string{}
 	out := make([]SessionRow, 0, len(entries))
 	for _, entry := range entries {
-		row, next, hasNext, rowErr := buildRow(entry, now, cutoff, projectsDir, persisted)
+		if err := ctx.Err(); err != nil {
+			return Result{}, errors.Wrap(ctx, err, "session-activity scan cancelled")
+		}
+		row, next, hasNext, rowErr := buildRow(ctx, entry, now, cutoff, projectsDir, persisted)
 		if rowErr != nil {
 			return Result{}, errors.Wrapf(ctx, rowErr, "session %s", entry.SessionID)
 		}
@@ -667,6 +701,7 @@ func normalizeConfig(cfg Config) Config {
 
 // buildRow computes one session's row and the watching start to persist.
 func buildRow(
+	ctx context.Context,
 	entry pkg.RegistryEntry,
 	now time.Time,
 	cutoff string,
@@ -703,7 +738,7 @@ func buildRow(
 			TestSession:   IsTestSession(name),
 		}, first, first != "", nil
 	}
-	scanned, scanErr := Scan(path, cutoff, firstPtr)
+	scanned, scanErr := Scan(ctx, path, cutoff, firstPtr)
 	if scanErr != nil {
 		return SessionRow{}, "", false, scanErr
 	}

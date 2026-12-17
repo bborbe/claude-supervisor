@@ -125,7 +125,7 @@ var _ = Describe("sessionactivity", func() {
 				transcriptLine("2026-12-17T12:30:00.000Z", "old", 100),
 				transcriptLine("2026-12-17T12:59:00.000Z", "new", 7),
 			}, "")
-			result, err := sessionactivity.Scan(write(content), "2026-12-17T12:45:00", nil)
+			result, err := sessionactivity.Scan(context.Background(), write(content), "2026-12-17T12:45:00", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Calls).To(Equal(1))
 			Expect(result.OutTok).To(Equal(7))
@@ -136,7 +136,7 @@ var _ = Describe("sessionactivity", func() {
 				transcriptLine("2026-12-17T12:30:00.000Z", "🟡 WAITING\n⏰ Ends: PR watch", 0),
 				transcriptLine("2026-12-17T12:50:00.000Z", "🟡 WAITING\n⏰ Ends: PR watch", 0),
 			}, "")
-			result, err := sessionactivity.Scan(write(content), "2026-12-17T12:45:00", nil)
+			result, err := sessionactivity.Scan(context.Background(), write(content), "2026-12-17T12:45:00", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.FirstWatching).NotTo(BeNil())
 			Expect(*result.FirstWatching).To(Equal("2026-12-17T12:30:00.000Z"))
@@ -147,7 +147,7 @@ var _ = Describe("sessionactivity", func() {
 				transcriptLine("2026-12-17T12:30:00.000Z", "🟡 WAITING\n⏰ Ends: PR watch", 0),
 				transcriptLine("2026-12-17T12:50:00.000Z", "doing work", 0),
 			}, "")
-			result, err = sessionactivity.Scan(write(content), "2026-12-17T12:45:00", nil)
+			result, err = sessionactivity.Scan(context.Background(), write(content), "2026-12-17T12:45:00", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.FirstWatching).To(BeNil())
 			Expect(result.EndedByActivity).To(BeTrue())
@@ -156,7 +156,7 @@ var _ = Describe("sessionactivity", func() {
 		It("seeds the episode from the persisted start when the tail rotated past the opening panel", func() {
 			prior := "2026-12-17T11:00:00.000Z"
 			content := transcriptLine("2026-12-17T12:50:00.000Z", "🟡 WAITING\n⏰ Ends: re-arm", 0)
-			result, err := sessionactivity.Scan(write(content), "2026-12-17T12:45:00", &prior)
+			result, err := sessionactivity.Scan(context.Background(), write(content), "2026-12-17T12:45:00", &prior)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.FirstWatching).NotTo(BeNil())
 			Expect(*result.FirstWatching).To(Equal(prior))
@@ -168,21 +168,29 @@ var _ = Describe("sessionactivity", func() {
 				"🟡 WAITING\n⏰ Ends: "+strings.Repeat("e", 120),
 				0,
 			)
-			result, err := sessionactivity.Scan(write(content), "2026-12-17T12:45:00", nil)
+			result, err := sessionactivity.Scan(context.Background(), write(content), "2026-12-17T12:45:00", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.LastEnds).To(HaveLen(90))
 			Expect(result.LastYou).To(BeFalse())
 
 			content = transcriptLine("2026-12-17T12:50:00.000Z", "work\n👤 You: pick — 1. a · 2. b", 0)
-			result, err = sessionactivity.Scan(write(content), "2026-12-17T12:45:00", nil)
+			result, err = sessionactivity.Scan(context.Background(), write(content), "2026-12-17T12:45:00", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.LastYou).To(BeTrue())
 			Expect(result.LastEnds).To(BeEmpty())
 		})
 
 		It("refuses a transcript it cannot read", func() {
-			_, err := sessionactivity.Scan(filepath.Join(dir, "missing.jsonl"), "2026-12-17T12:45:00", nil)
+			_, err := sessionactivity.Scan(context.Background(), filepath.Join(dir, "missing.jsonl"), "2026-12-17T12:45:00", nil)
 			Expect(err).To(HaveOccurred())
+		})
+
+		It("stops the scan when the context is cancelled", func() {
+			cancelled, cancel := context.WithCancel(context.Background())
+			cancel()
+			content := transcriptLine("2026-12-17T12:50:00.000Z", "work", 1)
+			_, err := sessionactivity.Scan(cancelled, write(content), "2026-12-17T12:45:00", nil)
+			Expect(err).To(MatchError(context.Canceled))
 		})
 	})
 

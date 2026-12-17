@@ -52,7 +52,7 @@ type activityPayload struct {
 // JSON payload.
 //
 // It is in-process: the classifier lives in pkg/sessionactivity, the port of
-// `~/.local/bin/session-activity.py`, so no interpreter starts on the census
+// the installed session-activity script, so no interpreter starts on the census
 // path and no argv or timeout can drift from the fleet's rule.
 type ActivityReader struct {
 	// WindowMin is the activity window in minutes; 0 means 15.

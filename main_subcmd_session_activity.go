@@ -8,9 +8,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/sessionactivity"
 )
 
-// `claude-wrapper session-activity` — the Go port of
-// `~/.local/bin/session-activity.py`, with the same arguments, stdout and exit
-// codes.
+// `claude-wrapper session-activity` — the Go port of the installed
+// session-activity probe, with the same arguments, stdout and exit codes.
 //
 // Registered through the shared dispatcher in `main_subcommands.go`.
 

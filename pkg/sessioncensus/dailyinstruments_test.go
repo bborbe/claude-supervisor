@@ -48,11 +48,12 @@ type fakeActivityCollect struct {
 	out         []byte
 	err         error
 	hasDeadline bool
+	deadline    time.Time
 }
 
 func (f *fakeActivityCollect) collect(ctx context.Context, windowMin int) ([]byte, error) {
 	f.calls = append(f.calls, windowMin)
-	_, f.hasDeadline = ctx.Deadline()
+	f.deadline, f.hasDeadline = ctx.Deadline()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -137,6 +138,7 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(runner.calls).To(gomega.Equal([]int{15}))
 		gomega.Expect(runner.hasDeadline).To(gomega.BeTrue())
+		gomega.Expect(runner.deadline).To(gomega.BeTemporally("~", time.Now().Add(120*time.Second), 2*time.Second))
 	})
 
 	ginkgo.It("fails the run when the activity probe fails", func() {
