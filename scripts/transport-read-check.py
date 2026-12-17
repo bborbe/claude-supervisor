@@ -132,14 +132,11 @@ SITE_LIST = {
     # (like `reload_pane`) returning `(ok, why)` and naming every failure, so it is listed
     # so the mechanism and the enumeration agree.
     ("deliver-message.py", "_pane_read"), ("deliver-message.py", "_pane_send_text"),
-    # added 2026-10-14 — `who-needs-my-help.py`'s pane-viewport read: the
-    # `wezterm cli get-text` the two-channel gate detector needs, and the only
-    # transport read in this repo that takes a pane's VISIBLE SCREEN rather than
-    # its metadata. It returns `None` for a failed read, never `[]` — an unreadable
-    # viewport cannot prove a pane holds no modal, so no caller may read it as "not
-    # gated", which is why it is driven into the three states below rather than
-    # merely listed.
-    ("who-needs-my-help.py", "pane_lines"),
+    # removed 2026-12-17 — the who-needs-my-help sweep is ported to Go
+    # (`pkg/whoneedsmyhelp`, `claude-wrapper who-needs-my-help`): its pane-viewport
+    # read (`wezterm cli get-text`, three-state `None` on failure) is Go now, so
+    # there is no Python read left to enumerate and no replacement to point at —
+    # the deletion is the fix, exactly as with `manager-wake.py` above.
     # in-repo callers that hold no transport call of their own
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
@@ -344,7 +341,6 @@ def main():
                     ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("oc", "orphan-candidates.py"),
-            ("wnmh", "who-needs-my-help.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
             ("pw", "pane-wake.py"),
@@ -374,10 +370,9 @@ def main():
         ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
         ("ng", "panes", ()),
         ("rw", "panes", ()), ("oc", "panes", ()),
-        # The viewport read takes a pane id; any id reaches the subprocess, and the
-        # three states are what matter — broken must be `None`, and a reachable
-        # transport answering with nothing must not become a failure.
-        ("wnmh", "pane_lines", (1,)),
+        # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
+        # (`pkg/whoneedsmyhelp`); its three-state contract is pinned by that
+        # package's specs, so there is no Python accessor left to drive here.
         # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
         # listed. An enumeration entry nothing reaches is a false green for exactly the
         # read it claims to protect (a deleted script's pair was found that way), and here
