@@ -140,6 +140,7 @@ func (f *deliberateEndFixture) stoppedMarker() string {
 func (f *deliberateEndFixture) jsonStopped() bool {
 	out, _, code, err := pkg.NewInProcessManagerLiveness()(
 		context.Background(), "--json", "--subject", "Some Goal", "--branch", "goal",
+		"--vault", f.vaultDir,
 	)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	gomega.Expect(code).To(gomega.Equal(0), out)
@@ -224,7 +225,9 @@ var _ = ginkgo.Describe("the deliberate-end stop seam", func() {
 		gomega.Expect(fixture.jsonStopped()).To(gomega.BeFalse())
 	})
 
-	ginkgo.It("treats an unreadable marker as a deliberate end", func() {
+	ginkgo.It("does not treat an unreadable legacy marker as a deliberate end", func() {
+		// The stop path writes the page's `running: false`; a leftover `.stopped`
+		// marker is not read, so an unreadable one does not stand the subject down.
 		marker := fixture.stoppedMarker()
 		gomega.Expect(os.WriteFile(marker, []byte("garbage"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.Chmod(marker, 0o000)).To(gomega.Succeed())
@@ -232,6 +235,6 @@ var _ = ginkgo.Describe("the deliberate-end stop seam", func() {
 			_ = os.Chmod(marker, 0o600)
 		})
 
-		gomega.Expect(fixture.jsonStopped()).To(gomega.BeTrue())
+		gomega.Expect(fixture.jsonStopped()).To(gomega.BeFalse())
 	})
 })
