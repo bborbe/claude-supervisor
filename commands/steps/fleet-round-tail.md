@@ -15,7 +15,7 @@ When: every tick
 Measured 2026-10-30: the fleet round ran `manager-liveness --arm` twelve times across a window in which **no digest was written for 6h38m**, and no line of that round's output distinguished it from a complete one.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --check --subject "Fleet Manager" --branch fleet
+claude-wrapper manager-receipt --check --subject "Fleet Manager" --branch fleet
 ```
 
 It prints `INCOMPLETE ROUND — skipped: <step> — <why>` for every field that does not resolve to an artifact produced **this round**, and exits **11**; a full round prints nothing and exits **0**.
@@ -38,10 +38,10 @@ The sentinel reports on the round that printed it, and it dies with that round: 
 So `--check` also writes the skipped steps to `<slug>.debt` beside the receipt, and **`--start` deliberately does not touch that file**:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --debt --subject "Fleet Manager" --branch fleet
+claude-wrapper manager-receipt --debt --subject "Fleet Manager" --branch fleet
 ```
 
-It prints `debt: <step>` per open step and exits **12** while any step is owed, **0** when clear. ⚠️ **It also exits 2, and that is a third state — not a clear one.** `--debt` returns 2 when it cannot read the debt file or cannot write the verdict (`debt()`, `scripts/manager-receipt.py`), and it prints **nothing to stdout** in that case, only a reason to stderr. The `--debt && <leg>` chain fail-closes either way, but the render must not: see `commands/steps/output-shape.md` item 11, which branches on the exit code rather than on empty output for exactly this reason. The non-sweep drive leg chains it — `--debt && <leg>` in `commands/steps/drive.md` — so a round that owes a sweep cannot spend itself on the drive leg instead. (The keep-alive leg that also chained it was retired in v0.367.0, `0bfff171`.) `--only` scopes the exit code, never the record, so this check still sees the full debt. The debt is rewritten on every evaluation, so a round that does its work pays it simply by passing.
+It prints `debt: <step>` per open step and exits **12** while any step is owed, **0** when clear. ⚠️ **It also exits 2, and that is a third state — not a clear one.** `--debt` returns 2 when it cannot read the debt file or cannot write the verdict (`debt()`, `claude-wrapper manager-receipt`), and it prints **nothing to stdout** in that case, only a reason to stderr. The `--debt && <leg>` chain fail-closes either way, but the render must not: see `commands/steps/output-shape.md` item 11, which branches on the exit code rather than on empty output for exactly this reason. The non-sweep drive leg chains it — `--debt && <leg>` in `commands/steps/drive.md` — so a round that owes a sweep cannot spend itself on the drive leg instead. (The keep-alive leg that also chained it was retired in v0.367.0, `0bfff171`.) `--only` scopes the exit code, never the record, so this check still sees the full debt. The debt is rewritten on every evaluation, so a round that does its work pays it simply by passing.
 
 ⚠️ **`--debt` RE-EVALUATES the round in progress; it is not a read of the file alone.** This is load-bearing and it was a defect in the first cut. The gate sits at router rows 5 / 5b / 5c and the tail's `--check` at row 19, so a file-only read judges every round on the *previous* round's verdict: a round that had already swept would still be blocked by a debt it had paid, and the round that actually skipped would never be blocked at all — the exact inversion of what the gate is for. `--debt` therefore recomputes the skip set from the current receipt and the `.arms` ring (the same `_skips()` `--check` uses), rewrites the file with it, and only falls back to reading the file when the round cannot be judged at all — no receipt, or its window lapsed. Two consequences worth naming: a round that skips is blocked **on its own receipt**, which is the prevention; and a round that runs its legs but never its tail still records its own skip, because the gate is a writer too.
 
@@ -102,7 +102,7 @@ The head arm in `commands/steps/re-arm.md` is the round's only liveness write, s
 
 ⚠️ **`--beat tail` is load-bearing, not cosmetic.** `observed_period()` is a p90 capped at 2.5× the median, so two *unmarked* beats in one round make the gap population `[D, I−D]`, the median collapses to the smaller gap, and the cap lands below the round-to-round gap — a false `STALE` on every quiet round. `observed_period()` therefore counts **head beats only**, and the marker is the only honest discriminator: a tail sits wherever the round happened to end, so gap size cannot tell the two apart. **Do not drop the marker.**
 
-⚠️ **This beat does not pay the `re-arm` step.** `manager-receipt.py`'s `rearm_shape` counts **head beats only**, so a round that skipped its head arm still reports `skipped: re-arm` after this tail runs — the closing beat cannot clear that debt. That is deliberate: the debt exists to catch a round that never armed, and a closing beat is not an opening one.
+⚠️ **This beat does not pay the `re-arm` step.** `manager-receipt`'s `rearm_shape` counts **head beats only**, so a round that skipped its head arm still reports `skipped: re-arm` after this tail runs — the closing beat cannot clear that debt. That is deliberate: the debt exists to catch a round that never armed, and a closing beat is not an opening one.
 
 ⚠️ **This is the fleet round's only CONDITIONAL arm, and it is why there is no allow-list to copy.** The head arm arms unconditionally and reads no state at all, so the tail reads `--state` itself. Only `OK`, `STALE`, `UNARMED` and `INVALID` arm. `STOPPED`, `SLEEPING`, `WRONG-BRANCH` and an empty reading do not — `arm()` removes `<slug>.sleeping` unconditionally (`scripts/manager-liveness` § `arm`, `:1076`), so an unguarded tail arm would wake a date-gated subject mid-round. A `.stopped` subject needs no guard here: `arm()` never touches that marker (`:1002`) and only `--resume` clears it (`:1067`).
 
@@ -131,13 +131,13 @@ esac
 - **Close the round: stamp its end, so the round is measurable.** After the `--check` verdict, run:
 
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --finish --subject "Fleet Manager" --branch fleet
+  claude-wrapper manager-receipt --finish --subject "Fleet Manager" --branch fleet
   ```
 
   ⚠️ **Exit 13 means the round is still IN FLIGHT, not broken.** `--finish` refuses while the delegate has left no `~/.claude/state/fleet-handback/<round>.round` hand-back: an over-budget `--check` verdict is not a failed round, and stamping it closed is exactly how the 2026-11-18 overlap was made (round `1795010135` closed at 15:07:41 while its delegate ran until 15:22, recording a window 15 minutes short). On exit 13, **close nothing and start no new round — but still print the render, then end the turn.** ⚠️ **The render is not optional here:** this tail runs *after* the delegate returned (`commands/steps/round-dispatch.md`), so the round's payloads exist and its verdicts are the operator's only report — ending the turn early is the failure this file already forbids at row 12 (`Exit 12 means skip this leg, never end the round`). ⚠️ **Three states produce the absent hand-back, and this row sees only one of them:** the delegate RETURNED without writing it (the reachable case here — the round's work is done, so render it); its turn is GONE; or it is still running (unreachable from the tail, since the tail runs after the delegate returns). The next tick's `LAPSED` line names the recovery and the check that must precede it (`commands/steps/re-arm.md`). ⚠️ **A round whose delegate is GONE** is closed deliberately, and the reason is recorded on the receipt:
 
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --finish --subject "Fleet Manager" --branch fleet --force --reason "<why the delegate is gone>"
+  claude-wrapper manager-receipt --finish --subject "Fleet Manager" --branch fleet --force --reason "<why the delegate is gone>"
   ```
 
   ⚠️ **`--subject` is not optional here** — `--finish` refuses without it (argparse), so a recovery command copied without it exits 2 and closes nothing.
