@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -15,22 +16,32 @@ import (
 
 // The subject source's page reads must reach vault-api with the vault qualifier:
 // a goal or topic id can exist in more than one vault, and an unqualified read of
-// a colliding id is refused by vault-api (409 ambiguous_name).
+// a colliding id is refused by vault-api (409 ambiguous_name). The typed status
+// comes from the record endpoint; the body and members come from `/content`.
 var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 	var (
-		ctx      context.Context
-		server   *httptest.Server
-		requests []string
-		source   *VaultAPISubjectSource
+		ctx        context.Context
+		server     *httptest.Server
+		requests   []string
+		source     *VaultAPISubjectSource
+		rowStatus  int
+		rowPayload string
 	)
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		requests = nil
+		rowStatus = http.StatusOK
+		rowPayload = `{"status":"next"}`
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"frontmatter":{"status":"in_progress"},"body":"## Goals\n","members":[]}`))
+			if strings.HasSuffix(r.URL.Path, "/content") {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"frontmatter":{"status":"in_progress"},"body":"## Goals\n","members":[]}`))
+				return
+			}
+			w.WriteHeader(rowStatus)
+			_, _ = w.Write([]byte(rowPayload))
 		}))
 		source = &VaultAPISubjectSource{
 			Client: HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"},
@@ -44,12 +55,13 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 	ginkgo.It("sends the vault qualifier on a topic page read", func() {
 		_, found, err := source.Page(
 			ctx,
-			"/Users/bborbe/Documents/Obsidian/seibert-personal",
+			"/vaults/seibert-personal",
 			"23 Topics/Collaborative AI Workspace.md",
 		)
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/topics/Collaborative AI Workspace?vault=seibert-personal",
 			"/api/v1/topics/Collaborative AI Workspace/content?vault=seibert-personal",
 		}))
 	})
@@ -57,13 +69,47 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 	ginkgo.It("sends the vault qualifier on a goal page read", func() {
 		_, found, err := source.Page(
 			ctx,
-			"/Users/bborbe/Documents/Obsidian/private-personal",
+			"/vaults/private-personal",
 			"24 Goals/Colliding Goal.md",
 		)
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/goals/Colliding Goal?vault=private-personal",
 			"/api/v1/goals/Colliding Goal/content?vault=private-personal",
 		}))
+	})
+
+	ginkgo.It("carries the typed status from the row", func() {
+		doc, found, err := source.Page(
+			ctx,
+			"/vaults/private-personal",
+			"24 Goals/Colliding Goal.md",
+		)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(doc.Status).To(gomega.Equal("next"))
+		gomega.Expect(doc.Body).To(gomega.Equal("## Goals\n"))
+	})
+
+	ginkgo.It("returns the row read's error rather than an empty document", func() {
+		rowStatus = http.StatusInternalServerError
+		rowPayload = `{"error":"boom"}`
+
+		_, found, err := source.Page(
+			ctx,
+			"/vaults/private-personal",
+			"24 Goals/Colliding Goal.md",
+		)
+
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a path that is not a goal or topic page", func() {
+		_, found, err := source.Page(ctx, "/vaults/private-personal", "25 Tasks/Some Task.md")
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(requests).To(gomega.BeEmpty())
 	})
 })
