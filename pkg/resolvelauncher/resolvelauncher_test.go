@@ -56,6 +56,7 @@ func fixtureDeps(overrides map[string]string) resolvelauncher.Deps {
 		if err != nil {
 			return nil, false
 		}
+		raw = []byte(strings.ReplaceAll(string(raw), "<TESTDATA>", td))
 		var vaults []pkg.Vault
 		if err := json.Unmarshal(raw, &vaults); err != nil {
 			return nil, false

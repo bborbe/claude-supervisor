@@ -1,8 +1,8 @@
 [
   {
     "name": "v",
-    "path": "/Users/bborbe/Documents/workspaces/claude-supervisor-resolvelauncher/pkg/resolvelauncher/testdata/vault",
-    "claude_script": "/Users/bborbe/Documents/workspaces/claude-supervisor-resolvelauncher/pkg/resolvelauncher/testdata/scripts/cc-private",
-    "worker_launcher": "/Users/bborbe/Documents/workspaces/claude-supervisor-resolvelauncher/pkg/resolvelauncher/testdata/scripts/cc-private-deepseek"
+    "path": "<TESTDATA>/vault",
+    "claude_script": "<TESTDATA>/scripts/cc-private",
+    "worker_launcher": "<TESTDATA>/scripts/cc-private-deepseek"
   }
 ]
