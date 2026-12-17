@@ -101,6 +101,11 @@ func unstopSessionPID(
 		return errors.Wrap(ctx, err, "read live registry failed")
 	}
 	for _, entry := range entries {
+		select {
+		case <-ctx.Done():
+			return errors.Wrap(ctx, ctx.Err(), "unstop session pid cancelled")
+		default:
+		}
 		if entry.SessionID != sessionID || entry.PID == 0 {
 			continue
 		}
