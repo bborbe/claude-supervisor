@@ -247,17 +247,8 @@ func (s *RosterToolServer) planRestart(
 				"nor a manager/human session",
 		)
 	}
-	// A mode CHANGE is a genuine difference even when nothing on disk changed: the
-	// session comes back as a headless child instead of a tab (or the reverse), so the
-	// stale-load-path guard — which asks "would a restart reload identical code and buy
-	// nothing?" — does not apply. ⚠️ "Change" is measured against what the session is
-	// ACTUALLY running as (the registry entrypoint), NOT its recorded ledger mode: a tab
-	// whose task reads `mode: headless` was spawned headless and later resumed as a tab,
-	// so its recorded mode already says headless while it is in fact interactive — the
-	// conversion to headless IS a change there, and keying on the recorded mode would
-	// refuse exactly the population this exists for. An override that matches the
-	// session's actual mode is a no-op and still refuses; an unknown entrypoint cannot
-	// prove a change, so the guard stands.
+	// Skip stale-load-path only on a real mode change, measured against the session's
+	// running entrypoint — the rule and its rationale live on restartLoadPathStale.
 	actualMode := ""
 	switch strings.ToLower(strings.TrimSpace(entry.Entrypoint)) {
 	case "cli":
@@ -698,11 +689,12 @@ func resolveRestartMode(
 // time returns false — the guard fails open only when it cannot prove the
 // session is current, never on a guess.
 //
-// ⚠️ It is consulted for every restart that does NOT change the mode. `planRestart`
-// skips it only when the resolved mode genuinely differs from the session's recorded
-// mode (an override that flips headless↔interactive): the "nothing would load
-// differently" premise is false there. An override to the SAME recorded mode is a
-// no-op and is still refused, as is a carried restart.
+// ⚠️ It is consulted for every restart that does NOT change the session's running
+// mode. `planRestart` skips it only when the resolved mode differs from the mode the
+// session's registry `entrypoint` shows it is actually running in (`cli` → interactive,
+// `sdk-cli` → headless) — the "nothing would load differently" premise is false there.
+// An override that matches the running mode is a no-op and is still refused, as is a
+// carried restart; an unknown entrypoint cannot prove a change and is refused too.
 func (s *RosterToolServer) restartLoadPathStale(
 	ctx context.Context,
 	row *LedgerRow,

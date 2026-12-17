@@ -208,7 +208,9 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// Already running headless, so a carried restart changes nothing — the
+				// refusal is for the unchanged mode, not for an unknown entrypoint.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
