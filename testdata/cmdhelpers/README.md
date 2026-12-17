@@ -197,6 +197,14 @@ deliberately — never to make a failing Go test pass.
   compiled in (`pkg.KeeperDetail`), so they are a recorded deviation: the Go still fails
   closed on every reachable unresolved path (`cannot-tell`, missing `--vault`, nonexistent
   vault, missing subject, argparse errors).
+- **`goal-finish-report` (`capture_batch36.py`, `goal_finish_report.json`) — 14 cases,
+  exits {0, 1, 2}, one held out (index 8, the failing stand-down refusal).** Each case pins
+  the resolver answer (`keeper` + `declaring`), the subprocess responses (`subs`), the argv
+  the script ran (`commands`), stdout, stderr and exit code. The resolver and the two
+  subprocess calls (`manager-liveness --stop`, `vault-cli`) are stubbed exactly as the
+  Python suite does. Recorded deviation: the unreadable-page error's parenthetical is the
+  interpreter's `[Errno N] …` text in Python and the Go `os` error in Go, so both sides
+  normalise that parenthetical to `<ERR>`; the prefix, path and exit code are pinned.
 - **`orphan-candidates` (`capture_batch37.py`, `orphan_candidates.json`) — 14 cases, exits
   {0, 2}, one held out (index 7, the Hold-window pane exclusion).** Each case pins the task
   files (frontmatter + age), the fake `fleet-sessions` stdout (or failure), the hold store,

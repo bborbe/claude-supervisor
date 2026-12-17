@@ -239,10 +239,10 @@ arm says — which is why the topic row exists rather than the rule being restat
 ## A finished goal reports up, then stands its own session down
 
 When this round's subject goal has closed — `status: completed`, every box ticked — the goal
-manager's LAST act is `scripts/goal-finish-report.py`:
+manager's LAST act is `claude-wrapper goal-finish-report`:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/goal-finish-report.py" --vault "<vault-root>" --goal "<goal>"
+claude-wrapper goal-finish-report --vault "<vault-root>" --goal "<goal>"
 ```
 
 Its first five lines are always `report-to:` (`topic`, `fleet` or `cannot-tell`), `session:`,
