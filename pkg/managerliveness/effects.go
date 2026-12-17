@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -218,26 +217,6 @@ func (notWiredLister) LiveWorkers(context.Context, string) ([]string, bool) {
 // Go lister should pass it with WithWorkers; one that cannot gets a refusal rather
 // than a silent "no workers".
 func NewNotWiredLiveWorkers() LiveWorkerLister { return notWiredLister{} }
-
-// defaultPython is the interpreter the daemon's other script ticks use.
-const defaultPython = "/opt/homebrew/bin/python3"
-
-// pythonBinary resolves the interpreter: MANAGER_LIVENESS_PYTHON when set and
-// non-empty, else the daemon's own homebrew python, so on the laptop the result
-// does not depend on the caller's shell (a pyenv shim has no `-c` import path).
-// Only where that interpreter is absent (a Linux CI runner) does PATH decide.
-func pythonBinary() string {
-	if value := os.Getenv("MANAGER_LIVENESS_PYTHON"); value != "" {
-		return expandUser(value)
-	}
-	if _, err := os.Stat(defaultPython); err == nil {
-		return defaultPython
-	}
-	if path, err := exec.LookPath("python3"); err == nil {
-		return path
-	}
-	return defaultPython
-}
 
 // ---- identity registry ----
 

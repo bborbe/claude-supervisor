@@ -33,7 +33,7 @@ import (
 )
 
 // Label is the round's digest label. The three ASCII markers `DIGEST `, `sessions` and
-// `snapshot written:` are the shape `manager-receipt.py` reads a digest by, so none is
+// `snapshot written:` are the shape `manager-receipt` reads a digest by, so none is
 // optional.
 const Label = "snapshot written:"
 

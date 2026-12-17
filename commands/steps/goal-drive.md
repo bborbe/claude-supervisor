@@ -16,7 +16,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
   - **persist the leg's `Audit` block — the cache write, and the one act clause (1) delegates to you.** Clause (1) makes the write the caller's (*"The write is the caller's … let the caller persist them"*) and the leg holds no write tool, so the cache exists only if this step runs. It did not exist before: nothing in the tree wrote `<slug>.verdicts.json`, which is why a subject without one audited cold on every tick — measured 2026-09-30 22:58, **27 `task-auditor` dispatches, 0 cache hits, ~246k subagent tokens, 29 minutes** — while the leg's own return named the remedy.
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault-root>" --subject "<subject>" --write-verdicts <<'VERDICTS'
+    claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" --write-verdicts <<'VERDICTS'
     {"<task name>": {"verdict": "<ready|repairable|needs-you|unfixable|below-bar|reframe|stale|blocked>", "score": <int|null>, "content_key": "<the key its Audit block reported>", "reason": "<the auditor's own words — required on needs-you|unfixable|below-bar|reframe, omitted otherwise>", "audited_at": "<ISO8601>"}}
     VERDICTS
     ```
@@ -30,7 +30,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
     Write the report the leg returned — the one you reproduce under the table, `To open` / `To resume` / `Nudged` / `Not resumed` / `Escalated` and all — to `~/.claude/state/manager-receipts/<slug>.drive`, then record it:
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+    claude-wrapper manager-receipt \
       --record --topic "<subject>" --step drive --path ~/.claude/state/manager-receipts/<slug>.drive
     ```
 

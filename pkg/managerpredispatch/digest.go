@@ -1,0 +1,252 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerpredispatch
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+)
+
+var (
+	actionableBuckets     = []string{"ready-to-start"}
+	notActionableStatuses = map[string]bool{"completed": true, "aborted": true, "hold": true, "backlog": true}
+	actionableStatuses    = map[string]bool{"next": true, "in_progress": true}
+)
+
+func livenessChangeTerm(item *task) int {
+	if item.Liveness == livenessNone {
+		return 1
+	}
+	return 0
+}
+
+func (e *gateEnv) parkedNames(tracked []*task) []string {
+	names := []string{}
+	for _, item := range tracked {
+		if item.Liveness == livenessParked {
+			names = append(names, item.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (e *gateEnv) deferredNames(tracked []*task, now time.Time) []string {
+	names := []string{}
+	for _, item := range tracked {
+		state, _, err := pkg.DeferState(e.ctx, item.DeferDate, now)
+		if err == nil && state == pkg.DeferDeferred && item.Name != "" {
+			names = append(names, item.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func (e *gateEnv) digestOf(tracked []*task) string {
+	items := make([]*task, len(tracked))
+	copy(items, tracked)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	h := sha256.New()
+	for _, item := range items {
+		line := item.Name + "|" + item.Status + "|" + item.Phase + "|" + item.Session +
+			"|" + item.DeferDate + "|" + item.BlockedBy + "|" + item.Met +
+			"|" + item.Flag + "|" + item.FlagSetBy + "|" + item.ApprovedAt + "|" + item.Assignee +
+			"|" + strconv.Itoa(livenessChangeTerm(item)) +
+			"|" + strconv.Itoa(boolInt(item.Stuck)) +
+			"|" + strconv.Itoa(boolInt(e.isHeld(item.Session))) + "\n"
+		h.Write([]byte(line))
+	}
+	h.Write([]byte("--members--\n"))
+	for _, item := range items {
+		h.Write([]byte(item.Name + "\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (e *gateEnv) liveDigestOf(tracked []*task, now time.Time) string {
+	items := make([]*task, len(tracked))
+	copy(items, tracked)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	h := sha256.New()
+	for _, item := range items {
+		line := item.Name + "|" + strconv.Itoa(livenessChangeTerm(item)) +
+			"|" + strconv.Itoa(boolInt(item.Stuck)) +
+			"|" + strconv.Itoa(boolInt(e.isHeld(item.Session))) + "\n"
+		h.Write([]byte(line))
+	}
+	h.Write([]byte("--members--\n"))
+	for _, item := range items {
+		h.Write([]byte(item.Name + "\n"))
+	}
+	for _, name := range e.parkedNames(tracked) {
+		h.Write([]byte(name + "\n"))
+	}
+	for _, name := range e.deferredNames(tracked, now) {
+		h.Write([]byte(name + "\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// actionableSignature mirrors Python `actionable_signature`.
+func (e *gateEnv) actionableSignature(tracked []*task, now time.Time) []any {
+	deferred := map[string]bool{}
+	for _, name := range e.deferredNames(tracked, now) {
+		deferred[name] = true
+	}
+	out := []any{}
+	for _, item := range tracked {
+		status := strings.ToLower(strings.TrimSpace(item.Status))
+		if item.Name == "" || !actionableStatuses[status] {
+			continue
+		}
+		if deferred[item.Name] {
+			continue
+		}
+		out = append(out, []any{
+			item.Name,
+			status,
+			item.Flag,
+			item.FlagSetBy,
+			item.ApprovedAt,
+			item.Assignee,
+			strconv.Itoa(livenessChangeTerm(item)),
+			strconv.Itoa(boolInt(item.Stuck)),
+			strconv.Itoa(boolInt(e.isHeld(item.Session))),
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		left, _ := out[i].([]any)
+		right, _ := out[j].([]any)
+		for index := 0; index < len(left) && index < len(right); index++ {
+			ls, _ := left[index].(string)
+			rs, _ := right[index].(string)
+			if ls != rs {
+				return ls < rs
+			}
+		}
+		return len(left) < len(right)
+	})
+	return out
+}
+
+// actionableNames mirrors Python `actionable_names`.
+func (e *gateEnv) actionableNames(bucketSets any, tracked []*task, now time.Time) []string {
+	object, ok := bucketSets.(*jsonObject)
+	if !ok {
+		return []string{}
+	}
+	names := []string{}
+	seen := map[string]bool{}
+	for _, bucket := range actionableBuckets {
+		value, ok := object.get(bucket)
+		if !ok {
+			continue
+		}
+		rows, ok := value.([]any)
+		if !ok {
+			continue
+		}
+		for _, row := range rows {
+			text, ok := row.(string)
+			if !ok || strings.TrimSpace(text) == "" {
+				continue
+			}
+			if !seen[text] {
+				seen[text] = true
+				names = append(names, text)
+			}
+		}
+	}
+	sort.Strings(names)
+	if tracked == nil {
+		return names
+	}
+	byName := map[string]*task{}
+	for _, item := range tracked {
+		byName[item.Name] = item
+	}
+	deferred := map[string]bool{}
+	for _, name := range e.deferredNames(tracked, now) {
+		deferred[name] = true
+	}
+	live := []string{}
+	for _, name := range names {
+		row, ok := byName[name]
+		if !ok {
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(row.Status))
+		if notActionableStatuses[status] {
+			continue
+		}
+		if deferred[name] {
+			continue
+		}
+		live = append(live, name)
+	}
+	return live
+}
+
+func parkedReplayReason(stored any, now []string) *string {
+	if stored == nil {
+		message := "record predates the parked set — this replay cannot be trusted"
+		return &message
+	}
+	list, ok := stored.([]any)
+	if !ok {
+		message := "record's parked set is malformed — this replay cannot be trusted"
+		return &message
+	}
+	values := make([]string, 0, len(list))
+	for _, item := range list {
+		values = append(values, pyString(item))
+	}
+	sort.Strings(values)
+	sortedNow := append([]string(nil), now...)
+	sort.Strings(sortedNow)
+	if strings.Join(values, "\x00") != strings.Join(sortedNow, "\x00") {
+		message := "a row's owner moved live <-> parked since the stored table"
+		return &message
+	}
+	return nil
+}
+
+func deferReplayReason(stored any, now []string) *string {
+	if stored == nil {
+		message := "record predates the deferred set — this replay cannot be trusted"
+		return &message
+	}
+	list, ok := stored.([]any)
+	if !ok {
+		message := "record's deferred set is malformed — this replay cannot be trusted"
+		return &message
+	}
+	values := make([]string, 0, len(list))
+	for _, item := range list {
+		values = append(values, pyString(item))
+	}
+	sort.Strings(values)
+	sortedNow := append([]string(nil), now...)
+	sort.Strings(sortedNow)
+	if strings.Join(values, "\x00") != strings.Join(sortedNow, "\x00") {
+		message := "a row's defer came due or was set since the stored table"
+		return &message
+	}
+	return nil
+}

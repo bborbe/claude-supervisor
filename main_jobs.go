@@ -464,7 +464,9 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(),
+		registry,
+		newVaultAPILister(),
+		vaultAPI,
 		sweepgate.Config{
 			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
 			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
@@ -639,10 +641,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		AnswerTier: answerTierResolver{},
 	}
 	go func() {
 		defer stopDelivery()

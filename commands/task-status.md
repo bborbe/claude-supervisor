@@ -192,7 +192,7 @@ print(name, f'{t}/{t+o}')" "$SEC" "<page>"
 
 5. **Blocked-by-you jump list — only when the session is live and gated.** Resolve the
    owning session's pane through the shipped join and emit the one-line
-   `scripts/jump-link.py <PANEID>` output. **Never a hand-written URL** — the token lives in
+   `claude-wrapper jump-link <PANEID>` output. **Never a hand-written URL** — the token lives in
    a 0600 file, so a hand-built link is either broken or leaks it. No gate → no section.
 
 6. **Never fabricate state** — report only what the page and the readings row show this run.

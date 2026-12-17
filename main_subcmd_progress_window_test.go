@@ -20,7 +20,7 @@ import (
 )
 
 // Parity test for `progress-window`, asserted against the fixture captured from the
-// Python (`testdata/cmdhelpers/capture_batch26.py`) before deletion. Never regenerate it.
+// Python (`testdata/cmdhelpers/capture_batch31.py`) before deletion. Never regenerate it.
 
 type progressWindowCommit struct {
 	Message string            `json:"message"`

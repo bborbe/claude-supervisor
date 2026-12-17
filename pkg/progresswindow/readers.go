@@ -10,26 +10,28 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
+	osuser "os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
 var (
-	selfPattern   = regexp.MustCompile(`progress-window\.py\b.*--session`)
-	bashSink      = regexp.MustCompile(`\d*>\s*/dev/null|\d*>&\d`)
-	bashWrite     = regexp.MustCompile(`(^|[;&|(]\s*|\bthen\s+|\bdo\s+)(git\s+(commit|push|add|mv|rm|merge|rebase|reset|checkout|switch|tag|stash|worktree\s+add)|mv|rm|cp|mkdir|touch|tee|ln|install|npm\s+install|make|vault-cli\s+\S+\s+(set|complete|clear|add|approve))\b|>|\bsed\s+-i|\bperl\s+-\w*i`)
-	shaToken      = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
-	shaTokenFull  = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
-	boxToken      = regexp.MustCompile(`\b((?:SC|DoD)\d+)\b`)
-	pathToken     = regexp.MustCompile("`([^`\\s]*/[^`\\s]*)`")
-	checkboxStrip = regexp.MustCompile(`^-?\s*\[[ xX/]\]\s*`)
-	coverageToken = regexp.MustCompile(`^\[?((?:SC|DoD)\d+)\b\]?`)
+	selfPattern = regexp.MustCompile(`progress-window\.py\b.*--session`)
+	bashSink    = regexp.MustCompile(`\d*>\s*/dev/null|\d*>&\d`)
+	bashWrite   = regexp.MustCompile(`(^|[;&|(]\s*|\bthen\s+|\bdo\s+)(git\s+(commit|push|add|mv|rm|merge|rebase|reset|checkout|switch|tag|stash|worktree\s+add)|mv|rm|cp|mkdir|touch|tee|ln|install|npm\s+install|make|vault-cli\s+\S+\s+(set|complete|clear|add|approve))\b|>|\bsed\s+-i|\bperl\s+-\w*i`)
+	// Python's SHA_TOKEN is `\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b`;
+	// RE2 has no lookahead, so the letter+digit constraint is applied by findSHATokens
+	// and isSHAToken below.
+	shaToken     = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	shaTokenFull = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 )
 
 // Call is one transcript tool call.
@@ -57,6 +59,36 @@ func (c *Calls) Values() []*Call {
 		}
 	}
 	return out
+}
+
+// findSHATokens returns every SHA-shaped token carrying at least one letter a-f and one
+// digit 0-9, matching Python's SHA_TOKEN.findall.
+func findSHATokens(text string) []string {
+	var tokens []string
+	for _, token := range shaToken.FindAllString(text, -1) {
+		if hasHexLetterAndDigit(token) {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
+// isSHAToken reports whether token is a full SHA_TOKEN match (letter + digit included).
+func isSHAToken(token string) bool {
+	return shaTokenFull.MatchString(token) && hasHexLetterAndDigit(token)
+}
+
+func hasHexLetterAndDigit(token string) bool {
+	hasLetter, hasDigit := false, false
+	for _, r := range token {
+		if r >= 'a' && r <= 'f' {
+			hasLetter = true
+		}
+		if r >= '0' && r <= '9' {
+			hasDigit = true
+		}
+	}
+	return hasLetter && hasDigit
 }
 
 func pyStrerror(err error) string {
@@ -125,28 +157,41 @@ func loadTranscriptFile(path string, calls *Calls, first **time.Time) error {
 		return &UnknownError{Message: "transcript unreadable: " + path + " (" + pyStrerror(err) + ")"}
 	}
 	defer handle.Close()
-	scanner := bufio.NewScanner(handle)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
-	for scanner.Scan() {
-		record, ok := DecodeJSON(scanner.Text())
-		if !ok {
-			continue
+	// bufio.Reader mirrors Python's line iteration: no token-size cap, and every read
+	// error is surfaced instead of silently truncating the transcript.
+	reader := bufio.NewReader(handle)
+	for {
+		line, readErr := reader.ReadString('\n')
+		if len(line) > 0 {
+			processTranscriptLine(line, calls, first)
 		}
-		recordObj, ok := record.(*JSONObject)
-		if !ok || truthyJSON(recordObj.value("isSidechain")) {
-			continue
+		if readErr == io.EOF {
+			return nil
 		}
-		stamp, err := ParseTS(recordObj.value("timestamp"))
-		if err != nil || stamp == nil {
-			continue
+		if readErr != nil {
+			return &UnknownError{Message: "transcript unreadable: " + path + " (" + pyStrerror(readErr) + ")"}
 		}
-		if *first == nil || stamp.Before(**first) {
-			copied := *stamp
-			*first = &copied
-		}
-		processRecord(recordObj, stamp, calls)
 	}
-	return nil
+}
+
+func processTranscriptLine(line string, calls *Calls, first **time.Time) {
+	record, ok := DecodeJSON(line)
+	if !ok {
+		return
+	}
+	recordObj, ok := record.(*JSONObject)
+	if !ok || truthyJSON(recordObj.value("isSidechain")) {
+		return
+	}
+	stamp, err := ParseTS(recordObj.value("timestamp"))
+	if err != nil || stamp == nil {
+		return
+	}
+	if *first == nil || stamp.Before(**first) {
+		copied := *stamp
+		*first = &copied
+	}
+	processRecord(recordObj, stamp, calls)
 }
 
 func processRecord(record *JSONObject, stamp *time.Time, calls *Calls) {
@@ -288,7 +333,10 @@ func Git(root string, args ...string) (int, string) {
 	return code, string(out)
 }
 
-var topLevelCache = map[string]*string{}
+var (
+	topLevelMu    sync.Mutex
+	topLevelCache = map[string]*string{}
+)
 
 // Toplevel returns the git toplevel for a path, or nil.
 func Toplevel(path string) *string {
@@ -297,7 +345,10 @@ func Toplevel(path string) *string {
 	if err != nil {
 		abs = expanded
 	}
-	if cached, ok := topLevelCache[abs]; ok {
+	topLevelMu.Lock()
+	cached, ok := topLevelCache[abs]
+	topLevelMu.Unlock()
+	if ok {
 		return cached
 	}
 	here := abs
@@ -307,7 +358,9 @@ func Toplevel(path string) *string {
 		}
 		parent := filepath.Dir(here)
 		if parent == here {
+			topLevelMu.Lock()
 			topLevelCache[abs] = nil
+			topLevelMu.Unlock()
 			return nil
 		}
 		here = parent
@@ -322,16 +375,40 @@ func Toplevel(path string) *string {
 		}
 		result = &resolved
 	}
+	topLevelMu.Lock()
 	topLevelCache[abs] = result
+	topLevelMu.Unlock()
 	return result
 }
 
+// expandUser mirrors os.path.expanduser: bare "~", "~/..." and "~user/..." all expand,
+// and an unknown user leaves the path unchanged.
 func expandUser(path string) string {
-	if strings.HasPrefix(path, "~/") {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, path[2:])
+	if !strings.HasPrefix(path, "~") {
+		return path
 	}
-	return path
+	user, rest := "", ""
+	if slash := strings.IndexByte(path, '/'); slash >= 0 {
+		user, rest = path[1:slash], path[slash:]
+	} else {
+		user = path[1:]
+	}
+	if user == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			current, currentErr := osuser.Current()
+			if currentErr != nil || current.HomeDir == "" {
+				return path
+			}
+			home = current.HomeDir
+		}
+		return home + rest
+	}
+	account, err := osuser.Lookup(user)
+	if err != nil || account.HomeDir == "" {
+		return path
+	}
+	return account.HomeDir + rest
 }
 
 // Show returns the file content at a revision, or nil.
@@ -377,7 +454,7 @@ type Commit struct {
 // CommitsBetween returns commits in the window, oldest first.
 func CommitsBetween(root string, since, until time.Time, rel *string) ([]Commit, error) {
 	args := []string{"log", "--no-merges", "--format=%H\t%cI", "--since=" + ISO(since), "--until=" + ISO(until)}
-	if rel != nil {
+	if rel != nil && *rel != "" {
 		args = append(args, "--", *rel)
 	}
 	code, out := Git(root, args...)
@@ -428,12 +505,4 @@ func truthyJSON(value any) bool {
 	default:
 		return true
 	}
-}
-
-// pyJoin mirrors os.path.join for the absolute-rel edge case.
-func pyJoin(root, rel string) string {
-	if filepath.IsAbs(rel) {
-		return rel
-	}
-	return filepath.Join(root, rel)
 }

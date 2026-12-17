@@ -15,7 +15,6 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
-	"github.com/bborbe/claude-supervisor/pkg/exitrecord"
 	"github.com/bborbe/claude-supervisor/pkg/fleetcolours"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/liveworkers"
@@ -71,9 +70,6 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		},
 		FromTranscript: fromTranscript,
 		Ages:           func(registry Registry) map[string]*float64 { return defaultAges(registry, ages) },
-		ExitRecord: func(managers map[string]string, panes map[string]string, panesRead bool) any {
-			return exitrecord.LiveCoverage(exitrecord.Config{}, managers, panes, panesRead, clock())
-		},
 		// The transcript-fresh set is the INDEPENDENT half of the coverage assertion,
 		// so it is read from the transcript tree and never from the registry. It was a
 		// hardcoded empty map until 2026-12-13, which made the control (and `residual`)
@@ -85,6 +81,13 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		Heartbeat: defaultHeartbeat,
 		Now:       time.Now,
 	}
+}
+
+// ColourCensus returns `session id -> colour` from the colour census over the
+// SAME directories the board reads, or an empty map when nothing can be read.
+// An empty map is "not recorded", never "no managers".
+func ColourCensus(ctx context.Context) map[string]string {
+	return defaultColours(ctx)
 }
 
 // defaultColours runs the colour census over the SAME directories the board reads.

@@ -6,18 +6,21 @@ user-invocable: false
 
 # Readings
 
-When: every tick — take all seven readings (commands in the step)
+When: every tick — the gate decides; on NOCHANGE skip all but next-focus
 
-⚠️ **The gate is ADVISORY and it runs LAST — its command is at the END of this step, not here.** Take every reading in this file first, then run it. It never suppresses a reading: it prints the verdict and records the baseline for the next round. Order matters and is the whole point — written after the readings, a round whose readings failed is never recorded as seen.
+⚠️ **The gate runs FIRST and it ENFORCES the skip — of every reading whose output is a pure function of a hashed input, including the acting `service-guard --apply`, whose reopen is driven by the hashed per-service state.** Run it at the top of this step **with no mode flag and no `--save`** — the check is the gate's DEFAULT mode, and `--check` is not a flag (passing it is an unrecognised argument: exit `2`, which reads as fail-open on every round, so the skip never fires). Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)`, skip every reading below **except the next-focus consume and its block** (see below), and that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
 
+⚠️ **`next-focus` is NOT skippable, and that is deliberate.** Two things in its section are load-bearing beyond a render: `claude-wrapper next-focus-answer --consume` applies the operator's answers to plan-proposal cards (a WRITE, and the attention store is deliberately unhashed so a quiet round would never fire for it), and the Next focus block is declared **never omitted** by `commands/steps/output-shape.md` item 2 (a held round, an unreadable capacity and a refused read each have their own line precisely so a suppressed round cannot render as one of them). So on a `NOCHANGE` round the consume still runs and the block still renders; only the other readings skip.
+
+⚠️ **The digest now covers every input the readings render**, which is why the skip is safe where the parent's advisory gate could not skip. It hashes task pages, goal/topic/objective pages, the four current periodic plans, the manager-liveness records, the next-focus dismissals, the plugin state, the live session set and their entrypoints, each service's `OK`/`BREACH`/`UNKNOWN` state, the alert firing set, the capacity `held` state and the calendar day. **Saturation is the one excluded input, by design** — it is the registry-status churn the old gate's docstring named, and no leg acts on the ratio; a skipped round renders no saturation line and the next `CHANGE` round re-renders it. The full input table, and why the attention store is not an input to any reading, live in `scripts/fleet-readings-gate.py`'s docstring.
 
 ⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
 
 ⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0`.
 
-**Print the gate's own line beside the readings**, so a quiet round is still measurable: `readings: digest <CHANGE <reason>|NOCHANGE> (advisory)`.
+⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
 
-⚠️ **Why advisory and not a skip, stated here so it is not "fixed" back.** The digest covers task fields and the attention store. The readings below also render inputs it does **not** hash — plugin versions, registry status (saturation), `approved_at` (approved-not-started), goal pages (unarmed goals), the weekly plan (next-focus), service state (the **acting** service-guard `--apply`) and the keeper census. Skipping the block on `NOCHANGE` would silently suppress a change in any of those, and one of them acts. Widening the digest to cover them means hashing registry status, which churns every tick — so the gate would fire every round and save nothing. Until the input set is provably complete, nothing is skipped.
+⚠️ **`--save` is only ever passed on the SECOND invocation, after the readings.** Passing it at gate time would advance the baseline before the readings it authorised had rendered, and the parent's advisory form forbade it entirely, which made `NOCHANGE` unreachable.
 
 
 ## The plugin staleness reading — who is executing an old body
@@ -56,7 +59,7 @@ Every tick prints this line with the marker line:
     approved, not started: 3 · oldest 7h35m (Build claude-interactive)
       never started: 1 → open · orphaned: 2 → reopen
 
-Read it from `python3 $P/approved-not-started.py --tasks-dir "<vault>/<tasks-dir>"`. A row counts when its task-file frontmatter carries `approved_at` with a non-terminal `status` and no **live** `claude_session_id`. Rows waiting longer than one tick (**30 min, a script constant** — never a per-call flag, because two rounds disagreeing about the same row is the defect this line exists to remove) are listed beneath it with their class and their owning manager.
+Read it from `claude-wrapper approved-not-started --tasks-dir "<vault>/<tasks-dir>"`. A row counts when its task-file frontmatter carries `approved_at` with a non-terminal `status` and no **live** `claude_session_id`. Rows waiting longer than one tick (**30 min, a script constant** — never a per-call flag, because two rounds disagreeing about the same row is the defect this line exists to remove) are listed beneath it with their class and their owning manager.
 
 **The total is two populations, and the second line splits it.** *Never started* — no `claude_session_id` at all: nobody ever opened the row. *Orphaned* — a `claude_session_id` that names a session the registry does not hold live: the row was started and its worker died. Each is counted on its own predicate, never as the other's remainder, so the two sum to the total only while every row is classified — a mismatch is visible on the line rather than absorbed into a derived number (an unclassified row also renders as `unclassified` in the over-tick block); a row whose id is live counts in neither, because it is not in the total. Measured 2026-10-30: 81 of 122 rows were orphans, invisible as a class inside the single number. `--json` carries the same split as `never_started` and `orphaned`, and each row's `class`.
 
@@ -89,7 +92,7 @@ Every tick takes this reading; the block below is rendered as **Output shape ite
       2. ORB DE40 W43 Sunday Review … — <vault>/60 Periodic Notes/Weekly/2026-W43.md:79 — …
       left for the next round (cap 5)
 
-Read it from `python3 $P/next-focus.py --vault "<vault>" --tasks-dir "25 Tasks"`; `--tasks-dir` is **vault-relative** (default `25 Tasks`) — the script joins it to `--vault`, so pass the bare directory name; an absolute path is used as-is rather than joined. ⚠️ **Capacity: the script reads it itself** (`claude-wrapper worker-sessions --count`, `worker-target.py`), so a round reaching this reading first — it is router row 15, ahead of both the voice step at 17 and the render at 19 — passes nothing, and that is correct. `--live`/`--target` override it for a round that already holds the numbers (a later re-read of the table), and passing them is what keeps this block's head and Output shape item 1's `workers:` line from disagreeing. `--now <ISO>` pins the period. ⚠️ **It executes the vault's own `.claude/scripts/prometheus-alerts.sh`** — the operator's declared alert source, and the vault is worker-writable, so that is a deliberate trust boundary; a round that keeps its alert script outside the vault passes `--alerts-script <path>` and no vault content is executed. ⚠️ **Run it ONCE with `--json`**: that form carries both the rendered block (`render`) and the proposals' dedup keys and payloads (`proposed[].card_key`, `proposed[].payload`), so a card-posting round never needs a second invocation. **The script owns the parse, the tier order, the cap and the dedup key** — read the cap off the block it prints, never from this page, and never re-derive any of them at this call site. ⚠️ **One slot is reserved for the objective furthest below its stated share, and non-urgent proposals are capped per objective** — `RESERVED_SLOTS` and `CAP_PER_OBJECTIVE`, both config constants beside `CAP`. Read them off the block the script prints (`deficit <name>: +N.N%`, a `[reserved: furthest below]` marker, `withheld at the per-objective cap (n)`), never from this page, and never re-derive them here. A reserved slot the script could not fill (the furthest-below objective has no plan-tier candidate) prints a `note:` line — render it, never drop it. Read its header for the order and why it is what it is.
+Read it from `python3 $P/next-focus.py --vault "<vault>" --tasks-dir "25 Tasks"`; `--tasks-dir` is **vault-relative** (default `25 Tasks`) — the script joins it to `--vault`, so pass the bare directory name; an absolute path is used as-is rather than joined. ⚠️ **Capacity: the script reads it itself** (`claude-wrapper worker-sessions --count`, `claude-wrapper worker-target`), so a round reaching this reading first — it is router row 15, ahead of both the voice step at 17 and the render at 19 — passes nothing, and that is correct. `--live`/`--target` override it for a round that already holds the numbers (a later re-read of the table), and passing them is what keeps this block's head and Output shape item 1's `workers:` line from disagreeing. `--now <ISO>` pins the period. ⚠️ **It executes the vault's own `.claude/scripts/prometheus-alerts.sh`** — the operator's declared alert source, and the vault is worker-writable, so that is a deliberate trust boundary; a round that keeps its alert script outside the vault passes `--alerts-script <path>` and no vault content is executed. ⚠️ **Run it ONCE with `--json`**: that form carries both the rendered block (`render`) and the proposals' dedup keys and payloads (`proposed[].card_key`, `proposed[].payload`), so a card-posting round never needs a second invocation. **The script owns the parse, the tier order, the cap and the dedup key** — read the cap off the block it prints, never from this page, and never re-derive any of them at this call site. ⚠️ **One slot is reserved for the objective furthest below its stated share, and non-urgent proposals are capped per objective** — `RESERVED_SLOTS` and `CAP_PER_OBJECTIVE`, both config constants beside `CAP`. Read them off the block the script prints (`deficit <name>: +N.N%`, a `[reserved: furthest below]` marker, `withheld at the per-objective cap (n)`), never from this page, and never re-derive them here. A reserved slot the script could not fill (the furthest-below objective has no plan-tier candidate) prints a `note:` line — render it, never drop it. Read its header for the order and why it is what it is.
 
 **It is the round's answer to "what should the free slot do?".** The sweep classifies live sessions and never reads the pages the operator writes to rank work, so without this reading a free slot goes to whatever was filed last. Measured 2026-10-21: `grep -rln 'Next focus'` over the repo returned nothing — the capability did not exist, so every round chose blind.
 
@@ -165,7 +168,7 @@ fixes it.
 
 ## The manager-mode reading
 
-Every tick runs `python3 $P/census-manager-mode.py --vault "<vault>"` and prints its lines. It
+Every tick runs `attention-controller-census-manager-mode --vault "<vault>"` and prints its lines. It
 is the detector for `docs/fleet-surface.md` § Spawn a worker item 6's other half — *"A manager
 row never resumes headless"* — which that block states and this reading observes. It reads and
 never acts.
@@ -197,16 +200,32 @@ one `DEFECT` line — the reading's own result, so the round carries on and prin
 stderr rather than reporting a fleet with no headless managers. Render `2` as
 `manager-mode census: refused — <reason>`; a refusal and a clean fleet must never print the same.
 
-## The gate — run LAST, after every reading above
+## The gate — run FIRST (it decides), then `--save` LAST (it records)
+
+**1. Check — at the very top of this step, before any reading below:**
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
-  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
+  --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
+  --session "<this manager's session id>"
+  # add --alerts-script "<path>" ONLY when this round overrides next-focus's alert source
 gate_rc=$?
 ```
 
-⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+- `gate_rc=0` → print `readings: skipped (digest unchanged)`, **take none of the skippable readings above, and still run the next-focus consume + block** (see the header — it is never omitted). This is the skip; it is what the block's cost is measured against.
+- any other `gate_rc` (`10`, `2`, or unexpected) → take every reading above, then go to step 2. Every non-zero code fails **open**: a `CHANGE`, a refusal and a gate that crashed all leave the readings taken, and only a clean `NOCHANGE` skips.
 
-⚠️ **`--save` writes the baseline only here, after the readings.** Before this fix the step forbade `--save`, so `stored is None` always won, `NOCHANGE` was unreachable, and the comparison was dead overhead.
+**2. Save — after the readings have rendered:**
 
-**Every exit code leaves the readings taken.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`), `2` (refused) and any **unexpected** code — which prints `readings: gate failed (<rc>)` — all arrive after the readings have already run.
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+  --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
+  --session "<this manager's session id>" --save
+  # add --alerts-script "<path>" ONLY when this round overrides next-focus's alert source
+```
+
+⚠️ **Forward `--alerts-script` to BOTH invocations whenever this round overrides the alert source for `next-focus`** (its section below: a round keeping the script outside the vault passes it so no vault content is executed). The digest hashes the alert state and firing set it *renders* — a round that overrides the script for the reading but not for the gate hashes the vault default instead, so a real change in the overridden firing set would be skipped: the exact suppression class this gate exists to prevent.
+
+⚠️ **Pass `--frozen-crossing` on BOTH invocations when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+
+⚠️ **`--save` promotes the digest the check pass computed, not a re-derived one.** Saving a digest re-collected after the readings would record an input that moved during the round as already-seen, and the next round would then skip the state those readings never rendered. The gate writes the check-time digest to `<state>.pending` and `--save` promotes it.
