@@ -56,7 +56,7 @@ var parityEnvKeys = []string{
 	"FIXTURE_WEZTERM_FAIL", "FIXTURE_JUMP_OK", "CLAUDE_CODE_SESSION_ID",
 	"ATTENTION_STATE_DIR", "SESSIONS_DIR", "PROJECTS_DIR", "ATTENTION_WATCHER_DIR",
 	"WHO_NEEDS_ME_STATE_DIR", "SUPERVISOR_SESSIONS_DIR", "SUPERVISOR_START_CACHE",
-	"CLAUDE_WRAPPER_BIN",
+	"CLAUDE_WRAPPER_BIN", "SUPERVISOR_WRAPPER_URL",
 }
 
 // normalizeParity scrubs the temp root from both sides.
@@ -121,6 +121,45 @@ func startParityStore(store *parityStore) *httptest.Server {
 	return server
 }
 
+// startParityWrapper serves the fixture's pane listing and pane text through
+// the claude-wrapper pane routes.
+func startParityWrapper(root string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/api/1.0/panes" {
+			if os.Getenv("FIXTURE_WEZTERM_FAIL") != "" {
+				http.Error(writer, "mux not running", http.StatusInternalServerError)
+				return
+			}
+			raw, err := os.ReadFile(filepath.Join(root, "wezterm-list.json"))
+			if err != nil {
+				_, _ = writer.Write([]byte(`{"panes":[]}`))
+				return
+			}
+			var panes []json.RawMessage
+			if err := json.Unmarshal(raw, &panes); err != nil {
+				http.Error(writer, "bad listing", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"panes": panes})
+			return
+		}
+		if strings.HasPrefix(request.URL.Path, "/api/1.0/panes/") &&
+			strings.HasSuffix(request.URL.Path, "/text") {
+			trimmed := strings.TrimPrefix(request.URL.Path, "/api/1.0/panes/")
+			pane := strings.TrimSuffix(trimmed, "/text")
+			raw, err := os.ReadFile(filepath.Join(root, "gettext", pane+".txt"))
+			if err != nil {
+				http.Error(writer, "no such pane text", http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]string{"text": string(raw)})
+			return
+		}
+		http.NotFound(writer, request)
+	}))
+}
+
 // runParityCase replays one captured case against the Go port.
 func runParityCase(fixture parityFixture, test parityCase) (string, string, int) {
 	root := GinkgoT().TempDir()
@@ -149,6 +188,12 @@ func runParityCase(fixture parityFixture, test parityCase) (string, string, int)
 	}
 	restore := setParityEnv(test.Env, root, storeURL)
 	defer restore()
+	// The pane list and pane text come from the claude-wrapper pane routes; the
+	// fixture's fake `wezterm` bin/wezterm describes the same fixture files, so
+	// serve them here as the routes do.
+	wrapper := startParityWrapper(root)
+	defer wrapper.Close()
+	Expect(os.Setenv("SUPERVISOR_WRAPPER_URL", wrapper.URL)).To(Succeed())
 
 	argv := make([]string, len(test.Argv))
 	for index, arg := range test.Argv {

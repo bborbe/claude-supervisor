@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // This file supplies the wake's real readers: the WezTerm pane list, the session
@@ -21,7 +23,8 @@ import (
 // NO-PANE results in 24 h, every one `wezterm-unreadable`, while wakes minutes either
 // side succeeded — which is why `ResolvePane` retries rather than giving up on one read.
 const (
-	// DefaultWeztermBin is the terminal the pane reads and writes go through.
+	// DefaultWeztermBin is the legacy terminal name callers pass; the pane reads
+	// and writes go through the claude-wrapper pane routes now.
 	DefaultWeztermBin = "wezterm"
 	// DefaultSessionsRegistryDir is Claude Code's own session registry.
 	DefaultSessionsRegistryDir = "~/.claude/sessions"
@@ -33,24 +36,12 @@ const (
 	WakePaneReadTimeoutSeconds = 10
 )
 
-// weztermPane is one entry of `wezterm cli list --format json`.
-type weztermPane struct {
-	PaneID  int    `json:"pane_id"`
-	TTYName string `json:"tty_name"`
-}
-
-// NewWeztermPaneList reads every pane, or nil when the read failed.
-func NewWeztermPaneList(bin string) func(context.Context) []PaneInfo {
-	if bin == "" {
-		bin = DefaultWeztermBin
-	}
+// NewWeztermPaneList reads every pane through the claude-wrapper pane route, or
+// nil when the read failed.
+func NewWeztermPaneList(_ string) func(context.Context) []PaneInfo {
 	return func(ctx context.Context) []PaneInfo {
-		out, _, code, err := runScript(ctx, bin, "cli", "list", "--format", "json")
-		if err != nil || code != 0 {
-			return nil
-		}
-		var panes []weztermPane
-		if jsonErr := json.Unmarshal([]byte(out), &panes); jsonErr != nil {
+		panes, err := paneclient.FromEnv().List(ctx)
+		if err != nil {
 			return nil
 		}
 		infos := make([]PaneInfo, 0, len(panes))
@@ -118,32 +109,31 @@ func NewPIDTTY() func(context.Context, int) (string, bool) {
 	}
 }
 
-// NewPaneSender types one payload into a pane.
-func NewPaneSender(bin string) func(context.Context, string, string) (bool, string) {
-	if bin == "" {
-		bin = DefaultWeztermBin
-	}
+// NewPaneSender types one payload into a pane through the claude-wrapper pane
+// text route.
+func NewPaneSender(_ string) func(context.Context, string, string) (bool, string) {
 	return func(ctx context.Context, paneID, payload string) (bool, string) {
-		_, errText, code, err := runScript(ctx, bin, "cli", "send-text",
-			"--pane-id", paneID, "--no-paste", payload)
+		id, err := strconv.Atoi(paneID)
 		if err != nil {
-			return false, err.Error()
+			return false, "pane id " + paneID + " is not an integer"
 		}
-		if code != 0 {
-			return false, strings.TrimSpace(errText)
+		if err := paneclient.FromEnv().TypeText(ctx, id, payload); err != nil {
+			return false, err.Error()
 		}
 		return true, ""
 	}
 }
 
-// NewPaneTextReader reads a pane's recent output.
-func NewPaneTextReader(bin string) func(context.Context, string) string {
-	if bin == "" {
-		bin = DefaultWeztermBin
-	}
+// NewPaneTextReader reads a pane's recent output through the claude-wrapper pane
+// text route.
+func NewPaneTextReader(_ string) func(context.Context, string) string {
 	return func(ctx context.Context, paneID string) string {
-		out, _, code, err := runScript(ctx, bin, "cli", "get-text", "--pane-id", paneID)
-		if err != nil || code != 0 {
+		id, err := strconv.Atoi(paneID)
+		if err != nil {
+			return ""
+		}
+		out, err := paneclient.FromEnv().ReadText(ctx, id, false)
+		if err != nil {
 			return ""
 		}
 		return out
