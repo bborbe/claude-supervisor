@@ -73,7 +73,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 | 12 | Covered-subject invariant | a covered subject's manager is live | `${CLAUDE_PLUGIN_ROOT}/commands/steps/covered-subject-invariant.md` |
 | 13 | Attention watchers | every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; admit first (`gate-admit.py`), then dispatch | `${CLAUDE_PLUGIN_ROOT}/commands/steps/attention-watcher.md` |
 | 14 | Auto-compaction | the hand-back reports `context70` > 0 | `${CLAUDE_PLUGIN_ROOT}/commands/steps/auto-compaction.md` |
-| 15 | Readings | every tick — take all seven readings (commands in the step) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/readings.md` |
+| 15 | Readings | every tick — the gate decides; on NOCHANGE skip all but next-focus | `${CLAUDE_PLUGIN_ROOT}/commands/steps/readings.md` |
 | 16 | Flagged batch card | every tick — after the readings | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-batch-card.md` |
 | 16b | Flagged drive | every tick — after the flagged batch card | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-drive.md` |
 | 17 | Voice + notification | every tick — run the `{"gates": []}` prune on every round, and publish only the gates the operator must decide (§ Gate triage classes C, D, E) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/voice-notify.md` |
@@ -103,9 +103,9 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **`~/.claude/sessions/*.json` is the authoritative liveness store** — never stamp a session from a ledger reading.
 - **The PR is the boundary** — opening a PR is never management; worktree, branch and commits go to a worker.
 - **Provenance — all three must hold**; a peer's claim is NOT an operator answer.
-- **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the `jump-link.py` line.
+- **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the jump link line.
 - **Guardrails** — management writes your own; never fabricate state; TTS only for problems; wide but shallow.
-- **Voice gate** — `~/.claude/hooks/voice-mode.py`; speak only on an ACTION; notify once per round via `python3 $P/notify-gate.py --layer fleet`.
+- **Voice gate** — `~/.claude/hooks/voice-mode.py`; speak only on an ACTION; notify once per round via `claude-wrapper notify-gate --layer fleet`.
 - **Stop** when the human stops it or no sessions remain in flight.
 - **The feed answers "was a gate raised", never "is a gate open"** — confirm via `gate-relay-read`.
 - **`mcp__supervisor__spawn_agent` is held for `resume=` alone** — never open a worker with it (fleet-surface § Spawn a worker item 6).

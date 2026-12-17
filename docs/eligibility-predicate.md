@@ -78,7 +78,7 @@ reads; everything else is ignored.
 | `blocked_by` | Unresolved blockers, as a list | A non-empty list skips the row |
 | `refused` | The provenance verdicts this source computed | A non-empty list refuses the row |
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
-| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
+| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. vault-api **serves** the `running=true` list filter — measured 2026-12-14: `GET /api/v1/tasks?running=true` answers `200` in 10.9 ms with 150 items, all `running: true`, against 54.7 MB for the unfiltered list — so the source asks for it directly (`ListRunning`). The client falls back to filtering the unfiltered list (`runningFromFullList`) **only** when vault-api answers `400 unknown_filter`; a timeout, a 5xx or a transport error is a fault and is surfaced, never converted into a full download |
 
 **Every kind — task, goal and topic — is held by `running: false` alone.** The
 `.stopped` marker read is gone from the tick and from the by-name open:
@@ -108,9 +108,10 @@ this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
-opened is not reopened after a Stop until the flag sets `running` again. The
-stop-marker, stand-down and clear-flag steps are gone from the Go path, and so
-are its legacy `stopped`/`stop_date`/`.stopped` readers (this branch). ⚠️ That
+opened is re-marked running and reopened on the next tick while its flag still
+stands. The stop-marker, stand-down and clear-flag steps are gone from the Go
+path, and so are its legacy `stopped`/`stop_date`/`.stopped` readers (this
+branch). ⚠️ That
 is the **Go** stop path only: the Python readers named above — the task tier's
 `standdown-order.py` readers and `open-queue.py`'s `claude-wrapper
 manager-liveness --json` subject guard — still read the mark. Only the files and
@@ -136,20 +137,27 @@ because the row is already admitted.
 wins:
 
 ```
-refused → blocked → stopped → sleeping → held → liveness
+refused → blocked → sleeping → held → liveness
 ```
 
 - **refused** — a non-empty `refused` list (provenance, or `manager-row`).
 - **blocked** — a non-empty `blocked_by` list.
-- **stopped** — an explicit `running: false` (`RunningSet && !Running`), on every
-  kind. An absent `running` key does not reach this rung, so a newly flagged row
-  still opens.
 - **sleeping** — a future `.sleeping` instant.
 - **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
   then `deferred` for a future `defer_date`.
 - **liveness** — `ABSENT` is resumed; `none` with an empty `session_id` on a
   `task` is opened fresh; anything the predicate could not prove absent is left
   alone.
+
+⚠️ **There is no `running: false` rung.** A Stop writes `running: false` and leaves
+the flag alone, so the flag still says the row should be alive: the tick re-marks
+`running: true` before the open and the row reopens on the next tick. The rung
+that used to sit here could only ever have caught an operator-flagged row — an
+unflagged or agent-set-flagged row carrying `running: false` is refused at the
+first rung, because the source applies `refusalsFor` whenever the row is not
+running — so it held exactly the rows it was meant to reopen. A row whose stop
+must stick carries no operator flag (it is refused), or a `status: hold`, or a
+future `defer_date`.
 
 **The reopen condition:** a row is opened when it survives every rung above and
 either carries `running: true` with no live session, or is an operator-flagged

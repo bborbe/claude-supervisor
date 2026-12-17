@@ -20,7 +20,7 @@ So the accessor's contract:
 
 | the caller… | response | precedent |
 |---|---|---|
-| only renders the value | **degrade loudly** — name the failure, continue | `context-usage.py:155` — `⚠️ \`wezterm cli list\` unreadable — pane ids withheld` |
+| only renders the value | **degrade loudly** — name the failure, continue | `pkg/contextusage/report.go` — `⚠️ \`wezterm cli list\` unreadable — pane ids withheld` |
 | decides liveness or identity from it | **preserve `None`** and refuse to draw the conclusion | `jump-link.py:71` — returns `None`, docstring: *"a label is a nicety, not a gate"* |
 | already exits non-zero on failure | **refuse non-zero**, naming the transport | `who-needs-me.py:1291` — `if pmap is None: … sys.exit(1)` |
 
@@ -77,4 +77,4 @@ Ask of every new transport read, in order:
 3. **Is the caller's response the right one for what it does with the value** — degrade loudly, preserve `None`, or refuse non-zero?
 4. **Does the healthy-but-empty case still read as empty?** A fix that cannot tell empty from failed has traded a false zero for a false refusal.
 
-The walk in `scripts/transport-read-walk.py` enumerates the consumers mechanically — it starts from every `subprocess` call site and follows **callers** to closure, which is the direction that reaches a consumer holding no subprocess of its own. Its companion is a grep for the call shapes; the two are independent, and a read one reaches and the other misses is a disagreement worth resolving rather than averaging.
+The walk in `claude-wrapper transport-read-walk` (ported from `scripts/transport-read-walk.py`) enumerates the consumers mechanically — it starts from every `subprocess` call site and follows **callers** to closure, which is the direction that reaches a consumer holding no subprocess of its own. Its companion is a grep for the call shapes; the two are independent, and a read one reaches and the other misses is a disagreement worth resolving rather than averaging.

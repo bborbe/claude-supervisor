@@ -27,7 +27,7 @@
     "ledger_after": {
       "claims": {
         "private-personal/Some Task": {
-          "claimed_at": "2026-12-13T11:40:36Z",
+          "claimed_at": "2026-12-13T12:53:46Z",
           "goal": "A Goal",
           "key": "private-personal/Some Task",
           "manager": "Goal Manager",
@@ -39,7 +39,8 @@
         }
       },
       "version": 1
-    }
+    },
+    "held_out": false
   },
   {
     "name": "claim a goal owned by someone else",
@@ -66,7 +67,8 @@
     "stdout": "",
     "stderr": "refused private-personal/Some Task: goal 'A Goal' is owned by 'Other Manager', not 'Goal Manager'\n",
     "exit": 2,
-    "ledger_after": null
+    "ledger_after": null,
+    "held_out": true
   },
   {
     "name": "claim an unknown goal",
@@ -91,7 +93,8 @@
     "stdout": "",
     "stderr": "refused private-personal/Some Task: manager-for.py exited 2 (fleet UNKNOWN): no live manager for A Goal\n",
     "exit": 2,
-    "ledger_after": null
+    "ledger_after": null,
+    "held_out": false
   },
   {
     "name": "claim with an empty manager",
@@ -116,7 +119,8 @@
     "stdout": "",
     "stderr": "error: --manager is empty; a claim names its manager\n",
     "exit": 2,
-    "ledger_after": null
+    "ledger_after": null,
+    "held_out": false
   },
   {
     "name": "a failed assignee write rolls the claim back",
@@ -146,7 +150,8 @@
     "ledger_after": {
       "claims": {},
       "version": 1
-    }
+    },
+    "held_out": false
   },
   {
     "name": "a claim takes over a different manager's entry",
@@ -184,7 +189,7 @@
     "ledger_after": {
       "claims": {
         "private-personal/Some Task": {
-          "claimed_at": "2026-12-13T11:40:38Z",
+          "claimed_at": "2026-12-13T12:53:46Z",
           "goal": "A Goal",
           "key": "private-personal/Some Task",
           "manager": "Goal Manager",
@@ -196,7 +201,8 @@
         }
       },
       "version": 1
-    }
+    },
+    "held_out": false
   },
   {
     "name": "start records the worker session",
@@ -231,7 +237,8 @@
         }
       },
       "version": 1
-    }
+    },
+    "held_out": false
   },
   {
     "name": "start with no claim refuses",
@@ -250,7 +257,8 @@
     "stdout": "",
     "stderr": "refused private-personal/Some Task: no claim to start\n",
     "exit": 2,
-    "ledger_after": null
+    "ledger_after": null,
+    "held_out": false
   },
   {
     "name": "release a held claim",
@@ -277,7 +285,8 @@
     "ledger_after": {
       "claims": {},
       "version": 1
-    }
+    },
+    "held_out": false
   },
   {
     "name": "release an absent claim is not an error",
@@ -294,7 +303,8 @@
     "stdout": "no claim for private-personal/Some Task\n",
     "stderr": "",
     "exit": 0,
-    "ledger_after": null
+    "ledger_after": null,
+    "held_out": false
   },
   {
     "name": "list an empty ledger",
@@ -307,7 +317,8 @@
     "stdout": "task-claims: no claims\n",
     "stderr": "",
     "exit": 0,
-    "ledger_after": null
+    "ledger_after": null,
+    "held_out": false
   },
   {
     "name": "list renders every claim",
@@ -340,7 +351,8 @@
           "claimed_at": "2026-12-13T10:00:00Z"
         }
       }
-    }
+    },
+    "held_out": false
   },
   {
     "name": "list --json",
@@ -374,7 +386,49 @@
           "claimed_at": "2026-12-13T10:00:00Z"
         }
       }
-    }
+    },
+    "held_out": false
+  },
+  {
+    "name": "claim with no manager session id records null",
+    "args": [
+      "claim",
+      "--vault",
+      "/tmp/stubvault/private-personal",
+      "--task",
+      "Some Task",
+      "--manager",
+      "Goal Manager",
+      "--goal",
+      "A Goal",
+      "--round",
+      "r-1"
+    ],
+    "managers": {
+      "A Goal": "Goal Manager"
+    },
+    "seed": null,
+    "vault_cli_exit": 0,
+    "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
+    "stderr": "",
+    "exit": 0,
+    "ledger_after": {
+      "claims": {
+        "private-personal/Some Task": {
+          "claimed_at": "2026-12-13T12:53:47Z",
+          "goal": "A Goal",
+          "key": "private-personal/Some Task",
+          "manager": "Goal Manager",
+          "manager_session_id": null,
+          "round": "r-1",
+          "task": "Some Task",
+          "vault": "/tmp/stubvault/private-personal",
+          "worker_session_id": null
+        }
+      },
+      "version": 1
+    },
+    "held_out": false
   },
   {
     "name": "a vault path and a vault name key the same entry",
@@ -404,7 +458,7 @@
     "ledger_after": {
       "claims": {
         "private-personal/Some Task": {
-          "claimed_at": "2026-12-13T11:40:39Z",
+          "claimed_at": "2026-12-13T12:53:47Z",
           "goal": "A Goal",
           "key": "private-personal/Some Task",
           "manager": "Goal Manager",
@@ -416,7 +470,8 @@
         }
       },
       "version": 1
-    }
+    },
+    "held_out": false
   },
   {
     "name": "an unparseable ledger refuses rather than reading as empty",
@@ -429,6 +484,7 @@
     "stdout": "",
     "stderr": "refused: cannot read <LEDGER>: Expecting value: line 1 column 1 (char 0) (UNKNOWN, not empty)\n",
     "exit": 2,
-    "ledger_after": "UNPARSEABLE"
+    "ledger_after": "UNPARSEABLE",
+    "held_out": false
   }
 ]

@@ -120,17 +120,17 @@ Measured 2026-09-14: the live registry held 13 entries against 13 live processes
 
 ## The incident ledger
 
-Every worker blocker — a permission prompt, a question, a stall — is a record at `~/.claude/state/incidents/ledger.json`, written only by `scripts/incident-ledger.py` (`open | close | escalate | share | list | prune`). Override with `SUPERVISOR_INCIDENTS_LEDGER`.
+Every worker blocker — a permission prompt, a question, a stall — is a record at `~/.claude/state/incidents/ledger.json`, written only by `claude-wrapper incident-ledger` (`open | close | escalate | share | list | prune`). Override with `SUPERVISOR_INCIDENTS_LEDGER`.
 
 **An incident closes on a verified resume, never on a card close.** That is the whole point of the store, and it is why `close` requires `--resume-evidence`. A close is not a resolution: the attention store records `open` → `closed` as CLEARED with `answered_at` and `decision` unset and no answer routed (`attention-controller` `pkg/attention-store-attempt.go`), and `manager-attention-watch.py` emits `CLEARED` on a settle at `idle`, which is a transcript shape rather than proof the worker acted.
 
 | store | keyed by | lifetime | says |
 |---|---|---|---|
 | `claude-wrapper asked-ledger` | blocked session | pruned by age + liveness | who was **asked**, and who resolved the ask |
-| `scripts/drive-ledger.py` | session | per round | nudged / reaped / unverifiable **this round** |
+| `claude-wrapper drive-ledger` | session | per round | nudged / reaped / unverifiable **this round** |
 | **the incident ledger** | `incident:<session>:<kind>` | permanent | **which blocker, whose, since when, its deadline, and how it ended** |
 
-`claude-wrapper asked-ledger` does carry `resolved_by`, but only when the resolver differs from the asker, and neither it nor `drive-ledger.py` carries an outcome or a deadline — so neither can say whether the worker ever resumed. That gap, not a missing field, is why this is a third store.
+`claude-wrapper asked-ledger` does carry `resolved_by`, but only when the resolver differs from the asker, and neither it nor `claude-wrapper drive-ledger` carries an outcome or a deadline — so neither can say whether the worker ever resumed. That gap, not a missing field, is why this is a third store.
 
 ⚠️ **A stall is a duration, not an event, and it issues no attention card.** Its `detected_by` is the drive verdict that named it (`drive:<verdict>@<round>`), its `card_id` is empty at detection, and `SUPERVISOR_INCIDENT_STALL_ROUNDS` (default 2) is the threshold. Do not fabricate a card id to fill the field — a fabricated id is a join that never resolves and it reads as provenance.
 
@@ -145,7 +145,7 @@ Every worker blocker — a permission prompt, a question, a stall — is a recor
 .claude-plugin/plugin.json               plugin manifest
 (no .mcp.json)                           deliberately absent — the plugin declares no MCP server; sessions reach `supervisor` over the daemon's HTTP endpoint (`make check` fails if the file reappears)
 skills/supervising-workers/SKILL.md
-skills/open-items/SKILL.md               the operator-asks ledger — rules + /supervisor:open-items (script stays at scripts/open-items.py)
+skills/open-items/SKILL.md               the operator-asks ledger — rules + /supervisor:open-items (`claude-wrapper open-items`)
 skills/mcp-reconnect/SKILL.md            the reconnect decision — reconnect / restart / neither, per-outcome obligations, worker-may-not, and the verification step
 commands/{goal-spawn,fleet-workers,goal-answer,goal-drain}.md
 commands/{jump,who-needs-me}.md                  find and reach a session
@@ -185,23 +185,23 @@ docs/session-tiers.md                            session tiers + command → tie
 docs/subject-resolution.md                      the four-source subject chain the eight manager commands share
 claude-wrapper phase-precondition             its phase precondition as one verdict — `arm` / `run-gate` (operator-flagged subject at `todo`/`planning`: the manager runs the level's gate) / `refuse`
 pkg/open_tab.go                                  the topic manager ceiling check, in-process since 2026-12-10 (`scripts/topic-spawn.py` deleted) — the goal start gate and its refusals retired with the per-goal-manager slot
-scripts/topic-keepalive.py                       the topic tier's keep-alive — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
+pkg/topic_keepalive.go                           the topic tier's keep-alive (in-process in the wrapper's tick; `scripts/topic-keepalive.py` deleted 2026-12-16) — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
 scripts/topicless-goal-keepalive.py              the keeper for a goal manager whose goal no topic declares — answers `jump` / `resume` / `leave` / `absent` / `cannot-tell`, refuses a declared goal with `not-topicless`, never opens
 scripts/goal-finish-report.py                    a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`claude-wrapper manager-liveness --stop --branch goal`) before closing
 scripts/owner.py                                 THE ownership definition (`docs/session-tiers.md` § Keep-alive) as code — owner / not-owner / cannot-tell from session liveness + loop state; every keeper and filter resolves through it
 docs/voice-asks.md                               a voiced question is also a board card — rule + detector (canonical)
 docs/orphan-recovery.md                          stop + recreate a remote worker whose container or pod is gone (canonical)
 claude-wrapper voice-ask-pairing                 flags question `say`s with no `attention-ask.py post` within 60 s
-scripts/manager-predispatch.py                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/)
+claude-wrapper manager-predispatch                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/) — the Go subcommand `pkg/managerpredispatch`: staging/inspection, gate verdict modes (`--check`, `--print`, `--save`, `--predicate`) and the module API the Python callers load through `scripts/predispatch-api.py`
 scripts/plugin-version-census.py                 the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
-scripts/approved-not-started.py                  the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
+claude-wrapper approved-not-started             the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
 scripts/adopt-orphans.py                         adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session
 scripts/session-scope.py                         that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store)
 commands/read-guides.md                          load every guide in docs/
 scripts/{jump,who-needs-me}.py                   their helpers
-scripts/service-guard.py                         the fleet round's standing resource guard (fifth reading, router row 15) — `phys_footprint` + CPU per launchd service against `~/.claude/state/service-guard.json`; `--apply` reopens the owning row on a breach, never restarts
+claude-wrapper service-guard                     the fleet round's standing resource guard (fifth reading, router row 15) — `phys_footprint` + CPU per launchd service against `~/.claude/state/service-guard.json`; `--apply` reopens the owning row on a breach, never restarts
 scripts/keeper-census.py                         the sixth reading (router row 15) — every live session's keeper tier and every page's, against `docs/session-tiers.md` § Keep-alive; names each unkept / double-kept row and exits 1, posts one card per red episode, never acts
-scripts/declared-wait.py                         the shared `⏰ Ends:` reader — one home for the slot `fleet-board.py`, `manager-predispatch.py` and the fleet sweep all key on (the "fourth definition of idle" guard)
+scripts/declared-wait.py                         the shared `⏰ Ends:` reader — one home for the slot `fleet-board.py`, `manager-predispatch` and the fleet sweep all key on (the "fourth definition of idle" guard)
 scripts/observable-reprobe.py                    the `⏰ Ends:` observable probe — parses every PR a declaration names, asks `gh` whether each cleared, and prints `resumed` / `still-blocked` / `unprobeable`; clears only when EVERY named PR has, and never on an unreadable input
 scripts/wait-reprobe.py                          the round's join of declared waits to that probe — one row per declaring session, rendered as a `REPROBED` block; renders only, never resumes
 scripts/round-detectors.py                       the round's SC1/SC2 detectors in ONE call — `NO-CARD` (a parked ask with no live store card) and `ROUTING` (an ownerless `🔴 BLOCKED` closer → the subject's manager); builds the manager chain once, and only when a row needs routing
@@ -220,7 +220,6 @@ server/supervisor.mjs                    the DEPRECATED MCP server — drill scr
 server/policy.json                       bundled approval rules (see README § The approval policy)
 launchd/com.bborbe.fleet-keeper.plist    the fleet keeper — one tick a minute, no Claude session as its parent
 launchd/com.bborbe.rebase-agent.plist    the rebase agent
-launchd/com.bborbe.session-exit-daily.plist  the daily session exit
 docs/fleet-pusher.md                     the cheap wake cadence — now in-process in `bborbe/claude-wrapper`
 ```
 

@@ -34,8 +34,39 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 	return f.rows[kind], nil
 }
 
-func (f fakeVault) ListFields(_ context.Context, kind string, _ []string) ([]pkg.VaultAPIRow, error) {
-	return f.ListAll(context.Background(), kind)
+// ListFields serves the projection the way the server does — blanking every
+// field the request did not name. The anchor reads only a few fields of a row;
+// a field dropped from its projection list must fail here rather than arrive
+// empty in production and answer a terminal status, a stop or a defer wrongly.
+func (f fakeVault) ListFields(_ context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := wanted["id"]; !ok {
+			row.ID = ""
+		}
+		if _, ok := wanted["status"]; !ok {
+			row.Status = ""
+		}
+		if _, ok := wanted["claude_session_id"]; !ok {
+			row.SessionID = ""
+		}
+		if _, ok := wanted["defer_date"]; !ok {
+			row.DeferDate = ""
+		}
+		if _, ok := wanted["stopped"]; !ok {
+			row.Stopped = false
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
@@ -52,7 +83,7 @@ func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRo
 	return out, nil
 }
 
-func (f fakeVault) Page(_ context.Context, _, id string) (pkg.VaultAPIPage, error) {
+func (f fakeVault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
 	return f.pages[id], nil
 }
 
@@ -89,20 +120,22 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		ginkgo.Entry("hold is terminal", "hold", false),
 	)
 
-	// The task and goal/topic terminal sets differ: a goal on `hold` is parked with
-	// its manager still holding it, so it REFUSES — the opposite of a task's hold.
-	ginkgo.DescribeTable("a goal or topic page uses PAGE_TERMINAL",
+	// `hold` closes for a goal or topic too: it is the operator's park, not live
+	// work, and the row keeps its flag and its `running` field so the tick reopens
+	// it when the hold is lifted. `in_progress` and `next` still refuse.
+	ginkgo.DescribeTable("a goal or topic page uses PAGE_CLOSABLE",
 		func(kind, status string, wantOpen bool) {
 			anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
 				kind: {{ID: "p1", SessionID: "sid-1", Status: status}},
 			}}}
 			gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.Equal(wantOpen))
 		},
-		ginkgo.Entry("a goal on hold still refuses", "goal", "hold", true),
-		ginkgo.Entry("a topic on hold still refuses", "topic", "hold", true),
+		ginkgo.Entry("a goal on hold permits", "goal", "hold", false),
+		ginkgo.Entry("a topic on hold permits", "topic", "hold", false),
 		ginkgo.Entry("a goal completed permits", "goal", "completed", false),
 		ginkgo.Entry("a topic aborted permits", "topic", "aborted", false),
 		ginkgo.Entry("a goal in_progress refuses", "goal", "in_progress", true),
+		ginkgo.Entry("a topic next refuses", "topic", "next", true),
 	)
 
 	// The operator stand-down is `task_terminal()`'s fourth arm. A page carrying

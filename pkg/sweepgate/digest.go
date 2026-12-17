@@ -9,39 +9,101 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Digest is the sweep's change signal.
 //
-// ⚠️ This string is a cross-tool contract: the vault-side script and the
-// manager-predispatch port both compute it. A field added here silently changes
-// what "unchanged" means. For each task sorted by name it hashes
-// `<name>|<status>|<phase>|<session>|<progress_hash>|<liveness>|<0 or 1>\n`, then
-// the literal line `--members--\n`, then each name sorted followed by `\n`.
+// ⚠️ This string is a cross-tool contract, and it now DIFFERS from the pinned
+// reference by design — see docs/sweep-gate.md § Divergences. The reference
+// (`testdata/sweepgate/reference/sweep-gate.py`) is retained unedited as the
+// record of what was ported; this port is classification-keyed, mirroring
+// `claude-wrapper manager-predispatch`'s `digest_of` (changed 2026-12-09) so the two
+// gates in this system agree on what "unchanged" means.
 //
-// `liveness` defaults to `none` and `stuck` to false when the caller has not
-// enriched them (the fixture calls the digest before enrichment).
+// Per task, sorted by name:
+//
+//	<name>|<status>|<phase>|<session>|<defer_date>|<blocked_by>|<met>|
+//	<operator_flagged 0|1>|<stuck 0|1>|<declared_wait>\n
+//
+// then the literal line `--members--\n`, then each name sorted followed by `\n`.
+//
+// ⚠️ **Two inputs the reference hashes are deliberately ABSENT here, and each
+// bought a full round on a tick that changed nothing:**
+//
+//   - `progress_hash` — the `# Progress` body. Every worker page write and every
+//     manager bookkeeping write moves it, and it moves no classification, so it
+//     turned a bookkeeping write into a wake offer. Measured 2026-12-14 on the
+//     goal `Manager Token Overhead Falls and the Worker Share Rises`: **26 of 42
+//     gate ticks reported `CHANGE`** (20/hour) while only **5.4 wakes/hour**
+//     started a round, each costing ~7.1M main-thread tokens.
+//   - the raw `liveness` word — `live` and `parked` are both alive, so hashing the
+//     word made a worker merely starting or ending a turn move the digest.
+//     Measured 2026-09-30 on the pre-dispatch gate: three consecutive act legs
+//     returned identical decision sets at ~150k subagent tokens each, because the
+//     fleet's normal state is churn.
+//
+// ⚠️ **Measurement probe (task a867ceb9-76c3-403b-aada-44108dddc246): the
+// `liveness_dead` term is REMOVED from the digest, not merely collapsed.**
+// `liveness` is not hashed at all here, so `LIVE -> ABSENT` no longer moves the
+// digest while `live <-> parked` still does not. This is the controlled probe of
+// the suspect that session deaths drive the gate in a 66-session fleet; if the
+// measured `VERDICT change` share does not fall, the suspect is eliminated and
+// this term must be restored (or the next suspect tested).
+//
+// ⚠️ **`Stuck` is NOT the Progress clock.** It is `busy_since`-derived and stays a
+// separate input, so dropping `progress_hash` does not blind the stuck verdict: a
+// row going stuck still moves the digest.
+//
+// ⚠️ **The added inputs are what keeps this from missing a real change.**
+// `defer_date`, `blocked_by`, `met`, `operator_flagged` and `declared_wait` are all
+// classification inputs the reference never hashed, so on the reference a checkbox
+// tick, a defer coming due, a blocker being declared or an operator flag landing
+// woke nobody. `Met` is the rendered `n/m` string (or `—`), which is why it moves
+// on a tick but not on a prose-only Progress edit.
+//
+// ⚠️ **The first run after an UPGRADE reports one spurious CHANGE per subject, and
+// that is expected rather than a fault.** The stored record carries no version, so
+// every subject holding a pre-change digest compares unequal exactly once. Bounded
+// and fail-open — a CHANGE authorises a sweep, it never suppresses one — and
+// self-healing: the loop's own `--save` rewrites the digest in the new format on
+// its first tick.
+// ⚠️ **This is a pure function of an in-memory slice: no context, no I/O, no
+// blocking.** The two loops below take no `ctx.Done()` check on purpose — there is
+// nothing to cancel and no call that could hang, so a cancellation branch would be
+// dead code. `go-context/cancel-check-in-loop` flags them and is not applicable
+// here.
 func Digest(tasks []Task) string {
 	sorted := make([]Task, len(tasks))
 	copy(sorted, tasks)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	hash := sha256.New()
 	for _, task := range sorted {
-		liveness := task.Liveness
-		if liveness == "" {
-			liveness = "none"
-		}
 		stuck := 0
 		if task.Stuck {
 			stuck = 1
 		}
-		fmt.Fprintf(hash, "%s|%s|%s|%s|%s|%s|%d\n",
+		flagged := 0
+		if task.OperatorFlagged {
+			flagged = 1
+		}
+		fmt.Fprintf(hash, "%s|%s|%s|%s|%s|%s|%s|%d|%d|%s\n",
 			task.Name, task.Status, task.Phase, task.Session,
-			task.ProgressHash, liveness, stuck)
+			task.DeferDate, blockedByKey(task.BlockedBy), task.Met,
+			flagged, stuck, task.DeclaredWait)
 	}
 	hash.Write([]byte("--members--\n"))
 	for _, task := range sorted {
 		hash.Write([]byte(task.Name + "\n"))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// blockedByKey renders the declared blocker list order-insensitively, so a
+// reordering of the same blockers does not read as a change.
+func blockedByKey(blockedBy []string) string {
+	sorted := make([]string, len(blockedBy))
+	copy(sorted, blockedBy)
+	sort.Strings(sorted)
+	return strings.Join(sorted, " ")
 }

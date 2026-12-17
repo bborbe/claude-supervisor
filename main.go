@@ -207,6 +207,7 @@ type sweepGateFlags struct {
 	interval    *time.Duration
 	armed       *bool
 	gateVerdict *string
+	cpuprofile  *string
 }
 
 func registerSweepGateFlags() sweepGateFlags {
@@ -225,6 +226,8 @@ func registerSweepGateFlags() sweepGateFlags {
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
 		gateVerdict: flag.String("sweep-gate-gate-verdict", "",
 			"the gate's last stdout line, handed to the classify mode so a gate-level fail-open is reported once per distinct reason"),
+		cpuprofile: flag.String("sweep-gate-cpuprofile", "",
+			"write a CPU profile of the one-shot sweep-gate mode to this path; empty disables it"),
 	}
 }
 
@@ -517,6 +520,7 @@ func main() {
 		*f.fleetPusher.interval, *f.fleetPusher.watchInterval, *f.fleetPusher.watchMaxAge,
 		*f.fleetPusher.heartbeat, parkedGate, *f.stateDir, *f.keepalive,
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
+		*f.listen,
 	)
 
 	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
@@ -762,10 +766,7 @@ func installParkWaker(
 		// Wake the manager that MUST answer, not the spawner: the answer path
 		// refuses a non-tier caller, so the spawner's wake would leave the expected
 		// tier unwoken and strand the worker on the 15-minute deny.
-		ExpectedTier: &pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		ExpectedTier: answerTierResolver{},
 	})
 }
 
@@ -1254,6 +1255,7 @@ func startFleetFaces(
 	openPaths openScriptPaths,
 	daemonVault string,
 	sweepVaultPath string,
+	listen string,
 ) {
 	now, registry := libtime.NewCurrentDateTime(), pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
@@ -1264,7 +1266,7 @@ func startFleetFaces(
 	// command paths that resolve one session keep the raw reader: a cached "no row"
 	// there authorises a spawn or misroutes a command.
 	ledgerSnapshot := pkg.NewLedgerSnapshot(ledger, pkg.DefaultLedgerSnapshotTTL, now)
-	startBoardDelivery(supervisor, decider, attentionURL)
+	startBoardDelivery(supervisor, decider, attentionURL, sessions)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
 	go startA2AGatePoll(ctx, a2aManager)
@@ -1295,6 +1297,9 @@ func startFleetFaces(
 	// guard from it. Created here because this is the only scope that constructs
 	// both; either end works without it, falling back to the full scan.
 	taskIndex := &pkg.TaskIndexHolder{}
+	// Same loopback gate as the pprof surface: a debug route is withheld when
+	// the listener cannot be proven loopback.
+	handler.RegisterTaskIndexStatsIfLoopback(mux, listen, taskIndex)
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
@@ -1305,6 +1310,7 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
+	mux.Handle("/api/1.0/fleet-set-goal", handler.FleetSetGoal(rosterServer))
 	// A wrapper-child manager is closed only with no live workers: the spawn
 	// ledger's edge against the same liveness verdicts the manager reapers read.
 	liveWorkers := pkg.NewLiveSpawnedWorkers(
@@ -1338,7 +1344,10 @@ func startFleetFaces(
 		)
 	}, ledgerSnapshot, registry, now)
 
-	startHeartbeatPoster(ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor)
+	tabRecords := startTabRecordWriter(ctx, registry, supervisor, attentionURL)
+	startHeartbeatPoster(
+		ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor, tabRecords,
+	)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag,
@@ -1470,6 +1479,7 @@ func newRosterServer(
 	taskIndex *pkg.TaskIndexHolder,
 	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
+	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
@@ -1481,10 +1491,13 @@ func newRosterServer(
 		// CLOSED — an unreadable index must never authorise a resume it could not
 		// verify — so it is wired here, once, for the whole fleet face.
 		VaultAPI: vaultAPI,
-		Decider:    decider,
-		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
-		A2A:        a2aManager,
-		Spawner:    tabSpawner,
+		Decider:  decider,
+		Board:    board, // closes a settled answer's card
+		// The store's open set, unioned into pending_permissions so a park held
+		// by another daemon still lists. Cached briefly — a manager polls this.
+		OpenCards: pkg.NewCachedOpenCards(pkg.NewBoardOpenCards(board), 2*time.Second, nil),
+		A2A:       a2aManager,
+		Spawner:   tabSpawner,
 		// The operator's spawn mode: SUPERVISOR_SPAWN_MODE, then `spawn.mode` in
 		// ~/.config/claude-supervisor/config.json. Without it every spawn that
 		// omits `interactive` opens a tab regardless of the configured mode.
@@ -1517,8 +1530,8 @@ func newRosterServer(
 		TierRefusalRecorder: &pkg.FileRefusalRecorder{Path: pkg.TierRefusalRecordPath("")},
 		// The expected manager tier for a worker's park: answer_permission records
 		// which tier must answer and whether the caller is it (observation, not a
-		// gate — see RosterToolServer.AnswerTierScript).
-		AnswerTierScript: expandHome(pkg.DefaultAnswerTierScript),
+		// gate — see RosterToolServer.AnswerTier).
+		AnswerTier: answerTierResolver{},
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},
@@ -1562,6 +1575,7 @@ func mountOpenSurface(
 	)
 	executor := pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
 		Vaults:          vaults,
+		Pages:           pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		OwnVault:        rosterServer.OwnVault,
 		Registry:        registry,
 		Panes:           pkg.NewWeztermPaneJoiner(""),
@@ -1678,7 +1692,11 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", newVaultAPILister(), now),
+		Subject: pkg.NewSubjectStateReaderWithPages(
+			"", "", newVaultAPILister(),
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			now,
+		),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},

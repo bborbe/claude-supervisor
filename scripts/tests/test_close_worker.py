@@ -673,13 +673,14 @@ class TestCliRefusals(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertIn("would close", done.stdout)
 
-    def test_a_manager_close_writes_the_deliberate_end_marker(self):
-        """SC1: a close writes the `.stopped` stand-down marker at `--stop`'s path and shape.
+    def test_a_manager_close_records_the_stop_reset_epoch(self):
+        """SC1: a close records the stop's `.reset` epoch and writes no `.stopped` marker.
 
-        Without it a deliberately closed manager reads exactly like a crashed one — both an
-        `ABSENT` session with no marker — so the fleet reopens what the operator ended. The
-        registration is the manager's own subject record, the same source `owner.py` resolves
-        a session's loop from, so the marker is keyed exactly as the resolver reads it.
+        Without a stop record a deliberately closed manager reads exactly like a crashed one —
+        both an `ABSENT` session — so the fleet reopens what the operator ended. The stop path
+        writes no `.stopped` marker; the stop signal is the subject page's `running: false`,
+        cleared through the vault the registration names. The registration is the manager's own
+        subject record, the same source `owner.py` resolves a session's loop from.
         """
         self._registry(pid=999999, entrypoint="sdk-cli")
         self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
@@ -687,13 +688,47 @@ class TestCliRefusals(unittest.TestCase):
             json.dump({"subject": "Some Goal", "branch": "goal", "vault": "/v"}, fh)
         done = self._run()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertTrue(
+        self.assertFalse(
             os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped")),
             done.stdout + done.stderr,
         )
         self.assertTrue(
             os.path.exists(os.path.join(self.marker_state, "goal--some-goal.reset")),
             done.stdout + done.stderr,
+        )
+
+    def test_a_manager_close_clears_running_on_the_subject_page(self):
+        """The stop signal is the page's `running: false` — no `.stopped` marker."""
+        vault = os.path.join(self.tmp, "goal-vault")
+        os.makedirs(os.path.join(vault, "24 Goals"))
+        page = os.path.join(vault, "24 Goals", "Some Goal.md")
+        with open(page, "w", encoding="utf-8") as fh:
+            fh.write("---\nrunning: true\n---\n")
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        fake = os.path.join(bindir, "vault-cli")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "if len(sys.argv) > 1 and sys.argv[1] == 'config':\n"
+                "    print('[]')\n"
+                "    sys.exit(0)\n"
+                "p = %r\n"
+                "s = open(p, encoding='utf-8').read().replace('running: true', 'running: false')\n"
+                "open(p, 'w', encoding='utf-8').write(s)\n" % page
+            )
+        os.chmod(fake, 0o755)
+        self._registry(pid=999999, entrypoint="sdk-cli")
+        self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
+        with open(os.path.join(self.manager_dir, f"{SID}.json"), "w", encoding="utf-8") as fh:
+            json.dump({"subject": "Some Goal", "branch": "goal", "vault": vault}, fh)
+        done = self._run(bin_dir=bindir)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(page, encoding="utf-8") as fh:
+            self.assertIn("running: false", fh.read())
+        self.assertFalse(
+            os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped"))
         )
 
     def test_a_live_worker_blocks_a_manager_close(self):
@@ -1369,10 +1404,24 @@ class TestPageVerdict(unittest.TestCase):
         self.assertEqual(refusal, "task-not-terminal")
         self.assertIn("still holds it", detail)
 
-    def test_hold_is_not_a_goal_end_state(self):
-        """Unlike a task, a goal on `hold` is still its manager's — parked, not finished."""
-        refusal, _ = self._verdict(status="hold")
-        self.assertEqual(refusal, "task-not-terminal")
+    def test_hold_closes_for_goal_and_topic(self):
+        """A goal or topic on `hold` closes: it is the operator's park, not live work.
+
+        The row keeps its flag and its `running` field, so the flagged tick reopens it when
+        the hold is lifted — leaving the session alive only costs a fleet slot. Refusing it
+        was the dead branch: the tick offers the row as `reason=hold`, and a
+        `task-not-terminal` answer meant a held goal or topic was never auto-closed.
+        """
+        for kind in ("goal", "topic"):
+            with self.subTest(kind=kind):
+                self.assertIsNone(self._verdict(kind=kind, status="hold"))
+
+    def test_live_statuses_still_refuse(self):
+        """`hold` closing must not widen to the statuses that mean work is in flight."""
+        for status in ("in_progress", "next", "backlog", "planning", ""):
+            with self.subTest(status=status):
+                refusal, _ = self._verdict(status=status)
+                self.assertEqual(refusal, "task-not-terminal")
 
     def test_completed_and_aborted_pass(self):
         self.assertIsNone(self._verdict(status="completed"))

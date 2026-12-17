@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
@@ -84,7 +86,7 @@ type OwnershipProbes struct {
 // DefaultOwnershipProbes wires the probes the daemon already runs.
 func DefaultOwnershipProbes() OwnershipProbes {
 	return OwnershipProbes{
-		SessionVerdict: NewSessionLivenessProbe(SessionLivenessScript),
+		SessionVerdict: NewInProcessSessionLivenessProbe(DefaultOracleProbeSources("", libtime.NewCurrentDateTime())),
 		LoopState:      NewLoopStateProbe(NewInProcessManagerLiveness()),
 		Registration:   ManagerRegistration,
 		PageLister:     VaultAPIClientFromEnv(DefaultVaultAPIURL),
@@ -481,4 +483,112 @@ func vaultRelativePath(vault string, path string) string {
 		return filepath.ToSlash(path)
 	}
 	return filepath.ToSlash(rel)
+}
+
+// FellThrough records one goal whose own rung did not decide, in declaration
+// order — what a caller needs to NAME the dangling link, stood-down manager or
+// never-armed subject it walked past.
+type FellThrough struct {
+	Goal string
+	Own  Ownership
+}
+
+// KeeperDetail returns the tier that keeps a row, the rung that decided it, and
+// the goals whose own rung fell through, in declaration order.
+//
+// The chain is goal manager → declaring topic → the task's own topic → fleet.
+// A goal's own manager wins even when no topic manager is running, which is why
+// the goal rung is read before the topic rung.
+//
+// ⚠️ **`cannot-tell` stops the walk at its rung — except `HANDS_UP`.** Only a
+// cause that proves no keeper is running (`loop-unarmed`, `loop-wrong-branch`)
+// continues; every other `cannot-tell` is an unmeasurable or deliberately
+// not-running manager, and walking up would put a second keeper on a row that
+// may already have one.
+func KeeperDetail(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goals []string,
+	taskTopics []string,
+	directory string,
+	topicsDir string,
+) (string, *Ownership, []FellThrough) {
+	probes = probes.withDefaults()
+	fell := []FellThrough{}
+	for _, goal := range goals {
+		own := PageOwnership(ctx, probes, vault, goal, "goal", directory)
+		if own.IsOwner() || (own.IsCannotTell() && !containsString(handsUpReasons, own.Reason)) {
+			return "goal", &own, fell
+		}
+		fell = append(fell, FellThrough{Goal: goal, Own: own})
+	}
+	for _, goal := range goals {
+		topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+		if why != "" {
+			own := Ownership{OwnershipCannotTell, "topic-unreadable", SessionVerdictNone, SessionVerdictNone, "", why}
+			return "topic", &own, fell
+		}
+		if topic == "" {
+			continue
+		}
+		own := PageOwnership(ctx, probes, vault, topic, "topic", topicsDir)
+		if own.IsOwner() || own.IsCannotTell() {
+			return "topic", &own, fell
+		}
+	}
+	for _, topic := range taskTopics {
+		own := PageOwnership(ctx, probes, vault, topic, "topic", topicsDir)
+		if own.IsOwner() || own.IsCannotTell() {
+			return "topic", &own, fell
+		}
+	}
+	return "fleet", nil, fell
+}
+
+// KeeperFor returns only the tier that keeps a row (see KeeperDetail).
+//
+// ⚠️ The tier alone cannot say whether its rung was measurable: a `cannot-tell`
+// rung answers its own tier, which is the safe reading for every tier ABOVE it
+// and the wrong one for a caller that would act AS that tier. Such a caller
+// reads KeeperDetail and checks the rung's IsCannotTell.
+func KeeperFor(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goals []string,
+	taskTopics []string,
+	directory string,
+	topicsDir string,
+) string {
+	tier, _, _ := KeeperDetail(ctx, probes, vault, goals, taskTopics, directory, topicsDir)
+	return tier
+}
+
+// KeeperAbove returns the manager ABOVE a goal — its declaring topic, else the
+// fleet. The goal's OWN rung is deliberately excluded: this answers "who does a
+// finished goal manager report to", and a report to itself is no report.
+//
+// ⚠️ A `cannot-tell` topic is returned rather than skipped: an undecidable read
+// must not silently become "report to the fleet" when a live topic may exist.
+func KeeperAbove(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goal string,
+	topicsDir string,
+) (string, *Ownership) {
+	probes = probes.withDefaults()
+	topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+	if why != "" {
+		own := Ownership{OwnershipCannotTell, "topic-unreadable", SessionVerdictNone, SessionVerdictNone, "", why}
+		return "topic", &own
+	}
+	if topic != "" {
+		own := PageOwnership(ctx, probes, vault, topic, "topic", topicsDir)
+		if own.IsOwner() || own.IsCannotTell() {
+			return "topic", &own
+		}
+	}
+	return "fleet", nil
 }

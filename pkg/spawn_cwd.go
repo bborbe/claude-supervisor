@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 // Vault is one entry of `vault-cli config list --output json`.
@@ -409,6 +410,74 @@ var launcherCommentLine = regexp.MustCompile(`(?m)^[ \t]*#.*$`)
 // itself rather than being mistaken for a reference.
 var launcherModelReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$|^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 
+// ResolveLauncherPath returns the absolute path of the executable a launcher
+// names, or "" when it cannot be resolved.
+//
+// A bare name is looked up through PATH, the same rule LauncherModel follows, so
+// the script a headless child is exec'd through is the one its model was read
+// from. A path is checked for being an executable file. "" rather than an error:
+// a headless spawn whose launcher cannot be resolved keeps the bare-`claude`
+// path it always had, which is a degraded child, not a refused one.
+func ResolveLauncherPath(launcher string) string {
+	launcher = strings.TrimSpace(launcher)
+	if launcher == "" {
+		return ""
+	}
+	resolved, err := exec.LookPath(launcher)
+	if err != nil {
+		return ""
+	}
+	absolute, err := filepath.Abs(resolved)
+	if err != nil {
+		return ""
+	}
+	return absolute
+}
+
+// launcherPermissionModeCarrier is the variable a cc-* launcher reads as its
+// --permission-mode override (bborbe/scripts v0.23.0 and later).
+const launcherPermissionModeCarrier = "CC_PERMISSION_MODE"
+
+// launcherPermissionModeReference matches a shell expansion of the carrier
+// (`$CC_PERMISSION_MODE` or `${CC_PERMISSION_MODE…}`), so the bare name in prose
+// does not count as reading it.
+var launcherPermissionModeReference = regexp.MustCompile(`\$\{?` + launcherPermissionModeCarrier + `\b`)
+
+// ExecLauncherPath returns the launcher a headless child may be exec'd through,
+// or "" when the child must keep the bare-`claude` path.
+//
+// On top of ResolveLauncherPath, the script must expand CC_PERMISSION_MODE
+// outside a comment line — the same comment strip ParseLauncherModel applies,
+// so `# CC_PERMISSION_MODE not supported yet` does not pass. A launcher that ignores it starts its worker in its own
+// default (`auto`) while the wrapper reports the mode it resolved — the
+// accepted-and-quietly-ignored class this repo refuses — so such a launcher is
+// not exec'd. Each fallback is logged as a warning: it is a degraded worker the
+// operator should see, not routine noise.
+func ExecLauncherPath(launcher string) string {
+	resolved := ResolveLauncherPath(launcher)
+	if resolved == "" {
+		if strings.TrimSpace(launcher) != "" {
+			glog.Warningf("launcher %q is not an executable on PATH; headless child falls back to bare claude", launcher)
+		}
+		return ""
+	}
+	// #nosec G304 -- the path is the operator's own launcher, resolved from vault-cli config.
+	raw, err := os.ReadFile(resolved)
+	if err != nil {
+		glog.Warningf("launcher %q cannot be read (%v); headless child falls back to bare claude", resolved, err)
+		return ""
+	}
+	code := launcherCommentLine.ReplaceAllString(string(raw), "")
+	if !launcherPermissionModeReference.MatchString(code) {
+		glog.Warningf(
+			"launcher %q does not read %s, so it would ignore the wrapper's permission mode; headless child falls back to bare claude",
+			resolved, launcherPermissionModeCarrier,
+		)
+		return ""
+	}
+	return resolved
+}
+
 // LauncherModel reads a launcher script and returns its model, or "".
 //
 // No error return: a missing or unreadable launcher is a MISSING MODEL, not a
@@ -450,6 +519,36 @@ type VaultTaskRows interface {
 	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
 }
 
+// VaultTaskRowsProjected is the optional narrow half of VaultTaskRows: a
+// vault-scoped list narrowed to the named JSON fields.
+//
+// It is an optional interface rather than a second method on VaultTaskRows
+// because every test fake in the tree implements VaultTaskRows, and a fake that
+// cannot project simply does not satisfy this one — taskRowByTitle then falls
+// back to ListVault. HTTPVaultAPIClient satisfies it.
+type VaultTaskRowsProjected interface {
+	ListVaultFields(
+		ctx context.Context,
+		kind string,
+		vault string,
+		fields []string,
+	) ([]VaultAPIRow, error)
+}
+
+// taskRowLookupFields are the row fields every taskRowByTitle caller reads: the
+// title the lookup matches, the status the resume guard checks, the session id
+// it compares, and the launcher the headless spawn resolves. Measured
+// 2026-12-14: private-personal's task list is 13.98 MB full and 3.55 MB
+// projected to these six fields.
+var taskRowLookupFields = []string{
+	"id",
+	"title",
+	"status",
+	"vault",
+	"claude_session_id",
+	"launcher",
+}
+
 // taskRowByTitle returns the row whose title matches task.
 //
 // The spawn body carries the task TITLE, never a path, so the title is the only
@@ -471,7 +570,13 @@ func taskRowByTitle(
 	if rows == nil {
 		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
 	}
-	list, err := rows.ListVault(ctx, "task", vault)
+	var list []VaultAPIRow
+	var err error
+	if projected, ok := rows.(VaultTaskRowsProjected); ok {
+		list, err = projected.ListVaultFields(ctx, "task", vault, taskRowLookupFields)
+	} else {
+		list, err = rows.ListVault(ctx, "task", vault)
+	}
 	if err != nil {
 		return VaultAPIRow{}, false, err
 	}
@@ -619,9 +724,18 @@ type taskIndexFromRows struct {
 // silent behaviour change on the one path this guard exists for. A duplicated id
 // is therefore an index MISS and the scan decides, exactly as it does today.
 func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
+	// Size the map by the rows that actually carry a session id. Most task rows
+	// are never opened, so a capacity of len(rows) allocates buckets for entries
+	// the loop then skips: measured 9.11 MiB retained by this index on the
+	// 2026-12-17 01:03:01 profile of pid 53635 (v0.514.0, inuse_space 97.83 MiB).
+	withSession := 0
+	for _, row := range rows {
+		if strings.TrimSpace(row.SessionID) != "" {
+			withSession++
+		}
+	}
 	index := &taskIndexFromRows{
-		bySession:  make(map[string]TaskRef, len(rows)),
-		duplicated: map[string]struct{}{},
+		bySession: make(map[string]TaskRef, withSession),
 	}
 	for _, row := range rows {
 		id := strings.TrimSpace(row.SessionID)
@@ -629,6 +743,9 @@ func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
 			continue
 		}
 		if _, seen := index.bySession[id]; seen {
+			if index.duplicated == nil {
+				index.duplicated = map[string]struct{}{}
+			}
 			index.duplicated[id] = struct{}{}
 			continue
 		}

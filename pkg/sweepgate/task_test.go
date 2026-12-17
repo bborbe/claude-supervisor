@@ -9,7 +9,9 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -145,6 +147,20 @@ var _ = ginkgo.Describe("hashes progress and counts checkboxes", func() {
 			To(gomega.Equal("- entry one"))
 	})
 
+	// The returned tail must not share the page body's backing array: a substring
+	// would pin the whole page body in the flagged-tick row snapshot (measured
+	// 29.93 MiB of retained task page bodies on v0.499.0, profile 11:52:25).
+	ginkgo.It("clones ProgressTail out of the page body so the body is not pinned", func() {
+		body := "# Progress\n\n" + strings.Repeat("x", 1<<20) + "\n- last line\n"
+		tail := ProgressTail(body)
+		gomega.Expect(tail).To(gomega.Equal("- last line"))
+		lo := uintptr(unsafe.Pointer(unsafe.StringData(body)))
+		hi := lo + uintptr(len(body))
+		ptr := uintptr(unsafe.Pointer(unsafe.StringData(tail)))
+		gomega.Expect(ptr >= lo && ptr < hi).To(gomega.BeFalse(),
+			"the tail must not point into the page body's backing array")
+	})
+
 	ginkgo.It("hashes every change inside the Progress section, and only there", func() {
 		cases := []struct {
 			name   string
@@ -232,7 +248,7 @@ var _ = ginkgo.Describe("spawnMode", func() {
 })
 
 // A name carrying an apostrophe is written by the vault as a YAML single-quoted
-// scalar with the apostrophe doubled (`''`). Read verbatim, the target matches no
+// scalar with the apostrophe doubled (`”`). Read verbatim, the target matches no
 // page and the row is silently dropped — so every shape must be unescaped.
 var _ = ginkgo.Describe("unescapes YAML's doubled apostrophe in every shape", func() {
 	ginkgo.It("reads a block-list item", func() {

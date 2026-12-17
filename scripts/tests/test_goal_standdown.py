@@ -8,20 +8,21 @@ verdict.
 
 Each case guards one claim:
 
-  * **the stamp writes the stop keys** — `stopped`, `running: false` and `stop_date`.
-    `running` is the preferred stand-down the readers now honour; `stopped` is what the
-    wrapper's flagged tick falls back to.
-  * **a goal row's `stopped` is what makes it un-resumable** — the whole reason the
-    field exists (the tick already checks `row.Stopped`; it was starved of input for
-    goals). A script that wrote only the state file would leave the defect.
+  * **the stamp clears `running`** — `running: false` is the stop signal; no
+    `stopped`/`stop_date` field is written (the legacy pair is removed only by
+    `--clear`).
+  * **a goal row's `running: false` is what makes it stopped** — the key the
+    page-preferring readers honour; the legacy `stopped` pair is still read as a
+    fallback.
   * **an unreadable goal list is `cannot-tell`, never `no-goal`** — the third state.
   * **a stopped goal still resolves** — `goal list` retires it by design, so the
     resolution falls back to `goal show`, which uses the same lookup the writers do.
     This is the `--clear`-cannot-find-what-`--subject`-stamped defect.
   * **`--vault` takes a name or a path** — `vault-cli` matches a registry name only, so
     a path is translated here and an unregistered path is a usage error.
-  * **`--check` writes nothing** — the read-only mode.
-  * **`--clear` removes both keys**, and a clear that cannot run is reported, not
+  * **`--check` writes nothing** — the read-only mode; it reads `running: false` as
+    stopped (with `running: true` outranking a stale `stopped: true`).
+  * **`--clear` removes the stop fields**, and a clear that cannot run is reported, not
     swallowed.
 """
 
@@ -90,17 +91,15 @@ class GoalStanddownTest(unittest.TestCase):
 
     # -- stamp ------------------------------------------------------------
 
-    def test_the_stamp_writes_the_stop_keys_and_running_false(self):
+    def test_the_stamp_clears_running_and_writes_no_stopped_or_stop_date(self):
         code, out = self.run_main(["--subject", "A Goal", "--vault", "v"])
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\tA Goal", out[0])
-        # `running: false` is written FIRST: it is the key every current reader prefers,
-        # so a `stopped: true` written before a FAILED `running` write would sit beside a
-        # stale `running: true` that wins and the stop would read as running.
-        self.assertEqual([w[1] for w in self.writes], [gs.RUNNING, gs.STOPPED, gs.STOP_DATE])
+        # `running: false` is the stop — the key every current reader prefers. No
+        # `stopped`/`stop_date` field is written.
+        self.assertEqual([w[1] for w in self.writes], [gs.RUNNING])
         self.assertEqual(self.writes[0][2], "false")
-        self.assertEqual(self.writes[1][2], "true")
         self.assertEqual(self.writes[0][3], "v", "the vault must be passed through")
 
     def test_a_by_name_stamp_of_an_unknown_name_writes_nothing(self):
@@ -160,18 +159,6 @@ class GoalStanddownTest(unittest.TestCase):
 
         self.assertEqual(1, code)
         self.assertEqual("cannot-tell\tA Goal", out[0])
-
-    def test_a_failed_date_write_keeps_the_stop(self):
-        """`stopped` is the operative key; a missing `stop_date` must not undo it."""
-        def write(name, key, value, vault):
-            self.writes.append((name, key, value, vault))
-            return "boom" if key == gs.STOP_DATE else None
-
-        gs.set_field = write
-        code, out = self.run_main(["--subject", "A Goal"])
-
-        self.assertEqual(0, code)
-        self.assertEqual("stopped\tA Goal", out[0])
 
     # -- a stopped goal still resolves ------------------------------------
 
@@ -246,6 +233,29 @@ class GoalStanddownTest(unittest.TestCase):
         self.assertEqual([], self.writes)
         self.assertEqual([], self.removals)
 
+    def test_check_reads_running_false_as_stopped(self):
+        """`running: false` is the stop signal; the legacy `stopped` field is optional."""
+        gs.goal_show = lambda subject, vault: ("A Goal", {"running": "false"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-clear\tA Goal", out[0])
+
+    def test_check_reads_running_true_as_not_stopped_over_a_stale_stopped(self):
+        gs.goal_show = lambda subject, vault: (
+            "A Goal", {"running": "true", "stopped": "true"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-stamp\tA Goal", out[0])
+
+    def test_check_reads_a_leftover_stop_date_as_stopped(self):
+        gs.goal_show = lambda subject, vault: ("A Goal", {"stop_date": "2026-12-16"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-clear\tA Goal", out[0])
+
     def test_check_of_an_unknown_name_is_no_goal(self):
         gs.goals = lambda vault: []
         gs.goal_show = lambda subject, vault: ("", {}, True)
@@ -308,7 +318,18 @@ class GoalStanddownTest(unittest.TestCase):
             marker = os.path.join(tmp, "goal--a-goal.stopped")
             with open(marker, "w", encoding="utf-8") as handle:
                 handle.write("2026-11-30T12:08:21+0100")
-            with mock.patch.dict(os.environ, {"MANAGER_LIVENESS_STATE_DIR": tmp}):
+            # The Go clear shells `vault-cli <kind> clear`; CI has no vault-cli on
+            # PATH, and a missing binary is a reported failure by design — so stand a
+            # no-op stub in for it.
+            stub = os.path.join(tmp, "vault-cli")
+            with open(stub, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\nexit 0\n")
+            os.chmod(stub, 0o755)
+            env = {
+                "MANAGER_LIVENESS_STATE_DIR": tmp,
+                "PATH": tmp + os.pathsep + os.environ.get("PATH", ""),
+            }
+            with mock.patch.dict(os.environ, env):
                 reason = real("A Goal", "goal")
             self.assertIsNone(reason)
             self.assertFalse(os.path.exists(marker))

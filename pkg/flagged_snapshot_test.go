@@ -63,9 +63,9 @@ func (c *countingVaultAPI) ListRunning(
 }
 
 func (c *countingVaultAPI) Page(
-	ctx context.Context, vault, id string,
+	ctx context.Context, kind, id, vault string,
 ) (VaultAPIPage, error) {
-	return c.inner.Page(ctx, vault, id)
+	return c.inner.Page(ctx, kind, id, vault)
 }
 
 // ListAllCount reports how many unfiltered lists this client served for one kind.
@@ -181,8 +181,10 @@ var _ = ginkgo.Describe("openable route: bounded row-set cache", func() {
 		gomega.Expect(client.ListAllCount("task")).To(gomega.Equal(1),
 			"five requests inside the TTL must cost one list, not five")
 
-		// Advance past the TTL: the cache must be bounded, not permanent.
-		clock.SetNow(libtime.DateTime(start.Add(openableCacheTTL + time.Second)))
+		// Advance past the serve bound: the cache must be bounded, not permanent.
+		// The bound is two tick intervals, so this fixture (no Interval set) uses
+		// DefaultFlaggedTickInterval.
+		clock.SetNow(libtime.DateTime(start.Add(2*DefaultFlaggedTickInterval + time.Second)))
 		_, err := tick.Openable(ctx)
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(client.ListAllCount("task")).To(gomega.Equal(2),

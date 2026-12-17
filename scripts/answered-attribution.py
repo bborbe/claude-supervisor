@@ -131,6 +131,17 @@ def was_acted_on(item):
     the branch is now keyed on `state == "open"`: OPEN is the one terminal that
     means "still unanswered", and no close of any kind can support it.
 
+    ⚠️ **`ON_BOARD: no` is a flag, not a sixth terminal, and it does not widen
+    OPEN's meaning.** It rides beside `OPEN` (as `CARD_TARGET:` does) and
+    records one orthogonal fact: the board's rendered set does not include this
+    item, so the operator cannot answer it from there. `OPEN` still means
+    exactly "still unanswered"; a caller that ignores the flag loses nothing
+    and a caller that reads it gains the distinction this file's terminals were
+    built to narrow — "not answered yet" versus "cannot be seen". The board
+    withholds an operator-targeted open row in four documented cases
+    (`attention-controller`'s `docs/attention-board.md`), and the answered twin
+    withholds one indefinitely. The gate is NOT released either way.
+
     ⚠️ The reap reading this function was written for is unchanged. The dominant
     closed shape in the live store is a reap — `closed` with no `answered_at`,
     no `answered_by` and no client (9,339 of 9,454 rows measured 2026-09-26).
@@ -174,6 +185,19 @@ def classify(item):
     to re-derive it.
     """
     item = item or {}
+    # ⚠️ **An OPEN item is a live gate, whatever answer fields it still carries.**
+    # `attention-controller`'s `ReopenAfterFailedDelivery` reopens a card whose
+    # answer was stored but never delivered, and it KEEPS `answered_by` and
+    # `answered_at` — so the rules below read it as ATTRIBUTED and `poll` printed
+    # `ANSWERED: (no answer content recorded; item is open)`: a line claiming the
+    # gate is settled and open at once, on a card whose worker is still parked.
+    # Measured 2026-12-13 on a permission card reopened by the delivery bound.
+    if item.get("state") == OPEN:
+        return (
+            NOTHING,
+            "the card was reopened after its answer failed to deliver (state open), "
+            "so the asking session is still parked",
+        )
     if not was_acted_on(item):
         # ⚠️ **Never default this to `OPEN`.** `attention-ask.py`'s poll gates its
         # `OPEN` terminal on `state == "open"`, so a record with no readable

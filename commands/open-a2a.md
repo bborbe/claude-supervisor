@@ -7,6 +7,7 @@ allowed-tools:
   - Bash(ls:*)
   - Bash(find:*)
   - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - Bash(awk:*)
   - Read
   - TodoWrite
@@ -22,7 +23,7 @@ Manager-tier, like `/supervisor:open` (`docs/session-tiers.md` § Command → ti
 /supervisor:open-a2a "<name>"
   ├─ resolve + gate → /supervisor:open § Step 0 · § Step 1 · § P2–P3 · § Step B, run by reference
   └─ dispatch (this file's own), by the row's `target:` frontmatter:
-       absent         → the controller's `local` backend, `a2a-local-control.py create`
+       absent         → the controller's `local` backend, `claude-wrapper a2a-local-control create`
        docker | k8s | k8s:<cluster> → `spawn_agent`, the value passed verbatim
        anything else  → `spawn_agent`, verbatim, so the server refuses it there
 ```
@@ -82,7 +83,7 @@ vault-cli config list --output json \
 **With no vault default**, the row takes the controller's `local` backend:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/a2a-local-control.py" create --task "<task>" --vault "<vault>" [--first-step "<text>"]
+claude-wrapper a2a-local-control create --task "<task>" --vault "<vault>" [--first-step "<text>"]
 ```
 
 It prints `worker_id: <id>`, then the reply, redacted. The backend is served at `http://localhost:8092`, overridable with `--endpoint` then `$SUPERVISOR_A2A_URL_LOCAL` — ⚠️ **the local backend has its own URL variable**, and the docker controller is a different service on this Mac, so the two must never share one.
@@ -97,7 +98,7 @@ It prints `worker_id: <id>`, then the reply, redacted. The backend is served at 
 
 ⚠️ **The other exits are the call's own, and none of them means a worker was created:** `1` TRANSPORT (unreachable, or a non-200), `3` UNREADABLE (the reply was not a readable control response for the operation sent), `4` NO_TOKEN (no control token could be resolved). Report which one and stop.
 
-⚠️ **Never read a token out of a reply.** The create reply carries the worker's own token beside its record; the script redacts any token-shaped key rather than trusting a later filter, and so must anything you print.
+⚠️ **Never read a token out of a reply.** The create reply carries the worker's own token beside its record; the command redacts any token-shaped key rather than trusting a later filter, and so must anything you print.
 
 ### 2.3 `docker` / `k8s` / `k8s:<cluster>` → `spawn_agent`, the value verbatim
 
@@ -125,7 +126,7 @@ A value that is neither absent nor `docker` / `k8s` / `k8s:<cluster>` is not thi
 
 A controller-created worker is addressed by its **`worker_id`** — always, on every backend. ⚠️ **A `pane_id` is not an alternative to it, and it exists on only one backend.** The controller populates `pane_id` for a worker that runs in a WezTerm tab — the `local` backend — and leaves it **empty** for `docker` / `k8s`, whose workers answer at their own `a2a_url`. So the field is the local worker's jump handle and nothing at all elsewhere; address by `worker_id` regardless, and read `pane_id` only to hand the operator a way into a local worker's tab.
 
-**Read `bind` from the create reply** — the script prints it as one line, with the same semantics as `spawn_agent`'s `bind` in `/supervisor:open` the wrapper's verdict rendering:
+**Read `bind` from the create reply** — the command prints it as one line, with the same semantics as `spawn_agent`'s `bind` in `/supervisor:open` the wrapper's verdict rendering:
 
 - `bind: stamped` — the task's `claude_session_id` was empty and now names this session (`session_id: <uuid>` is printed above it).
 - `bind: appended` — the task was already owned; this session was appended to `metrics_sessions`, the owner left intact.
@@ -133,7 +134,7 @@ A controller-created worker is addressed by its **`worker_id`** — always, on e
 - `bind: none` — no session registered within the controller's ~8 s bind window. Not a failure: the worker is running, and the binding may still land. Fall back to `list`:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/a2a-local-control.py" list
+claude-wrapper a2a-local-control list
 ```
 
 One worker per line — `<worker_id>  session_id=<id>` — and a worker the controller has not stamped yet prints its id alone.

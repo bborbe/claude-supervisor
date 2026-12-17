@@ -93,7 +93,7 @@ func newOpenTabTestOpener(
 		scripts:               scripts,
 		now:                   now,
 		managerLauncherScript: "/scripts/manager-launcher.py",
-		exitRecord:            "/scripts/session-exit-record.py",
+		exitRecord:            "/scripts/session-exit.py",
 		sleep:                 func(time.Duration) {},
 	}
 }

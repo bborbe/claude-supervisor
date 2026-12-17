@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -55,13 +56,41 @@ func runOneShotMode(
 		os.Exit(runVaultCoverageCheck(ctx, *servedVaultFamiliesFlag))
 	}
 	if *sweepGate.mode != "" {
-		os.Exit(runSweepGateMode(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode))
+		os.Exit(runSweepGateModeProfiled(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode, *sweepGate.cpuprofile))
 	}
 	if !*fleetPusher.once {
 		return false
 	}
 	runFleetPusherOnce(ctx, attentionURL, *fleetPusher.sessions, *fleetPusher.send)
 	return true
+}
+
+// runSweepGateModeProfiled wraps the one-shot sweep-gate mode in a CPU profile
+// when profilePath is non-empty, so a perf investigation can attribute the
+// mode's cost by function. os.Exit skips deferred calls, so the profile is
+// stopped explicitly before the mode's exit code is returned. A profile that
+// cannot be started is logged and the mode still runs, so the diagnostic never
+// changes the mode's own result.
+func runSweepGateModeProfiled(ctx context.Context, cfg sweepgate.Config, mode, profilePath string) int {
+	if profilePath == "" {
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	f, err := os.Create(profilePath)
+	if err != nil {
+		log.Printf("cpuprofile: create %q: %v", profilePath, err)
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		log.Printf("cpuprofile: start: %v", err)
+		_ = f.Close()
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	code := runSweepGateMode(ctx, cfg, mode)
+	pprof.StopCPUProfile()
+	if err := f.Close(); err != nil {
+		log.Printf("cpuprofile: close %q: %v", profilePath, err)
+	}
+	return code
 }
 
 func runFleetPusherOnce(
@@ -345,6 +374,7 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	cfg := sweepgate.Config{
 		Vault:       *flags.vault,
 		Subject:     *flags.topic,
@@ -354,6 +384,13 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Armed:       *flags.armed,
 		Interval:    interval,
 		Wake:        newWakeFunc(flags),
+		// The task rows and the goal/topic listings come from the index, not the
+		// filesystem. Wired here rather than in startSweepGate because the
+		// one-shot modes (check, render, tick) are built from this same
+		// constructor, and two wiring points would let a manual render keep
+		// reading the vault while the daemon read the index.
+		Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+		SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -425,8 +462,16 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 // holds nothing between calls, so each face takes its own value and the two still
 // answer identically. Contract: docs/manager-census.md.
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+		registry,
+		newVaultAPILister(),
+		vaultAPI,
+		sweepgate.Config{
+			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
+		},
+		libtime.NewCurrentDateTime(),
 	)
 }
 
@@ -577,20 +622,26 @@ func startBoardDelivery(
 	supervisor pkg.Supervisor,
 	decider *pkg.PermissionDecider,
 	attentionURL string,
+	sessions pkg.SessionStore,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
 	)
+	// A nil session store leaves SessionDir nil, which disables the exited-worker
+	// close rather than guessing at ownership.
+	var sessionDir func(string) string
+	if sessions != nil {
+		sessionDir = sessions.Dir
+	}
 	delivery := &pkg.BoardDelivery{
 		Supervisor: supervisor,
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
+		SessionDir: sessionDir,
+		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		AnswerTier: answerTierResolver{},
 	}
 	go func() {
 		defer stopDelivery()
@@ -671,10 +722,10 @@ func newFlaggedTick(
 		// restart-spanning, so it is reported in its own class rather than as
 		// could-continue latency that includes the restart.
 		ProcessStart: now.Now().Time(),
-		Open:       open,
-		Reopener:   reopener,
-		Caps:       caps,
-		Chain:      pkg.NewRegistryChainProbe(registry),
+		Open:         open,
+		Reopener:     reopener,
+		Caps:         caps,
+		Chain:        pkg.NewRegistryChainProbe(registry),
 		// The same registry, read once per tick, answers whether a no-session
 		// task row's spawn is still live — so the recently-spawned guard ends
 		// when the spawn it protects is gone instead of holding the row for the
@@ -827,6 +878,7 @@ func startHeartbeatPoster(
 	ledger pkg.LedgerReader,
 	heartbeatInterval time.Duration,
 	supervisor pkg.Supervisor,
+	tabRecords pkg.TabRecordOwner,
 ) {
 	// The lookup is what stops the poster stamping a constant `idle` over a
 	// headless child whose real state the session record carries. It is a type
@@ -836,12 +888,54 @@ func startHeartbeatPoster(
 	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
 		opts = append(opts, pkg.WithHeadlessLookup(lookup))
 	}
+	// A tab's activity is written to the session record by the tab arm below, so
+	// the poster must not also stamp it with a constant `idle`. The writer is
+	// passed as the ownership predicate, so the poster skips only a tab whose
+	// token bind actually succeeded — a failed bind leaves the tab stamped.
+	if tabRecords != nil {
+		opts = append(opts, pkg.WithTabRecords(tabRecords))
+	}
 	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval, opts...)
 	go func() {
 		if err := poster.Run(ctx); err != nil {
 			log.Printf("heartbeat poster stopped: %v", err)
 		}
 	}()
+}
+
+// startTabRecordWriter starts the tab arm of the session-record writer.
+//
+// It returns the writer as the poster's ownership predicate, or nil when there is
+// no attention-controller endpoint to post to — which is also the signal the
+// heartbeat poster reads: with no tab writer the poster must keep stamping tabs,
+// because the heartbeat row is then their only published state.
+func startTabRecordWriter(
+	ctx context.Context,
+	registry pkg.SessionRegistry,
+	supervisor pkg.Supervisor,
+	attentionURL string,
+) pkg.TabRecordOwner {
+	writer := sessionRecordWriter(attentionURL)
+	if writer == nil {
+		return nil
+	}
+	var headless pkg.HeadlessSessionLookup
+	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
+		headless = lookup
+	}
+	tabWriter := pkg.NewTabRecordWriter(
+		registry, headless, writer,
+		func(ctx context.Context, sessionID string) (string, error) {
+			return pkg.BindTabRecordToken(ctx, attentionURL, sessionID)
+		},
+		pkg.TabHeartbeatStateDir(), pkg.TabAttentionStateDir(),
+	)
+	go func() {
+		if err := tabWriter.Run(ctx); err != nil {
+			log.Printf("tab record writer stopped: %v", err)
+		}
+	}()
+	return tabWriter
 }
 
 // startDaemonJobs launches the background goroutines that have no HTTP surface.
@@ -1023,11 +1117,9 @@ func newSessionCensusTickWith(
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
 		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
-		Kills: func() *int {
-			return sessioncensus.StartupKills(
-				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
-			)
-		},
+		// The startup-kill counter reads the wrapper log incrementally: only the
+		// bytes appended since the previous tick are parsed, not the whole log.
+		KillsPath: expandHome("~/Library/Logs/claude-wrapper/stderr.log"),
 		Pusher: sessioncensus.PushgatewayPusher{
 			URL: *flags.pushgateway,
 			Credentials: sessioncensus.TeamVaultCredentials{

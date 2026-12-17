@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 const (
@@ -111,37 +113,29 @@ func ApplyStuck(
 	return newBusy
 }
 
-// BlockerStatuses returns every `25 Tasks/*.md` file's status, keyed by name.
+// BlockerStatuses returns every task row's status, keyed by name.
 //
 // Vault-wide, not tracked-set-wide: a blocker may sit outside this topic's set,
-// and resolving only within the set would read a genuine blocker as missing.
-func BlockerStatuses(ctx context.Context, vault string) (map[string]string, error) {
+// and resolving only within the set would read a genuine blocker as missing. That
+// is why it lists the whole vault rather than reusing a subject's tracked rows —
+// and why the fixture carries a task blocked by a page outside its own set.
+//
+// ⚠️ An unreachable index is an ERROR, never an empty map. An empty map reads as
+// "no blocker is completed", which turns every blocked row into a blocked row —
+// the same fail-open shape the task scan refuses.
+func BlockerStatuses(ctx context.Context, tasks TaskSource, vault string) (map[string]string, error) {
 	out := map[string]string{}
-	entries, err := os.ReadDir(filepath.Join(vault, "25 Tasks"))
-	if err != nil {
-		return out, nil
+	if tasks == nil {
+		return nil, errors.Wrapf(ctx, ErrNoTaskSource, "blocker statuses of %s", vault)
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		// ⚠️ Only the status is needed, and status lives in the frontmatter, so a
-		// shallow read answers this without touching the body. A full read here is
-		// a SECOND vault-wide pass over every page on every tick — the cost this
-		// function shares with ResolveTracked, and half of what a tick spends.
-		//
-		// An unreadable page yields "" rather than no entry; ApplyBlockedUpstream
-		// treats a missing, unreadable and status-less blocker identically (all
-		// unmet), so the two are the same answer.
-		task, ok, err := ReadTaskShallow(ctx, filepath.Join(vault, "25 Tasks", entry.Name()))
-		if err != nil {
-			continue
-		}
-		status := ""
-		if ok {
-			status = task.Status
-		}
-		out[strings.TrimSuffix(entry.Name(), ".md")] = status
+	rows, err := tasks.ListTasks(ctx, vault)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list tasks of %s", vault)
+	}
+	// Only the status is needed, and status is on the shallow row, so this never
+	// reads a body — the same shallow split the tracked-set scan makes.
+	for _, row := range rows {
+		out[row.Name] = row.Status
 	}
 	return out, nil
 }
@@ -235,17 +229,44 @@ func ApplyUnregisteredParks(
 	cfg Config,
 	tasks []Task,
 	feed map[string]FeedRecord,
+	records []FeedRecord,
 	registry map[string]RegistryRecord,
 	now time.Time,
 	parkSeconds int,
 ) {
+	gc := parkGateContext(ctx, tasks, records)
 	for i := range tasks {
 		sid := tasks[i].Session
-		tasks[i].FeedGate = sid != "" && IsOpenGate(feed[sid])
+		tasks[i].FeedGate = sid != "" && IsOpenGate(ctx, feed[sid], gc)
 		tasks[i].InFlight = SessionInFlight(ctx, cfg, sid, registry, now)
 		tasks[i].UnregisteredPark = ParkedOnUnregisteredGate(
 			tasks[i], now, parkSeconds, registry)
 	}
+}
+
+// parkGateContext carries the pane set and the task-status lookup the gate
+// predicate needs at the parks pass.
+//
+// The pane set is built from the full record list, not from the collapsed feed:
+// the reference derives it from the records it read, and a pane whose gate record
+// lost the one-per-session collapse is invisible to names_peer_gate otherwise.
+func parkGateContext(ctx context.Context, tasks []Task, records []FeedRecord) GateContext {
+	status := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		if task.Session != "" {
+			status[task.Session] = task.Status
+		}
+	}
+	gc := GateContext{
+		TaskStatus: func(rec FeedRecord) string {
+			return status[rec.SessionID]
+		},
+	}
+	// The pane set is the first pass, and it carries the same task-status lookup
+	// the second pass uses: the reference's first pass is not context-free, so a
+	// zero context here would suppress a live closer the reference shows.
+	gc.Panes = openPanes(ctx, records, gc)
+	return gc
 }
 
 // ApplyExternalWaits sets ExternalWait from the row's current owner.

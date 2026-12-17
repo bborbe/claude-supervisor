@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the manager-menu guard against a corpus drawn from real manager transcripts.
 
-The guard (`scripts/manager-menu-guard.py`) denies a manager session's `AskUserQuestion`
+The guard (`claude-wrapper manager-menu-guard`) denies a manager session's `AskUserQuestion`
 when an option offers a manager-owned action as a menu choice. Its predicate is only as
 good as the population it is measured against, and a hand-written list of cases measures
 the author's imagination rather than the fleet. This scanner builds the corpus the guard
@@ -48,27 +48,64 @@ are the result, and a scanner that exited non-zero on a red corpus could not be 
 import argparse
 import collections
 import glob
-import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _load(module_name, filename):
-    """Import a sibling script by path. They are shipped side by side, not installed."""
-    spec = importlib.util.spec_from_file_location(module_name, os.path.join(_HERE, filename))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+#: The Go `manager-menu-guard` subcommand owns the predicate AND the manager rule. Both
+#: are queried rather than reimplemented: a second copy of either would drift from the
+#: hook, and the drift would be silent — this scanner would report a corpus the deployed
+#: guard never sees.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 
-# The guard owns the predicate AND the manager rule. Both are imported rather than
-# reimplemented: a second copy of either would drift from the hook, and the drift would
-# be silent — this scanner would report a corpus the deployed guard never sees.
-guard = _load("manager_menu_guard", "manager-menu-guard.py")
+class _Guard:
+    def __init__(self):
+        self._predicate_cache = {}
+
+    def _query(self, args, payload=None):
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-menu-guard", *args],
+            input=None if payload is None else json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or "").strip() or "manager-menu-guard refused")
+        return json.loads(proc.stdout)
+
+    def projects_dir(self):
+        return self._query(["--projects-dir"])
+
+    def option_labels(self, tool_input):
+        return self._query(["--option-labels"], tool_input)
+
+    def vault_page_names(self):
+        data = self._query(["--vault-page-names"])
+        return data.get("topics") or {}, data.get("goals") or {}
+
+    def manager_arm(self, entry, topics, goals):
+        return self._query(["--manager-arm"], entry)
+
+    def names_manager_owned_action(self, label, page_titles=()):
+        key = (label, bool(page_titles))
+        if key not in self._predicate_cache:
+            args = ["--check-labels"]
+            if page_titles:
+                args.append("--page-titles")
+            self._predicate_cache[key] = self._query(args, [label])[0]
+        return self._predicate_cache[key]
+
+
+guard = _Guard()
 
 # The 8 manager-owned labels `# Impact` names, and the set SC1 requires the corpus to
 # contain. Kept here rather than in the labels file because it is the criterion's own

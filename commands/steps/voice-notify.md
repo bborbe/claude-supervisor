@@ -12,7 +12,7 @@ When: every tick — run the `{"gates": []}` prune on every round, and publish o
 
     ```bash
     echo '{"gates": [{"owner": "<session id or pane id>", "text": "<the gate line>", "session": "<the BLOCKED session id>"}]}' \
-      | python3 $P/notify-gate.py --layer fleet
+      | claude-wrapper notify-gate --layer fleet
     ```
 
     Send `{"gates": []}` on a round that raised none — the empty call prunes **your own** cleared gates only, never another manager's. **`--layer fleet` is required** (the ledger is per layer; this sweep is a subset). Publish only gates the operator must decide — § Gate triage classes **C, D, E** in the Manager Session runbook; **A and B** are yours to clear and stay silent. Surface the script's message rather than swallowing it. **Do not pre-filter for cross-layer duplicates** — the script de-dups by escalating session id and prints the skip; publish and let it decide.
@@ -46,5 +46,5 @@ When: every tick — run the `{"gates": []}` prune on every round, and publish o
 
     - **`~/.claude/hooks/voice-mode.py` decides *whether*; these rules decide *what shape*.** Voice is off unless the operator turned it on (the manager verbs switch it on with mode `interview`); an explicit `/tts-mcp:off` always wins. These rules never resurrect voice over an `off` — with voice off the asks still reach the chat and the board.
     - **`commands/steps/rules.md` already carries the silence test** — *"Silence is the default; the test is an ACTION, not a finding."* The rule above is that test applied to this step; cited, not restated.
-    - **`docs/voice-asks.md` pairs a `?`-bearing `say` with a board card within 60 s.** The count-and-pointer line carries no `?`, so it mints no card — the gates already reach the board through the `notify-gate.py --layer fleet` publish above. One question, two channels, one answer path: the board.
+    - **`docs/voice-asks.md` pairs a `?`-bearing `say` with a board card within 60 s.** The count-and-pointer line carries no `?`, so it mints no card — the gates already reach the board through the `notify-gate --layer fleet` publish above. One question, two channels, one answer path: the board.
     - **The global rules say the same thing one level up** — *"Attention Costs The Operator"* (the DO-test) and *"Voice Chat Detail On Request"* (long detail goes to chat on request, never into speech). The count-and-pointer shape is those rules made concrete for this round.

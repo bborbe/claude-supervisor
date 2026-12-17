@@ -1,0 +1,130 @@
+[
+  {
+    "label": "decision",
+    "item": {
+      "interrupt_class": "decision",
+      "options": [
+        {
+          "value": "x"
+        }
+      ]
+    },
+    "expected": "operator-only"
+  },
+  {
+    "label": "you-run",
+    "item": {
+      "payload": "you run: make apply",
+      "options": [
+        {
+          "value": "x"
+        }
+      ]
+    },
+    "expected": "operator-only"
+  },
+  {
+    "label": "tool-permission",
+    "item": {
+      "payload": "Bash: rm -rf /tmp/x",
+      "options": []
+    },
+    "expected": "routine-permission"
+  },
+  {
+    "label": "irreversible",
+    "item": {
+      "payload": "deploy to prod now",
+      "options": [
+        {
+          "value": "x"
+        }
+      ]
+    },
+    "expected": "operator-only"
+  },
+  {
+    "label": "approve-run-it",
+    "item": {
+      "interrupt_class": "approve",
+      "payload": "hello",
+      "options": [
+        {
+          "value": "run it"
+        }
+      ]
+    },
+    "expected": "routine-permission"
+  },
+  {
+    "label": "noise",
+    "item": {
+      "payload": "nothing here",
+      "options": []
+    },
+    "expected": "noise"
+  },
+  {
+    "label": "scope",
+    "item": {
+      "payload": "which option do you prefer",
+      "options": [
+        {
+          "value": "a"
+        }
+      ]
+    },
+    "expected": "scope"
+  },
+  {
+    "label": "operator-words",
+    "item": {
+      "payload": "please merge the PR",
+      "options": [
+        {
+          "value": "a"
+        }
+      ]
+    },
+    "expected": "operator-only"
+  },
+  {
+    "label": "manager-answer",
+    "item": {
+      "interrupt_class": "approve",
+      "payload": "fine",
+      "options": [
+        {
+          "value": "a"
+        }
+      ]
+    },
+    "expected": "manager-answerable"
+  },
+  {
+    "label": "hook",
+    "item": {
+      "provenance_class": "hook",
+      "payload": "x",
+      "options": []
+    },
+    "expected": "hook-mirror"
+  },
+  {
+    "label": "cron",
+    "item": {
+      "producer_kind": "cron",
+      "payload": "x",
+      "options": []
+    },
+    "expected": "cron-produced"
+  },
+  {
+    "label": "unclear",
+    "item": {
+      "payload": "???",
+      "options": []
+    },
+    "expected": "noise"
+  }
+]

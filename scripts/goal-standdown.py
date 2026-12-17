@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
-"""`goal-standdown.py` — the goal tier's deliberate-stop page marker.
+"""`goal-standdown.py` — the goal tier's deliberate-stop page clear.
 
 Why this exists
 ---------------
-`task-standdown.py` stamps `stopped: true` + `stop_date` on a task page, and that pair
-is what the wrapper's flagged tick reads (`claude-wrapper/pkg/flagged_rows_vaultapi.go`,
-`taskFields`). A **goal** had no such field: `/supervisor:stop <goal>` wrote only
-`goal--<base>.stopped` into the liveness state dir, and at the time the flagged tick read
-that file for no kind, so a stood-down goal manager was **resumed** on ABSENT. This
-writes the page field, the same read path the task tier uses, so a deliberately stopped
-goal stays stopped.
+`/supervisor:stop <goal>` clears the page's `running` field so the flagged tick and the
+by-name open read the goal as stopped. `running` is the key every current reader
+prefers; a stop writes no `stopped`/`stop_date` field and no `.stopped` state file.
 
-`manager-liveness --stop` still writes `<branch>--<base>.stopped` (a deliberate
-stand-down must not read as a lapse), so a stamp writes BOTH the page field and that
-marker. Since claude-wrapper's flagged tick reads the marker for every kind, the marker
-is a consumer too — so `--clear` removes both. Clearing only the page field left the row
-held by the marker, which is the disagreement this module's clear verb exists to end.
+`manager-liveness --stop` records the `.reset` epoch the next arm consumes to start a
+fresh cadence sample, and writes no `.stopped` marker. `--clear` removes the legacy
+`stopped`/`stop_date`/`running` fields and any leftover `.stopped` marker.
 
 Usage
 -----
-    goal-standdown.py --subject "<goal>" [--vault <name-or-path>]          stamp stopped + stop_date
+    goal-standdown.py --subject "<goal>" [--vault <name-or-path>]          clear running on the page
     goal-standdown.py --clear --subject "<goal>" [--vault <name-or-path>]  clear both, page and marker
     goal-standdown.py --check --subject "<goal>" [--vault <name-or-path>]  report, write nothing
 
@@ -31,9 +25,9 @@ owns it.
 
 Output — one line on stdout, `<verdict>` TAB `<name-or-empty>`:
 
-  stopped      both keys written
+  stopped      `running: false` written
   cleared      both keys removed, and the `<goal--slug>.stopped` marker with them
-  would-stamp  `--check`: the goal is unstamped, a stamp would write both keys
+  would-stamp  `--check`: the goal is unstamped, a stamp would write `running: false`
   would-clear  `--check`: the goal is stamped, a clear would remove both keys and the marker
   no-goal      no goal named <subject> resolves in the vault
   ambiguous    the name matched more than one goal
@@ -48,7 +42,6 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
 
 STOPPED = "stopped"
 STOP_DATE = "stop_date"
@@ -58,6 +51,7 @@ STOP_DATE = "stop_date"
 # the legacy markers ever decide.
 RUNNING = "running"
 TRUTHY = ("true", "yes", "1")
+FALSY = ("false", "no", "0")
 
 
 def run(cmd, timeout=60):
@@ -262,11 +256,6 @@ def field_present(name, key, vault):
     return proc is not None and proc.returncode == 0
 
 
-def now_iso():
-    """RFC3339 with the local offset — the shape `vault-cli` writes for a datetime."""
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
-
-
 def _lookup(args):
     """`(name, ambiguous)` — printing the refusal verdict and returning `(None, ...)`.
 
@@ -305,28 +294,13 @@ def stamp(args):
     name, _ = _lookup(args)
     if not name:
         return 1
-    # ⚠️ `running: false` is written FIRST. It is the key every current reader prefers,
-    # so a `stopped: true` written before a FAILED `running` write would sit beside a
-    # stale `running: true` that wins — the stop would report success and read as
-    # running. Writing the operative key first makes a failure leave nothing behind.
+    # `running: false` is the stop — the key every current reader prefers. No
+    # `stopped`/`stop_date` field is written.
     running_reason = set_field(name, RUNNING, "false", args.vault)
     if running_reason:
         print("cannot-tell\t%s" % name)
         print("could not write %s: %s" % (RUNNING, running_reason), file=sys.stderr)
         return 1
-    reason = set_field(name, STOPPED, "true", args.vault)
-    if reason:
-        print("cannot-tell\t%s" % name)
-        print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
-        return 1
-    # The date is informational, so a failure here is reported and does not undo the stop:
-    # `stopped` and `running` are the operative keys and every reader gates on them.
-    date_reason = set_field(name, STOP_DATE, now_iso(), args.vault)
-    if date_reason:
-        print("stopped\t%s" % name)
-        print("⚠️ %s was not written (%s); %s stands and is what the readers honour"
-              % (STOP_DATE, date_reason, STOPPED), file=sys.stderr)
-        return 0
     print("stopped\t%s" % name)
     return 0
 
@@ -374,9 +348,25 @@ def check(args):
         print("vault-cli goal show is unreadable — a verdict would be a guess",
               file=sys.stderr)
         return 1
-    stamped = fields.get(STOPPED, "").strip().lower() in TRUTHY
+    stamped = page_stopped(fields)
     print("%s\t%s" % ("would-clear" if stamped else "would-stamp", name))
     return 0
+
+
+def page_stopped(fields):
+    """Does the page read stopped? `running: false` is the stop signal; the legacy pair still counts.
+
+    `running: true` wins over a stale `stopped: true`, matching the Go readers. A leftover
+    `stop_date` counts too, so a partial clear is retried rather than skipped.
+    """
+    running = fields.get(RUNNING, "").strip().lower()
+    if running in TRUTHY:
+        return False
+    return (
+        fields.get(STOPPED, "").strip().lower() in TRUTHY
+        or running in FALSY
+        or bool(fields.get(STOP_DATE, "").strip())
+    )
 
 
 def main(argv=None):

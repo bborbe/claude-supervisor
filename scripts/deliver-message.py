@@ -42,6 +42,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,7 +56,7 @@ WRAPPER_DEFAULT = "http://127.0.0.1:18090"
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
-# Every verdict `session-liveness.py --check` can print. AMBIGUOUS and MALFORMED are
+# Every verdict `liveness-oracle.py --check` can print. AMBIGUOUS and MALFORMED are
 # refusals about the ID, not about the instrument, and reading only the first three turned
 # them into "instrument could not be read" — the wrong direction, since it sends the reader
 # to look at the heartbeat store instead of at the id they typed.
@@ -230,6 +231,27 @@ def _mcp_text(result):
     return first.get("text") if isinstance(first, dict) else None
 
 
+# Fragments a daemon pane-send error carries when the keystrokes may already have reached
+# the pane (`pkg.ComposerBusyError` in `pkg/tab.go`: "never showed the message as
+# submitted … the keystrokes reached the pty"). An `isError` MCP result carrying one of
+# these is delivery UNKNOWN — the message may have run — so it must never be retried
+# through the WezTerm pane, which would type and submit it a second time.
+_UNCERTAIN_DELIVERY_MARKERS = (
+    "never showed the message as submitted",
+    "keystrokes reached the pty",
+)
+
+
+def _mcp_error_uncertain(error):
+    """True when a send_agent_message error may already have delivered the message."""
+    if isinstance(error, dict):
+        text = _mcp_text(error) or json.dumps(error)
+    else:
+        text = str(error or "")
+    low = text.lower()
+    return any(marker in low for marker in _UNCERTAIN_DELIVERY_MARKERS)
+
+
 def _mcp_delivery_verdict(result):
     """`delivered` / `refused` / `unknown` from the tool's own hand-back.
 
@@ -313,6 +335,235 @@ def resolve_agent_handle(session_id):
     return None, "the roster holds no row for %s" % session_id
 
 
+# The Claude Code session registry — `<pid>.json` per live session — read only to locate a
+# session's terminal (pid -> tty -> WezTerm pane), never to decide liveness.
+SESSIONS_DIR = os.path.expanduser("~/.claude/sessions")
+
+# Pane-lookup retries: a transient wezterm/ps read failure must not end a delivery the
+# same read answers seconds later (the rule `pkg.ResolvePane` carries).
+PANE_ATTEMPTS = 4
+PANE_RETRY_DELAY = 2.0
+PANE_TRANSIENT_MISSES = frozenset({"wezterm-unreadable", "tty-unreadable"})
+
+# Pane send bounds, mirroring the daemon's long-idle send (`pkg.SendWhenReadyWith`):
+# composer-readiness wait, confirmation wait, submit attempts, and the pause the daemon
+# puts between typing the text and pressing Enter.
+PANE_READY_TIMEOUT = 8.0
+PANE_CONFIRM_TIMEOUT = 8.0
+PANE_POLL_INTERVAL = 0.25
+PANE_SEND_ATTEMPTS = 2
+PANE_SUBMIT_DELAY = 1.0
+
+_CENSUS = None
+
+
+def _census():
+    """`plugin-version-census.py`, loaded by path — it owns the pane readers this fallback
+    uses (`wezterm_panes`, `_pid_ttys`, `pane_is_ready`, `_plain`), so the composer
+    readiness rule cannot drift from the reload lever's."""
+    global _CENSUS
+    if _CENSUS is None:
+        import importlib.util
+        path = os.path.join(HERE, "plugin-version-census.py")
+        spec = importlib.util.spec_from_file_location("plugin_version_census", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _CENSUS = mod
+    return _CENSUS
+
+
+def session_pids(session_id, sessions_dir=None):
+    """The pids of the session's own registry records (`~/.claude/sessions/*.json`)."""
+    directory = sessions_dir or SESSIONS_DIR
+    target = str(session_id or "").strip().lower()
+    if not target:
+        return []
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    pids = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(directory, name), encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if str(rec.get("sessionId") or "").strip().lower() != target:
+            continue
+        pid = rec.get("pid")
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            pids.append(pid)
+    return pids
+
+
+def find_pane(session_id, census=None, sessions_dir=None):
+    """(pane_id, "") for the pane whose tty the session's pid holds, else ("", reason).
+
+    The join runs FROM the session — registry record -> pid -> tty -> the pane with that
+    `tty_name` — the same rule `pkg.FindPane` and `jump.py` use. A session with no
+    registry entry, no tty, or no matching pane resolves none, never a guess.
+    """
+    census = census or _census()
+    panes = census.wezterm_panes()
+    if panes is None:
+        return "", "wezterm-unreadable"
+    pids = session_pids(session_id, sessions_dir=sessions_dir)
+    if not pids:
+        return "", "no-registry-entry"
+    ttys = census._pid_ttys(pids)
+    if ttys is None:
+        return "", "tty-unreadable"
+    wanted = {(tty or "").replace("/dev/", "") for tty in ttys.values() if tty}
+    if not wanted:
+        return "", "no-tty"
+    for pane_id, info in panes.items():
+        tty = (info.get("tty") or "").replace("/dev/", "")
+        if tty and tty in wanted:
+            return str(pane_id), ""
+    return "", "tty-not-a-pane"
+
+
+def pane_for_session(session_id, census=None, sessions_dir=None, sleep=None):
+    """`find_pane`, retried on a transient read failure (wezterm or ps)."""
+    sleep = sleep or time.sleep
+    pane, reason = find_pane(session_id, census=census, sessions_dir=sessions_dir)
+    attempt = 1
+    while pane == "" and reason in PANE_TRANSIENT_MISSES and attempt < PANE_ATTEMPTS:
+        sleep(PANE_RETRY_DELAY)
+        pane, reason = find_pane(session_id, census=census, sessions_dir=sessions_dir)
+        attempt += 1
+    return pane, reason
+
+
+def _pane_read(pane_id):
+    """The pane's recent visible screen (escape-laden), or None when the read failed."""
+    try:
+        proc = subprocess.run(
+            ["wezterm", "cli", "get-text", "--escapes", "--pane-id", str(pane_id)],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _pane_send_text(pane_id, payload):
+    """Type `payload` into the pane without activating it. `(ok, why)`."""
+    try:
+        proc = subprocess.run(
+            ["wezterm", "cli", "send-text", "--pane-id", str(pane_id), "--no-paste", payload],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"send-text failed: {exc}"
+    if proc.returncode != 0:
+        return False, f"send-text exited {proc.returncode}: {proc.stderr.strip()}"
+    return True, ""
+
+
+def _submission_head(message):
+    """The first non-empty line of `message`, trimmed, capped at 40 chars — the echo anchor."""
+    for line in str(message or "").splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped[:40]
+    return ""
+
+
+def _submission_confirmed(screen, message, census):
+    """True when the pane shows the echoed message with a prompt glyph on a later line.
+
+    Mirrors `pkg.SubmissionConfirmedVisible`: the empty composer is NOT the signal (it is
+    also what a pane shows before anything was typed), and the screen is read with
+    `--escapes`, so escapes are stripped before matching.
+    """
+    head = _submission_head(message)
+    if not head or screen is None:
+        return False
+    seen = False
+    for line in census._plain(screen).splitlines():
+        if not seen:
+            if head in line:
+                seen = True
+            continue
+        if line.strip().startswith("❯"):
+            return True
+    return False
+
+
+def pane_deliver(pane_id, text, census=None, read=None, send=None, sleep=None, now=None):
+    """Type `text` into an idle WezTerm pane and confirm it submitted.
+
+    Returns `(verdict, detail)` with verdict `delivered` / `refused` / `unknown`.
+    `delivered` requires the pane's own confirmation — the echoed message followed by a
+    prompt glyph — never `send-text`'s exit code, which reports only that keystrokes
+    reached the pty. A composer holding typed text is refused, never concatenated with ours.
+    """
+    census = census or _census()
+    read = read or _pane_read
+    send = send or _pane_send_text
+    sleep = sleep or time.sleep
+    now = now or time.time
+
+    deadline = now() + PANE_READY_TIMEOUT
+    while True:
+        screen = read(pane_id)
+        if screen is not None and census.pane_is_ready(screen):
+            break
+        if now() >= deadline:
+            return "refused", "composer not empty — pane not idle at a prompt"
+        sleep(PANE_POLL_INTERVAL)
+
+    ok, why = send(pane_id, text)
+    if not ok:
+        return "refused", why
+    sleep(PANE_SUBMIT_DELAY)
+    ok, why = send(pane_id, "\r")
+    if not ok:
+        return "unknown", why
+    sends = 1
+    while True:
+        deadline = now() + PANE_CONFIRM_TIMEOUT
+        while now() < deadline:
+            if _submission_confirmed(read(pane_id), text, census):
+                return "delivered", ""
+            sleep(PANE_POLL_INTERVAL)
+        if sends >= PANE_SEND_ATTEMPTS:
+            break
+        ok, why = send(pane_id, "\r")
+        if not ok:
+            return "unknown", why
+        sends += 1
+    return "unknown", (
+        f"pane {pane_id} never showed the message as submitted after {sends} send attempts"
+    )
+
+
+def _deliver_via_pane(session_id, text, verdict, controls):
+    """The local-pane fallback: `(pane_verdict, pane_id, detail)`.
+
+    A live local tab the daemon holds no spawn-ledger row for — the operator-kept Fleet
+    Manager is the case — is reachable through its WezTerm pane (session registry pid ->
+    tty -> pane), the same channel the manager wake uses. Prints the delivery JSON and
+    returns `("delivered", pane_id, "")` only when the pane confirms the submit. `unknown`
+    means the keystrokes may have landed and the submit could not be confirmed — the caller
+    maps it to exit 2 (delivery unknown), never exit 1, because a retry could deliver twice.
+    """
+    pane_id, _pane_why = pane_for_session(session_id)
+    if not pane_id:
+        return "", "", ""
+    pane_verdict, pane_detail = pane_deliver(pane_id, text)
+    if pane_verdict != "delivered":
+        return pane_verdict, pane_id, pane_detail
+    print(json.dumps({"session_id": session_id, "liveness": verdict,
+                      "controls": controls, "channel": "pane",
+                      "pane_id": pane_id, "delivered": True, "delivery": "delivered"}))
+    return "delivered", pane_id, ""
+
+
 REACH = """\
 Reach — which sessions this script delivers to:
   1. wrapper roster — a session in GET /api/1.0/sessions takes the wrapper's own route,
@@ -320,7 +571,12 @@ Reach — which sessions this script delivers to:
   2. list_agents only — a session the wrapper roster does not hold but the daemon's MCP
      list_agents does (a live tab manager is this case) takes the send_agent_message
      fallback, and is delivered only when the hand-back says sent/delivered;
-  3. neither roster — a session in neither is refused, exit 1, with a REFUSED: line.
+  3. local pane — when the daemon's send_agent_message refuses a live local tab it holds
+     no spawn-ledger row for (the operator-kept Fleet Manager is the case), the message is
+     typed into the session's WezTerm pane (registry pid -> tty -> pane), delivered only
+     when the pane shows the echoed message with a prompt glyph below it;
+  4. neither roster and no pane — a session in none of these is refused, exit 1, with a
+     REFUSED: line.
 --answer and --nudge have no fallback: they still refuse a session absent from the
 wrapper roster.
 """
@@ -463,8 +719,23 @@ def main():
     if use_mcp:
         handle, why = resolve_agent_handle(args.session_id)
         if handle is None:
+            pane_verdict, pane_id, pane_detail = _deliver_via_pane(
+                args.session_id, args.text, verdict, controls)
+            if pane_verdict == "delivered":
+                return 0
+            if pane_verdict == "unknown":
+                print(json.dumps({"session_id": args.session_id, "liveness": verdict,
+                                  "controls": controls, "channel": "pane",
+                                  "pane_id": pane_id, "delivered": None,
+                                  "delivery": "unknown"}))
+                print(f"REFUSED: pane {pane_id} fallback delivery unknown: {pane_detail}",
+                      file=sys.stderr)
+                return 2
             print(json.dumps({"session_id": args.session_id, "channel": channel,
                               "delivered": False, "error": why}))
+            if pane_id:
+                print(f"REFUSED: pane {pane_id} fallback did not deliver: {pane_detail}",
+                      file=sys.stderr)
             print(f"REFUSED: {why}", file=sys.stderr)
             return 1
         result, error, unknown = mcp_call("send_agent_message",
@@ -476,7 +747,8 @@ def main():
                               "delivered": None, "delivery": "unknown", "error": error}))
             print("REFUSED: no response from the wrapper; delivery unknown", file=sys.stderr)
             return 2
-        delivery = _mcp_delivery_verdict(result) if error is None else "refused"
+        delivery = _mcp_delivery_verdict(result) if error is None else (
+            "unknown" if _mcp_error_uncertain(error) else "refused")
         print(json.dumps({"session_id": args.session_id, "liveness": verdict,
                           "controls": controls, "channel": channel,
                           "delivered": {"delivered": True, "refused": False}.get(delivery),
@@ -488,6 +760,24 @@ def main():
             print("REFUSED: the wrapper answered without a delivery signal; delivery unknown",
                   file=sys.stderr)
             return 2
+        # The MCP arm definitively did not deliver (a refusal or an error, never a
+        # transport-unknown — a retry there could deliver twice). A live local tab the
+        # daemon holds no ledger row for is still reachable through its WezTerm pane.
+        pane_verdict, pane_id, pane_detail = _deliver_via_pane(
+            args.session_id, args.text, verdict, controls)
+        if pane_verdict == "delivered":
+            return 0
+        if pane_verdict == "unknown":
+            print(json.dumps({"session_id": args.session_id, "liveness": verdict,
+                              "controls": controls, "channel": "pane",
+                              "pane_id": pane_id, "delivered": None,
+                              "delivery": "unknown"}))
+            print(f"REFUSED: pane {pane_id} fallback delivery unknown: {pane_detail}",
+                  file=sys.stderr)
+            return 2
+        if pane_id:
+            print(f"REFUSED: pane {pane_id} fallback did not deliver: {pane_detail}",
+                  file=sys.stderr)
         print(f"REFUSED: send_agent_message did not deliver: {error or _mcp_text(result)}",
               file=sys.stderr)
         return 1

@@ -75,7 +75,7 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The same override `inbox.py` honours, so a reader pointed at a fixture directory and the
+# The same override the inbox view honours, so a reader pointed at a fixture directory and the
 # writer that fills it cannot drift.
 SUBJECTS = os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR") or os.path.expanduser(
     "~/.claude/state/worker-manager"
@@ -178,7 +178,7 @@ def live_session_ids(registry_dir=None, heartbeat_dir=None, registry_out=None):
     if registry is None:
         return None
     # The heartbeat store is read through its own reader, `live-workers.py` — the file
-    # `session-liveness.py` used to wrap before liveness moved to the session-heartbeat
+    # `liveness-oracle.py` used to wrap before liveness moved to the session-heartbeat
     # endpoint. The store still holds the rows this union needs.
     lw = _load("live_workers", "live-workers.py")
     store = heartbeat_dir if heartbeat_dir is not None else lw.heartbeat_dir()
@@ -418,7 +418,7 @@ def main(argv=None):
     # instead of reporting a clean round it never measured — while a store that IS readable and
     # empty still exits 0, because that one is a real answer.
     # ⚠️ This reaches the store TRANSITIVELY, through `session-ownership.py`, and deliberately
-    # has no endpoint client of its own — the same one-reader rule `session-liveness.py` keeps.
+    # has no endpoint client of its own — the same one-reader rule `liveness-oracle.py` keeps.
     ledger = so.load_ledger_checked(args.endpoint)
     if ledger is None:
         sys.stderr.write(

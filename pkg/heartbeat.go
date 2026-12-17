@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -65,6 +66,18 @@ type HeartbeatReader interface {
 	// two turns a store outage into a confident "nothing is live" — the direction
 	// that silently hides live workers.
 	Rows(ctx context.Context) ([]HeartbeatRow, error)
+}
+
+// HeartbeatRowReader reads ONE heartbeat row by session id — the per-id route
+// `liveness-oracle.py --check` confirms a list miss against before licensing
+// ABSENT.
+//
+// A 404 is `found=false` with a nil error: the store answered and holds no row
+// for this id. Any other non-200 or transport failure is an error, so a read
+// that did not run is never folded into "no row" — that direction is the one
+// that licenses a resume onto a live session.
+type HeartbeatRowReader interface {
+	Row(ctx context.Context, sessionID string) (HeartbeatRow, bool, error)
 }
 
 // HeartbeatStore is the read-and-write surface. Consumers take whichever half
@@ -126,6 +139,37 @@ func (c *heartbeatClient) Rows(ctx context.Context) ([]HeartbeatRow, error) {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// Row reads one heartbeat row by session id. found is false when the store
+// answers 404 (it holds no row for this id); any other non-200 is an error, so
+// a failed read never reads as "no row".
+func (c *heartbeatClient) Row(ctx context.Context, sessionID string) (HeartbeatRow, bool, error) {
+	if c.baseURL == "" {
+		return HeartbeatRow{}, false, errors.Errorf(ctx, "no attention-controller endpoint configured")
+	}
+	path := HeartbeatPath + "/" + url.PathEscape(sessionID)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return HeartbeatRow{}, false, errors.Wrapf(ctx, err, "build %s request failed", path)
+	}
+	request.Header.Set("Accept", "application/json")
+	resp, err := c.httpClient.Do(request)
+	if err != nil {
+		return HeartbeatRow{}, false, errors.Wrapf(ctx, err, "read %s failed", path)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return HeartbeatRow{}, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return HeartbeatRow{}, false, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
+	}
+	var row HeartbeatRow
+	if err := json.NewDecoder(resp.Body).Decode(&row); err != nil {
+		return HeartbeatRow{}, false, errors.Wrapf(ctx, err, "decode %s failed", path)
+	}
+	return row, true, nil
 }
 
 // HeartbeatPoster stamps every live session on a timer.
@@ -196,6 +240,28 @@ func WithHeadlessLookup(lookup HeadlessSessionLookup) HeartbeatPosterOption {
 	}
 }
 
+// WithTabRecords stops the poster stamping an interactive tab the tab record
+// writer owns.
+//
+// ⚠️ **The tab arm of the session record owns a tab's activity now.** A tab's
+// own hooks write its activity, question and close, and the daemon's tab record
+// writer posts them; the poster's constant `idle` would be a second, wrong
+// answer for the same session — exactly the two-answers defect the record
+// removes.
+//
+// ⚠️ **The poster skips a tab only once the writer's bind has SUCCEEDED.** It
+// asks the owner per entry rather than skipping every `entrypoint: cli` tab: a
+// tab whose bind failed — during an attention-controller outage, or a permanent
+// 401 when the daemon holds no spawner token — is posted by neither path, so
+// skipping it on the entrypoint alone would make it invisible. A nil owner skips
+// nothing, which is the safe direction: a tab with no writer keeps its heartbeat
+// row as its only published state.
+func WithTabRecords(owner TabRecordOwner) HeartbeatPosterOption {
+	return func(p *heartbeatPoster) {
+		p.tabRecords = owner
+	}
+}
+
 type heartbeatPoster struct {
 	registry SessionRegistry
 	client   HeartbeatClient
@@ -206,7 +272,11 @@ type heartbeatPoster struct {
 	// headless identifies the children whose state the session record owns, so the
 	// poster stops stamping them. Nil keeps the old behaviour for every entry.
 	headless HeadlessSessionLookup
-	interval time.Duration
+	// tabRecords is the tab record writer's ownership predicate. The poster skips
+	// a tab only when the writer owns it — see WithTabRecords. Nil keeps the old
+	// behaviour: every tab is stamped.
+	tabRecords TabRecordOwner
+	interval   time.Duration
 }
 
 // terminalLedgerStatuses is the ledger's terminal vocabulary — the statuses that
@@ -283,6 +353,23 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 		// event stream, so the poster must not also stamp it with a constant
 		// `idle`: two answers for one session is the defect the record removes.
 		if p.headless != nil && p.headless.Headless(ctx, entry.SessionID) {
+			continue
+		}
+		// An interactive tab's activity is written to the session record from its
+		// own hook files, so the poster must not also stamp it with a constant
+		// `idle` — two answers for one session is the defect the record removes.
+		//
+		// ⚠️ The test is the tab writer's OWN ownership, not the registry's
+		// `entrypoint`. The entrypoint says the session is a tab, but the tab
+		// writer only owns it once its token bind SUCCEEDED; skipping on the
+		// entrypoint alone would make a tab whose bind failed — an
+		// attention-controller outage, or a permanent 401 with no spawner token —
+		// invisible to both paths. Until the bind succeeds the poster keeps
+		// stamping, so the tab always has one published state. An entry with an
+		// empty entrypoint (older than the field) is still stamped, which is the
+		// pre-existing behaviour for it.
+		if p.tabRecords != nil && entry.Entrypoint == "cli" &&
+			p.tabRecords.Owns(entry.SessionID) {
 			continue
 		}
 		if err := p.client.Post(ctx, HeartbeatRow{

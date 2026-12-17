@@ -59,6 +59,9 @@ var (
 	// deliver `/effort` or `/model` without naming the sessions. Nothing is
 	// delivered.
 	ErrSlashCommandNeedsSessions = stderrors.New("slash command needs named sessions")
+	// ErrFleetGoalShape is returned when the fleet goal verb is given both input
+	// shapes or neither. Nothing is delivered.
+	ErrFleetGoalShape = stderrors.New("fleet goal needs exactly one of condition or sessions")
 	// ErrInvalidInboxRequest is returned when an inbox item is refused before
 	// anything is recorded — an empty text, a negative expiry.
 	ErrInvalidInboxRequest = stderrors.New("invalid inbox request")
@@ -127,8 +130,8 @@ var (
 	// Role-mode matrix Rule 2: a manager is interactive always. A headless manager
 	// has no tab, no pane and no jump link — the board renders it Live and offers
 	// nothing to click — and the pane wake cannot reach it, so its loop is never
-	// armed. Measured 2026-11-19: `census-manager-mode.py` found live headless
-	// managers carrying goal session ids. Refused rather than converted, so a
+	// armed. Measured 2026-11-19: `attention-controller-census-manager-mode` found live
+	// headless managers carrying goal session ids. Refused rather than converted, so a
 	// caller that asks for one sees the mistake.
 	ErrManagerHeadless = stderrors.New("manager headless refused")
 	// ErrUnknownVault is returned when a spawn names a vault the vault-cli config

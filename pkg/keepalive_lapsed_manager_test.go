@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"strings"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -194,5 +195,77 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 	ginkgo.It("defaults its action name to the topic tier", func() {
 		procedure, _ := fixture(LapsedManagerDecision{}, true)
 		gomega.Expect(procedure.Name()).To(gomega.Equal("lapsed-topic-manager"))
+	})
+
+	// ⚠️ SC3's red-on-deletion proof: a busy composer must DEFER, never error.
+	// Replacing the composer-busy→deferred mapping with a plain error makes this
+	// test fail on the effect (and on `result=error`) while the build stays green.
+	ginkgo.It("defers on a busy composer and enqueues a restart deferral", func() {
+		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
+		procedure := &LapsedManagerProcedure{
+			Decide: func(context.Context) (LapsedManagerDecision, error) {
+				return LapsedManagerDecision{Verdict: "restart", SessionID: "s1", Vault: "v", Name: "n", Branch: "topic"}, nil
+			},
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
+			Act: func(context.Context, string, LapsedManagerDecision) error {
+				return &ComposerBusyError{Detail: "pane 9 showed no empty composer within 8s"}
+			},
+			Pending: store,
+			Now:     libtime.NewCurrentDateTime(),
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultDeferred))
+		gomega.Expect(effect.Reason).To(gomega.Equal("composer-busy"))
+		gomega.Expect(effect.SessionID).To(gomega.Equal("s1"))
+
+		records, listErr := store.List(ctx)
+		gomega.Expect(listErr).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].Kind).To(gomega.Equal(PendingKindRestartDeferral))
+		gomega.Expect(records[0].SessionID).To(gomega.Equal("s1"))
+	})
+
+	// The drain half: a re-attempted restart that succeeds logs the store-path line
+	// SC2 reads and removes the record; a still-busy composer keeps it, refreshed.
+	ginkgo.It("drains a restart deferral, logging drain-pending and removing the record", func() {
+		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
+		now := libtime.NewCurrentDateTime()
+		gomega.Expect(store.Add(ctx, PendingRecord{
+			SessionID: "s1", Kind: PendingKindRestartDeferral, CreatedAt: now.Now().Time(),
+		})).To(gomega.Succeed())
+
+		var lines []string
+		restarted, err := DrainRestartDeferrals(ctx, store,
+			func(context.Context, PendingRecord) error { return nil },
+			DefaultPendingRecordMaxAge, now, func(line string) { lines = append(lines, line) })
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(restarted).To(gomega.Equal(1))
+		joined := strings.Join(lines, "\n")
+		gomega.Expect(joined).To(gomega.ContainSubstring("action=drain-pending"))
+		gomega.Expect(joined).To(gomega.ContainSubstring("result=restarted"))
+		gomega.Expect(joined).To(gomega.ContainSubstring("id=s1"))
+		records, _ := store.List(ctx)
+		gomega.Expect(records).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps a restart deferral refreshed while the composer stays busy", func() {
+		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
+		now := libtime.NewCurrentDateTime()
+		gomega.Expect(store.Add(ctx, PendingRecord{
+			SessionID: "s1", Kind: PendingKindRestartDeferral, CreatedAt: now.Now().Time(),
+		})).To(gomega.Succeed())
+
+		restarted, err := DrainRestartDeferrals(ctx, store,
+			func(context.Context, PendingRecord) error { return &ComposerBusyError{Detail: "still busy"} },
+			DefaultPendingRecordMaxAge, now, nil)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(restarted).To(gomega.Equal(0))
+		records, _ := store.List(ctx)
+		gomega.Expect(records).To(gomega.HaveLen(1))
 	})
 })

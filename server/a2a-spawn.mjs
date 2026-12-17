@@ -113,7 +113,7 @@ export function a2aTargetsForClusters(clusters = []) {
 // the file's `a2a.url` map, and the default. `docker` and `k8s` are target KINDS (or the legacy
 // default alias), never cluster names, so they are excluded.
 export function configuredA2AClusters({ envUrls = {}, fileUrls = {}, defaultCluster = null } = {}) {
-  // `local` too: `scripts/a2a-local-control.py` reads `SUPERVISOR_A2A_URL_LOCAL` for the local
+  // `local` too: `claude-wrapper a2a-local-control` reads `SUPERVISOR_A2A_URL_LOCAL` for the local
   // backend, and an operator with that set would otherwise see `local` reported as a cluster.
   const reserved = new Set(['local', 'docker', 'k8s'])
   const names = new Set()

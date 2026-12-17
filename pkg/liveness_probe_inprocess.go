@@ -1,0 +1,270 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"os"
+	"strings"
+	"time"
+
+	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+)
+
+// OracleProbeSources bundles the inputs the in-process liveness oracle reads.
+//
+// A nil field is left out of the request, which the oracle treats as unreadable
+// for that source — never as "nothing is live". That direction is load-bearing:
+// ABSENT is the one verdict that authorises a resume, so a source that did not
+// run must never manufacture it.
+type OracleProbeSources struct {
+	Registry   SessionIdentityReader
+	Heartbeats HeartbeatReader
+	PS         PsReader
+	Cluster    OracleClusterSource
+	Transcript OracleTranscriptSource
+}
+
+// DefaultOracleProbeSources builds the sources from the daemon's own defaults.
+//
+// attentionURL is the attention-controller base URL the daemon was started
+// with; an empty value leaves the heartbeat store unreadable, which is safe —
+// the oracle then answers from the registry and the process table and never
+// answers ABSENT from a store it could not read.
+func DefaultOracleProbeSources(
+	attentionURL string,
+	now libtime.CurrentDateTimeGetter,
+) OracleProbeSources {
+	base := resolveAttentionBase(attentionURL)
+	return OracleProbeSources{
+		Registry:   sessionidentity.NewRegistry(""),
+		Heartbeats: NewHeartbeatClient(base, nil),
+		PS:         NewPsReader(OraclePsTimeout),
+		Cluster:    NewClusterSource(ClusterHeartbeatDir(), ClusterReachabilityTTL, now),
+		Transcript: NewTranscriptSource(DefaultProjectsDir(), now),
+	}
+}
+
+// resolveAttentionBase answers the attention-store base URL, honouring the
+// caller's override and otherwise the same default the Python instrument used.
+//
+// ⚠️ An empty URL is NOT "no store": `NewHeartbeatClient("")` refuses every read,
+// which makes the heartbeat source permanently unreadable and ABSENT unreachable.
+// The Python instrument defaulted to `$ATTENTION_STORE_URL` or `localhost:18080`;
+// resolving that here keeps a caller that omits the flag (the round-readings leg
+// does) reading the store.
+func resolveAttentionBase(attentionURL string) string {
+	if base := strings.TrimSpace(attentionURL); base != "" {
+		return base
+	}
+	return SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
+}
+
+// livenessWordByState maps the oracle's state to the word SessionVerdict speaks.
+//
+// It is a total map over AllLivenessStates; the probe answers UNKNOWN for any
+// state missing here, so adding a state without a case fails closed.
+var livenessWordByState = map[LivenessState]string{
+	LivenessLive:      SessionVerdictLive,
+	LivenessNotLive:   SessionVerdictAbsent,
+	LivenessUnknown:   SessionVerdictUnknown,
+	LivenessAmbiguous: SessionVerdictAmbiguous,
+	LivenessMalformed: SessionVerdictMalformed,
+}
+
+// NewInProcessSessionLivenessProbe answers one session's liveness word from the
+// in-process oracle, replacing the `liveness-oracle.py --check` exec.
+//
+// The word it returns is the oracle's own answer, not a second judgement: the
+// state→word mapping is the only translation, and `not-live` is the oracle's
+// measured ABSENT (it can only be reached by a measurement that ran).
+func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe {
+	return func(ctx context.Context, sessionID string) (string, error) {
+		if s.Registry == nil {
+			return SessionVerdictUnknown, nil
+		}
+		entries, ok := s.Registry.Read()
+		if !ok {
+			return SessionVerdictUnknown, nil
+		}
+		rowsReadable := true
+		var storeRows []HeartbeatRow
+		if s.Heartbeats != nil {
+			read, rowsErr := s.Heartbeats.Rows(ctx)
+			if rowsErr != nil {
+				rowsReadable = false
+				storeRows = nil
+			} else {
+				storeRows = read
+			}
+		} else {
+			rowsReadable = false
+		}
+		rows := OracleRows(storeRows)
+		// The list route was readable and matched nothing for this id: confirm
+		// against the per-id route before the oracle may licence ABSENT — the
+		// same second look `liveness-oracle.py --check` pays. Without it
+		// OracleVerdict takes its default UNKNOWN branch ("the per-id route did
+		// not answer") and never reaches absentLicensed, whose holder scan is
+		// what answers LIVE for a live process holding an id the store holds no
+		// row for.
+		var rowFound, rowMissing bool
+		var row OracleRow
+		if rowsReadable && IsSessionID(sessionID) && !oracleListMatches(rows, sessionID) {
+			row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, s.Heartbeats, sessionID)
+		}
+		registry := OracleRegistry{
+			Readable: true,
+			Entries:  make(map[string]OracleEntry, len(entries)),
+		}
+		// The identity registry is THREE-state — true, false, nil ("cannot tell")
+		// — and the oracle needs all three: false is the exited shape, nil is a
+		// pid it cannot prove. Collapsing either into "no entry" would change which
+		// verdicts ABSENT is licensed for.
+		for sid, entry := range entries {
+			registry.Entries[sid] = OracleEntry{Alive: entry.Alive}
+		}
+		var storeLiveIDs []string
+		for _, row := range rows {
+			if row.Live != nil && *row.Live {
+				storeLiveIDs = append(storeLiveIDs, row.SessionID)
+			}
+		}
+		var reachable *bool
+		if s.Cluster != nil {
+			reachable = s.Cluster.Reachable(ctx)
+		}
+		holder := OracleHolderUnreadable
+		if s.PS != nil {
+			if table, tableErr := s.PS.Table(ctx); tableErr == nil {
+				holder, _ = NewHolderIndex(table).Lookup(table, sessionID)
+			}
+		}
+		var idle *time.Duration
+		if s.Transcript != nil {
+			idle = s.Transcript.Snapshot(ctx).Idle(sessionID)
+		}
+		verdict := OracleVerdict(OracleInput{
+			SessionID:        sessionID,
+			Rows:             rows,
+			Readable:         rowsReadable,
+			Registry:         registry,
+			StoreLiveIDs:     storeLiveIDs,
+			StoreReadable:    rowsReadable,
+			ClusterReachable: reachable,
+			Holder:           holder,
+			TranscriptIdle:   idle,
+			Row:              row,
+			RowFound:         rowFound,
+			RowMissing:       rowMissing,
+		})
+		word := livenessWordByState[verdict.State]
+		if word == "" {
+			return SessionVerdictUnknown, nil
+		}
+		return word, nil
+	}
+}
+
+// confirmHeartbeatRowByID confirms a heartbeat-list miss against the per-id
+// route: found=true with the row when the store answers 200, missing=true when
+// it answers 404, and both false when the route could not be read (or the
+// reader exposes no per-id route) — which keeps the verdict UNKNOWN, never a
+// guess.
+func confirmHeartbeatRowByID(
+	ctx context.Context,
+	heartbeats HeartbeatReader,
+	sessionID string,
+) (OracleRow, bool, bool) {
+	perID, ok := heartbeats.(HeartbeatRowReader)
+	if !ok {
+		return OracleRow{}, false, false
+	}
+	read, found, err := perID.Row(ctx, sessionID)
+	if err != nil {
+		return OracleRow{}, false, false
+	}
+	if !found {
+		return OracleRow{}, false, true
+	}
+	converted := OracleRows([]HeartbeatRow{read})
+	if len(converted) != 1 {
+		return OracleRow{}, false, false
+	}
+	return converted[0], true, false
+}
+
+// oracleListMatches reports whether the list route already holds a row the
+// oracle would match for sessionID — an exact case-folded match or a prefix
+// match, the same two steps OracleVerdict takes.
+func oracleListMatches(rows []OracleRow, sessionID string) bool {
+	sid := strings.ToLower(strings.TrimSpace(sessionID))
+	if sid == "" {
+		return false
+	}
+	if _, ok := exactRow(rows, sid); ok {
+		return true
+	}
+	return len(prefixRows(rows, sid)) > 0
+}
+
+// SessionIdentityReader is the part of the identity registry the roster probe
+// reads: every record, keyed by session id, with its name, former names and
+// three-state liveness.
+type SessionIdentityReader interface {
+	Read() (map[string]sessionidentity.Entry, bool)
+}
+
+// NewInProcessLiveSessionNamesProbe answers the names LIVE sessions carry from
+// the identity registry, replacing `liveness-oracle.py --list --json`.
+//
+// ⚠️ A live session's FORMER names are included, not only its current one. A
+// manager renamed while live still answers to the name it was spawned under, and
+// the keeper's "is this name already taken?" check must see it — dropping former
+// names reintroduces the duplicate-manager path the roster exists to close.
+//
+// ⚠️ An unreadable registry is `readable=false`, never an empty list: "no live
+// session carries this name" is the answer that licenses an open, so a failed
+// read must be undecidable rather than empty.
+func NewInProcessLiveSessionNamesProbe(registry SessionIdentityReader) LiveSessionNamesProbe {
+	return func(ctx context.Context) ([]string, bool, error) {
+		if registry == nil {
+			return nil, false, nil
+		}
+		entries, ok := registry.Read()
+		if !ok {
+			return nil, false, nil
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			// `Alive == nil` is "cannot tell", not death. A session the registry
+			// cannot prove must still count its names: dropping it would let a
+			// second manager open under a name a live-but-unprovable one holds.
+			if entry.Alive != nil && !*entry.Alive {
+				continue
+			}
+			for _, name := range append([]string{entry.Name}, entry.FormerNames...) {
+				if trimmed := strings.TrimSpace(name); trimmed != "" {
+					names = append(names, trimmed)
+				}
+			}
+		}
+		return names, true, nil
+	}
+}
+
+// NewInProcessLiveSessionNamesProbeDefault builds the roster probe over the
+// environment's identity registry.
+func NewInProcessLiveSessionNamesProbeDefault() LiveSessionNamesProbe {
+	return NewInProcessLiveSessionNamesProbe(sessionidentity.NewRegistry(""))
+}
+
+// NewSessionIdentityRegistry builds the three-state identity registry the oracle
+// sources read, at dir (empty resolves the environment's directory).
+func NewSessionIdentityRegistry(dir string) SessionIdentityReader {
+	return sessionidentity.NewRegistry(dir)
+}

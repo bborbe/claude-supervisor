@@ -214,7 +214,7 @@ channel that does reach it is a cross-session `SendMessage`.
    ⚠️ **The write is tmp + `os.replace`, and the readers' `except` is not a licence to truncate.**
    A kill mid-write on a plain `open(p,"w")` leaves a partial file that the next run reads as
    "no record", silently resetting the count — the exact collapse `check-drive-ledger-writes.py`
-   was written after (`scripts/drive-ledger.py:219-228` is the repo's form).
+   was written after (the `pkg/driveledger` canonical() is the repo's form).
    ⚠️ **The run id is never empty.** `CLAUDE_CODE_SESSION_ID` is absent in some spawned children
    (`commands/worker-drive.md:428`), and an empty-string fallback would make branch 2 compare
    `""` with `""` and never fire — so the fallback chain ends at the python pid, which is

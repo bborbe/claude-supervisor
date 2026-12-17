@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// The oracle's two transcript windows, ported from `session-liveness.py`.
+// The oracle's two transcript windows, ported from `liveness-oracle.py`.
 //
 // ⚠️ They are shared by BOTH ABSENT licences on purpose. One window and one
 // resolver is what keeps `--check`'s two paths from drifting apart, and a

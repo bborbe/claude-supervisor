@@ -39,8 +39,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # and the reason the enumeration is written as a search rather than a list.
 SITE_LIST = {
     # transport call sites — the walk's seeds
-    ("fleet-colours.py", "pane_titles"), ("fleet-colours.py", "pid_ttys"),
-    ("fleet-sessions.py", "live_processes"), ("jump-link.py", "pane_title"),
+    # removed 2026-12-14 — `fleet-colours.py` is ported to Go (`pkg/fleetcolours`):
+    # its `pane_titles` and `pid_ttys` reads are now the Go census and the
+    # `--pid-ttys` flag. There is no Python read left to enumerate and no
+    # replacement to point at — the deletion is the fix, exactly as with
+    # `manager-wake.py` above. ⚠️ A dead entry is not harmless in this list — it
+    # claims a mechanism exists that nothing can fail, which is the "enumerated but
+    # never driven" gap the list exists to catch.
+    ("fleet-sessions.py", "live_processes"),
     ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
     ("jump.py", "current_window"), ("jump.py", "main"),
     ("jump.py", "pane_sessions"), ("jump.py", "wezterm_panes"),
@@ -49,35 +55,30 @@ SITE_LIST = {
     # (`claude-wrapper session-holds`, `pkg/sessionholds`), so there is no Python
     # transport read left to drive. The four inlined copies below keep the entries
     # they always had — they are separate readers and still Python.
-    # added 2026-10-12 — the SAME Hold-window predicate inlined into the four
-    # consumers that decide whether a session is held: `manager-predispatch.py`
-    # (digest input), `notify-gate.py` (escalation suppression), `restart-worker.py`
-    # (restart refusal) and `orphan-candidates.py` (candidate drop). Each carries its
-    # own `panes()` with the identical three-state contract — `None` on a failed
-    # `wezterm cli list`, `[]` only for a reachable WezTerm holding nothing (or an
-    # absent `wezterm` binary). A failed read collapsed into "no panes" would silently
-    # un-hold every pane in the Hold window at that consumer.
-    ("manager-predispatch.py", "panes"), ("notify-gate.py", "panes"),
+    # added 2026-10-12 — the SAME Hold-window predicate inlined into the three
+    # consumers that decide whether a session is held: `notify-gate.py` (escalation
+    # suppression), `restart-worker.py` (restart refusal) and `orphan-candidates.py`
+    # (candidate drop). Each carries its own `panes()` with the identical three-state
+    # contract — `None` on a failed `wezterm cli list`, `[]` only for a reachable
+    # WezTerm holding nothing (or an absent `wezterm` binary). A failed read collapsed
+    # into "no panes" would silently un-hold every pane in the Hold window at that
+    # consumer. The fourth copy, the pre-dispatch gate's digest input, is Go now
+    # (`pkg/managerpredispatch`), so it is not a Python transport site.
+    ("notify-gate.py", "panes"),
     ("restart-worker.py", "panes"), ("orphan-candidates.py", "panes"),
-    # added 2026-10-05 — `open-items.py`'s pane-existence probe, the read half of the new
-    # origin record. `classify` asks whether an entry's recorded raising pane still exists;
-    # `live_panes` is that query, and it must keep the same three-state contract as every
-    # other transport read: `None` when the query failed, `set()` for a reachable WezTerm
-    # holding nothing.
-    ("open-items.py", "live_panes"),
     # added 2026-10-01 — the pid-identity probe's `ps -o lstart=` read. It was the first
-    # transport call `session-liveness.py` held: before the identity fix that file only globbed
+    # transport call `liveness-oracle.py` held: before the identity fix that file only globbed
     # the registry and called `os.kill`, neither of which shells out. ⚠️ **It moved with the
     # identity machinery** on 2026-10-08, when the registry read was extracted into
     # `session-identity.py` — the walk derives the site from that file now.
     ("session-identity.py", "_ps_starts"),
-    # added 2026-12-04 — `session-liveness.py`'s process-table read, the channel that licenses
+    # added 2026-12-04 — `liveness-oracle.py`'s process-table read, the channel that licenses
     # LIVE for a session a live pid holds while its record is missing or dead. It carries the
     # three-state contract for the same reason as every other `ps` read here: `None` means the
     # table could not be read (UNKNOWN, never ABSENT), `[]` means read-and-empty (the only
     # shape that may reach ABSENT), and a list means a holder exists. Collapsing `None` into
     # `[]` would turn a wedged `ps` into permission to resume onto a live conversation.
-    ("session-liveness.py", "_ps_table"),
+    ("liveness-oracle.py", "_ps_table"),
     ("stop-probe.py", "gate_processes"),
     # added 2026-11-08 — `reap-idle-headless.py`'s watcher probe: `pgrep -P` plus a
     # `ps -o args=` per child, asking whether a backgrounded command is still running.
@@ -124,30 +125,18 @@ SITE_LIST = {
     # `pane_sessions`, which is already enumerated and driven.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
-    # added 2026-10-14 — `who-needs-my-help.py`'s pane-viewport read: the
-    # `wezterm cli get-text` the two-channel gate detector needs, and the only
-    # transport read in this repo that takes a pane's VISIBLE SCREEN rather than
-    # its metadata. It returns `None` for a failed read, never `[]` — an unreadable
-    # viewport cannot prove a pane holds no modal, so no caller may read it as "not
-    # gated", which is why it is driven into the three states below rather than
-    # merely listed.
-    ("who-needs-my-help.py", "pane_lines"),
-    # added 2026-10-16 — `manager-menu-footer.py`'s two reads: the pane map
-    # (`wezterm_panes`, which joins a manager session's registry name to its pane) and the
-    # pane viewport (`pane_lines`, the same `wezterm cli get-text` read the sibling takes,
-    # kept as its own function because this file must not import a whole report). ⚠️ Both
-    # return `None` for a failed read, never `{}` / `[]`: this instrument's entire output
-    # is a COUNT of manager panes carrying a modal footer, so a collapsed read would print
-    # `0 footers` from a mux socket that never answered — precisely the false green it
-    # exists to prevent. Both are driven into the three states below rather than listed.
-    ("manager-menu-footer.py", "wezterm_panes"), ("manager-menu-footer.py", "pane_lines"),
-    # added 2026-11-06 — `session-exit-record.py`'s process-tree read, behind the observer's
-    # session-id stamp. One `ps -Ao pid=,ppid=,comm=` snapshot per heartbeat, walked to the
-    # pane's own `claude`. It returns `None` for a failed query, never `{}`: a `ps` that did
-    # not answer cannot prove the pane holds no `claude`, and the caller then keeps the id it
-    # already carries rather than reading the tree as empty. Driven into the three states
-    # below.
-    ("session-exit-record.py", "_process_table"),
+    # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
+    # the daemon's `send_agent_message` cannot reach (the operator-kept Fleet Manager has
+    # no spawn-ledger row). `_pane_read` is the three-state viewport read — `None` on a
+    # failed `get-text`, never `""` — and is driven below; `_pane_send_text` is an ACTION
+    # (like `reload_pane`) returning `(ok, why)` and naming every failure, so it is listed
+    # so the mechanism and the enumeration agree.
+    ("deliver-message.py", "_pane_read"), ("deliver-message.py", "_pane_send_text"),
+    # removed 2026-12-17 — the who-needs-my-help sweep is ported to Go
+    # (`pkg/whoneedsmyhelp`, `claude-wrapper who-needs-my-help`): its pane-viewport
+    # read (`wezterm cli get-text`, three-state `None` on failure) is Go now, so
+    # there is no Python read left to enumerate and no replacement to point at —
+    # the deletion is the fix, exactly as with `manager-wake.py` above.
     # in-repo callers that hold no transport call of their own
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
@@ -159,13 +148,16 @@ SITE_LIST = {
     # exactly the state the defect misreads as delivery. Enumerated so the mechanism and
     # this list agree.
     ("send-delivery-drill.py", "wezterm"),
-    # added 2026-10-22 — `drive-unverifiable.py`'s pane viewport read: the
+    # added 2026-10-22 — the pane viewport read: the
     # `wezterm cli get-text` behind the 2-consecutive-unverifiable rule. It returns `None`
     # for a failed read, never `''` -- an unreadable pane and a pane rendering no closer
     # are different states, and folding them together would let a broken read render as a
     # session with nothing to say, which is the exact silence the rule exists to end.
     # Enumerated so the mechanism and this list agree.
-    ("drive-unverifiable.py", "pane_text"),
+    # ⚠️ RETIRED — the pane read moved to Go (`pkg/driveunverifiable.PaneText`) and the script
+    # is deleted, so there is no Python symbol left to enumerate. The three-state rule it
+    # documented (nil for a failed read, never "") is pinned by the Go package's own specs.
+
     # removed 2026-12-10 — `spawn-goal.py` was deleted as dead code: no live caller, and
     # its only reader was this list, which enumerated it as a script rather than calling it.
     # A script nothing invokes has no observable behaviour to enumerate, so the entries are
@@ -202,25 +194,13 @@ SITE_LIST = {
     # so the mechanism and this list agree; like `manager-wake.py`'s `wake` it is also an
     # ACTION, so it is deliberately not driven into the three states below.
     ("fleet-keeper", "wezterm"),
-    # added 2026-11-10 — `fleet-reset.py`'s three `ps` reads behind the stop leg. They are
-    # PREDICATES, not read-and-render sites, and each fails CLOSED rather than empty:
-    # `own_pids` protects this process and its parent even when the walk fails (so a broken
-    # read can never shrink the protected set to nothing), `pid_alive` answers True when the
-    # state cannot be read (so an entry is kept, never cleared over a process that may be
-    # alive), and `proc_comm` answers '' (so the process-shape guard refuses to signal).
-    # Enumerated for mechanism/list agreement; deliberately NOT driven into the three states,
-    # because their broken answer is a conservative refusal and not an empty read — driving
-    # them would assert `broken -> None`, which is the wrong contract for a fail-closed
-    # predicate. Same shape as `restart-worker.py`'s `worker_argv` above.
-    ("fleet-reset.py", "own_pids"), ("fleet-reset.py", "pid_alive"),
-    ("fleet-reset.py", "proc_comm"),
-    # added 2026-11-10 — `fleet-reset.py`'s `_pid_alive`, the strip guard's corroboration:
-    # it asks whether the identity registry's recorded pid is still running, and answers
-    # True when the read fails, so a task link is KEPT rather than stripped over a process
-    # that may still be alive. Same fail-closed predicate shape as the three above —
-    # enumerated for mechanism/list agreement, deliberately NOT driven into the three
-    # states, because its broken answer is a conservative refusal, not an empty read.
-    ("fleet-reset.py", "_pid_alive"),
+    # removed 2026-12-14 — `fleet-reset.py` is ported to Go (`pkg/fleetreset`):
+    # `own_pids` -> `OwnPids`, `pid_alive` -> `PidAlive`, `proc_comm` -> `ProcComm`,
+    # `_pid_alive` -> `PidAliveGuarded`, each with a spec in that package. The entries
+    # retire WITH the script: this check re-derives every site from the tree, so a
+    # list entry naming a file that still exists but is unlisted fails, and one naming
+    # a deleted file would degrade silently through the `load_module` helper.
+
     # added 2026-11-20 — `restart-precheck.py`'s `pid_for_session`, the reach half's pid
     # lookup: it asks whether a `claude` process carries `--resume <sid>`, and returns
     # `None` when the read fails, so the report prints `pid: unknown` rather than inventing
@@ -277,24 +257,18 @@ def _fixture_registry() -> str:
 POPULATED = {
     ("wnm", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("wnm", "live_pane_ids"): '[{"pane_id": "204", "title": "t"}]',
-    ("fc", "pane_titles"): '[{"pane_id": "204", "tty_name": "/dev/ttys001", "title": "t"}]',
-    ("fc", "pid_ttys"): "101 /dev/ttys001 claude",
     ("jmp", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("jmp", "pane_sessions"): "101 ttys001",
     ("fs", "live_processes"): "claude --settings {} --model m",
     ("sp", "gate_processes"): "101 00:01 sweep-gate",
-    ("oi", "live_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("pvc", "wezterm_panes"): '[{"pane_id": "204", "tty_name": "/dev/ttys001"}]',
     ("pvc", "_pid_ttys"): "101 ttys001",
-    ("mp", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
-    ("mmf", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
-    ("mmf", "pane_lines"): "context\nEnter to select",
-    ("ser", "_process_table"): "101 1 claude",
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("pw", "read_pane"): "\u276f\u00a0",
+    ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
 
@@ -360,22 +334,17 @@ def main():
         n: load_module(os.path.join(scripts, f), f"chk_{n.replace('-', '_')}")
         for n, f in (
             ("wnm", "who-needs-me.py"),
-            ("fc", "fleet-colours.py"),
             ("jmp", "jump.py"),
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
-            ("oi", "open-items.py"),
             ("pvc", "plugin-version-census.py"),
-            ("mp", "manager-predispatch.py"),
-            ("ng", "notify-gate.py"),
+                    ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("oc", "orphan-candidates.py"),
-            ("wnmh", "who-needs-my-help.py"),
-            ("mmf", "manager-menu-footer.py"),
-            ("ser", "session-exit-record.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
             ("pw", "pane-wake.py"),
+            ("dm", "deliver-message.py"),
         )
     }
 
@@ -396,27 +365,17 @@ def main():
     # --- the accessors: broken must be `None`, never an empty container ---------
     accessors = [
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
-        ("fc", "pane_titles", ()), ("fc", "pid_ttys", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
-        ("oi", "live_panes", ()),
         ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
-        ("mp", "panes", ()), ("ng", "panes", ()),
+        ("ng", "panes", ()),
         ("rw", "panes", ()), ("oc", "panes", ()),
-        # The viewport read takes a pane id; any id reaches the subprocess, and the
-        # three states are what matter — broken must be `None`, and a reachable
-        # transport answering with nothing must not become a failure.
-        ("wnmh", "pane_lines", (1,)),
-        # added 2026-10-16 — the two reads SITE_LIST promises to drive. ⚠️ They were
-        # listed and NOT driven, so this check reported 41/41 while never exercising
-        # the sites the change added: an enumeration entry nothing reaches is a false
-        # green for exactly the read it claims to protect. Found by review.
-        ("mmf", "wezterm_panes", ()), ("mmf", "pane_lines", (1,)),
-        # added 2026-11-06 — the observer's process-tree read, driven like `pvc._pid_ttys`.
-        ("ser", "_process_table", ()),
+        # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
+        # (`pkg/whoneedsmyhelp`); its three-state contract is pinned by that
+        # package's specs, so there is no Python accessor left to drive here.
         # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
         # listed. An enumeration entry nothing reaches is a false green for exactly the
-        # read it claims to protect (the `mmf` pair above was found that way), and here
+        # read it claims to protect (a deleted script's pair was found that way), and here
         # the property is load-bearing: `watchers` returning `[]` for an unreadable tree
         # would reap a worker whose background watcher was merely unobservable.
         ("rih", "watchers", (1,)), ("rih", "process_start", (1,)),
@@ -426,6 +385,9 @@ def main():
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
         ("pwg", "read_pane", (1,)), ("pw", "read_pane", (1,)),
+        # added 2026-12-15 — deliver-message's pane viewport read, driven like the
+        # pane wake's: a failed `get-text` must stay `None`, never `""`.
+        ("dm", "_pane_read", (1,)),
     ]
     if args.capture:
         print(f"== three-state captures — {os.path.abspath(args.tree)}")
@@ -565,7 +527,7 @@ def main():
         # ⚠️ One-directional BY DESIGN, and the gap it leaves is real: the assertion
         # above reads `derived ⊆ SITE_LIST`, never `SITE_LIST ⊆ driven`. An entry
         # listed here but absent from `accessors` is never exercised and this check
-        # stays green — which is exactly how `manager-menu-footer.py`'s two reads
+        # stays green — which is exactly how the deleted menu-footer script's two reads
         # passed 41/41 while being driven by nothing (found by review 2026-10-16,
         # driven now). Closing it needs an explicit not-driven set carrying a reason
         # per entry, because most of SITE_LIST is deliberately not driven: transport

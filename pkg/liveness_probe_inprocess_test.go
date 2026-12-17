@@ -1,0 +1,199 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+)
+
+// fakeIdentityRegistry answers the identity-registry read the probes use: the
+// whole record set (three-state liveness, names, former names) plus readability.
+type fakeIdentityRegistry struct {
+	entries map[string]sessionidentity.Entry
+	ok      bool
+}
+
+func (f fakeIdentityRegistry) Read() (map[string]sessionidentity.Entry, bool) {
+	return f.entries, f.ok
+}
+
+// fakeHeartbeatReader answers the list route and the per-id route, counting the
+// per-id reads so a spec can assert the second look runs only on a list miss.
+type fakeHeartbeatReader struct {
+	rows     []HeartbeatRow
+	row      HeartbeatRow
+	found    bool
+	rowErr   error
+	rowCalls int
+}
+
+func (f *fakeHeartbeatReader) Rows(context.Context) ([]HeartbeatRow, error) {
+	return f.rows, nil
+}
+
+func (f *fakeHeartbeatReader) Row(_ context.Context, _ string) (HeartbeatRow, bool, error) {
+	f.rowCalls++
+	return f.row, f.found, f.rowErr
+}
+
+// A live process holds an id the heartbeat list has no row for: the per-id route
+// answers 404, and the holder scan must licence LIVE rather than the oracle
+// falling to its default UNKNOWN ("the per-id route did not answer").
+// Regression for the readings leg recording live workers UNKNOWN.
+func TestInProcessSessionLivenessProbeLiveHolderWithNoListRow(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	heartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{{"17105", "claude --resume " + sid}}},
+	})
+	got, err := probe(ctx, sid)
+	if err != nil {
+		t.Fatalf("probe errored: %v", err)
+	}
+	if got != SessionVerdictLive {
+		t.Fatalf("probe-live id with no heartbeat row: verdict = %q, want %q", got, SessionVerdictLive)
+	}
+	if heartbeats.rowCalls != 1 {
+		t.Fatalf("per-id route calls = %d, want 1", heartbeats.rowCalls)
+	}
+}
+
+// A list row already answers the question: the per-id route must not be called.
+func TestInProcessSessionLivenessProbeSkipsPerIDWhenListMatches(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	heartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{
+		{SessionID: sid, Live: true, Source: "mcp-timer"},
+	}}
+	probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{}},
+	})
+	got, _ := probe(ctx, sid)
+	if got != SessionVerdictLive {
+		t.Fatalf("list-row live verdict = %q, want %q", got, SessionVerdictLive)
+	}
+	if heartbeats.rowCalls != 0 {
+		t.Fatalf("per-id route calls = %d, want 0", heartbeats.rowCalls)
+	}
+}
+
+func TestInProcessLivenessWordByStateCoversEveryState(t *testing.T) {
+	for _, state := range AllLivenessStates {
+		if word := livenessWordByState[state]; word == "" {
+			t.Fatalf("state %q has no SessionVerdict word", state)
+		}
+	}
+}
+
+func TestInProcessSessionLivenessProbe(t *testing.T) {
+	ctx := context.Background()
+	alive := true
+
+	live := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{
+			"3e8680ff-28b7-4a5d-a26c-58a0badfe598": {Alive: &alive},
+		}},
+		PS: fakePsReader{table: PsTable{}},
+	})
+	if got, _ := live(ctx, "3e8680ff-28b7-4a5d-a26c-58a0badfe598"); got != SessionVerdictLive {
+		t.Fatalf("live registry entry: verdict = %q, want %q", got, SessionVerdictLive)
+	}
+
+	unreadable := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry: fakeIdentityRegistry{ok: false},
+		PS:       fakePsReader{table: PsTable{}},
+	})
+	if got, _ := unreadable(ctx, "3e8680ff-28b7-4a5d-a26c-58a0badfe598"); got != SessionVerdictUnknown {
+		t.Fatalf("unreadable registry: verdict = %q, want %q", got, SessionVerdictUnknown)
+	}
+
+	// An empty registry with no heartbeat store and no process table must never
+	// answer ABSENT: ABSENT is the one verdict that authorises a resume, and a
+	// measurement that did not run cannot license it.
+	bare := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry: fakeIdentityRegistry{ok: true},
+		PS:       fakePsReader{table: PsTable{}},
+	})
+	if got, _ := bare(ctx, "0f8fad5b-d9cb-469f-a165-70867728950e"); got != SessionVerdictUnknown {
+		t.Fatalf("bare sources: verdict = %q, want %q (never ABSENT)", got, SessionVerdictUnknown)
+	}
+
+	if got, _ := NewInProcessSessionLivenessProbe(OracleProbeSources{})(ctx, "s"); got != SessionVerdictUnknown {
+		t.Fatalf("nil registry: verdict = %q, want %q", got, SessionVerdictUnknown)
+	}
+}
+
+func TestInProcessLiveSessionNamesProbe(t *testing.T) {
+	ctx := context.Background()
+	alive, dead := true, false
+
+	names, readable, err := NewInProcessLiveSessionNamesProbe(fakeIdentityRegistry{
+		ok: true,
+		entries: map[string]sessionidentity.Entry{
+			"a": {Name: "worker-a", Alive: &alive},
+			"b": {Name: "worker-b", Alive: &alive, FormerNames: []string{"worker-old"}},
+			"c": {Name: "worker-c", Alive: &dead},
+			// "cannot tell" is NOT death: the session's names must still count.
+			"d": {Name: "worker-unproven"},
+			"e": {Name: " "},
+		},
+	})(ctx)
+	if err != nil || !readable {
+		t.Fatalf("readable roster: readable = %v, err = %v", readable, err)
+	}
+	// A live session's FORMER name must be included: a manager renamed while live
+	// still answers to its spawn name, and dropping it reopens the duplicate path.
+	want := []string{"worker-a", "worker-b", "worker-old", "worker-unproven"}
+	if len(names) != len(want) {
+		t.Fatalf("names = %v, want %v", names, want)
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		seen[n] = true
+	}
+	for _, w := range want {
+		if !seen[w] {
+			t.Fatalf("names = %v, missing %q", names, w)
+		}
+	}
+	if seen["worker-c"] {
+		t.Fatalf("names = %v, included a proven-dead session", names)
+	}
+
+	if _, readable, _ := NewInProcessLiveSessionNamesProbe(fakeIdentityRegistry{ok: false})(ctx); readable {
+		t.Fatal("unreadable registry must answer readable=false, never an empty roster")
+	}
+}
+
+func TestDefaultOwnershipProbesResolveInProcess(t *testing.T) {
+	probe := DefaultOwnershipProbes().SessionVerdict
+	if probe == nil {
+		t.Fatal("DefaultOwnershipProbes().SessionVerdict is nil")
+	}
+	// A default probe must answer from the on-disk sources, never by exec'ing the
+	// Python instrument; an error here would mean the in-process path is not wired.
+	if _, err := probe(context.Background(), "3e8680ff-28b7-4a5d-a26c-58a0badfe598"); err != nil {
+		t.Fatalf("default probe errored: %v", err)
+	}
+}
+
+func TestResolveAttentionBase(t *testing.T) {
+	// An empty override must resolve a NON-empty base: `NewHeartbeatClient("")`
+	// refuses every read, which would make ABSENT unreachable.
+	if got := resolveAttentionBase(""); got == "" {
+		t.Fatal("empty override resolved an empty base — the heartbeat source would be unreadable")
+	}
+	if got := resolveAttentionBase("http://example:1"); got != "http://example:1" {
+		t.Fatalf("override = %q, want http://example:1", got)
+	}
+}

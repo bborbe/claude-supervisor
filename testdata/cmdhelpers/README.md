@@ -14,7 +14,7 @@ which would make the comparison self-referential.
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
 | Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–6), 2026-12-10 (batches 7–8) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py`, `capture_batch8.py` in this directory |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py`, `capture_batch8.py` in this directory. `capture_fleet_sessions.py` in this directory regenerates `fleet_sessions.json` alone: `python3 -I testdata/cmdhelpers/capture_fleet_sessions.py <checkout>/scripts testdata/cmdhelpers`, against `scripts/fleet-sessions.py` at `SOURCE_REVISION 9f5e8ca74`. |
 
 ## Regenerating
 
@@ -104,6 +104,44 @@ deliberately — never to make a failing Go test pass.
   agent-flagged and an unflagged page refusing, an absent `phase:`, a terminal phase, no
   frontmatter at all, the topic gate, and an unreadable page.
 
+- `fleet_sessions.json` (`capture_fleet_sessions.py`) — the `fleet-sessions.py` parity
+  fixture. One capture pins all five ambient inputs the helper reads: the transcript
+  root and the vault root point at a tempdir, the spawn ledger is served from a local
+  HTTP server, and `ps -axww -o args=` / `vault-cli config list` are shell shims on a
+  prepended PATH. Three recorded runs: `bare` (the argv `agents/fleet-sweep-reader.md`
+  uses — no arguments), `retired_flags` (`--all --minutes 5 --vault X`, which must be
+  byte-identical to the legacy output), and `no_projects` (the `no ~/.claude/projects`
+  early return). `time.time()` is frozen at 2026-12-11T13:00:00Z so every `LAST-ACTIVE`
+  age is stable, the ledger's ephemeral port is normalised to `<STORE>` and the tempdir
+  to `<DIR>`, and the payload carries the normalised tree snapshot alongside the runs.
+  `SOURCE_REVISION` records the `scripts/fleet-sessions.py` the capture ran against.
+
+- `open_items.json` (`capture_open_items.py`) — the open-items ledger CLI, 63 cases. Each
+  case runs in a self-contained tree with `wezterm`, `vault-cli` and `python3` shims on
+  PATH and a shell `attention-ask.py` fake driven by `FAKE_ATTENTION_CONFIG`; the fake
+  also logs every argv it receives to `FAKE_ATTENTION_LOG`, pinning `--producer-kind
+  manager`, the dedup key and the option/context order. Covered: add (all three kinds,
+  task resolution/warnings, tick-summary refusals, card post success/failure), set,
+  options, answer, note, withdraw, close, card-answer, card-sync (answered /
+  not-answered / open / failed polls, post, reported), list (text and JSON, state
+  filters, all three markers, forked-ledger warnings), classify (live/gone/unknown,
+  readable and unreadable panes), migrate-on-read healing, find refusals, and the
+  argparse usage exits. Timestamps, ages, the generated add id and the temp root are
+  normalised on both sides; the fixture records input files, normalised `files_after`,
+  stdout, stderr and exit.
+
+- `propose_managers.json` (`capture_batch27.py`) — the manager-proposal helper. Every
+  external instrument is a PATH shim (`vault-cli`, `node`, `python3` for
+  `fleet-board.py` and `attention-ask.py`, and `CLAUDE_WRAPPER_BIN` for
+  `manager-liveness`), and each case records the tree before and after. Covered: the
+  qualifying threshold both ways, the slot gate at the cap and with the `hardLimit: null`
+  off switch, the cap slice and live-manager count, `--json` (with the Python's
+  `ensure_ascii` escaping), `--post` state writing and suppression, all four `--compare`
+  arms plus the unrecorded-row suppression, corrupt-state and post-failure refusals,
+  `--clear`, the `phase: todo` approve card, the abbreviated / tier-qualified / topic-hop
+  / registration-liveness manager matches, shared dedup keys, unreadable cap and board,
+  missing tasks dir, vault-cli failure shapes, `--tasks-dir` roots, priority ranking and
+  the argparse usage errors.
 ## Known, intentional deviations
 
 - **The usage line names the subcommand, not the script.** The Python printed
@@ -134,3 +172,20 @@ deliberately — never to make a failing Go test pass.
   '<path>'`; `[Errno N]` is the interpreter's own formatting and is not reproducible from
   Go, so the port emits `UNREADABLE: cannot read <path>: <os error>`. Exit code (2) and the
   message's prefix are pinned by the fixture; the OS text is not.
+- **`open-items`'s retired-script hints name the subcommand.** The Python's refusal hints
+  printed `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items <verb>`; the Go emits
+  `claude-wrapper open-items <verb>` because the script is deleted. The parity test
+  scrubs the retired path to the subcommand on both sides; every other stderr byte is
+  compared verbatim, and the argparse usage line names `open-items` where the Python
+  printed `open-items`.
+- **`open-items`'s `-h/--help` prints the usage line, not argparse's wrapped help text.**
+  The exit code (0) and the usage shape are preserved; the long option descriptions are
+  not reproduced. The parity fixture covers the usage-error exits (2) and every
+  subcommand's behaviour, not the help prose.
+
+- **`propose-managers` normalises two runtime artifacts and ignores state-file modes.**
+  The argparse usage block differs (program name and wrapping) and the unreadable-state
+  refusal's decoder prose differs (`Expecting value: …` vs Go's JSON error), so both sides
+  normalise those two spans; the exit codes, the refusal prefixes and the message tails
+  are pinned. State files written by the Go use 0600/0700 (the Python's `open` left 0644
+  and default dirs), so the fixture compares file contents and sets, not modes.

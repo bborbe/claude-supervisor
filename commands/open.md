@@ -64,9 +64,17 @@ multi-word, so a positional resolves to one word of it.
   `--color` value is reported back to the operator as ignored, never sent.
 - **`--first-step <text>` (optional):** forwarded verbatim as the row's `first_step`. The
   endpoint types it in front of the work command, separated by a blank line.
+- **`--interactive` / `--headless` (optional, mutually exclusive):** forward as the row's
+  `interactive` / `headless` boolean. The endpoint sets an **effective role** for routing and both
+  guards (`--interactive` → `human`, `--headless` → `agent`) and writes **nothing** to the page.
+  Both at once is a usage error, refused as `override-conflict`; a goal or topic row is refused
+  `override-unsupported-kind` — task rows only.
 - **`--flagged` (optional):** batch mode — select every operator-flagged task due today, apply
   the pre-call holds (Step B), and send **all eligible rows in ONE request**. Takes no name;
   skip Steps 1–3 and run Step B. There is no `--confirm`: opening is the default.
+
+Set `MODE_OVERRIDE` from the matching flag, empty when neither is given. Both given → print
+`❌ --interactive and --headless are mutually exclusive.` and STOP.
 
 If no name survives parsing **and `--flagged` was not given**, print
 `❌ Pass a task, goal or topic name.` and STOP.
@@ -164,13 +172,13 @@ One row for the single-name path. Prefer the MCP tool when `mcp__supervisor__*` 
 otherwise the REST call. Both take the same rows and return the same verdicts.
 
 ```
-open_rows(rows=[{kind: <task|goal|topic>, vault: "<vault>", name: "<name>", first_step: "<text>"}])
+open_rows(rows=[{kind: <task|goal|topic>, vault: "<vault>", name: "<name>", first_step: "<text>", interactive: <true|omit>, headless: <true|omit>}])
 ```
 
 ```bash
-python3 - "$VAULT" "$KIND" "$NAME" "$FIRST_STEP" <<'PY'
+python3 - "$VAULT" "$KIND" "$NAME" "$FIRST_STEP" "$MODE_OVERRIDE" <<'PY'
 import json, os, sys, urllib.error, urllib.parse, urllib.request
-vault, kind, name, first = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+vault, kind, name, first, override = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 # ⚠️ An absent session id is a refusal, not an empty header: the endpoint's answer-path probe
 # keys on it, and an empty value refuses every headless row with a misleading `answer-path`.
 SESSION_ID = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -179,6 +187,10 @@ if not SESSION_ID:
 row = {"kind": kind, "vault": vault, "name": name}
 if first:
     row["first_step"] = first
+if override == "interactive":
+    row["interactive"] = True
+elif override == "headless":
+    row["headless"] = True
 rows = [row]
 # Honour the repo's wrapper-URL override, the same variable every other caller reads
 # (deliver-message.py, manager-liveness): a hardcoded origin breaks any non-default port.
@@ -275,8 +287,9 @@ the contract does not have.
 
 Also print, per row: `role` with `role_source` when it is not `on-disk`, `mode`, and
 `mode_note` when set (a stored `interactive` on an agent row comes back
-`normalised interactive->headless` — say so, it is a change to disk the endpoint made).
-`window_key` / `window_id` are set only when `path` is `tab`.
+`normalised interactive->headless` — say so, it is a change to disk the endpoint made). A
+`mode_source: override` means the flag decided the mode, not the row — say so, and name the
+requested mode. `window_key` / `window_id` are set only when `path` is `tab`.
 
 ⚠️ **A verdict's `message` on an opened tab is not a failure** — it is the best-effort note about
 a start command that timed out. The tab is open; the branch stays `create`/`resume`. Report the
@@ -297,6 +310,8 @@ verdict and pass them on; the decision order, the exact meaning and the remedy w
 | `row-unreadable` | the page exists but could not be read — fix the vault/task argument |
 | `undecidable-role` | the task's `role:` holds a value the endpoint does not recognise |
 | `manager-mode-headless` | a goal/topic page declares `mode: headless` — the manager stays down visibly |
+| `override-conflict` | both `--interactive` and `--headless` were sent — re-run with exactly one |
+| `override-unsupported-kind` | the override was sent for a goal or topic row — those open as a tab; task rows only |
 | `truncated-id` | `claude_session_id` is not a full 36-character uuid — re-stamp it |
 | `liveness-unreadable` | liveness could not be read, so nothing was opened |
 | `answer-path` | no manager is registered to answer this session's prompts — arm this session's manager loop and re-run |
@@ -335,7 +350,7 @@ vault-cli --vault "<vault>" task get "<task>" flag_set_by
 
 **An operator-set flag IS the approval** (ruling 2026-11-15). A row is approved when it carries
 `approved_at` **or** `flag: true` with `flag_set_by` in `operator` / `legacy` — the predicate is
-`scripts/flag_provenance.py` `is_approved()`, the one home; never restate it. Nothing writes
+`claude-wrapper flag-provenance`'s `approved`, the one home; never restate it. Nothing writes
 `approved_at` / `approved_by`: the worker's entry path moves a flagged `todo` row on itself.
 
 `phase: todo` on a row that is **not** operator-flagged is **not approved**. Print and STOP —
@@ -470,7 +485,7 @@ every row raw and loses the whole point of the flag.
 **Selector — ALL VAULTS by default, and an absent `defer_date` does NOT exclude.**
 
 `flag: true` AND `status: in_progress` AND `defer_date` absent or due
-(`scripts/defer-date.py`, time of day kept; invalid withheld), read from the CLI per vault —
+(`claude-wrapper defer-date`, time of day kept; invalid withheld), read from the CLI per vault —
 blocked state has the same single source, never a frontmatter grep:
 
 ```bash
@@ -478,17 +493,25 @@ for v in $(vault-cli config list --output json | python3 -c "
 import json,sys
 for x in json.load(sys.stdin):
     if x.get('tasks_dir'): print(x['name'])"); do
-  vault-cli --vault "$v" task list --all --output json 2>/dev/null | VAULT="$v" DD="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/defer-date.py" python3 -c "
-import json,sys,os,importlib.util as iu
+  vault-cli --vault "$v" task list --all --output json 2>/dev/null | VAULT="$v" python3 -c "
+import json,sys,os,subprocess
 raw=sys.stdin.read().strip()
 if not raw: sys.exit(0)
 try: d=json.loads(raw)
 except Exception: sys.exit(0)
 if d is None: sys.exit(0)
 tasks=d if isinstance(d,list) else d.get('tasks',d.get('items',[]))
-try: s=iu.spec_from_file_location('dd',os.environ['DD']);dd=iu.module_from_spec(s);s.loader.exec_module(dd)
-except Exception as e: print('ERROR |',os.environ['VAULT'],'| defer-date.py not loaded, nothing selected:',e); sys.exit(1)
-def due(t): return dd.defer_state(t.get('defer_date'))[0] in ('none','due')
+# One `defer-date --batch` for the whole vault, not one per row: `defer-date` is the
+# repo's single reader of the instant, and a per-row subprocess would cost more than the
+# interpreter start the port removes.
+vals=[(t.get('defer_date') or '') for t in tasks]
+_p=''.join(json.dumps({'value':v})+'\n' for v in vals)
+try: r=subprocess.run([os.environ.get('CLAUDE_WRAPPER_BIN','claude-wrapper'),'defer-date','--batch'],input=_p,capture_output=True,text=True)
+except Exception as e: print('ERROR |',os.environ['VAULT'],'| defer-date not run, nothing selected:',e); sys.exit(1)
+if r.returncode!=0: print('ERROR |',os.environ['VAULT'],'| defer-date failed, nothing selected:',(r.stderr or '').strip()); sys.exit(1)
+_states=[json.loads(l).get('state') for l in r.stdout.splitlines() if l.strip()]
+_due={id(t): s in ('none','due') for t,s in zip(tasks,_states)}
+def due(t): return _due.get(id(t), False)
 # An agent-set flag is never an approval (ruled 2026-09-28). Only these two actors open a row:
 #   operator — the operator's own surface wrote it (Vault UI toggle, a hand-typed --by operator)
 #   legacy   — one of the 270 rows whose flag predates the field, dispositioned 2026-09-30

@@ -16,7 +16,7 @@ import (
 )
 
 // deathCorroborated is `(ok, why, retryable)` — ok only when every independent
-// read agrees the session is gone. `session-liveness.py` ABSENT alone is NOT
+// read agrees the session is gone. `liveness-oracle.py` ABSENT alone is NOT
 // trusted (it read ABSENT for live sessions three times on 2026-11-06): no
 // registry entry may carry the id and the transcript must be silent ResumeSettle
 // seconds.

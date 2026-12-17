@@ -54,8 +54,13 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	if shared != nil {
 		cfg.transcripts = shared.transcriptIndex(cfg.TranscriptDir)
 		if cfg.Source == nil {
-			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault}
+			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault, subjects: cfg.SubjectPages}
 		}
+	} else {
+		// The one-shot modes (render/check/invariant/classify) build no SharedReads,
+		// but the in-flight probe must not glob the transcript directory once per
+		// tracked row: carry the same one listing the tick's SharedReads does.
+		cfg.transcripts = buildTranscriptIndex(cfg.TranscriptDir)
 	}
 	snapshot, err := snapshotBounded(ctx, cfg)
 	if err != nil {
@@ -66,7 +71,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read registry")
 	}
-	feed, err := shared.readFeed(ctx, cfg, now)
+	feed, records, err := shared.readFeedRecords(ctx, cfg, now)
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read feed")
 	}
@@ -78,7 +83,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	}
 	EnrichLiveness(ctx, cfg, tasks, registry, feed, nil)
 	parkSeconds, parkBasis, _ := ParkThreshold(cfg, branch, cfg.Subject, now)
-	ApplyUnregisteredParks(ctx, cfg, tasks, feed, registry, now, parkSeconds)
+	ApplyUnregisteredParks(ctx, cfg, tasks, feed, records, registry, now, parkSeconds)
 	ApplyExternalWaits(tasks, feed)
 	ApplyDeclaredWaits(tasks)
 
@@ -145,7 +150,7 @@ func blockerStatusesBounded(ctx context.Context, cfg Config) (map[string]string,
 	timeout := readTimeout(cfg)
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	statuses, err := BlockerStatuses(readCtx, cfg.Vault)
+	statuses, err := BlockerStatuses(readCtx, cfg.Tasks, cfg.Vault)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err,
 			"read blocker statuses failed (read timeout %s)", timeout)

@@ -10,7 +10,7 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// ParkNudge is one nudge the script emitted.
+// ParkNudge is one nudge the park-nudge decision emitted.
 type ParkNudge struct {
 	// SessionID is the session the nudge is addressed to.
 	SessionID string
@@ -22,20 +22,20 @@ type ParkNudge struct {
 	Message string
 }
 
-// ParkNudgeProcedure sends the nudge that `park-nudge.py` selected.
+// ParkNudgeProcedure sends the nudge the park-nudge decision selected.
 //
 // ⚠️ **It sends ONE nudge per tick, and it never decides who to nudge.** The
-// script holds the selection, the suppression and the text — including the
-// ledger keyed on session id AND `watching_since`, which is what makes a nudge
-// once-per-episode rather than once-per-tick. A second selection here would
-// bypass that ledger and nudge the same watcher every 15 minutes.
+// parknudge package holds the selection, the suppression and the text —
+// including the ledger keyed on session id AND `watching_since`, which is what
+// makes a nudge once-per-episode rather than once-per-tick. A second selection
+// here would bypass that ledger and nudge the same watcher every 15 minutes.
 //
 // ⚠️ **A failed send is `skipped reason=undelivered`, not an error.** The
-// script's ledger already counts the attempt, so retrying would not re-select it;
+// ledger already counts the attempt, so retrying would not re-select it;
 // reporting it as an error would make one undeliverable watcher look like a
 // broken tick.
 type ParkNudgeProcedure struct {
-	// Nudges reads the script's NUDGE lines.
+	// Nudges returns the nudges the park-nudge decision selected.
 	Nudges func(ctx context.Context) ([]ParkNudge, error)
 	// Send delivers one nudge to the named SESSION, through the pane route
 	// (`KeepalivePaneSender`/`SendWhenReady`) — a nudged watcher is a TAB, so

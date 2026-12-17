@@ -24,6 +24,12 @@ _spec = importlib.util.spec_from_file_location("session_scope", _SCRIPT)
 ss = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ss)
 
+#: The real `owner.py`, for its `## Goals` parser only — never for a verdict.
+_OWNER_SPEC = importlib.util.spec_from_file_location(
+    "owner_real", os.path.join(os.path.dirname(_HERE), "owner.py"))
+_REAL_OWNER = importlib.util.module_from_spec(_OWNER_SPEC)
+_OWNER_SPEC.loader.exec_module(_REAL_OWNER)
+
 
 class _Verdict:
     """What `owner.verdict_of` hands back: a verdict, a reason, the two facts."""
@@ -39,9 +45,13 @@ class _Verdict:
 class _OwnerStub:
     """`scripts/owner.py` as the scope tests need it: a verdict, no probes.
 
-    ⚠️ Injected, never left live. The real resolver spawns `session-liveness.py` and
+    ⚠️ Injected, never left live. The real resolver spawns `liveness-oracle.py` and
     `manager-liveness.py`, so an unstubbed `load()` would read this machine's state — a test
     whose result depends on whether a real goal happens to be armed asserts nothing.
+
+    ⚠️ **`declared_goals` delegates to the REAL parser, and must.** It is a pure text function
+    with no probes, so stubbing it would make the topic tests assert a fixture's idea of the
+    `## Goals` edge instead of the one production reads. Only the verdict is stubbed.
     """
 
     NOT_OWNER = "not-owner"
@@ -55,6 +65,10 @@ class _OwnerStub:
     def of_session(self, sid, subject="", branch="goal"):
         self.asked.append((sid, subject, branch))
         return _Verdict(self.verdict, self.reason)
+
+    @staticmethod
+    def declared_goals(text):
+        return _REAL_OWNER.declared_goals(text)
 
 
 _ORIGINAL_OWNER = ss._owner
@@ -85,13 +99,14 @@ def _page(front, body="\n# Impact\n\nstub\n"):
 
 
 class Vault:
-    """A throwaway vault with the `25 Tasks` / `24 Goals` layout the resolver probes."""
+    """A throwaway vault with the `25 Tasks` / `24 Goals` / `23 Topics` layout the resolver probes."""
 
     def __init__(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = self._tmp.name
         os.makedirs(os.path.join(self.root, "25 Tasks"))
         os.makedirs(os.path.join(self.root, "24 Goals"))
+        os.makedirs(os.path.join(self.root, "23 Topics"))
 
     def task(self, name, front, body="\n# Impact\n\nstub\n"):
         with open(os.path.join(self.root, "25 Tasks", name + ".md"), "w", encoding="utf-8") as handle:
@@ -114,6 +129,15 @@ class Vault:
             f"- [ ] [[{link}]] (→ SC1)\n" for link in links
         ) + "\n# Progress\n\nnothing\n"
         with open(os.path.join(self.root, "24 Goals", name + ".md"), "w", encoding="utf-8") as handle:
+            handle.write(_page(front, body))
+        return self
+
+    def topic(self, name, front, goals, extra_section=""):
+        """A `23 Topics/` page — its `## Goals` list is the only declaration that counts."""
+        body = ("\n# Impact\n\nstub\n\n## Goals\n\n"
+                + "".join(f"- [[{goal}]] — supports G1\n" for goal in goals)
+                + "\n## Current Reading\n\nnothing\n" + extra_section)
+        with open(os.path.join(self.root, "23 Topics", name + ".md"), "w", encoding="utf-8") as handle:
             handle.write(_page(front, body))
         return self
 
@@ -224,6 +248,120 @@ class Scope(unittest.TestCase):
         )
         scope = ss.load(ME, [self.vault.root])
         self.assertEqual(scope.exclusion(PROSE_SESSION, ME), (False, ""))
+
+
+class TopicManagerScope(unittest.TestCase):
+    """A session stamped on a `23 Topics/` page resolves to that topic's member goals.
+
+    Until 2026-12-13 a topic page was never read, so a topic manager resolved no scope and its
+    cards escalated as unanswerable. ⚠️ **The negative control is the load-bearing half:** a
+    session stamped on a DIFFERENT topic must still be foreign, or the widening has become
+    blanket admission.
+    """
+
+    TOPIC_SESSION = "a1a1a1a1-1111-4111-8111-a1a1a1a1a1a1"
+    OTHER_TOPIC_SESSION = "b2b2b2b2-2222-4222-8222-b2b2b2b2b2b2"
+    MEMBER_TASK_SESSION = "c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3"
+    FOREIGN_TASK_SESSION = "d4d4d4d4-4444-4444-8444-d4d4d4d4d4d4"
+
+    def setUp(self):
+        self.vault = Vault()
+        self.vault.goal(SELF_GOAL, "", ["Member Task"])
+        self.vault.goal("Foreign Goal", "", ["Foreign Task"])
+        self.vault.task("Member Task", f"claude_session_id: {self.MEMBER_TASK_SESSION}\n"
+                                       f"goals:\n    - '[[{SELF_GOAL}]]'\n")
+        self.vault.task("Foreign Task", f"claude_session_id: {self.FOREIGN_TASK_SESSION}\n"
+                                        "goals:\n    - '[[Foreign Goal]]'\n")
+        self.vault.topic("My Topic", f"claude_session_id: {self.TOPIC_SESSION}\n",
+                         [SELF_GOAL])
+        self.vault.topic("Other Topic", f"claude_session_id: {self.OTHER_TOPIC_SESSION}\n",
+                         ["Foreign Goal"])
+        self.scope = ss.load(self.TOPIC_SESSION, [self.vault.root])
+
+    def tearDown(self):
+        self.vault.close()
+
+    def test_a_topic_stamp_resolves_the_scope(self):
+        self.assertTrue(self.scope.resolved, self.scope.reason)
+        self.assertEqual(self.scope.self_topics, ["My Topic"])
+        self.assertEqual(self.scope.self_goals, [SELF_GOAL])
+
+    def test_the_topic_title_itself_is_in_scope(self):
+        """A card targeted `topic:<title>` resolves here, not only one targeted at a goal."""
+        self.assertIn("My Topic", self.scope.own_titles)
+
+    def test_a_member_goals_task_is_admitted(self):
+        """The positive arm SC1 needs: a worker under a member goal may be answered."""
+        admit, why = self.scope.admission(self.MEMBER_TASK_SESSION, self.TOPIC_SESSION)
+        self.assertTrue(admit, why)
+        self.assertIn("in this manager's subject", why)
+
+    def test_a_foreign_topics_task_still_escalates(self):
+        """THE NEGATIVE CONTROL — the widening is by subject, never blanket."""
+        admit, why = self.scope.admission(self.FOREIGN_TASK_SESSION, self.TOPIC_SESSION)
+        self.assertFalse(admit)
+        self.assertEqual(why, "foreign-goal:Foreign Goal")
+
+    def test_a_member_goals_task_is_not_excluded_from_the_feed(self):
+        """The fail-open half: `exclusion()` now has a scope to exclude with, and must not
+        drop a member goal's task. The old docstring's hazard — a member task excluded here
+        never reaches the keeper route that hands it to the topic tier — is satisfied by
+        construction only if this holds."""
+        self.assertEqual(self.scope.exclusion(self.MEMBER_TASK_SESSION, self.TOPIC_SESSION),
+                         (False, ""))
+
+    def test_a_foreign_topics_task_is_excluded_as_foreign(self):
+        """The other half: a task under a goal the topic does not declare is foreign to it."""
+        self.assertEqual(self.scope.exclusion(self.FOREIGN_TASK_SESSION, self.TOPIC_SESSION),
+                         (True, "foreign-goal:Foreign Goal"))
+
+    def test_another_topic_manager_is_not_this_one(self):
+        other = ss.load(self.OTHER_TOPIC_SESSION, [self.vault.root])
+        self.assertEqual(other.self_topics, ["Other Topic"])
+        self.assertEqual(other.self_goals, ["Foreign Goal"])
+
+    def test_a_stood_down_topic_manager_scopes_nothing(self):
+        """The stamp names a candidate; `owner.py` says whether it still owns — same as goals."""
+        stub = _OwnerStub(verdict=_OwnerStub.NOT_OWNER, reason="stood down")
+        with mock.patch.object(ss, "_OWNER", stub):
+            scope = ss.load(self.TOPIC_SESSION, [self.vault.root])
+        self.assertFalse(scope.resolved)
+        self.assertIn("is not an owner", scope.reason)
+
+    def test_a_non_canonical_case_link_still_resolves_the_member_goal(self):
+        """Obsidian resolves `[[link]]` case-insensitively — the closure must too.
+
+        `owner.declares()` already case-folds, and this join is the second reader of the same
+        edge. A topic page writing `[[some goal]]` against `Some Goal.md` would otherwise
+        resolve NO member goal, and the answerability this change adds would silently not
+        fire — an under-resolve, which is the direction this module must never take.
+        """
+        vault = Vault()
+        try:
+            vault.goal("Some Goal", "", ["Lower Task"])
+            vault.task("Lower Task", f"claude_session_id: {self.MEMBER_TASK_SESSION}\n"
+                                     "goals:\n    - '[[Some Goal]]'\n")
+            vault.topic("Lower Topic", f"claude_session_id: {self.TOPIC_SESSION}\n",
+                        ["some goal"])
+            scope = ss.load(self.TOPIC_SESSION, [vault.root])
+            self.assertTrue(scope.resolved, scope.reason)
+            self.assertEqual(scope.self_goals, ["Some Goal"],
+                             "the raw wikilink text must resolve to the goal page's own title")
+            admit, why = scope.admission(self.MEMBER_TASK_SESSION, self.TOPIC_SESSION)
+            self.assertTrue(admit, why)
+        finally:
+            vault.close()
+
+    def test_a_topicless_vault_is_a_reason_not_a_crash(self):
+        """The topic leg must degrade, not raise, when a vault has no `23 Topics/`."""
+        empty = Vault()
+        try:
+            os.rmdir(os.path.join(empty.root, "23 Topics"))
+            scope = ss.load(self.TOPIC_SESSION, [empty.root])
+            self.assertFalse(scope.resolved)
+            self.assertIn("no task, goal or topic page", scope.reason)
+        finally:
+            empty.close()
 
 
 class GoalsBlockAsLastFrontmatterKey(unittest.TestCase):
@@ -609,7 +747,7 @@ class KeeperOf(unittest.TestCase):
 
         A topic manager that declares the FIRST goal is live too, so the two readings differ:
         the whole list answers `goal`, and `goals[0]` alone would walk up to the topic. The
-        answer is also compared with the call `worker-keepalive.py` makes for the same task
+        answer is also compared with the call the worker keep-alive makes for the same task
         — the keep-alive and the gate route must not disagree about one row.
         """
         self.live.discard(GOAL_MANAGER)
