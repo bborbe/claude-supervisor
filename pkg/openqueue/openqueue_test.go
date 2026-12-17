@@ -197,6 +197,35 @@ var _ = ginkgo.Describe("open-queue parity with the Python oracle", func() {
 	})
 })
 
+var _ = ginkgo.Describe("open-queue held-out Python golden", func() {
+	type heldOutScenario struct {
+		Label   string              `json:"label"`
+		Live    int                 `json:"live"`
+		Target  *int                `json:"target"`
+		Opened  []parityRow         `json:"opened"`
+		Skipped []openqueue.Skipped `json:"skipped"`
+		Render  string              `json:"render"`
+	}
+
+	ginkgo.It("matches the held-out select/render scenario (live 1, target 3)", func() {
+		var scenarios []heldOutScenario
+		loadJSON("held_out.json", &scenarios)
+		gomega.Expect(scenarios).NotTo(gomega.BeEmpty())
+
+		var payload openqueue.ApprovedPayload
+		loadJSON("approved_payload.json", &payload)
+		rows, _, _ := collectFixture(payload)
+
+		for _, scenario := range scenarios {
+			opened, selectSkipped := openqueue.Select(rows, scenario.Live, scenario.Target)
+			gomega.Expect(asParity(opened)).To(gomega.Equal(scenario.Opened), scenario.Label)
+			gomega.Expect(selectSkipped).To(gomega.Equal(scenario.Skipped), scenario.Label)
+			gomega.Expect(openqueue.Render(opened, selectSkipped, scenario.Live, scenario.Target)).
+				To(gomega.Equal(scenario.Render), scenario.Label)
+		}
+	})
+})
+
 var _ = ginkgo.Describe("open-queue refusals", func() {
 	ginkgo.It("refuses an unreadable approved queue with exit 2 and unknown on stdout", func() {
 		inputs := fixtureInputs(openqueue.ApprovedPayload{})
