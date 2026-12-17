@@ -10,8 +10,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **`manager-predispatch` gate modes and API are Go.** `pkg/managerpredispatch` + `main_subcmd_manager_predispatch.go` add the stateful gate modes (`--check`, `--print`, `--save`, `--predicate`, including bounded-stdin exit 3 and the `--payload`/`--buckets` options) and the Go-only `--api` NDJSON mode over the existing slice-1 transport/inspection modes. Parity: 85 slice-1 cases plus 36 gate cases captured from the Python (`testdata/cmdhelpers/capture_batch30.py` → `testdata/cmdhelpers/manager_predispatch_gate.json`), Python and Go agree 121/121 on stdout, stderr, exit code and resulting state; gate fixture covers exit codes 0/1/2/3/10 (11 covered in slice 1). The Python script deletion and caller repoints follow in the next slice. Change set: `pkg/managerpredispatch/`, `main_subcmd_manager_predispatch.go`, `CHANGELOG.md`.
-
 - feat: **`scripts/manager-predispatch.py` and its test are deleted — callers and docs name `claude-wrapper manager-predispatch`.** Every caller, guard, test and doc is repointed; `scripts/predispatch-api.py` is the client the remaining Python scripts load; the capture fixtures were recaptured from the Python with the normalized program name. Change set: `scripts/manager-predispatch.py` (deleted), `scripts/tests/test_manager_predispatch.py` (deleted), `scripts/predispatch-api.py`, `scripts/`, `pkg/`, `agents/`, `commands/`, `docs/`, `Makefile`, `README.md`, `CLAUDE.md`, `llms.txt`, `testdata/cmdhelpers/`, `CHANGELOG.md`.
 
 ## v0.523.0
