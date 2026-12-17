@@ -11,8 +11,12 @@ because the close can outlast the server's 60 s WriteTimeout.
 ## Request
 
 ```json
-{"vault": "<vault name>", "kind": "task|goal|topic", "name": "<page title>"}
+{"vault": "<vault name>", "kind": "task|goal|topic", "name": "<page title>", "force": false}
 ```
+
+`force` is optional and defaults to `false` — the operator's first press on Stop.
+`true` is the second press on Force Close: the close runs with NO guards (see
+§ Force close).
 
 A body that is not JSON, a `kind` other than `task`, `goal` or `topic`, an empty
 name or vault, a vault beginning with `-`, a value with a line break, or a vault
@@ -101,6 +105,30 @@ closer minus the three task-gate answers (`task-not-terminal`, `gate-uncarded`,
 claim that the work is finished. Nothing else relaxes: `held-session`,
 `busy-target`, `gate-held`, `dirty-worktree` and the live-workers guards all
 still refuse a Stop.
+
+## Force close (`"force": true`)
+
+The operator's second press on Force Close. Steps 1 and 2 are identical to a
+guarded stop — the page's recorded session is read and `running` is cleared — but
+step 3 runs with no guards, for headless and interactive sessions alike:
+
+- **A wrapper-spawned child** (the daemon's child table) is SIGKILLed through
+  `Supervisor.Stop` regardless of state — mid-turn, parked on a question, or a
+  manager with live workers. An exited child record answers `closed` unless a
+  live harness-registry pid still carries the session (a session resumed as an
+  interactive tab), in which case it falls through to the registry terminator.
+- **Any other session** is SIGTERMed on the pid the harness registry names for
+  its session id (`pkg/sessionterminate`, the same identity-checked signal the
+  `/api/1.0/terminate` route delivers). `terminated` and `already-gone` both
+  answer `closed`; a registry refusal (`refused:registry-unreadable`,
+  `refused:unknown-session`, `refused:identity-unproven`, `refused:signal-failed`)
+  passes through as the result token. The pane is not killed — the session
+  process is.
+
+No guard refuses a force close: `busy-target`, `gate-held`, `live-workers`,
+`liveness-unknown`, `dirty-worktree` and `held-session` apply to the guarded
+close only. A force close with no terminator configured (and a session the child
+table does not hold) answers `refused:close-worker-unrunnable`.
 
 ## Response
 

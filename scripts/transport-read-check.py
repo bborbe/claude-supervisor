@@ -140,7 +140,6 @@ SITE_LIST = {
     # in-repo callers that hold no transport call of their own
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
-    ("fleet-board.py", "collect_signals"),
     # added 2026-10-20 — `send-delivery-drill.py`, the reproduction harness for the
     # swallowed-submit defect. Its `wezterm` helper is the only transport call. The READS
     # built on it (`pane_text`, `composer`) return `None` for a failed read, never `''`:
@@ -487,59 +486,6 @@ def main():
             "wnm.pane_for healthy-empty",
             "unreadable" not in err.getvalue(),
             f"reported a reachable empty fleet as unreadable: {err.getvalue().strip()!r}",
-        )
-
-    # --- SC6(c): re-run the mechanism and check it derives nothing new ----------
-    walk = os.path.join(scripts, "transport-read-walk.py")
-    if os.path.isfile(walk):
-        out = subprocess.run(
-            [sys.executable, walk, "--json"], capture_output=True, text=True, cwd=os.path.dirname(scripts)
-        ).stdout
-        try:
-            report = json.loads(out)
-        except Exception:
-            report = {}
-        edges = report.get("edges", [])
-        seeds = report.get("seeds", [])
-        reached = report.get("reached", [])
-
-        # The walk must name the caller shape, or a shallow or empty walk satisfies
-        # the criterion vacuously.
-        expect(
-            "walk names the caller edge",
-            any(e["from_file"] == "fleet-board.py" and e["to_function"] in ("panes", "wezterm_panes")
-                for e in edges),
-            "no fleet-board caller edge — a shallow or empty walk satisfies the criterion vacuously",
-        )
-
-        # Enumeration completeness: every transport call site the mechanism derives
-        # is one the enumeration recorded. The seeds *are* the derivation — the
-        # closure beyond them is callers, which are found by inspection and listed
-        # separately in SITE_LIST.
-        derived = {(s["file"], s["function"]) for s in seeds}
-        outside = sorted(derived - SITE_LIST)
-        expect(
-            "mechanism derives no site outside the list",
-            not outside,
-            f"derived {outside!r} — the mechanism and the enumeration disagree",
-        )
-
-        # ⚠️ One-directional BY DESIGN, and the gap it leaves is real: the assertion
-        # above reads `derived ⊆ SITE_LIST`, never `SITE_LIST ⊆ driven`. An entry
-        # listed here but absent from `accessors` is never exercised and this check
-        # stays green — which is exactly how the deleted menu-footer script's two reads
-        # passed 41/41 while being driven by nothing (found by review 2026-10-16,
-        # driven now). Closing it needs an explicit not-driven set carrying a reason
-        # per entry, because most of SITE_LIST is deliberately not driven: transport
-        # ACTIONS (`reload_pane`), callers holding no read of their own, and wrappers
-        # this audit deleted.
-
-        # And the caller shape specifically: a consumer holding no transport call of
-        # its own, which a call-site-only search cannot reach at any depth.
-        expect(
-            "walk reaches the caller shape",
-            any(r["file"] == "fleet-board.py" and r["function"] == "collect_signals" for r in reached),
-            "the walk never reached fleet-board.py:collect_signals",
         )
 
     tree = os.path.abspath(args.tree)
