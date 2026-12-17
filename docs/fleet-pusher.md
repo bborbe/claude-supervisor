@@ -40,7 +40,7 @@ Flags on the daemon:
 ## What one tick does
 
 1. **Live sessions** from the wrapper's own registry (`pkg/session_registry.go`), pid-checked.
-2. **Join** pid → tty (`ps`) → pane (the wrapper pane list) — `pkg/pane_join.go`.
+2. **Join** pid → tty (`ps`) → pane (`wezterm cli list`) — `pkg/pane_join.go`.
 3. **Skip classes**, in order: `skip:self`, `skip:fleet-manager`, `skip:pusher`, `skip:not-live`,
    `skip:no-pane`, `skip:open-card`.
 4. **Guard** the screen (`pkg/pane_guard.go`, ported from `pane-wake-guard.py`): 13 screen verdicts

@@ -1,6 +1,6 @@
 # Transport reads
 
-The rule every read of an external transport in `scripts/` shares: the pane list, and every `ps` invocation. A read of that kind is a *question with three possible answers*, and a script that can only express two of them will report a broken transport as a quiet fleet.
+The rule every read of an external transport in `scripts/` shares: `wezterm cli list`, and every `ps` invocation. A read of that kind is a *question with three possible answers*, and a script that can only express two of them will report a broken transport as a quiet fleet.
 
 **Why this is one file now.** The same defect was repaired four times in two evenings, each pass finding more sites than the task that prompted it — and each fix was decided per site with nothing written down, so the next pair regressed. Three surveys on 2026-09-25/26 each surfaced more instances than they were scoped for. Written out 2026-09-26, when the audit that enumerated the whole class found seven sites and no shared statement of what they had in common.
 
@@ -20,7 +20,7 @@ So the accessor's contract:
 
 | the caller… | response | precedent |
 |---|---|---|
-| only renders the value | **degrade loudly** — name the failure, continue | `pkg/contextusage/report.go` — `⚠️ \`pane list\` unreadable — pane ids withheld` |
+| only renders the value | **degrade loudly** — name the failure, continue | `pkg/contextusage/report.go` — `⚠️ \`wezterm cli list\` unreadable — pane ids withheld` |
 | decides liveness or identity from it | **preserve `None`** and refuse to draw the conclusion | `jump-link.py:71` — returns `None`, docstring: *"a label is a nicety, not a gate"* |
 | already exits non-zero on failure | **refuse non-zero**, naming the transport | `who-needs-me.py:1291` — `if pmap is None: … sys.exit(1)` |
 
@@ -30,7 +30,7 @@ So the accessor's contract:
 text is for — an operator acts on it.
 
 ⚠️ **A timeout is not a dead transport.** The two were reported identically for months:
-`who-needs-me.py` gave the pane list a **5 s** budget and printed *"the mux socket is
+`who-needs-me.py` gave `wezterm cli list` a **5 s** budget and printed *"the mux socket is
 not answering"* for every failure, including the ones where the socket was answering
 fine, just slowly. Measured 2026-11-08 on a healthy mux: `0.05, 0.09, 2.10, 6.20,
 88.78 s`, against that 5 s budget — three watcher deaths in 15 minutes, each one sending

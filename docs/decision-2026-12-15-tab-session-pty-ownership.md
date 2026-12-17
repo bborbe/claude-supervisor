@@ -20,8 +20,8 @@ Measured on 2026-12-15 on this machine: tmux 3.8a (`/opt/homebrew/bin/tmux`), We
 ### PTY ownership and tab attach
 
 - `tmux new-session -d -s pty-spike -x 200 -y 50 -c /tmp/pty-spike "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_EXECPATH -u CLAUDE_CODE_FORCE_SESSION_PERSISTENCE claude --permission-mode default"` — the interactive TUI rendered in the tmux pane.
-- A WezTerm CLI spawn (`--window-id 1 --cwd /tmp/pty-spike -- tmux attach -t pty-spike`) — created pane 105 (window 1, tab 77) attached to the tmux session and showing the TUI. A first attempt with `--window-id 2` was refused by the `spawn-route-guard` hook: window 2 is the role map's `Hold` window; window 1 is `Direct`.
-- A turn typed through the attached tab — a WezTerm CLI `send-text --pane-id 105 --no-paste 'Reply with only the word OK'`, Enter sent with `tmux send-keys -t pty-spike Enter` — landed in the transcript `~/.claude/projects/-private-tmp-pty-spike/9dd7d964-4b44-4724-b969-9b14009951fb.jsonl`: `user` at 2026-12-15T18:11:22.596Z, `assistant` "OK" at 18:11:30.660Z.
+- `wezterm cli spawn --window-id 1 --cwd /tmp/pty-spike -- tmux attach -t pty-spike` — created pane 105 (window 1, tab 77) attached to the tmux session and showing the TUI. A first attempt with `--window-id 2` was refused by the `spawn-route-guard` hook: window 2 is the role map's `Hold` window; window 1 is `Direct`.
+- A turn typed through the attached tab — `wezterm cli send-text --pane-id 105 --no-paste 'Reply with only the word OK'`, Enter sent with `tmux send-keys -t pty-spike Enter` — landed in the transcript `~/.claude/projects/-private-tmp-pty-spike/9dd7d964-4b44-4724-b969-9b14009951fb.jsonl`: `user` at 2026-12-15T18:11:22.596Z, `assistant` "OK" at 18:11:30.660Z.
 
 ### Wrapper-owned spawn path (measured 2026-12-16)
 
@@ -38,11 +38,11 @@ Measured on a second daemon (`/tmp/cw-pty-bin -listen localhost:18099 -state-dir
   `200`; `/tmp/cw-pty-state/<id>/record.json` carried `child_pid: 15718` and the same
   `multiplexer` object (socket + server_pid + session_name). The pane ran `claude` 2.1.346
   (`--session-id <id>`).
-- **WezTerm attach and typed turn.** A WezTerm CLI spawn (`--window-id 1 --cwd /tmp/pty-spike --
-  tmux -S <socket> attach -t cw-<id>`) created pane 22 showing the TUI. `tmux list-clients` showed
+- **WezTerm attach and typed turn.** `wezterm cli spawn --window-id 1 --cwd /tmp/pty-spike --
+  tmux -S <socket> attach -t cw-<id>` created pane 22 showing the TUI. `tmux list-clients` showed
   client pid 23197 (`tmux … attach`) on the session, whose parent is `wezterm-gui` pid 20089;
   `tmux display-message -p '#{pid}'` returned 15718, the recorded server_pid.
-  a WezTerm CLI `send-text --pane-id 22 --no-paste 'Reply with only the word OK'` plus
+  `wezterm cli send-text --pane-id 22 --no-paste 'Reply with only the word OK'` plus
   `tmux -S <socket> send-keys -t cw-<id> Enter` landed in
   `~/.claude/projects/-private-tmp-pty-spike/9e08d7c7-f9d0-4b6c-a6b6-9bead92347df.jsonl`:
   `user` at 2026-12-15T23:05:47.398Z, `assistant` "OK" at 23:05:50.442Z.
@@ -81,7 +81,7 @@ The wrapper's headless design rests on the child's stream-json event stream; a T
 | `result`-driven sequencer | No — `Run` refuses unless `PendingTurns == 0` and state is `idle`/`starting`, subscribes to the child's event stream, and advances on `isTurnClosed(event, expected)` (a `result` event). No event stream → no advance signal. | `pkg/macros.go` 189, 222 `Run` |
 | inbox turn-boundary queue | No — `inboxDeliverableLocked` requires `State == StateIdle && pendingTurns == 0` and writes at a turn boundary driven by `applyResult`. | `pkg/supervisor_inbox.go` 232, 271 |
 
-The spawn path was headless-only: `Spawn` → `startChild` → `buildArgs` execs `claude` with `--print --verbose --input-format stream-json --output-format stream-json --include-partial-messages`, a daemon-held stdin FIFO and an events file (`pkg/supervisor.go` 377, 946, 1233). `SpawnOptions.Multiplexer` now routes to `spawnPTY` (`pkg/pty_spawn.go`): a foreground `tmux -D -S <socket>` server (Setsid, parent pid the daemon) plus `tmux new-session -d` running the interactive launcher/claude with `--session-id <id>`, recorded in `SessionRecord.Multiplexer` and registered in `s.sessions`. Tab spawns still go through a WezTerm CLI spawn (`pkg/tab_spawn.go`), where WezTerm owns the PTY; the sanctioned `POST /api/1.0/open` opens task/goal/topic rows (`docs/open-endpoint.md`), not a tab attached to a foreign PTY. A hand-run WezTerm CLI spawn is refused for the role map's `Hold` window by the `spawn-route-guard` hook.
+The spawn path was headless-only: `Spawn` → `startChild` → `buildArgs` execs `claude` with `--print --verbose --input-format stream-json --output-format stream-json --include-partial-messages`, a daemon-held stdin FIFO and an events file (`pkg/supervisor.go` 377, 946, 1233). `SpawnOptions.Multiplexer` now routes to `spawnPTY` (`pkg/pty_spawn.go`): a foreground `tmux -D -S <socket>` server (Setsid, parent pid the daemon) plus `tmux new-session -d` running the interactive launcher/claude with `--session-id <id>`, recorded in `SessionRecord.Multiplexer` and registered in `s.sessions`. Tab spawns still go through `wezterm cli spawn` (`pkg/tab_spawn.go`), where WezTerm owns the PTY; the sanctioned `POST /api/1.0/open` opens task/goal/topic rows (`docs/open-endpoint.md`), not a tab attached to a foreign PTY. Hand-run `wezterm cli spawn` is refused for the role map's `Hold` window by the `spawn-route-guard` hook.
 
 ## Cost
 
@@ -90,7 +90,7 @@ What a tab loses when the wrapper owns its PTY (observed on the same machine):
 - **Scrollback** moves from the terminal into the multiplexer (tmux `history-limit`, default 2000 lines; `dtach` has none) or a wrapper buffer; a tab attaching later sees only what the multiplexer replays.
 - **Resize** reaches the child only through the multiplexer's size policy (`window-size`), not WezTerm directly; the tmux session was created `-x 200 -y 50` while the WezTerm window was 119×61, and a second attach client can resize the shared PTY.
 - **Copy-mode** becomes the multiplexer's copy-mode (or terminal selection of the redrawn screen).
-- **Paste semantics**: a WezTerm CLI `send-text` (bracketed paste) filled the composer but did not submit, and a CR through `send-text` did not submit; Enter had to be sent as a key (`tmux send-keys Enter`). Multi-line paste through the PTY was not tested.
+- **Paste semantics**: `wezterm cli send-text` (bracketed paste) filled the composer but did not submit, and a CR through `send-text` did not submit; Enter had to be sent as a key (`tmux send-keys Enter`). Multi-line paste through the PTY was not tested.
 - **Pane identity**: the WezTerm pane's process is `tmux attach`, not `claude`, so the wrapper's pane→session resolution (`session_pane`, registry pid → pane) no longer maps to the claude process.
 
 What the wrapper must grow:

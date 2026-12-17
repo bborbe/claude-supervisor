@@ -27,6 +27,7 @@ allowed-tools:
   - Bash(kubectl*:*)
   - Bash(gh:*)
   - Bash(git log:*)
+  - Bash(wezterm cli list:*)
   - Task
   - Read
   - Write
