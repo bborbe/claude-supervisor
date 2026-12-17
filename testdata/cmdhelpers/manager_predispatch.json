@@ -22,7 +22,7 @@
       },
       "dirs": [],
       "stdout": "",
-      "stderr": "usage: manager-predispatch.py [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch.py: error: the following arguments are required: --subject\n",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: the following arguments are required: --subject\n",
       "exit": 2,
       "after": {}
     },
@@ -48,7 +48,7 @@
       },
       "dirs": [],
       "stdout": "",
-      "stderr": "usage: manager-predispatch.py [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch.py: error: the following arguments are required: --vault\n",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: the following arguments are required: --vault\n",
       "exit": 2,
       "after": {}
     },
@@ -75,7 +75,7 @@
       },
       "dirs": [],
       "stdout": "",
-      "stderr": "usage: manager-predispatch.py [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch.py: error: one of the arguments --check --print --save --write-tracked --write-buckets --write-verdicts --content-keys --predicate --write-payload --compare-tracked --blocked-verdicts --staged-divergence is required\n",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: one of the arguments --check --print --save --write-tracked --write-buckets --write-verdicts --content-keys --predicate --write-payload --compare-tracked --blocked-verdicts --staged-divergence is required\n",
       "exit": 2,
       "after": {}
     },
@@ -104,7 +104,7 @@
       },
       "dirs": [],
       "stdout": "",
-      "stderr": "usage: manager-predispatch.py [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch.py: error: argument --write-tracked: not allowed with argument --content-keys\n",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                              --print | --save | --write-tracked |\n                              --write-buckets | --write-verdicts |\n                              --content-keys | --predicate | --write-payload |\n                              --compare-tracked | --blocked-verdicts |\n                              --staged-divergence) [--heal] [--payload PATH]\n                              [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: argument --write-tracked: not allowed with argument --content-keys\n",
       "exit": 2,
       "after": {}
     },
