@@ -7,6 +7,7 @@ package openqueue
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,10 +16,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
+
+// ErrRowsUnreadable marks a Collect failure that came from the vault-api rows
+// read, so the CLI names the vault-api as the unreadable source rather than the
+// approved queue.
+var ErrRowsUnreadable = stderrors.New("vault-api rows unreadable")
 
 // VaultRows is the typed vault-api projection one vault contributes to a
 // collect run: every task row, every goal row, and every topic row with its
@@ -43,13 +51,14 @@ type RowReader func(ctx context.Context, vault string) (VaultRows, error)
 // CollectDeps are the inputs of one collect run.
 type CollectDeps struct {
 	Today time.Time
-	// Vault is the vault name the rows are read for. Empty derives it from the
-	// tasks dir's parent directory name.
+	// Vault is the vault name the rows are read for. Empty resolves the vault
+	// whose root owns the tasks dir (Inputs.VaultName).
 	Vault string
-	// Rows reads the vault's typed rows from vault-api. nil is an unreadable
-	// source and fails the collect.
-	Rows   RowReader
+	// Stderr receives the invalid-defer line.
 	Stderr io.Writer
+	// Inputs carries the row reader (Inputs.Rows), the vault-name resolver and
+	// the approved queue. A nil Inputs.Rows is an unreadable source and fails the
+	// collect.
 	Inputs Inputs
 }
 
@@ -83,14 +92,24 @@ func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []S
 	vaultRoot := filepath.Dir(absTasksDir)
 	vaultName := strings.TrimSpace(deps.Vault)
 	if vaultName == "" {
-		vaultName = filepath.Base(vaultRoot)
+		resolved, resolveErr := deps.Inputs.vaultName(ctx, vaultRoot)
+		if resolveErr != nil {
+			return nil, nil, errors.Wrapf(
+				ctx, ErrRowsUnreadable, "resolve the vault owning %s: %v", vaultRoot, resolveErr,
+			)
+		}
+		vaultName = resolved
 	}
-	if deps.Rows == nil {
-		return nil, nil, fmt.Errorf("no vault-api row reader wired for vault %q", vaultName)
+	if deps.Inputs.Rows == nil {
+		return nil, nil, errors.Wrapf(
+			ctx, ErrRowsUnreadable, "no vault-api row reader wired for vault %q", vaultName,
+		)
 	}
-	vaultRows, err := deps.Rows(ctx, vaultName)
+	vaultRows, err := deps.Inputs.Rows(ctx, vaultName)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.Wrapf(
+			ctx, ErrRowsUnreadable, "vault-api rows for vault %q: %v", vaultName, err,
+		)
 	}
 	rowByName := make(map[string]pkg.VaultAPIRow, len(vaultRows.Tasks))
 	statuses := make(map[string]string, len(vaultRows.Tasks))
@@ -478,9 +497,11 @@ func HasBlockedBy(row pkg.VaultAPIRow) bool {
 	return len(row.BlockedBy) > 0 || row.BlockedByScalar
 }
 
-// priorityOf returns the row's priority as an int, or nil when absent.
+// priorityOf returns the row's priority as an int, or nil when absent. An
+// explicit `priority: 0` is a value, not an absence, so presence comes from
+// PrioritySet rather than from Priority != 0.
 func priorityOf(row pkg.VaultAPIRow) *int {
-	if row.Priority == 0 {
+	if !row.PrioritySet {
 		return nil
 	}
 	value := row.Priority

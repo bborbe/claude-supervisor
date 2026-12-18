@@ -71,14 +71,27 @@ var _ = ginkgo.Describe("VaultIndexFromVaultAPI", func() {
 		gomega.Expect(name).To(gomega.Equal("Topic A"))
 	})
 
-	ginkgo.It("degrades to an empty index on a vault-api outage", func() {
+	ginkgo.It("returns nil on a vault-api outage so a caller can tell unreadable from empty", func() {
 		index := fleetboard.VaultIndexFromVaultAPI(
 			ctx, indexReader{err: errors.New("vault-api unavailable")}, lister, nil,
 		)
 
-		gomega.Expect(index.GoalsOf("Task One")).To(gomega.BeEmpty())
-		_, _, ok := index.Subject("Topic A")
-		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(index).To(gomega.BeNil())
+	})
+
+	ginkgo.It("returns nil on a cancelled context", func() {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+
+		index := fleetboard.VaultIndexFromVaultAPI(cancelled, reader, lister, nil)
+
+		gomega.Expect(index).To(gomega.BeNil())
+	})
+
+	ginkgo.It("keeps a nil index from panicking the grouping", func() {
+		grouping := fleetboard.BuildGrouping(nil, nil, nil, nil, nil)
+
+		gomega.Expect(grouping).NotTo(gomega.BeNil())
 	})
 
 	ginkgo.It("scopes to the vaults whose path is one of roots", func() {

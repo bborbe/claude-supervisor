@@ -170,6 +170,9 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
 		// An unreachable wrapper makes the pane-list read fail deterministically.
 		t.Setenv("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:1")
+		vaultAPI := serveFixtureVaultAPI(filepath.Join(dir, "obsidian"))
+		t.Setenv("VAULT_API_URL", vaultAPI.URL+"/api/v1")
+		ginkgo.DeferCleanup(vaultAPI.Close)
 
 		var out, errBuf bytes.Buffer
 		ctx := context.Background()

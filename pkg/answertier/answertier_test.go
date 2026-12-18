@@ -106,9 +106,9 @@ func (f *fixture) inputs(probes pkg.OwnershipProbes) answertier.Inputs {
 	return answertier.Inputs{
 		TaskIndex: f.taskIndex,
 		Roots:     []string{f.vault},
-		IndexFor: func(vault string) *fleetboard.VaultIndex {
+		IndexFor: func(ctx context.Context, vault string) *fleetboard.VaultIndex {
 			return fleetboard.VaultIndexFromVaultAPI(
-				context.Background(), newFixtureVaultIndexReader(f.vault),
+				ctx, newFixtureVaultIndexReader(f.vault),
 				fixtureVaultLister{path: f.vault}, []string{vault},
 			)
 		},

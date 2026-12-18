@@ -139,6 +139,22 @@ var _ = Describe("manager-for", func() {
 		Expect(stderr.String()).To(ContainSubstring("timed out"))
 	})
 
+	It("reports an unreadable vault index as exit 2, not 'no manager'", func() {
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		deps.VaultIndex = func(context.Context, []string) *fleetboard.VaultIndex { return nil }
+		code := managerfor.Main([]string{
+			"--goal", "Sample Goal",
+			"--vault", filepath.Join(testdataPath(), "vault"),
+			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
+		}, deps)
+		Expect(code).To(Equal(2))
+		Expect(stdout.String()).To(BeEmpty())
+		Expect(stderr.String()).To(ContainSubstring("timed out"))
+	})
+
 	It("answers no manager for an unknown goal in text mode", func() {
 		var stdout, stderr bytes.Buffer
 		deps := fixtureDeps()

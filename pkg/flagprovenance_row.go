@@ -9,30 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 )
 
 // GoalNamesFromRow normalises a vault-api row's raw `goals:` entries to goal
-// names. The list projection carries each entry as the page wrote it — a
-// `[[wikilink]]` keeps its brackets — so the brackets, an alias/heading suffix
-// and surrounding quotes are stripped and the YAML apostrophe escape undone, the
-// same normalisation the frontmatter reader applied.
+// names through the same strip rule and de-duplication the frontmatter reader
+// applies, so the row and frontmatter readers cannot disagree.
 func GoalNamesFromRow(entries []string) []string {
-	out := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		text := strings.TrimSpace(entry)
-		text = strings.Trim(text, `"'`)
-		text = strings.TrimPrefix(text, "[[")
-		text = strings.TrimSuffix(text, "]]")
-		if at := strings.IndexAny(text, "|#"); at >= 0 {
-			text = text[:at]
-		}
-		text = sweepgate.UnescapeApostrophes(strings.TrimSpace(text))
-		if text != "" {
-			out = append(out, text)
-		}
-	}
-	return out
+	return goalsdeclaration.GoalNamesFromEntries(entries)
 }
 
 // The row-keyed twins of the flag-provenance and stand-down predicates.
@@ -92,7 +76,7 @@ func ApprovalInstantRow(row VaultAPIRow) *string {
 		return nil
 	}
 	if row.FlagSetAt != nil {
-		value := row.FlagSetAt.Format(time.RFC3339)
+		value := row.FlagSetAt.Format(time.RFC3339Nano)
 		return &value
 	}
 	empty := ""

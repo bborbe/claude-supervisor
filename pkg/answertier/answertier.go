@@ -89,8 +89,8 @@ type Inputs struct {
 	// Roots are the vault roots. nil reads every directory under OBSIDIAN_DIR.
 	Roots []string
 	// IndexFor returns the vault index for one vault root. nil reads
-	// fleetboard.VaultIndexFromDisk([]string{vault}).
-	IndexFor func(vault string) *fleetboard.VaultIndex
+	// fleetboard.VaultIndexFromLiveVaultAPI(ctx, []string{vault}).
+	IndexFor func(ctx context.Context, vault string) *fleetboard.VaultIndex
 	// Ledger returns the spawn ledger; a nil SpawnLedger means it was unreadable.
 	// nil function reads the ledger live.
 	Ledger func(context.Context) pkg.SpawnLedger
@@ -335,7 +335,7 @@ func Resolve(
 	if vault == "" {
 		return TierCannotTell, "", "the worker's task file is outside every vault"
 	}
-	vaultIndex := vaultIndexFor(inputs, vault)
+	vaultIndex := vaultIndexFor(ctx, inputs, vault)
 	title := task.Title
 	goals := vaultIndex.GoalsOf(title)
 	managedBy, _ := vaultIndex.ManagedByOf(title)
@@ -493,12 +493,20 @@ func rootsOf(inputs Inputs) []string {
 	return DefaultVaultRoots()
 }
 
-// vaultIndexFor returns the injected vault index, or the one read from vault.
-func vaultIndexFor(inputs Inputs, vault string) *fleetboard.VaultIndex {
+// vaultIndexFor returns the injected vault index, or the one read from vault. An
+// unreadable vault index (nil) reads as an empty one — the answer tier keeps its
+// previous degradation rather than panicking on a nil index.
+func vaultIndexFor(ctx context.Context, inputs Inputs, vault string) *fleetboard.VaultIndex {
+	var index *fleetboard.VaultIndex
 	if inputs.IndexFor != nil {
-		return inputs.IndexFor(vault)
+		index = inputs.IndexFor(ctx, vault)
+	} else {
+		index = fleetboard.VaultIndexFromLiveVaultAPI(ctx, []string{vault})
 	}
-	return fleetboard.VaultIndexFromLiveVaultAPI(context.Background(), []string{vault})
+	if index == nil {
+		return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{})
+	}
+	return index
 }
 
 // ledgerOf returns the injected ledger, or the live one.
