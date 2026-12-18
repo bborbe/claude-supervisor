@@ -31,6 +31,8 @@ var registry = map[string]Func{
 	"budget":                   runBudget,
 	"changelog":                runChangelog,
 	"changelog-archive":        runChangelogArchive,
+	"checkbox-regex-drift":     runCheckboxRegexDrift,
+	"content-key-formula":      runContentKeyFormula,
 	"drive-audit-budget":       runDriveAuditBudget,
 	"drive-ledger-writes":      runDriveLedgerWrites,
 	"drive-nudges-sent":        runDriveNudgesSent,

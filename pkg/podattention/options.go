@@ -46,7 +46,7 @@ func BuildOptions(labels []string, recommended string) ([]Option, error) {
 // item on its first read, so a past deadline recreates the defect this whole member
 // exists to avoid — a card accepted with a 201 and gone before anyone saw it.
 //
-// ⚠️ Mirrors `attention-ask.py`'s validator rather than re-deriving the rule, so the two
+// ⚠️ Mirrors `attention-ask`'s validator rather than re-deriving the rule, so the two
 // arms cannot drift on what counts as a deadline.
 func ValidateExpiresAt(raw string, now time.Time) (string, error) {
 	parsed, ok := parseDeadline(raw)

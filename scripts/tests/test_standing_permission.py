@@ -53,6 +53,7 @@ class StandingPermissionTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.store = Path(self._tmp.name)
         (self.store / "ask.py").write_text(
+            "#!/usr/bin/env python3\n"
             "import os, sys\n"
             "if 'post' in sys.argv:\n"
             "    print('ITEM_ID: ' + 'a' * 32)\n"
@@ -60,6 +61,7 @@ class StandingPermissionTest(unittest.TestCase):
             "    print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: option: yes, standing'))\n",
             encoding="utf-8",
         )
+        os.chmod(self.store / "ask.py", 0o755)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -312,6 +314,7 @@ class BashScopeTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.store = Path(self._tmp.name)
         (self.store / "ask.py").write_text(
+            "#!/usr/bin/env python3\n"
             "import os, sys\n"
             "if 'post' in sys.argv:\n"
             "    print('ITEM_ID: ' + 'a' * 32)\n"
@@ -319,6 +322,7 @@ class BashScopeTest(unittest.TestCase):
             "    print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: option: yes, standing'))\n",
             encoding="utf-8",
         )
+        os.chmod(self.store / "ask.py", 0o755)
         self.key = "vitest-run-echo-sky-run-1-4"
         write_entry(
             self.store,
@@ -418,10 +422,12 @@ class LegacyStoreFallbackTest(unittest.TestCase):
         self.legacy = self.home / ".claude" / "state" / "standing-permissions"
         self.current = self.home / ".local" / "state" / "claude-supervisor" / "standing-permissions"
         (self.home / "ask.py").write_text(
+            "#!/usr/bin/env python3\n"
             "import os\n"
             "print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: option: yes, standing'))\n",
             encoding="utf-8",
         )
+        os.chmod(self.home / "ask.py", 0o755)
 
     def tearDown(self):
         self._tmp.cleanup()

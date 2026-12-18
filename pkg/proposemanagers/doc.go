@@ -24,7 +24,7 @@
 // External instruments are exec'd or run in-process, not re-derived: `vault-cli config list`,
 // `node` running `server/spawn-mode.mjs`'s `resolveMaxManagers`,
 // `pkg/fleetboard`'s `--json` render in-process, `claude-wrapper manager-liveness
-// --json` and `python3 <scripts>/attention-ask.py post`. `CLAUDE_WRAPPER_BIN`
+// --json` and `python3 <scripts>/attention-ask post`. `CLAUDE_WRAPPER_BIN`
 // overrides the wrapper binary and `PROPOSE_MANAGERS_SCRIPTS_DIR` overrides the
 // scripts directory (tests and relocated trees).
 package proposemanagers
