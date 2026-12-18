@@ -8,17 +8,17 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	libtime "github.com/bborbe/time"
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/closeworker"
 	"github.com/bborbe/claude-supervisor/pkg/deferteardown"
+	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 )
 
@@ -37,7 +37,6 @@ func init() {
 // deferTeardownDeps wires the three subcommands to the live system.
 func deferTeardownDeps() deferteardown.MainDeps {
 	home, _ := os.UserHomeDir()
-	scripts := pluginScriptsDir()
 	return deferteardown.MainDeps{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
@@ -69,15 +68,10 @@ func deferTeardownDeps() deferteardown.MainDeps {
 		},
 		IsLive: func(sessionID string) (bool, bool) {
 			return deferteardown.IsLive(func(sid string) (string, string, error) {
-				cmd := exec.Command("python3", filepath.Join(scripts, "liveness-oracle.py"), "--check", sid)
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
 				var stdout, stderr strings.Builder
-				cmd.Stdout = &stdout
-				cmd.Stderr = &stderr
-				if err := cmd.Run(); err != nil {
-					if _, ok := err.(*exec.ExitError); !ok {
-						return "", "", err
-					}
-				}
+				livenessoracle.Run(ctx, []string{"--check", sid}, &stdout, &stderr)
 				return stdout.String(), stderr.String(), nil
 			}, sessionID)
 		},
