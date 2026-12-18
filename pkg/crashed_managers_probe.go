@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 )
 
 // The two instruments and the poster the crashed-managers scan rests on, kept as
@@ -21,7 +23,7 @@ import (
 //
 // ⚠️ **Exec'd, not re-derived.** `liveness-oracle.py` answers whether a session
 // still exists, `claude-wrapper manager-liveness --state` answers a loop's arm record, and
-// `attention-ask.py` owns the store's dedup and card schema. Re-deriving any of
+// `attention-ask` owns the store's dedup and card schema. Re-deriving any of
 // them in Go would put two definitions of one judgement in the fleet, and they
 // would disagree. Their own ports are separate tasks under the same goal.
 const (
@@ -31,9 +33,8 @@ const (
 	// crashedPostTimeout bounds the card post. The source's own POST_TIMEOUT is 60.
 	crashedPostTimeout = 60 * time.Second
 
-	crashedAttentionAskScript      = SupervisorScriptsDir + "/attention-ask.py"
 	crashedStateDirEnv             = "MANAGER_LIVENESS_STATE_DIR"
-	crashedAttentionPostRefusedFmt = "attention-ask.py refused: %s"
+	crashedAttentionPostRefusedFmt = "attention-ask refused: %s"
 )
 
 // crashedSessionVerdicts is `liveness-oracle.py --check`'s documented exit-code
@@ -122,12 +123,12 @@ func crashedSessionState(ctx context.Context, sessionID string) string {
 	return "UNKNOWN"
 }
 
-// crashedPost raises one card through attention-ask.py and returns the store's line.
+// crashedPost raises one card through the attention-ask binary and returns the store's line.
 func crashedPost(ctx context.Context, row CrashedManagersRow) (string, error) {
 	postCtx, cancel := context.WithTimeout(ctx, crashedPostTimeout)
 	defer cancel()
 	args := []string{
-		expandedDir(crashedAttentionAskScript), "post",
+		"post",
 		"--dedup-key", crashedDedupKey(row),
 		"--payload", crashedPayload(row),
 		"--option", CrashedCardOptionRestart,
@@ -135,9 +136,9 @@ func crashedPost(ctx context.Context, row CrashedManagersRow) (string, error) {
 		"--recommend", CrashedCardRecommend,
 		"--producer-kind", "manager",
 	}
-	out, errOut, code, err := runScript(postCtx, PythonBin, args...)
+	out, errOut, code, err := runScript(postCtx, attentionaskbin.Bin(), args...)
 	if err != nil {
-		return "", errors.Wrapf(ctx, err, "attention-ask.py did not answer")
+		return "", errors.Wrapf(ctx, err, "attention-ask did not answer")
 	}
 	if code != 0 {
 		message := strings.TrimSpace(errOut)

@@ -33,7 +33,7 @@ func init() {
 	registerSubcommand("attention-ask", runAttentionAsk)
 }
 
-// runAttentionAsk is the Go home of `scripts/attention-ask.py`. Slice 1 ports the
+// runAttentionAsk is the Go home of `scripts/attention-ask`. Slice 1 ports the
 // `post` verb's input and validation stage and `poll` runs in-process through
 // `pkg/attentionaskpoll`; `post-batch` and `decline` are later slices, so the
 // unknown-verb branch is a placeholder for them.

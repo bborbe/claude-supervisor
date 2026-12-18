@@ -104,21 +104,20 @@ const CloseErrorToken = "close-worker-error"
 // rather than a refusal.
 const closeOutcomeUnanchored = "unanchored-closed"
 
-func NewScriptCardPoster(scripts pkg.ScriptRunner, python, script string) CardPoster {
-	return &scriptCardPoster{scripts: scripts, python: python, script: script}
+func NewScriptCardPoster(scripts pkg.ScriptRunner, bin string) CardPoster {
+	return &scriptCardPoster{scripts: scripts, bin: bin}
 }
 
 type scriptCardPoster struct {
 	scripts pkg.ScriptRunner
-	python  string
-	script  string
+	bin     string
 }
 
 func (p *scriptCardPoster) Post(ctx context.Context, card ParkCard) error {
-	if p.scripts == nil || strings.TrimSpace(p.script) == "" {
-		return errors.Errorf(ctx, "attention-ask.py is not configured")
+	if p.scripts == nil || strings.TrimSpace(p.bin) == "" {
+		return errors.Errorf(ctx, "attention-ask is not configured")
 	}
-	result, err := p.scripts.RunScript(ctx, p.python, p.script, "post",
+	result, err := p.scripts.RunScript(ctx, p.bin, "post",
 		"--dedup-key", card.DedupKey,
 		"--payload", card.Payload,
 		"--mechanism", "ack",
@@ -126,14 +125,14 @@ func (p *scriptCardPoster) Post(ctx context.Context, card ParkCard) error {
 		"--producer-kind", "manager",
 	)
 	if err != nil {
-		return errors.Wrapf(ctx, err, "run attention-ask.py")
+		return errors.Wrapf(ctx, err, "run attention-ask")
 	}
 	if result.ExitCode != 0 {
 		message := strings.TrimSpace(result.Stdout)
 		if message == "" {
 			message = strings.TrimSpace(result.Stderr)
 		}
-		return errors.Errorf(ctx, "attention-ask.py exited %d: %s", result.ExitCode, message)
+		return errors.Errorf(ctx, "attention-ask exited %d: %s", result.ExitCode, message)
 	}
 	return nil
 }

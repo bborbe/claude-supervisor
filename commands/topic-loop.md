@@ -38,7 +38,7 @@ allowed-tools:
   - mcp__supervisor__answer_permission
 argument-hint: "[topic] [--interval <N>m] (topic detected when omitted)"
 ---
-⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask.py post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
+⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
 
 Topic-loop — the **topic tier's arm**. It owns ONE topic's declared goal set and drives each goal
 unless a live goal manager owns it (a goal manager owns its own goal's workers; the topic tier

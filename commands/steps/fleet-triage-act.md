@@ -86,7 +86,7 @@ judgement about which pane "looks like" the row. A mis-attributed read produces 
 wrong card, and the operator has no way to see the error from the board.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-ask.py" post \
+attention-ask post \
   --producer-kind manager \
   --liveness-ref owner:<session-id> \
   --dedup-key 'triage:<session-id>:<question-slug>' \
@@ -95,7 +95,7 @@ python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervi
   --recommend '<the same string as your recommended --option>'
 ```
 
-⚠️ **`--liveness-ref owner:<session-id>` is not optional, and omitting it reintroduces the defect this whole card path exists to avoid.** `attention-ask.py post` defaults the ref to `owner:<producer-id>` — **this** manager — and `attention-controller`'s `pkg/provenance.go` `sessionIDFromItem` resolves the jump from `liveness_ref` **before** `producer_id`. So a card about another session, posted without the ref, sends the operator straight back to the fleet manager's own pane, where there is nothing to answer. That is the complaint the operator raised three times (2026-09-30 ×2, 2026-11-04) and the one `commands/steps/goal-gates.md` and `commands/steps/needs-input.md` fix in this same release; this tier's post path is a third caller and must pass it too. `owner:` is the right model precisely because it probes nothing (`OwnerLivenessModel` returns live unconditionally), so the card outlives the target's exit and is bounded only by `expires_at` — and every OPERATOR row is a live sweep entry by construction.
+⚠️ **`--liveness-ref owner:<session-id>` is not optional, and omitting it reintroduces the defect this whole card path exists to avoid.** `attention-ask post` defaults the ref to `owner:<producer-id>` — **this** manager — and `attention-controller`'s `pkg/provenance.go` `sessionIDFromItem` resolves the jump from `liveness_ref` **before** `producer_id`. So a card about another session, posted without the ref, sends the operator straight back to the fleet manager's own pane, where there is nothing to answer. That is the complaint the operator raised three times (2026-09-30 ×2, 2026-11-04) and the one `commands/steps/goal-gates.md` and `commands/steps/needs-input.md` fix in this same release; this tier's post path is a third caller and must pass it too. `owner:` is the right model precisely because it probes nothing (`OwnerLivenessModel` returns live unconditionally), so the card outlives the target's exit and is bounded only by `expires_at` — and every OPERATOR row is a live sweep entry by construction.
 
 ⚠️ **Single-quote every value that carries pane text, and escape a literal `'` as `'\''`.**
 This is the repo's convention for card values assembled from a source you did not author

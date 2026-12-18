@@ -53,7 +53,7 @@ func post(stamp string) map[string]any {
 		"timestamp": stamp,
 		"message": map[string]any{"content": []map[string]any{{
 			"type": "tool_use", "name": "Bash",
-			"input": map[string]any{"command": "python3 scripts/attention-ask.py post --dedup-key k"},
+			"input": map[string]any{"command": "attention-ask post --dedup-key k"},
 		}}},
 	}
 }
@@ -90,9 +90,9 @@ var _ = ginkgo.Describe("the question rule", func() {
 		func(command string, expected bool) {
 			gomega.Expect(voiceaskpairing.IsPost(command)).To(gomega.Equal(expected))
 		},
-		ginkgo.Entry("post", "python3 scripts/attention-ask.py post --dedup-key k", true),
-		ginkgo.Entry("post-batch", "python3 scripts/attention-ask.py post-batch --dedup-key k", true),
-		ginkgo.Entry("poll", "python3 scripts/attention-ask.py poll --dedup-key k", false),
+		ginkgo.Entry("post", "attention-ask post --dedup-key k", true),
+		ginkgo.Entry("post-batch", "attention-ask post-batch --dedup-key k", true),
+		ginkgo.Entry("poll", "attention-ask poll --dedup-key k", false),
 		ginkgo.Entry("another script", "python3 scripts/closer-verdict.py post", false),
 	)
 })

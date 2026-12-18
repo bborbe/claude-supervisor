@@ -100,11 +100,11 @@ func init() {
 var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
 	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
 
-// attentionAskScriptFlag is the claude-supervisor script the manager park runs,
-// resolved like the open endpoint's: a flag whose default is the deployed
-// marketplace clone, tilde-expanded at wiring.
-var attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
-	"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
+// attentionAskBinFlag is the attention-ask binary the manager park runs,
+// resolved like the open endpoint's: a flag whose default is the installed
+// attention-controller binary, tilde-expanded at wiring.
+var attentionAskBinFlag = flag.String("attention-ask-bin", pkg.DefaultAttentionAskBin,
+	"path to the attention-ask binary, which posts the manager park's repeated-park card")
 
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.

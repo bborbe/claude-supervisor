@@ -167,7 +167,7 @@ CARD_HANDLE_RE = re.compile(
 # store mints lowercase hex, and a run with no a–f letter is overwhelmingly a count.
 _HEX_LETTER_RE = re.compile(r"[a-f]", re.IGNORECASE)
 
-# `attention-ask.py` `STORE_ITEM_ID_LEN`: `poll` refuses any other length. ⚠️ The
+# `attention-ask` `STORE_ITEM_ID_LEN`: `poll` refuses any other length. ⚠️ The
 # predicate is "not pollable", never "not resolvable" — an 8-char prefix DOES resolve
 # through `attention-card-lookup.py`, so a resolvability test would pass the very input
 # this exists to refuse.
@@ -1203,7 +1203,7 @@ def _absent_card_message(handles):
     return (
         f"closer-gate-lint: the closer names card {named}, which the attention store does "
         "not hold. An operator answering that id has nothing to answer, so the gate never "
-        "reaches anyone. Post the ask with `attention-ask.py post`, name the `ITEM_ID:` it "
+        "reaches anyone. Post the ask with `attention-ask post`, name the `ITEM_ID:` it "
         "prints, then end the turn.\n"
     )
 
@@ -1227,7 +1227,7 @@ def _handle_message(handles):
     named = ", ".join(f"`{h}`" for h in handles)
     return (
         f"closer-gate-lint: the closer names card handle {named}, which is not a full "
-        f"{STORE_ITEM_ID_LEN}-hex store item id — `attention-ask.py poll` refuses it, so "
+        f"{STORE_ITEM_ID_LEN}-hex store item id — `attention-ask poll` refuses it, so "
         "nobody can answer this gate through the store. Replace it with the full id from "
         "the post's `ITEM_ID:` line, then end the turn.\n"
     )
