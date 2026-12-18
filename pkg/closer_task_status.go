@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/golang/glog"
 )
 
 // closerTaskLink captures the vault name and the vault-relative task path from a
@@ -27,10 +30,22 @@ func TaskStatusRows(ctx context.Context, client VaultAPIClient) []VaultAPIRow {
 	if client == nil {
 		return nil
 	}
+	start := time.Now()
 	rows, err := client.ListFields(ctx, "task", []string{"vault", "path", "title", "status"})
 	if err != nil {
+		// One audit line per boundary call — the failure branch.
+		glog.Warningf(
+			"vault-api list task rows fields=vault,path,title,status rows=0 elapsed_ms=%d err=%v",
+			time.Since(start).Milliseconds(),
+			err,
+		)
 		return nil
 	}
+	glog.Infof(
+		"vault-api list task rows fields=vault,path,title,status rows=%d elapsed_ms=%d",
+		len(rows),
+		time.Since(start).Milliseconds(),
+	)
 	return rows
 }
 
@@ -67,19 +82,33 @@ func TaskStatusFromCloserText(text string, rows []VaultAPIRow) string {
 			return ""
 		}
 	}
-	name := strings.TrimSuffix(filepath.Base(rel), ".md")
-	if name == "" || name == "." || name == "/" {
+	want := strings.TrimSuffix(
+		strings.TrimPrefix(filepath.ToSlash(rel), "/"), ".md")
+	want = filepath.ToSlash(filepath.Clean(want))
+	base := want
+	if idx := strings.LastIndex(want, "/"); idx >= 0 {
+		base = want[idx+1:]
+	}
+	if want == "" || want == "." || base == "" {
 		return ""
 	}
 	for _, row := range rows {
 		if row.Vault != "" && vault != "" && row.Vault != vault {
 			continue
 		}
-		rowName := row.Title
+		// Match the full vault-relative path when the row carries one, so a
+		// duplicate basename in another folder cannot answer with the wrong
+		// task's status; fall back to the title only when the projection
+		// omitted the path.
 		if row.Path != "" {
-			rowName = strings.TrimSuffix(filepath.Base(row.Path), ".md")
+			rowPath := strings.TrimSuffix(
+				strings.TrimPrefix(filepath.ToSlash(row.Path), "/"), ".md")
+			if rowPath == want {
+				return row.Status
+			}
+			continue
 		}
-		if rowName == name {
+		if row.Title == base {
 			return row.Status
 		}
 	}
