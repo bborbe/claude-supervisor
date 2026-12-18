@@ -182,6 +182,9 @@ pushgateway every minute. Neither replaces the other.
   the display had been idle for five minutes, because a launchd process could not read `~/Documents`
   with the screen off. The daemon runs as the operator's own uid, so the skip is unnecessary; if that
   is wrong, the 24 h push-gap reading is the detector.
+- A row whose recorded session id is dead but whose page name matches a live session counts `absent`
+  under the Go source; the retired Python classifier promoted that row to `live` (the stale-id
+  namesake rule). Pre-existing in the Go source, carried over here by the census switch.
 - The log line's stats block reports only the counters the Go tick has. The Python's
   `files=`/`vaults_unread=`/`vaults_warned=` are ripgrep-specific and are absent; the frozen
   `… | tok 15m manager=<n> worker=<n> | fleet <note>` tail is unchanged, and that tail is what
