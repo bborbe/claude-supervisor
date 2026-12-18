@@ -6,6 +6,7 @@ package managerfleet
 
 import (
 	"context"
+	stderrors "errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -61,6 +62,12 @@ type anchorRow struct {
 	runningSet bool
 	deferDate  string
 	cardID     string
+	// legacy reports that the row came from the fallback projection, which does
+	// not serve `card_id` (any kind) and `running_set` (task). Open and
+	// GateUncarded then read those two signals from the record endpoint's typed
+	// fields so the close path answers as it did before the row projection
+	// carried them.
+	legacy bool
 }
 
 // anchorFieldsByKind is the projection load() asks vault-api for, per kind.
@@ -70,7 +77,8 @@ type anchorRow struct {
 // `running_set` is served on all three projections since vault-api v0.84.0 and
 // `card_id` since PR #189. A vault-api older than that answers 400
 // `unknown_field` for a field it does not serve, so load() retries with
-// anchorFieldsLegacyByKind and keeps working until the build is upgraded.
+// anchorFieldsLegacyByKind and keeps working until the build is upgraded. Only
+// that refusal retries: any other error is a fault and stays a failed read.
 var anchorFieldsByKind = map[string][]string{
 	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
 	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
@@ -80,10 +88,12 @@ var anchorFieldsByKind = map[string][]string{
 // anchorFieldsLegacyByKind is the fallback projection for a vault-api that
 // answers 400 unknown_field for a newer field. It drops `running_set` for task
 // (served since v0.84.0) and `card_id` for every kind (served since PR #189);
-// goal/topic keep `running_set`, which predates both. On that fallback a task's
-// absent-vs-false running distinction and the card_id check read as absent —
-// the same degraded answer as a page carrying neither field — so the close path
-// keeps answering instead of refusing every row with task-unresolved.
+// goal/topic keep `running_set`, which predates both. Rows read through this
+// projection are marked legacy: Open reads a task's running state from the
+// record endpoint's typed `Running`, and GateUncarded reads `card_id` from its
+// typed `CardID`, so the close path keeps the answers it gave before the row
+// projection carried those fields instead of refusing closes it previously
+// allowed.
 var anchorFieldsLegacyByKind = map[string][]string{
 	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
 	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
@@ -109,8 +119,8 @@ type VaultAnchor struct {
 //
 // `complete` false means a read failed: the search proved nothing, which is NOT
 // the same as "nothing anchors it" and must read as `task-unresolved`.
-func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
-	a.load()
+func (a *VaultAnchor) Sessions(ctx context.Context) (map[string]bool, bool) {
+	a.load(ctx)
 	carried := make(map[string]bool, len(a.rows))
 	for sessionID := range a.rows {
 		carried[sessionID] = true
@@ -131,7 +141,7 @@ func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
 // is never a stand-down. Every kind's row carries the absent-vs-false distinction
 // in its `running_set` projection.
 func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
-	a.load()
+	a.load(ctx)
 	row, ok := a.rows[sessionID]
 	if !ok {
 		// A load that could not read every kind cannot prove the session is
@@ -146,7 +156,23 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	if terminal[strings.ToLower(strings.TrimSpace(row.status))] {
 		return false
 	}
-	if row.runningSet && !row.running {
+	running, runningSet := row.running, row.runningSet
+	if row.kind == "task" && row.legacy {
+		// The legacy task projection does not serve running_set, so the
+		// absent-vs-false distinction comes from the record endpoint's typed
+		// Running, as it did before the row projection carried running_set.
+		page, err := a.Client.Page(ctx, row.kind, row.id, row.vault)
+		if err != nil {
+			// Cannot tell whether the task is non-terminal: fail CLOSED and refuse
+			// the close rather than read an unreadable page as terminal.
+			return true
+		}
+		running, runningSet = false, false
+		if page.Running != nil {
+			running, runningSet = *page.Running, true
+		}
+	}
+	if runningSet && !running {
 		// The operator's own stand-down.
 		return false
 	}
@@ -171,7 +197,7 @@ func (a *VaultAnchor) now() time.Time {
 // through to the generic `task-not-terminal` refusal. That still refuses; it is
 // only less specific, and inventing a gate would refuse a task that has none.
 func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
-	a.load()
+	a.load(ctx)
 	row, ok := a.rows[sessionID]
 	if !ok || row.kind == "" {
 		return false
@@ -183,11 +209,17 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	if !GateDeclared(page.Body) {
 		return false
 	}
-	return !CardRecorded(row.cardID, page.Body)
+	cardID := row.cardID
+	if row.legacy && cardID == "" {
+		// The legacy projection does not serve card_id; the record endpoint's
+		// typed CardID is the same page frontmatter the row would have carried.
+		cardID = page.CardID
+	}
+	return !CardRecorded(cardID, page.Body)
 }
 
 // load reads the row index once.
-func (a *VaultAnchor) load() {
+func (a *VaultAnchor) load(ctx context.Context) {
 	a.once.Do(func() {
 		a.rows = map[string]anchorRow{}
 		if a.Client == nil {
@@ -195,21 +227,22 @@ func (a *VaultAnchor) load() {
 		}
 		complete := true
 		for _, kind := range anchorKinds {
-			// A background context is deliberate: load() is called from the three
-			// interface methods, which do not all carry one, and the reads are
-			// bounded by the client's own timeout.
-			rows, err := a.Client.ListFields(context.Background(), kind, anchorFieldsByKind[kind])
+			rows, err := a.Client.ListFields(ctx, kind, anchorFieldsByKind[kind])
+			legacy := false
 			if err != nil {
-				// An older vault-api answers 400 unknown_field for a projection field
-				// it does not serve; retry with the legacy projection so the close
-				// path keeps answering until the build is upgraded.
-				rows, err = a.Client.ListFields(
-					context.Background(), kind, anchorFieldsLegacyByKind[kind],
-				)
-			}
-			if err != nil {
-				complete = false
-				continue
+				// Only an older vault-api refusing a newer projection field
+				// (400 unknown_field) retries with the legacy projection; any
+				// other failure is a fault and must stay a failed read.
+				if !stderrors.Is(err, pkg.ErrVaultAPIUnknownField) {
+					complete = false
+					continue
+				}
+				rows, err = a.Client.ListFields(ctx, kind, anchorFieldsLegacyByKind[kind])
+				if err != nil {
+					complete = false
+					continue
+				}
+				legacy = true
 			}
 			for _, row := range rows {
 				if row.SessionID == "" {
@@ -224,6 +257,7 @@ func (a *VaultAnchor) load() {
 					runningSet: row.RunningSet,
 					deferDate:  row.DeferDate,
 					cardID:     row.CardID,
+					legacy:     legacy,
 				}
 			}
 		}

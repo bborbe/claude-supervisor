@@ -7,6 +7,7 @@ package managerfleet_test
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -53,7 +54,9 @@ func (f fakeVault) ListFields(_ context.Context, kind string, fields []string) (
 	}
 	for _, field := range fields {
 		if f.unsupported[field] || f.unsupported[kind+"/"+field] {
-			return nil, stderrors.New("vault-api: 400 unknown_field field=" + field)
+			return nil, fmt.Errorf(
+				"%w: vault-api: 400 unknown_field field=%s", pkg.ErrVaultAPIUnknownField, field,
+			)
 		}
 	}
 	rows, err := f.ListAll(context.Background(), kind)
@@ -236,6 +239,51 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		// On the legacy task projection running_set is not requested, so the row
 		// reads with no presence and the task stays open.
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not retry the legacy projection on an error that is not unknown_field", func() {
+		var requests []fieldRequest
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			requests: &requests,
+			err:      stderrors.New("vault-api down"),
+		}}
+		_, complete := anchor.Sessions(ctx)
+		gomega.Expect(complete).To(gomega.BeFalse())
+		gomega.Expect(requests).To(gomega.HaveLen(3))
+		for _, request := range requests {
+			gomega.Expect(request.fields).To(gomega.ContainElement("running_set"))
+			gomega.Expect(request.fields).To(gomega.ContainElement("card_id"))
+		}
+	})
+
+	ginkgo.It("reads a legacy task's running state from the record endpoint's typed Running", func() {
+		stopped := false
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			unsupported: map[string]bool{"card_id": true, "task/running_set": true},
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {Running: &stopped},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reads a legacy row's card_id from the record endpoint's typed CardID", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			unsupported: map[string]bool{"card_id": true, "task/running_set": true},
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {
+					CardID: "0123456789abcdef0123456789abcdef",
+					Body:   "# Tasks\n\n- [ ] ⚠️ production-touching — restart the daemon\n",
+				},
+			},
+		}}
+		gomega.Expect(anchor.GateUncarded(ctx, "sid-1")).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("requests running_set and card_id for every kind, including task", func() {

@@ -45,6 +45,16 @@ var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
 // tick instead.
 var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
 
+// ErrVaultAPIUnknownField reports that vault-api refused a projection field it
+// does not serve (`400 unknown_field`).
+//
+// It is distinct from ErrVaultAPIFilterUnsupported: a filter refusal falls back
+// to the unfiltered list, while an unknown projection field means the build
+// predates a typed field and the caller must decide its own fallback. Retrying
+// on any other error (a timeout, a 5xx, a transport failure) is wrong — those
+// are faults, and a second read doubles their cost.
+var ErrVaultAPIUnknownField = stderrors.New("vault-api unknown field")
+
 // ErrVaultAPITimeout reports that a vault-api request did not answer within the
 // client's timeout. It is deliberately NOT ErrVaultAPIUnavailable: a timeout
 // says the service is up and slow, while "unavailable" says it could not be
@@ -293,6 +303,15 @@ type VaultAPIPage struct {
 	// body: the list projection's `goals` field is populated for 1 of 37 topics,
 	// while every topic declares its membership in the body.
 	Members []string `json:"members"`
+	// CardID and Running are the record endpoint's typed view of two page
+	// frontmatter fields, decoded from the same `frontmatter` object vault-api
+	// serves. They exist for the close path's legacy fallback: a vault-api that
+	// does not serve `card_id` (or `running_set` on tasks) on the row projection
+	// still answers the record endpoint, and these typed fields let the fallback
+	// read the same signal the untyped map carries without a caller touching the
+	// map. Running is nil when the page carries no parseable `running`.
+	CardID  string `json:"-"`
+	Running *bool  `json:"-"`
 }
 
 // VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
@@ -807,11 +826,34 @@ func (c HTTPVaultAPIClient) Page(
 	if vault != "" {
 		path += "?vault=" + url.QueryEscape(vault)
 	}
-	var page VaultAPIPage
-	if err := c.get(ctx, path, &page); err != nil {
+	var raw json.RawMessage
+	if err := c.get(ctx, path, &raw); err != nil {
 		return VaultAPIPage{}, err
 	}
-	return page, nil
+	var payload struct {
+		Fm      map[string]any `json:"frontmatter"`
+		Body    string         `json:"body"`
+		Members []string       `json:"members"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page body")
+	}
+	var typed struct {
+		Fm struct {
+			CardID  string `json:"card_id"`
+			Running *bool  `json:"running"`
+		} `json:"frontmatter"`
+	}
+	if err := json.Unmarshal(raw, &typed); err != nil {
+		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page frontmatter")
+	}
+	return VaultAPIPage{
+		Frontmatter: payload.Fm,
+		Body:        payload.Body,
+		Members:     payload.Members,
+		CardID:      typed.Fm.CardID,
+		Running:     typed.Fm.Running,
+	}, nil
 }
 
 // Row returns one goal or topic row as the record endpoint projects it.
@@ -926,6 +968,19 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 			return errors.Wrapf(
 				ctx,
 				ErrVaultAPIFilterUnsupported,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				text,
+			)
+		}
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_field") {
+			// A projection field this vault-api build does not serve. Callers
+			// that can fall back to a smaller projection check for this sentinel;
+			// every other caller still sees a refusal.
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIUnknownField,
 				"vault-api answered 400 for %s after %s: %s",
 				path,
 				time.Since(started).Round(time.Millisecond),
