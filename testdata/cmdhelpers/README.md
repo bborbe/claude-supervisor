@@ -210,3 +210,9 @@ deliberately — never to make a failing Go test pass.
   argv, the stubbed vault-cli config / liveness-oracle `--check` exit codes / roster /
   attention-ask post, stdout, stderr and exit code; `reap.stamp` is pinned to a fixed
   instant and the Go parity test normalises the home directory in the re-check path.
+- **`orphan-candidates` (`capture_batch37.py`, `orphan_candidates.json`) — 14 cases, exits
+  {0, 2}, one held out (index 7, the Hold-window pane exclusion).** Each case pins the task
+  files (frontmatter + age), the fake `fleet-sessions` stdout (or failure), the hold store,
+  role map, pane/registry read, argv, stdout, stderr and exit code. `leaf_port.as_now` is
+  pinned to a fixed instant; the Go parity test sets each file's mtime to reproduce the
+  recorded ages.
