@@ -126,7 +126,7 @@ def was_acted_on(item):
     word** — since 2026-10-28 both reach `NOT_OPERATOR_ANSWERED:`, and they are
     separated by the `ANSWERED_BY:` line, which an acknowledgement carries and a
     reap cannot. ⚠️ **This docstring said the opposite until then** — that a reap
-    "reads as OPEN" — and `attention-ask.py`'s `cmd_poll` keyed its OPEN branch
+    "reads as OPEN" — and `attention-ask`'s `cmd_poll` keyed its OPEN branch
     on it, so a reaped close printed the same word as a live gate. That is why
     the branch is now keyed on `state == "open"`: OPEN is the one terminal that
     means "still unanswered", and no close of any kind can support it.
@@ -206,7 +206,7 @@ def classify(item):
                 "so the asking session is still parked",
             )
     if not was_acted_on(item):
-        # ⚠️ **Never default this to `OPEN`.** `attention-ask.py`'s poll gates its
+        # ⚠️ **Never default this to `OPEN`.** `attention-ask`'s poll gates its
         # `OPEN` terminal on `state == "open"`, so a record with no readable
         # state is deliberately NOT claimed as open there. A fallback of `OPEN`
         # here made the reason line contradict that gate on the same record —

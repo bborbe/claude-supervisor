@@ -16,7 +16,7 @@ import (
 const (
 	gateClassOrderTarget    = "commands/steps/goal-gates.md"
 	gateClassOrderClassTest = "classify the gate before you act on it"
-	gateClassOrderPostCall  = "attention-ask.py post"
+	gateClassOrderPostCall  = "attention-ask post"
 )
 
 // runGateClassOrder ports check-gate-class-order.py: the gate class test must precede the
