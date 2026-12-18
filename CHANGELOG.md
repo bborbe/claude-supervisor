@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: **a HELD attention-card answer (state open + answered_at) is read by `attention-ask.py poll` as ANSWERED, and claude-wrapper records no `park-gone`/`expired` for a live owner that holds no park.** `scripts/answered-attribution.py` `classify()` distinguishes a held card (`answer_delivery` != `failed_returned`) from a card reopened after a failed delivery (still NOTHING → OPEN), so a polling producer receives the operator's answer; `pkg/board.go` `BoardDelivery.deliver()` returns without recording for a live session (`State != StateExited`) that holds no park, leaving the card to the headless arm, and records park-gone only for an exited session. Tests: `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `pkg/board_test.go`. Change set: `pkg/board.go`, `pkg/board_test.go`, `scripts/answered-attribution.py`, `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `CHANGELOG.md`. Task: 39b30525-850f-437a-8c90-c10c5e56866e
+- docs: document the A2A gate answer allowlist
 
 ## v0.541.2
 
