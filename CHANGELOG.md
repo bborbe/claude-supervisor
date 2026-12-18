@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.538.1
 
 - refactor: **the open-page reader reads a task's fields from the list projection instead of the task record endpoint's frontmatter map.** `VaultAPIRow` gains `GoalLoop`, `Target` and `Shipping` (vault-api `TaskItem` fields, v0.83.0) and reuses `RunningSet` (served on `TaskItem` from v0.83.1); `readOpenPage` builds a task's field map with `openPageFieldsFromTaskRow` — role, mode, claude_session_id, flag, flag_set_by, status, defer_date, running (presence-aware), goal_loop, target, shipping — and no longer calls `GET /tasks/{id}` for it, so `pkg/open_page.go` carries no frontmatter parse. Change set: `pkg/vaultapi_client.go`, `pkg/open_page.go`, `pkg/open_page_vaultapi_test.go`, `pkg/open_executor_test.go`, `pkg/handler/open_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - fix: **`liveness-oracle --list --json` escapes non-ASCII names the way Python's `json.dump(ensure_ascii=True)` does.** Go's JSON encoder emitted a session name such as `⚙ …` as raw UTF-8 while the Python wrote a unicode escape, so the live `--list --json` output diverged once a session with a non-ASCII name was live. The `--list --json` and `--coverage --json` documents now go through `writePythonJSON` (two-space indent, HTML characters raw, every non-ASCII rune escaped the way `ensure_ascii=True` does, with a surrogate pair above U+FFFF). Change set: `pkg/livenessoracle/livenessoracle.go`, `pkg/livenessoracle/cli_edges_test.go`, `CHANGELOG.md`.
