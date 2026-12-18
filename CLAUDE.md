@@ -193,7 +193,7 @@ docs/voice-asks.md                               a voiced question is also a boa
 docs/orphan-recovery.md                          stop + recreate a remote worker whose container or pod is gone (canonical)
 claude-wrapper voice-ask-pairing                 flags question `say`s with no `attention-ask.py post` within 60 s
 claude-wrapper manager-predispatch                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/) — the Go subcommand `pkg/managerpredispatch`: staging/inspection, gate verdict modes (`--check`, `--print`, `--save`, `--predicate`) and the module API the Python callers load through `scripts/predispatch-api.py`
-scripts/plugin-version-census.py                 the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
+claude-wrapper plugin-version-census             the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
 claude-wrapper approved-not-started             the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
 scripts/adopt-orphans.py                         adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session
 scripts/session-scope.py                         that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store)

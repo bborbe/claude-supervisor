@@ -6,7 +6,6 @@ package pkg
 
 import (
 	"context"
-	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -78,52 +77,7 @@ func readOpenPage(
 	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(row)}
 }
 
-// openPageFieldsFromFrontmatter renders a record's typed frontmatter as the
-// scalar map the open decision reads.
-//
-// Only scalars survive, deliberately: every key the decision consults (`role`,
-// `mode`, `goal_loop`, `target`, `shipping`, `claude_session_id`, `flag`,
-// `flag_set_by`, `running`, `stopped`) is a scalar. A list or a map has no meaning
-// to a `== "true"` test, and inventing a rendering for one would let a malformed
-// page satisfy a check instead of failing it.
-func openPageFieldsFromFrontmatter(frontmatter map[string]any) map[string]string {
-	fields := make(map[string]string, len(frontmatter))
-	for key, value := range frontmatter {
-		if scalar, ok := frontmatterScalar(value); ok {
-			fields[key] = scalar
-		}
-	}
-	return fields
-}
-
-// frontmatterScalar renders one decoded YAML value as the string the previous
-// line-based reader would have produced, reporting false for a non-scalar.
-func frontmatterScalar(value any) (string, bool) {
-	switch typed := value.(type) {
-	case string:
-		return typed, true
-	case bool:
-		return strconv.FormatBool(typed), true
-	case float64:
-		// JSON numbers decode as float64. An integral value must render without a
-		// decimal point: `priority: 2` reads as "2", and "2.000000" would break every
-		// exact comparison a caller makes on it.
-		if typed == math.Trunc(typed) && math.Abs(typed) < 1e15 {
-			return strconv.FormatInt(int64(typed), 10), true
-		}
-		return strconv.FormatFloat(typed, 'f', -1, 64), true
-	case int:
-		return strconv.Itoa(typed), true
-	case int64:
-		return strconv.FormatInt(typed, 10), true
-	case nil:
-		return "", false
-	default:
-		return "", false
-	}
-}
-
-// openPageFieldsFromRow renders a goal's or topic's list projection as the same
+// openPageFieldsFromRow renders a goal's or topic's list projection as the
 // scalar map, so a caller cannot tell which route its fields arrived by.
 //
 // ⚠️ **`running` is set only when the page carries the key at all.** An absent
