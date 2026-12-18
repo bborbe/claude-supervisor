@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.548.0
 
 - refactor: **the four `wezterm cli` callers in `pkg/sessionholds`, `pkg/notifygate`, `pkg/managerpredispatch` and `pkg/managerfleet` read and kill panes through the claude-wrapper pane routes instead of shelling out.** `pkg/paneclient.Pane` gains `window_id` and `Client.Kill` calls `POST /api/1.0/panes/{id}/kill`; `sessionholds` (`wrapperPanes`), `notifygate` (`ReadPanes`), `managerpredispatch` (`gateEnv.panes`) and `managerfleet` (`KillPane`) read the wrapper route, a failed route read stays an error (never an empty list) while a refused connection (no daemon) is the absent-transport case and still answers an empty list, the 10 s pane-read bound is kept, and the `hold.go` comment / `round.go` message no longer name `wezterm cli`. Change set: `pkg/paneclient/paneclient.go`, `pkg/paneclient/paneclient_test.go`, `pkg/sessionholds/sessionholds.go`, `pkg/sessionholds/sessionholds_test.go`, `pkg/notifygate/panes.go`, `pkg/notifygate/hold.go`, `pkg/notifygate/round.go`, `pkg/notifygate/panes_test.go`, `pkg/managerpredispatch/liveness.go`, `pkg/managerpredispatch/internal_test.go`, `pkg/managerpredispatch/panes_route_test.go`, `pkg/managerfleet/terminate.go`, `pkg/managerfleet/terminate_test.go`, `main_subcmd_notify_gate.go`, `CHANGELOG.md`. Task: 7ca2b241-db52-44bd-9a29-352ecd57dce4
 - feat: port `attention-ask post`'s guard-chain core to Go (slice 2a of 6) — `pkg/attentionaskpost` guard helpers, task-decision resolver, session-liveness parsing and producer-vault resolution
