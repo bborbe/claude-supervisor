@@ -132,17 +132,20 @@ var _ = Describe("fleet-reset identity registry", func() {
 })
 
 var _ = Describe("fleet-reset session ids and the snapshot", func() {
-	It("collects the frontmatter id AND every indented metrics_sessions id", func() {
-		// ⚠️ The metrics match is UNANCHORED on purpose: 64 of 124 tasks carrying a
-		// metrics_sessions block carry no claude_session_id at all.
-		fm := "\nclaude_session_id: primary-1\nmetrics_sessions:\n    - session_id: 'm1'\n    - session_id: m2\n    - session_id: m1\n"
-		Expect(fleetreset.SessionIDsOf(fm)).To(Equal([]string{"primary-1", "m1", "m2"}),
+	It("collects the primary id AND every metrics_sessions id, deduped", func() {
+		// ⚠️ 64 of 124 tasks carrying a metrics_sessions block carry no
+		// claude_session_id at all — the row's whole set is their union.
+		row := fleetreset.TaskRow{
+			SessionID:         "primary-1",
+			MetricsSessionIDs: []string{"m1", "m2", "m1"},
+		}
+		Expect(row.SessionIDs()).To(Equal([]string{"primary-1", "m1", "m2"}),
 			"deduped, primary first")
 	})
 
 	It("collects metrics ids when there is no primary id", func() {
-		fm := "\nmetrics_sessions:\n    - session_id: m1\n"
-		Expect(fleetreset.SessionIDsOf(fm)).To(Equal([]string{"m1"}))
+		row := fleetreset.TaskRow{MetricsSessionIDs: []string{"m1"}}
+		Expect(row.SessionIDs()).To(Equal([]string{"m1"}))
 	})
 
 	It("evaluates the snapshot eagerly and fails closed for an unknown id", func() {
