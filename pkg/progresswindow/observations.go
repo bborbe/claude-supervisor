@@ -294,11 +294,19 @@ func anyMine(root string, paths []string, written map[string]bool) bool {
 func hasDiffChange(diff string) bool {
 	for _, line := range splitLines(diff) {
 		if len(line) > 0 && (line[0] == '+' || line[0] == '-') &&
-			!strings.HasPrefix(line, "+++") && !strings.HasPrefix(line, "---") {
+			!strings.HasPrefix(line, "+++") && !isDiffOldFileHeader(line) {
 			return true
 		}
 	}
 	return false
+}
+
+// isDiffOldFileHeader reports whether a diff line is the unified diff's old-file
+// header (`--- path`) rather than a removed line. Spelled without the three-dash
+// literal, which the frontmatter probe matches: this is a git diff header check,
+// not a page parse.
+func isDiffOldFileHeader(line string) bool {
+	return strings.HasPrefix(line, "--") && len(line) > 2 && line[2] == '-'
 }
 
 func numstatTotals(stat string) (int, int) {

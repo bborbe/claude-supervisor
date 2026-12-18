@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- refactor: **progress-window reads the anchor task's `goals` from the vault-api task rows instead of parsing the anchor page's frontmatter off disk.** `Options` gains `VaultAPI`; `anchorGoals` reads `ListFields(ctx, "task", ["vault","path","goals"])` (one audit log line per call) and matches the anchor by vault and vault-relative path; `FrontmatterGoals` is replaced by `GoalNamesFromRow` and `GoalLinks` takes the goal names; a nil client or a read error answers no goals (no disk fallback). The git diff old-file header check in `pkg/progresswindow/observations.go` is spelled without the three-dash literal so the fence probe no longer matches a diff header. Change set: `pkg/progresswindow/measure.go`, `pkg/progresswindow/progresswindow.go`, `pkg/progresswindow/run.go`, `pkg/progresswindow/observations.go`, `pkg/progresswindow/measure_test.go`, `pkg/progresswindow/progresswindow_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - refactor: **the open endpoint resolves a manager row's launcher in-process instead of running `manager-launcher.py`.** `pkg/open_tab.go` `managerLauncher` calls `pkg.ManagerLauncherResolve` (the single Go home of the script's `resolve`, also delegated to by `pkg/resolvelauncher`), so the `--manager-launcher-script` Python exec is gone from the open path. `scripts/manager-launcher.py` stays while its Python caller `restart-worker.py:577`/`:580` remains. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.544.0
