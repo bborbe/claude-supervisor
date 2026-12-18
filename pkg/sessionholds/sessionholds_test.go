@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -294,5 +296,35 @@ var _ = ginkgo.Describe("the probe", func() {
 			[]byte(`{"version": 1, "holds": ["not", "a", "dict"]}`), 0o600)).To(gomega.Succeed())
 		gomega.Expect(Probe(context.Background(), deps)).To(gomega.HaveOccurred())
 		gomega.Expect(root).NotTo(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("the pane listing", func() {
+	ginkgo.It("reads the pane listing from the claude-wrapper pane route", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		roleMap := filepath.Join(root, "role-map.json")
+		gomega.Expect(os.WriteFile(roleMap, []byte(`{"Hold":{"window_id":2}}`), 0o600)).
+			To(gomega.Succeed())
+
+		requested := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requested <- r.Method + " " + r.URL.Path
+			_, _ = w.Write([]byte(`{"panes":[{"window_id":2,"pane_id":83,"title":"hold"}]}`))
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		deps := Deps{
+			StorePath:   filepath.Join(root, "session-holds.json"),
+			LockPath:    filepath.Join(root, "session-holds.json.lock"),
+			RoleMapPath: roleMap,
+			RegistryDir: filepath.Join(root, "sessions"),
+			Environ:     func(string) string { return "" },
+		}
+		out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+		code := RunCLI(context.Background(), deps, []string{"is-held", "83"}, out, errOut)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		gomega.Expect(out.String()).To(gomega.Equal(HoldWindowReason + "\n"))
+		gomega.Expect(<-requested).To(gomega.Equal("GET /api/1.0/panes"))
 	})
 })

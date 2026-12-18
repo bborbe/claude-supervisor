@@ -6,6 +6,8 @@ package managerfleet_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 
 	"github.com/onsi/ginkgo/v2"
@@ -49,5 +51,30 @@ var _ = ginkgo.Describe("terminating a session", func() {
 	ginkgo.It("refuses a non-positive pid", func() {
 		gomega.Expect(managerfleet.TerminateSession(context.Background(), 0)).To(gomega.BeFalse())
 		gomega.Expect(managerfleet.TerminateSession(context.Background(), -1)).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("closing a pane", func() {
+	ginkgo.It("closes the pane through the claude-wrapper kill route", func() {
+		requested := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requested <- r.Method + " " + r.URL.Path
+			_, _ = w.Write([]byte(`{"status":"killed"}`))
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		gomega.Expect(managerfleet.KillPane(context.Background(), "83")).To(gomega.Succeed())
+		gomega.Expect(<-requested).To(gomega.Equal("POST /api/1.0/panes/83/kill"))
+	})
+
+	ginkgo.It("reports a route refusal as an error", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "pane 83 is not a live pane", http.StatusNotFound)
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		gomega.Expect(managerfleet.KillPane(context.Background(), "83")).NotTo(gomega.Succeed())
 	})
 })

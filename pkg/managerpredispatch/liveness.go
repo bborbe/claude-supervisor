@@ -7,9 +7,7 @@ package managerpredispatch
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -487,67 +486,29 @@ func (e *gateEnv) readHolds() map[string]*jsonObject {
 }
 
 // panes mirrors Python `panes()` — nil means the query failed, an empty
-// non-nil slice means the transport answered with nothing (or is absent).
+// non-nil slice means the transport answered with nothing.
 func (e *gateEnv) panes() ([]map[string]any, bool) {
 	if e.panesLoaded {
 		return e.panesList, e.panesOK
 	}
 	e.panesLoaded = true
-	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "wezterm", "cli", "list", "--format", "json")
-	output, err := cmd.Output()
-	if err != nil {
-		if isCommandNotFound(err) {
-			e.panesList = []map[string]any{}
-			e.panesOK = true
-			return e.panesList, true
-		}
-		e.panesList = nil
-		e.panesOK = false
-		return nil, false
-	}
-	parsed, err := parseJSONValue(e.ctx, output)
+	list, err := paneclient.FromEnv().List(e.ctx)
 	if err != nil {
 		e.panesList = nil
 		e.panesOK = false
 		return nil, false
 	}
-	items, ok := parsed.([]any)
-	if !ok {
-		e.panesList = nil
-		e.panesOK = false
-		return nil, false
-	}
-	listing := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		object, ok := item.(*jsonObject)
-		if !ok {
-			continue
-		}
-		entry := map[string]any{}
-		for _, key := range object.keys {
-			entry[key] = object.vals[key]
-		}
-		listing = append(listing, entry)
+	listing := make([]map[string]any, 0, len(list))
+	for _, row := range list {
+		listing = append(listing, map[string]any{
+			"pane_id":   row.PaneID,
+			"window_id": row.WindowID,
+			"title":     row.Title,
+		})
 	}
 	e.panesList = listing
 	e.panesOK = true
 	return listing, true
-}
-
-func isCommandNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	var exitErr *exec.ExitError
-	if stderrors.As(err, &exitErr) {
-		return false
-	}
-	if stderrors.Is(err, context.DeadlineExceeded) || stderrors.Is(err, context.Canceled) {
-		return false
-	}
-	return stderrors.Is(err, exec.ErrNotFound) || os.IsNotExist(err)
 }
 
 // registryNames mirrors Python `registry_names`.

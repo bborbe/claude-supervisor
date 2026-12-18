@@ -3,12 +3,12 @@
 // license that can be found in the LICENSE file.
 
 // Package paneclient reaches WezTerm panes through the claude-wrapper HTTP
-// routes: GET /api/1.0/panes, POST /api/1.0/panes/{id}/activate and
-// GET/POST /api/1.0/panes/{id}/text.
+// routes: GET /api/1.0/panes, POST /api/1.0/panes/{id}/activate,
+// POST /api/1.0/panes/{id}/kill and GET/POST /api/1.0/panes/{id}/text.
 //
 // The wrapper daemon is the single owner of the WezTerm CLI, so every caller
-// that lists, activates, reads or types into a pane goes through these routes
-// instead of shelling out to WezTerm itself.
+// that lists, activates, kills, reads or types into a pane goes through these
+// routes instead of shelling out to WezTerm itself.
 package paneclient
 
 import (
@@ -51,9 +51,10 @@ var ErrPaneReadTimeout = errors.New(context.Background(), "pane read timed out")
 
 // Pane is one entry of the wrapper's pane listing.
 type Pane struct {
-	PaneID  int    `json:"pane_id"`
-	Title   string `json:"title"`
-	TTYName string `json:"tty_name"`
+	WindowID int    `json:"window_id"`
+	PaneID   int    `json:"pane_id"`
+	Title    string `json:"title"`
+	TTYName  string `json:"tty_name"`
 }
 
 // Client calls the claude-wrapper pane routes.
@@ -133,6 +134,15 @@ func (c *Client) List(ctx context.Context) ([]Pane, error) {
 // Activate brings the pane forward.
 func (c *Client) Activate(ctx context.Context, paneID int) error {
 	path := "/api/1.0/panes/" + strconv.Itoa(paneID) + "/activate"
+	if _, err := c.request(ctx, http.MethodPost, path, nil); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Kill closes the pane through the wrapper's kill route.
+func (c *Client) Kill(ctx context.Context, paneID int) error {
+	path := "/api/1.0/panes/" + strconv.Itoa(paneID) + "/kill"
 	if _, err := c.request(ctx, http.MethodPost, path, nil); err != nil {
 		return err
 	}

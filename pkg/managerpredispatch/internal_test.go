@@ -6,10 +6,13 @@ package managerpredispatch
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestContentKeyIgnoresExcludedFields(t *testing.T) {
@@ -191,5 +194,35 @@ func TestPythonJSONStringEscapesNonASCII(t *testing.T) {
 	}
 	if got := pyRepr("a'b"); got != `"a'b"` {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestGateEnvPanesReadsWrapperRoute(t *testing.T) {
+	dir := t.TempDir()
+	roleMap := filepath.Join(dir, "role-map.json")
+	if err := os.WriteFile(roleMap, []byte(`{"Hold":{"window_id":2}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requested := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested <- r.Method + " " + r.URL.Path
+		_, _ = w.Write([]byte(`{"panes":[{"window_id":2,"pane_id":83,"title":"hold"}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+	t.Setenv("SUPERVISOR_ROLE_MAP", roleMap)
+
+	env := newGateEnv(context.Background())
+	held := env.inHoldWindow("83")
+	if held == nil || !*held {
+		t.Fatalf("inHoldWindow(83) = %v, want true", held)
+	}
+	select {
+	case got := <-requested:
+		if got != "GET /api/1.0/panes" {
+			t.Fatalf("request = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no request observed on /api/1.0/panes")
 	}
 }

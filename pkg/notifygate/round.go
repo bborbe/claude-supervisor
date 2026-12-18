@@ -73,7 +73,7 @@ func RunRound(ctx context.Context, in RoundInput, out io.Writer) (map[string]Ent
 		}
 	}
 	if holdReadFailed {
-		_, _ = fmt.Fprintln(out, "notify-gate: `wezterm cli list` unreadable -- the Hold window could not be checked; gates are escalated WITHOUT hold-window suppression")
+		_, _ = fmt.Fprintln(out, "notify-gate: pane list unreadable -- the Hold window could not be checked; gates are escalated WITHOUT hold-window suppression")
 	}
 
 	buckets := GateBuckets{ItemIDs: map[string]string{}, Suppressed: map[string]Stamp{}, AmbiguousCounts: map[string]int{}}
