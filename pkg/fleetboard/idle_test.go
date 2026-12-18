@@ -5,14 +5,58 @@
 package fleetboard_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
+
+// fakeTaskRowClient answers the task projection the closer lookup reads.
+type fakeTaskRowClient struct {
+	rows   []pkg.VaultAPIRow
+	err    error
+	calls  int
+	fields []string
+}
+
+func (f *fakeTaskRowClient) List(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeTaskRowClient) ListAll(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeTaskRowClient) ListFields(
+	_ context.Context,
+	_ string,
+	fields []string,
+) ([]pkg.VaultAPIRow, error) {
+	f.calls++
+	f.fields = fields
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.rows, nil
+}
+
+func (f *fakeTaskRowClient) ListRunning(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeTaskRowClient) Page(
+	context.Context,
+	string,
+	string,
+	string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
 
 var _ = ginkgo.Describe("ReclassifyIdle", func() {
 	closer := func(text string) func(fleetboard.FeedRecord) string {
@@ -58,66 +102,89 @@ var _ = ginkgo.Describe("ReclassifyIdle", func() {
 })
 
 var _ = ginkgo.Describe("TaskStatusFromCloser", func() {
-	var vault string
-
-	ginkgo.BeforeEach(func() {
-		var err error
-		vault, err = os.MkdirTemp("", "fleetboard-vault")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(os.MkdirAll(filepath.Join(vault, "25 Tasks"), 0o755)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(
-			filepath.Join(vault, "25 Tasks", "Some Task.md"),
-			[]byte("---\nstatus: completed\n---\nbody"), 0o644,
-		)).To(gomega.Succeed())
-	})
-
-	ginkgo.AfterEach(func() {
-		_ = os.RemoveAll(vault)
-	})
-
 	text := func(s string) func(fleetboard.FeedRecord) string {
 		return func(fleetboard.FeedRecord) string { return s }
 	}
+	rows := []pkg.VaultAPIRow{
+		{Vault: "V", Path: "25 Tasks/Some Task.md", Title: "Some Task", Status: "completed"},
+		{Vault: "V", Path: "25 Tasks/A+B Task.md", Title: "A+B Task", Status: "in_progress"},
+	}
 
-	ginkgo.It("reads the anchored task's status from the closer's own link", func() {
+	ginkgo.It("reads the anchored task's status from the vault-api rows", func() {
 		closer := "📌 Task: [Some Task](obsidian://open?vault=V&file=25%20Tasks%2FSome%20Task)"
-		got := fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(closer), []string{vault})
+		got := fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(closer), rows)
 		gomega.Expect(got).To(gomega.Equal("completed"))
 	})
 
-	ginkgo.It("returns empty when there is no link or the file is absent", func() {
+	ginkgo.It("matches the linked folder path, not only a duplicate file name", func() {
+		withDuplicate := append([]pkg.VaultAPIRow{
+			{Vault: "V", Path: "24 Tasks/Some Task.md", Title: "Some Task", Status: "in_progress"},
+		}, rows...)
+		in25 := "📌 Task: [Some Task](obsidian://open?vault=V&file=25%20Tasks%2FSome%20Task)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(in25), withDuplicate)).
+			To(gomega.Equal("completed"))
+		in24 := "📌 Task: [Some Task](obsidian://open?vault=V&file=24%20Tasks%2FSome%20Task)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(in24), withDuplicate)).
+			To(gomega.Equal("in_progress"))
+	})
+
+	ginkgo.It("takes the client's row over a disagreeing page on disk", func() {
+		// The page on disk says in_progress while the index row says completed; the
+		// reader must never open the page, so the client's answer wins.
+		vault, err := os.MkdirTemp("", "fleetboard-vault")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer func() { _ = os.RemoveAll(vault) }()
+		gomega.Expect(os.MkdirAll(filepath.Join(vault, "25 Tasks"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(vault, "25 Tasks", "Some Task.md"),
+			[]byte("---\nstatus: in_progress\n---\nbody"), 0o644,
+		)).To(gomega.Succeed())
+		client := &fakeTaskRowClient{rows: rows}
+		loaded := fleetboard.TaskStatusRows(context.Background(), client)
+		closer := "📌 Task: [Some Task](obsidian://open?vault=V&file=25%20Tasks%2FSome%20Task)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(closer), loaded)).
+			To(gomega.Equal("completed"))
+		gomega.Expect(client.calls).To(gomega.Equal(1))
+		gomega.Expect(client.fields).To(gomega.ContainElement("status"))
+	})
+
+	ginkgo.It("returns empty when there is no link or no row matches", func() {
 		gomega.Expect(fleetboard.TaskStatusFromCloser(
-			fleetboard.FeedRecord{}, text("no link here"), []string{vault})).To(gomega.BeEmpty())
+			fleetboard.FeedRecord{}, text("no link here"), rows)).To(gomega.BeEmpty())
 
 		missing := "📌 Task: [X](obsidian://open?vault=V&file=25%20Tasks%2FMissing)"
 		gomega.Expect(fleetboard.TaskStatusFromCloser(
-			fleetboard.FeedRecord{}, text(missing), []string{vault})).To(gomega.BeEmpty())
+			fleetboard.FeedRecord{}, text(missing), rows)).To(gomega.BeEmpty())
+		gomega.Expect(fleetboard.TaskStatusFromCloser(
+			fleetboard.FeedRecord{}, text(missing), nil)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps the gate open when vault-api is unavailable", func() {
+		client := &fakeTaskRowClient{err: pkg.ErrVaultAPIUnavailable}
+		loaded := fleetboard.TaskStatusRows(context.Background(), client)
+		gomega.Expect(loaded).To(gomega.BeNil())
+		closer := "📌 Task: [Some Task](obsidian://open?vault=V&file=25%20Tasks%2FSome%20Task)"
+		status := fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(closer), loaded)
+		gomega.Expect(status).To(gomega.BeEmpty())
+		rec := fleetboard.FeedRecord{SessionID: "s1", Kind: "question"}
+		gomega.Expect(fleetboard.IsReapable(
+			rec, nil, func(fleetboard.FeedRecord) string { return status })).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a link that escapes the vault", func() {
-		// A file that WOULD resolve through `..` if the guard were absent — otherwise
-		// the assertion passes on a missing file and proves nothing (chunk 9).
-		root, err := os.MkdirTemp("", "fleetboard-root")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		defer func() { _ = os.RemoveAll(root) }()
-		vaultDir := filepath.Join(root, "vault")
-		gomega.Expect(os.MkdirAll(vaultDir, 0o755)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(
-			filepath.Join(root, "outside.md"), []byte("---\nstatus: completed\n---\n"), 0o644,
-		)).To(gomega.Succeed())
-
 		escape := "📌 Task: [X](obsidian://open?vault=V&file=../outside)"
+		// A row named outside exists — otherwise the assertion passes on a missing
+		// name and proves nothing.
+		withOutside := append([]pkg.VaultAPIRow{
+			{Vault: "V", Path: "outside.md", Title: "outside", Status: "completed"},
+		}, rows...)
 		gomega.Expect(fleetboard.TaskStatusFromCloser(
-			fleetboard.FeedRecord{}, text(escape), []string{vaultDir})).To(gomega.BeEmpty())
+			fleetboard.FeedRecord{}, text(escape), withOutside)).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("decodes a path like the Python: + stays a plus", func() {
-		gomega.Expect(os.WriteFile(
-			filepath.Join(vault, "25 Tasks", "A+B Task.md"),
-			[]byte("---\nstatus: in_progress\n---\nbody"), 0o644,
-		)).To(gomega.Succeed())
 		plus := "📌 Task: [X](obsidian://open?vault=V&file=25%20Tasks%2FA+B%20Task)"
 		gomega.Expect(fleetboard.TaskStatusFromCloser(
-			fleetboard.FeedRecord{}, text(plus), []string{vault})).To(gomega.Equal("in_progress"))
+			fleetboard.FeedRecord{}, text(plus), rows)).To(gomega.Equal("in_progress"))
 	})
 })

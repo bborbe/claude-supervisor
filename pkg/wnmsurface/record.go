@@ -17,6 +17,8 @@ package wnmsurface
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/bborbe/claude-supervisor/pkg/closerstatus"
 )
 
 // Record is one attention row, in the shape who-needs-me classifies.
@@ -118,6 +120,10 @@ type Config struct {
 	ProjectsDir string
 	// ObsidianRoot holds one directory per vault.
 	ObsidianRoot string
+	// TaskStatusFetcher reads the vault-api task projection the closer lookup
+	// matches against. nil (or a read error) resolves every link to "not found",
+	// which keeps the record an open gate rather than suppressing it.
+	TaskStatusFetcher closerstatus.Fetcher
 }
 
 // Pane is one entry of the pane list.
