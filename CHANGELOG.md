@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.543.1
+## Unreleased
 
 - fix: **the open request faces answer within a request budget instead of letting the caller's 60 s MCP tool-call timeout expire with no verdict.** `OpenSurface.Serve` waits up to `OpenRequestBudget` (45 s) for `OpenExecutor.OpenRequest`; past it the response carries one `in-progress` verdict per row and a failure record naming the task (row key plus the vault-api task id) is appended to `~/.claude/state/claude-wrapper/open-timeouts.jsonl`, while the executor keeps opening the rows on a detached context. Observed 2026-12-18: a goal manager's `open_rows` call returned `The operation timed out.` after 60.4 s with no verdict and no record, and the row stayed unspawned. Change set: `pkg/open_budget.go`, `pkg/open_budget_test.go`, `pkg/open_surface.go`, `pkg/open_decision.go`, `pkg/open_rows_mcp.go`, `pkg/handler/open_test.go`, `main.go`, `docs/open-endpoint.md`, `commands/open.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: c9859a31-3ac0-4f0b-b99b-7fbdccc9a8bd
+
+## v0.543.1
+
 - refactor: **the close path's vault anchor reads running state and card_id from the typed row projection instead of the page frontmatter map.** `anchorFieldsByKind` requests `running_set` and `card_id` for all three kinds (vault-api serves `running_set` on `TaskItem` since v0.84.0 and `card_id` since PR #189); `Open` reads the row's `running`/`running_set` and fails closed when the row load was incomplete, and a vault-api that refuses a newer field (400 `unknown_field`) falls back to the legacy projection (`anchorFieldsLegacyByKind`) only on that 400 and reads the task's running state and card_id from the record endpoint's typed `Running`/`CardID` so closes the old build allowed keep answering; the record's `running` is decoded tolerantly (bool, number or string spellings) and the once-cached row read uses `context.WithoutCancel` so a cancelled caller cannot poison it; `GateUncarded` reads the row's `card_id` via `CardRecorded(cardID, body)`; `frontmatterRunning` is deleted and `pkg/vaultapi_client.go` `VaultAPIRow` gains `card_id`. Change set: `pkg/vaultapi_client.go`, `pkg/managerfleet/vault_anchor.go`, `pkg/managerfleet/vault_anchor_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.543.0
