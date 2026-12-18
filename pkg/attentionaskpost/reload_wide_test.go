@@ -27,6 +27,13 @@ var _ = ginkgo.Describe("ReloadRouteVerdict", func() {
 		gomega.Expect(*refusal).To(gomega.ContainSubstring("--subject is required"))
 	})
 
+	ginkgo.It("refuses when --subject is whitespace-only", func() {
+		refusal, note := attentionaskpost.ReloadRouteVerdict(nil, "run /reload-plugins", "   ", nil)
+		gomega.Expect(refusal).NotTo(gomega.BeNil())
+		gomega.Expect(*refusal).To(gomega.ContainSubstring("--subject is required"))
+		gomega.Expect(note).To(gomega.BeNil())
+	})
+
 	ginkgo.It("refuses when the subject is live", func() {
 		refusal, _ := attentionaskpost.ReloadRouteVerdict(nil, "run /reload-plugins", "abc123", &live)
 		gomega.Expect(refusal).NotTo(gomega.BeNil())

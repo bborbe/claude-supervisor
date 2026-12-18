@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -295,47 +296,119 @@ var _ = ginkgo.Describe("ResolveSubject", func() {
 	})
 })
 
-var _ = ginkgo.Describe("GoalsOf and TrackedSet", func() {
-	ginkgo.It("reads only the frontmatter, never a goals: quoted in the body", func() {
-		page := "---\ngoals:\n  - [[Real Goal]]\n---\n\n# Progress\n\n- quoted: goals: [[Fake Goal]]\n"
-		got := reset.GoalsOf(page)
-		gomega.Expect(got).To(gomega.HaveKey("Real Goal"))
-		gomega.Expect(got).NotTo(gomega.HaveKey("Fake Goal"),
+var _ = ginkgo.Describe("GoalNames and TrackedSet", func() {
+	ginkgo.It("normalises the row's raw goals entries to goal names", func() {
+		got := reset.GoalNames([]string{
+			"[[Real Goal]]",
+			"Bare Goal",
+			"'[[Bob''s goal]]'",
+			"[[Aliased Goal|alias]]",
+			"[[Heading Goal#heading]]",
+			"[[Real Goal]]",
+			"[]",
+			"",
+		})
+		gomega.Expect(got).To(gomega.Equal([]string{
+			"Real Goal", "Bare Goal", "Bob's goal", "Aliased Goal", "Heading Goal",
+		}))
+	})
+
+	ginkgo.It("reads only the row's goals, never a goals: quoted in the body", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "Real.md"),
+			[]byte("---\ngoals:\n  - [[Real Goal]]\n---\n\n# Progress\n\n- quoted: goals: [[Fake Goal]]\n"),
+			0o644,
+		)).To(gomega.BeNil())
+		rows := []reset.TaskRow{
+			{Name: "Real", Goals: []string{"[[Real Goal]]"}},
+			{Name: "Other", Goals: []string{"[[Other Goal]]"}},
+		}
+		deps := reset.TrackedDeps{
+			MembersOf: func(string) ([]string, error) { return nil, nil },
+			TaskRows:  func() ([]reset.TaskRow, error) { return rows, nil },
+		}
+		lines, err := reset.TrackedSet("Real Goal", "goal", "", reset.VaultConfig{Path: dir}, deps)
+		gomega.Expect(err).To(gomega.BeNil())
+		joined := strings.Join(lines, "\n")
+		gomega.Expect(joined).To(gomega.ContainSubstring("Real"))
+		gomega.Expect(joined).NotTo(gomega.ContainSubstring("Other"))
+
+		lines, err = reset.TrackedSet("Fake Goal", "goal", "", reset.VaultConfig{Path: dir}, deps)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(strings.Join(lines, "\n")).NotTo(gomega.ContainSubstring("Real"),
 			"a goals: line inside a Progress entry is not a declaration")
 	})
 
-	ginkgo.It("joins a task by its goals: frontmatter, not only by name", func() {
+	ginkgo.It("joins a task by its row goals, not only by name", func() {
 		dir := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "Member.md"), []byte("---\n---\n"), 0o644)).To(gomega.BeNil())
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "ViaGoal.md"),
-			[]byte("---\ngoals:\n  - [[Member]]\n---\n"), 0o644)).To(gomega.BeNil())
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "Other.md"), []byte("---\n---\n"), 0o644)).To(gomega.BeNil())
-
+		rows := []reset.TaskRow{
+			{Name: "Member"},
+			{Name: "ViaGoal", Goals: []string{"[[Member]]"}},
+			{Name: "Other"},
+		}
 		lines, err := reset.TrackedSet("Member", "goal", "", reset.VaultConfig{Path: dir},
 			reset.TrackedDeps{
 				MembersOf: func(string) ([]string, error) { return nil, nil },
-				TaskFiles: func(d string) []string {
-					return []string{
-						filepath.Join(d, "Member.md"),
-						filepath.Join(d, "ViaGoal.md"),
-						filepath.Join(d, "Other.md"),
-					}
-				},
-				ReadFile: func(p string) (string, error) {
-					raw, err := os.ReadFile(p)
-					return string(raw), err
-				},
+				TaskRows:  func() ([]reset.TaskRow, error) { return rows, nil },
 			})
 		gomega.Expect(err).To(gomega.BeNil())
-		joined := ""
-		for _, line := range lines {
-			joined += line + "\n"
-		}
+		joined := strings.Join(lines, "\n")
 		gomega.Expect(joined).To(gomega.ContainSubstring("Member"),
 			"a task NAMED after the subject is tracked directly")
 		gomega.Expect(joined).To(gomega.ContainSubstring("ViaGoal"),
 			"a task declaring the member in goals: is tracked too")
 		gomega.Expect(joined).NotTo(gomega.ContainSubstring("Other"))
+	})
+
+	ginkgo.It("takes the task goals from the vault-api rows over a disagreeing page on disk", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "ViaGoal.md"),
+			[]byte("---\ngoals:\n  - [[Member]]\n---\n"),
+			0o644,
+		)).To(gomega.BeNil())
+		// The row declares no goal while the disk page does: the row wins.
+		lines, err := reset.TrackedSet("Member", "goal", "", reset.VaultConfig{Path: dir},
+			reset.TrackedDeps{
+				MembersOf: func(string) ([]string, error) { return nil, nil },
+				TaskRows:  func() ([]reset.TaskRow, error) { return []reset.TaskRow{{Name: "ViaGoal"}}, nil },
+			})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(strings.Join(lines, "\n")).NotTo(gomega.ContainSubstring("ViaGoal"))
+
+		// The row declares the goal while no page exists on disk: the row wins.
+		lines, err = reset.TrackedSet("Member", "goal", "", reset.VaultConfig{Path: dir},
+			reset.TrackedDeps{
+				MembersOf: func(string) ([]string, error) { return nil, nil },
+				TaskRows: func() ([]reset.TaskRow, error) {
+					return []reset.TaskRow{{Name: "ClientOnly", Goals: []string{"[[Member]]"}}}, nil
+				},
+			})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(strings.Join(lines, "\n")).To(gomega.ContainSubstring("ClientOnly"))
+	})
+
+	ginkgo.It("returns an error when the task rows cannot be read", func() {
+		lines, err := reset.TrackedSet("Member", "goal", "", reset.VaultConfig{},
+			reset.TrackedDeps{
+				MembersOf: func(string) ([]string, error) { return nil, nil },
+				TaskRows: func() ([]reset.TaskRow, error) {
+					return nil, errors.New("vault-api unavailable")
+				},
+			})
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(lines).To(gomega.BeNil())
+	})
+
+	ginkgo.It("answers an empty row set for a registered vault as no tasks", func() {
+		lines, err := reset.TrackedSet("Member", "goal", "", reset.VaultConfig{},
+			reset.TrackedDeps{
+				MembersOf: func(string) ([]string, error) { return nil, nil },
+				TaskRows:  func() ([]reset.TaskRow, error) { return nil, nil },
+			})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(strings.Join(lines, "\n")).To(gomega.ContainSubstring("tracked  0 tasks"))
 	})
 })
 

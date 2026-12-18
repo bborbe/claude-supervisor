@@ -5,6 +5,7 @@
 package attentionaskpost_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -22,6 +23,35 @@ var _ = ginkgo.Describe("FleetStateFromOutput", func() {
 	ginkgo.It("returns empty on a non-zero exit or empty stdout", func() {
 		gomega.Expect(attentionaskpost.FleetStateFromOutput(1, "OK")).To(gomega.BeEmpty())
 		gomega.Expect(attentionaskpost.FleetStateFromOutput(0, "  ")).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("FleetState", func() {
+	writeWrapper := func(body string) string {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "wrapper")
+		gomega.Expect(os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755)).To(gomega.Succeed())
+		return path
+	}
+
+	ginkgo.It("returns the first field of the wrapper output", func() {
+		path := writeWrapper(`printf 'OK\trest\n'`)
+		gomega.Expect(os.Setenv("CLAUDE_WRAPPER_BIN", path)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("CLAUDE_WRAPPER_BIN") }()
+		gomega.Expect(attentionaskpost.FleetState(context.Background())).To(gomega.Equal("OK"))
+	})
+
+	ginkgo.It("returns empty on a non-zero exit", func() {
+		path := writeWrapper(`printf 'OK\n'; exit 1`)
+		gomega.Expect(os.Setenv("CLAUDE_WRAPPER_BIN", path)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("CLAUDE_WRAPPER_BIN") }()
+		gomega.Expect(attentionaskpost.FleetState(context.Background())).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns empty when the wrapper cannot run", func() {
+		gomega.Expect(os.Setenv("CLAUDE_WRAPPER_BIN", "/nonexistent-wrapper")).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("CLAUDE_WRAPPER_BIN") }()
+		gomega.Expect(attentionaskpost.FleetState(context.Background())).To(gomega.BeEmpty())
 	})
 })
 

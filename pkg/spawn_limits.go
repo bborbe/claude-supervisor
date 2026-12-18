@@ -770,8 +770,8 @@ func (c *workerModeCounts) addChildMode(mode string) {
 // countManagers counts live manager sessions from the spawn ledger.
 //
 // ⚠️ Known difference from the node: a manager started by hand in a plain tab
-// writes no ledger row, so it is not counted here. The node read
-// `scripts/fleet-board.py`, which lives in the repository this port is replacing
+// writes no ledger row, so it is not counted here. The node read the Python
+// board script, which lives in the repository this port is replacing
 // and must not become a dependency of the daemon. The worker cap still bounds
 // total load.
 func (c *spawnCaps) countManagers(ctx context.Context) (int, error) {

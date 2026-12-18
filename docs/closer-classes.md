@@ -20,7 +20,7 @@ zero. Measured 2026-10-29 on round `2026-10-29T08-28-15Z`: **7 parked rows again
 closed)`.
 
 `closer_class()` in `scripts/who-needs-me.py` answers the digest's question instead,
-and `who-needs-me.py --section last-closers` prints it. The section is **opt-in**: the
+and the endpoint's `.last_closers` field carries it (its `class` and `closer` per row). The section is **opt-in** in the script: the
 no-flag render keeps its six sections byte-for-byte, so no existing consumer changes.
 
 ## The channel is pane-free

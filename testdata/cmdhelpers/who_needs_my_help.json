@@ -1,0 +1,1011 @@
+{
+  "cases": [
+    {
+      "argv": [
+        "--help"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {},
+      "mtimes": {},
+      "name": "help-long",
+      "stderr": "",
+      "stdout": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\n\noptions:\n  -h, --help            show this help message and exit\n  --stuck-min STUCK_MIN\n                        accepted for parity with the sibling; unused by the\n                        sweep\n"
+    },
+    {
+      "argv": [
+        "-h"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {},
+      "mtimes": {},
+      "name": "help-short",
+      "stderr": "",
+      "stdout": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\n\noptions:\n  -h, --help            show this help message and exit\n  --stuck-min STUCK_MIN\n                        accepted for parity with the sibling; unused by the\n                        sweep\n"
+    },
+    {
+      "argv": [
+        "--h"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {},
+      "mtimes": {},
+      "name": "help-abbrev",
+      "stderr": "",
+      "stdout": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\n\noptions:\n  -h, --help            show this help message and exit\n  --stuck-min STUCK_MIN\n                        accepted for parity with the sibling; unused by the\n                        sweep\n"
+    },
+    {
+      "argv": [
+        "--stuck-min"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "files": {},
+      "mtimes": {},
+      "name": "usage-missing-value",
+      "stderr": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\nwho-needs-my-help: error: argument --stuck-min: expected one argument\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--stuck-min",
+        "abc"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "files": {},
+      "mtimes": {},
+      "name": "usage-invalid-int",
+      "stderr": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\nwho-needs-my-help: error: argument --stuck-min: invalid int value: 'abc'\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--unknown"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "files": {},
+      "mtimes": {},
+      "name": "usage-unknown",
+      "stderr": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\nwho-needs-my-help: error: unrecognized arguments: --unknown\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--stuck-min",
+        "5",
+        "extra"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "files": {},
+      "mtimes": {},
+      "name": "usage-extra",
+      "stderr": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\nwho-needs-my-help: error: unrecognized arguments: extra\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--",
+        "--help"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "files": {},
+      "mtimes": {},
+      "name": "usage-double-dash",
+      "stderr": "usage: who-needs-my-help [-h] [--stuck-min STUCK_MIN]\nwho-needs-my-help: error: unrecognized arguments: -- --help\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--stu",
+        "5"
+      ],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-a.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: run it\"}]}}\n",
+        "home/.claude/sessions/1.json": "{\"sessionId\": \"s-a\", \"pid\": 999001, \"status\": \"waiting\", \"name\": \"Alpha Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-a-1000\", \"session_id\": \"s-a\", \"pane\": \"101\", \"kind\": \"question\", \"detail\": \"approve: run it\", \"ts\": 1000}\n",
+        "wezterm-list.json": "[{\"pane_id\": 101, \"title\": \"Alpha Worker\"}]\n"
+      },
+      "mtimes": {},
+      "name": "stuck-min-abbrev",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [ 101] Alpha Worker                                        awaiting-operator \u00b7 gate C\n         waiting on: approve: run it\n         /supervisor:jump 101\n\nHandover\n1 items need you\n  [ 101] Alpha Worker                                        gate C \u00b7 awaiting-operator\n         waiting on: approve: run it\n         recommended: run it\n         /supervisor:jump 101\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "FIXTURE_WEZTERM_FAIL": "1",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 1,
+      "files": {},
+      "mtimes": {},
+      "name": "wezterm-unreadable",
+      "stderr": "who-needs-my-help: WezTerm pane list unreadable \u2014 the mux socket is not answering, so no session can be proven live. Refusing to print a sweep that would read as an empty fleet.\n",
+      "stdout": "WHO-NEEDS-MY-HELP-REFUSED: WezTerm pane list unreadable \u2014 the mux socket is not answering, so no session can be proven live. Refusing to print a sweep that would read as an empty fleet.\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-a.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/A item)\\n\\ud83d\\udc64 You: pick \\u2014 1. spawn a ready-to-start worker for the remaining SC \\u00b7 2. hold\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-b.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/B item)\\n\\ud83d\\udc64 You: pick \\u2014 1. re-apply the idempotent guard and measure its firing rate \\u00b7 2. abandon\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-c.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/C item)\\n\\ud83d\\udc64 You: pick \\u2014 1. take the alpha approach to the schema split \\u00b7 2. take beta\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-d.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/D item)\\n\\ud83d\\udc64 You: you run: `cd /tmp/w && make apply` \\u2014 reply `applied`\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-e.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/E item)\\n\\ud83d\\udc64 You: approve: trade-close the funded account position \\u2014 TDR field is open\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-k.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/C item)\\n\\ud83d\\udc64 You: later (on 2026-10-20): re-arm the watch and re-sweep\\n\\u23f0 Ends: the guard landing (watch, ~12:00)\\n\"}]}}\n",
+        "home/.claude/sessions/101.json": "{\"sessionId\": \"s-a\", \"pid\": 999101, \"status\": \"waiting\", \"name\": \"Alpha Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/102.json": "{\"sessionId\": \"s-b\", \"pid\": 999102, \"status\": \"waiting\", \"name\": \"Bravo Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/103.json": "{\"sessionId\": \"s-c\", \"pid\": 999103, \"status\": \"waiting\", \"name\": \"Charlie Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/104.json": "{\"sessionId\": \"s-d\", \"pid\": 999104, \"status\": \"waiting\", \"name\": \"Delta Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/105.json": "{\"sessionId\": \"s-e\", \"pid\": 999105, \"status\": \"waiting\", \"name\": \"Echo Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/106.json": "{\"sessionId\": \"s-k\", \"pid\": 999106, \"status\": \"waiting\", \"name\": \"Kilo Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-a-1001\", \"session_id\": \"s-a\", \"pane\": \"101\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. spawn a ready-to-start worker for the remaining SC \\u00b7 2. hold\", \"ts\": 1001}\n{\"type\": \"open\", \"item_id\": \"item-s-b-1002\", \"session_id\": \"s-b\", \"pane\": \"102\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. re-apply the idempotent guard and measure its firing rate \\u00b7 2. abandon\", \"ts\": 1002}\n{\"type\": \"open\", \"item_id\": \"item-s-c-1003\", \"session_id\": \"s-c\", \"pane\": \"103\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. take the alpha approach to the schema split \\u00b7 2. take beta\", \"ts\": 1003}\n{\"type\": \"open\", \"item_id\": \"item-s-d-1004\", \"session_id\": \"s-d\", \"pane\": \"104\", \"kind\": \"question\", \"detail\": \"you run: `cd /tmp/w && make apply` \\u2014 reply `applied`\", \"ts\": 1004}\n{\"type\": \"open\", \"item_id\": \"item-s-e-1005\", \"session_id\": \"s-e\", \"pane\": \"105\", \"kind\": \"question\", \"detail\": \"approve: trade-close the funded account position \\u2014 TDR field is open\", \"ts\": 1005}\n{\"type\": \"open\", \"item_id\": \"item-s-k-1006\", \"session_id\": \"s-k\", \"pane\": \"106\", \"kind\": \"question\", \"detail\": \"later (on 2026-10-20): re-arm the watch and re-sweep\\n\\u23f0 Ends: the guard landing (watch, ~12:00)\", \"ts\": 1006}\n",
+        "home/.claude/state/who-needs-me/causes.json": "{\"version\": 1, \"days\": {}, \"counts\": {\"awaiting-operator\": 3, \"unknown\": 1}, \"owners\": {}}",
+        "home/Documents/Obsidian/private-personal/25 Tasks/A item.md": "# Tasks\n- [ ] hold\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/B item.md": "# Tasks\n- [ ] re-apply the idempotent guard and measure its firing rate\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/C item.md": "# Tasks\n- [ ] something else entirely\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/D item.md": "# Tasks\n- [ ] run the deploy\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/E item.md": "# Tasks\n- [ ] ack the TDR\n",
+        "wezterm-list.json": "[{\"pane_id\": 101, \"title\": \"Alpha Worker\"}, {\"pane_id\": 102, \"title\": \"Bravo Worker\"}, {\"pane_id\": 103, \"title\": \"Charlie Worker\"}, {\"pane_id\": 104, \"title\": \"Delta Worker\"}, {\"pane_id\": 105, \"title\": \"Echo Worker\"}, {\"pane_id\": 106, \"title\": \"Kilo Worker\"}]\n"
+      },
+      "mtimes": {},
+      "name": "gate-classes",
+      "stderr": "",
+      "stdout": "Sweep (6 live, 6 parked)\n  decision 3 \u00b7 external 3\n  store unreachable \u2014 reading event log\n  external      [ 101] Alpha Worker                                        awaiting-operator \u00b7 gate A \u00b7 manager-cleared gate (class A)\n         waiting on: pick \u2014 1. spawn a ready-to-start worker for the remaining SC \u00b7 2. hold\n         jump:101\n  external      [ 102] Bravo Worker                                        awaiting-operator \u00b7 gate B \u00b7 manager-cleared gate (class B)\n         waiting on: pick \u2014 1. re-apply the idempotent guard and measure its firing rate \u00b7 2. abandon\n         jump:102\n  decision      [ 103] Charlie Worker                                      awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. take the alpha approach to the schema split \u00b7 2. take beta\n         jump:103\n  decision      [ 104] Delta Worker                                        awaiting-operator \u00b7 gate D\n         waiting on: you run: `cd /tmp/w && make apply` \u2014 reply `applied`\n         jump:104\n  decision      [ 105] Echo Worker                                         awaiting-operator \u00b7 gate E\n         waiting on: approve: trade-close the funded account position \u2014 TDR field is open\n         jump:105\n  external      [ 106] Kilo Worker                                         waiting-on-clock 2026-10-20 \u00b7 machine-bound\n         watcher: the guard landing (watch, ~12:00)\n         ETA: 2026-10-20\n         waiting on: later (on 2026-10-20): re-arm the watch and re-sweep\n         jump:106\n\nHandover\n3 items need you\n  [ 103] Charlie Worker                                      gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. take the alpha approach to the schema split \u00b7 2. take beta\n         recommended: take the alpha approach to the schema split\n         jump:103\n  [ 104] Delta Worker                                        gate D \u00b7 awaiting-operator\n         waiting on: you run: `cd /tmp/w && make apply` \u2014 reply `applied`\n         recommended: `cd /tmp/w && make apply` \u2014 reply `applied`\n         jump:104\n  [ 105] Echo Worker                                         gate E \u00b7 awaiting-operator\n         waiting on: approve: trade-close the funded account position \u2014 TDR field is open\n         recommended: trade-close the funded account position \u2014 TDR field is open\n         jump:105\n\nRoot cause\n  awaiting-operator \u2014 3 days \u00b7 mechanism: scripts/who-needs-me.py:1251 is_open_gate() \u2014 the closer holds a decision the operator owns\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-ask.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: do the thing now\"}]}}\n",
+        "home/.claude/projects/proj/s-bm.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: restart vault-ui in the background\"}]}}\n{\"type\": \"user\", \"message\": {\"content\": []}}\n",
+        "home/.claude/projects/proj/s-busy.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: do the thing now\"}]}}\n",
+        "home/.claude/projects/proj/s-nothing.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: nothing\"}]}}\n",
+        "home/.claude/projects/proj/s-sa.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: restart vault-ui in the background\"}]}}\n",
+        "home/.claude/projects/proj/s-sc.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: later (on 2026-10-20): re-arm\"}]}}\n",
+        "home/.claude/projects/proj/s-sm.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: restart vault-ui in the background\"}]}}\n{\"type\": \"user\", \"message\": {\"content\": []}}\n",
+        "home/.claude/projects/proj/s-sn.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: nothing\"}]}}\n",
+        "home/.claude/projects/proj/s-sp.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: Session left open, no files touched.\"}]}}\n",
+        "home/.claude/sessions/200.json": "{\"sessionId\": \"s-busy\", \"pid\": 999200, \"status\": \"busy\", \"name\": \"Busy Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/201.json": "{\"sessionId\": \"s-ask\", \"pid\": 999201, \"status\": \"idle\", \"name\": \"Idle Ask\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/202.json": "{\"sessionId\": \"s-nothing\", \"pid\": 999202, \"status\": \"idle\", \"name\": \"Idle Nothing\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/203.json": "{\"sessionId\": \"s-sa\", \"pid\": 999203, \"status\": \"shell\", \"name\": \"Shell Ask\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/204.json": "{\"sessionId\": \"s-sc\", \"pid\": 999204, \"status\": \"shell\", \"name\": \"Shell Clock\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/205.json": "{\"sessionId\": \"s-sm\", \"pid\": 999205, \"status\": \"shell\", \"name\": \"Shell Moved\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/206.json": "{\"sessionId\": \"s-sp\", \"pid\": 999206, \"status\": \"shell\", \"name\": \"Shell Prose\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/207.json": "{\"sessionId\": \"s-sn\", \"pid\": 999207, \"status\": \"shell\", \"name\": \"Shell Nothing\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/208.json": "{\"sessionId\": \"s-bm\", \"pid\": 999208, \"status\": \"busy\", \"name\": \"Busy Moved\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/209.json": "{\"sessionId\": \"s-bn\", \"pid\": 999209, \"status\": \"busy\", \"name\": \"Busy No Transcript\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-busy-2001\", \"session_id\": \"s-busy\", \"pane\": \"200\", \"kind\": \"question\", \"detail\": \"approve: do the thing now\", \"ts\": 2001}\n{\"type\": \"open\", \"item_id\": \"item-s-ask-2002\", \"session_id\": \"s-ask\", \"pane\": \"201\", \"kind\": \"question\", \"detail\": \"approve: do the thing now\", \"ts\": 2002}\n{\"type\": \"open\", \"item_id\": \"item-s-nothing-2003\", \"session_id\": \"s-nothing\", \"pane\": \"202\", \"kind\": \"question\", \"detail\": \"nothing\", \"ts\": 2003}\n{\"type\": \"open\", \"item_id\": \"item-s-sa-2004\", \"session_id\": \"s-sa\", \"pane\": \"203\", \"kind\": \"question\", \"detail\": \"approve: restart vault-ui in the background\", \"ts\": 2004}\n{\"type\": \"open\", \"item_id\": \"item-s-sc-2005\", \"session_id\": \"s-sc\", \"pane\": \"204\", \"kind\": \"question\", \"detail\": \"later (on 2026-10-20): re-arm\", \"ts\": 2005}\n{\"type\": \"open\", \"item_id\": \"item-s-sm-2006\", \"session_id\": \"s-sm\", \"pane\": \"205\", \"kind\": \"question\", \"detail\": \"approve: restart vault-ui in the background\", \"ts\": 2006}\n{\"type\": \"open\", \"item_id\": \"item-s-sp-2007\", \"session_id\": \"s-sp\", \"pane\": \"206\", \"kind\": \"question\", \"detail\": \"Session left open, no files touched.\", \"ts\": 2007}\n{\"type\": \"open\", \"item_id\": \"item-s-sn-2008\", \"session_id\": \"s-sn\", \"pane\": \"207\", \"kind\": \"question\", \"detail\": \"nothing\", \"ts\": 2008}\n{\"type\": \"open\", \"item_id\": \"item-s-bm-2009\", \"session_id\": \"s-bm\", \"pane\": \"208\", \"kind\": \"question\", \"detail\": \"approve: restart vault-ui in the background\", \"ts\": 2009}\n{\"type\": \"open\", \"item_id\": \"item-s-bn-2010\", \"session_id\": \"s-bn\", \"pane\": \"209\", \"kind\": \"question\", \"detail\": \"approve: restart vault-ui in the background\", \"ts\": 2010}\n",
+        "wezterm-list.json": "[{\"pane_id\": 200, \"title\": \"Busy Worker\"}, {\"pane_id\": 201, \"title\": \"Idle Ask\"}, {\"pane_id\": 202, \"title\": \"Idle Nothing\"}, {\"pane_id\": 203, \"title\": \"Shell Ask\"}, {\"pane_id\": 204, \"title\": \"Shell Clock\"}, {\"pane_id\": 205, \"title\": \"Shell Moved\"}, {\"pane_id\": 206, \"title\": \"Shell Prose\"}, {\"pane_id\": 207, \"title\": \"Shell Nothing\"}, {\"pane_id\": 208, \"title\": \"Busy Moved\"}, {\"pane_id\": 209, \"title\": \"Busy No Transcript\"}]\n"
+      },
+      "mtimes": {},
+      "name": "two-channel-parked",
+      "stderr": "",
+      "stdout": "Sweep (10 live, 4 parked)\n  decision 3 \u00b7 external 1 \u00b7 working 2 \u00b7 unclassified 4\n  store unreachable \u2014 reading event log\n  decision      [ 200] Busy Worker                                         awaiting-operator \u00b7 gate C\n         waiting on: approve: do the thing now\n         jump:200\n  decision      [ 201] Idle Ask                                            awaiting-operator \u00b7 gate C\n         waiting on: approve: do the thing now\n         jump:201\n  decision      [ 203] Shell Ask                                           awaiting-operator \u00b7 gate C\n         waiting on: approve: restart vault-ui in the background\n         jump:203\n  external      [ 204] Shell Clock                                         waiting-on-clock 2026-10-20 \u00b7 machine-bound\n         ETA: 2026-10-20\n         waiting on: later (on 2026-10-20): re-arm\n         jump:204\n  not parked (6)\n  working       [ 208] Busy Moved                                        \n         jump:208\n  working       [ 209] Busy No Transcript                                \n         jump:209\n  unclassified  [ 202] Idle Nothing                                        idle with no ask\n         jump:202\n  unclassified  [ 205] Shell Moved                                         bare shell\n         jump:205\n  unclassified  [ 207] Shell Nothing                                       bare shell\n         jump:207\n  unclassified  [ 206] Shell Prose                                         bare shell\n         jump:206\n\nHandover\n3 items need you\n  [ 200] Busy Worker                                         gate C \u00b7 awaiting-operator\n         waiting on: approve: do the thing now\n         recommended: do the thing now\n         jump:200\n  [ 201] Idle Ask                                            gate C \u00b7 awaiting-operator\n         waiting on: approve: do the thing now\n         recommended: do the thing now\n         jump:201\n  [ 203] Shell Ask                                           gate C \u00b7 awaiting-operator\n         waiting on: approve: restart vault-ui in the background\n         recommended: restart vault-ui in the background\n         jump:203\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "gettext/309.txt": "Esc to cancel \u00b7 Tab to amend\n",
+        "gettext/310.txt": "Enter to select \u00b7 \u2191/\u2193 to navigate\n",
+        "home/.claude/projects/proj/s-askrule.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: run this command\"}]}}\n",
+        "home/.claude/projects/proj/s-busy.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: working now\"}]}}\n",
+        "home/.claude/projects/proj/s-cap.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"maxConcurrentHard reached\\n\\ud83d\\udc64 You: pick \\u2014 1. wait \\u00b7 2. skip\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-capu.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"maxConcurrentHard reached\\njust prose\"}]}}\n",
+        "home/.claude/projects/proj/s-closed.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Done)\\n\\ud83d\\udc64 You: nothing\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-dclosed.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\u26aa DONE\\n\\ud83d\\udc64 You: nothing\"}]}}\n",
+        "home/.claude/projects/proj/s-dd.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Open)\\n\\ud83d\\udc64 You: finished\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-done.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Done)\\n\\ud83d\\udc64 You: done\\n\"}]}}\n",
+        "home/.claude/projects/proj/s-dw.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe2 ACTIVE\\n\\ud83d\\udc64 You: nothing\"}]}}\n",
+        "home/.claude/projects/proj/s-dwait.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n\\ud83d\\udc64 You: nothing\\n\\u23f0 Ends: the guard landing\"}]}}\n",
+        "home/.claude/projects/proj/s-modal.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: which one\"}]}}\n",
+        "home/.claude/projects/proj/s-nosig.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"just some text\"}]}}\n",
+        "home/.claude/projects/proj/s-noverb.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: some prose without a verb\"}]}}\n",
+        "home/.claude/projects/proj/s-peer.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approval in pane 301 is yours\"}]}}\n",
+        "home/.claude/projects/proj/s-wrep.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: waiting for answer\\n\\u23f0 Ends: `your reply` \\u2014 I run the commands\"}]}}\n",
+        "home/.claude/sessions/301.json": "{\"sessionId\": \"s-busy\", \"pid\": 999601, \"status\": \"busy\", \"name\": \"Busy Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/302.json": "{\"sessionId\": \"s-done\", \"pid\": 999602, \"status\": \"idle\", \"name\": \"Done Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/303.json": "{\"sessionId\": \"s-dd\", \"pid\": 999603, \"status\": \"idle\", \"name\": \"Declared Done\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/304.json": "{\"sessionId\": \"s-bs\", \"pid\": 999604, \"status\": \"shell\", \"name\": \"Bare Shell\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/305.json": "{\"sessionId\": \"s-dw\", \"pid\": 999605, \"status\": \"idle\", \"name\": \"Declared Working\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/306.json": "{\"sessionId\": \"s-iq\", \"pid\": 999606, \"status\": \"idle\", \"name\": \"Idle Quiet\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/307.json": "{\"sessionId\": \"s-peer\", \"pid\": 999607, \"status\": \"waiting\", \"name\": \"Peer Restate\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/308.json": "{\"sessionId\": \"s-cap\", \"pid\": 999608, \"status\": \"waiting\", \"name\": \"Cap Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/309.json": "{\"sessionId\": \"s-askrule\", \"pid\": 999609, \"status\": \"waiting\", \"name\": \"Ask Rule\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/310.json": "{\"sessionId\": \"s-modal\", \"pid\": 999610, \"status\": \"waiting\", \"name\": \"Modal Question\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/311.json": "{\"sessionId\": \"s-wrep\", \"pid\": 999611, \"status\": \"waiting\", \"name\": \"Watcher Reply\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/312.json": "{\"sessionId\": \"s-noverb\", \"pid\": 999612, \"status\": \"waiting\", \"name\": \"No Verb\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/313.json": "{\"sessionId\": \"s-unread\", \"pid\": 999613, \"status\": \"waiting\", \"name\": \"Unreadable\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/314.json": "{\"sessionId\": \"s-nosig\", \"pid\": 999614, \"status\": \"waiting\", \"name\": \"No Signal\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/315.json": "{\"sessionId\": \"s-closed\", \"pid\": 999615, \"status\": \"idle\", \"name\": \"Closed Task\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/316.json": "{\"sessionId\": \"s-dclosed\", \"pid\": 999616, \"status\": \"idle\", \"name\": \"Declared Closed\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/317.json": "{\"sessionId\": \"s-capu\", \"pid\": 999617, \"status\": \"waiting\", \"name\": \"Cap Unclassified\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/318.json": "{\"sessionId\": \"s-dwait\", \"pid\": 999618, \"status\": \"waiting\", \"name\": \"Declared Waiting\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-busy-3301\", \"session_id\": \"s-busy\", \"pane\": \"301\", \"kind\": \"question\", \"detail\": \"working now\", \"ts\": 3301}\n{\"type\": \"open\", \"item_id\": \"item-s-done-3302\", \"session_id\": \"s-done\", \"pane\": \"302\", \"kind\": \"question\", \"detail\": \"done\", \"ts\": 3302}\n{\"type\": \"open\", \"item_id\": \"item-s-dd-3303\", \"session_id\": \"s-dd\", \"pane\": \"303\", \"kind\": \"question\", \"detail\": \"finished\", \"ts\": 3303}\n{\"type\": \"open\", \"item_id\": \"item-s-bs-3304\", \"session_id\": \"s-bs\", \"pane\": \"304\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 3304}\n{\"type\": \"open\", \"item_id\": \"item-s-dw-3305\", \"session_id\": \"s-dw\", \"pane\": \"305\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 3305}\n{\"type\": \"open\", \"item_id\": \"item-s-iq-3306\", \"session_id\": \"s-iq\", \"pane\": \"306\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 3306}\n{\"type\": \"open\", \"item_id\": \"item-s-peer-3307\", \"session_id\": \"s-peer\", \"pane\": \"307\", \"kind\": \"question\", \"detail\": \"approval in pane 301 is yours\", \"ts\": 3307}\n{\"type\": \"open\", \"item_id\": \"item-s-cap-3308\", \"session_id\": \"s-cap\", \"pane\": \"308\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. wait \\u00b7 2. skip\", \"ts\": 3308, \"role\": \"manager\"}\n{\"type\": \"open\", \"item_id\": \"item-s-askrule-3309\", \"session_id\": \"s-askrule\", \"pane\": \"309\", \"kind\": \"permission\", \"detail\": \"run this command\", \"ts\": 3309}\n{\"type\": \"open\", \"item_id\": \"item-s-modal-3310\", \"session_id\": \"s-modal\", \"pane\": \"310\", \"kind\": \"question\", \"detail\": \"which one\", \"ts\": 3310}\n{\"type\": \"open\", \"item_id\": \"item-s-wrep-3311\", \"session_id\": \"s-wrep\", \"pane\": \"311\", \"kind\": \"question\", \"detail\": \"waiting for answer\", \"ts\": 3311}\n{\"type\": \"open\", \"item_id\": \"item-s-noverb-3312\", \"session_id\": \"s-noverb\", \"pane\": \"312\", \"kind\": \"permission\", \"detail\": \"some prose without a verb\", \"ts\": 3312}\n{\"type\": \"open\", \"item_id\": \"item-s-unread-3313\", \"session_id\": \"s-unread\", \"pane\": \"313\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 3313}\n{\"type\": \"open\", \"item_id\": \"item-s-nosig-3314\", \"session_id\": \"s-nosig\", \"pane\": \"314\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 3314}\n{\"type\": \"open\", \"item_id\": \"item-s-closed-3315\", \"session_id\": \"s-closed\", \"pane\": \"315\", \"kind\": \"idle\", \"detail\": \"nothing\", \"ts\": 3315}\n{\"type\": \"open\", \"item_id\": \"item-s-dclosed-3316\", \"session_id\": \"s-dclosed\", \"pane\": \"316\", \"kind\": \"idle\", \"detail\": \"nothing\", \"ts\": 3316}\n{\"type\": \"open\", \"item_id\": \"item-s-capu-3317\", \"session_id\": \"s-capu\", \"pane\": \"317\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 3317, \"role\": \"manager\"}\n{\"type\": \"open\", \"item_id\": \"item-s-dwait-3318\", \"session_id\": \"s-dwait\", \"pane\": \"318\", \"kind\": \"question\", \"detail\": \"nothing\", \"ts\": 3318}\n",
+        "home/.claude/state/who-needs-me/causes.json": "{\"version\": 1, \"days\": {}, \"counts\": {\"waiting-on-task\": 2, \"unknown\": 5}, \"owners\": {}}",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Done.md": "---\nstatus: completed\n---\n# Tasks\n- [ ] x\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Open.md": "---\nstatus: in_progress\n---\n# Tasks\n- [ ] x\n",
+        "wezterm-list.json": "[{\"pane_id\": 301, \"title\": \"Busy Worker\"}, {\"pane_id\": 302, \"title\": \"Done Worker\"}, {\"pane_id\": 303, \"title\": \"Declared Done\"}, {\"pane_id\": 304, \"title\": \"Bare Shell\"}, {\"pane_id\": 305, \"title\": \"Declared Working\"}, {\"pane_id\": 306, \"title\": \"Idle Quiet\"}, {\"pane_id\": 307, \"title\": \"Peer Restate\"}, {\"pane_id\": 308, \"title\": \"Cap Manager\"}, {\"pane_id\": 309, \"title\": \"Ask Rule\"}, {\"pane_id\": 310, \"title\": \"Modal Question\"}, {\"pane_id\": 311, \"title\": \"Watcher Reply\"}, {\"pane_id\": 312, \"title\": \"No Verb\"}, {\"pane_id\": 313, \"title\": \"Unreadable\"}, {\"pane_id\": 314, \"title\": \"No Signal\"}, {\"pane_id\": 315, \"title\": \"Closed Task\"}, {\"pane_id\": 316, \"title\": \"Declared Closed\"}, {\"pane_id\": 317, \"title\": \"Cap Unclassified\"}, {\"pane_id\": 318, \"title\": \"Declared Waiting\"}]\n"
+      },
+      "mtimes": {},
+      "name": "state-labels",
+      "stderr": "",
+      "stdout": "Sweep (18 live, 12 parked)\n  decision 1 \u00b7 external 1 \u00b7 working 2 \u00b7 closed 2 \u00b7 unclassified 12\n  store unreachable \u2014 reading event log\n  unclassified  [ 309] Ask Rule                                            awaiting-operator \u00b7 not gated \u00b7 permission prompt (ask rule)\n         waiting on: run this command\n         jump:309\n  decision      [ 308] Cap Manager                                         awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. wait \u00b7 2. skip\n         jump:308\n  unclassified  [ 317] Cap Unclassified                                    cap-blocked \u00b7 not gated \u00b7 spawn cap\n         jump:317\n  unclassified  [ 303] Declared Done                                       awaiting-operator \u00b7 not gated \u00b7 operator gate with no closer verb\n         waiting on: finished\n         jump:303\n  external      [ 318] Declared Waiting                                    awaiting-operator \u00b7 machine-bound\n         watcher: the guard landing\n         waiting on: nothing\n         jump:318\n  unclassified  [ 302] Done Worker                                         awaiting-operator \u00b7 not gated \u00b7 operator gate with no closer verb\n         waiting on: done\n         jump:302\n  unclassified  [ 310] Modal Question                                      awaiting-operator \u00b7 not gated \u00b7 modal question with no closer verb\n         waiting on: which one\n         jump:310\n  unclassified  [ 314] No Signal                                           unknown \u00b7 not gated \u00b7 no state signal\n         jump:314\n  unclassified  [ 312] No Verb                                             awaiting-operator \u00b7 not gated \u00b7 operator gate with no closer verb\n         waiting on: some prose without a verb\n         jump:312\n  unclassified  [ 307] Peer Restate                                        waiting-on-task \u00b7 not gated \u00b7 restates a peer gate\n         waiting on: approval in pane 301 is yours\n         jump:307\n  unclassified  [ 313] Unreadable                                          unknown \u00b7 not gated \u00b7 transcript unreadable\n         jump:313\n  unclassified  [ 311] Watcher Reply                                       awaiting-operator \u00b7 not gated \u00b7 watcher asks the operator, not a machine\n         watcher: `your reply` \u2014 I run the commands\n         waiting on: waiting for answer\n         jump:311\n  not parked (6)\n  unclassified  [ 304] Bare Shell                                          bare shell\n         jump:304\n  working       [ 301] Busy Worker                                       \n         jump:301\n  closed        [ 315] Closed Task                                       \n         jump:315\n  closed        [ 316] Declared Closed                                   \n         jump:316\n  working       [ 305] Declared Working                                  \n         jump:305\n  unclassified  [ 306] Idle Quiet                                          idle with no ask\n         jump:306\n\nHandover\n1 items need you\n  [ 308] Cap Manager                                         gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. wait \u00b7 2. skip\n         recommended: wait\n         jump:308\n\nRoot cause\n  unknown \u2014 5 days \u00b7 mechanism: scripts/who-needs-me.py:1256 \u2014 no classifier matched, so the park is unexplained\n  waiting-on-task \u2014 2 days \u00b7 mechanism: scripts/who-needs-me.py:1249 names_peer_gate() \u2014 the closer restates another pane's gate\n\nManagers to query (2)\n  Cap Manager  [308]\n         blocked by: pick \u2014 1. wait \u00b7 2. skip\n         jump:308\n  Cap Unclassified  [317]\n         jump:317\nQuestion: What is the next SC or DoD item you could complete soon, and what blocks it?\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/m1.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/M1)\\n\\ud83d\\udc64 You: pick \\u2014 1. wait for the guard to land \\u00b7 2. skip it\\n\"}]}}\n",
+        "home/.claude/projects/proj/m10.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: pick \\u2014 1. keep going \\u00b7 2. stop\"}]}}\n",
+        "home/.claude/projects/proj/m11.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Gone)\\n\\ud83d\\udc64 You: pick \\u2014 1. keep going \\u00b7 2. stop\\n\"}]}}\n",
+        "home/.claude/projects/proj/m12.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: pick \\u2014 1. keep going \\u00b7 2. stop\"}]}}\n",
+        "home/.claude/projects/proj/m13.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: pick \\u2014 1. keep going \\u00b7 2. stop\"}]}}\n",
+        "home/.claude/projects/proj/m2.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/M2)\\n\\ud83d\\udc64 You: you run: `make apply` \\u2014 reply `applied`\\n\"}]}}\n",
+        "home/.claude/projects/proj/m9.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: pick \\u2014 1. keep going \\u00b7 2. stop\"}]}}\n",
+        "home/.claude/projects/proj/w1.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/M2)\\n\\ud83d\\udc64 You: pick \\u2014 1. take the alpha approach to the schema split \\u00b7 2. beta\\n\"}]}}\n",
+        "home/.claude/sessions/401.json": "{\"sessionId\": \"m1\", \"pid\": 999401, \"status\": \"waiting\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/402.json": "{\"sessionId\": \"m2\", \"pid\": 999402, \"status\": \"waiting\", \"name\": \"Alpha Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/403.json": "{\"sessionId\": \"m9\", \"pid\": 999403, \"status\": \"waiting\", \"name\": \"Beta Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/404.json": "{\"sessionId\": \"m12\", \"pid\": 999404, \"status\": \"waiting\", \"name\": \"Delta Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/405.json": "{\"sessionId\": \"w1\", \"pid\": 999405, \"status\": \"waiting\", \"name\": \"Some Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/406.json": "{\"sessionId\": \"m10\", \"pid\": 999406, \"status\": \"waiting\", \"name\": \"Zeta Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/407.json": "{\"sessionId\": \"m11\", \"pid\": 999407, \"status\": \"waiting\", \"name\": \"Gamma Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/408.json": "{\"sessionId\": \"m13\", \"pid\": 999408, \"status\": \"waiting\", \"name\": \"Epsilon Manager\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-m1-4001\", \"session_id\": \"m1\", \"pane\": \"401\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. wait for the guard to land \\u00b7 2. skip it\", \"ts\": 4001, \"role\": \"manager\"}\n{\"type\": \"open\", \"item_id\": \"item-m2-4002\", \"session_id\": \"m2\", \"pane\": \"402\", \"kind\": \"question\", \"detail\": \"you run: `make apply` \\u2014 reply `applied`\", \"ts\": 4002}\n{\"type\": \"open\", \"item_id\": \"item-m9-4003\", \"session_id\": \"m9\", \"pane\": \"403\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. keep going \\u00b7 2. stop\", \"ts\": 4003}\n{\"type\": \"open\", \"item_id\": \"item-m12-4004\", \"session_id\": \"m12\", \"pane\": \"404\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. keep going \\u00b7 2. stop\", \"ts\": 4004}\n{\"type\": \"open\", \"item_id\": \"item-w1-4005\", \"session_id\": \"w1\", \"pane\": \"405\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. take the alpha approach to the schema split \\u00b7 2. beta\", \"ts\": 4005}\n{\"type\": \"open\", \"item_id\": \"item-m10-4006\", \"session_id\": \"m10\", \"pane\": \"406\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. keep going \\u00b7 2. stop\", \"ts\": 4006}\n{\"type\": \"open\", \"item_id\": \"item-m11-4007\", \"session_id\": \"m11\", \"pane\": \"407\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. keep going \\u00b7 2. stop\", \"ts\": 4007}\n{\"type\": \"open\", \"item_id\": \"item-m13-4008\", \"session_id\": \"m13\", \"pane\": \"408\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. keep going \\u00b7 2. stop\", \"ts\": 4008}\n",
+        "home/.claude/state/worker-manager/m10.json": "{\"subject\": \"Alpha Goal\", \"vault\": \"Private-Personal\", \"branch\": \"goal\"}",
+        "home/.claude/state/worker-manager/m11.json": "{\"subject\": \"A Goal That Was Renamed Away\", \"vault\": \"private-personal\", \"branch\": \"goal\"}",
+        "home/.claude/state/worker-manager/m12.json": "{\"subject\": \"Beta Topic\", \"vault\": \"private-personal\", \"branch\": \"topic\"}",
+        "home/.claude/state/worker-manager/m13.json": "{\"subject\": \"Long Goal\", \"vault\": \"private-personal\", \"branch\": \"goal\"}",
+        "home/.claude/state/worker-manager/m9.json": "{\"subject\": \"Alpha Goal\", \"vault\": \"private-personal\", \"branch\": \"goal\"}",
+        "home/.claude/state/worker-manager/w9.json": "{\"subject\": \"Alpha Goal\", \"vault\": \"private-personal\", \"branch\": \"goal\"}",
+        "home/Documents/Obsidian/private-personal/23 Topics/Beta Topic.md": "# Tasks\n- [ ] the topic's next open row\n",
+        "home/Documents/Obsidian/private-personal/24 Goals/Alpha Goal.md": "# Success Criteria\n- [x] SC1: already met\n- [ ] SC2: the census of parked panes is complete\n# Tasks\n- [ ] a later row that must not win\n",
+        "home/Documents/Obsidian/private-personal/24 Goals/Long Goal.md": "# Tasks\n- [ ] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Gone.md": "# Tasks\n- [ ] the task's own next row\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/M1.md": "# Tasks\n- [ ] finish the census of parked panes\n- [ ] write it up\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/M2.md": "# Tasks\n- [ ] land the ordering fix\n",
+        "wezterm-list.json": "[{\"pane_id\": 401, \"title\": \"Fleet Manager\"}, {\"pane_id\": 402, \"title\": \"Alpha Manager\"}, {\"pane_id\": 403, \"title\": \"Beta Manager\"}, {\"pane_id\": 404, \"title\": \"Delta Manager\"}, {\"pane_id\": 405, \"title\": \"Some Worker\"}, {\"pane_id\": 406, \"title\": \"Zeta Manager\"}, {\"pane_id\": 407, \"title\": \"Gamma Manager\"}, {\"pane_id\": 408, \"title\": \"Epsilon Manager\"}]\n"
+      },
+      "mtimes": {},
+      "name": "managers-subject",
+      "stderr": "",
+      "stdout": "Sweep (8 live, 8 parked)\n  decision 8\n  store unreachable \u2014 reading event log\n  decision      [ 402] Alpha Manager                                       awaiting-operator \u00b7 gate D\n         waiting on: you run: `make apply` \u2014 reply `applied`\n         jump:402\n  decision      [ 403] Beta Manager                                        awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         jump:403\n  decision      [ 404] Delta Manager                                       awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         jump:404\n  decision      [ 408] Epsilon Manager                                     awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         jump:408\n  decision      [ 401] Fleet Manager                                       awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. wait for the guard to land \u00b7 2. skip it\n         jump:401\n  decision      [ 407] Gamma Manager                                       awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         jump:407\n  decision      [ 405] Some Worker                                         awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. take the alpha approach to the schema split \u00b7 2. beta\n         jump:405\n  decision      [ 406] Zeta Manager                                        awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         jump:406\n\nHandover\n8 items need you\n  [ 403] Beta Manager                                        gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         recommended: keep going\n         jump:403\n  [ 404] Delta Manager                                       gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         recommended: keep going\n         jump:404\n  [ 408] Epsilon Manager                                     gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         recommended: keep going\n         jump:408\n  [ 406] Zeta Manager                                        gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         recommended: keep going\n         jump:406\n  [ 402] Alpha Manager                                       gate D \u00b7 awaiting-operator\n         waiting on: you run: `make apply` \u2014 reply `applied`\n         recommended: `make apply` \u2014 reply `applied`\n         jump:402\n  [ 407] Gamma Manager                                       gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. keep going \u00b7 2. stop\n         recommended: keep going\n         jump:407\n  [ 405] Some Worker                                         gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. take the alpha approach to the schema split \u00b7 2. beta\n         recommended: take the alpha approach to the schema split\n         jump:405\n  [ 401] Fleet Manager                                       gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. wait for the guard to land \u00b7 2. skip it\n         recommended: wait for the guard to land\n         jump:401\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (7)\n  Alpha Manager  [402]\n         next: land the ordering fix\n         blocked by: you run: `make apply` \u2014 reply `applied`\n         jump:402\n  Beta Manager  [403]\n         next: SC2: the census of parked panes is complete\n         blocked by: pick \u2014 1. keep going \u00b7 2. stop\n         jump:403\n  Delta Manager  [404]\n         next: the topic's next open row\n         blocked by: pick \u2014 1. keep going \u00b7 2. stop\n         jump:404\n  Epsilon Manager  [408]\n         next: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n         blocked by: pick \u2014 1. keep going \u00b7 2. stop\n         jump:408\n  Fleet Manager  [401]\n         next: finish the census of parked panes\n         blocked by: pick \u2014 1. wait for the guard to land \u00b7 2. skip it\n         jump:401\n  Gamma Manager  [407]\n         next: the task's own next row\n         blocked by: pick \u2014 1. keep going \u00b7 2. stop\n         jump:407\n  Zeta Manager  [406]\n         next: SC2: the census of parked panes is complete\n         blocked by: pick \u2014 1. keep going \u00b7 2. stop\n         jump:406\nQuestion: What is the next SC or DoD item you could complete soon, and what blocks it?\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/p1.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Prod)\\n\\ud83d\\udc64 You: you run: `make apply` \\u2014 reply `applied`\\n\"}]}}\n",
+        "home/.claude/projects/proj/p2.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Plain)\\n\\ud83d\\udc64 You: pick \\u2014 1. take the alpha approach to the schema split \\u00b7 2. take beta\\n\"}]}}\n",
+        "home/.claude/projects/proj/p3.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Short)\\n\\ud83d\\udc64 You: pick \\u2014 1. do it \\u00b7 2. skip\\n\"}]}}\n",
+        "home/.claude/sessions/501.json": "{\"sessionId\": \"p1\", \"pid\": 999501, \"status\": \"waiting\", \"name\": \"Prod Item\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/502.json": "{\"sessionId\": \"p2\", \"pid\": 999502, \"status\": \"waiting\", \"name\": \"Plain Item\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/503.json": "{\"sessionId\": \"p3\", \"pid\": 999503, \"status\": \"waiting\", \"name\": \"Short Option\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-p1-5001\", \"session_id\": \"p1\", \"pane\": \"501\", \"kind\": \"question\", \"detail\": \"you run: `make apply` \\u2014 reply `applied`\", \"ts\": 5001}\n{\"type\": \"open\", \"item_id\": \"item-p2-5002\", \"session_id\": \"p2\", \"pane\": \"502\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. take the alpha approach to the schema split \\u00b7 2. take beta\", \"ts\": 5002}\n{\"type\": \"open\", \"item_id\": \"item-p3-5003\", \"session_id\": \"p3\", \"pane\": \"503\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. do it \\u00b7 2. skip\", \"ts\": 5003}\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Plain.md": "# Tasks\n- [ ] verify the thing\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Prod.md": "# Tasks\n- [ ] \u26a0\ufe0f production-touching \u2014 `make apply`\n- [ ] verify\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Short.md": "# Tasks\n- [ ] do it\n",
+        "wezterm-list.json": "[{\"pane_id\": 501, \"title\": \"Prod Item\"}, {\"pane_id\": 502, \"title\": \"Plain Item\"}, {\"pane_id\": 503, \"title\": \"Short Option\"}]\n"
+      },
+      "mtimes": {},
+      "name": "ordering-flags",
+      "stderr": "",
+      "stdout": "Sweep (3 live, 3 parked)\n  decision 3\n  store unreachable \u2014 reading event log\n  decision      [ 502] Plain Item                                          awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. take the alpha approach to the schema split \u00b7 2. take beta\n         jump:502\n  decision      [ 501] Prod Item                                           awaiting-operator \u00b7 gate D\n         waiting on: you run: `make apply` \u2014 reply `applied`\n         jump:501\n  decision      [ 503] Short Option                                        awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. do it \u00b7 2. skip\n         jump:503\n\nHandover\n3 items need you\n  [ 501] Prod Item                                           gate D \u00b7 prod \u00b7 awaiting-operator\n         waiting on: you run: `make apply` \u2014 reply `applied`\n         recommended: `make apply` \u2014 reply `applied`\n         jump:501\n  [ 502] Plain Item                                          gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. take the alpha approach to the schema split \u00b7 2. take beta\n         recommended: take the alpha approach to the schema split\n         jump:502\n  [ 503] Short Option                                        gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. do it \u00b7 2. skip\n         recommended: do it\n         jump:503\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "2",
+        "ATTENTION_STORE_URL": "<STORE>",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-expired.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: expired thing\"}]}}\n",
+        "home/.claude/projects/proj/s-stale.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: stale vouched\"}]}}\n",
+        "home/.claude/projects/proj/s-store.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: store thing\"}]}}\n",
+        "home/.claude/projects/proj/s-uncarded.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: uncarded thing\"}]}}\n",
+        "home/.claude/sessions/601.json": "{\"sessionId\": \"s-store\", \"pid\": 999601, \"status\": \"waiting\", \"name\": \"Store Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/602.json": "{\"sessionId\": \"s-goal\", \"pid\": 999602, \"status\": \"waiting\", \"name\": \"Goal Carded\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/603.json": "{\"sessionId\": \"s-idle\", \"pid\": 999603, \"status\": \"waiting\", \"name\": \"Idle Store\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/605.json": "{\"sessionId\": \"s-uncarded\", \"pid\": 999605, \"status\": \"waiting\", \"name\": \"Uncarded Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/606.json": "{\"sessionId\": \"s-expired\", \"pid\": 999606, \"status\": \"waiting\", \"name\": \"Expired Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention-watcher/enriched/s-store.json": "{\"session_name\": \"Enriched Worker\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"ev-1\", \"session_id\": \"s-store\", \"pane\": \"601\", \"kind\": \"permission\", \"detail\": \"approve: store thing\", \"ts\": 6001}\n{\"type\": \"open\", \"item_id\": \"ev-2\", \"session_id\": \"s-goal\", \"pane\": \"602\", \"kind\": \"question\", \"detail\": \"approve: goal thing\", \"ts\": 6002}\n{\"type\": \"open\", \"item_id\": \"ev-5\", \"session_id\": \"s-idle\", \"pane\": \"603\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 6003}\n{\"type\": \"open\", \"item_id\": \"ev-6\", \"session_id\": \"s-stale\", \"pane\": \"604\", \"kind\": \"question\", \"detail\": \"approve: stale vouched\", \"ts\": 6004}\n",
+        "home/.claude/state/attention/s-expired.posted.json": "{\"ts\": 1700000000, \"closer\": \"approve: expired thing\"}",
+        "wezterm-list.json": "[{\"pane_id\": 601, \"title\": \"Store Worker\"}, {\"pane_id\": 602, \"title\": \"Goal Carded\"}, {\"pane_id\": 603, \"title\": \"Idle Store\"}, {\"pane_id\": 604, \"title\": \"Stale Vouched\"}, {\"pane_id\": 605, \"title\": \"Uncarded Worker\"}, {\"pane_id\": 606, \"title\": \"Expired Worker\"}]\n"
+      },
+      "mtimes": {
+        "home/.claude/projects/proj/s-stale.jsonl": -600
+      },
+      "name": "store-success",
+      "stderr": "",
+      "stdout": "Sweep (7 live, 5 parked)\n  decision 5 \u00b7 unclassified 2\n  decision      [ 606] Expired Worker                                      awaiting-operator \u00b7 gate C [board-card-expired]\n         waiting on: approve: expired thing\n         jump:606\n  decision      [ 602] Goal Carded                                         unknown \u00b7 gate C\n         jump:602\n  decision      [ 603] Idle Store                                          awaiting-operator \u00b7 gate C\n         waiting on: idle?\n         jump:603\n  decision      [ 601] Store Worker                                        awaiting-operator \u00b7 gate C\n         waiting on: approve: store thing\n         jump:601\n  decision      [ 605] Uncarded Worker                                     awaiting-operator \u00b7 gate C [board-card-missing]\n         waiting on: approve: uncarded thing\n         jump:605\n  not parked (2)\n  unclassified  [   ?]  (pane gone)                                        idle with no ask\n  unclassified  [ 604] Stale Vouched                                       idle with no ask\n         jump:604\n\nHandover\n5 items need you\n  [ 606] Expired Worker                                      gate C \u00b7 awaiting-operator\n         waiting on: approve: expired thing\n         recommended: expired thing\n         jump:606\n  [ 602] Goal Carded                                         gate C \u00b7 unknown\n         jump:602\n  [ 603] Idle Store                                          gate C \u00b7 awaiting-operator\n         waiting on: idle?\n         jump:603\n  [ 601] Store Worker                                        gate C \u00b7 awaiting-operator\n         waiting on: approve: store thing\n         recommended: store thing\n         jump:601\n  [ 605] Uncarded Worker                                     gate C \u00b7 awaiting-operator\n         waiting on: approve: uncarded thing\n         recommended: uncarded thing\n         jump:605\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n",
+      "store": {
+        "body": "[{\"item_id\": \"store-1\", \"dedup_key\": \"ev-1\", \"producer_id\": \"s-store\", \"answer_mechanism\": \"permission\", \"payload\": \"approve: store thing\", \"state\": \"open\", \"created_at\": \"2026-12-01T10:00:00Z\", \"target\": \"operator\"}, {\"item_id\": \"store-2\", \"dedup_key\": \"ev-2\", \"producer_id\": \"s-goal\", \"answer_mechanism\": \"permission\", \"payload\": \"approve: goal thing\", \"state\": \"open\", \"created_at\": \"2026-12-01T10:00:00Z\", \"target\": \"goal:Alpha\"}, {\"item_id\": \"store-3\", \"dedup_key\": \"ev-3\", \"producer_id\": \"s-ack\", \"answer_mechanism\": \"ack\", \"payload\": \"ack\", \"state\": \"open\", \"created_at\": \"2026-12-01T10:00:00Z\", \"target\": \"operator\"}, {\"item_id\": \"store-4\", \"dedup_key\": \"ev-4\", \"producer_id\": \"s-msg\", \"answer_mechanism\": \"message\", \"payload\": \"which option?\", \"state\": \"open\", \"created_at\": \"2026-12-01T10:00:00Z\", \"target\": \"\"}, {\"item_id\": \"store-5\", \"dedup_key\": \"ev-5\", \"producer_id\": \"s-idle\", \"answer_mechanism\": \"message\", \"payload\": \"idle?\", \"state\": \"open\", \"created_at\": \"2026-12-01T10:00:00Z\"}, {\"item_id\": \"store-6\", \"dedup_key\": \"ev-6\", \"producer_id\": \"s-stale\", \"answer_mechanism\": \"permission\", \"payload\": \"approve: stale vouched\", \"state\": \"open\", \"created_at\": \"2026-12-01T10:00:00Z\", \"target\": \"operator\"}]",
+        "status": 200
+      }
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "wezterm-list.json": "[]\n"
+      },
+      "mtimes": {},
+      "name": "store-unreachable-empty",
+      "stderr": "",
+      "stdout": "Sweep (0 live, 0 parked)\n  store unreachable \u2014 reading event log\n\nHandover\n0 items need you\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "2",
+        "ATTENTION_STORE_URL": "<STORE>",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "wezterm-list.json": "[]\n"
+      },
+      "mtimes": {},
+      "name": "store-empty-success",
+      "stderr": "",
+      "stdout": "Sweep (0 live, 0 parked)\n\nHandover\n0 items need you\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n",
+      "store": {
+        "body": "[]",
+        "status": 200
+      }
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-r.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: run it\"}]}}\n",
+        "home/.claude/sessions/701.json": "{\"sessionId\": \"s-r\", \"pid\": 999701, \"status\": \"waiting\", \"name\": \"Recurring One\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-r-7001\", \"session_id\": \"s-r\", \"pane\": \"701\", \"kind\": \"question\", \"detail\": \"approve: run it\", \"ts\": 7001}\n",
+        "home/.claude/state/who-needs-me/causes.json": "{\"version\": 1, \"days\": {}, \"counts\": {\"awaiting-operator\": 2, \"waiting-on-clock\": 5, \"unknown\": 4, \"cap-blocked\": 1}, \"owners\": {\"waiting-on-clock\": \"Some Task\"}}",
+        "wezterm-list.json": "[{\"pane_id\": 701, \"title\": \"Recurring One\"}]\n"
+      },
+      "mtimes": {},
+      "name": "causes-owners",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [ 701] Recurring One                                       awaiting-operator \u00b7 gate C\n         waiting on: approve: run it\n         jump:701\n\nHandover\n1 items need you\n  [ 701] Recurring One                                       gate C \u00b7 awaiting-operator\n         waiting on: approve: run it\n         recommended: run it\n         jump:701\n\nRoot cause\n  awaiting-operator \u2014 2 days \u00b7 mechanism: scripts/who-needs-me.py:1251 is_open_gate() \u2014 the closer holds a decision the operator owns\n  unknown \u2014 4 days \u00b7 mechanism: scripts/who-needs-me.py:1256 \u2014 no classifier matched, so the park is unexplained\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/state/who-needs-me/causes.json": "{not json",
+        "wezterm-list.json": "[]\n"
+      },
+      "mtimes": {},
+      "name": "causes-corrupt",
+      "stderr": "",
+      "stdout": "Sweep (0 live, 0 parked)\n  store unreachable \u2014 reading event log\n\nHandover\n0 items need you\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-exp.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: pick \\u2014 1. take the alpha approach \\u00b7 2. beta\"}]}}\n",
+        "home/.claude/projects/proj/s-pi.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: already posted\"}]}}\n",
+        "home/.claude/sessions/801.json": "{\"sessionId\": \"s-exp\", \"pid\": 999801, \"status\": \"waiting\", \"name\": \"Expired Card\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/802.json": "{\"sessionId\": \"s-pi\", \"pid\": 999802, \"status\": \"idle\", \"name\": \"Posted Idle\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-exp-8001\", \"session_id\": \"s-exp\", \"pane\": \"801\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. take the alpha approach \\u00b7 2. beta\", \"ts\": 8001}\n{\"type\": \"open\", \"item_id\": \"item-s-pi-8002\", \"session_id\": \"s-pi\", \"pane\": \"802\", \"kind\": \"idle\", \"detail\": \"\", \"ts\": 8002}\n",
+        "home/.claude/state/attention/s-exp.posted.json": "{\"ts\": 1700000000, \"closer\": \"pick \\u2014 1. take the alpha approach \\u00b7 2. beta\"}",
+        "home/.claude/state/attention/s-pi.posted.json": "{\"ts\": 1700000000, \"closer\": \"approve: already posted\"}",
+        "wezterm-list.json": "[{\"pane_id\": 801, \"title\": \"Expired Card\"}, {\"pane_id\": 802, \"title\": \"Posted Idle\"}]\n"
+      },
+      "mtimes": {},
+      "name": "posted-closer",
+      "stderr": "",
+      "stdout": "Sweep (2 live, 2 parked)\n  decision 2\n  store unreachable \u2014 reading event log\n  decision      [ 801] Expired Card                                        awaiting-operator \u00b7 gate C\n         waiting on: pick \u2014 1. take the alpha approach \u00b7 2. beta\n         jump:801\n  decision      [ 802] Posted Idle                                         awaiting-operator \u00b7 gate C\n         waiting on: approve: already posted\n         jump:802\n\nHandover\n2 items need you\n  [ 801] Expired Card                                        gate C \u00b7 awaiting-operator\n         waiting on: pick \u2014 1. take the alpha approach \u00b7 2. beta\n         recommended: take the alpha approach\n         jump:801\n  [ 802] Posted Idle                                         gate C \u00b7 awaiting-operator\n         waiting on: approve: already posted\n         recommended: already posted\n         jump:802\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "CLAUDE_CODE_SESSION_ID": "me",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-syn.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: promoted from transcript\"}]}}\n",
+        "home/.claude/sessions/901.json": "{\"sessionId\": \"s-syn\", \"pid\": 999901, \"status\": \"idle\", \"name\": \"Synthetic Session\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/902.json": "{\"sessionId\": \"s-snap\", \"pid\": 999902, \"status\": \"idle\", \"name\": \"Snapshot Session\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/903.json": "{\"sessionId\": \"me\", \"pid\": 999903, \"status\": \"waiting\", \"name\": \"Own Session\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-me-9003\", \"session_id\": \"me\", \"pane\": \"903\", \"kind\": \"question\", \"detail\": \"mine\", \"ts\": 9003}\n",
+        "home/.claude/state/attention/me.needs.json": "{\"session_id\": \"me\", \"pane\": \"903\", \"kind\": \"question\", \"detail\": \"mine\", \"state\": \"open\", \"ts\": 9003}",
+        "home/.claude/state/attention/s-snap.needs.json": "{\"session_id\": \"s-snap\", \"pane\": \"902\", \"kind\": \"question\", \"detail\": \"approve: from snapshot\", \"state\": \"open\", \"ts\": 9002}",
+        "wezterm-list.json": "[{\"pane_id\": 901, \"title\": \"Synthetic Session\"}, {\"pane_id\": 902, \"title\": \"Snapshot Session\"}, {\"pane_id\": 903, \"title\": \"Own Session\"}]\n"
+      },
+      "mtimes": {},
+      "name": "snapshot-synthetic",
+      "stderr": "",
+      "stdout": "Sweep (2 live, 2 parked)\n  decision 1 \u00b7 unclassified 1\n  store unreachable \u2014 reading event log\n  unclassified  [ 902] Snapshot Session                                    awaiting-operator \u00b7 not gated \u00b7 operator gate with no closer verb\n         waiting on: approve: from snapshot\n         jump:902\n  decision      [ 901] Synthetic Session                                   awaiting-operator \u00b7 gate C\n         waiting on: approve: promoted from transcript\n         jump:901\n\nHandover\n1 items need you\n  [ 901] Synthetic Session                                   gate C \u00b7 awaiting-operator\n         waiting on: approve: promoted from transcript\n         recommended: promoted from transcript\n         jump:901\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-np.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: resolved pane\"}]}}\n",
+        "home/.claude/projects/proj/s-rp.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: recorded pane\"}]}}\n",
+        "home/.claude/sessions/1001.json": "{\"sessionId\": \"s-np\", \"pid\": 9991001, \"status\": \"waiting\", \"name\": \"No Pane Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1002.json": "{\"sessionId\": \"s-rp\", \"pid\": 9991002, \"status\": \"waiting\", \"name\": \"Recorded Pane\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"ev-np\", \"session_id\": \"s-np\", \"kind\": \"question\", \"detail\": \"approve: resolved pane\", \"ts\": 10001}\n{\"type\": \"open\", \"item_id\": \"ev-rp\", \"session_id\": \"s-rp\", \"pane\": \"1002\", \"kind\": \"question\", \"detail\": \"approve: recorded pane\", \"ts\": 10002}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1001, \"title\": \"No Pane Worker\"}, {\"pane_id\": 1002, \"title\": \"Recorded Pane\"}]\n"
+      },
+      "mtimes": {},
+      "name": "resolve-missing-panes",
+      "stderr": "",
+      "stdout": "Sweep (2 live, 2 parked)\n  decision 2\n  store unreachable \u2014 reading event log\n  decision      [1001] No Pane Worker                                      awaiting-operator \u00b7 gate C\n         waiting on: approve: resolved pane\n         jump:1001\n  decision      [1002] Recorded Pane                                       awaiting-operator \u00b7 gate C\n         waiting on: approve: recorded pane\n         jump:1002\n\nHandover\n2 items need you\n  [1001] No Pane Worker                                      gate C \u00b7 awaiting-operator\n         waiting on: approve: resolved pane\n         recommended: resolved pane\n         jump:1001\n  [1002] Recorded Pane                                       gate C \u00b7 awaiting-operator\n         waiting on: approve: recorded pane\n         recommended: recorded pane\n         jump:1002\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-fresh.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: fresh\"}]}}\n",
+        "home/.claude/projects/proj/s-stale.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: stale\"}]}}\n",
+        "home/.claude/projects/proj/s-vouch.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: vouched\"}]}}\n",
+        "home/.claude/sessions/1102.json": "{\"sessionId\": \"s-fresh\", \"pid\": 9991102, \"status\": \"waiting\", \"name\": \"Fresh Live\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-stale-11001\", \"session_id\": \"s-stale\", \"pane\": \"1101\", \"kind\": \"question\", \"detail\": \"approve: stale\", \"ts\": 11001}\n{\"type\": \"open\", \"item_id\": \"item-s-fresh-11002\", \"session_id\": \"s-fresh\", \"pane\": \"1102\", \"kind\": \"question\", \"detail\": \"approve: fresh\", \"ts\": 11002}\n{\"type\": \"open\", \"item_id\": \"item-s-vouch-11003\", \"session_id\": \"s-vouch\", \"pane\": \"1103\", \"kind\": \"question\", \"detail\": \"approve: vouched\", \"ts\": 11003}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1101, \"title\": \"Stale Quiet\"}, {\"pane_id\": 1102, \"title\": \"Fresh Live\"}, {\"pane_id\": 1103, \"title\": \"Vouched Stale\"}]\n"
+      },
+      "mtimes": {
+        "home/.claude/projects/proj/s-fresh.jsonl": -10,
+        "home/.claude/projects/proj/s-stale.jsonl": -600,
+        "home/.claude/projects/proj/s-vouch.jsonl": -600
+      },
+      "name": "quiet-sessions",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [1102] Fresh Live                                          awaiting-operator \u00b7 gate C\n         waiting on: approve: fresh\n         jump:1102\n\nHandover\n1 items need you\n  [1102] Fresh Live                                          gate C \u00b7 awaiting-operator\n         waiting on: approve: fresh\n         recommended: fresh\n         jump:1102\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-nr.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: no registry\"}]}}\n",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-nr-12001\", \"session_id\": \"s-nr\", \"pane\": \"1201\", \"kind\": \"question\", \"detail\": \"approve: no registry\", \"ts\": 12001}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1201, \"title\": \"No Registry\"}]\n"
+      },
+      "mtimes": {},
+      "name": "registry-missing",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 0 parked)\n  unclassified 1\n  store unreachable \u2014 reading event log\n  not parked (1)\n  unclassified  [1201] No Registry                                         idle with no ask\n         jump:1201\n\nHandover\n0 items need you\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-closed.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: closed item\"}]}}\n",
+        "home/.claude/projects/proj/s-multi.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: newest ask\"}]}}\n",
+        "home/.claude/projects/proj/s-prose.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: prose record\"}]}}\n",
+        "home/.claude/sessions/1301.json": "{\"sessionId\": \"s-multi\", \"pid\": 9991301, \"status\": \"waiting\", \"name\": \"Multi Record\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1302.json": "{\"sessionId\": \"s-closed\", \"pid\": 9991302, \"status\": \"waiting\", \"name\": \"Closed Item\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1303.json": "{\"sessionId\": \"s-prose\", \"pid\": 9991303, \"status\": \"waiting\", \"name\": \"Prose Record\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-multi-13001\", \"session_id\": \"s-multi\", \"pane\": \"1301\", \"kind\": \"question\", \"detail\": \"old ask\", \"ts\": 13001}\n{\"type\": \"open\", \"item_id\": \"item-s-multi-13002\", \"session_id\": \"s-multi\", \"pane\": \"1301\", \"kind\": \"permission\", \"detail\": \"approve: newest ask\", \"ts\": 13002}\n{\"type\": \"open\", \"item_id\": \"item-s-closed-13003\", \"session_id\": \"s-closed\", \"pane\": \"1302\", \"kind\": \"question\", \"detail\": \"approve: closed item\", \"ts\": 13003, \"state\": \"answered\"}\n{\"type\": \"open\", \"item_id\": \"item-s-closed-13004\", \"session_id\": \"s-closed\", \"pane\": \"1302\", \"kind\": \"question\", \"detail\": \"approve: closed item\", \"ts\": 13004}\n{\"type\": \"open\", \"item_id\": \"item-s-prose-13005\", \"session_id\": \"s-prose\", \"pane\": \"1303\", \"kind\": \"question\", \"detail\": \"approve: prose record\", \"ts\": 13005}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1301, \"title\": \"Multi Record\"}, {\"pane_id\": 1302, \"title\": \"Closed Item\"}, {\"pane_id\": 1303, \"title\": \"Prose Record\"}]\n"
+      },
+      "mtimes": {},
+      "name": "representative",
+      "stderr": "",
+      "stdout": "Sweep (3 live, 3 parked)\n  decision 3\n  store unreachable \u2014 reading event log\n  decision      [1302] Closed Item                                         awaiting-operator \u00b7 gate C\n         waiting on: approve: closed item\n         jump:1302\n  decision      [1301] Multi Record                                        awaiting-operator \u00b7 gate C\n         waiting on: approve: newest ask\n         jump:1301\n  decision      [1303] Prose Record                                        awaiting-operator \u00b7 gate C\n         waiting on: approve: prose record\n         jump:1303\n\nHandover\n3 items need you\n  [1302] Closed Item                                         gate C \u00b7 awaiting-operator\n         waiting on: approve: closed item\n         recommended: closed item\n         jump:1302\n  [1301] Multi Record                                        gate C \u00b7 awaiting-operator\n         waiting on: approve: newest ask\n         recommended: newest ask\n         jump:1301\n  [1303] Prose Record                                        gate C \u00b7 awaiting-operator\n         waiting on: approve: prose record\n         recommended: prose record\n         jump:1303\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-nd.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe2 ACTIVE\\n\\ud83d\\udc64 You: nothing\\n\\u23f0 Ends: the guard landing\"}]}}\n",
+        "home/.claude/projects/proj/s-nm.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: nothing\\n\\u23f0 Ends: the guard landing (watch, ~12:00)\\n  ETA: ~12:00\"}]}}\n",
+        "home/.claude/projects/proj/s-wr.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: review: check it\\n\\u23f0 Ends: `your reply` \\u2014 I run the commands\"}]}}\n",
+        "home/.claude/sessions/1401.json": "{\"sessionId\": \"s-wr\", \"pid\": 9992801, \"status\": \"waiting\", \"name\": \"Watcher Reply\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1402.json": "{\"sessionId\": \"s-nm\", \"pid\": 9992802, \"status\": \"waiting\", \"name\": \"Nothing Machine\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1403.json": "{\"sessionId\": \"s-nd\", \"pid\": 9992803, \"status\": \"waiting\", \"name\": \"Nothing Declared\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-wr-14001\", \"session_id\": \"s-wr\", \"pane\": \"1401\", \"kind\": \"question\", \"detail\": \"review: check it\", \"ts\": 14001}\n{\"type\": \"open\", \"item_id\": \"item-s-nm-14002\", \"session_id\": \"s-nm\", \"pane\": \"1402\", \"kind\": \"question\", \"detail\": \"nothing\", \"ts\": 14002}\n{\"type\": \"open\", \"item_id\": \"item-s-nd-14003\", \"session_id\": \"s-nd\", \"pane\": \"1403\", \"kind\": \"question\", \"detail\": \"nothing\", \"ts\": 14003}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1401, \"title\": \"Watcher Reply\"}, {\"pane_id\": 1402, \"title\": \"Nothing Machine\"}, {\"pane_id\": 1403, \"title\": \"Nothing Declared\"}]\n"
+      },
+      "mtimes": {},
+      "name": "watcher-reply",
+      "stderr": "",
+      "stdout": "Sweep (3 live, 3 parked)\n  decision 1 \u00b7 external 1 \u00b7 unclassified 1\n  store unreachable \u2014 reading event log\n  unclassified  [1403] Nothing Declared                                    awaiting-operator \u00b7 not gated \u00b7 operator gate with no closer verb\n         watcher: the guard landing\n         waiting on: nothing\n         jump:1403\n  external      [1402] Nothing Machine                                     awaiting-operator \u00b7 machine-bound\n         watcher: the guard landing (watch, ~12:00)\n         ETA: ~12:00\n         waiting on: nothing\n         jump:1402\n  decision      [1401] Watcher Reply                                       awaiting-operator \u00b7 gate C\n         watcher: `your reply` \u2014 I run the commands\n         waiting on: review: check it\n         jump:1401\n\nHandover\n1 items need you\n  [1401] Watcher Reply                                       gate C \u00b7 awaiting-operator\n         waiting on: review: check it\n         jump:1401\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "gettext/1501.txt": "Esc to cancel \u00b7 Tab to amend\n",
+        "home/.claude/projects/proj/s-perm.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: review: approve this\"}]}}\n",
+        "home/.claude/sessions/1501.json": "{\"sessionId\": \"s-perm\", \"pid\": 9991501, \"status\": \"waiting\", \"name\": \"Permission Shape\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-perm-15001\", \"session_id\": \"s-perm\", \"pane\": \"1501\", \"kind\": \"question\", \"detail\": \"review: approve this\", \"ts\": 15001}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1501, \"title\": \"Permission Shape\"}]\n"
+      },
+      "mtimes": {},
+      "name": "shape-permission",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [1501] Permission Shape                                    awaiting-operator \u00b7 gate D\n         waiting on: review: approve this\n         jump:1501\n\nHandover\n1 items need you\n  [1501] Permission Shape                                    gate D \u00b7 awaiting-operator\n         waiting on: review: approve this\n         jump:1501\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-cg.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: /vault-cli:session-close\"}]}}\n",
+        "home/.claude/projects/proj/s-reap.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Finished)\\n\\ud83d\\udc64 You: pick \\u2014 1. /vault-cli:session-close \\u00b7 2. hold\\n\"}]}}\n",
+        "home/.claude/sessions/1601.json": "{\"sessionId\": \"s-cg\", \"pid\": 9991601, \"status\": \"waiting\", \"name\": \"Close Gate\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1602.json": "{\"sessionId\": \"s-reap\", \"pid\": 9991602, \"status\": \"waiting\", \"name\": \"Reapable\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-cg-16001\", \"session_id\": \"s-cg\", \"pane\": \"1601\", \"kind\": \"question\", \"detail\": \"approve: /vault-cli:session-close\", \"ts\": 16001}\n{\"type\": \"open\", \"item_id\": \"item-s-reap-16002\", \"session_id\": \"s-reap\", \"pane\": \"1602\", \"kind\": \"question\", \"detail\": \"pick \\u2014 1. /vault-cli:session-close \\u00b7 2. hold\", \"ts\": 16002}\n",
+        "home/Documents/Obsidian/private-personal/25 Tasks/Finished.md": "---\nstatus: completed\n---\n# Tasks\n- [x] done\n",
+        "wezterm-list.json": "[{\"pane_id\": 1601, \"title\": \"Close Gate\"}, {\"pane_id\": 1602, \"title\": \"Reapable\"}]\n"
+      },
+      "mtimes": {},
+      "name": "close-gate",
+      "stderr": "",
+      "stdout": "Sweep (2 live, 2 parked)\n  decision 2\n  store unreachable \u2014 reading event log\n  decision      [1601] Close Gate                                          awaiting-operator \u00b7 gate C\n         waiting on: approve: /vault-cli:session-close\n         jump:1601\n  decision      [1602] Reapable                                            unknown \u00b7 gate C\n         waiting on: pick \u2014 1. /vault-cli:session-close \u00b7 2. hold\n         jump:1602\n\nHandover\n2 items need you\n  [1601] Close Gate                                          gate C \u00b7 awaiting-operator\n         waiting on: approve: /vault-cli:session-close\n         recommended: /vault-cli:session-close\n         jump:1601\n  [1602] Reapable                                            gate C \u00b7 unknown\n         waiting on: pick \u2014 1. /vault-cli:session-close \u00b7 2. hold\n         recommended: /vault-cli:session-close\n         jump:1602\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-long.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: long\"}]}}\n",
+        "home/.claude/projects/proj/s-punc.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: punc\"}]}}\n",
+        "home/.claude/sessions/1701.json": "{\"sessionId\": \"s-long\", \"pid\": 9991701, \"status\": \"waiting\", \"name\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"cwd\": \"/tmp\"}",
+        "home/.claude/sessions/1702.json": "{\"sessionId\": \"s-punc\", \"pid\": 9991702, \"status\": \"waiting\", \"name\": \"\\u25d0 Punctuated Name\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-long-17001\", \"session_id\": \"s-long\", \"pane\": \"1701\", \"kind\": \"question\", \"detail\": \"approve: long\", \"ts\": 17001}\n{\"type\": \"open\", \"item_id\": \"item-s-punc-17002\", \"session_id\": \"s-punc\", \"pane\": \"1702\", \"kind\": \"question\", \"detail\": \"approve: punc\", \"ts\": 17002}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1701, \"title\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}, {\"pane_id\": 1702, \"title\": \"Punctuated Name\"}]\n"
+      },
+      "mtimes": {},
+      "name": "long-names",
+      "stderr": "",
+      "stdout": "Sweep (2 live, 2 parked)\n  decision 2\n  store unreachable \u2014 reading event log\n  decision      [1701] AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  awaiting-operator \u00b7 gate C\n         waiting on: approve: long\n         jump:1701\n  decision      [1702] \u25d0 Punctuated Name                                   awaiting-operator \u00b7 gate C\n         waiting on: approve: punc\n         jump:1702\n\nHandover\n2 items need you\n  [1701] AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  gate C \u00b7 awaiting-operator\n         waiting on: approve: long\n         recommended: long\n         jump:1701\n  [1702] \u25d0 Punctuated Name                                   gate C \u00b7 awaiting-operator\n         waiting on: approve: punc\n         recommended: punc\n         jump:1702\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "2",
+        "ATTENTION_STORE_URL": "<STORE>",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-fb.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: fallback\"}]}}\n",
+        "home/.claude/sessions/1801.json": "{\"sessionId\": \"s-fb\", \"pid\": 9991801, \"status\": \"waiting\", \"name\": \"Fallback Worker\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-fb-18001\", \"session_id\": \"s-fb\", \"pane\": \"1801\", \"kind\": \"question\", \"detail\": \"approve: fallback\", \"ts\": 18001}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1801, \"title\": \"Fallback Worker\"}]\n"
+      },
+      "mtimes": {},
+      "name": "store-error-fallback",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [1801] Fallback Worker                                     awaiting-operator \u00b7 gate C\n         waiting on: approve: fallback\n         /supervisor:jump 1801\n\nHandover\n1 items need you\n  [1801] Fallback Worker                                     gate C \u00b7 awaiting-operator\n         waiting on: approve: fallback\n         recommended: fallback\n         /supervisor:jump 1801\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n",
+      "store": {
+        "body": "boom",
+        "status": 500
+      }
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-jf.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc64 You: approve: jump fallback\"}]}}\n",
+        "home/.claude/sessions/1901.json": "{\"sessionId\": \"s-jf\", \"pid\": 9991901, \"status\": \"waiting\", \"name\": \"No Jump Shaper\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-jf-19001\", \"session_id\": \"s-jf\", \"pane\": \"1901\", \"kind\": \"question\", \"detail\": \"approve: jump fallback\", \"ts\": 19001}\n",
+        "wezterm-list.json": "[{\"pane_id\": 1901, \"title\": \"No Jump Shaper\"}]\n"
+      },
+      "mtimes": {},
+      "name": "jump-fallback",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [1901] No Jump Shaper                                      awaiting-operator \u00b7 gate C\n         waiting on: approve: jump fallback\n         /supervisor:jump 1901\n\nHandover\n1 items need you\n  [1901] No Jump Shaper                                      gate C \u00b7 awaiting-operator\n         waiting on: approve: jump fallback\n         recommended: jump fallback\n         /supervisor:jump 1901\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    },
+    {
+      "argv": [],
+      "dirs": [],
+      "env": {
+        "ATTENTION_POSTED_CLOSER_TTL": "1000000000000",
+        "ATTENTION_STORE_TIMEOUT": "0.2",
+        "ATTENTION_STORE_URL": "http://127.0.0.1:1",
+        "FIXTURE_JUMP_OK": "1",
+        "FIXTURE_ROOT": "<ROOT>",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "files": {
+        "home/.claude/projects/proj/s-mt.jsonl": "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udccc Task: [T](obsidian://open?vault=private-personal&file=25 Tasks/Does Not Exist)\\n\\ud83d\\udc64 You: approve: missing task\\n\"}]}}\n",
+        "home/.claude/sessions/2001.json": "{\"sessionId\": \"s-mt\", \"pid\": 9992001, \"status\": \"waiting\", \"name\": \"Missing Task\", \"cwd\": \"/tmp\"}",
+        "home/.claude/state/attention/events.events.jsonl": "{\"type\": \"open\", \"item_id\": \"item-s-mt-20001\", \"session_id\": \"s-mt\", \"pane\": \"2001\", \"kind\": \"question\", \"detail\": \"approve: missing task\", \"ts\": 20001}\n",
+        "wezterm-list.json": "[{\"pane_id\": 2001, \"title\": \"Missing Task\"}]\n"
+      },
+      "mtimes": {},
+      "name": "missing-task",
+      "stderr": "",
+      "stdout": "Sweep (1 live, 1 parked)\n  decision 1\n  store unreachable \u2014 reading event log\n  decision      [2001] Missing Task                                        awaiting-operator \u00b7 gate C\n         waiting on: approve: missing task\n         jump:2001\n\nHandover\n1 items need you\n  [2001] Missing Task                                        gate C \u00b7 awaiting-operator\n         waiting on: approve: missing task\n         recommended: missing task\n         jump:2001\n\nRoot cause\n  none \u2014 no cause class has recurred on two or more days\n\nManagers to query (0)\n"
+    }
+  ],
+  "setup_files": {
+    "bin/claude-wrapper": "#!/bin/sh\nif [ \"$1\" = \"jump-link\" ]; then\n  if [ \"$FIXTURE_JUMP_OK\" = \"1\" ]; then\n    printf 'jump:%s\\nsecond-line\\n' \"$2\"\n    exit 0\n  fi\n  exit 1\nfi\nexit 1\n",
+    "bin/wezterm": "#!/bin/sh\nif [ \"$1\" = \"cli\" ] && [ \"$2\" = \"list\" ]; then\n  if [ -n \"$FIXTURE_WEZTERM_FAIL\" ]; then\n    echo \"mux not running\" >&2\n    exit 1\n  fi\n  if [ -f \"$FIXTURE_ROOT/wezterm-list.json\" ]; then\n    cat \"$FIXTURE_ROOT/wezterm-list.json\"\n  else\n    printf '[]\\n'\n  fi\n  exit 0\nfi\nif [ \"$1\" = \"cli\" ] && [ \"$2\" = \"get-text\" ]; then\n  shift 2\n  pane=\"\"\n  while [ $# -gt 0 ]; do\n    if [ \"$1\" = \"--pane-id\" ]; then\n      shift\n      pane=\"$1\"\n    fi\n    shift\n  done\n  if [ -f \"$FIXTURE_ROOT/gettext/$pane.txt\" ]; then\n    cat \"$FIXTURE_ROOT/gettext/$pane.txt\"\n    exit 0\n  fi\n  exit 1\nfi\nexit 1\n"
+  }
+}

@@ -28,7 +28,7 @@ var _ = ginkgo.Describe("OpenExecutor replay", func() {
 			Name:            "v1",
 			Path:            dir,
 			ClaudeScript:    claudeScript,
-			ManagerLauncher: "/scripts/mgr",
+			ManagerLauncher: testManagerLauncher(),
 		}
 
 		// 13 agent rows: 5 stored interactive, 8 stored headless, all recorded.
@@ -71,6 +71,7 @@ var _ = ginkgo.Describe("OpenExecutor replay", func() {
 		headless := &fakeHeadlessOpener{}
 		executor := NewOpenExecutor(OpenExecutorDeps{
 			Vaults:          &fakeVaults{vaults: []Vault{vault}},
+			Pages:           &executorFakePages{dir: vault.Path},
 			Registry:        registry,
 			Panes:           &fakeJoiner{panes: map[int]string{}},
 			RoleMap:         roleMap,

@@ -16,8 +16,8 @@
 //
 // So this leg does two things and never a third:
 //
-//  1. REPORTS the refusal — it invokes `restart-worker.py --dry-run` and prints
-//     the token that invocation actually returned. `--dry-run` is load-bearing
+//  1. REPORTS the refusal — it runs the in-process `restart-worker` dry-run guard
+//     (`dryRunRefusal`) and prints the token it returned. `--dry-run` is load-bearing
 //     rather than cautious: without `--allow-busy-lapse` the leg still acts on a
 //     row that flipped to `idle` between the sweep and the call, so a live
 //     invocation would reintroduce the unattended restart the ruling forbids,
@@ -56,6 +56,9 @@ import (
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
 // The six verdicts, spelled exactly as the Python's are.
@@ -110,22 +113,24 @@ const ActionName = "stalled-tabs"
 type Deps struct {
 	// StateDir is the per-task state root (`SUPERVISOR_STALLED_TAB_STATE`).
 	StateDir string
-	// RestartPath is `restart-worker.py`, used for the unattended dry-run probe.
-	RestartPath string
-	// AskPath is `attention-ask.py`, the card store's CLI.
+	// DryRunRefusal runs the unattended dry-run guard for one session and returns its
+	// stdout and exit code; nil means the in-process port (`dryRunRefusal`).
+	DryRunRefusal func(ctx context.Context, sessionID string) (stdout string, exit int)
+	// AskPath is the attention-ask binary, the card store's CLI.
 	AskPath string
 	// Wrapper is the absolute `claude-wrapper` binary that performs the real restart.
 	Wrapper string
 	// HoldsCmd is the hold probe, a list so a test can point it at a fake.
 	HoldsCmd []string
-	// PythonBin is the interpreter both Python helpers are run with.
-	PythonBin string
 	// SnapshotPath is the fleet snapshot the row source reads.
 	SnapshotPath string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	// Run executes one child process. nil means the real exec.
 	Run func(ctx context.Context, name string, args ...string) (stdout, stderr string, code int, err error)
+	// PollCard runs the in-process attention-ask poll for one item and returns its
+	// stdout; nil means pkg/attentionaskpoll against the configured store.
+	PollCard func(ctx context.Context, itemID string) string
 }
 
 // DefaultDeps resolves every path from the environment and the home directory,
@@ -138,8 +143,6 @@ type Deps struct {
 // `sessionholds.DefaultDeps`. This is not a k8s binary and binds no argument
 // struct.
 func DefaultDeps() Deps {
-	scripts := filepath.Join(homeDir(), ".claude", "plugins", "marketplaces",
-		"claude-supervisor", "scripts")
 	wrapper := os.Getenv("CLAUDE_WRAPPER_BIN")
 	if wrapper == "" {
 		wrapper = filepath.Join(homeDir(), ".local", "bin", "claude-wrapper")
@@ -154,11 +157,9 @@ func DefaultDeps() Deps {
 	}
 	return Deps{
 		StateDir:     state,
-		RestartPath:  filepath.Join(scripts, "restart-worker.py"),
-		AskPath:      filepath.Join(scripts, "attention-ask.py"),
+		AskPath:      attentionaskbin.Bin(),
 		Wrapper:      wrapper,
 		HoldsCmd:     []string{wrapper, "session-holds"},
-		PythonBin:    "/opt/homebrew/bin/python3",
 		SnapshotPath: snapshot,
 		Now:          time.Now,
 	}
@@ -179,9 +180,6 @@ func (d Deps) resolved() Deps {
 	if d.StateDir == "" {
 		d.StateDir = defaults.StateDir
 	}
-	if d.RestartPath == "" {
-		d.RestartPath = defaults.RestartPath
-	}
 	if d.AskPath == "" {
 		d.AskPath = defaults.AskPath
 	}
@@ -190,9 +188,6 @@ func (d Deps) resolved() Deps {
 	}
 	if len(d.HoldsCmd) == 0 {
 		d.HoldsCmd = []string{d.Wrapper, "session-holds"}
-	}
-	if d.PythonBin == "" {
-		d.PythonBin = defaults.PythonBin
 	}
 	if d.SnapshotPath == "" {
 		d.SnapshotPath = defaults.SnapshotPath
@@ -391,7 +386,7 @@ func freshState() state {
 
 // answerValue strips the store's `{kind}: ` prefix.
 //
-// ⚠️ **The store does not print the bare label.** `attention-ask.py` renders an
+// ⚠️ **The store does not print the bare label.** `attention-ask` renders an
 // answer through `describe_one`, whose shape is `{kind}: {value}` — so an option
 // click arrives as `option: restart it`. Comparing the raw content against
 // `restart it` never matches, and because the mismatch falls into the leave-it
@@ -578,6 +573,15 @@ const (
 	CardTimeout = 60 * time.Second
 )
 
+// pollAttentionCard runs the in-process attention-ask poll for one item under CardTimeout.
+func pollAttentionCard(ctx context.Context, itemID string) string {
+	runCtx, cancel := context.WithTimeout(ctx, CardTimeout)
+	defer cancel()
+	var out, errOut strings.Builder
+	attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &out, &errOut)
+	return out.String()
+}
+
 // runChild executes one child process under the Python's own timeout.
 func runChild(
 	ctx context.Context, deps Deps, timeout time.Duration, name string, args ...string,
@@ -632,10 +636,15 @@ func refusal(
 	var exit int
 	var err error
 	if dryRun {
-		// ⚠️ The DRY RUN still goes to the guard library, which keeps a `--dry-run`
-		// entry point for exactly this: it reports the token and signals nothing.
-		stdout, stderr, exit, err = runChild(ctx, deps, RefusalTimeout, deps.PythonBin,
-			deps.RestartPath, sessionID, "--reason", "lapse", "--dry-run")
+		// ⚠️ The DRY RUN runs the in-process guard (the port of restart-worker.py's
+		// `--dry-run` entry point): it reports the token and signals nothing.
+		runCtx, cancel := context.WithTimeout(ctx, RefusalTimeout)
+		defer cancel()
+		if deps.DryRunRefusal != nil {
+			stdout, exit = deps.DryRunRefusal(runCtx, sessionID)
+		} else {
+			stdout, exit = dryRunRefusal(runCtx, sessionID)
+		}
 	} else {
 		args := []string{"--restart-session", sessionID, "--restart-reason", "lapse"}
 		if lift {
@@ -716,10 +725,16 @@ func postCard(
 	if !fileExists(deps.AskPath) {
 		return ""
 	}
-	stdout, _, code, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "post",
+	stdout, _, code, err := runChild(ctx, deps, CardTimeout, deps.AskPath, "post",
 		"--dedup-key", cardKey(options.Task, entry),
 		// A stable producer id: the poster is not always the session that polls.
 		"--producer-id", "stalled-tab:"+slugFor(options.Task),
+		// ⚠️ This producer is the wrapper keepalive tick, not a session: declaring
+		// `cron` is what makes attention-controller derive the card's delivery as
+		// `not_deliverable` instead of `failed` (the target is not a session id) and
+		// keeps the answer from being held open waiting for a delivery arm that can
+		// never run, so `poll` returns ANSWERED.
+		"--producer-kind", "cron",
 		"--payload", fmt.Sprintf(
 			"STALLED TAB WORKER: %s (%s) has made no progress for 2+ sweeps. %s "+
 				"Restart it now? This starts a FRESH session bound to this task.",
@@ -731,7 +746,7 @@ func postCard(
 		return ""
 	}
 	// ⚠️ The id is on the `ITEM_ID:` line, and `post` prints a SECOND line (`POLL:
-	// python3 attention-ask.py poll <id>`) after it. Reading the last line yields
+	// python3 attention-ask poll <id>`) after it. Reading the last line yields
 	// that command, `poll` then answers `cannot-tell` forever, and the leg reports
 	// `carded` every round while never restarting anything.
 	for _, line := range strings.Split(stdout, "\n") {
@@ -750,12 +765,14 @@ func postCard(
 // ⚠️ **`ANSWERED` alone is not permission to kill.** The caller compares
 // `content`.
 func pollCard(ctx context.Context, deps Deps, itemID string) (string, string) {
-	if itemID == "" || !fileExists(deps.AskPath) {
+	if itemID == "" {
 		return VerdictCannotTell, ""
 	}
-	stdout, _, _, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "poll", itemID)
-	if err != nil {
-		return VerdictCannotTell, ""
+	var stdout string
+	if deps.PollCard != nil {
+		stdout = deps.PollCard(ctx, itemID)
+	} else {
+		stdout = pollAttentionCard(ctx, itemID)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	head := ""
@@ -785,7 +802,7 @@ func escalate(ctx context.Context, deps Deps, options Options, restarts int) boo
 	// The generation is the restart count, exactly as cardKey's is: after a
 	// progress reset the cap can be spent again, and a bare slug would resolve to
 	// the already-consumed escalation and never re-alert.
-	_, _, code, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "post",
+	_, _, code, err := runChild(ctx, deps, CardTimeout, deps.AskPath, "post",
 		"--dedup-key", fmt.Sprintf("stuck-tab-capped:%s:%d", slugFor(options.Task), restarts),
 		"--payload", fmt.Sprintf(
 			"STALLED TAB WORKER CAP: %s (%s) has been restarted %d times with no "+

@@ -20,17 +20,22 @@ import (
 
 // stubPaneDriver records the calls the pane routes make and returns fixed results.
 type stubPaneDriver struct {
-	panes    []pkg.PaneRecord
-	listErr  error
-	activate error
-	typeText error
-	readText string
-	readErr  error
+	panes       []pkg.PaneRecord
+	listErr     error
+	activate    error
+	activateTab error
+	kill        error
+	typeText    error
+	readText    string
+	readErr     error
 
-	activatedID int
-	typedID     int
-	typedText   string
-	readEscapes bool
+	activatedID    int
+	activatedTabID int
+	killedID       int
+	typedID        int
+	typedText      string
+	readEscapes    bool
+	readScrollback int
 }
 
 func (s *stubPaneDriver) List(context.Context) ([]pkg.PaneRecord, error) {
@@ -42,14 +47,25 @@ func (s *stubPaneDriver) Activate(_ context.Context, paneID int) error {
 	return s.activate
 }
 
+func (s *stubPaneDriver) ActivateTab(_ context.Context, tabID int) error {
+	s.activatedTabID = tabID
+	return s.activateTab
+}
+
+func (s *stubPaneDriver) Kill(_ context.Context, paneID int) error {
+	s.killedID = paneID
+	return s.kill
+}
+
 func (s *stubPaneDriver) TypeText(_ context.Context, paneID int, text string) error {
 	s.typedID = paneID
 	s.typedText = text
 	return s.typeText
 }
 
-func (s *stubPaneDriver) ReadText(_ context.Context, _ int, escapes bool) (string, error) {
+func (s *stubPaneDriver) ReadText(_ context.Context, _ int, escapes bool, scrollback int) (string, error) {
 	s.readEscapes = escapes
+	s.readScrollback = scrollback
 	return s.readText, s.readErr
 }
 
@@ -73,14 +89,23 @@ func servePane(driver pkg.PaneDriver, method, target string, body string) *httpt
 	return rec
 }
 
+func serveTab(driver pkg.PaneDriver, method, target string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(""))
+	rec := httptest.NewRecorder()
+	handler.Tab(driver).ServeHTTP(rec, req)
+	return rec
+}
+
 var _ = Describe("Panes", func() {
 	It("lists the panes", func() {
 		driver := &stubPaneDriver{panes: []pkg.PaneRecord{
-			{PaneID: 11, Title: "t", TTYName: "/dev/ttys008"},
+			{WindowID: 3, TabID: 7, IsActive: true, PaneID: 11, Title: "t", TTYName: "/dev/ttys008"},
 		}}
 		rec := servePanes(driver, http.MethodGet, "/api/1.0/panes", "")
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(ContainSubstring(`"pane_id":11`))
+		Expect(rec.Body.String()).To(ContainSubstring(`"window_id":3`))
+		Expect(rec.Body.String()).To(ContainSubstring(`"tab_id":7`))
 	})
 
 	It("returns an empty list, not null, when there are no panes", func() {
@@ -117,12 +142,48 @@ var _ = Describe("Pane", func() {
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
 	})
 
+	It("kills the named pane", func() {
+		driver := &stubPaneDriver{}
+		rec := servePane(driver, http.MethodPost, "/api/1.0/panes/5/kill", "")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(driver.killedID).To(Equal(5))
+		Expect(rec.Body.String()).To(ContainSubstring(`"status":"killed"`))
+	})
+
+	It("maps a kill of a stale pane id to 404", func() {
+		driver := &stubPaneDriver{kill: errors.Wrapf(
+			context.Background(), pkg.ErrPaneNotFound, "pane 9 is not live")}
+		rec := servePane(driver, http.MethodPost, "/api/1.0/panes/9/kill", "")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("refuses a non-POST on kill", func() {
+		rec := servePane(&stubPaneDriver{}, http.MethodGet, "/api/1.0/panes/5/kill", "")
+		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
+	})
+
 	It("reads pane text and forwards the escapes flag", func() {
 		driver := &stubPaneDriver{readText: "hello"}
 		rec := servePane(driver, http.MethodGet, "/api/1.0/panes/5/text?escapes=1", "")
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(driver.readEscapes).To(BeTrue())
+		Expect(driver.readScrollback).To(Equal(0))
 		Expect(rec.Body.String()).To(ContainSubstring(`"text":"hello"`))
+	})
+
+	It("forwards the scrollback parameter to the driver", func() {
+		driver := &stubPaneDriver{readText: "scrollback text"}
+		rec := servePane(driver, http.MethodGet, "/api/1.0/panes/5/text?scrollback=200", "")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(driver.readScrollback).To(Equal(200))
+		Expect(rec.Body.String()).To(ContainSubstring(`"text":"scrollback text"`))
+	})
+
+	It("refuses a non-integer or negative scrollback", func() {
+		for _, raw := range []string{"abc", "-1"} {
+			rec := servePane(&stubPaneDriver{}, http.MethodGet, "/api/1.0/panes/5/text?scrollback="+raw, "")
+			Expect(rec.Code).To(Equal(http.StatusBadRequest))
+		}
 	})
 
 	It("types text without submitting", func() {
@@ -140,6 +201,43 @@ var _ = Describe("Pane", func() {
 
 	It("404s an unknown action", func() {
 		rec := servePane(&stubPaneDriver{}, http.MethodPost, "/api/1.0/panes/5/explode", "")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+})
+
+var _ = Describe("Tab", func() {
+	It("activates the named tab", func() {
+		driver := &stubPaneDriver{}
+		rec := serveTab(driver, http.MethodPost, "/api/1.0/tabs/7/activate")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(driver.activatedTabID).To(Equal(7))
+		Expect(rec.Body.String()).To(ContainSubstring(`"status":"activated"`))
+	})
+
+	It("maps a stale tab id to 404", func() {
+		driver := &stubPaneDriver{activateTab: errors.Wrapf(
+			context.Background(), pkg.ErrPaneNotFound, "tab 9 is not live")}
+		rec := serveTab(driver, http.MethodPost, "/api/1.0/tabs/9/activate")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("refuses a non-POST on activate", func() {
+		rec := serveTab(&stubPaneDriver{}, http.MethodGet, "/api/1.0/tabs/7/activate")
+		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
+	})
+
+	It("refuses a non-integer tab id", func() {
+		rec := serveTab(&stubPaneDriver{}, http.MethodPost, "/api/1.0/tabs/abc/activate")
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	It("404s an unknown tab action", func() {
+		rec := serveTab(&stubPaneDriver{}, http.MethodPost, "/api/1.0/tabs/7/explode")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("404s a trailing path after the action", func() {
+		rec := serveTab(&stubPaneDriver{}, http.MethodPost, "/api/1.0/tabs/7/activate/extra")
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
 	})
 })

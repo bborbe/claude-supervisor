@@ -1,0 +1,14 @@
+{
+  "Agents": {
+    "chip": "purple",
+    "window_id": 1
+  },
+  "Managers": {
+    "chip": "yellow",
+    "window_id": 2
+  },
+  "Direct": {
+    "chip": "green",
+    "window_id": 3
+  }
+}

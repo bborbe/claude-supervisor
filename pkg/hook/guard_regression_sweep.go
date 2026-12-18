@@ -30,13 +30,6 @@ var regressionGoals = []regressionGoal{
 	},
 }
 
-// regressionSweepScript runs the sweep, then the filer only when the sweep
-// succeeded. Both are detached so the round never waits.
-const regressionSweepScript = `"$0" "$1/scripts/regression-sweep.py" ` +
-	`--topic "$2" --vault "$3" --out "$4" --round-receipt "$5" --history-dir "$6" || exit $?
-"$0" "$1/scripts/regression-repair-file.py" ` +
-	`--reading "$4" --vault "$3" --topic "$2" --goal "$7"`
-
 // RegressionSweepGuard replaces regression-sweep-on-round.sh.
 //
 // It refreshes one goal's regression-sweep output on that goal's own round: the
@@ -67,13 +60,16 @@ func (g *RegressionSweepGuard) Applies(input Input) bool {
 		return false
 	}
 	command, _ := input.BashCommand()
-	return strings.Contains(command, "manager-receipt.py")
+	return strings.Contains(command, "manager-receipt")
 }
 
-// Evaluate launches the sweep for every matching goal whose receipt exists.
+// Evaluate launches the in-process Go sweep round (sweep, then the filer only
+// when the sweep succeeded) detached as a re-exec of this binary, so the round
+// never waits and no Python interpreter is invoked.
 func (g *RegressionSweepGuard) Evaluate(input Input) Decision {
 	command, _ := input.BashCommand()
 	receipts := filepath.Join(os.Getenv("HOME"), ".claude", "state", "manager-receipts")
+	exe, exeErr := os.Executable()
 	for _, goal := range regressionGoals {
 		if !strings.Contains(command, goal.Goal) {
 			continue
@@ -82,9 +78,12 @@ func (g *RegressionSweepGuard) Evaluate(input Input) Decision {
 		if _, err := os.Stat(receipt); err != nil { //#nosec G703 -- a fixed name under the state dir
 			continue
 		}
+		if exeErr != nil {
+			continue
+		}
 		args := []string{
-			"bash", "-c", regressionSweepScript, pythonBinary(),
-			filepath.Join(os.Getenv("HOME"), ".claude"),
+			exe,
+			"regression-sweep-round",
 			goal.Topic,
 			filepath.Join(os.Getenv("HOME"), goal.Vault),
 			filepath.Join(receipts, goal.Slug+".regression-sweep"),
@@ -95,16 +94,6 @@ func (g *RegressionSweepGuard) Evaluate(input Input) Decision {
 		_ = g.start(filepath.Join(receipts, goal.Slug+".regression-sweep.log"), args)
 	}
 	return Decision{}
-}
-
-// pythonBinary returns the real interpreter, never the pyenv shim: in a Claude
-// session the shim leaks kernel memory on macOS.
-func pythonBinary() string {
-	const homebrew = "/opt/homebrew/bin/python3"
-	if info, err := os.Stat(homebrew); err == nil && !info.IsDir() {
-		return homebrew
-	}
-	return "python3"
 }
 
 // startDetached launches the command with its output on logPath and returns at once.

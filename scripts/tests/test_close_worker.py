@@ -523,7 +523,9 @@ class _StubStore:
                 path = self.path.split("?", 1)[0]
                 prefix = "/api/1.0/attention"
                 body = None
-                if path == prefix:
+                if path == "/api/1.0/panes":
+                    body = case.store_panes
+                elif path == prefix:
                     body = case.store_open
                 elif path.endswith("/attempt"):
                     body = case.store_attempts.get(path[len(prefix) + 1:-len("/attempt")])
@@ -592,6 +594,9 @@ class TestCliRefusals(unittest.TestCase):
         # The spawn ledger the live-worker guard reads. `[]` is a readable, empty ledger
         # (no workers); `None` makes the stub answer 404, which is "unreadable".
         self.store_ledger = []
+        # The claude-wrapper pane listing `jump.wezterm_panes()` reads. None makes the
+        # stub answer 404, which reads as a failed pane list.
+        self.store_panes = None
         self.store = _StubStore(self)
         self.addCleanup(self.store.close)
         self.store_url = self.store.url
@@ -629,6 +634,7 @@ class TestCliRefusals(unittest.TestCase):
         env["SUPERVISOR_SESSION_HOLDS"] = holds or os.path.join(self.tmp, "no-holds.json")
         env["ATTENTION_STATE_DIR"] = self.attention
         env["ATTENTION_STORE_URL"] = self.store_url
+        env["SUPERVISOR_WRAPPER_URL"] = self.store_url
         env["PROJECTS_DIR"] = self.projects
         # The live-worker guard reads the heartbeat store too; point it at an empty temp
         # dir so the verdict never depends on the operator's real store.
@@ -673,13 +679,14 @@ class TestCliRefusals(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertIn("would close", done.stdout)
 
-    def test_a_manager_close_writes_the_deliberate_end_marker(self):
-        """SC1: a close writes the `.stopped` stand-down marker at `--stop`'s path and shape.
+    def test_a_manager_close_records_the_stop_reset_epoch(self):
+        """SC1: a close records the stop's `.reset` epoch and writes no `.stopped` marker.
 
-        Without it a deliberately closed manager reads exactly like a crashed one — both an
-        `ABSENT` session with no marker — so the fleet reopens what the operator ended. The
-        registration is the manager's own subject record, the same source `owner.py` resolves
-        a session's loop from, so the marker is keyed exactly as the resolver reads it.
+        Without a stop record a deliberately closed manager reads exactly like a crashed one —
+        both an `ABSENT` session — so the fleet reopens what the operator ended. The stop path
+        writes no `.stopped` marker; the stop signal is the subject page's `running: false`,
+        cleared through the vault the registration names. The registration is the manager's own
+        subject record, the same source `owner.py` resolves a session's loop from.
         """
         self._registry(pid=999999, entrypoint="sdk-cli")
         self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
@@ -687,13 +694,47 @@ class TestCliRefusals(unittest.TestCase):
             json.dump({"subject": "Some Goal", "branch": "goal", "vault": "/v"}, fh)
         done = self._run()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertTrue(
+        self.assertFalse(
             os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped")),
             done.stdout + done.stderr,
         )
         self.assertTrue(
             os.path.exists(os.path.join(self.marker_state, "goal--some-goal.reset")),
             done.stdout + done.stderr,
+        )
+
+    def test_a_manager_close_clears_running_on_the_subject_page(self):
+        """The stop signal is the page's `running: false` — no `.stopped` marker."""
+        vault = os.path.join(self.tmp, "goal-vault")
+        os.makedirs(os.path.join(vault, "24 Goals"))
+        page = os.path.join(vault, "24 Goals", "Some Goal.md")
+        with open(page, "w", encoding="utf-8") as fh:
+            fh.write("---\nrunning: true\n---\n")
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        fake = os.path.join(bindir, "vault-cli")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "if len(sys.argv) > 1 and sys.argv[1] == 'config':\n"
+                "    print('[]')\n"
+                "    sys.exit(0)\n"
+                "p = %r\n"
+                "s = open(p, encoding='utf-8').read().replace('running: true', 'running: false')\n"
+                "open(p, 'w', encoding='utf-8').write(s)\n" % page
+            )
+        os.chmod(fake, 0o755)
+        self._registry(pid=999999, entrypoint="sdk-cli")
+        self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
+        with open(os.path.join(self.manager_dir, f"{SID}.json"), "w", encoding="utf-8") as fh:
+            json.dump({"subject": "Some Goal", "branch": "goal", "vault": vault}, fh)
+        done = self._run(bin_dir=bindir)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        with open(page, encoding="utf-8") as fh:
+            self.assertIn("running: false", fh.read())
+        self.assertFalse(
+            os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped"))
         )
 
     def test_a_live_worker_blocks_a_manager_close(self):
@@ -825,10 +866,12 @@ class TestCliRefusals(unittest.TestCase):
         bin_dir = self._shim(
             "wezterm",
             'case "$1 $2" in\n'
-            '  "cli list") echo \'[{"pane_id": 238, "tty_name": "/dev/ttys042"}]\' ;;\n'
             '  *) exit 0 ;;\n'
             'esac',
         )
+        self.store_panes = {"panes": [
+            {"pane_id": 238, "tab_id": 1, "window_id": 0, "title": "", "tty_name": "/dev/ttys042"}
+        ]}
         self._shim("ps", 'echo "%d ttys042"' % pid)
         done = self._run(bin_dir=bin_dir, home=home)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

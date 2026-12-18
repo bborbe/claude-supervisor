@@ -5,6 +5,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,12 +23,30 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
-	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // managersNow is the pinned clock, so the REST body and the tool text can be
 // compared byte for byte.
 var managersNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+// fixedRows is a VaultTaskRows over a fixed per-kind row set: the census reads a
+// subject's fields from the index now, so a fixture must serve the row it wrote.
+type fixedRows struct {
+	byKind map[string][]pkg.VaultAPIRow
+}
+
+func (r fixedRows) ListVault(
+	_ context.Context,
+	kind, _ string,
+) ([]pkg.VaultAPIRow, error) {
+	return r.byKind[kind], nil
+}
+
+// Page answers an empty record: the census reads a subject's fields from the row,
+// so no spec here needs a page body.
+func (r fixedRows) Page(_ context.Context, _, _, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
 
 // newManagersCensus builds a real census over a temp machine holding one live
 // goal manager with one runnable task. It returns the census and the session
@@ -62,7 +81,10 @@ func newManagersCensus() (*managerfleet.Census, string) {
 	census := managerfleet.NewCensus(
 		pkg.NewSessionRegistry(sessions),
 		&openFakeVaults{vaults: []pkg.Vault{{Name: "v1", Path: vault}}},
-		sweepgatetest.WithDiskSources(sweepgate.Config{
+		fixedRows{byKind: map[string][]pkg.VaultAPIRow{
+			"goal": {{Title: "Ship It", Vault: "v1", Status: "in_progress"}},
+		}},
+		withFixtureSources(sweepgate.Config{
 			StateDir:         filepath.Join(root, "sweep-gate"),
 			SettledDir:       filepath.Join(root, "settled"),
 			FeedDir:          filepath.Join(root, "attention"),

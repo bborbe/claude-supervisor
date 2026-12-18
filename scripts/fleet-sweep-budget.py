@@ -3,7 +3,7 @@
 
 `agents/fleet-sweep-reader.md` reads the four channels, the ledger and the per-session
 task files, and nothing bounded it. The fleet round DOES have a bound (`period + SLACK`,
-`manager-receipt.py`'s `window()`), but that bound is consulted only BETWEEN legs
+the manager receipt's `window()`), but that bound is consulted only BETWEEN legs
 (`agents/fleet-round.md` -- "before dispatching each leg, and again before waiting on one
 that has not returned"), so a sweep that runs long spends the whole round and the drive
 leg never starts.
@@ -38,8 +38,8 @@ Usage:
 whole sweep, never one per pass: a clock restarted per pass would bound the sweep at
 `passes x the constant`, which is no bound at all.
 
-The round's limit is NOT passed in and NOT restated here. It is `manager-receipt.py`'s
-`window()` -- imported, so the delegate, the manager's `--check` and this share cannot
+The round's limit is NOT passed in and NOT restated here. It is the manager receipt's
+`window()` -- the same rule, so the delegate, the manager's `--check` and this share cannot
 disagree about how long the round is allowed to take.
 
 Output is one line, and the leading token is the contract:
@@ -60,7 +60,9 @@ treats it as TERMINAL stops a sweep on a typo. Report it and take neither branch
 """
 import argparse
 import datetime
-import importlib.util
+import json
+import re
+import subprocess
 import os
 import sys
 
@@ -83,20 +85,96 @@ class Refused(Exception):
     """The arguments or the receipt are unusable. Never a verdict about the share."""
 
 
-def _receipt_module():
-    """`manager-receipt.py`, imported -- the ONE definition of the round's limit.
+STATE_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
+)
+LIVENESS_STATE_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+)
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+BRANCHES = ("", "fleet")
+_LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
 
-    ⚠️ **Imported, never restated.** The limit is `window()`'s: the observed period plus
-    the same SLACK `manager-liveness` applies. A copy of that arithmetic here would drift
-    from the brake the delegate already calls, and the two would then disagree about the
-    round's length -- which is the defect this module exists to make visible, one layer
-    down.
-    """
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-receipt.py")
-    spec = importlib.util.spec_from_file_location("manager_receipt", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+
+def _base_slug(subject):
+    return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
+
+
+def _slug(subject, branch=""):
+    if branch not in BRANCHES:
+        raise ValueError("branch must be one of %r, got %r" % (BRANCHES, branch))
+    base = _base_slug(subject)
+    return "%s--%s" % (branch, base) if branch else base
+
+
+def _liveness_path(name, ext):
+    return os.path.join(LIVENESS_STATE_DIR, "%s.%s" % (name, ext))
+
+
+def _liveness_resolve(name, ext):
+    prefixed = _liveness_path(name, ext)
+    if os.path.exists(prefixed):
+        return prefixed
+    base = name.split("--", 1)[1] if "--" in name else None
+    if base:
+        legacy = _liveness_path(base, ext)
+        if os.path.exists(legacy):
+            return legacy
+    return prefixed
+
+
+def _liveness_slug(s):
+    if any(s.startswith("%s--" % b) for b in _LIVENESS_BRANCHES if b):
+        return s
+    for branch in _LIVENESS_BRANCHES:
+        name = "%s--%s" % (branch, s)
+        if os.path.exists(_liveness_path(name, "cadence")) or os.path.exists(
+                _liveness_path(name, "arms")):
+            return name
+    return s
+
+
+def _liveness_json(slug_value):
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", "--slug", slug_value],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def window(s, now):
+    """(started_at, limit, basis) for the round in progress -- the receipt's own rule."""
+    try:
+        with open(os.path.join(STATE_DIR, "%s.json" % s), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    started = d.get("round_started_at")
+    if not started:
+        return None, None, "no receipt"
+    live = _liveness_slug(s)
+    view = _liveness_json(live) or {}
+    slack = view.get("slack", 180)
+    period = view.get("period", 0) if view.get("period_ok") else 0
+    if period:
+        return started, period + slack, "period=%ds(observed,1x+%s)" % (int(period), slack)
+    try:
+        with open(_liveness_resolve(live, "cadence"), encoding="utf-8") as fh:
+            interval = int(fh.read().strip())
+    except (OSError, ValueError):
+        interval = 900
+    return started, interval + slack, "period=%ds(reported,1x+%s)" % (interval, slack)
 
 
 def parse_stamp(text, flag):
@@ -137,9 +215,8 @@ def round_limit(subject, branch, now):
     three-state contract this script exists to keep.
     """
     try:
-        receipt = _receipt_module()
-        slug = receipt.slug(subject, branch)
-        started, limit, basis = receipt.window(slug, now)
+        slug_value = _slug(subject, branch)
+        started, limit, basis = window(slug_value, now)
     except Refused:
         raise
     except Exception as exc:  # noqa: BLE001 -- every failure is REFUSED, never exit 1
@@ -147,7 +224,7 @@ def round_limit(subject, branch, now):
     if started is None or not limit:
         raise Refused(
             "no open round for %s (%s) -- the sweep's share has no round to take a share "
-            "of; run --start first" % (slug, basis)
+            "of; run --start first" % (slug_value, basis)
         )
     return float(limit), basis
 

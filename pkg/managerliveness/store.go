@@ -35,14 +35,23 @@ func (r *Runner) path(name, ext string) string {
 	return filepath.Join(r.Config.StateDir, name+"."+ext)
 }
 
-// StanddownMarkerPath is where this subject's deliberate-end marker lives.
+// ResetEpochPath is where the stop path records the `.reset` epoch the next arm
+// consumes to start a fresh cadence sample.
 //
 // Exported so a caller that only REPORTS the path — `claude-wrapper
 // task-standdown --dry-run` — derives it the same way the write does. A second
 // copy of the slug rule is how a dry-run starts naming a file the real write
 // never touches, which would make the dry-run evidence worth nothing.
-func StanddownMarkerPath(stateDir, subject, branch string) string {
-	return filepath.Join(stateDir, slug(subject, branch)+".stopped")
+func ResetEpochPath(stateDir, subject, branch string) string {
+	return filepath.Join(stateDir, slug(subject, branch)+".reset")
+}
+
+// SubjectStopped reports whether this subject's page says it is stood down —
+// the `stopped` field `--json` emits, and the one read the subject tier of the
+// open queue makes. The page's `running: false` is the only stand-down signal;
+// an absent `running`, a missing page or an unreadable page is not a stand-down.
+func SubjectStopped(vault, subject, branch string) bool {
+	return subjectPageRunningFalse(subject, vault, branch)
 }
 
 // legacyBase is the unprefixed base of a branch-prefixed slug, or "" with none.

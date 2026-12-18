@@ -245,6 +245,11 @@ export const config = Object.freeze({
   // and `answerPathCommand`, read here for the same reason: the whole configuration surface
   // stays enumerable, and no other module reads the environment.
   clusterHeartbeatCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
+  // The binary the manager-cap count spawns (`cmd/fleet-board`, installed by
+  // `make install-fleet-board` at its `FLEET_BOARD_BIN` target). `FLEET_BOARD_BIN` is what
+  // the Makefile sets for the suite; production resolves `fleet-board` from PATH. Read here,
+  // not in `manager-sessions.mjs`, so the whole configuration surface stays enumerable.
+  fleetBoardCommand: ENV.FLEET_BOARD_BIN || 'fleet-board',
 
   // Where the spawn default comes from. Three fields rather than one resolved answer:
   // the PATH is what a refusal message has to name so the operator knows which file to

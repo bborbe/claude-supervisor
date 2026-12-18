@@ -6,7 +6,7 @@ parked on a machine wait is kept "while the `⏰ Ends:` observable is live", and
 wait with **no observable change for 24 h** gets one card to the operator. Nothing
 implemented the second half: a declared wait suppresses every other reader
 (`scripts/declared-wait.py` answers a boolean, so `fleet-board.py` withholds `nudge` and
-`manager-predispatch.py` returns `LIVENESS_PARKED`) and nothing expires it. A session
+`manager-predispatch` returns `LIVENESS_PARKED`) and nothing expires it. A session
 whose wake never fires therefore waits forever, silently — the exact state the lifecycle
 page exists to prevent.
 
@@ -40,6 +40,7 @@ import argparse
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -61,7 +62,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"
 )
-ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
+def _attention_ask_bin():
+    """The attention-ask client: $ATTENTION_ASK_BIN, PATH, then ~/.local/bin."""
+    override = os.environ.get("ATTENTION_ASK_BIN", "").strip()
+    if override:
+        return override
+    return shutil.which("attention-ask") or os.path.expanduser(
+        "~/.local/bin/attention-ask"
+    )
+
+
+ATTENTION_ASK = _attention_ask_bin()
 LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: `~/.claude/state/fleet-drive/waits.json`, beside the drive ledger but never written
@@ -70,7 +81,7 @@ STORE = os.environ.get("SUPERVISOR_WAIT_ESCALATE_STORE") or os.path.expanduser(
     "~/.claude/state/fleet-drive/waits.json"
 )
 
-#: The producer identity every card carries. `attention-ask.py` defaults the producer to
+#: The producer identity every card carries. `attention-ask` defaults the producer to
 #: `$CLAUDE_CODE_SESSION_ID` and REFUSES when it is unset — and this script runs inside a
 #: fleet round whose session id is the caller's, not this process's. Naming it explicitly
 #: is what keeps a card postable from a context with no session (the `fleet-keeper`
@@ -314,7 +325,6 @@ def post_card(row, threshold=DEFAULT_THRESHOLD_SECONDS, ask_script=None):
     card rather than a second one even if the store write was lost.
     """
     argv = [
-        sys.executable,
         str(ask_script or ATTENTION_ASK),
         "post",
         "--producer-id",

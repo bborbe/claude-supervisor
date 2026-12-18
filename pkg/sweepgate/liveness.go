@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
 
 const (
@@ -33,23 +35,6 @@ var kindFromMechanism = map[string]string{
 	"permission": "permission",
 	"message":    "question",
 }
-
-// entityRe matches the `&nbsp;` family of entities the closer panel emits.
-var entityRe = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
-
-const (
-	// closeGatePrefix is the `approve:` form of the session-close gate.
-	closeGatePrefix = "approve: /vault-cli:session-close"
-	// closeGateTarget is the verb both sanctioned close forms name.
-	closeGateTarget = "/vault-cli:session-close"
-)
-
-// pickFirstRe matches the first (recommended) disposition of a `pick` menu, up to
-// the `· 2.` separator.
-var pickFirstRe = regexp.MustCompile(`^pick\s*[—–-]\s*1\.\s*(.*?)(?:\s*·\s*2\.|$)`)
-
-// paneRefRe matches a `pane 285` / `pane #285` reference inside a closer.
-var paneRefRe = regexp.MustCompile(`(?i)\bpane\s*#?\s*(\d+)\b`)
 
 // taskLinkRe matches the anchored-task link a closer renders.
 var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
@@ -284,25 +269,25 @@ func ReadFeedRecords(
 				continue
 			}
 			all = append(all, rec)
-			keepRecord(out, rec)
+			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
 		for _, rec := range events {
 			if rec.Kind == "idle" {
 				all = append(all, rec)
-				keepRecord(out, rec)
+				keepRecord(ctx, out, rec)
 			}
 		}
 	} else {
 		for _, rec := range events {
 			rec.Replayed = true
 			all = append(all, rec)
-			keepRecord(out, rec)
+			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
 	}
 
-	all = append(all, mergeLegacyNeeds(cfg.FeedDir, out, covered)...)
+	all = append(all, mergeLegacyNeeds(ctx, cfg.FeedDir, out, covered)...)
 	return out, all, nil
 }
 
@@ -404,7 +389,12 @@ func foldEventLog(path string) []FeedRecord {
 
 // mergeLegacyNeeds folds `<sid>.needs.json` records the primary source did not
 // cover into out, and returns them so the caller's full-record list stays complete.
-func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) []FeedRecord {
+func mergeLegacyNeeds(
+	ctx context.Context,
+	feedDir string,
+	out map[string]FeedRecord,
+	covered map[string]bool,
+) []FeedRecord {
 	entries, err := os.ReadDir(feedDir)
 	if err != nil {
 		return nil
@@ -425,19 +415,19 @@ func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[str
 		if rec.SessionID == "" || covered[rec.SessionID] {
 			continue
 		}
-		keepRecord(out, rec)
+		keepRecord(ctx, out, rec)
 		merged = append(merged, rec)
 	}
 	return merged
 }
 
 // keepRecord keeps one record per session, preferring a raised gate.
-func keepRecord(out map[string]FeedRecord, rec FeedRecord) {
+func keepRecord(ctx context.Context, out map[string]FeedRecord, rec FeedRecord) {
 	if rec.SessionID == "" {
 		return
 	}
 	prev, ok := out[rec.SessionID]
-	if !ok || (!IsOpenGate(prev, GateContext{}) && IsOpenGate(rec, GateContext{})) {
+	if !ok || (!IsOpenGate(ctx, prev, GateContext{}) && IsOpenGate(ctx, rec, GateContext{})) {
 		out[rec.SessionID] = rec
 	}
 }
@@ -463,75 +453,57 @@ type GateContext struct {
 // answered. `state: open` alone is not a park: the dominant idle record is not a
 // gate.
 //
-// This is `scripts/who-needs-me.py`'s `is_open_gate`, branch for branch. A case
-// that disagrees with the Python golden is this port's bug, never the golden's.
-func IsOpenGate(rec FeedRecord, gc GateContext) bool {
-	if rec.State == "answered" {
-		return false
+// The rule is `wnmsurface.IsOpenGate`; this converts the sweep record and its
+// context to the wnmsurface shapes and delegates. A case that disagrees with the
+// Python golden is this port's bug, never the golden's.
+func IsOpenGate(ctx context.Context, rec FeedRecord, gc GateContext) bool {
+	var taskStatus func(wnmsurface.Record) string
+	if gc.TaskStatus != nil {
+		status := gc.TaskStatus
+		taskStatus = func(wnmsurface.Record) string { return status(rec) }
 	}
-	if rec.Kind != "permission" && rec.Kind != "question" {
-		return false
-	}
-	if isParkedVerb(rec.Detail) {
-		return false
-	}
-	if isReapable(rec, gc.TaskStatus) {
-		return false
-	}
-	if namesPeerGate(rec, gc.Panes) {
-		return false
-	}
-	if isRenderedPanel(rec) && !gc.IncludePanels {
-		return false
-	}
-	return true
+	return wnmsurface.IsOpenGate(
+		ctx,
+		wnmsurface.Config{},
+		wnmRecord(rec),
+		gc.Panes,
+		taskStatus,
+		gc.IncludePanels,
+	)
 }
 
-// isParkedVerb reports a closer that names the event that resumes the work.
-func isParkedVerb(detail string) bool {
-	return strings.HasPrefix(normalizeDetail(detail), "later (on ")
+// wnmRecord converts a feed record to the wnmsurface record shape.
+func wnmRecord(rec FeedRecord) wnmsurface.Record {
+	return wnmsurface.Record{
+		SessionID: rec.SessionID,
+		Pane:      rec.Pane,
+		Kind:      rec.Kind,
+		State:     rec.State,
+		Detail:    wnmDetail(rec.Detail),
+		Event:     rec.Event,
+		ItemID:    rec.ItemID,
+		Replayed:  rec.Replayed,
+		TS:        rec.TS,
+	}
 }
 
-// isRenderedPanel reports a closer panel the Stop handler rendered.
-func isRenderedPanel(rec FeedRecord) bool {
-	return rec.Event == "Stop"
-}
-
-// isReapable reports a close gate whose anchored task already reads completed.
+// wnmDetail converts a feed record's Detail to the wnmsurface record's Detail.
 //
-// The close stays the operator's call, but nothing is blocked, so it is not an
-// open gate. Fails safe: no task store, or an unresolvable task, leaves it a gate.
-func isReapable(rec FeedRecord, taskStatus func(FeedRecord) string) bool {
-	if !isCloseGateCloser(rec.Detail) {
-		return false
+// wnmsurface reads one Detail for every predicate, while the reference reads the
+// transcript's closer line for the reapable branch and the record's detail for the
+// parked-verb and peer-pane branches. A detail that renders a closer line is
+// therefore prefixed with that line so the reapable branch matches the closer verb
+// from the front; the original detail follows, so the peer-pane branch still sees
+// every pane it named. The ` · 2.` separator closes the pick-menu match at the
+// closer line so the appended detail cannot leak into the captured first option,
+// and a detail or closer that is itself a parked verb is left untouched so the
+// parked-verb branch keeps reading the detail's own prefix.
+func wnmDetail(detail string) string {
+	closer := wnmsurface.CloserLine(detail)
+	if closer == "" || wnmsurface.IsParkedVerb(detail) || wnmsurface.IsParkedVerb(closer) {
+		return detail
 	}
-	if taskStatus == nil {
-		return false
-	}
-	return taskStatus(rec) == "completed"
-}
-
-// isCloseGateCloser reports either sanctioned close form — the `approve:` line and
-// the `pick` menu whose first disposition is session-close.
-//
-// The closer is read the way the reference reads it: `_closer_line` takes the last
-// `👤 You:` line and keeps everything after its FIRST colon. Without that step a
-// production closer (`👤 You: approve: /vault-cli:session-close`) never matches the
-// `approve:` prefix, which is the defect this function exists to avoid.
-//
-// A `later (on …)` line that merely mentions session-close is a deferral, and a
-// `pick` menu whose first disposition is other work is not a close gate; both are
-// rejected on purpose.
-func isCloseGateCloser(detail string) bool {
-	text := closerLine(detail)
-	if text == "" || isParkedVerb(text) {
-		return false
-	}
-	if strings.HasPrefix(text, closeGatePrefix) {
-		return true
-	}
-	m := pickFirstRe.FindStringSubmatch(text)
-	return m != nil && strings.Contains(m[1], closeGateTarget)
+	return closer + " · 2.\n" + detail
 }
 
 // closerLine mirrors the reference's `_closer_line` over a record's Detail.
@@ -540,40 +512,10 @@ func isCloseGateCloser(detail string) bool {
 // When the detail carries no such line the whole detail is used, which is the same
 // fallback `current_closer` takes when no transcript is readable.
 func closerLine(detail string) string {
-	last := ""
-	for _, line := range strings.Split(detail, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "👤 You:") {
-			continue
-		}
-		last = line
+	if line := wnmsurface.CloserLine(detail); line != "" {
+		return line
 	}
-	if last == "" {
-		return normalizeDetail(detail)
-	}
-	if i := strings.Index(last, ":"); i >= 0 {
-		return normalizeDetail(last[i+1:])
-	}
-	return normalizeDetail(last)
-}
-
-// namesPeerGate reports a closer that restates another pane's gate rather than
-// raising its own. Suppressed only when the named pane is itself an open gate in
-// this run, so a closer that merely mentions a pane id is left alone.
-func namesPeerGate(rec FeedRecord, panes map[string]struct{}) bool {
-	if len(panes) == 0 {
-		return false
-	}
-	for _, m := range paneRefRe.FindAllStringSubmatch(rec.Detail, -1) {
-		named := m[1]
-		if named == rec.Pane {
-			continue
-		}
-		if _, ok := panes[named]; ok {
-			return true
-		}
-	}
-	return false
+	return normalizeDetail(detail)
 }
 
 // openPanes names the panes that are themselves open gates in this run.
@@ -581,14 +523,14 @@ func namesPeerGate(rec FeedRecord, panes map[string]struct{}) bool {
 // Computed from the text-only rule, the same first pass the Python makes: the
 // pane set is what the second pass suppresses against, so it cannot itself depend
 // on the suppression.
-func openPanes(records []FeedRecord, gc GateContext) map[string]struct{} {
+func openPanes(ctx context.Context, records []FeedRecord, gc GateContext) map[string]struct{} {
 	gc.IncludePanels = false
 	out := make(map[string]struct{})
 	for _, rec := range records {
 		if rec.Pane == "" {
 			continue
 		}
-		if IsOpenGate(rec, gc) {
+		if IsOpenGate(ctx, rec, gc) {
 			out[rec.Pane] = struct{}{}
 		}
 	}
@@ -597,7 +539,7 @@ func openPanes(records []FeedRecord, gc GateContext) map[string]struct{} {
 
 // normalizeDetail resolves the `&nbsp;` family and collapses whitespace.
 func normalizeDetail(detail string) string {
-	return strings.Join(strings.Fields(entityRe.ReplaceAllString(detail, " ")), " ")
+	return wnmsurface.NormalizeCloser(detail)
 }
 
 // IsExternalWait reports a stopped worker that declared a machine-watched wait.
@@ -617,6 +559,7 @@ type HeartbeatFunc func(sessionID string) (live bool, readable bool)
 // The registry answers for interactive sessions; the heartbeat answers for the
 // headless workers the registry cannot see.
 func LivenessOf(
+	ctx context.Context,
 	sid string,
 	registry map[string]RegistryRecord,
 	feed map[string]FeedRecord,
@@ -626,7 +569,7 @@ func LivenessOf(
 		return LivenessNone
 	}
 	if rec, ok := registry[sid]; ok && rec.Alive {
-		if IsOpenGate(feed[sid], GateContext{}) || rec.Status == "waiting" {
+		if IsOpenGate(ctx, feed[sid], GateContext{}) || rec.Status == "waiting" {
 			return LivenessParked
 		}
 		return LivenessLive
@@ -638,7 +581,7 @@ func LivenessOf(
 	if !live {
 		return LivenessNone
 	}
-	if IsOpenGate(feed[sid], GateContext{}) {
+	if IsOpenGate(ctx, feed[sid], GateContext{}) {
 		return LivenessParked
 	}
 	return LivenessLive
@@ -649,6 +592,7 @@ func LivenessOf(
 // Precedence is live > parked > none, so a dead `claude_session_id` cannot mask a
 // live `metrics_sessions` id.
 func LivenessOfSet(
+	ctx context.Context,
 	ids []string,
 	registry map[string]RegistryRecord,
 	feed map[string]FeedRecord,
@@ -656,7 +600,7 @@ func LivenessOfSet(
 ) string {
 	sawParked := false
 	for _, sid := range ids {
-		switch LivenessOf(sid, registry, feed, heartbeat) {
+		switch LivenessOf(ctx, sid, registry, feed, heartbeat) {
 		case LivenessLive:
 			return LivenessLive
 		case LivenessParked:
@@ -689,6 +633,6 @@ func EnrichLiveness(
 		if len(ids) == 0 && tasks[i].Session != "" {
 			ids = []string{tasks[i].Session}
 		}
-		tasks[i].Liveness = LivenessOfSet(ids, registry, feed, heartbeat)
+		tasks[i].Liveness = LivenessOfSet(ctx, ids, registry, feed, heartbeat)
 	}
 }

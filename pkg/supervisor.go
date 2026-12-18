@@ -102,6 +102,11 @@ type SpawnOptions struct {
 	// server applies. A file that cannot be read refuses the spawn rather than
 	// quietly becoming "no override".
 	Policy string `json:"policy"`
+	// Multiplexer names a PTY multiplexer the wrapper owns and runs the child
+	// under: `tmux` spawns an interactive claude in a tmux pane on a socket this
+	// daemon holds (the server is a foreground child, so its parent pid is the
+	// daemon's). Empty keeps the headless stream-json child.
+	Multiplexer string `json:"multiplexer,omitempty"`
 	// Mode is "headless" or "interactive". Empty means headless, which is what
 	// every wrapper child is today.
 	//
@@ -326,7 +331,15 @@ type supervisor struct {
 	// Nil means the foreign-live check in reserve is skipped, which is the
 	// correct degradation for a supervisor built without a probe.
 	liveness Liveness
-	pending  Pending
+	// ps reads the process table so a resume of a session held by a live process
+	// outside this daemon (a hand-resumed tab) is refused. Nil means the
+	// process-holder check in reserve is skipped.
+	ps PsReader
+	// hold answers whether the operator holds a session id — the durable mark a
+	// hand-resume writes before exec. Nil means the hold check in reserve is
+	// skipped.
+	hold    ResumeHold
+	pending Pending
 	// transcripts reads a child's conversation from disk. It is what reconciles a
 	// park restored from a session record against the prompt that record described:
 	// the record says a question was open when the previous daemon died, the
@@ -382,6 +395,9 @@ func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session,
 			return nil, err
 		}
 		defer s.release(id)
+	}
+	if options.Multiplexer != "" {
+		return s.spawnPTY(ctx, id, options)
 	}
 	c, err := s.startChild(ctx, id, options)
 	if err != nil {
@@ -991,7 +1007,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	// word — the child starts, answers, and behaves differently.
 	// The child token is added to a COPY: it is minted for this spawn and must not
 	// reach the session record, which is the caller's own configuration.
-	tokenEnv, recordToken := s.childTokenEnv(s.ctx, id, launcherEnv(options))
+	tokenEnv, recordToken, tokenRegistered := s.childTokenEnv(s.ctx, id, launcherEnv(options))
 	cmd.Env = spawnEnv(os.Environ(), tokenEnv)
 	cmd.Stdin = files.ChildStdin
 	cmd.Stdout = files.EventsWriter
@@ -1035,24 +1051,25 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	}
 
 	c := &child{
-		id:           id,
-		pid:          cmd.Process.Pid,
-		procStart:    childStart,
-		now:          s.now,
-		cmd:          cmd,
-		stdin:        files.Stdin,
-		eventsPath:   files.EventsPath,
-		subscribers:  map[int]chan Event{},
-		tailDone:     make(chan struct{}),
-		policy:       policy,
-		ledger:       s.ledger,
-		exitRecorder: s.exitRecorder,
-		ctx:          s.ctx,
-		taskResolver: s.policy.TaskResolver,
-		openCards:    s.policy.OpenCards,
-		recordWriter: s.recordWriter,
-		recordQueue:  make(chan ObservedRecord, 1),
-		recordToken:  recordToken,
+		id:              id,
+		pid:             cmd.Process.Pid,
+		procStart:       childStart,
+		now:             s.now,
+		cmd:             cmd,
+		stdin:           files.Stdin,
+		eventsPath:      files.EventsPath,
+		subscribers:     map[int]chan Event{},
+		tailDone:        make(chan struct{}),
+		policy:          policy,
+		ledger:          s.ledger,
+		exitRecorder:    s.exitRecorder,
+		ctx:             s.ctx,
+		taskResolver:    s.policy.TaskResolver,
+		openCards:       s.policy.OpenCards,
+		recordWriter:    s.recordWriter,
+		recordQueue:     make(chan ObservedRecord, 1),
+		recordToken:     recordToken,
+		tokenRegistered: tokenRegistered,
 		session: Session{
 			ID:        id,
 			State:     StateStarting,
@@ -1578,6 +1595,11 @@ type child struct {
 	// the only thing the record is for — an intermediate `busy` between two `busy`
 	// samples carries no information.
 	recordQueue chan ObservedRecord
+	// tokenRegistered is closed when this child's token registration has
+	// completed (whether it succeeded or not); nil when no registration was
+	// started. runRecordPoster waits on it before its first post so the first
+	// record does not race the binding and get refused 403.
+	tokenRegistered <-chan struct{}
 	// closed is the last question that closed, kept so the record can carry it.
 	//
 	// ⚠️ It is a separate field rather than something derived from Question,

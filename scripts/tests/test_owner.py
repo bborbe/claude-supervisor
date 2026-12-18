@@ -422,7 +422,7 @@ class SessionVerdictTest(unittest.TestCase):
 
         The exit-code read is right, but on its own it turned a crashed instrument into a
         confident `ABSENT` — the one verdict that authorises a resume, so a broken install
-        would resume a manager that is already running. `session-liveness.py`'s `--check`
+        would resume a manager that is already running. `liveness-oracle.py`'s `--check`
         path prints `ABSENT — <message>` to stderr on every genuine ABSENT, so the exit code
         is corroborated by the word before it is believed. Same rule as `UNKNOWN` for an
         undocumented code: cannot-tell is never death.
@@ -452,7 +452,7 @@ class SessionVerdictTest(unittest.TestCase):
     def test_the_probe_is_bounded_by_probe_timeout(self):
         """⚠️ Deleting `timeout=PROBE_TIMEOUT` must turn this red.
 
-        The hung-child guard is the one thing between a wedged `session-liveness.py` and a
+        The hung-child guard is the one thing between a wedged `liveness-oracle.py` and a
         keep-alive tick that never returns. Before this test the kwargs were never asserted,
         so the bound could be dropped and every other test stayed green — the guard was
         covered by nothing. Asserted on the keyword, not on a `PROBE_TIMEOUT` import, so the
@@ -495,7 +495,7 @@ class SessionVerdictTest(unittest.TestCase):
 
 
 class SessionLivenessTableTest(unittest.TestCase):
-    """`VERDICT_BY_EXIT` must equal the exit codes `session-liveness.py` actually emits.
+    """`VERDICT_BY_EXIT` must equal the exit codes `liveness-oracle.py` actually emits.
 
     ⚠️ **The class name is NOT `VerdictTableTest`.** This file already defines one — the
     ownership table above — and a second class of that name silently REBINDS the module
@@ -515,10 +515,10 @@ class SessionLivenessTableTest(unittest.TestCase):
         self.k = load()
 
     def _instrument(self):
-        # ⚠️ `session-liveness.py` is hyphenated, so it cannot be `import`ed by name —
+        # ⚠️ `liveness-oracle.py` is hyphenated, so it cannot be `import`ed by name —
         # `spec_from_file_location` is the only route, and it is the same one `load()` uses.
         spec = importlib.util.spec_from_file_location(
-            "session_liveness", str(_HERE.parent / "session-liveness.py")
+            "session_liveness", str(_HERE.parent / "liveness-oracle.py")
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -739,9 +739,9 @@ class PageResolutionTest(unittest.TestCase):
 
         ⚠️ This is the single fold every consumer reads through, so the `null` shape is
         pinned here rather than only at the scripts that call it. Measured 2026-11-08:
-        `scalar()` returned the four characters `null`, `session-liveness.py` accepted it as
+        `scalar()` returned the four characters `null`, `liveness-oracle.py` accepted it as
         a legal id (it admits any lowercase prefix by design), the probe answered `ABSENT`,
-        and `worker-keepalive.py` printed `resume` for a session that was never named.
+        and the worker keep-alive printed `resume` for a session that was never named.
         """
         for fm in (
             "status: in_progress\n",
@@ -887,7 +887,7 @@ class PageResolutionTest(unittest.TestCase):
         self.assertEqual("tm-1", o.session_id)
 
     def test_a_goal_caller_passing_the_goals_folder_as_directory_still_resolves(self):
-        """`worker-keepalive` resolves a goal against its GOALS folder passed as `directory`.
+        """The worker keep-alive resolves a goal against its GOALS folder passed as `directory`.
         `directory` must keep meaning the subject's folder, and the declaring topic must still
         resolve from the default topics folder."""
         self._live_only("tm-1")
@@ -1200,7 +1200,7 @@ class CallerAnchoredTest(unittest.TestCase):
 
     def test_a_short_prefix_of_the_anchor_resolves(self):
         # Callers pass `sid8` and roster `[ref]` prefixes; a 6+ char unique prefix is an
-        # identity claim, exactly as `session-liveness.py --check` accepts one.
+        # identity claim, exactly as `liveness-oracle.py --check` accepts one.
         self.page("A Goal", "claude_session_id: 30fae0ae-1111-2222-3333-444455556666\n")
         o = self.o.of_caller("30fae0ae", str(self.vault), "A Goal")
         self.assertEqual("owner", o.verdict)
@@ -1224,6 +1224,46 @@ class CallerAnchoredTest(unittest.TestCase):
         self.page("A Task", "claude_session_id: caller-1\n", directory="25 Tasks")
         o = self.o.of_caller("caller-1", str(self.vault), "A Task", "task")
         self.assertEqual("owner", o.verdict)
+
+
+class VaultRootTest(unittest.TestCase):
+    """`vault_root` maps a registration's vault NAME to the root path `--state` needs."""
+
+    def setUp(self):
+        self.o = load()
+        self._orig = self.o._VAULT_ROOTS
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        self.o._VAULT_ROOTS = self._orig
+
+    def test_an_absolute_path_passes_through(self):
+        self.assertEqual("/tmp/v", self.o.vault_root("/tmp/v"))
+
+    def test_a_name_maps_through_vault_cli_config(self):
+        self.o._VAULT_ROOTS = None
+        done = types.SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"name": "private-personal", "path": "/p"}]),
+        )
+        with mock.patch.object(self.o.subprocess, "run", return_value=done):
+            self.assertEqual("/p", self.o.vault_root("private-personal"))
+
+    def test_an_unknown_name_is_empty(self):
+        self.o._VAULT_ROOTS = {}
+        self.assertEqual("", self.o.vault_root("nope"))
+
+    def test_a_name_matches_case_insensitively(self):
+        self.o._VAULT_ROOTS = {"private-personal": "/p"}
+        self.assertEqual("/p", self.o.vault_root("Private-Personal"))
+
+    def test_an_empty_value_is_empty(self):
+        self.assertEqual("", self.o.vault_root(""))
+
+    def test_an_unreadable_config_maps_nothing(self):
+        self.o._VAULT_ROOTS = None
+        with mock.patch.object(self.o.subprocess, "run", side_effect=OSError("no vault-cli")):
+            self.assertEqual("", self.o.vault_root("private-personal"))
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ var gitWorktreeListFlags = map[string]bool{
 // invocation under roots. Every word must be static; the -C operand, when present,
 // must resolve under one of roots.
 func GitShapeAllows(values []string, cwd string, roots []string) bool {
-	index, ok := gitShapeIndex(values, cwd, roots)
+	index, dir, ok := gitShapeIndex(values, cwd, roots)
 	if !ok {
 		return false
 	}
@@ -86,7 +86,7 @@ func GitShapeAllows(values []string, cwd string, roots []string) bool {
 	if gitDiffFamily[values[index]] && gitShortOutput(values[index+1:]) {
 		return false
 	}
-	if !gitOperandsInRoots(values[index+1:], roots) {
+	if !gitOperandsInRoots(values[index+1:], dir, roots) {
 		return false
 	}
 	return gitReadOnlyArgs(values[index+1:])
@@ -94,18 +94,20 @@ func GitShapeAllows(values []string, cwd string, roots []string) bool {
 
 // gitShapeIndex resolves where the subcommand starts, after an optional `-C`.
 //
-// The `-C` operand must resolve under roots, and without one the cwd must.
-func gitShapeIndex(values []string, cwd string, roots []string) (int, bool) {
+// The `-C` operand must resolve under roots, and without one the cwd must. dir is
+// the `-C` operand when present, and the validated cwd otherwise — git resolves a
+// relative operand against it either way.
+func gitShapeIndex(values []string, cwd string, roots []string) (int, string, bool) {
 	if len(values) > 0 && values[0] == "-C" {
 		if len(values) < 2 || !UnderRoots(values[1], roots) {
-			return 0, false
+			return 0, "", false
 		}
-		return 2, true
+		return 2, values[1], true
 	}
 	if !UnderRoots(cwd, roots) {
-		return 0, false
+		return 0, "", false
 	}
-	return 0, true
+	return 0, cwd, true
 }
 
 // gitDiffFamily are the subcommands where `-o <file>` is the short `--output`.
@@ -236,32 +238,54 @@ func hasDotDot(path string) bool {
 // into `--no-index` for a path outside the work tree, `grep -f` and `blame -S`
 // read a pattern or revs file. A short option carrying a path, and any `..`, is
 // refused; a long `--opt=<path>` value and an absolute operand must be under roots.
-func gitOperandsInRoots(args []string, roots []string) bool {
+// A relative operand is resolved against dir — the `-C` operand, or the validated
+// cwd when no `-C` is given — before the check, and refused when the resolved path
+// escapes the roots.
+func gitOperandsInRoots(args []string, dir string, roots []string) bool {
 	for _, value := range args {
-		if value == "--" {
-			continue
-		}
-		if hasDotDot(value) || strings.HasPrefix(value, "..") {
-			return false
-		}
-		if strings.HasPrefix(value, "--") {
-			if _, rest, ok := strings.Cut(value, "="); ok && pathShaped(rest) &&
-				!UnderRoots(rest, roots) {
-				return false
-			}
-			continue
-		}
-		if strings.HasPrefix(value, "-") {
-			if strings.Contains(value, "/") {
-				return false
-			}
-			continue
-		}
-		if pathShaped(value) && !UnderRoots(value, roots) {
+		if !gitOperandInRoots(value, dir, roots) {
 			return false
 		}
 	}
 	return true
+}
+
+// gitOperandInRoots reports whether one argument of a read-only git call stays
+// under roots. `--` is skipped; any `..` and a short option carrying a path are
+// refused; a long option's `=value` and every positional operand must resolve
+// under roots.
+func gitOperandInRoots(value string, dir string, roots []string) bool {
+	if value == "--" {
+		return true
+	}
+	if hasDotDot(value) || strings.HasPrefix(value, "..") {
+		return false
+	}
+	if strings.HasPrefix(value, "--") {
+		_, rest, ok := strings.Cut(value, "=")
+		if !ok || rest == "" {
+			return true
+		}
+		return operandInRoots(rest, dir, roots)
+	}
+	if strings.HasPrefix(value, "-") {
+		return !strings.Contains(value, "/")
+	}
+	return operandInRoots(value, dir, roots)
+}
+
+// operandInRoots reports whether an operand resolves under one of roots: an
+// absolute or `~` operand directly, and a relative operand joined with dir — the
+// `-C` operand, or the validated cwd when no `-C` is given. Without a base
+// directory there is nothing to resolve against, so a relative operand is refused.
+func operandInRoots(value string, dir string, roots []string) bool {
+	if pathShaped(value) {
+		return UnderRoots(value, roots)
+	}
+	if dir == "" {
+		return false
+	}
+	return UnderRoots(filepath.Join(dir, value), roots)
 }
 
 // pathShaped reports whether value names an absolute or home-relative path.
@@ -438,4 +462,88 @@ func worktreePathsInRoots(args []string, dir string, roots []string) bool {
 		return WriteTargetUnderRoots(target, roots) || TmpTarget(target)
 	}
 	return false
+}
+
+// GitCheckoutAllows reports whether the invocation is a PATH RESTORE:
+// `git -C <root> checkout [<commit-ish>] -- <paths>`.
+//
+// The 2026-12-09 firing's new top-5 key was `git checkout` (27 single-command
+// prompts in one week, every one a path restore), and the rules keep a path
+// restore legal while a branch SWITCH in a main checkout is forbidden. Bounded so
+// it can never switch a branch: a `--` separator is REQUIRED (a branch switch never
+// carries one), at most one commit-ish may precede it (restoring paths from
+// HEAD/<sha>/<remote-ref>/--theirs/--ours), and -b/-B/--orphan/-p/--patch/-m are
+// refused. Pathspecs may not start with `-`, be absolute, or contain a `..`
+// segment. Same roots as the sibling write guards (realpath-resolved under
+// ~/Documents/workspaces or ~/.claude; Obsidian excluded).
+func GitCheckoutAllows(values []string, roots []string) bool {
+	if len(values) < 4 || values[0] != "-C" || values[1] == "" || !UnderRoots(values[1], roots) {
+		return false
+	}
+	if values[2] != "checkout" {
+		return false
+	}
+	sep := indexOfValue(values[3:], "--")
+	if sep < 0 {
+		return gitCheckoutSideAllows(values[3:]) // conflict-side restore / no separator
+	}
+	before, paths := values[3:3+sep], values[4+sep:]
+	if len(paths) == 0 || len(before) > 1 {
+		return false // at most one commit-ish
+	}
+	if len(before) == 1 && !gitCheckoutRefOK(before[0]) {
+		return false
+	}
+	for _, path := range paths {
+		if !gitCheckoutPathOK(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// gitCheckoutSideAllows reports whether the invocation is the no-separator
+// conflict-side restore `git checkout --theirs|--ours <paths>`. The flag is a
+// conflict-side selector, never a branch name, so it cannot switch a branch.
+func gitCheckoutSideAllows(rest []string) bool {
+	if len(rest) < 2 || (rest[0] != "--theirs" && rest[0] != "--ours") {
+		return false
+	}
+	for _, path := range rest[1:] {
+		if !gitCheckoutPathOK(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// indexOfValue returns the index of want in values, or -1.
+func indexOfValue(values []string, want string) int {
+	for i, value := range values {
+		if value == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// gitCheckoutRefOK reports whether the single commit-ish before `--` is a restore
+// source: a ref, a commit, HEAD, --theirs or --ours — never a branch-switch flag.
+func gitCheckoutRefOK(ref string) bool {
+	if strings.HasPrefix(ref, "-") && ref != "--theirs" && ref != "--ours" {
+		return false // -b/-B/--orphan/-p/--patch/-m refused
+	}
+	return !gitBadArg.MatchString(ref)
+}
+
+// gitCheckoutPathOK reports whether one pathspec after `--` is a relative path
+// inside the repo: not empty, not an option, not absolute, and no `..` segment.
+func gitCheckoutPathOK(path string) bool {
+	if path == "" || strings.HasPrefix(path, "-") || strings.HasPrefix(path, "/") {
+		return false
+	}
+	if hasDotDot(path) {
+		return false // no escape above the repo root
+	}
+	return !gitBadArg.MatchString(path)
 }

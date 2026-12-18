@@ -3,7 +3,7 @@ name: fleet-round
 description: Run the machine half of ONE fleet round — read the router's step files yourself, run the sweep, the drive leg and the own-parks leg, persist the snapshot, and return the ≤ 1 KB verdict hand-back plus the payload path. Dispatched by router row 1 of /supervisor:fleet-drive. The manager keeps only the re-arm, the operator-facing rows, the round tail and the printing of the render.
 model: sonnet
 tools: Read, Bash, Write, Task, Skill, SendMessage, ListAgents, mcp__supervisor__list_agents, mcp__supervisor__agent_status, mcp__supervisor__pending_permissions, mcp__supervisor__spawn_agent, mcp__supervisor__answer_permission
-allowed-tools: Bash(python3:*), Bash(attention-controller-board-count:*), Bash(date:*), Bash(vault-cli:*), Bash(ls:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(grep:*), Bash(pgrep:*), Bash(gh:*), Bash(git log:*), Bash(wezterm cli list:*), mcp__supervisor__list_agents, mcp__supervisor__agent_status, mcp__supervisor__pending_permissions, mcp__supervisor__spawn_agent, mcp__supervisor__answer_permission
+allowed-tools: Bash(fleet-board:*), Bash(claude-wrapper:*), Bash(python3:*), Bash(curl:*), Bash(jq:*), Bash(attention-controller-board-count:*), Bash(attention-controller-store:*), Bash(attention-controller-census-manager-mode:*), Bash(date:*), Bash(vault-cli:*), Bash(ls:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(grep:*), Bash(pgrep:*), Bash(gh:*), Bash(git log:*), mcp__supervisor__list_agents, mcp__supervisor__agent_status, mcp__supervisor__pending_permissions, mcp__supervisor__spawn_agent, mcp__supervisor__answer_permission
 color: yellow
 ---
 
@@ -103,7 +103,7 @@ once, reading its step file yourself:
 | 9 | Verify a named cause | `steps/cause-verify.md` |
 | 10 | Escalate — render the material and route it; row 11 asks | `steps/escalate.md` |
 | 12 | Covered-subject invariant — when a covered subject's manager is live | `steps/covered-subject-invariant.md` |
-| 15 | Readings — every round, with an advisory digest line; never skipped | `steps/readings.md` |
+| 15 | Readings — the gate decides; on NOCHANGE every reading skips except the next-focus consume and block | `steps/readings.md` |
 | 16 | Flagged batch card — every round; one card for the approval-only rows, never an approval | `steps/flagged-batch-card.md` |
 | 16b | Flagged drive — every round, after row 16; one card for the blocked rows' blockers. On an ANSWERED card it approves the confirmed `approve` rows and appends every confirmed row to `flagged-drive/to-open.txt`; it never opens — the manager's round tail does | `steps/flagged-drive.md` |
 | 18 | Persist — only when the snapshot path is missing or its write failed | `steps/persist.md` |
@@ -120,7 +120,7 @@ the difference is `sweep_seconds`, the sweep leg's **dispatch-to-return** wall c
 it and carry it on the hand-back:
 
 ```bash
-python3 "$P/manager-receipt.py" --sweep-seconds <n> --subject "Fleet Manager" --branch fleet
+claude-wrapper manager-receipt --sweep-seconds <n> --subject "Fleet Manager" --branch fleet
 ```
 
 ⚠️ **Never a single pass's duration, and never `0` when the dispatch failed** — omit the
@@ -135,7 +135,7 @@ names the leg that spent it.
 before waiting on one that has not returned, run:
 
 ```bash
-python3 "$P/manager-receipt.py" --budget --subject "Fleet Manager" --branch fleet
+claude-wrapper manager-receipt --budget --subject "Fleet Manager" --branch fleet
 ```
 
 **Exit 0** prints the time left — dispatch the next leg. **Exit 14** means the round's own
@@ -190,7 +190,7 @@ to the payload paths the step files name. You hand back **only** the verdict sum
 **Before your turn ends, and after the payloads are written**, write the round's hand-back:
 
 ```bash
-python3 "$P/manager-receipt.py" --handback --subject "Fleet Manager" --branch fleet \
+claude-wrapper manager-receipt --handback --subject "Fleet Manager" --branch fleet \
   --round "<the round id from <inputs>>" \
   --text "fleet round <round id> — machine half summary"
 ```
@@ -203,7 +203,7 @@ successor's tail would find one and close early — recording a window far short
 round it names. Your round is the one in `<inputs>`; a receipt that has moved on is
 somebody else's round.
 
-⚠️ **This file is not decoration — it is what lets the round close.** `manager-receipt.py
+⚠️ **This file is not decoration — it is what lets the round close.** `manager-receipt
 --finish` refuses with exit 13 while it is absent, and the next firing's `--start` treats the
 round as IN FLIGHT and absorbs itself. A delegate that ends without writing it leaves the
 loop wedged until someone closes it by hand, with a recorded reason.

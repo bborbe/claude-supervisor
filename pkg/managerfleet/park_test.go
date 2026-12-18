@@ -320,10 +320,9 @@ var _ = Describe("Parker", func() {
 	// although the drive admits it and so it IS driven.
 	It("does not park the stood-down row", func() {
 		f := newFleet()
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 		rig := newParkRig(f)
 		rig.drive("s-stopped")
 
@@ -749,7 +748,7 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 	It("posts the card as an ack for the manager's session", func() {
 		scripts := &fakeScripts{}
-		poster := managerfleet.NewScriptCardPoster(scripts, "python3", "/scripts/attention-ask.py")
+		poster := managerfleet.NewScriptCardPoster(scripts, "/scripts/attention-ask")
 
 		err := poster.Post(ctx, managerfleet.ParkCard{
 			DedupKey: "manager-park-goal--waiting-goal-abc", Payload: "parked 3 times", SessionID: "s-wait",
@@ -757,9 +756,9 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 		Expect(err).To(BeNil())
 		Expect(scripts.runs).To(Equal([]scriptRun{{
-			name: "python3",
+			name: "/scripts/attention-ask",
 			args: []string{
-				"/scripts/attention-ask.py", "post",
+				"post",
 				"--dedup-key", "manager-park-goal--waiting-goal-abc",
 				"--payload", "parked 3 times",
 				"--mechanism", "ack",
@@ -771,7 +770,7 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 	It("reports a card the board refused", func() {
 		scripts := &fakeScripts{result: pkg.ScriptResult{ExitCode: 2, Stdout: "REFUSED: no store\n"}}
-		poster := managerfleet.NewScriptCardPoster(scripts, "python3", "/scripts/attention-ask.py")
+		poster := managerfleet.NewScriptCardPoster(scripts, "/scripts/attention-ask")
 
 		err := poster.Post(ctx, managerfleet.ParkCard{DedupKey: "k", Payload: "p", SessionID: "s"})
 

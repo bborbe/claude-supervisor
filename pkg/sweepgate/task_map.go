@@ -115,9 +115,9 @@ func TaskFromRow(row TaskRow) Task {
 //
 // The frontmatter is the YAML map the record endpoint serves, not the raw text,
 // so every list-valued field arrives already decoded and every name has to be
-// reduced the way FMWikilinks reduces it — see WikilinkTarget, the map-side twin
-// of that per-entry handling. A raw map read would compare `[[Name]]` against
-// `Name`, match nothing, and drop every row.
+// reduced the way the raw-text reader reduces it — see WikilinkTarget, the
+// map-side twin of that per-entry handling. A raw map read would compare
+// `[[Name]]` against `Name`, match nothing, and drop every row.
 //
 // name is the page's filename without `.md` (see TaskRow.Name).
 func TaskFromPage(name string, frontmatter map[string]any, body string, mtime time.Time) Task {
@@ -257,7 +257,18 @@ func mapEntries(value any) []map[string]any {
 }
 
 // mapWikilinks returns every entry under key reduced to the name it names.
+//
+// A scalar value is a shape the vault writes as well as a list: `goals:
+// '[[Name]]'` decodes to a plain string, and reading only []any/[]string drops
+// every goal on such a page — the map-side twin of the text reader's
+// quoted-scalar branch.
 func mapWikilinks(frontmatter map[string]any, key string) []string {
+	if scalar, ok := frontmatter[key].(string); ok {
+		if found := wikilinkRe.FindAllStringSubmatch(scalar, -1); len(found) > 0 {
+			return collectGroups(found)
+		}
+		return splitScalarList(scalar)
+	}
 	entries := mapStrings(frontmatter[key])
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -270,10 +281,17 @@ func mapWikilinks(frontmatter map[string]any, key string) []string {
 
 // mapList returns every entry under key as a plain name.
 //
-// It mirrors FMList, whose block-list branch strips the quotes and the wikilink
-// brackets and then unescapes apostrophes; the decoded map has already lost the
-// quotes, so only the bracket and escape handling remains.
+// It mirrors the text reader's list branch, which strips the quotes and the
+// wikilink brackets and then unescapes apostrophes; the decoded map has already
+// lost the quotes, so only the bracket and escape handling remains. A scalar
+// value (`blocked_by: '[[Name]]'`) is handled the same way.
 func mapList(frontmatter map[string]any, key string) []string {
+	if scalar, ok := frontmatter[key].(string); ok {
+		if found := wikilinkRe.FindAllStringSubmatch(scalar, -1); len(found) > 0 {
+			return collectGroups(found)
+		}
+		return splitScalarList(scalar)
+	}
 	entries := mapStrings(frontmatter[key])
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {

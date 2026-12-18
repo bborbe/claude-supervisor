@@ -47,7 +47,7 @@ would be a second reader of the same predicate, and it would race `vault-cli` an
 ⚠️ **The census decides which rows are blocked; the pages only decide the action.** `GET
 /api/1.0/openable` (`pkg/openable.go`) runs the flagged tick's own decision, so the population cannot
 drift from the classifier. The census carries no `status` or `approved_at` and lists flagged rows
-only, so `scripts/flagged-blockers.py` reads each blocker's page through vault-api, and the wrapper's
+only, so `claude-wrapper flagged-blockers` reads each blocker's page through vault-api, and the wrapper's
 liveness endpoint for its recorded session, to choose the action and to follow the blocker's own
 `blocked_by` to the end of its chain. That is not a second reader of the blocked predicate: nothing
 here re-decides whether a flagged row is blocked.
@@ -65,7 +65,7 @@ from the card.
 
 ## The actions
 
-One per listed blocker, chosen by `scripts/flagged-blockers.py` (`action_for`):
+One per listed blocker, chosen by `claude-wrapper flagged-blockers` (`action_for`):
 
 | Action | When | What the round does |
 |---|---|---|
@@ -100,7 +100,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
    ```bash
    STATE_DIR="${XDG_STATE_HOME:-$HOME/.claude/state}/flagged-drive"
    mkdir -p "$STATE_DIR"
-   python3 "$P/flagged-blockers.py" act --state-dir "$STATE_DIR" --attention-ask "$P/attention-ask.py"
+   claude-wrapper flagged-blockers act --state-dir "$STATE_DIR" --attention-ask "$P/attention-ask"
    ```
 
    Every card this step posted is stored as `<stem>.item` beside the plan it was posted from
@@ -145,7 +145,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 
    ```bash
    rm -f /tmp/flagged-plan.json
-   python3 "$P/flagged-blockers.py" classify --census /tmp/flagged-openable.json --out /tmp/flagged-plan.json \
+   claude-wrapper flagged-blockers classify --census /tmp/flagged-openable.json --out /tmp/flagged-plan.json \
      || { echo "flagged drive: classify failed — no card"; exit 0; }
    ```
 
@@ -160,8 +160,8 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 3. **Route every non-operator row, then dedup each operator row on its own.**
 
    ```bash
-   python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part routing > /tmp/flagged-routing.json
-   python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part render
+   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part routing > /tmp/flagged-routing.json
+   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part render
    ```
 
    The `render` part prints the round's one line — `flagged drive: N operator card(s), O open
@@ -191,7 +191,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
      written on first sight, keyed on the row itself:
 
      ```bash
-     python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part checks > /tmp/flagged-checks.txt
+     claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part checks > /tmp/flagged-checks.txt
      # The marker is keyed on `vault|name` ONLY — never on the `why` text. The reason is a
      # classification detail that can change between rounds while the row is still unresolved,
      # and keying on it would reset the two-round count every time the wording moved.
@@ -208,7 +208,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
        [ -n "$name" ] || continue
        MARK="$STATE_DIR/check-$(printf '%s|%s' "$vault" "$name" | shasum -a 256 | cut -c1-16).seen"
        if [ -f "$MARK" ]; then
-         OUT=$(python3 "$P/attention-ask.py" post --producer-kind manager \
+         OUT=$(attention-ask post --producer-kind manager \
            --dedup-key "flagged-check-row:$(printf '%s|%s' "$vault" "$name" | shasum -a 256 | cut -c1-16)" \
            --payload "$name — check: $why. This row has been unresolved for two rounds; read it by hand and resolve it." \
            --risk routine)
@@ -233,7 +233,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 4. **Post ONE card per `approve` / `decide` row.**
 
    ```bash
-   python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part rowcards > /tmp/flagged-rowcards.jsonl
+   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part rowcards > /tmp/flagged-rowcards.jsonl
    while IFS= read -r row; do
      # ONE interpreter per row, not six: every field the loop needs — key, liveness ref,
      # recommendation, payload, the stored one-row plan and the option labels — comes back in a
@@ -260,7 +260,7 @@ fields = [r["dedup_key"], r["liveness_ref"], r["recommend"], r["payload"],
 sys.stdout.write("\0".join(fields) + "\0")')
      STEM="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16)"
      [ -f "$STEM.acted" ] && continue
-     OUT=$(python3 "$P/attention-ask.py" post \
+     OUT=$(attention-ask post \
        --producer-kind manager \
        --dedup-key "$KEY" \
        --payload "$PAY" \

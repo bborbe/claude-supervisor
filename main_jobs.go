@@ -17,12 +17,15 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
@@ -354,9 +357,9 @@ func splitSessions(value string) []string {
 // per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
 // tick|invariant`) admit exactly the managers the daemon admits. A manual check
 // that answered differently from the running gate would be worse than no check.
-// newWakeFunc builds the sweep gate's wake from the ported decision. The guard stays
-// an exec: `pane-wake-guard.py` is its own port, the same class as the three probes the
-// keeper still runs.
+// newWakeFunc builds the sweep gate's wake from the ported decision. The guard runs
+// in-process (`runWakeGuard` in `pkg/liveness_wake_wiring.go`), the same as the wake
+// decision itself — `pane-wake-guard.py` is deleted.
 func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) string {
 	home, _ := os.UserHomeDir()
 	return pkg.NewWakeFunc(pkg.WakeWiring{
@@ -366,9 +369,8 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 			pkg.DefaultSessionMarkerDir, home),
 		SessionsDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionsRegistryDirEnv,
 			pkg.DefaultSessionsRegistryDir, home),
-		Vault:       *flags.vault,
-		WeztermBin:  pkg.DefaultWeztermBin,
-		GuardScript: pkg.SupervisorScriptsDir + "/pane-wake-guard.py",
+		Vault:      *flags.vault,
+		WeztermBin: pkg.DefaultWeztermBin,
 	})
 }
 
@@ -407,7 +409,7 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		vaults, vaultNameForPath(vaults, resolved.Vault), resolved.SessionProjectDir,
 	)
 	resolved.SnapshotQuarantined = snapshotQuarantinedCard(managerfleet.NewScriptCardPoster(
-		pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
+		pkg.ExecScriptRunner{}, expandHome(*attentionAskBinFlag),
 	))
 	return resolved
 }
@@ -464,7 +466,9 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(),
+		registry,
+		newVaultAPILister(),
+		vaultAPI,
 		sweepgate.Config{
 			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
 			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
@@ -513,7 +517,7 @@ func mountManagerDrive(
 		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
 		Closer: managerfleet.NewInProcessCloser(closeDeps),
 		Cards: managerfleet.NewScriptCardPoster(
-			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
+			pkg.ExecScriptRunner{}, expandHome(*attentionAskBinFlag),
 		),
 	}
 	rosterServer.Park = parker
@@ -528,6 +532,10 @@ func mountManagerDrive(
 	// OperatorStopCloser is the permissive closer: a stop ends a live session on a
 	// page that stays live, so it skips the task gate the plain closer applies.
 	// Contract: docs/stop-endpoint.md.
+	// The registry terminator is shared by the terminate route and the stop's
+	// force path: the second press on Force Close SIGTERMs a non-child session
+	// through it, with the same identity check a take-over gets.
+	terminator := sessionterminate.New(sessionterminate.ProcessSignaler{})
 	stopper := &managerfleet.Stopper{
 		Driver:             driver,
 		VaultCLI:           pkg.ExecCommandRunner{},
@@ -536,6 +544,7 @@ func mountManagerDrive(
 		Children:           children,
 		Registry:           registry,
 		LiveWorkers:        liveWorkers,
+		Terminator:         terminator,
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
@@ -544,9 +553,7 @@ func mountManagerDrive(
 	// deliberately NOT the stop route above — a stop clears a page's `running` and
 	// its close refuses a mid-turn or gate-held child, while a take-over exists to
 	// reach exactly those. Contract: docs/terminate-endpoint.md.
-	mux.Handle("/api/1.0/terminate", handler.Terminate(
-		sessionterminate.New(sessionterminate.ProcessSignaler{}),
-	))
+	mux.Handle("/api/1.0/terminate", handler.Terminate(terminator))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `fleet-keeper` can reach the guards and the ledger write without
@@ -621,6 +628,7 @@ func startBoardDelivery(
 	decider *pkg.PermissionDecider,
 	attentionURL string,
 	sessions pkg.SessionStore,
+	taskIndexCache *fleetsessions.TaskIndexCache,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
@@ -639,10 +647,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		AnswerTier: answerTierResolver{cache: taskIndexCache},
 	}
 	go func() {
 		defer stopDelivery()
@@ -825,7 +830,8 @@ func startAdoptTick(
 		Claims:   pkg.NewFileClaimStore("", now),
 		Subjects: pkg.NewFileSubjectReader(
 			expandHome("~/.claude/state/worker-manager"),
-			expandHome("~/.claude/state/sweep-gate"),
+			newVaultAPILister(),
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		),
 		Self: adoptSelf,
 	}
@@ -947,6 +953,8 @@ func startTabRecordWriter(
 func startDaemonJobs(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
+	registry pkg.SessionRegistry,
+	heartbeats pkg.HeartbeatReader,
 	sweepGate sweepGateFlags,
 	census sessionCensusFlags,
 	censusDaily sessionCensusDailyFlags,
@@ -968,7 +976,7 @@ func startDaemonJobs(
 	// it is the only thing that expires an item.
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
 	// The per-minute session census. One goroutine, every read bounded.
-	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime())
+	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime(), supervisor, registry, heartbeats)
 	// The day-end idle census. One goroutine, sequential, every read bounded.
 	go startSessionCensusDaily(ctx, censusDaily, libtime.NewCurrentDateTime())
 }
@@ -980,8 +988,9 @@ func startDaemonJobs(
 // disables it.
 func startSessionCensus(
 	ctx context.Context, flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
 ) {
-	tick := newSessionCensusTick(flags, now)
+	tick := newSessionCensusTick(flags, now, supervisor, registry, heartbeats)
 	if tick == nil {
 		log.Printf("session census disabled (--session-census-interval=%s)", *flags.interval)
 		return
@@ -1036,11 +1045,8 @@ func newSessionCensusDailyTickWith(
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Activity: sessioncensus.ActivityReader{
-			Script: expandHome("~/.local/bin/session-activity.py"),
-			Runner: sessioncensus.ExecCommandRunner{},
-		},
-		Closer: sessioncensus.CloserReader{},
+		Activity: sessioncensus.ActivityReader{},
+		Closer:   sessioncensus.CloserReader{},
 		Writer: sessioncensus.DailyWriter{
 			Path:    expandHome(*flags.goal),
 			TempDir: expandHome("~/.claude/state/idle-census"),
@@ -1092,11 +1098,12 @@ type sessionCensusDeps struct {
 // the interval disables it. Split out so the wiring is testable.
 func newSessionCensusTick(
 	flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
 ) *sessioncensus.Tick {
 	if *flags.interval <= 0 {
 		return nil
 	}
-	return newSessionCensusTickWith(flags, now, sessionCensusDeps{})
+	return newSessionCensusTickWith(flags, now, supervisor, registry, heartbeats, sessionCensusDeps{})
 }
 
 // newSessionCensusTickWith builds the production tick with optional overrides.
@@ -1108,6 +1115,9 @@ func newSessionCensusTick(
 func newSessionCensusTickWith(
 	flags sessionCensusFlags,
 	now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister,
+	registry pkg.SessionRegistry,
+	heartbeats pkg.HeartbeatReader,
 	deps sessionCensusDeps,
 ) *sessioncensus.Tick {
 	tick := &sessioncensus.Tick{
@@ -1117,12 +1127,22 @@ func newSessionCensusTickWith(
 			Now:      now,
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
-		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
-		Kills: func() *int {
-			return sessioncensus.StartupKills(
-				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
-			)
+		// The fleet family is read in-process from the Go flagged-rows source —
+		// no `python3 scripts/flagged-rows.py --json --no-pane` subprocess.
+		Fleet: &sessioncensus.FleetReader{
+			Now: now,
+			Rows: censusFleetRows{
+				Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+				Supervisor: supervisor,
+				Heartbeats: heartbeats,
+				Registry:   registry,
+				Now:        now,
+				Waits:      &censusWaitReader{now: now},
+			},
 		},
+		// The startup-kill counter reads the wrapper log incrementally: only the
+		// bytes appended since the previous tick are parsed, not the whole log.
+		KillsPath: expandHome("~/Library/Logs/claude-wrapper/stderr.log"),
 		Pusher: sessioncensus.PushgatewayPusher{
 			URL: *flags.pushgateway,
 			Credentials: sessioncensus.TeamVaultCredentials{
@@ -1167,6 +1187,145 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	if deps.Buffer != nil {
 		tick.Buffer = deps.Buffer
 	}
+}
+
+// censusFleetRows reads the session census' fleet rows from the Go
+// flagged-rows source, so the census no longer execs scripts/flagged-rows.py.
+type censusFleetRows struct {
+	Client     pkg.VaultAPIClient
+	Supervisor pkg.ChildLister
+	Heartbeats pkg.HeartbeatReader
+	Registry   pkg.SessionRegistry
+	Now        libtime.CurrentDateTimeGetter
+	// Waits reads the declared-wait session-id set; nil uses a reader built for
+	// this call (the production wiring shares one across ticks).
+	Waits *censusWaitReader
+}
+
+// Rows reads the eligible flagged rows with the declared-wait park signal
+// wired, so a parked row classifies `parked` exactly as the Python classifier
+// did with --no-pane.
+//
+// A row carrying RowError — its own page could not be read — is skipped: the
+// source leaves its Branch empty, and the census classifier would reject the
+// empty branch as outside its state map, blanking the whole fleet family. The
+// Python classifier dropped unreadable pages too.
+//
+// A row that is unflagged or future-deferred is skipped as well: the retired
+// Python classifier's eligible() emitted only flagged, due rows for every kind
+// (`not flagged` / `deferred` were skipped), while the vault-api source also
+// returns unflagged in_progress goals/topics and running rows. Keeping the
+// filter here holds the published coverage metric to the same row population.
+func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
+	reader := c.Waits
+	if reader == nil {
+		reader = &censusWaitReader{now: c.Now}
+	}
+	parked := reader.wait(ctx)
+	rows, err := pkg.VaultAPIFlaggedRowsSource{
+		Client:     c.Client,
+		Supervisor: c.Supervisor,
+		Heartbeats: c.Heartbeats,
+		Registry:   c.Registry,
+		Now:        c.Now,
+		Parked:     func(sessionID string) bool { return parked[sessionID] },
+	}.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]pkg.FlaggedRow, 0, len(rows))
+	for _, row := range rows {
+		if row.RowError != "" {
+			continue
+		}
+		if !row.Flag || row.Deferred {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept, nil
+}
+
+// censusWaitReader reads the declared-wait session-id set for the census with
+// at most one read in flight. DeclaredWaitIDs takes no context and its cost
+// grows with the append-only attention logs, so a slow store must not stack one
+// abandoned reader per 60 s tick behind the fleet-rows bound: a caller arriving
+// while a read runs joins it instead of starting another, and on a context
+// deadline the last completed set is returned.
+type censusWaitReader struct {
+	// read returns the declared-wait session ids; nil uses
+	// declaredwait.DeclaredWaitIDs.
+	read func(declaredwait.Config) []string
+	// now supplies the clock for the config.
+	now libtime.CurrentDateTimeGetter
+
+	mu       sync.Mutex
+	ids      map[string]bool
+	inflight chan struct{}
+}
+
+// wait returns the declared-wait set. When ctx expires before the read
+// finishes it returns the last completed set (empty when none has completed)
+// rather than failing the whole fleet family.
+func (r *censusWaitReader) wait(ctx context.Context) map[string]bool {
+	r.mu.Lock()
+	if done := r.inflight; done != nil {
+		last := r.ids
+		r.mu.Unlock()
+		select {
+		case <-done:
+			return r.current()
+		case <-ctx.Done():
+			return orEmptySet(last)
+		}
+	}
+	done := make(chan struct{})
+	r.inflight = done
+	read := r.read
+	if read == nil {
+		read = declaredwait.DeclaredWaitIDs
+	}
+	cfg := declaredwait.Config{}
+	if r.now != nil {
+		cfg.Now = r.now.Now().Time()
+	}
+	go func() {
+		list := read(cfg)
+		ids := make(map[string]bool, len(list))
+		for _, sid := range list {
+			ids[sid] = true
+		}
+		r.mu.Lock()
+		r.ids = ids
+		r.inflight = nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	r.mu.Unlock()
+	select {
+	case <-done:
+		return r.current()
+	case <-ctx.Done():
+		r.mu.Lock()
+		last := r.ids
+		r.mu.Unlock()
+		return orEmptySet(last)
+	}
+}
+
+// current returns the last completed set under the lock.
+func (r *censusWaitReader) current() map[string]bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return orEmptySet(r.ids)
+}
+
+// orEmptySet normalises a nil set to an empty map.
+func orEmptySet(ids map[string]bool) map[string]bool {
+	if ids == nil {
+		return map[string]bool{}
+	}
+	return ids
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.

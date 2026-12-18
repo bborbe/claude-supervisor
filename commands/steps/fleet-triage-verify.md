@@ -10,13 +10,13 @@ When: every run — the last step, always
 
 ```bash
 mkdir -p ~/.claude/state/fleet-triage
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py" --json > ~/.claude/state/fleet-triage/after-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json
+fleet-board --json > ~/.claude/state/fleet-triage/after-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json
 echo "EXIT=$?"
 ```
 
 ⚠️ **A non-zero exit or unparseable JSON here is a hard stop, exactly as in Step 1 — and it is
 worse here, because this is the sweep that certifies the run.** The redirect truncates the
-target **before** `python3` runs, so a failed re-sweep leaves an empty or partial file, not the
+target **before** `fleet-board` runs, so a failed re-sweep leaves an empty or partial file, not the
 previous snapshot — and the delta then compares against nothing while the verdict block prints
 `✅ Fleet is moving`. If `EXIT` is non-zero or
 the file will not parse, print `⚠️ verify sweep failed — the run is unverified, not clean` and
@@ -54,15 +54,15 @@ The two counters beyond `stuck` are the ones this command previously could not s
 - **`uncarded` (`u`)** — OPERATOR rows with **no open card** at the end of the run. Check each
   row by listing its card files and polling the **`item_id` each record carries** —
   `ls ~/.claude/state/attention/<session-id>*.open.json`, then read `item_id` from each match
-  and `attention-ask.py poll <item_id>`. ⚠️ **Poll the `item_id`, never the dedup key** —
-  `poll` takes an item id only (`scripts/attention-ask.py:1276-1277`), and a dedup key passed in
+  and `attention-ask poll <item_id>`. ⚠️ **Poll the `item_id`, never the dedup key** —
+  `poll` takes an item id only, and a dedup key passed in
   its place resolves to nothing, which reads as "no card" for a row that is carded. Anything not
   `OPEN`/`ANSWERED` is uncarded. A non-zero `u` means the operator is waiting on questions they
   cannot see.
 - **`finished-but-open` (`f`)** — sessions whose 3.1 evidence holds but which are **still
   live**: the close refused, or the headless branch was skipped. Measured 2026-10-29: five
   such workers had been alive 2 h–13 h, each counted as a healthy idle session on every sweep.
-  Every one of these is a `close-worker.py` refusal that was reported as a skip instead of
+  Every one of these is a `close-worker` refusal that was reported as a skip instead of
   being taken to the headless branch.
 
 ⚠️ **`u` and `f` are computed from a fresh read, never carried forward from the act phase.** A
@@ -106,7 +106,7 @@ become an OPERATOR card and appears there instead. That is why the row carries n
 own: the record, not the count, is what makes it legitimate.
 
 **A STUCK tab row counts as driven only on `pane:*`.** Its wake path (`commands/steps/fleet-triage-render.md`
-§ Drove) must read `pane:<resolution>`, meaning `pane-wake.py --send` returned `delivered`. A tab
+§ Drove) must read `pane:<resolution>`, meaning `claude-wrapper pane-wake --send` returned `delivered`. A tab
 row whose only action was `sendmessage` stays in `STUCK`, because that message was never read. A
 `none:<skip>` row stays STUCK unless the skip names a valid wait: `skip:operator-ask` or
 `skip:open-card` → it belongs in OPERATOR with its card; `skip:machine-wait` or

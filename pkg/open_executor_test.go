@@ -206,6 +206,7 @@ type openExecutorFixture struct {
 	// or did not — without a script.
 	answerPath     func(sessionID string) (bool, string)
 	answerPathCall int
+	pages          *executorFakePages
 	executor       OpenExecutor
 }
 
@@ -215,7 +216,7 @@ func newOpenExecutorFixture() *openExecutorFixture {
 		Name:            "v1",
 		Path:            dir,
 		ClaudeScript:    "/scripts/cc-v1",
-		ManagerLauncher: "/scripts/mgr",
+		ManagerLauncher: testManagerLauncher(),
 	}
 	f := &openExecutorFixture{
 		dir:      dir,
@@ -235,6 +236,7 @@ func newOpenExecutorFixture() *openExecutorFixture {
 		scripts:   openProbeScripts(),
 		logs:      &logCapture{},
 		park:      &fakeParkReader{},
+		pages:     &executorFakePages{dir: dir},
 	}
 	f.answerPath = func(string) (bool, string) {
 		f.answerPathCall++
@@ -247,6 +249,7 @@ func newOpenExecutorFixture() *openExecutorFixture {
 func (f *openExecutorFixture) deps() OpenExecutorDeps {
 	return OpenExecutorDeps{
 		Vaults:          f.vaults,
+		Pages:           f.pages,
 		Registry:        f.registry,
 		Panes:           f.joiner,
 		RoleMap:         f.roleMap,
@@ -708,12 +711,12 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		gomega.Expect(verdict.Message).To(gomega.ContainSubstring("completed"))
 		gomega.Expect(supervisor.spawned).To(gomega.BeEmpty())
 
-		// manager-launcher.py refuses.
+		// manager-launcher resolution refuses (the Go home of manager-launcher.py).
 		f = newOpenExecutorFixture()
+		f.vaults.vaults[0].ManagerLauncher = "/nonexistent/missing"
 		tabs := &fakeTabClient{}
 		scripts := &fakeScriptRunner{results: map[string]ScriptResult{
-			openAnswerPathScript:           {ExitCode: 0},
-			"/scripts/manager-launcher.py": {ExitCode: 1, Stderr: "unsafe launcher: x\n"},
+			openAnswerPathScript: {ExitCode: 0},
 		}}
 		opener := &openTabOpener{
 			tabs:                  tabs,
@@ -732,7 +735,7 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		verdict = NewOpenExecutor(deps).
 			OpenRequest(ctx, []OpenRow{{Kind: OpenKindGoal, Vault: "v1", Name: "G"}}, "caller-1")[0]
 		gomega.Expect(verdict.Reason).To(gomega.Equal(OpenReasonSpawnRefused))
-		gomega.Expect(verdict.Message).To(gomega.Equal("unsafe launcher: x"))
+		gomega.Expect(verdict.Message).To(gomega.Equal("launcher /nonexistent/missing (manager-default) does not exist"))
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 
@@ -913,3 +916,146 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})
 })
+
+// executorFakePages stands in for vault-api's vault-scoped list and record
+// endpoints, serving the pages the fixture writes. `override` replaces a kind's
+// rows, which is how a spec makes the index disagree with the disk.
+type executorFakePages struct {
+	dir      string
+	override map[string][]VaultAPIRow
+	err      error
+}
+
+func (p *executorFakePages) ListVault(
+	_ context.Context,
+	kind, _ string,
+) ([]VaultAPIRow, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	if rows, ok := p.override[kind]; ok {
+		return rows, nil
+	}
+	folder, ok := executorFolderFor(kind)
+	if !ok {
+		return nil, nil
+	}
+	entries, readErr := os.ReadDir(filepath.Join(p.dir, folder))
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return nil, nil
+		}
+		// A folder the index cannot list is an OUTAGE, never "no rows": the caller
+		// must report the row unreadable rather than create a duplicate of a page
+		// that is there.
+		return nil, readErr
+	}
+	rows := make([]VaultAPIRow, 0, len(entries))
+	for _, entry := range entries {
+		title := strings.TrimSuffix(entry.Name(), ".md")
+		if title == entry.Name() {
+			continue
+		}
+		raw, entryErr := os.ReadFile(filepath.Join(p.dir, folder, entry.Name()))
+		if entryErr != nil {
+			if os.IsNotExist(entryErr) {
+				continue
+			}
+			// Same rule for one unreadable page: a broken page must stay
+			// row-unreadable, not read as a missing row.
+			return nil, entryErr
+		}
+		rows = append(rows, executorRowFromPage(title, string(raw)))
+	}
+	return rows, nil
+}
+
+func (p *executorFakePages) Page(
+	_ context.Context,
+	kind, id, _ string,
+) (VaultAPIPage, error) {
+	if p.err != nil {
+		return VaultAPIPage{}, p.err
+	}
+	folder, ok := executorFolderFor(kind)
+	if !ok {
+		return VaultAPIPage{}, nil
+	}
+	raw, readErr := os.ReadFile(filepath.Join(p.dir, folder, id+".md"))
+	if readErr != nil {
+		return VaultAPIPage{}, nil
+	}
+	return VaultAPIPage{Frontmatter: executorFrontmatter(string(raw))}, nil
+}
+
+// executorRowFromPage builds the row vault-api would serve for a fixture page.
+func executorRowFromPage(title, raw string) VaultAPIRow {
+	fields := executorFrontmatter(raw)
+	running, runningSet := fields["running"]
+	return VaultAPIRow{
+		ID:         title,
+		Title:      title,
+		Vault:      "v1",
+		Status:     scalarString(fields["status"]),
+		DeferDate:  scalarString(fields["defer_date"]),
+		Flag:       fields["flag"] == true,
+		FlagSetBy:  scalarString(fields["flag_set_by"]),
+		Running:    running == true,
+		RunningSet: runningSet,
+		Stopped:    fields["stopped"] == true,
+		Role:       scalarString(fields["role"]),
+		Mode:       scalarString(fields["mode"]),
+		SessionID:  scalarString(fields["claude_session_id"]),
+		GoalLoop:   fields["goal_loop"] == true,
+		Target:     scalarString(fields["target"]),
+		Shipping:   fields["shipping"] == true,
+	}
+}
+
+// scalarString renders a parsed frontmatter value as the row's string field.
+func scalarString(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return ""
+}
+
+func executorFolderFor(kind string) (string, bool) {
+	switch kind {
+	case "task":
+		return openTaskTestFolder, true
+	case "goal":
+		return openGoalTestFolder, true
+	case "topic":
+		return openTopicTestFolder, true
+	}
+	return "", false
+}
+
+// executorFrontmatter parses the fixture's own scalar frontmatter lines.
+func executorFrontmatter(raw string) map[string]any {
+	fields := map[string]any{}
+	lines := strings.Split(raw, "\n")
+	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "---" {
+		return fields
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		trimmed := strings.Trim(strings.TrimSpace(value), `"'`)
+		switch trimmed {
+		case "true":
+			fields[strings.TrimSpace(key)] = true
+		case "false":
+			fields[strings.TrimSpace(key)] = false
+		default:
+			fields[strings.TrimSpace(key)] = trimmed
+		}
+	}
+	return fields
+}

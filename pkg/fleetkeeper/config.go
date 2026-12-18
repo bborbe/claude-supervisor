@@ -14,7 +14,7 @@
 // verdict words, exit codes, `keeper.log` line format, card dedup keys and options.
 //
 // What is still a subprocess, behind an interface: the card post/poll
-// (`attention-ask.py`), the session-liveness check (`session-liveness.py`) and the
+// (`attention-ask`), the session-liveness check (`liveness-oracle.py`) and the
 // answer-gated restart (`claude-wrapper --restart-session`, or the daemon's own
 // in-process client when the caller injects one).
 package fleetkeeper
@@ -72,10 +72,6 @@ type Config struct {
 	SessionsDir string
 	// ProjectsDir holds the transcripts.
 	ProjectsDir string
-	// ScriptsDir holds attention-ask.py and session-liveness.py.
-	ScriptsDir string
-	// Python runs those scripts.
-	Python string
 	// WrapperBin is the claude-wrapper binary the restart executes.
 	WrapperBin string
 }
@@ -101,12 +97,7 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		RegisterDir: pick([]string{"SUPERVISOR_WORKER_MANAGER_DIR", "WORKER_MANAGER_STATE_DIR"}, "~/.claude/state/worker-manager"),
 		SessionsDir: pick([]string{"SUPERVISOR_SESSIONS_DIR"}, "~/.claude/sessions"),
 		ProjectsDir: pick([]string{"SUPERVISOR_PROJECTS_DIR"}, "~/.claude/projects"),
-		ScriptsDir: pick(
-			[]string{"FLEET_KEEPER_SCRIPTS_DIR", "MANAGER_LIVENESS_SCRIPTS_DIR"},
-			"~/.claude/plugins/marketplaces/claude-supervisor/scripts",
-		),
-		Python:     pick([]string{"FLEET_KEEPER_PYTHON"}, "/opt/homebrew/bin/python3"),
-		WrapperBin: pick([]string{"CLAUDE_WRAPPER_BIN"}, "~/.local/bin/claude-wrapper"),
+		WrapperBin:  pick([]string{"CLAUDE_WRAPPER_BIN"}, "~/.local/bin/claude-wrapper"),
 	}
 }
 

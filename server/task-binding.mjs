@@ -7,7 +7,7 @@
 //
 // Measured 2026-10-05. A cluster spawn bound to a task whose owner was live displaced that
 // owner's id with the probe session's. The probe was a CLUSTER worker, which has no
-// `~/.claude/sessions/<pid>.json`, so `session-liveness.py --check` can only ever return
+// `~/.claude/sessions/<pid>.json`, so `liveness-oracle.py --check` can only ever return
 // ABSENT for it: the row was left naming a session that can never read LIVE. It survived only
 // because `metrics_sessions` still carried the real owner twice and the liveness rule is
 // "alive if ANY id in the whole set returns LIVE". That is luck, not safety — a freshly

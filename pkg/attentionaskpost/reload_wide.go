@@ -4,6 +4,8 @@
 
 package attentionaskpost
 
+import "strings"
+
 // ReloadRouteVerdict returns (refusal, note) for a card that offers /reload-plugins.
 //
 // Four outcomes:
@@ -17,6 +19,7 @@ func ReloadRouteVerdict(options []Option, payload, subject string, subjectLive *
 	if !NamesReloadRoute(options, payload) {
 		return nil, nil
 	}
+	subject = strings.TrimSpace(subject)
 	if subject == "" {
 		refusal := "--subject is required when an option or payload names /reload-plugins: " +
 			"the route rule cannot tell whether the target session is addressable without it. " +

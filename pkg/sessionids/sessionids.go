@@ -10,10 +10,10 @@
 // same shape carried by nearly every task file, which hands a task with no
 // session a phantom owner and silently drops it out of `ready-to-start`.
 //
-// ⚠️ `scripts/manager-predispatch.py` still carries its own copy of the extractor
-// for its own callers, which have not ported yet. The two are held together by
-// this package's parity fixture, captured from that Python before this command was
-// ported: the fixture is the oracle and is never regenerated from this code.
+// The manager pre-dispatch gate's extractor is `pkg/managerpredispatch`'s own
+// `sessionIDSet`; this package's parity fixture, captured from the retired Python
+// before this command was ported, remains the oracle and is never regenerated from
+// this code.
 package sessionids
 
 import (

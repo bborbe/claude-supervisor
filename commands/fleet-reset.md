@@ -2,7 +2,7 @@
 description: Clear the fleet's remembered state — stop every session, empty the five stores, and (only behind a separate opt-in) strip the task-file links a keep-alive leg resumes. The strip unlinks only a session that is positively ABSENT. Destructive; refuses without a confirm token.
 allowed-tools:
   - Read
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
 argument-hint: "--confirm fleet-reset [--dry-run] [--strip-task-links]"
 ---
 
@@ -25,7 +25,7 @@ folded into the other.
    per-store counts, each pid it would signal, and the task-file count — and changes nothing:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-reset.py --dry-run [--strip-task-links] [--task-dir "<dir>"]
+   claude-wrapper fleet-reset --dry-run [--strip-task-links] [--task-dir "<dir>"]
    ```
 
 3. **Hand the dry-run to the operator and get an explicit go-ahead for THAT plan.** A reset
@@ -36,7 +36,7 @@ folded into the other.
    deletion, and it is the literal string `fleet-reset`:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-reset.py --confirm fleet-reset [--strip-task-links] [--task-dir "<dir>"]
+   claude-wrapper fleet-reset --confirm fleet-reset [--strip-task-links] [--task-dir "<dir>"]
    ```
 
    Add `--strip-task-links` **only** when the operator asked for the task-link level. A
@@ -57,7 +57,7 @@ folded into the other.
 - **Never run the strip without an explicit request.** `--strip-task-links` is a separate
   opt-in; a state clear never implies it, and the two are reported as separate levels.
 - **The strip keeps a live session's link, by construction.** It probes each candidate's
-  `claude_session_id` through `session-liveness.py --check` and unlinks only on `ABSENT`;
+  `claude_session_id` through `liveness-oracle.py --check` and unlinks only on `ABSENT`;
   `LIVE`, `UNKNOWN`, `AMBIGUOUS` and `MALFORMED` all keep the link. Do not "finish the job"
   by hand when the run reports a `kept` line — an unreadable probe is not evidence of death.
 - **Never remove a live process's registry entry.** The script stops sessions first and

@@ -126,7 +126,7 @@ var _ = ginkgo.Describe("SessionExitFileRecorder", func() {
 	})
 
 	// SC5: the full field set AND ORDER for a signalled record with a named
-	// sender. The order is pinned because `session-exit-record.py` already emits
+	// sender. The order is pinned because the earlier Python recorder emitted
 	// `signal`/`sender` in this position, and one reader parses both families.
 	ginkgo.It("pins the field order for a signalled record with a named sender", func() {
 		line := record(ExitStatus{

@@ -193,7 +193,7 @@ elif override == "headless":
     row["headless"] = True
 rows = [row]
 # Honour the repo's wrapper-URL override, the same variable every other caller reads
-# (deliver-message.py, manager-liveness): a hardcoded origin breaks any non-default port.
+# (deliver-message, manager-liveness): a hardcoded origin breaks any non-default port.
 # It stays loopback-only — the open endpoint spawns processes, so a non-loopback origin would
 # let an env var redirect an open to another host. A redirect is refused for the same reason.
 BASE = os.environ.get("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:18090").rstrip("/")
@@ -284,6 +284,7 @@ the contract does not have.
 | `create` | `🆕 created <session_id-prefix> — <vault>/<kind> "<name>" · path <headless\|tab>` |
 | `yours` | `👤 YOURS — <name> · role: manager, nothing opened` |
 | `refused` | `⛔ REFUSED — <name> · <reason> · <message> · <remedy>` |
+| `in-progress` | `⏳ IN PROGRESS — <name> · the open outlived the 45 s budget; the daemon keeps opening it — re-run to read its live state` |
 
 Also print, per row: `role` with `role_source` when it is not `on-disk`, `mode`, and
 `mode_note` when set (a stored `interactive` on an agent row comes back

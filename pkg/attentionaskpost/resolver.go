@@ -121,7 +121,7 @@ func IterTaskFiles(root string) ([]string, error) {
 			seenAny = true
 			entries, err := os.ReadDir(dir)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			names := make([]string, 0, len(entries))
 			for _, entry := range entries {
@@ -163,7 +163,7 @@ func IterDecisionFiles(root string) ([]string, error) {
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		names := make([]string, 0, len(entries))
 		for _, entry := range entries {
@@ -182,6 +182,9 @@ func IterDecisionFiles(root string) ([]string, error) {
 // FindTaskBySession returns the path of the in-progress task of this session, or ""
 // when none matches. Unreadable task files are an error, not a skip.
 func FindTaskBySession(sessionID, root string) (string, error) {
+	if root == "" {
+		root = defaultVaultRoot()
+	}
 	files, err := IterTaskFiles(root)
 	if err != nil {
 		return "", err
@@ -264,6 +267,9 @@ func recordMatches(front map[string]string, taskName, taskID string, titleUnique
 
 // Resolve resolves the decision state for one task file.
 func Resolve(taskPath, root string) ResolverResult {
+	if root == "" {
+		root = defaultVaultRoot()
+	}
 	raw, err := os.ReadFile(taskPath)
 	if err != nil {
 		return ResolverResult{Status: StatusUnresolvable, Task: taskPath,

@@ -1,0 +1,8 @@
+[
+  {
+    "argv": ["--goal", "No Such Goal", "--vault", "<TESTDATA>/vault", "--registry-dir", "<TESTDATA>/sessions"],
+    "exit": 0,
+    "stdout": "no manager\n",
+    "stderr": ""
+  }
+]

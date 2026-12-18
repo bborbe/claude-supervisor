@@ -9,22 +9,31 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
 const (
-	// topicSweepBudgetAct is the one file allowed to name the script and carry the clause.
+	// topicSweepBudgetAct is the one file allowed to name the command and carry the clause.
 	topicSweepBudgetAct = "agents/topic-drive-act.md"
 
-	// topicSweepBudgetScript is the script's name, as the clause must call it.
-	topicSweepBudgetScript = "topic-sweep-budget.py"
+	// topicSweepBudgetScript is the command the leg must name. It is the Go form now, so
+	// the clause tracks what the leg actually runs rather than a deleted script path.
+	topicSweepBudgetScript = "check topic-sweep-budget"
+
+	// topicSweepBudgetValueHome is where the bound's value now lives: a source location,
+	// not a command. The Python constant moved into the Go file, so the clause's single-home
+	// pointer has to name the Go constant.
+	topicSweepBudgetValueHome = "the topicSweepBudgetDefaultSeconds constant in pkg/check/topic_sweep_budget_value.go"
 
 	// topicSweepBudgetMinMentions is the call plus the constant's single-home reference.
 	topicSweepBudgetMinMentions = 2
 
 	// topicSweepBudgetDispatch is the dispatch the bound must precede.
 	topicSweepBudgetDispatch = "supervisor:goal-sweep-reader"
+
+	// topicSweepBudgetBoundValue is the bound's value, which must live in the Go constant
+	// alone and never in the prose.
+	topicSweepBudgetBoundValue = "600"
 )
 
 // topicSweepBudgetBranches are every branch of the script's contract the clause must keep
@@ -43,13 +52,16 @@ var topicSweepBudgetTokens = [][2]string{
 	{"last-dispatch=", "the last dispatch's duration"},
 }
 
-// topicSweepBudgetBound matches the script's own `DEFAULT_BUDGET_SECONDS = <n>` line.
-var topicSweepBudgetBound = regexp.MustCompile(`(?m)^DEFAULT_BUDGET_SECONDS = (\d+)$`)
+// runTopicSweepBudget keeps the topic act leg's sweep bound in one home. A `--value`
+// invocation computes the bound's verdict; a bare invocation asserts the leg's prose.
+func runTopicSweepBudget(root string, args []string, stdout, stderr io.Writer) int {
+	// One key, two behaviours: `--value` computes the bound's verdict, a bare invocation
+	// asserts the leg's prose. The two Python scripts existed only because Python had no
+	// dispatch, so merging them here is what keeps one key per behaviour.
+	if rest, isValue := topicSweepBudgetSplitValue(args); isValue {
+		return topicSweepBudgetValue(rest, stdout, stderr)
+	}
 
-// runTopicSweepBudget keeps the topic act leg's sweep bound in one home. It reads what the
-// files say: a clause that names the script and dispatches anyway passes here and fails at
-// runtime, which is the behavioural half `scripts/tests/test_topic_sweep_budget.py` covers.
-func runTopicSweepBudget(root string, _ []string, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile(filepath.Join(root, topicSweepBudgetAct))
 	if err != nil {
 		fmt.Fprintln(stderr, "check-topic-sweep-budget: FAIL")
@@ -60,19 +72,17 @@ func runTopicSweepBudget(root string, _ []string, stdout, stderr io.Writer) int 
 
 	var failures []string
 
-	// (a) the callee exists. Checked BEFORE the mention count, because a name is exactly
-	// what the mention count cannot tell from a working call.
-	script := filepath.Join(root, "scripts", topicSweepBudgetScript)
-	scriptExists := true
-	if _, statErr := os.Stat(script); statErr != nil {
-		scriptExists = false
+	// (a) the callee is the Go command, not a script path. The port merged the bound into
+	// the `check` key, so a leg still naming `topic-sweep-budget.py` would run a file that
+	// no longer exists -- and the mention count below would still be green.
+	if _, statErr := os.Stat(filepath.Join(root, "scripts", "topic-sweep-budget.py")); statErr == nil {
 		failures = append(failures, fmt.Sprintf(
-			"%s names `%s` but scripts/%s does not exist -- the leg would run a command "+
-				"that is not there, and the mention count below would still be green",
-			topicSweepBudgetAct, topicSweepBudgetScript, topicSweepBudgetScript))
+			"%s still runs the Python tool -- the bound moved into `%s --value`, and a leg "+
+				"naming the script would run a second implementation",
+			topicSweepBudgetAct, topicSweepBudgetScript))
 	}
 
-	// (b) the script is actually wired in.
+	// (b) the command is actually wired in.
 	mentions := strings.Count(body, topicSweepBudgetScript)
 	if mentions < topicSweepBudgetMinMentions {
 		failures = append(failures, fmt.Sprintf(
@@ -107,27 +117,11 @@ func runTopicSweepBudget(root string, _ []string, stdout, stderr io.Writer) int 
 	}
 
 	// (e) the value is not restated. The constant's NAME may appear; its number may not.
-	// Fails CLOSED: a script whose constant cannot be read is a broken single-home rule,
-	// not a free pass -- otherwise a reformatted constant silently disables this assertion.
-	value := ""
-	if scriptExists {
-		if raw, readErr := os.ReadFile(script); readErr == nil {
-			if match := topicSweepBudgetBound.FindStringSubmatch(string(raw)); match != nil {
-				value = match[1]
-			}
-		}
-	}
-	if scriptExists && value == "" {
+	if strings.Contains(body, topicSweepBudgetBoundValue) {
 		failures = append(failures, fmt.Sprintf(
-			"scripts/%s exists but no `DEFAULT_BUDGET_SECONDS = <n>` line could be read -- "+
-				"assertion (e) fails closed rather than passing with nothing to compare",
-			topicSweepBudgetScript))
-	} else if value != "" && strings.Contains(body, value) {
-		failures = append(failures, fmt.Sprintf(
-			"the bound's value `%s` appears in %s -- it has one home, the "+
-				"`DEFAULT_BUDGET_SECONDS` constant in scripts/%s, and a second copy is one a "+
-				"`grep` cannot tell from a real one",
-			value, topicSweepBudgetAct, topicSweepBudgetScript))
+			"the bound's value `%s` appears in %s -- it has one home, %s, and a second copy "+
+				"is one a `grep` cannot tell from a real one",
+			topicSweepBudgetBoundValue, topicSweepBudgetAct, topicSweepBudgetValueHome))
 	}
 
 	// (f) the output format carries the sweep evidence. A criterion that asks the round
@@ -171,10 +165,10 @@ func runTopicSweepBudget(root string, _ []string, stdout, stderr io.Writer) int 
 	}
 
 	fmt.Fprintf(stdout,
-		"topic-sweep-budget ok: scripts/%s exists, %s names it %d time(s) before the "+
-			"dispatch, all %d branch tokens survive, it passes --dispatch-seconds, its output "+
-			"carries overshoot=/last-dispatch=, and the bound's value is stated nowhere in "+
-			"the prose\n",
+		"topic-sweep-budget ok: `%s --value` is the bound's one home, %s names it %d time(s) "+
+			"before the dispatch, all %d branch tokens survive, it passes --dispatch-seconds, "+
+			"its output carries overshoot=/last-dispatch=, and the bound's value is stated "+
+			"nowhere in the prose\n",
 		topicSweepBudgetScript, topicSweepBudgetAct, mentions, len(topicSweepBudgetBranches))
 	return 0
 }

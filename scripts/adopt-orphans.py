@@ -128,6 +128,9 @@ def _load(module_name, filename):
 # drift, and the drift would be silent -- this script would adopt on a predicate the router
 # does not use.
 so = _load("session_ownership", "session-ownership.py")
+# The vault-root resolver and the stand-down page read (`running: false`), shared
+# with `owner.py` so the two readers of the same page cannot drift.
+owner = _load("owner", "owner.py")
 
 # The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the Go
 # `manager-liveness` subcommand that writes it (`/supervisor:stop` -> `--stop`).
@@ -178,7 +181,7 @@ def live_session_ids(registry_dir=None, heartbeat_dir=None, registry_out=None):
     if registry is None:
         return None
     # The heartbeat store is read through its own reader, `live-workers.py` — the file
-    # `session-liveness.py` used to wrap before liveness moved to the session-heartbeat
+    # `liveness-oracle.py` used to wrap before liveness moved to the session-heartbeat
     # endpoint. The store still holds the rows this union needs.
     lw = _load("live_workers", "live-workers.py")
     store = heartbeat_dir if heartbeat_dir is not None else lw.heartbeat_dir()
@@ -294,35 +297,50 @@ def already_owned(worker, claims, live):
     return bool(holder) and holder in live
 
 
-def standdown_marker(subject):
-    """The `<branch>--<slug>.stopped` marker standing this subject down, or None.
+def vault_of(session_id, subjects_dir=SUBJECTS):
+    """The vault name or path `session_id` recorded, or "" when it recorded none."""
+    if not session_id:
+        return ""
+    try:
+        with open(os.path.join(subjects_dir, session_id + ".json"), encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    vault = record.get("vault")
+    return vault if isinstance(vault, str) else ""
+
+
+def standdown_marker(subject, vault=""):
+    """The stand-down evidence for this subject, or None.
+
+    The page's `running: false` is the only stand-down signal: the stop path no
+    longer writes `.stopped` markers, so the Go `--json` view's `stopped` reads the
+    subject page (with `--vault` resolved from the session's registration).
 
     ⚠️ **Every tier is checked, because the exited session is a MANAGER and a manager can
-    have been stood down as a goal, a topic or a fleet subject.** The task tier's usual
-    stand-down is a page field (`stopped: true`) on the row itself, which `open-queue.py`
-    owns; a `task--<slug>.stopped` marker is honoured here all the same, because the
-    marker's existence is the operator's act whatever tier wrote it.
-
-    ⚠️ **A same-named subject on ANOTHER tier therefore also skips this one, and that is
-    the deliberate direction.** The subject-resolution record carries its own `branch`, but
-    trusting it would mean a stale tier there misses the operator's real stop and reopens
-    the work — the failure this whole read exists to prevent. Over-skipping costs an
-    adoption, which the next round repeats; under-skipping costs the operator's decision.
-
-    The returned name is the marker FILE as `manager-liveness.stopped_marker()` resolved
-    it — never a re-composed `<branch>--<slug>`, which on the legacy path names a file that
-    does not exist — so the report can say what evidence the skip rests on and which file
-    to delete to undo it.
+    have been stood down as a goal, a topic or a fleet subject.** A same-named subject
+    on ANOTHER tier therefore also skips this one, and that is the deliberate direction:
+    over-skipping costs an adoption, which the next round repeats; under-skipping costs
+    the operator's decision.
     """
     if not subject:
         return None
+    root = owner.vault_root(vault) if vault else ""
+    if not root:
+        # Fail CLOSED: without the vault root the page read would default to
+        # `.` and find no page, reading a stood-down subject as not stopped.
+        return "vault unresolved"
     for branch in LIVENESS_BRANCHES:
         # `--json`'s `stopped` is the decision (the same predicate `open-queue.py`
-        # reads), and `marker` is the path it resolved. One call into ONE
-        # implementation, never a second derivation of the name.
-        view = _liveness_json("--subject", subject, "--branch", branch)
+        # reads). One call into ONE implementation, never a second derivation.
+        args = ["--subject", subject, "--branch", branch]
+        if root:
+            args += ["--vault", root]
+        view = _liveness_json(*args)
         if view and view.get("stopped"):
-            return os.path.basename(view.get("marker") or "")
+            return "running: false"
     return None
 
 
@@ -418,7 +436,7 @@ def main(argv=None):
     # instead of reporting a clean round it never measured — while a store that IS readable and
     # empty still exits 0, because that one is a real answer.
     # ⚠️ This reaches the store TRANSITIVELY, through `session-ownership.py`, and deliberately
-    # has no endpoint client of its own — the same one-reader rule `session-liveness.py` keeps.
+    # has no endpoint client of its own — the same one-reader rule `liveness-oracle.py` keeps.
     ledger = so.load_ledger_checked(args.endpoint)
     if ledger is None:
         sys.stderr.write(
@@ -455,7 +473,7 @@ def main(argv=None):
         # and a `skipped:` line in text mode) rather than silent: an adoption leg that
         # quietly drops a manager's workers is indistinguishable from one that found none.
         subject = subject_of(exited, args.subjects_dir)
-        standdown = standdown_marker(subject)
+        standdown = standdown_marker(subject, vault_of(exited, args.subjects_dir))
         if standdown:
             rows.append(
                 {

@@ -19,6 +19,10 @@ var headingDiffPattern = regexp.MustCompile(`^[-+]## `)
 // pattern one hyphen short matches every removed line including the ones that are not bullets.
 var droppedBulletPattern = regexp.MustCompile(`^--[^-]`)
 
+// fromCommitsPattern matches the scalar line the coding plugin greps to skip its
+// `## Unreleased` append.
+var fromCommitsPattern = regexp.MustCompile(`(?m)^[ \t]*changelog:[ \t]*from-commits`)
+
 // GateLinear is probe 1: the branch carries no merge commits.
 func GateLinear(logOutput string) string {
 	out := strings.TrimSpace(logOutput)
@@ -116,6 +120,15 @@ func GatePlacement(changelog string, bullets []string) string {
 		bad = bad[:5]
 	}
 	return "placement: " + strings.Join(bad, " | ")
+}
+
+// FromCommits reports whether .maintainer.yaml opts the repo into `changelog: from-commits`.
+//
+// Such a repo builds its release section from commit subjects and carries no `## Unreleased`
+// heading, so GateSingleUnreleased must be skipped for it — counting headings would read 0 and
+// refuse every PR.
+func FromCommits(maintainerYAML string) bool {
+	return fromCommitsPattern.MatchString(maintainerYAML)
 }
 
 // GateSingleUnreleased is the duplicate-heading guard.

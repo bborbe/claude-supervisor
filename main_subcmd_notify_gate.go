@@ -64,7 +64,7 @@ func notifyGateDeps() notifygate.MainDeps {
 			if err != nil {
 				return notifygate.RoundInput{}, err
 			}
-			panes, panesOK := notifygate.ReadPanes(ctx, notifygate.ExecRunner)
+			panes, panesOK := notifygate.ReadPanes(ctx)
 			if !panesOK {
 				// A failed listing must reach InHoldWindow as nil, which is its unreadable state.
 				panes = nil

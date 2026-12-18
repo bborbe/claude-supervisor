@@ -1,6 +1,6 @@
 """A fixture stand-in for the attention store's `session-heartbeat` and `session-ledger` routes.
 
-`session-liveness.py` reads liveness from the store's HTTP API alone, so a suite that ran
+`liveness-oracle.py` reads liveness from the store's HTTP API alone, so a suite that ran
 against the real one would have a result that depends on the machine's fleet rather than on
 the code — a live session on this host turns an ABSENT assertion into LIVE, the same trap the
 heartbeat store already carries ("an isolated heartbeat store, and it is not optional"). This

@@ -16,16 +16,16 @@ $(CHECK_BIN): $(CHECK_SRCS)
 check-versions: $(CHECK_BIN)
 	@$(CHECK_BIN) versions
 
-check-changelog:
-	@python3 scripts/check-changelog.py
+check-changelog: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog
 
 # CHANGELOG.md grows a section per release and is never pruned, so it eventually crosses
 # the release watcher's 1 MiB read cap — and the watcher then drops the whole repo from
 # every poll cycle, so no release can be cut at all (measured 2026-10-13: 1 056 367 bytes,
 # `repo dropped from cycle … too large` on every cycle). This fails while there is still
 # runway, naming the remedy, so the cap can never be crossed silently again.
-check-changelog-size:
-	@python3 scripts/changelog-archive.py --check
+check-changelog-size: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog-archive --check
 
 # The cask's post-install guard. A quarantined, non-notarised binary is refused by
 # Gatekeeper BEFORE `main`, so the daemon holds a pid, never binds :18090, and the
@@ -58,15 +58,15 @@ check-changelog-unreleased-fold:
 	  bash "$${FOLD_GUARD:-$$HOME/.claude/plugins/marketplaces/coding/scripts/check-changelog-unreleased-fold.sh}"
 
 # Rotate the oldest released sections into CHANGELOG-archive.md. Idempotent — a second run
-# reports `nothing to archive`. Both byte limits live in scripts/changelog-archive.py.
-changelog-archive:
-	@python3 scripts/changelog-archive.py
+# reports `nothing to archive`. Both byte limits live in pkg/check/changelog_archive.go.
+changelog-archive: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog-archive
 
 check-spawn-mode: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-mode
 
-check-spawn-keys:
-	@python3 scripts/check-spawn-keys.py
+check-spawn-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-keys
 
 check-spawn-target: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-target
@@ -85,11 +85,13 @@ check-recording-step: $(CHECK_BIN)
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
 
-check-content-key-formula:
-	@python3 scripts/check-content-key-formula.py
+TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
 
-check-subject-write-scope:
-	@python3 scripts/check-subject-write-scope.py
+check-content-key-formula: $(CHECK_BIN) $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" $(CHECK_BIN) content-key-formula
+
+check-subject-write-scope: $(CHECK_BIN)
+	@$(CHECK_BIN) subject-write-scope
 
 check-provenance-sentence: $(CHECK_BIN)
 	@$(CHECK_BIN) provenance-sentence
@@ -123,8 +125,8 @@ check-round-split: $(CHECK_BIN)
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
 
-check-checkbox-regex-drift:
-	@python3 scripts/check-checkbox-regex-drift.py
+check-checkbox-regex-drift: $(CHECK_BIN)
+	@$(CHECK_BIN) checkbox-regex-drift
 
 check-handback-keys: $(CHECK_BIN)
 	@$(CHECK_BIN) handback-keys
@@ -182,8 +184,8 @@ check-drive-nudges-sent: $(CHECK_BIN)
 # zero times in that transcript, so no refusal token exists either. Static half only here
 # (the round supplies --drive at runtime); it fails when the step stops naming its line or
 # this check, or when output-shape stops mandating the line.
-check-freeable-tabs-acted:
-	@python3 scripts/check-freeable-tabs-acted.py
+check-freeable-tabs-acted: $(CHECK_BIN)
+	@$(CHECK_BIN) freeable-tabs-acted
 
 # A finished headless (`sdk-cli`) worker cannot self-close: vault-cli's session-self-exit.py
 # proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
@@ -217,7 +219,7 @@ check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing
 
 check: check-manager-allowlist check-topic-goal-row-legend
-	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
+	@for f in server/*.mjs scripts/*.mjs; do [ -e "$$f" ] || continue; case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
 	@python3 -c "import json;[json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','server/package.json','server/policy.json','server/manager-allowlist.json']]" && echo "  manifests parse"
 	@test ! -e .mcp.json && test -f README.md && echo "  plugin files present"
 
@@ -234,8 +236,8 @@ check-windows:
 # Two artifacts, one policy: `server/manager-allowlist.json` is what the server matches against,
 # `docs/permission-allowlist.md` is what a human reads. Without this check they drift silently and
 # in the worst direction — the doc is the half a reader trusts, the JSON is the half that decides.
-check-manager-allowlist:
-	@node scripts/check-manager-allowlist.mjs
+check-manager-allowlist: $(CHECK_BIN)
+	@$(CHECK_BIN) manager-allowlist
 
 # ⚠️ The guard the suite's own failure cannot give you, and the reason it is a target rather
 # than another paragraph of the note below. With `server/node_modules` absent, `node --test`
@@ -268,10 +270,19 @@ $(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/
 	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
 	go build -o "$(TEST_WRAPPER_BIN)" .
 
-test: check check-server-deps $(TEST_WRAPPER_BIN)
+# `fleet-board` is the Go binary the manager-cap count spawns. Same seam as `CLAUDE_WRAPPER_BIN`:
+# CI has no installed `fleet-board`, so the suite runs against a binary built from this tree and
+# `FLEET_BOARD_BIN` points the server at it.
+TEST_FLEET_BOARD_BIN ?= $(CURDIR)/.test-bin/fleet-board
+
+$(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_FLEET_BOARD_BIN))"
+	go build -o "$(TEST_FLEET_BOARD_BIN)" ./cmd/fleet-board
+
+test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
@@ -391,6 +402,22 @@ install-close-worker:
 	codesign --verify --strict "$(CLOSE_WORKER_BIN).new"
 	mv -f "$(CLOSE_WORKER_BIN).new" "$(CLOSE_WORKER_BIN)"
 
+# install-fleet-board builds cmd/fleet-board — the Go replacement for
+# scripts/fleet-board.py — into ~/.local/bin/fleet-board, signed like the daemon.
+# The plugin ships scripts, not binaries, so a plugin update never installs this; a
+# re-pointed caller would run the OLD binary until this ran. That is why the callers
+# move in a separate change: this target is what gives them something to call.
+FLEET_BOARD_BIN ?= $(HOME)/.local/bin/fleet-board
+
+.PHONY: install-fleet-board
+install-fleet-board:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(FLEET_BOARD_BIN))"
+	go build -o "$(FLEET_BOARD_BIN).new" ./cmd/fleet-board
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.fleet-board "$(FLEET_BOARD_BIN).new"
+	codesign --verify --strict "$(FLEET_BOARD_BIN).new"
+	mv -f "$(FLEET_BOARD_BIN).new" "$(FLEET_BOARD_BIN)"
 # install-park-event builds cmd/park-event — the Go replacement for
 # scripts/park-event.py — into ~/.local/bin/park-event, signed like the daemon.
 # The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call

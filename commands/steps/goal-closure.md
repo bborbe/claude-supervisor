@@ -60,7 +60,7 @@ inline citation on the same line. Never change the box's own text.
   reads `completed`, `aborted`, `hold` or `backlog` — and boxes are still unevidenced, post
   **one** notice, then record it on the page so later ticks do not re-post:
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-ask.py" post \
+  attention-ask post \
     --mechanism ack --dedup-key "closure-evidence-<page-slug>" \
     --payload "<page>: all tracked work is terminal but <n> closure box(es) have no evidence: <box texts>" \
     --producer-id "<your session id>" --producer-kind manager
@@ -239,10 +239,10 @@ arm says — which is why the topic row exists rather than the rule being restat
 ## A finished goal reports up, then stands its own session down
 
 When this round's subject goal has closed — `status: completed`, every box ticked — the goal
-manager's LAST act is `scripts/goal-finish-report.py`:
+manager's LAST act is `claude-wrapper goal-finish-report`:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/goal-finish-report.py" --vault "<vault-root>" --goal "<goal>"
+claude-wrapper goal-finish-report --vault "<vault-root>" --goal "<goal>"
 ```
 
 Its first five lines are always `report-to:` (`topic`, `fleet` or `cannot-tell`), `session:`,

@@ -519,6 +519,36 @@ type VaultTaskRows interface {
 	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
 }
 
+// VaultTaskRowsProjected is the optional narrow half of VaultTaskRows: a
+// vault-scoped list narrowed to the named JSON fields.
+//
+// It is an optional interface rather than a second method on VaultTaskRows
+// because every test fake in the tree implements VaultTaskRows, and a fake that
+// cannot project simply does not satisfy this one — taskRowByTitle then falls
+// back to ListVault. HTTPVaultAPIClient satisfies it.
+type VaultTaskRowsProjected interface {
+	ListVaultFields(
+		ctx context.Context,
+		kind string,
+		vault string,
+		fields []string,
+	) ([]VaultAPIRow, error)
+}
+
+// taskRowLookupFields are the row fields every taskRowByTitle caller reads: the
+// title the lookup matches, the status the resume guard checks, the session id
+// it compares, and the launcher the headless spawn resolves. Measured
+// 2026-12-14: private-personal's task list is 13.98 MB full and 3.55 MB
+// projected to these six fields.
+var taskRowLookupFields = []string{
+	"id",
+	"title",
+	"status",
+	"vault",
+	"claude_session_id",
+	"launcher",
+}
+
 // taskRowByTitle returns the row whose title matches task.
 //
 // The spawn body carries the task TITLE, never a path, so the title is the only
@@ -540,7 +570,13 @@ func taskRowByTitle(
 	if rows == nil {
 		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
 	}
-	list, err := rows.ListVault(ctx, "task", vault)
+	var list []VaultAPIRow
+	var err error
+	if projected, ok := rows.(VaultTaskRowsProjected); ok {
+		list, err = projected.ListVaultFields(ctx, "task", vault, taskRowLookupFields)
+	} else {
+		list, err = rows.ListVault(ctx, "task", vault)
+	}
 	if err != nil {
 		return VaultAPIRow{}, false, err
 	}
@@ -688,9 +724,18 @@ type taskIndexFromRows struct {
 // silent behaviour change on the one path this guard exists for. A duplicated id
 // is therefore an index MISS and the scan decides, exactly as it does today.
 func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
+	// Size the map by the rows that actually carry a session id. Most task rows
+	// are never opened, so a capacity of len(rows) allocates buckets for entries
+	// the loop then skips: measured 9.11 MiB retained by this index on the
+	// 2026-12-17 01:03:01 profile of pid 53635 (v0.514.0, inuse_space 97.83 MiB).
+	withSession := 0
+	for _, row := range rows {
+		if strings.TrimSpace(row.SessionID) != "" {
+			withSession++
+		}
+	}
 	index := &taskIndexFromRows{
-		bySession:  make(map[string]TaskRef, len(rows)),
-		duplicated: map[string]struct{}{},
+		bySession: make(map[string]TaskRef, withSession),
 	}
 	for _, row := range rows {
 		id := strings.TrimSpace(row.SessionID)
@@ -698,6 +743,9 @@ func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
 			continue
 		}
 		if _, seen := index.bySession[id]; seen {
+			if index.duplicated == nil {
+				index.duplicated = map[string]struct{}{}
+			}
 			index.duplicated[id] = struct{}{}
 			continue
 		}

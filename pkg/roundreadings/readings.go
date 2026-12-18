@@ -110,7 +110,7 @@ func RoundStartedAt(subject string) (float64, bool) {
 // THIS round, and returns that round's start.
 //
 // The discriminator is `round_started_at` — the round's own id, written by
-// `manager-receipt.py --start` at the head of every round. A receipt carrying a positive
+// `manager-receipt --start` at the head of every round. A receipt carrying a positive
 // `round_started_at` is the round's open window.
 //
 // ⚠️ **`fields` is NOT a start marker, and reading it as one was the defect.** `--start`
@@ -123,7 +123,7 @@ func RoundStartedAt(subject string) (float64, bool) {
 // leg exited 3 (`REFUSED`) and wrote nothing.
 //
 // ⚠️ **The residual gap, stated rather than hidden:** the receipt persists across rounds,
-// so a manager that skips `manager-receipt.py --start` on any tick after its first still
+// so a manager that skips `manager-receipt --start` on any tick after its first still
 // finds the PREVIOUS round's positive `round_started_at`, and this guard cannot tell that
 // apart from a fresh start without a round id the leg can compare against (a `--start`
 // contract change); `--check`'s tail still reports the skipped head in that case.

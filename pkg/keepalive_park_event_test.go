@@ -34,14 +34,15 @@ var _ = ginkgo.Describe("park-event due", func() {
 		ginkgo.It("carries the liveness word per task", func() {
 			parsed := ParkEventDue{Due: []ParkEventWatch{
 				{
+					Slug:  "watch-a",
 					Tasks: map[string]string{"s1": "task-a", "s2": "task-b"},
 					Live:  map[string]string{"s1": "yes", "s2": "no"},
 				},
 			}}
 
 			gomega.Expect(parsed.DueTaskRows()).To(gomega.Equal([]DueParkTask{
-				{Task: "task-a", Live: ParkLiveYes},
-				{Task: "task-b", Live: ParkLiveNo},
+				{Task: "task-a", Live: ParkLiveYes, Watches: []DueParkWatchRef{{Slug: "watch-a", Session: "s1"}}},
+				{Task: "task-b", Live: ParkLiveNo, Watches: []DueParkWatchRef{{Slug: "watch-a", Session: "s2"}}},
 			}))
 		})
 
@@ -49,15 +50,21 @@ var _ = ginkgo.Describe("park-event due", func() {
 		// member withholds the resume even when another watch's member is dead.
 		ginkgo.It("takes the strongest liveness across watches for one task", func() {
 			parsed := ParkEventDue{Due: []ParkEventWatch{
-				{Tasks: map[string]string{"s1": "task-a"}, Live: map[string]string{"s1": "no"}},
-				{Tasks: map[string]string{"s2": "task-a"}, Live: map[string]string{"s2": "yes"}},
-				{Tasks: map[string]string{"s3": "task-b"}, Live: map[string]string{"s3": "no"}},
-				{Tasks: map[string]string{"s4": "task-b"}, Live: map[string]string{"s4": "unknown"}},
+				{Slug: "w1", Tasks: map[string]string{"s1": "task-a"}, Live: map[string]string{"s1": "no"}},
+				{Slug: "w2", Tasks: map[string]string{"s2": "task-a"}, Live: map[string]string{"s2": "yes"}},
+				{Slug: "w3", Tasks: map[string]string{"s3": "task-b"}, Live: map[string]string{"s3": "no"}},
+				{Slug: "w4", Tasks: map[string]string{"s4": "task-b"}, Live: map[string]string{"s4": "unknown"}},
 			}}
 
 			gomega.Expect(parsed.DueTaskRows()).To(gomega.Equal([]DueParkTask{
-				{Task: "task-a", Live: ParkLiveYes},
-				{Task: "task-b", Live: ParkLiveUnknown},
+				{Task: "task-a", Live: ParkLiveYes, Watches: []DueParkWatchRef{
+					{Slug: "w1", Session: "s1"},
+					{Slug: "w2", Session: "s2"},
+				}},
+				{Task: "task-b", Live: ParkLiveUnknown, Watches: []DueParkWatchRef{
+					{Slug: "w3", Session: "s3"},
+					{Slug: "w4", Session: "s4"},
+				}},
 			}))
 		})
 
@@ -65,13 +72,31 @@ var _ = ginkgo.Describe("park-event due", func() {
 		// positive no authorises a resume.
 		ginkgo.It("reads an absent or unrecognised liveness word as unknown", func() {
 			parsed := ParkEventDue{Due: []ParkEventWatch{
-				{Tasks: map[string]string{"s1": "task-a"}},
-				{Tasks: map[string]string{"s2": "task-b"}, Live: map[string]string{"s2": "maybe"}},
+				{Slug: "w1", Tasks: map[string]string{"s1": "task-a"}},
+				{Slug: "w2", Tasks: map[string]string{"s2": "task-b"}, Live: map[string]string{"s2": "maybe"}},
 			}}
 
 			gomega.Expect(parsed.DueTaskRows()).To(gomega.Equal([]DueParkTask{
-				{Task: "task-a", Live: ParkLiveUnknown},
-				{Task: "task-b", Live: ParkLiveUnknown},
+				{Task: "task-a", Live: ParkLiveUnknown, Watches: []DueParkWatchRef{{Slug: "w1", Session: "s1"}}},
+				{Task: "task-b", Live: ParkLiveUnknown, Watches: []DueParkWatchRef{{Slug: "w2", Session: "s2"}}},
+			}))
+		})
+
+		// ⚠️ A task can be carried by several watches (several sessions parked on
+		// the same task); the tick re-parks each on its own slug, so the due read
+		// must carry every watch's slug — sorted, and one ref per watch even when
+		// several of its member sessions name the task.
+		ginkgo.It("exposes each carrying watch's slug and a member session, sorted by slug", func() {
+			parsed := ParkEventDue{Due: []ParkEventWatch{
+				{Slug: "z-watch", Tasks: map[string]string{"s9": "task-a"}, Live: map[string]string{"s9": "no"}},
+				{Slug: "a-watch", Tasks: map[string]string{"s2": "task-a", "s1": "task-a"}, Live: map[string]string{"s1": "no", "s2": "no"}},
+			}}
+
+			gomega.Expect(parsed.DueTaskRows()).To(gomega.Equal([]DueParkTask{
+				{Task: "task-a", Live: ParkLiveNo, Watches: []DueParkWatchRef{
+					{Slug: "a-watch", Session: "s1"},
+					{Slug: "z-watch", Session: "s9"},
+				}},
 			}))
 		})
 
@@ -91,7 +116,9 @@ var _ = ginkgo.Describe("park-event due", func() {
 			tasks, err := NewParkEventDue(runner(output, 0, nil))(ctx)
 
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-			gomega.Expect(tasks).To(gomega.Equal([]DueParkTask{{Task: "my-task", Live: ParkLiveNo}}))
+			gomega.Expect(tasks).To(gomega.Equal([]DueParkTask{
+				{Task: "my-task", Live: ParkLiveNo, Watches: []DueParkWatchRef{{Slug: "x", Session: "s1"}}},
+			}))
 		})
 
 		// ⚠️ Every due task, not just the first: the procedure skips a gated task
@@ -105,8 +132,8 @@ var _ = ginkgo.Describe("park-event due", func() {
 
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(tasks).To(gomega.Equal([]DueParkTask{
-				{Task: "task-a", Live: ParkLiveYes},
-				{Task: "task-b", Live: ParkLiveNo},
+				{Task: "task-a", Live: ParkLiveYes, Watches: []DueParkWatchRef{{Slug: "b", Session: "s2"}}},
+				{Task: "task-b", Live: ParkLiveNo, Watches: []DueParkWatchRef{{Slug: "a", Session: "s1"}}},
 			}))
 		})
 

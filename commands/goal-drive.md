@@ -19,15 +19,15 @@ allowed-tools:
   - Bash(find:*)
   - Bash(date:*)
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(claude-wrapper:*)
+  - Bash(close-worker:*)
   - Bash(attention-controller-board-count:*)
   - Bash(echo:*)
   - Bash(gh:*)
   - Bash(git tag:*)
   - Bash(kubectl*:*)
-  - Bash(wezterm cli spawn:*)
-  - Bash(wezterm cli list:*)
-  - Bash(wezterm cli get-text:*)
   - ListAgents
   - SendMessage
   - mcp__tts__say

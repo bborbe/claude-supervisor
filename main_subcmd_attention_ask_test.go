@@ -132,4 +132,12 @@ var _ = ginkgo.Describe("attention-ask subcommand", func() {
 		// slice-2 row.
 		gomega.Expect(replayed).To(gomega.Equal(5))
 	})
+
+	ginkgo.It("dispatches the poll verb in-process and refuses a non-store id with exit 2", func() {
+		stdout, _, code := captureAttentionAsk(func() int {
+			return runAttentionAsk([]string{"poll", "abc123"})
+		})
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(stdout).To(gomega.ContainSubstring("REFUSED: 'abc123' is not a store item id"))
+	})
 })

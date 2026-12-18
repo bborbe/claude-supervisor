@@ -80,7 +80,7 @@ var _ = ginkgo.Describe("wiring: the census tick is started and does work", func
 		now := libtime.NewCurrentDateTime()
 		pusher := &censusTestPusher{}
 
-		tick := newSessionCensusTickWith(flags, now, sessionCensusDeps{
+		tick := newSessionCensusTickWith(flags, now, nil, nil, nil, sessionCensusDeps{
 			Source: censusTestSource{now: now.Now().Time()},
 			Tokens: censusTestTokens{},
 			Fleet:  censusTestFleet{},

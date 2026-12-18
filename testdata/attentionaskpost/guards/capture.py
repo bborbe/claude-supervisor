@@ -2,7 +2,11 @@
 """Capture `attention-ask.py post`'s GUARD-CHAIN slice into `fixtures.json`.
 
 Slice 2 of six; slices 3-6 get their own directories. Every case is refused before
-transport, so `items` is `{}` and no card can be minted. Usage:
+transport, so `items` is `{}` and no card can be minted.
+
+⚠️ `scripts/attention-ask.py` was deleted from master in 8b54316a5 (the port completed).
+The fixtures are frozen captures from that revision; re-running this script requires a
+checkout at `8b54316a5^`. Usage:
     python3 testdata/attentionaskpost/guards/capture.py
 """
 
@@ -38,6 +42,13 @@ CASES = [
 
 
 def main():
+    if not os.path.isfile(SCRIPT):
+        print(
+            f"missing {SCRIPT}: scripts/attention-ask.py was deleted in 8b54316a5; "
+            "re-run this capture from a checkout at 8b54316a5^",
+            file=sys.stderr,
+        )
+        return 2
     out = []
     for name, argv, extra_env in CASES:
         env = dict(BASE_ENV)
@@ -56,7 +67,8 @@ def main():
             "stdout": proc.stdout,
         })
     print(json.dumps(out, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

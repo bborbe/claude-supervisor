@@ -86,6 +86,13 @@ twelfth, `claude_session_census_partial`, is the run marker.
 `unknown`, `parked`, `held` — a missing state as `0`, so a zero-absent tick still emits `absent=0`.
 Coverage is `live/(live+absent+unknown)`; `parked` and `held` are excluded from the denominator.
 
+`claude_fleet_startup_kills` is counted incrementally: `StartupKillReader` remembers the wrapper
+log's file identity and the byte offset of the last complete line, and each tick reads only the
+bytes appended since the previous tick. A replaced or truncated log re-reads from byte 0, a new
+local day restarts the count (the timestamp check already excludes the previous day's lines), and
+a trailing line with no newline yet stays unread until it is complete. The pure `StartupKills`
+remains the full-scan reference for parity tests.
+
 ## Bounds
 
 Each bound is named, never "reasonable".
@@ -93,7 +100,7 @@ Each bound is named, never "reasonable".
 | bound | value | a reader that exceeds it |
 |---|---|---|
 | `VAULT_READ_TIMEOUT` | 45 s | the source read is cancelled, the notes name it, and the run pushes a **partial** payload rather than a missed one |
-| `FLEET_ROWS_TIMEOUT` | 45 s | the classifier run fails, so `claude_fleet_rows_census_ok` is `0` and no `claude_fleet_rows` sample is emitted |
+| `FLEET_ROWS_TIMEOUT` | 45 s | the rows read fails, so `claude_fleet_rows_census_ok` is `0` and no `claude_fleet_rows` sample is emitted |
 | push timeout | 25 s | the push fails, the rendered body is buffered, the tick writes a `FAIL` line and the next tick replays it |
 | `TOKEN_WINDOW_MIN` | 15 min | not a timeout: it is the counting span, and a transcript untouched since the window opened is skipped without being parsed |
 
@@ -150,11 +157,13 @@ truncated `.prom` that would replay a partial body.
 
 ## The fleet family's source
 
-The fleet family is produced by `scripts/flagged-rows.py`, invoked as a subprocess with `--json
---no-pane` — never re-derived in Go, because a second classifier drifts. A classifier that does not
-declare the `parked` branch, or that fails, yields `claude_fleet_rows_census_ok 0` and no
-`claude_fleet_rows` samples. A branch outside the classifier's vocabulary is an error, never a
-quiet zero.
+The fleet family is produced in-process by the Go flagged-rows source
+(`pkg.VaultAPIFlaggedRowsSource`, the same source the flagged tick reads), not by a
+`scripts/flagged-rows.py` subprocess. It reads the eligible rows through vault-api, enriches
+each with liveness, owner and branch, and wires the declared-wait park signal so a parked row
+classifies `parked` exactly as the Python classifier did with `--no-pane`. A source read that
+fails yields `claude_fleet_rows_census_ok 0` and no `claude_fleet_rows` samples. A branch
+outside the classifier's vocabulary is an error, never a quiet zero.
 
 ## Difference from the manager census
 
@@ -173,6 +182,10 @@ pushgateway every minute. Neither replaces the other.
   the display had been idle for five minutes, because a launchd process could not read `~/Documents`
   with the screen off. The daemon runs as the operator's own uid, so the skip is unnecessary; if that
   is wrong, the 24 h push-gap reading is the detector.
+- A row whose recorded session id is dead but whose page name matches a live session counts `absent`
+  under the Go source; the retired Python classifier promoted that row to `live` (the stale-id
+  namesake rule). Pre-existing in the Go source, tracked in
+  [[Promote an Absent Flagged Row to Live When Its Page Name Matches a Live Session]].
 - The log line's stats block reports only the counters the Go tick has. The Python's
   `files=`/`vaults_unread=`/`vaults_warned=` are ripgrep-specific and are absent; the frozen
   `… | tok 15m manager=<n> worker=<n> | fleet <note>` tail is unchanged, and that tail is what

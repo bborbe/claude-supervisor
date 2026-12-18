@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -93,7 +94,7 @@ func newOpenTabTestOpener(
 		scripts:               scripts,
 		now:                   now,
 		managerLauncherScript: "/scripts/manager-launcher.py",
-		exitRecord:            "/scripts/session-exit-record.py",
+		exitRecord:            "/scripts/session-exit.py",
 		sleep:                 func(time.Duration) {},
 	}
 }
@@ -119,7 +120,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Subject:  "G",
 			PagePath: "/vault/24 Goals/G.md",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 			WindowID: 14,
 			Chip:     "orange",
@@ -132,17 +133,14 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		gomega.Expect(*spawn.WindowID).To(gomega.Equal(14))
 		gomega.Expect(spawn.TabName).To(gomega.Equal("G Goal Manager"))
 		gomega.Expect(spawn.Prompt).To(gomega.Equal("/color orange"))
-		gomega.Expect(spawn.Launcher).To(gomega.Equal("/scripts/cc-mgr"))
+		gomega.Expect(spawn.Launcher).To(gomega.Equal(testManagerLauncher()))
 		gomega.Expect(spawn.Resume).To(gomega.Equal(""))
 		gomega.Expect(spawn.ResetSessionEnv).To(gomega.BeTrue())
 		gomega.Expect(tabs.texts).To(gomega.Equal([]string{
 			`/vault-cli:work-on-goal "G"`,
 			`/supervisor:goal-loop "G"`,
 		}))
-		gomega.Expect(scripts.calls).To(gomega.ContainElement([]string{
-			"python3", "/scripts/manager-launcher.py", "/scripts/mgr",
-			"/vault/24 Goals/G.md", "--default-source", "manager-default",
-		}))
+		gomega.Expect(scripts.calls).To(gomega.BeEmpty())
 		gomega.Expect(result.SessionID).To(gomega.Equal("sess-g"))
 		gomega.Expect(ledger.posts).To(gomega.HaveLen(1))
 		gomega.Expect(ledger.posts[0].ModeSource).To(gomega.Equal(OpenModeSource))
@@ -164,7 +162,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Subject:  "G",
 			PagePath: "/vault/24 Goals/G.md",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 			WindowID: 14,
 			Chip:     "orange",
@@ -200,16 +198,16 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Subject:  "T",
 			PagePath: "/vault/23 Topics/T.md",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 			WindowID: 14,
 			Chip:     "orange",
 		})
 
 		gomega.Expect(err).To(gomega.BeNil())
-		// Only manager-launcher runs: the ceiling is in-process now, so no second
-		// script call exists to assert on.
-		gomega.Expect(scripts.calls).To(gomega.HaveLen(1))
+		// Both the ceiling and the manager launcher are in-process now, so no
+		// script runs.
+		gomega.Expect(scripts.calls).To(gomega.BeEmpty())
 		gomega.Expect(tabs.texts).To(gomega.Equal([]string{`/supervisor:goal-loop "T"`}))
 	})
 
@@ -226,7 +224,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Subject:  "T",
 			PagePath: "/vault/23 Topics/T.md",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 			WindowID: 14,
 			Chip:     "orange",
@@ -234,8 +232,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		})
 
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(scripts.calls).To(gomega.HaveLen(1))
-		gomega.Expect(scripts.calls[0][1]).To(gomega.Equal("/scripts/manager-launcher.py"))
+		gomega.Expect(scripts.calls).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("AC7 opens a human create in window 12 on the worker launcher", func() {
@@ -320,15 +317,12 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		gomega.Expect(ledger.posts[0].ResumedFrom).To(gomega.Equal(id))
 	})
 
-	ginkgo.It("AC19 passes a refusing manager-launcher.py line through and spawns nothing", func() {
+	ginkgo.It("AC19 passes a refusing manager-launcher resolution through and spawns nothing", func() {
 		tabs := &fakeTabClient{}
 		caps := &fakeSpawnCaps{}
-		scripts := &fakeScriptRunner{results: map[string]ScriptResult{
-			"/scripts/manager-launcher.py": {ExitCode: 1, Stderr: "unsafe launcher: x\n"},
-		}}
 		opener := newOpenTabTestOpener(
 			steppingClock(), tabs, &fakeRegistry{names: map[string][]string{}}, caps,
-			&fakeLedger{}, scripts,
+			&fakeLedger{}, openScripts(),
 		)
 
 		_, err := opener.Open(ctx, OpenTabRequest{
@@ -336,12 +330,12 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Role:    RoleManager,
 			Subject: "G",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: "/nonexistent/missing",
 			},
 		})
 
 		gomega.Expect(err).NotTo(gomega.BeNil())
-		gomega.Expect(err.Error()).To(gomega.Equal("unsafe launcher: x"))
+		gomega.Expect(err.Error()).To(gomega.Equal("launcher /nonexistent/missing (manager-default) does not exist"))
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 		gomega.Expect(caps.workerCalls).To(gomega.BeEmpty())
 	})
@@ -378,7 +372,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Role:    RoleManager,
 			Subject: "G",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 		})
 
@@ -420,7 +414,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Role:    RoleManager,
 			Subject: "T",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 		})
 
@@ -444,7 +438,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Role:    RoleManager,
 			Subject: "T",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 		})
 
@@ -467,7 +461,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 			Role:    RoleManager,
 			Subject: "G",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
 			},
 		})
 
@@ -512,7 +506,7 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 		}}
 		vault := Vault{
 			Name: "v", Path: "/nonexistent/open-tab-vault",
-			ClaudeScript: "/scripts/cc", ManagerLauncher: "/scripts/mgr",
+			ClaudeScript: "/scripts/cc", ManagerLauncher: testManagerLauncher(),
 		}
 		launcher, _, err := humanLauncher(ctx, rows, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
@@ -522,7 +516,7 @@ var _ = ginkgo.Describe("humanLauncher", func() {
 	ginkgo.It("ignores manager_launcher and falls back to claude_script", func() {
 		vault := Vault{
 			Name: "v", Path: "/nonexistent/open-tab-vault",
-			ClaudeScript: "/nonexistent/open-tab/cc-private", ManagerLauncher: "/scripts/mgr",
+			ClaudeScript: "/nonexistent/open-tab/cc-private", ManagerLauncher: testManagerLauncher(),
 		}
 		launcher, _, err := humanLauncher(ctx, nil, &vault, "T")
 		gomega.Expect(err).To(gomega.BeNil())
@@ -587,6 +581,22 @@ func writeLauncherPair() (claudeScript, sibling string) {
 	sibling = claudeScript + "-claude"
 	gomega.Expect(os.WriteFile(sibling, []byte("#!/bin/sh\n"), 0o755)).To(gomega.Succeed())
 	return claudeScript, sibling
+}
+
+var (
+	testManagerLauncherOnce sync.Once
+	testManagerLauncherFile string
+)
+
+// testManagerLauncher returns a real manager launcher file on disk, so the
+// in-process ManagerLauncherResolve accepts it.
+func testManagerLauncher() string {
+	testManagerLauncherOnce.Do(func() {
+		testManagerLauncherFile = filepath.Join(openTabTempDir(), "cc-mgr")
+		gomega.Expect(os.WriteFile(testManagerLauncherFile, []byte("#!/bin/sh\n"), 0o755)).
+			To(gomega.Succeed())
+	})
+	return testManagerLauncherFile
 }
 
 // writeTaskFile writes a task page with the given frontmatter body.

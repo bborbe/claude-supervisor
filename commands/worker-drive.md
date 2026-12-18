@@ -98,9 +98,8 @@ Your sense of what you achieved is a claim, not an input; `docs/session-progress
 3. Run the script before Step 8 rewrites `last_run` (`--since` defaults to it):
 
 ```bash
-P=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts
 WIN=~/.claude/state/worker-drive-handback/<SID>.window.json; mkdir -p "${WIN%/*}"
-python3 "$P/progress-window.py" --session <SID> --anchor "<task file>" --coverage "$COV" [--claim '<json>'] --json > "$WIN"; echo "exit=$?"
+claude-wrapper progress-window --session <SID> --anchor "<task file>" --coverage "$COV" [--claim '<json>'] --json > "$WIN"; echo "exit=$?"
 ```
 
 Exit 2 is `UNKNOWN`: name the stderr source, drive on. **`short_path: true` is the one live lever** — skip the reader and §1's inventory and drive the next open box; any other value only adds the ⏱ block (`block` field) to §8.
@@ -117,7 +116,7 @@ Task tool with:
     SID: <session uuid> · snapshot: ~/.claude/state/diagnose-snapshot-<uuid>.json
     prior_snapshot: <contents, or "no previous snapshot">
     date: <Step 0's `date -u`>
-    window: <$WIN path> — the progress-window.py --json output, verbatim
+    window: <$WIN path> — the progress-window --json output, verbatim
     drift_note: <your observation of work that left the anchor, or "none">
     waits: <armed monitors · background shells · pending subagent notifications · daemons/containers/queues>
     vault: <vault root path> · tasks_dir: <tasks dir>
@@ -326,7 +325,7 @@ When a task step is refused by the auto-mode classifier or by a gate you cannot 
 
 1. Write `~/.claude/state/attention/<your session id>.denial.json` — `{"tool": "<tool>", "reason": "<the denial's own words>", "ts": <epoch>}`.
 2. `SendMessage` your manager the task, the tool and the reason.
-3. Then `attention-ask.py post --dedup-key "denial:<sha1(session_id + tool_name + lowercased whitespace-collapsed reason)[:12]>" --payload "<task>: <tool> denied — <reason>"`. The **manager first** rule decides where it lands: it goes to your nearest live manager, and reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. Step 2's message is the heads-up; this post is the ask, and the gate refuses a duplicate rather than delivering twice.
+3. Then `attention-ask post --dedup-key "denial:<sha1(session_id + tool_name + lowercased whitespace-collapsed reason)[:12]>" --payload "<task>: <tool> denied — <reason>"`. The **manager first** rule decides where it lands: it goes to your nearest live manager, and reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. Step 2's message is the heads-up; this post is the ask, and the gate refuses a duplicate rather than delivering twice.
 
 ⚠️ **The marker is the only durable evidence.** A classifier denial raises **no** `permission` gate and writes no `pending_permissions` entry — the attention event log has no `answer`/`decision` field at all — so without the file the manager's round reads the feed as `clear` and buckets you `progressing` while you are blocked. Measured 2026-10-21: a worker denied `gh pr merge` twice reported nothing, and its round's receipt recorded no readings at all.
 
@@ -427,7 +426,7 @@ Headline only: what changed and what stopped you.
 # X-Claude-Code-Session-Id header, and the server resolves a name ONLY from that
 # header — so a verdict spoken through the fallback lands under the raw UUID.
 # ⚠️ That second pattern is added ONLY when the id is non-empty. A spawned child
-# is stripped of CLAUDE_CODE_SESSION_ID (`scripts/attention-ask.py:61`; `open.md`
+# is stripped of CLAUDE_CODE_SESSION_ID (`open.md`
 # unsets it before spawning a manager), and the fallback interpolates the same
 # empty variable into its body — so one child's fallback utterance lands as
 # "sender":"" and a bare second pattern would then read non-zero in EVERY child,
@@ -461,7 +460,7 @@ Never speak in a session that has never spoken — that is the exact noise the s
 - DRIFTING → what drifted, and what the anchor was.
 - A `👤 You:` fork → spell it out: "option one … option two … say one or two."
 
-⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask.py post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
+⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
 
 
 **How to speak** — `/tts-mcp:voice` § Speaking playbook is authoritative; the minimum reproduced here because the skill may not be loaded when this command runs:
@@ -491,7 +490,7 @@ Every rule above still applies to the fallback text.
 
 **A run does not end on a modal of reversible options.** That shape is retired — it put every cheap decision in front of the operator, which is the load the manager tier exists to carry.
 
-**Manager first.** Everything this run wants a decision on goes through `attention-ask.py post`, which routes it to your nearest live manager and lets it reach the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**.
+**Manager first.** Everything this run wants a decision on goes through `attention-ask post`, which routes it to your nearest live manager and lets it reach the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**.
 
 - **Production-touching, irreversible and criterion-rewording items never go to the manager** — separate `approve:` lines on a card this session posted itself, consent token named. A manager ask is for cheap reversible work.
 - ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close.

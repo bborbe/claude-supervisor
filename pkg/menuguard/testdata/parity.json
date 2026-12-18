@@ -1,0 +1,1202 @@
+{
+  "cases": [
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "fail-open: malformed-stdin",
+            "session_id": null,
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "malformed-stdin",
+      "stdin": "not json",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "fail-open: non-object-payload",
+            "session_id": null,
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "non-object-payload",
+      "stdin": "[1,2]",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "fail-open: non-object-payload",
+            "session_id": null,
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "null-payload",
+      "stdin": "null",
+      "store": "bad"
+    },
+    {
+      "env": {
+        "SUPERVISOR_MANAGER_MENU_GUARD": " OFF "
+      },
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "kill-switch",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "kill-switch",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "fail-open: no-session-id",
+            "session_id": null,
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "no-session",
+      "stdin": "{\"session_id\": null, \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "no-manager-action",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "no-action-operator-only",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Approve phase: todo\", \"description\": \"d\"}, {\"label\": \"Deploy to production now\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "fail-open: unknown-session",
+            "session_id": "ghost",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "unknown-session",
+      "stdin": "{\"session_id\": \"ghost\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": null,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "fail-open: unresolvable-vault",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "no-vault",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "manager-owned-action",
+            "session_id": "manager-1",
+            "verbs": [
+              "open"
+            ]
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Agent Manager' is a manager session, and this AskUserQuestion offers a manager-owned action as a menu option: open.\nManager-owned actions — opening or resuming an approved row, readying a row, filing a task, repairing a page box — are the manager's own work: execute them and report them as a table line, never as a menu.\nExecute the action instead (e.g. /supervisor:open \"<name>\" for an approved row), then report the result. The modal is reserved for the operator-only decisions — a `phase: todo` approval, a production-touching or irreversible action, a TDR.\nManager-owned verbs: open · resume · ready · file · repair · create · relay · re-scope · nudge · abort · flag · clear · retire · disposition · unlink · add · fix · unpark · split · sync · re-measure · settle — adding to this list is an operator decision, not a manager one.\nRule: commands/goal-loop.md § Manager contract; commands/steps/goal-drive.md § Drive.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "manager-owned-by-name",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}, {\"label\": \"Leave it alone\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "colour",
+            "prompt": null,
+            "reason": "manager-owned-action",
+            "session_id": "colour-1",
+            "verbs": [
+              "resume"
+            ]
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Rollout Lead' is a manager session, and this AskUserQuestion offers a manager-owned action as a menu option: resume.\nManager-owned actions — opening or resuming an approved row, readying a row, filing a task, repairing a page box — are the manager's own work: execute them and report them as a table line, never as a menu.\nExecute the action instead (e.g. /supervisor:open \"<name>\" for an approved row), then report the result. The modal is reserved for the operator-only decisions — a `phase: todo` approval, a production-touching or irreversible action, a TDR.\nManager-owned verbs: open · resume · ready · file · repair · create · relay · re-scope · nudge · abort · flag · clear · retire · disposition · unlink · add · fix · unpark · split · sync · re-measure · settle — adding to this list is an operator decision, not a manager one.\nRule: commands/goal-loop.md § Manager contract; commands/steps/goal-drive.md § Drive.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "manager-owned-by-colour",
+      "stdin": "{\"session_id\": \"colour-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Resume \\\"Sentry Agent - Retire the Legacy Gate\\\"\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "root",
+            "prompt": null,
+            "reason": "manager-owned-action",
+            "session_id": "root-1",
+            "verbs": [
+              "ready"
+            ]
+          }
+        ],
+        "stderr": "DENIED: 'Fleet Manager' is a manager session, and this AskUserQuestion offers a manager-owned action as a menu option: ready.\nManager-owned actions — opening or resuming an approved row, readying a row, filing a task, repairing a page box — are the manager's own work: execute them and report them as a table line, never as a menu.\nExecute the action instead (e.g. /supervisor:open \"<name>\" for an approved row), then report the result. The modal is reserved for the operator-only decisions — a `phase: todo` approval, a production-touching or irreversible action, a TDR.\nManager-owned verbs: open · resume · ready · file · repair · create · relay · re-scope · nudge · abort · flag · clear · retire · disposition · unlink · add · fix · unpark · split · sync · re-measure · settle — adding to this list is an operator decision, not a manager one.\nRule: commands/goal-loop.md § Manager contract; commands/steps/goal-drive.md § Drive.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "manager-owned-by-root",
+      "stdin": "{\"session_id\": \"root-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Ready the row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": false,
+            "manager_arm": null,
+            "prompt": null,
+            "reason": "non-manager",
+            "session_id": "worker-1",
+            "verbs": [
+              "open"
+            ]
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "non-manager-worker",
+      "stdin": "{\"session_id\": \"worker-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "reload-route-offered",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": "Sentry Agent Manager: this menu offers `/reload-plugins`, which only the operator can run — it is a harness command with no tool, and the `--reload` lever is reserved to the operator because it types into live panes.\nA manager has its own route: `/supervisor:restart <sid>` is a script you run yourself, and the restarted session loads the installed version. Run it, or put it on the menu beside the reload so the operator is choosing between two live routes rather than doing your step. Offering the reload alone is the route choice this guard exists to keep off the board. See `docs/fleet-surface.md` § A plugin install does not reach a running session."
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "reload-route-deny",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"/reload-plugins\", \"description\": \"d\"}, {\"label\": \"Leave it\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "no-manager-action",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "reload-plus-restart-allowed",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"/reload-plugins\", \"description\": \"d\"}, {\"label\": \"/supervisor:restart abc\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "round",
+              "label": "/supervisor:goal-drive"
+            },
+            "reason": "round-ask",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Agent Manager' is a manager session inside an unattended round (started by `/supervisor:goal-drive`), and a round never asks the operator through a modal — nobody is at this pane, so the question would park here unseen.\nPost it as a board card instead: attention-ask post --dedup-key <stable-key> --payload '<question>' --context '<what is blocked>' --option '<a>' --option '<b>' --recommend '<a>', then end the round; the answer arrives as an `Operator answer, via attention board:` line.\nRule: commands/steps/goal-gates.md § One batch per round; docs/attention-and-delegation.md § 5.\nAn operator-typed prompt (`/ask`, a typed question) keeps its modal.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n{\"type\": \"user\", \"message\": {\"content\": \"/supervisor:goal-drive\"}}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "round-ask-deny",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "ok"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "round",
+              "label": "/supervisor:goal-drive"
+            },
+            "reason": "round-ask-store-unreachable",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n{\"type\": \"user\", \"message\": {\"content\": \"/supervisor:goal-drive\"}}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "round-store-unreachable",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "round",
+              "label": "/supervisor:goal-drive"
+            },
+            "reason": "round-ask",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Agent Manager' is a manager session inside an unattended round (started by `/supervisor:goal-drive`), and a round never asks the operator through a modal — nobody is at this pane, so the question would park here unseen.\nPost it as a board card instead: attention-ask post --dedup-key <stable-key> --payload '<question>' --context '<what is blocked>' --option '<a>' --option '<b>' --recommend '<a>', then end the round; the answer arrives as an `Operator answer, via attention board:` line.\nRule: commands/steps/goal-gates.md § One batch per round; docs/attention-and-delegation.md § 5.\nAn operator-typed prompt (`/ask`, a typed question) keeps its modal.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n{\"type\": \"user\", \"message\": {\"content\": \"/supervisor:goal-drive\"}}\n{\"type\": \"user\", \"message\": {\"content\": \"<task-notification>subagent done\"}}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "round-transparent-skipped",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "ok"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "/ask"
+            },
+            "reason": "manager-owned-action",
+            "session_id": "manager-1",
+            "verbs": [
+              "open"
+            ]
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Agent Manager' is a manager session, and this AskUserQuestion offers a manager-owned action as a menu option: open.\nManager-owned actions — opening or resuming an approved row, readying a row, filing a task, repairing a page box — are the manager's own work: execute them and report them as a table line, never as a menu.\nExecute the action instead (e.g. /supervisor:open \"<name>\" for an approved row), then report the result. The modal is reserved for the operator-only decisions — a `phase: todo` approval, a production-touching or irreversible action, a TDR.\nManager-owned verbs: open · resume · ready · file · repair · create · relay · re-scope · nudge · abort · flag · clear · retire · disposition · unlink · add · fix · unpark · split · sync · re-measure · settle — adding to this list is an operator decision, not a manager one.\nRule: commands/goal-loop.md § Manager contract; commands/steps/goal-drive.md § Drive.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n{\"type\": \"user\", \"message\": {\"content\": \"<command-name>/ask</command-name>\\n<command-message>ask</command-message>\"}}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "operator-ask-keeps-menu",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}}",
+      "store": "ok"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "no-manager-action",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "operator-only-overlap",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"keep the session open\", \"description\": \"d\"}, {\"label\": \"leave it unchanged\", \"description\": \"d\"}, {\"label\": \"Keep working\", \"description\": \"d\"}, {\"label\": \"resume tomorrow\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "manager-owned-action",
+            "session_id": "manager-1",
+            "verbs": [
+              "open"
+            ]
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Agent Manager' is a manager session, and this AskUserQuestion offers a manager-owned action as a menu option: open.\nManager-owned actions — opening or resuming an approved row, readying a row, filing a task, repairing a page box — are the manager's own work: execute them and report them as a table line, never as a menu.\nExecute the action instead (e.g. /supervisor:open \"<name>\" for an approved row), then report the result. The modal is reserved for the operator-only decisions — a `phase: todo` approval, a production-touching or irreversible action, a TDR.\nManager-owned verbs: open · resume · ready · file · repair · create · relay · re-scope · nudge · abort · flag · clear · retire · disposition · unlink · add · fix · unpark · split · sync · re-measure · settle — adding to this list is an operator decision, not a manager one.\nRule: commands/goal-loop.md § Manager contract; commands/steps/goal-drive.md § Drive.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "page-title-object",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open Sentry Agent\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "no-manager-action",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "task-title-object",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"open alpha widget\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "operator",
+              "label": "hello"
+            },
+            "reason": "no-manager-action",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "task-title-absent",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"open alpha widget\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 0,
+        "records": [
+          {
+            "decision": "allow",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": null,
+            "reason": "no-manager-action",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": ""
+      },
+      "files": {
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n{\"type\": \"user\", \"message\": {\"content\": \"<system-reminder>hi\"}}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "transparent-only-prompt",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Approve phase: todo\", \"description\": \"d\"}]}]}}",
+      "store": "bad"
+    },
+    {
+      "env": {},
+      "expected": {
+        "exit": 2,
+        "records": [
+          {
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "name",
+            "prompt": {
+              "kind": "round",
+              "label": "Parked gate wake:"
+            },
+            "reason": "round-ask",
+            "session_id": "manager-1",
+            "verbs": []
+          }
+        ],
+        "stderr": "DENIED: 'Sentry Agent Manager' is a manager session inside an unattended round (started by `Parked gate wake:`), and a round never asks the operator through a modal — nobody is at this pane, so the question would park here unseen.\nPost it as a board card instead: attention-ask post --dedup-key <stable-key> --payload '<question>' --context '<what is blocked>' --option '<a>' --option '<b>' --recommend '<a>', then end the round; the answer arrives as an `Operator answer, via attention board:` line.\nRule: commands/steps/goal-gates.md § One batch per round; docs/attention-and-delegation.md § 5.\nAn operator-typed prompt (`/ask`, a typed question) keeps its modal.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
+      },
+      "files": {
+        "hint.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"Parked gate wake: card\"}}\n",
+        "obsidian/Personal/23 Topics/Sentry Agent.md": "",
+        "obsidian/Personal/24 Goals/Some Goal.md": "",
+        "obsidian/Personal/25 Tasks/Alpha Task.md": "",
+        "projects/-tmp-fixture-cwd/colour-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/manager-1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"hello\"}}\n{\"type\": \"agent-color\", \"agentColor\": \"orange\"}\n",
+        "projects/-tmp-fixture-cwd/root-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"blue\"}\n",
+        "projects/-tmp-fixture-cwd/worker-1.jsonl": "{\"type\": \"agent-color\", \"agentColor\": \"pink\"}\n",
+        "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"manager-1\", \"name\": \"Sentry Agent Manager\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/2.json": "{\"pid\": 2, \"sessionId\": \"colour-1\", \"name\": \"Sentry Rollout Lead\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/3.json": "{\"pid\": 3, \"sessionId\": \"worker-1\", \"name\": \"\\u2699 Prove the Spawn Ledger End to End\", \"cwd\": \"/tmp/fixture-cwd\"}",
+        "sessions/4.json": "{\"pid\": 4, \"sessionId\": \"root-1\", \"name\": \"Fleet Manager\", \"cwd\": \"/tmp/fixture-cwd\"}"
+      },
+      "name": "hint-transcript-round",
+      "stdin": "{\"session_id\": \"manager-1\", \"tool_name\": \"AskUserQuestion\", \"tool_input\": {\"questions\": [{\"question\": \"Which?\", \"multiSelect\": false, \"options\": [{\"label\": \"Open the approved row\", \"description\": \"d\"}]}]}, \"transcript_path\": \"$ROOT/hint.jsonl\"}",
+      "store": "ok"
+    }
+  ],
+  "predicate": [
+    {
+      "label": "Open the approved row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "open"
+    },
+    {
+      "label": "Resume \"Sentry Agent - Retire the Legacy Gate\"",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "resume"
+    },
+    {
+      "label": "Resume tomorrow",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "keep the session open",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "1. Open the approved row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "open"
+    },
+    {
+      "label": "- Resume the paused Sentry row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "resume"
+    },
+    {
+      "label": "Repair Re-measure Gates",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "repair"
+    },
+    {
+      "label": "Repair the 3 repairable rows",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "repair"
+    },
+    {
+      "label": "Nudge provenance worker",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Unpark cap worker",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "File the quiet-counter defect",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Resume it later",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Open questions about Attention Board Polish",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Resume the session — \"keep going\"",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Open Sentry Agent",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "open"
+    },
+    {
+      "label": "Open Alpha Widget",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "open"
+    },
+    {
+      "label": "Add a follow-up task",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "add"
+    },
+    {
+      "label": "Nudge the stuck row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "nudge"
+    },
+    {
+      "label": "Unpark the stalled row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "unpark"
+    },
+    {
+      "label": "open alpha widget",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "open"
+    },
+    {
+      "label": "Do not open the row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Open",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Resume tomorrow and open the row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "resume"
+    },
+    {
+      "label": "Create a follow-up task",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "create"
+    },
+    {
+      "label": "Re-scope the stale row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "re-scope"
+    },
+    {
+      "label": "Re-measure the goal row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "re-measure"
+    },
+    {
+      "label": "Disposition the open rows",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "disposition"
+    },
+    {
+      "label": "Settle the open task",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "settle"
+    },
+    {
+      "label": "Fix the goal page",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "fix"
+    },
+    {
+      "label": "Sync the goal list",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "sync"
+    },
+    {
+      "label": "Split the large task",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "split"
+    },
+    {
+      "label": "Abort the stale row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "abort"
+    },
+    {
+      "label": "Clear the blocked row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "clear"
+    },
+    {
+      "label": "Retire the old row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "retire"
+    },
+    {
+      "label": "Unlink the deny row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "unlink"
+    },
+    {
+      "label": "Flag the stale row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "flag"
+    },
+    {
+      "label": "Relay the answer to the row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "relay"
+    },
+    {
+      "label": "Ready the row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "ready"
+    },
+    {
+      "label": "Approve phase: todo",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Deploy to production now",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Ack the TDR decision",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": null
+    },
+    {
+      "label": "Resume the paused Sentry row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "resume"
+    },
+    {
+      "label": "File a follow-up task",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "file"
+    },
+    {
+      "label": "Repair the page box",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "repair"
+    },
+    {
+      "label": "Open the approved row and more text that goes past forty chars then row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "open"
+    },
+    {
+      "label": "Resume the session and then eventually the row",
+      "page_titles": [
+        "Sentry Agent"
+      ],
+      "verb": "resume"
+    },
+    {
+      "label": "Open Sentry Agent",
+      "page_titles": [],
+      "verb": "open"
+    },
+    {
+      "label": "Open the approved row",
+      "page_titles": [],
+      "verb": "open"
+    },
+    {
+      "label": "open alpha widget",
+      "no_task_titles": true,
+      "page_titles": [],
+      "verb": null
+    },
+    {
+      "label": "open alpha widget",
+      "page_titles": [],
+      "verb": "open"
+    }
+  ]
+}

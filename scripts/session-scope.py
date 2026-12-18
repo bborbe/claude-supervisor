@@ -150,7 +150,7 @@ FLEET_BRANCH = "fleet"
 def _worker_manager_dir():
     """The registration store `fleet-register.py` writes — the fleet tier's only identity.
 
-    ⚠️ **The same two overrides its writer reads** — `attention-ask.py`'s
+    ⚠️ **The same two overrides its writer reads** — `attention-ask`'s
     `_worker_manager_dir()` carries the same warning: a writer pointed at one
     directory while a reader reads another is a silent no-op, and the scripted E2E
     drives this path through `SUPERVISOR_WORKER_MANAGER_DIR`.
@@ -164,7 +164,7 @@ def _worker_manager_dir():
 def fleet_manager_sid():
     """The registered Fleet Manager session id, or `""`.
 
-    ⚠️ **The latest `resolved_at` wins**, exactly as `attention-ask.py`'s
+    ⚠️ **The latest `resolved_at` wins**, exactly as `attention-ask`'s
     `_fleet_manager_sid()` reads the same store — so exactly one session is the
     fleet manager at a time and a stale registration never inherits its scope.
     A different rule here would give every session that has ever been registered
@@ -231,7 +231,7 @@ TASK_HEAD_BYTES = 1200
 #: be dropped to a manager that has just died**, so it is kept near the filter's own poll
 #: period rather than near the arm's length; the price is one resolution per distinct goal
 #: list per minute instead of per arm (two probes per rung — measured 2026-11-28 at ~0.2 s for
-#: `session-liveness.py --check` and ~0.1 s for `manager-liveness --state`).
+#: `liveness-oracle.py --check` and ~0.1 s for `manager-liveness --state`).
 KEEPER_TTL_SECONDS = 60.0
 
 
@@ -260,7 +260,7 @@ def _goals_declaration():
     a plain scalar and a nested list-of-list all returned `[]`, so a foreign page named no
     owner (`owner-unknown` instead of `foreign-goal:<goal>`) and a manager whose own task
     declared its goal that way never widened its scope — its own workers' gates left the
-    feed it exists to see. `manager-predispatch.py`, `reset.py` and `topic-spawn.py` read
+    feed it exists to see. `manager-predispatch`, `reset.py` and `topic-spawn.py` read
     through the same shared module for the same reason.
     """
     global _GOALS_DECLARATION
@@ -551,7 +551,7 @@ class Scope:
 
         ⚠️ **EVERY declared goal is handed over, in declaration order — not only the first.**
         `docs/fleet-surface.md` § Which manager owns a subject tries each goal in turn, and
-        `worker-keepalive.py` hands the resolver the whole list for the same reason: a task
+        the worker keep-alive hands the resolver the whole list for the same reason: a task
         whose SECOND goal has a live manager is that manager's row. Passing only `goals[0]`
         would route that row to the fleet here while the keep-alive defers it to the goal
         manager — two answers to one question.
