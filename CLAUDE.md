@@ -187,13 +187,13 @@ claude-wrapper phase-precondition             its phase precondition as one verd
 pkg/open_tab.go                                  the topic manager ceiling check, in-process since 2026-12-10 (`scripts/topic-spawn.py` deleted) — the goal start gate and its refusals retired with the per-goal-manager slot
 pkg/topic_keepalive.go                           the topic tier's keep-alive (in-process in the wrapper's tick; `scripts/topic-keepalive.py` deleted 2026-12-16) — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
 scripts/topicless-goal-keepalive.py              the keeper for a goal manager whose goal no topic declares — answers `jump` / `resume` / `leave` / `absent` / `cannot-tell`, refuses a declared goal with `not-topicless`, never opens
-scripts/goal-finish-report.py                    a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`claude-wrapper manager-liveness --stop --branch goal`) before closing
+claude-wrapper goal-finish-report                a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`claude-wrapper manager-liveness --stop --branch goal`) before closing
 scripts/owner.py                                 THE ownership definition (`docs/session-tiers.md` § Keep-alive) as code — owner / not-owner / cannot-tell from session liveness + loop state; every keeper and filter resolves through it
 docs/voice-asks.md                               a voiced question is also a board card — rule + detector (canonical)
 docs/orphan-recovery.md                          stop + recreate a remote worker whose container or pod is gone (canonical)
 claude-wrapper voice-ask-pairing                 flags question `say`s with no `attention-ask.py post` within 60 s
 claude-wrapper manager-predispatch                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/) — the Go subcommand `pkg/managerpredispatch`: staging/inspection, gate verdict modes (`--check`, `--print`, `--save`, `--predicate`) and the module API the Python callers load through `scripts/predispatch-api.py`
-scripts/plugin-version-census.py                 the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
+claude-wrapper plugin-version-census             the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
 claude-wrapper approved-not-started             the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
 scripts/adopt-orphans.py                         adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session
 scripts/session-scope.py                         that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store)
@@ -204,7 +204,7 @@ scripts/keeper-census.py                         the sixth reading (router row 1
 scripts/declared-wait.py                         the shared `⏰ Ends:` reader — one home for the slot `fleet-board.py`, `manager-predispatch` and the fleet sweep all key on (the "fourth definition of idle" guard)
 scripts/observable-reprobe.py                    the `⏰ Ends:` observable probe — parses every PR a declaration names, asks `gh` whether each cleared, and prints `resumed` / `still-blocked` / `unprobeable`; clears only when EVERY named PR has, and never on an unreadable input
 scripts/wait-reprobe.py                          the round's join of declared waits to that probe — one row per declaring session, rendered as a `REPROBED` block; renders only, never resumes
-scripts/round-detectors.py                       the round's SC1/SC2 detectors in ONE call — `NO-CARD` (a parked ask with no live store card) and `ROUTING` (an ownerless `🔴 BLOCKED` closer → the subject's manager); builds the manager chain once, and only when a row needs routing
+claude-wrapper round-detectors                       the round's SC1/SC2 detectors in ONE call — `NO-CARD` (a parked ask with no live store card) and `ROUTING` (an ownerless `🔴 BLOCKED` closer → the subject's manager); builds the manager chain once, and only when a row needs routing
 agents/goal-wrangler.md                routine approval loop over headless workers
 agents/topic-sweep-reader.md            the TOPIC sweep's read half — goal rows and their managers (called by topic-loop/topic-status)
 agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive and the ranked start hand-over

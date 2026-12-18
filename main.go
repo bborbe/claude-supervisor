@@ -740,6 +740,7 @@ func installParkWaker(
 	heartbeats pkg.HeartbeatReader,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
+	taskIndexCache *fleetsessions.TaskIndexCache,
 ) {
 	waker, ok := supervisor.(interface{ SetParkWaker(pkg.ParkWaker) })
 	if !ok {
@@ -767,7 +768,7 @@ func installParkWaker(
 		// Wake the manager that MUST answer, not the spawner: the answer path
 		// refuses a non-tier caller, so the spawner's wake would leave the expected
 		// tier unwoken and strand the worker on the 15-minute deny.
-		ExpectedTier: answerTierResolver{cache: fleetsessions.NewTaskIndexCache()},
+		ExpectedTier: answerTierResolver{cache: taskIndexCache},
 	})
 }
 
@@ -1267,7 +1268,11 @@ func startFleetFaces(
 	// command paths that resolve one session keep the raw reader: a cached "no row"
 	// there authorises a spawn or misroutes a command.
 	ledgerSnapshot := pkg.NewLedgerSnapshot(ledger, pkg.DefaultLedgerSnapshotTTL, now)
-	startBoardDelivery(supervisor, decider, attentionURL, sessions)
+	// One shared task index cache for every answer-tier caller in this daemon:
+	// ParkWake, the roster server and board delivery resolve the same vault
+	// pages, so they read one index instead of building one each.
+	taskIndexCache := fleetsessions.NewTaskIndexCache()
+	startBoardDelivery(supervisor, decider, attentionURL, sessions, taskIndexCache)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
 	go startA2AGatePoll(ctx, a2aManager)
@@ -1292,7 +1297,7 @@ func startFleetFaces(
 	)
 	// The manager wake is installed after the roster because it resolves a parked
 	// session's spawner from it.
-	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now)
+	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now, taskIndexCache)
 	// One holder, two ends: the flagged tick publishes the session-id index from
 	// the task rows it already reads, and the roster server answers the resume
 	// guard from it. Created here because this is the only scope that constructs
@@ -1300,11 +1305,12 @@ func startFleetFaces(
 	taskIndex := &pkg.TaskIndexHolder{}
 	// Same loopback gate as the pprof surface: a debug route is withheld when
 	// the listener cannot be proven loopback.
-	handler.RegisterTaskIndexStatsIfLoopback(mux, listen, taskIndex)
+	handler.RegisterTaskIndexStatsIfLoopback(mux, listen, taskIndex, taskIndexCache.Rebuilds)
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
 		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		taskIndexCache,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1366,6 +1372,14 @@ func startFleetFaces(
 //
 // The read half reports what every family's tick would open or hold, from the
 // ticks' own gates: one merged payload, so the board keeps its single URL.
+//
+// A family whose interval is <= 0 is skipped, and the skip is logged: an
+// operator who disables the tick (`-flagged-tick-interval=0`) must be able to
+// tell an intentional disable from a broken tick-less daemon in the log, which
+// is why the skip cannot be silent. Measured 2026-12-17: a daemon deliberately
+// started with the tick disabled logged no `flagged-tick` line for its whole
+// 11m22s life, and the 24 h window measurement read the gap as a tick-less
+// daemon defect.
 func startFamilyTicks(
 	ctx context.Context,
 	mux *http.ServeMux,
@@ -1379,6 +1393,10 @@ func startFamilyTicks(
 	stateSources := make([]handler.FlaggedStatesSource, 0, len(families))
 	for _, family := range families {
 		if family.Interval <= 0 {
+			log.Printf(
+				"flagged tick disabled family=%s (--flagged-tick-interval=%s)",
+				family.Vault.Family(), family.Interval,
+			)
 			continue
 		}
 		tick := makeTick(family)
@@ -1479,6 +1497,7 @@ func newRosterServer(
 	openPaths openScriptPaths,
 	taskIndex *pkg.TaskIndexHolder,
 	vaultAPI pkg.VaultTaskRows,
+	taskIndexCache *fleetsessions.TaskIndexCache,
 ) *pkg.RosterToolServer {
 	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
@@ -1532,7 +1551,7 @@ func newRosterServer(
 		// The expected manager tier for a worker's park: answer_permission records
 		// which tier must answer and whether the caller is it (observation, not a
 		// gate — see RosterToolServer.AnswerTier).
-		AnswerTier: answerTierResolver{cache: fleetsessions.NewTaskIndexCache()},
+		AnswerTier: answerTierResolver{cache: taskIndexCache},
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},

@@ -55,17 +55,18 @@ SITE_LIST = {
     # (`claude-wrapper session-holds`, `pkg/sessionholds`), so there is no Python
     # transport read left to drive. The four inlined copies below keep the entries
     # they always had — they are separate readers and still Python.
-    # added 2026-10-12 — the SAME Hold-window predicate inlined into the three
-    # consumers that decide whether a session is held: `notify-gate.py` (escalation
-    # suppression), `restart-worker.py` (restart refusal) and `orphan-candidates.py`
-    # (candidate drop). Each carries its own `panes()` with the identical three-state
+    # added 2026-10-12 — the SAME Hold-window predicate inlined into the two
+    # remaining Python consumers that decide whether a session is held:
+    # `notify-gate.py` (escalation suppression) and `restart-worker.py` (restart
+    # refusal); `orphan-candidates.py` is Go now (`pkg/orphancandidates`). Each
+    # carries its own `panes()` with the identical three-state
     # contract — `None` on a failed `wezterm cli list`, `[]` only for a reachable
     # WezTerm holding nothing (or an absent `wezterm` binary). A failed read collapsed
     # into "no panes" would silently un-hold every pane in the Hold window at that
     # consumer. The fourth copy, the pre-dispatch gate's digest input, is Go now
     # (`pkg/managerpredispatch`), so it is not a Python transport site.
     ("notify-gate.py", "panes"),
-    ("restart-worker.py", "panes"), ("orphan-candidates.py", "panes"),
+    ("restart-worker.py", "panes"),
     # added 2026-10-01 — the pid-identity probe's `ps -o lstart=` read. It was the first
     # transport call `liveness-oracle.py` held: before the identity fix that file only globbed
     # the registry and called `os.kill`, neither of which shells out. ⚠️ **It moved with the
@@ -93,18 +94,9 @@ SITE_LIST = {
     # means it was read. Never collapsed into "no process", which would make a recycled pid
     # indistinguishable from a live one.
     ("reap-idle-headless.py", "process_start"),
-    # added 2026-10-07 — `plugin-version-census.py`, the fleet reading of which plugin
-    # version each live session serves. Its two READS keep the three-state contract and are
-    # driven below: `wezterm_panes` (the pane map the jump target is joined through) and
-    # `_pid_ttys` (the `ps` half of that join). ⚠️ `_pid_ttys` shipped returning `{}` for a
-    # failed query, which is the collapse this check exists to catch — caught here, on the
-    # first run, in a script whose whole output is a count.
-    # ⚠️ `reload_pane` is enumerated because it IS a transport call site (activate-pane /
-    # get-text / send-text) and the mechanism derives it, but it is an ACTION, not a read:
-    # it returns `{ok, why}` and names every failure, so it is deliberately not driven into
-    # the three states below. It is listed here so the mechanism and this enumeration agree.
-    ("plugin-version-census.py", "wezterm_panes"), ("plugin-version-census.py", "_pid_ttys"),
-    ("plugin-version-census.py", "reload_pane"),
+    # plugin-version-census was deleted 2026-12-18: its pane readers and reload lever
+    # moved to Go (`pkg/pluginversioncensus`, `claude-wrapper plugin-version-census`), so
+    # there is no Python transport accessor left to drive here.
     # added 2026-10-10 — `restart-worker.py`'s live-argv read: the `--mcp-config` path the
     # worker was launched with, read before the kill because the registry carries no argv.
     # It returns `None` for a failed query, never an empty argv, and an unreadable argv can
@@ -127,13 +119,6 @@ SITE_LIST = {
     # tree and is removed in the deletion PR with the Go port.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
-    # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
-    # the daemon's `send_agent_message` cannot reach (the operator-kept Fleet Manager has
-    # no spawn-ledger row). `_pane_read` is the three-state viewport read — `None` on a
-    # failed `get-text`, never `""` — and is driven below; `_pane_send_text` is an ACTION
-    # (like `reload_pane`) returning `(ok, why)` and naming every failure, so it is listed
-    # so the mechanism and the enumeration agree.
-    ("deliver-message.py", "_pane_read"), ("deliver-message.py", "_pane_send_text"),
     # removed 2026-12-17 — the who-needs-my-help sweep is ported to Go
     # (`pkg/whoneedsmyhelp`, `claude-wrapper who-needs-my-help`): its pane-viewport
     # read (`wezterm cli get-text`, three-state `None` on failure) is Go now, so
@@ -265,11 +250,8 @@ POPULATED = {
     ("jmp", "pane_sessions"): "101 ttys001",
     ("fs", "live_processes"): "claude --settings {} --model m",
     ("sp", "gate_processes"): "101 00:01 sweep-gate",
-    ("pvc", "wezterm_panes"): '[{"pane_id": "204", "tty_name": "/dev/ttys001"}]',
-    ("pvc", "_pid_ttys"): "101 ttys001",
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
-    ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
@@ -317,12 +299,33 @@ def probe(mod, fn_name, broken, args=(), stdout=None):
     else:
         runner = lambda *_a, _s=stdout, **_k: _Proc(stdout=_s, returncode=0)
     mod.subprocess = _SubprocessStub(runner)
+    # who-needs-me.py reads panes through the
+    # claude-wrapper HTTP pane route (GET /api/1.0/panes), not a wezterm subprocess.
+    # Stub that seam too, with the same three answers wrapped in the route's envelope.
+    wrapper_attr = None
+    original_wrapper = None
+    if fn_name in ("wezterm_panes", "live_pane_ids"):
+        for candidate in ("_wrapper_get", "_wrapper_request"):
+            if hasattr(mod, candidate):
+                wrapper_attr = candidate
+                break
+    if wrapper_attr is not None:
+        original_wrapper = getattr(mod, wrapper_attr)
+        if broken:
+            response = (500, "")
+        elif stdout is None:
+            response = (200, '{"panes": []}')
+        else:
+            response = (200, '{"panes": ' + stdout + '}')
+        setattr(mod, wrapper_attr, lambda *a, _r=response, **k: _r)
     try:
         return True, getattr(mod, fn_name)(*args)
     except Exception as exc:  # a raise is itself a failure to distinguish
         return True, f"raised {type(exc).__name__}: {exc}"
     finally:
         mod.subprocess = original
+        if wrapper_attr is not None:
+            setattr(mod, wrapper_attr, original_wrapper)
 
 
 def main():
@@ -340,13 +343,10 @@ def main():
             ("jmp", "jump.py"),
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
-            ("pvc", "plugin-version-census.py"),
                     ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
-            ("oc", "orphan-candidates.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
-            ("dm", "deliver-message.py"),
         )
     }
 
@@ -369,9 +369,8 @@ def main():
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
-        ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
         ("ng", "panes", ()),
-        ("rw", "panes", ()), ("oc", "panes", ()),
+        ("rw", "panes", ()),
         # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
         # (`pkg/whoneedsmyhelp`); its three-state contract is pinned by that
         # package's specs, so there is no Python accessor left to drive here.
@@ -387,9 +386,6 @@ def main():
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
         ("pwg", "read_pane", (1,)),
-        # added 2026-12-15 — deliver-message's pane viewport read, driven like the
-        # pane wake's: a failed `get-text` must stay `None`, never `""`.
-        ("dm", "_pane_read", (1,)),
     ]
     if args.capture:
         print(f"== three-state captures — {os.path.abspath(args.tree)}")

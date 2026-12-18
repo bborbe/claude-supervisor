@@ -12,12 +12,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
+	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 	"github.com/bborbe/claude-supervisor/pkg/panewake"
 )
@@ -45,10 +46,9 @@ func runPaneWake(argv []string) int {
 //   - plugin-version-census `pane_is_ready` — Go (`pkg.PaneIsReady`)
 //   - manager-quiet — Go (`runManagerQuiet`, in-process, `--read-only`)
 //   - manager-liveness — Go (`pkg/managerliveness`, in-process)
-//   - liveness-oracle `--list --json` — NO Go home yet; exec'd via `pkg.PythonBin`
-//   - attention-ask `poll` — NO Go home yet; exec'd via `pkg.PythonBin`
+//   - liveness-oracle `--list --json` — Go (`pkg/livenessoracle`, in-process)
+//   - attention-ask `poll` — Go (`pkg/attentionaskpoll`, in-process)
 func paneWakeEffects() panewake.Effects {
-	scriptsDir := expandHome(pkg.SupervisorScriptsDir)
 	attentionDir := os.Getenv("ATTENTION_STATE_DIR")
 	if attentionDir == "" {
 		attentionDir = expandHome("~/.claude/state/attention")
@@ -59,7 +59,7 @@ func paneWakeEffects() panewake.Effects {
 
 	return panewake.Effects{
 		LiveRecords: func(ctx context.Context) ([]panewake.LiveRecord, string) {
-			return paneWakeLiveRecords(ctx, scriptsDir)
+			return paneWakeLiveRecords(ctx)
 		},
 		Panes: func(ctx context.Context) ([]panewake.Pane, bool) {
 			readCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -83,7 +83,7 @@ func paneWakeEffects() panewake.Effects {
 		OpenCard: func(ctx context.Context, sessionID string) *string {
 			return panewake.OpenCardFromDir(ctx, sessionID, attentionDir,
 				func(pollCtx context.Context, itemID string) *string {
-					return paneWakePoll(pollCtx, scriptsDir, itemID)
+					return paneWakePoll(pollCtx, itemID)
 				})
 		},
 		SubjectOf: func(sessionID string) (string, string, string, bool) {
@@ -106,35 +106,21 @@ func paneWakeEffects() panewake.Effects {
 	}
 }
 
-// paneWakeLiveRecords runs `liveness-oracle.py --list --json` — the edge with no Go
-// home yet, so it stays the Python instrument via `pkg.PythonBin`.
+// paneWakeLiveRecords runs `liveness-oracle --list --json` in-process.
 func paneWakeLiveRecords(
 	ctx context.Context,
-	scriptsDir string,
 ) ([]panewake.LiveRecord, string) {
-	script := filepath.Join(scriptsDir, "liveness-oracle.py")
-	if _, err := os.Stat(script); err != nil {
-		return nil, "liveness-oracle.py not found at " + script
-	}
 	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	// #nosec G204 -- fixed interpreter, fixed script path.
-	command := exec.CommandContext(runCtx, pkg.PythonBin, script, "--list", "--json")
 	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	err := command.Run()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if stderrors.As(err, &exitErr) {
-			return nil, fmt.Sprintf("liveness-oracle.py exited %d: %s",
-				exitErr.ExitCode(), strings.TrimSpace(stderr.String()))
-		}
-		return nil, "could not run liveness-oracle.py: " + err.Error()
+	code := livenessoracle.Run(runCtx, []string{"--list", "--json"}, &stdout, &stderr)
+	if code != 0 {
+		return nil, fmt.Sprintf("liveness-oracle exited %d: %s",
+			code, strings.TrimSpace(stderr.String()))
 	}
 	var records []panewake.LiveRecord
 	if jsonErr := json.Unmarshal(stdout.Bytes(), &records); jsonErr != nil {
-		return nil, "liveness-oracle.py emitted unparseable JSON: " + jsonErr.Error()
+		return nil, "liveness-oracle emitted unparseable JSON: " + jsonErr.Error()
 	}
 	return records, ""
 }
@@ -191,17 +177,14 @@ func allDigits(value string) bool {
 	return true
 }
 
-// paneWakePoll runs `attention-ask.py poll <id>` and returns its first stdout line.
-func paneWakePoll(ctx context.Context, scriptsDir, itemID string) *string {
-	script := filepath.Join(scriptsDir, "attention-ask.py")
+// paneWakePoll runs the in-process attention-ask poll for itemID and returns its first
+// stdout line, or nil on a non-zero exit or empty output.
+func paneWakePoll(ctx context.Context, itemID string) *string {
 	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	// #nosec G204 -- fixed interpreter, fixed script path.
-	command := exec.CommandContext(runCtx, pkg.PythonBin, script, "poll", itemID)
 	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
+	code := attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &stdout, &stderr)
+	if code != 0 {
 		return nil
 	}
 	trimmed := strings.TrimSpace(stdout.String())

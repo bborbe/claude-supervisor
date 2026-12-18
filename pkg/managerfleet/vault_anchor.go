@@ -40,8 +40,9 @@ var pageClosable = map[string]bool{
 // productionTouchingMarker is the checkbox marker that declares an operator gate.
 const productionTouchingMarker = "⚠️ production-touching"
 
-// cardIDPattern is the 32-hex attention card id.
-var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
+// cardIDPattern is the 32-hex attention card id, word-bounded the way
+// `close-worker.py`'s CARD_ID_RE is.
+var cardIDPattern = regexp.MustCompile(`\b[0-9a-f]{32}\b`)
 
 // anchorRow is the part of one page row the close path's anchor questions read.
 //
@@ -65,10 +66,11 @@ type anchorRow struct {
 // Every field the anchor reads must be named here — a projected row carries only
 // the fields requested, and a missing field arrives empty with no error.
 //
-// ⚠️ `running_set` is served on the goal and topic projections only: vault-api's
-// TaskItem carries `running` and no `running_set`, so requesting it for the task
-// kind would 400 `unknown_field` and load() would drop every task row. A task's
-// absent-vs-false distinction comes from the page frontmatter instead (see Open).
+// ⚠️ `running_set` is served on `GoalItem` / `TopicItem` and, since vault-api
+// v0.84.0, on `TaskItem` too. The task kind still omits it from the request list:
+// a vault-api older than v0.84.0 answers 400 `unknown_field` for it, and load()
+// would drop every task row. A task's absent-vs-false distinction comes from the
+// page frontmatter instead (see Open) until the vault-api cask reaches v0.84.0.
 var anchorFieldsByKind = map[string][]string{
 	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
 	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
@@ -242,12 +244,62 @@ func (a *VaultAnchor) load() {
 	})
 }
 
+// LastProgressLine is `last_progress_line()`: the last non-empty line of the
+// page's `# Progress` section, or "" when the section is absent or empty.
+//
+// Both heading levels are recognised: a structured task writes `# Progress`, a
+// page following the vault's no-H1 rule writes `## Progress`. The section ends
+// at the next heading of either level.
+func LastProgressLine(body string) string {
+	lines := strings.Split(body, "\n")
+	start := -1
+	for index, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed == "# Progress" || trimmed == "## Progress" {
+			start = index + 1
+			break
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	tail := ""
+	for _, line := range lines[start:] {
+		if strings.HasPrefix(line, "# ") || strings.HasPrefix(line, "## ") {
+			break
+		}
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			tail = trimmed
+		}
+	}
+	return tail
+}
+
+// heldAwaitingPhrases is `HELD_AWAITING_PHRASES`: the free-text fallback arm of
+// `gate_declared()`. It is best-effort by design — a worker that words its hold
+// differently slips past it, and that costs only the specific message, not the
+// refusal.
+var heldAwaitingPhrases = []string{
+	"held for the operator's explicit go-ahead",
+	"held for the operator",
+	"waiting on the operator",
+}
+
 // GateDeclared is `gate_declared()`: a task checkbox naming a production-touching
-// or operator-only step.
+// or operator-only step, or a last progress line carrying a held-awaiting phrase.
 func GateDeclared(body string) bool {
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "- [ ] ") && strings.Contains(trimmed, productionTouchingMarker) {
+			return true
+		}
+	}
+	tail := LastProgressLine(body)
+	if tail == "" {
+		return false
+	}
+	lowered := strings.ToLower(tail)
+	for _, phrase := range heldAwaitingPhrases {
+		if strings.Contains(lowered, phrase) {
 			return true
 		}
 	}
@@ -260,5 +312,6 @@ func CardRecorded(frontmatter map[string]any, body string) bool {
 	if id, ok := frontmatter["card_id"].(string); ok && strings.TrimSpace(id) != "" {
 		return true
 	}
-	return cardIDPattern.MatchString(body)
+	tail := LastProgressLine(body)
+	return tail != "" && cardIDPattern.MatchString(tail)
 }

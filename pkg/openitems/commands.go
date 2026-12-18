@@ -474,7 +474,7 @@ func syncAskedCards(
 			continue
 		}
 		cardID := strOf(item.Get("card_item_id"))
-		state, content := pollCard(globals.ctx, cardID, errOut)
+		state, content := pollCard(globals.ctx, cardID)
 		if state != "answered" {
 			continue
 		}
@@ -867,7 +867,7 @@ func runClassify(globals globalArgs, out, errOut io.Writer) int {
 	}
 	if !panesOK {
 		fmt.Fprintln(errOut,
-			"⚠️  `wezterm cli list` unreadable — pane existence unknown; every verdict is "+
+			"⚠️  `pane list` unreadable — pane existence unknown; every verdict is "+
 				"`unknown`.")
 	}
 	return 0

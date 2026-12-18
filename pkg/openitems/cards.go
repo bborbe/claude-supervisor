@@ -19,6 +19,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 const (
@@ -190,23 +193,19 @@ func errorsAsExit(err error, target **exec.ExitError) bool {
 	return ok
 }
 
+// PollCard runs the in-process attention-ask poll for one item and returns its stdout.
+// It is a package variable so the parity test can substitute the fixture's fake store.
+var PollCard = func(ctx context.Context, itemID string) string {
+	var stdout, stderr bytes.Buffer
+	attentionaskpoll.Run(ctx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &stdout, &stderr)
+	return stdout.String()
+}
+
 // pollCard reads one board card's state as (state, content).
-func pollCard(ctx context.Context, itemID string, errOut io.Writer) (string, string) {
+func pollCard(ctx context.Context, itemID string) (string, string) {
 	runCtx, cancel := context.WithTimeout(ctx, askTimeout())
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "python3", attentionAskScript(), "poll", itemID)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if !errorsAsExit(err, &exitErr) {
-			fmt.Fprintf(errOut, "⚠️  could not poll card %s: %v\n", itemID, err)
-			return "failed", ""
-		}
-	}
-	out := strings.TrimSpace(stdout.String())
+	out := strings.TrimSpace(PollCard(runCtx, itemID))
 	first := ""
 	if out != "" {
 		lines := splitLines(out)
@@ -226,7 +225,7 @@ func pollCard(ctx context.Context, itemID string, errOut io.Writer) (string, str
 	if out != "" {
 		return "failed", out
 	}
-	return "failed", strings.TrimSpace(stderr.String())
+	return "failed", ""
 }
 
 // splitLines mimics Python's str.splitlines for the line shapes here.
@@ -325,33 +324,13 @@ func taskDirsFor(ctx context.Context, explicit []string) []string {
 func livePanes(ctx context.Context) (map[string]bool, bool) {
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "wezterm", "cli", "list", "--format", "json")
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		return nil, false
-	}
-	var raw any
-	decoder := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
-	decoder.UseNumber()
-	if err := decoder.Decode(&raw); err != nil {
-		return nil, false
-	}
-	list, ok := raw.([]any)
-	if !ok {
+	list, err := paneclient.FromEnv().List(runCtx)
+	if err != nil {
 		return nil, false
 	}
 	panes := map[string]bool{}
-	for _, entry := range list {
-		object, ok := entry.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		paneID, ok := object["pane_id"]
-		if !ok {
-			return nil, false
-		}
-		panes[pythonStr(paneID)] = true
+	for _, pane := range list {
+		panes[strconv.Itoa(pane.PaneID)] = true
 	}
 	return panes, true
 }

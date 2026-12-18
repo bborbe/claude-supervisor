@@ -129,7 +129,7 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	// registry's verdict alone — but the board must say so, or a board whose pane
 	// filter never ran looks identical to one that ran.
 	if signals.Panes == nil {
-		fmt.Fprintln(stderr, "fleet-board: ⚠️ `wezterm cli list` unreadable — pane data withheld. Every row is kept on the session registry's verdict alone: a pane that cannot be checked is UNKNOWN, not gone. The table below is not evidence that the fleet is quiet.")
+		fmt.Fprintln(stderr, "fleet-board: ⚠️ `pane list` unreadable — pane data withheld. Every row is kept on the session registry's verdict alone: a pane that cannot be checked is UNKNOWN, not gone. The table below is not evidence that the fleet is quiet.")
 	}
 	doc := BuildDoc(BuildDocInput{
 		Registry:  registry,

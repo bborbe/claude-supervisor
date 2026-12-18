@@ -8,11 +8,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -121,6 +124,49 @@ var openItemsEnvKeys = []string{
 	"CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "WEZTERM_PANE",
 	"OPEN_ITEMS_ASK_TIMEOUT", "CLAUDE_PLUGIN_ROOT",
 	"FAKE_ATTENTION_CONFIG", "FIXTURE_PANES", "FIXTURE_VAULT_CONFIG",
+	"SUPERVISOR_WRAPPER_URL",
+}
+
+// startOpenItemsWrapper serves the fixture's FIXTURE_PANES through the
+// claude-wrapper pane route.
+func startOpenItemsWrapper() *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "application/json")
+		if r.URL.Path != "/api/1.0/panes" {
+			http.NotFound(w, r)
+			return
+		}
+		raw := os.Getenv("FIXTURE_PANES")
+		if raw == "FAIL" {
+			http.Error(w, "pane list failed", http.StatusInternalServerError)
+			return
+		}
+		if raw == "" {
+			_, _ = w.Write([]byte(`{"panes":[]}`))
+			return
+		}
+		var panes []map[string]any
+		if err := json.Unmarshal([]byte(raw), &panes); err != nil {
+			http.Error(w, "bad panes", http.StatusInternalServerError)
+			return
+		}
+		normalised := make([]map[string]any, 0, len(panes))
+		for _, pane := range panes {
+			id := 0
+			switch typed := pane["pane_id"].(type) {
+			case float64:
+				id = int(typed)
+			case string:
+				id, _ = strconv.Atoi(typed)
+			}
+			normalised = append(normalised, map[string]any{
+				"pane_id":  id,
+				"title":    pane["title"],
+				"tty_name": pane["tty_name"],
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"panes": normalised})
+	}))
 }
 
 func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
@@ -144,7 +190,30 @@ func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
 	}
 	oldRoot := openitems.Root
 	openitems.Root = filepath.Join(dir, "home", ".claude", "state", "open-items")
+	oldPoll := openitems.PollCard
+	openitems.PollCard = func(_ context.Context, itemID string) string {
+		if logPath := os.Getenv("FAKE_ATTENTION_LOG"); logPath != "" {
+			if fh, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+				_, _ = fh.WriteString("CALL\nARG:poll\nARG:" + itemID + "\n")
+				_ = fh.Close()
+			}
+		}
+		values := map[string]string{}
+		if body, err := os.ReadFile(os.Getenv("FAKE_ATTENTION_CONFIG")); err == nil {
+			for _, line := range strings.Split(string(body), "\n") {
+				if key, value, ok := strings.Cut(line, "="); ok {
+					values[key] = value
+				}
+			}
+		}
+		out := values["poll_stdout_"+itemID]
+		if out == "" {
+			out = "OPEN"
+		}
+		return out + "\n"
+	}
 	defer func() {
+		openitems.PollCard = oldPoll
 		openitems.Root = oldRoot
 		for key, value := range saved {
 			if value == nil {
@@ -158,6 +227,9 @@ func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
 		gomega.Expect(os.Setenv(key, strings.ReplaceAll(value, "<ROOT>", dir))).
 			To(gomega.Succeed())
 	}
+	wrapper := startOpenItemsWrapper()
+	defer wrapper.Close()
+	gomega.Expect(os.Setenv("SUPERVISOR_WRAPPER_URL", wrapper.URL)).To(gomega.Succeed())
 
 	argv := make([]string, len(test.Argv))
 	for index, arg := range test.Argv {

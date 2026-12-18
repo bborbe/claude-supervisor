@@ -213,14 +213,13 @@ var _ = ginkgo.Describe("progress stall predicate", func() {
 	})
 
 	ginkgo.Describe("pageStallFields", func() {
-		ginkgo.It("reads phase, the checkbox reading and the progress hash from the body", func() {
+		ginkgo.It("reads the checkbox reading and the progress hash from the body", func() {
 			body := "# Success Criteria\n\n- [ ] open\n- [x] done\n\n# Progress\n\n- wrote something\n"
 			page := VaultAPIPage{
 				Frontmatter: map[string]any{"phase": "execution"},
 				Body:        body,
 			}
-			hash, tail, met, phase := pageStallFields(page)
-			gomega.Expect(phase).To(gomega.Equal("execution"))
+			hash, tail, met := pageStallFields(page)
 			gomega.Expect(met).To(gomega.Equal("1/2"))
 			gomega.Expect(hash).To(gomega.Equal(sweepgate.ProgressHash(body)))
 			gomega.Expect(tail).To(gomega.Equal("- wrote something"))

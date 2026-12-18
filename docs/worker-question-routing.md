@@ -52,7 +52,7 @@ Kill switch: `SUPERVISOR_WORKER_QUESTION_ROUTING=off` — allows every call and 
 
 ## Delivery reach
 
-The carrier this path uses is `scripts/deliver-message.py`, and its reach is stated in the text its own `--help` prints: a session in the wrapper roster, a session only in the daemon's MCP `list_agents` (a live tab manager), and a session in neither — read that text rather than restating it here.
+The carrier this path uses is `claude-wrapper deliver-message`, and its reach is stated in the text its own `--help` prints: a session in the wrapper roster, a session only in the daemon's MCP `list_agents` (a live tab manager), and a session in neither — read that text rather than restating it here.
 
 ## What this does not do
 

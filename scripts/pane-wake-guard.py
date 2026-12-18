@@ -39,7 +39,6 @@ Usage:
     pane-wake-guard.py --text-file pane.txt   # a captured screen (fixtures, replays)
 """
 import argparse
-import importlib.util
 import os
 import re
 import subprocess
@@ -61,26 +60,111 @@ SLEEPING = "SLEEPING"
 STATE_UNREADABLE = "UNREADABLE"
 OPERATOR_ASK = "\U0001f464 You:"  # 👤 You:
 
-# The escape stripper and the faint parser are REUSED from the reload lever, never
-# re-derived: `_visible_is_dim` parses SGR positionally, so the `2` inside a truecolor
-# `38;2;r;g;b` is not read as faint — a membership test would call the operator's
-# colourised typed text a "suggestion" and type into it, the one direction this guard
-# exists to refuse. Claude Code draws its next-prompt SUGGESTION dim (SGR 2); plain
-# `get-text` cannot tell it from typed input — measured 2026-11-08: 27 of 39 live panes
-# read as a non-empty composer, and every sampled one was `\x1b[0;2m<suggestion>`.
-_census_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin-version-census.py")
-_spec = importlib.util.spec_from_file_location("plugin_version_census", _census_path)
-_census = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_census)
+# The escape stripper and the faint parser are ported verbatim from the former
+# plugin-version-census script (also in Go `pkg/pane_text.go`): `_visible_is_dim`
+# parses SGR positionally, so the `2` inside a truecolor `38;2;r;g;b` is not read as
+# faint — a membership test would call the operator's colourised typed text a
+# "suggestion" and type into it. Claude Code draws its next-prompt SUGGESTION dim
+# (SGR 2); plain `get-text` cannot tell it from typed input — measured 2026-11-08:
+# 27 of 39 live panes read as a non-empty composer, and every sampled one was
+# `\x1b[0;2m<suggestion>`.
+# SGR / charset escapes, so the glyph can be matched on the visible text of a line read with
+# `get-text --escapes` — the placeholder hint is only distinguishable from typed text by its
+# styling, and that styling is not in the plain read.
+# Every escape shape a real `get-text --escapes` read carries, not just the SGR ones: CSI with
+# private/intermediate bytes (`\x1b[?25h`, cursor visibility — ink emits it around the
+# composer), OSC/DCS, charset selection (`\x1b(B`) and the remaining two-char escapes. A
+# narrower pattern leaves those bytes in the visible text, where they read as non-faint
+# characters and turn a genuinely empty composer into `not ready`.
+_SGR = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]"                    # CSI, private + intermediate bytes included
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"         # OSC … BEL / ST
+    r"|\x1b[()][A-Za-z0-9]"                       # charset selection
+    r"|\x1b[@-Z\\-_]"                             # other two-char escapes
+)
+_SGR_ATTRS = re.compile(r"\x1b\[([0-?]*)[ -/]*m")
+
+
+def _plain(line):
+    """The line's visible text, with escape sequences removed."""
+    return _SGR.sub("", line)
+
+
+def _sgr_attrs(escape):
+    """The parameter list of an SGR (`…m`) escape, as ints. `[]` for anything else.
+
+    ⚠️ **An omitted parameter is `0`, not a dropped one.** `\\x1b[m` is the reset form and
+    `\\x1b[1;;2m` carries an empty middle parameter; filtering empties out leaves `[]` — no
+    state change at all — so a bare reset would **fail to clear faint** and a composer that
+    was dimmed and then reset would keep reading as empty. That is the same hazard as the
+    positional-parse defect, reached by a different route.
+    """
+    match = _SGR_ATTRS.fullmatch(escape)
+    if not match:
+        return []
+    body = match.group(1)
+    if body == "":
+        return [0]
+    return [int(p) if p.isdigit() else 0 for p in body.split(";")]
+
+
+def _visible_is_dim(segment):
+    """True when every visible character in `segment` is drawn faint (SGR 2), and some is.
+
+    ⚠️ **Parsed positionally, never by membership.** A bare `2` is a *parameter* in
+    `38;2;r;g;b` (truecolor) and in `38;5;2` (256-colour index 2) as well as the faint
+    attribute, so a `2 in params` test reads **every truecolor escape as faint** — and a
+    composer holding the operator's colourised text would then read as empty, which is the
+    one thing this gate exists to refuse. `38`/`48` introduce a colour whose sub-parameters
+    are skipped; `2` sets faint and `22` cancels it.
+
+    ⚠️ **Scoped to the visible text, not the whole segment.** `❯ \\x1b[0;2mghost\\x1b[0mdraft ok`
+    carries a dim span *and* real typed text; an any-dim-span test calls that empty. Dim must
+    hold for every visible character, so a reset followed by typed text fails it.
+    """
+    dim = False
+    saw_visible = False
+    pos = 0
+    for match in _SGR.finditer(segment):
+        for ch in segment[pos:match.start()]:
+            if not ch.isspace():
+                saw_visible = True
+                if not dim:
+                    return False
+        params = _sgr_attrs(match.group(0))
+        index = 0
+        while index < len(params):
+            param = params[index]
+            if param in (38, 48):          # colour: skip its sub-parameters
+                index += 1
+                if index < len(params) and params[index] == 5:
+                    index += 2             # 38;5;n
+                elif index < len(params) and params[index] == 2:
+                    index += 4             # 38;2;r;g;b
+                continue
+            if param == 0:              # reset: clears faint along with every other attribute
+                dim = False
+            elif param == 2:
+                dim = True
+            elif param == 22:
+                dim = False
+            index += 1
+        pos = match.end()
+    for ch in segment[pos:]:
+        if not ch.isspace():
+            saw_visible = True
+            if not dim:
+                return False
+    return saw_visible
 
 
 def strip_ansi(text):
-    return _census._plain(text)
+    return _plain(text)
 
 
 def is_dim_only(segment):
     """True when every visible character of `segment` is drawn faint, and some is."""
-    return _census._visible_is_dim(segment)
+    return _visible_is_dim(segment)
 
 
 def _lines(text):
@@ -191,7 +275,7 @@ def verdict(text, allow_machine_wait=False, subject_state=None, blocked_reason=N
             return "skip:operator-ask"
 
     # A dim suggestion is not text anyone typed. The reload lever measured that a send into
-    # such a composer on a long-idle pane lands (`plugin-version-census.py` `pane_is_ready`,
+    # such a composer on a long-idle pane lands (`plugin-version-census` `pane_is_ready`,
     # 2026-10-07), so it is wakeable — reported apart so a run shows which box it typed over.
     return "wake:suggestion" if suggestion else "wake"
 

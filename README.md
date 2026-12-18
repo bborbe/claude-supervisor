@@ -183,6 +183,37 @@ A manager that raises an ACTION gate can only speak to an operator in the room. 
 
 ⚠️ **An absent or incomplete `notify` block exits non-zero the moment a gate is due**, carrying the fix in its message. It deliberately does not fall back to silence: a gate that never reached the phone and a clean sweep look identical from the manager's side, and only one of them is fine.
 
+### The A2A gate answer allowlist
+
+`gateAnswerAllowlist` is a top-level `[]string` in the same `config.json`. It decides which tools the daemon answers **without the operator** when a k8s A2A worker parks a permission gate — the poll in `pkg/a2a_gate_poll.go` posts the verdict back to the worker.
+
+**Empty is the default, and it denies everything.** An item whose tool is not on the list is answered `allow: false` with *not on the claude-wrapper gate allowlist*, so an unlisted tool's gate fails closed instead of waiting out its 900 s bound. That is the safe default, not an oversight.
+
+**The list matches by tool NAME, and the tier guard runs first.** Before the list is consulted, `permission-tier.py` classifies the call; anything it returns as `operator` is left pending for a human. So an entry admits a tool's *benign* forms and never its dangerous ones — listing a tool does not grant its secret, settings or prod forms.
+
+The installed list is `["NotebookEdit", "MultiEdit"]`, chosen 2026-12-12:
+
+| Tool | Benign form | Operator form | Why it is listed |
+|---|---|---|---|
+| `NotebookEdit` | `/tmp/probe.ipynb` → `manager` | `~/.ssh/id_rsa` → `operator` | The only tool observed to gate on a k8s worker — every `gate-answered` line in the daemon log names it. The guard refuses its secret, settings and prod paths, so the entry adds no unconditional allow. |
+| `MultiEdit` | `/tmp/x.txt` → `manager` | `~/.ssh/id_rsa` → `operator` | The same operator form as `Edit`, which workers already hold through `ALLOWED_TOOLS`; listing it only makes the two equivalent and removes a stall class. |
+
+Everything else a worker can reach is **excluded on purpose**:
+
+| Tool | Why it is excluded |
+|---|---|
+| `Bash` | Already in the worker's `ALLOWED_TOOLS`, so it never reaches the gate — an entry would be inert. It would also be unsafe if that pre-approval ever narrowed: the guard returns `manager` for `git push`, `kubectl delete` and `ssh`, so a name-level entry would auto-approve them. A **per-command** filter is what would make a `Bash` entry safe, and that is out of scope for this list. |
+| `Skill` | Only `nuke-deploy` / `make-buca` on `prod` and `github-release` carry an operator form; every other skill would become unconditionally allowed. A worker that needs a skill belongs in `ALLOWED_TOOLS`. |
+| `AskUserQuestion` | Auto-allowing the *permission* lets a headless pod ask a question with nobody to answer it — that moves the stall rather than resolving it. |
+| `Agent`, `Task` | No operator form at all, and an entry would escape the one-task-one-session contract. |
+| `SlashCommand` | No operator form at all, so an entry is an unconditional allow of **every** slash command, lifecycle verbs included. |
+| `TodoWrite`, `BashOutput`, `KillShell` | No operator form at all, and no value to the worker's job. |
+| `mcp__*` (any MCP tool) | Not expressible as one entry — this list holds literal tool names — and the guard's operator form varies per MCP tool: live-trade verbs on `trading-prod`, any `send` / `post` / `publish` / `merge` / `delete` verb, or an input touching a settings or secret path. Admitting one would need its own named entry with its own tier evidence; none is on the list. |
+
+**The operator owns this list.** Adding, removing or narrowing an entry is the operator's decision, taken on an attention card: a worker proposes with the tier-guard evidence for each entry and never writes it itself.
+
+⚠️ **The file is read once, at daemon start.** There is no watcher and no SIGHUP handler, so an edit here does nothing until `com.github.bborbe.claude-wrapper` restarts. `launchctl print gui/$UID/com.github.bborbe.claude-wrapper` reports the pid; compare its start time against the file's mtime to know whether the running process holds the edit.
+
 ## The approval policy
 
 Rules decide what a worker may do **without waking the manager**. Anything the rules do not cover defers to `canUseTool`, which parks it for the manager — that fall-through *is* the escalation path.

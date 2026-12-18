@@ -134,7 +134,7 @@ func Render(out io.Writer, rows []Row, opts Options, live, sessions map[string]b
 	}
 
 	if live == nil {
-		_, _ = fmt.Fprintln(out, "⚠️  `wezterm cli list` unreadable — pane ids withheld. A pane "+
+		_, _ = fmt.Fprintln(out, "⚠️  `pane list` unreadable — pane ids withheld. A pane "+
 			"that cannot be checked is UNKNOWN: not live, and not gone either.")
 	}
 	if sessions == nil {

@@ -1038,7 +1038,7 @@ class SessionLiveness(unittest.TestCase):
         gap the guard exists for — so it must still be visible. It is visible as `degraded: true`
         rather than by withholding every other session: measured live 2026-10-18, refusing the
         list on twelve stale-plugin sessions left the fleet unlistable AND blocked
-        `plugin-version-census.py`, the one tool that names them.
+        `plugin-version-census`, the one tool that names them.
         """
         sid = "aaaa1111-1111-2222-3333-444455556666"
         self.plant(sid, name="Stamping Worker")

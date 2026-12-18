@@ -96,7 +96,7 @@ func QuietSessionIDs(
 // Both conditions are necessary. The pane check alone leaked orphans; the session
 // check alone would keep a row the operator cannot jump to, and the jump line is
 // the feed's payload. `quiet` is a set of ids; nil/empty reads as "drop nothing".
-// `panes` follows the same convention: nil is an unreadable `wezterm cli list`,
+// `panes` follows the same convention: nil is an unreadable pane list,
 // which cannot prove a pane is gone, so the row is kept. Only a readable map that
 // lacks the pane drops it — an empty non-nil map is a real "no panes exist" answer.
 //
