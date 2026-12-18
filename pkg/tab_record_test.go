@@ -94,6 +94,30 @@ var _ = ginkgo.Describe("BuildTabObservedRecord", func() {
 		gomega.Expect(record.Question.ID).To(gomega.Equal("sid-1:closer:1765500000.000000"))
 	})
 
+	// Two closers in one session are two turn ends and carry two ids.
+	ginkgo.It("gives two closers in one session different ids", func() {
+		closer := func(ts float64) *ObservedQuestion {
+			return BuildTabObservedRecord("sid-1", TabRecordInputs{
+				Heartbeat: &TabHeartbeat{State: "idle"},
+				Open: &TabOpenItem{
+					Kind:   "question",
+					Detail: "pick — 1. X · 2. Y",
+					Event:  "Stop",
+					TS:     ts,
+				},
+			}).Question
+		}
+
+		first := closer(1765500000)
+		second := closer(1765500060)
+
+		gomega.Expect(first).NotTo(gomega.BeNil())
+		gomega.Expect(second).NotTo(gomega.BeNil())
+		gomega.Expect(first.ID).To(gomega.Equal("sid-1:closer:1765500000.000000"))
+		gomega.Expect(second.ID).To(gomega.Equal("sid-1:closer:1765500060.000000"))
+		gomega.Expect(first.ID).NotTo(gomega.Equal(second.ID))
+	})
+
 	ginkgo.It("reads exited when a tracked session's activity file is gone", func() {
 		record := BuildTabObservedRecord("sid-1", TabRecordInputs{WasTracked: true})
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityExited))
