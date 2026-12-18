@@ -18,11 +18,12 @@ import (
 
 // fakeVault is a VaultAPIClient over fixed rows and pages.
 type fakeVault struct {
-	rows     map[string][]pkg.VaultAPIRow
-	pages    map[string]pkg.VaultAPIPage
-	err      error
-	pageErr  error
-	requests *[]fieldRequest
+	rows        map[string][]pkg.VaultAPIRow
+	pages       map[string]pkg.VaultAPIPage
+	err         error
+	pageErr     error
+	requests    *[]fieldRequest
+	unsupported map[string]bool
 }
 
 // fieldRequest records one ListFields call's kind and projected fields.
@@ -49,6 +50,11 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 func (f fakeVault) ListFields(_ context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
 	if f.requests != nil {
 		*f.requests = append(*f.requests, fieldRequest{kind: kind, fields: fields})
+	}
+	for _, field := range fields {
+		if f.unsupported[field] || f.unsupported[kind+"/"+field] {
+			return nil, stderrors.New("vault-api: 400 unknown_field field=" + field)
+		}
 	}
 	rows, err := f.ListAll(context.Background(), kind)
 	if err != nil {
@@ -212,6 +218,23 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", Running: true, RunningSet: true}},
 			},
 		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("falls back to the legacy projection when vault-api refuses a newer field", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			unsupported: map[string]bool{"card_id": true, "task/running_set": true},
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
+				"goal": {{ID: "g1", SessionID: "sid-2", Status: "in_progress"}},
+			},
+		}}
+		carried, complete := anchor.Sessions(ctx)
+		gomega.Expect(complete).To(gomega.BeTrue())
+		gomega.Expect(carried).To(gomega.HaveKey("sid-1"))
+		gomega.Expect(carried).To(gomega.HaveKey("sid-2"))
+		// On the legacy task projection running_set is not requested, so the row
+		// reads with no presence and the task stays open.
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
 	})
 

@@ -68,13 +68,26 @@ type anchorRow struct {
 // the fields requested, and a missing field arrives empty with no error.
 //
 // `running_set` is served on all three projections since vault-api v0.84.0 and
-// `card_id` since PR #189; a vault-api older than that answers 400
-// `unknown_field` for a field it does not serve, so the running vault-api must
-// be at least that release before this projection is deployed.
+// `card_id` since PR #189. A vault-api older than that answers 400
+// `unknown_field` for a field it does not serve, so load() retries with
+// anchorFieldsLegacyByKind and keeps working until the build is upgraded.
 var anchorFieldsByKind = map[string][]string{
 	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
 	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
 	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+}
+
+// anchorFieldsLegacyByKind is the fallback projection for a vault-api that
+// answers 400 unknown_field for a newer field. It drops `running_set` for task
+// (served since v0.84.0) and `card_id` for every kind (served since PR #189);
+// goal/topic keep `running_set`, which predates both. On that fallback a task's
+// absent-vs-false running distinction and the card_id check read as absent —
+// the same degraded answer as a page carrying neither field — so the close path
+// keeps answering instead of refusing every row with task-unresolved.
+var anchorFieldsLegacyByKind = map[string][]string{
+	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
+	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
+	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
 }
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
@@ -186,6 +199,14 @@ func (a *VaultAnchor) load() {
 			// interface methods, which do not all carry one, and the reads are
 			// bounded by the client's own timeout.
 			rows, err := a.Client.ListFields(context.Background(), kind, anchorFieldsByKind[kind])
+			if err != nil {
+				// An older vault-api answers 400 unknown_field for a projection field
+				// it does not serve; retry with the legacy projection so the close
+				// path keeps answering until the build is upgraded.
+				rows, err = a.Client.ListFields(
+					context.Background(), kind, anchorFieldsLegacyByKind[kind],
+				)
+			}
 			if err != nil {
 				complete = false
 				continue
