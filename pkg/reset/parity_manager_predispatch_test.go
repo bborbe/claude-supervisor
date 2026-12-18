@@ -7,10 +7,12 @@ package reset_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 	"github.com/bborbe/claude-supervisor/pkg/reset"
 )
 
@@ -45,21 +47,27 @@ func readParityFixture() parityFixture {
 	return f
 }
 
+// fixtureFrontmatter returns the frontmatter block a fixture page carries, the
+// slice the shared goals normaliser reads. Test-only: production reset now reads
+// `goals:` from the vault-api row projection, so the page extraction lives here.
+func fixtureFrontmatter(page string) string {
+	text := strings.ReplaceAll(page, "\r\n", "\n")
+	if !strings.HasPrefix(text, "---") {
+		return ""
+	}
+	if at := strings.Index(text, "\n---"); at >= 0 {
+		return text[:at]
+	}
+	return ""
+}
+
 var _ = Describe("parity fixture shared with manager-predispatch", func() {
-	It("still matches GoalsOf on every shape it captured", func() {
+	It("still matches the shared goals normaliser on every shape it captured", func() {
 		f := readParityFixture()
 		Expect(f.GoalsOf).NotTo(BeEmpty(), "the fixture must carry cases")
 		for _, c := range f.GoalsOf {
-			set := reset.GoalsOf(c.Page)
-			got := make([]string, 0, len(set))
-			for _, want := range c.Names {
-				if set[want] {
-					got = append(got, want)
-				}
-			}
+			got := goalsdeclaration.GoalNames(fixtureFrontmatter(c.Page))
 			Expect(got).To(Equal(c.Names), c.Label)
-			Expect(len(set)).To(Equal(len(c.Names)),
-				"%s: the fixture omits a name GoalsOf returns", c.Label)
 		}
 	})
 
