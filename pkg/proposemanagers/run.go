@@ -152,9 +152,11 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	if parsed.stateDir != "" {
 		env.stateDir = parsed.stateDir
 	}
+	client := pkg.VaultAPIClientFromEnv(proposemanagersVaultAPIURL())
 	r := &runner{
 		ctx: ctx, env: env, out: out, errOut: errOut, now: parsed.now,
-		rows: pkg.VaultAPIClientFromEnv(proposemanagersVaultAPIURL()),
+		rows:   client,
+		lister: pkg.NewVaultAPILister(client),
 	}
 	return r.run(parsed)
 }
@@ -226,6 +228,10 @@ func (r *runner) gather(parsed parsedArgs) (*gathered, bool) {
 		fmt.Fprintln(r.errOut, "UNKNOWN — no vault declares a tasks_dir")
 		return nil, false
 	}
+	roots, ok := r.resolveRootVaults(roots)
+	if !ok {
+		return nil, false
+	}
 	resolved := r.resolveCap()
 	if resolved == nil {
 		return nil, false
@@ -281,6 +287,28 @@ func proposemanagersVaultAPIURL() string {
 		return value
 	}
 	return pkg.DefaultVaultAPIURL
+}
+
+// resolveRootVaults maps each root to its configured vault-api vault name by
+// path. The row read is keyed by vault name and a `--tasks-dir` root carries
+// only a directory basename, so the vault list is the join; a tasks dir outside
+// every configured vault is refused rather than read under a guessed name.
+func (r *runner) resolveRootVaults(roots []root) ([]root, bool) {
+	if r.lister == nil {
+		fmt.Fprintln(r.errOut, "UNKNOWN — no vault lister is wired to resolve the vault names")
+		return nil, false
+	}
+	out := make([]root, 0, len(roots))
+	for _, item := range roots {
+		vault, err := pkg.VaultForPath(r.ctx, r.lister, item.TasksDir)
+		if err != nil {
+			fmt.Fprintf(r.errOut, "UNKNOWN — %s is not inside a configured vault: %s\n", item.TasksDir, err)
+			return nil, false
+		}
+		item.Name = vault.Name
+		out = append(out, item)
+	}
+	return out, true
 }
 
 // reportCollisions prints any shared dedup key and reports whether there were none.
