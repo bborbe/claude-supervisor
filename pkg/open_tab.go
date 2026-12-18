@@ -307,7 +307,9 @@ func humanLauncher(
 	return launcherForVault(ctx, vault)
 }
 
-// managerLauncher runs manager-launcher.py and returns the launcher it prints.
+// managerLauncher resolves the launcher a manager row opens on in-process — the
+// Go home of manager-launcher.py's resolve (pkg.ManagerLauncherResolve). The
+// Python script is no longer executed here.
 func (o *openTabOpener) managerLauncher(
 	ctx context.Context,
 	request OpenTabRequest,
@@ -319,51 +321,18 @@ func (o *openTabOpener) managerLauncher(
 			request.Vault.Name,
 		)
 	}
-	result, err := o.scripts.RunScript(
-		ctx,
-		openPython,
-		o.managerLauncherScript,
+	launcher, refusal := ManagerLauncherResolve(
 		request.Vault.ManagerLauncher,
 		request.PagePath,
-		"--default-source", "manager-default",
+		"manager-default",
 	)
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "manager-launcher.py could not run")
-	}
-	if result.ExitCode != 0 {
-		return "", errors.Errorf(ctx, "%s", managerLauncherRefusal(result))
-	}
-	launcher := firstLauncherField(result.Stdout)
 	if launcher == "" {
-		return "", errors.Errorf(ctx, "manager-launcher.py printed no launcher")
+		return "", errors.Errorf(ctx, "%s", refusal)
 	}
 	if err := validateLauncher(ctx, launcher, "manager_launcher", request.Vault.Name); err != nil {
 		return "", err
 	}
 	return launcher, nil
-}
-
-// managerLauncherRefusal is the message a non-zero manager-launcher.py passes
-// through: its stderr, else its stdout, else its exit code.
-func managerLauncherRefusal(result ScriptResult) string {
-	if text := strings.TrimSpace(result.Stderr); text != "" {
-		return text
-	}
-	if text := strings.TrimSpace(result.Stdout); text != "" {
-		return text
-	}
-	return fmt.Sprintf("manager-launcher.py exited %d", result.ExitCode)
-}
-
-// firstLauncherField returns the first tab-separated field of the first stdout
-// line, trimmed.
-func firstLauncherField(stdout string) string {
-	line := stdout
-	if index := strings.IndexByte(line, '\n'); index >= 0 {
-		line = line[:index]
-	}
-	fields := strings.Split(line, "\t")
-	return strings.TrimSpace(fields[0])
 }
 
 // runTopicCeiling refuses a topic create whose page is missing.
@@ -375,7 +344,7 @@ func firstLauncherField(stdout string) string {
 //
 //   - The manager ceiling is enforced by enforceCaps, which runs immediately
 //     after this call against the same `maxManagersSoft` config. It counts from
-//     the spawn ledger rather than `fleet-board.py --manager-count`, so the two
+//     the spawn ledger rather than the Python board's `--manager-count`, so the two
 //     counts CAN disagree — the divergence is recorded on
 //     TestTopicCeilingCountsCanDisagree. Only the Go count decides now.
 //   - The flag gate was already dead on this path: the wrapper always passed
