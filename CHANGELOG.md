@@ -8,7 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.538.0
+
+- test: **the keep-alive restart deferral chain is asserted end-to-end in one Go test — busy composer → `result=deferred` (record written) → `action=drain-pending result=restarted id=<uuid>` on the next tick, record removed.** Red-on-deletion for both the defer branch and `DrainRestartDeferrals`. Change set: `pkg/keepalive_lapsed_manager_test.go`, `CHANGELOG.md`. Task: 3bd43e28-ce19-42b6-91b9-61b0240e927a
+
 
 - feat: **`orphan-candidates` is ported to Go (`pkg/orphancandidates` + `claude-wrapper orphan-candidates`) and `scripts/orphan-candidates.py` and its test are deleted.** The port keeps the reverse-index contract: frontmatter-only reads, `status: in_progress` + dead `claude_session_id`, the park union (future `defer_date` via `pkg.DeferState` ∪ `created_by: recurring-task-creator`), the `--max-age-days` upper bound, the hold store and WezTerm Hold-window exclusion, and the loud `⚠️ ORPHAN CHECK FAILED` exit 2 when the liveness probe fails. Parity: `testdata/cmdhelpers/orphan_candidates.json` (14 cases, exits {0,2}, one held out at index 7 — the Hold-window pane exclusion) captured from the Python before deletion by `testdata/cmdhelpers/capture_batch37.py`. Callers repointed: `agents/fleet-sweep-reader.md`, `docs/fleet-surface.md`, `scripts/transport-read-check.py`. Change set: `pkg/orphancandidates/`, `main_subcmd_orphan_candidates.go`, `main_subcmd_orphan_candidates_test.go`, `testdata/cmdhelpers/capture_batch37.py`, `testdata/cmdhelpers/orphan_candidates.json`, `testdata/cmdhelpers/README.md`, `scripts/orphan-candidates.py` (deleted), `scripts/tests/test_orphan_candidates.py` (deleted), `agents/fleet-sweep-reader.md`, `docs/fleet-surface.md`, `scripts/transport-read-check.py`, `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
 
