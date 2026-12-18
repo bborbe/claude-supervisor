@@ -366,11 +366,24 @@ func Scan(
 				Group: group, Title: title, Vault: vault.Name,
 				Why:       WhyItMatters(body),
 				Goals:     NamesFromRow(row.Goals),
-				BlockedBy: NamesFromRow(row.BlockedBy),
+				BlockedBy: NamesFromRow(rowBlockedBy(row)),
 			})
 		}
 	}
 	return rows, skipped
+}
+
+// rowBlockedBy returns the row's raw blocked_by entries: the list shape, or the
+// legacy scalar the list projection drops into BlockedByRaw. A scalar row keeps
+// its blockers instead of reading as unblocked.
+func rowBlockedBy(row pkg.VaultAPIRow) []string {
+	if len(row.BlockedBy) > 0 {
+		return row.BlockedBy
+	}
+	if row.BlockedByScalar && strings.TrimSpace(row.BlockedByRaw) != "" {
+		return []string{row.BlockedByRaw}
+	}
+	return row.BlockedBy
 }
 
 // rowTitle is the task page name: the file's stem, falling back to the row's

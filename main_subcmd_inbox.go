@@ -47,8 +47,9 @@ func inboxDeps() inbox.MainDeps {
 					return client.ListVaultFields(
 						ctx, "task", vault.Name,
 						[]string{
-							"vault", "path", "title", "status", "phase", "flag",
+							"id", "vault", "path", "title", "status", "phase", "flag",
 							"flag_set_by", "recurring", "topics", "goals", "blocked_by",
+							"blocked_by_scalar", "blocked_by_raw",
 						},
 					)
 				},

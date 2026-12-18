@@ -237,6 +237,22 @@ var _ = Describe("Scan", func() {
 		}
 	})
 
+	It("keeps the blockers of a legacy scalar blocked_by row", func() {
+		scalar := inbox.ScanDeps{
+			IsDir: func(string) bool { return true },
+			Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				return []pkg.VaultAPIRow{{
+					Vault: "V", Path: "25 Tasks/blocked.md", Title: "blocked",
+					Phase: "todo", BlockedByScalar: true, BlockedByRaw: "[[Blocker Task]]",
+				}}, nil
+			},
+			Body: deps.Body,
+		}
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, scalar)
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].BlockedBy).To(Equal([]string{"Blocker Task"}))
+	})
+
 	It("never calls Body when inboxOnly is false", func() {
 		called := false
 		noBody := deps
