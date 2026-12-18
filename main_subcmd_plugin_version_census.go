@@ -15,7 +15,7 @@ func init() {
 	registerSubcommand("plugin-version-census", runPluginVersionCensus)
 }
 
-// Ported from `scripts/plugin-version-census.py`: `claude-wrapper
+// Ported from the former `plugin-version-census` script: `claude-wrapper
 // plugin-version-census` reports which supervisor plugin version each live
 // session is serving (`installed: <ver> · live: N · stale: S`), the same rows
 // as JSON with `--json`, and `--reload` types `/reload-plugins` into every
