@@ -117,6 +117,9 @@ var _ = ginkgo.Describe("ScanWrapperURLs", func() {
 		gomega.Expect(IsLoopbackWrapperOrigin("http://127.0.0.1:18090?x=1")).To(gomega.BeFalse())
 		gomega.Expect(IsLoopbackWrapperOrigin("http://u:p@127.0.0.1:18090")).To(gomega.BeFalse())
 		gomega.Expect(IsLoopbackWrapperOrigin("http://127.0.0.1:18091")).To(gomega.BeFalse())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://[::1]:18090")).To(gomega.BeTrue())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://LOCALHOST:18090")).To(gomega.BeTrue())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://localhost.:18090")).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("skips a missing root without erroring", func() {

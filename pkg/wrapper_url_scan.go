@@ -53,8 +53,8 @@ func IsLoopbackWrapperOrigin(raw string) bool {
 	if u.Path != "" && u.Path != "/" {
 		return false
 	}
-	host := u.Hostname()
-	if host != "127.0.0.1" && host != "localhost" {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
 		return false
 	}
 	return u.Port() == "18090"
