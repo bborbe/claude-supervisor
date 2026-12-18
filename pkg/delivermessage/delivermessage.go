@@ -455,7 +455,6 @@ func submissionConfirmed(screen string, ok bool, message string) bool {
 	}
 	return false
 }
-
 func realPaneDeliver(paneID, text string) (string, string) {
 	deadline := time.Now().Add(paneReadyTimeout)
 	for {
@@ -496,7 +495,6 @@ func realPaneDeliver(paneID, text string) (string, string) {
 	return "unknown", fmt.Sprintf(
 		"pane %s never showed the message as submitted after %d send attempts", paneID, sends)
 }
-
 func deliverViaPane(deps Deps, sessionID, text, verdict string, controls []any, out io.Writer) (string, string, string) {
 	paneID, _ := paneFor(deps, sessionID)
 	if paneID == "" {
@@ -739,7 +737,6 @@ func RunWithDeps(ctx context.Context, argv []string, out, errOut io.Writer, deps
 	}
 	return 0
 }
-
 func quote(value string) string {
 	const unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
 	var b strings.Builder
@@ -753,7 +750,6 @@ func quote(value string) string {
 	}
 	return b.String()
 }
-
 func containsString(items []any, want string) bool {
 	for _, item := range items {
 		if s, ok := item.(string); ok && s == want {
@@ -762,7 +758,6 @@ func containsString(items []any, want string) bool {
 	}
 	return false
 }
-
 func pyReprList(items []any) string {
 	parts := make([]string, 0, len(items))
 	for _, item := range items {
@@ -792,7 +787,6 @@ func (o orderedObject) MarshalJSON() ([]byte, error) {
 	}
 	return []byte("{" + strings.Join(parts, ",") + "}"), nil
 }
-
 func writeJSON(out io.Writer, pairs ...kv) {
 	raw, err := pkg.PyJSONDumps(orderedObject(pairs))
 	if err != nil {
