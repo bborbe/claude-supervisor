@@ -215,8 +215,11 @@ func vaultAPIFixtureRows(root string, before map[string]fixtureFile) (tasks, goa
 				row[key] = value
 			}
 			row["phase_set"] = vaultAPIFixtureHasKey(text, "phase")
-			if priority, err := strconv.Atoi(strings.TrimSpace(fmtString(row["priority"]))); err == nil {
-				row["priority"] = priority
+			if raw := strings.TrimSpace(fmtString(row["priority"])); raw != "" {
+				row["priority_set"] = true
+				if priority, err := strconv.Atoi(raw); err == nil {
+					row["priority"] = priority
+				}
 			}
 			goals = append(goals, row)
 		}
