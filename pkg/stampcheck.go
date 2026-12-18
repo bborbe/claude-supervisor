@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // Session-stamp rule, fleet-verify check 3 — ported from `scripts/stamp-check.py`.
@@ -89,6 +91,11 @@ func StampCheckClassifyRows(rows []VaultAPIRow) StampCheckDocument {
 		if name == "" {
 			continue
 		}
+		// One row per page: a duplicate stem must not be counted twice, which
+		// would fabricate a two-file stamp out of a single page.
+		if _, seen := projected[name]; seen {
+			continue
+		}
 		workers := make(map[string]bool, len(row.MetricsSessions))
 		for _, worker := range row.MetricsSessions {
 			if trimmed := strings.TrimSpace(worker); trimmed != "" {
@@ -162,7 +169,7 @@ func StampCheckClassify(
 	client VaultScopedTaskLister,
 	tasksDir string,
 ) (StampCheckDocument, error) {
-	vault, err := vaultNameFromPath(ctx, filepath.Dir(filepath.Clean(tasksDir)))
+	vault, err := stampCheckVaultName(ctx, tasksDir)
 	if err != nil {
 		return StampCheckDocument{}, err
 	}
@@ -171,6 +178,26 @@ func StampCheckClassify(
 		return StampCheckDocument{}, err
 	}
 	return StampCheckClassifyRows(rows), nil
+}
+
+// stampCheckVaultName resolves the vault's registered name from a tasks
+// directory path.
+//
+// The path is made absolute and symlinks resolved first: a relative path's
+// parent is `.`, and a vault reached through a symlink (for example
+// `Obsidian/Personal` -> `private-personal`) carries the link's name, not the
+// registered vault name — either would ask vault-api for a vault that does not
+// exist and report the failure as an unreadable vault.
+func stampCheckVaultName(ctx context.Context, tasksDir string) (string, error) {
+	abs, err := filepath.Abs(tasksDir)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "resolve tasks dir %q", tasksDir)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "resolve tasks dir %q", tasksDir)
+	}
+	return vaultNameFromPath(ctx, filepath.Dir(resolved))
 }
 
 // sortedCopy returns a sorted copy, never nil, so the JSON reads `[]` as Python's

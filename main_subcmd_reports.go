@@ -62,8 +62,9 @@ func runStampCheck(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "usage: stamp-check <tasks_dir> [--json]")
 		return 2
 	}
+	ctx := context.Background()
 	return pkg.RunStampCheck(
-		context.Background(),
+		ctx,
 		stampCheckLister(),
 		positional[0],
 		asJSON,

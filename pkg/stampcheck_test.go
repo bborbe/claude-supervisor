@@ -17,11 +17,15 @@ import (
 // stampCheckFakeClient serves fixed typed task rows for one vault.
 type stampCheckFakeClient struct {
 	VaultScopedTaskLister
-	rows []VaultAPIRow
-	err  error
+	rows   []VaultAPIRow
+	err    error
+	vaults *[]string
 }
 
-func (c stampCheckFakeClient) ListVault(context.Context, string, string) ([]VaultAPIRow, error) {
+func (c stampCheckFakeClient) ListVault(_ context.Context, _ string, vault string) ([]VaultAPIRow, error) {
+	if c.vaults != nil {
+		*c.vaults = append(*c.vaults, vault)
+	}
 	return c.rows, c.err
 }
 
@@ -118,6 +122,51 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 		gomega.Expect(document.Permitted).To(gomega.HaveLen(1))
 	})
 
+	ginkgo.It("counts a duplicate base-name row once, so one page cannot fabricate a violation", func() {
+		first := row("A", "abcdef12", "in_progress")
+		first.Path = "25 Tasks/A.md"
+		duplicate := row("A", "abcdef12", "in_progress")
+		duplicate.Path = "archive/25 Tasks/A.md"
+		document := classify(first, duplicate)
+		gomega.Expect(document.Files).To(gomega.Equal(1))
+		gomega.Expect(document.Violations).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("resolves the vault name from a relative tasks dir", func() {
+		vaultRoot := filepath.Join(ginkgo.GinkgoT().TempDir(), "private-personal")
+		tasksDir := filepath.Join(vaultRoot, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+		cwd, err := os.Getwd()
+		gomega.Expect(err).To(gomega.BeNil())
+		rel, err := filepath.Rel(cwd, tasksDir)
+		gomega.Expect(err).To(gomega.BeNil())
+		var vaults []string
+		client := stampCheckFakeClient{
+			rows:   []VaultAPIRow{row("A", "abcdef12", "in_progress")},
+			vaults: &vaults,
+		}
+		_, err = StampCheckClassify(context.Background(), client, rel)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(vaults).To(gomega.Equal([]string{"private-personal"}))
+	})
+
+	ginkgo.It("resolves the vault name through a symlinked vault path", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		realVault := filepath.Join(root, "private-personal")
+		tasksDir := filepath.Join(realVault, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+		link := filepath.Join(root, "Personal")
+		gomega.Expect(os.Symlink(realVault, link)).To(gomega.Succeed())
+		var vaults []string
+		client := stampCheckFakeClient{
+			rows:   []VaultAPIRow{row("A", "abcdef12", "in_progress")},
+			vaults: &vaults,
+		}
+		_, err := StampCheckClassify(context.Background(), client, filepath.Join(link, "25 Tasks"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(vaults).To(gomega.Equal([]string{"private-personal"}))
+	})
+
 	ginkgo.It("takes the client's rows over a disagreeing page on disk", func() {
 		// The disk page carries a stamp on two open tasks (a violation); the
 		// client's typed rows carry different stamps (no violation). The client's
@@ -161,21 +210,24 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 	)
 
 	ginkgo.DescribeTable("a vault that cannot be reported clean",
-		func(client stampCheckFakeClient, expected int) {
+		func(client stampCheckFakeClient, expected int, reason string) {
+			tasksDir := filepath.Join(ginkgo.GinkgoT().TempDir(), "25 Tasks")
+			gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
 			var out, errOut bytes.Buffer
 			code := RunStampCheck(
 				context.Background(),
 				client,
-				filepath.Join(ginkgo.GinkgoT().TempDir(), "25 Tasks"),
+				tasksDir,
 				true,
 				&out,
 				&errOut,
 			)
 			gomega.Expect(code).To(gomega.Equal(expected))
 			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("refusing to report it clean"))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring(reason))
 		},
 		ginkgo.Entry("a failed vault read exits 2",
-			stampCheckFakeClient{err: ErrVaultAPIUnavailable}, 2),
-		ginkgo.Entry("an empty vault exits 2", stampCheckFakeClient{}, 2),
+			stampCheckFakeClient{err: ErrVaultAPIUnavailable}, 2, "unreadable"),
+		ginkgo.Entry("an empty vault exits 2", stampCheckFakeClient{}, 2, "no task files"),
 	)
 })
