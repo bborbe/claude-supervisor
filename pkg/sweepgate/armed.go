@@ -383,25 +383,12 @@ func stoodDown(ctx context.Context, cfg Config, branch, subject string) (bool, e
 	if !found {
 		return false, nil
 	}
-	return pageRunningFalse(doc.Frontmatter), nil
-}
-
-// pageRunningFalse reports whether a page's frontmatter explicitly carries
-// `running: false`.
-//
-// The frontmatter arrives as `map[string]any`: YAML gives a bool for a bare
-// `false`, and a string for a quoted `"false"`. Absent, empty, or unparseable
-// `running` is NOT a stand-down.
-func pageRunningFalse(frontmatter map[string]any) bool {
-	raw, ok := frontmatter["running"]
-	if !ok {
-		return false
+	// A page with no `running` key is not a stand-down; only an explicit falsy
+	// value is.
+	if !doc.RunningSet {
+		return false, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(scalarString(raw))) {
-	case "false", "no", "0":
-		return true
-	}
-	return false
+	return !doc.Running, nil
 }
 
 // VaultName folds a vault as a registration or a flag spells it — a bare name, a

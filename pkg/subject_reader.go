@@ -143,15 +143,7 @@ func (r *FileSubjectReader) subjectPage(
 	if kind != OpenKindTask {
 		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(*matched)}, nil
 	}
-	page, err := r.Pages.Page(ctx, "task", matched.ID, vault.Name)
-	if err != nil {
-		return OpenPage{Found: true, Path: pagePath, ReadErr: err}, err
-	}
-	return OpenPage{
-		Found:  true,
-		Path:   pagePath,
-		Fields: openPageFieldsFromFrontmatter(page.Frontmatter),
-	}, nil
+	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(*matched)}, nil
 }
 
 // normaliseSubject folds a subject for comparison: casefolded and
