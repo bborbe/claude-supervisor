@@ -503,7 +503,16 @@ func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, 
 // A missing or corrupt store reads as "nothing held" — the safe direction here,
 // because inventing a hold would refuse a close the operator asked for.
 func heldReason(store, sessionID string) (string, bool) {
-	if sessionID == "" || store == "" {
+	if sessionID == "" {
+		return "", false
+	}
+	if store == "" {
+		// Resolve per call rather than snapshotting at construction: the daemon builds
+		// CloseDeps once at startup, and a hold written to the moved store after that
+		// (or a legacy hold released after the moved store appears) must be seen.
+		store = holdStorePath()
+	}
+	if store == "" {
 		return "", false
 	}
 	raw, err := os.ReadFile(store) //nolint:gosec // the operator's own hold store

@@ -109,9 +109,17 @@ func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
 	}
 	if request.OpenItemsDir != "" {
 		env.openItemsDir = request.OpenItemsDir
+		env.legacyOpenItemsDir = ""
+		if request.OpenItemsDir == defaultOpenItemsDir() {
+			env.legacyOpenItemsDir = legacyOpenItemsDir()
+		}
 	}
 	if request.HoldsPath != "" {
 		env.holdsPath = request.HoldsPath
+		env.legacyHoldsPath = ""
+		if request.HoldsPath == defaultHoldsPath() {
+			env.legacyHoldsPath = legacyHoldsPath()
+		}
 	}
 	if request.RoleMapPath != "" {
 		env.roleMapPath = request.RoleMapPath

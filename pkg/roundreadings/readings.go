@@ -89,8 +89,19 @@ func Verify(subject, path string, interval, now float64) (int, string) {
 
 // RoundStartedAt returns the receipt's `round_started_at`, or false when there is no
 // readable receipt.
+func receiptPath(subject string) string {
+	dir := ReceiptsDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, Slug(subject)+".json")
+}
+
 func RoundStartedAt(subject string) (float64, bool) {
-	path := filepath.Join(ReceiptsDir(), Slug(subject)+".json")
+	path := receiptPath(subject)
+	if path == "" {
+		return 0, false
+	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return 0, false
@@ -128,7 +139,10 @@ func RoundStartedAt(subject string) (float64, bool) {
 // apart from a fresh start without a round id the leg can compare against (a `--start`
 // contract change); `--check`'s tail still reports the skipped head in that case.
 func RoundHeadOpen(subject string) (float64, bool) {
-	path := filepath.Join(ReceiptsDir(), Slug(subject)+".json")
+	path := receiptPath(subject)
+	if path == "" {
+		return 0, false
+	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return 0, false

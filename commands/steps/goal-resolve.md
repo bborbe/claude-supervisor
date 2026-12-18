@@ -46,7 +46,7 @@ claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" 
 TRACKED
 ```
 
-It prints the path it wrote (`~/.claude/state/manager-predispatch/<slug>.tracked.txt`, `slug` = the subject lowercased with non-alphanumerics collapsed to `-`) and refuses an empty stdin rather than clobbering a good set. ⚠️ **The first token is `python3` so the call matches this command's `Bash(python3:*)` grant and raises no prompt**, and **`Write` is granted by none of the three commands**. The file must be produced by **this run's own scan** — never reconstructed from the roster, a checkpoint, or a previous sweep. ⚠️ **Then compare that set against the gate's own membership before anything is dispatched** — the two are derived by different code from the same declarations, so each reads as self-consistent while they disagree:
+It prints the path it wrote (`${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.tracked.txt`, `slug` = the subject lowercased with non-alphanumerics collapsed to `-`) and refuses an empty stdin rather than clobbering a good set. ⚠️ **The first token is `python3` so the call matches this command's `Bash(python3:*)` grant and raises no prompt**, and **`Write` is granted by none of the three commands**. The file must be produced by **this run's own scan** — never reconstructed from the roster, a checkpoint, or a previous sweep. ⚠️ **Then compare that set against the gate's own membership before anything is dispatched** — the two are derived by different code from the same declarations, so each reads as self-consistent while they disagree:
 
 ```bash
 claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<subject>" --compare-tracked --heal

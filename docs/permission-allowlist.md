@@ -366,7 +366,7 @@ stdin, any non-shell inline program, a shell `-c` body that is not itself allowl
 script, an unspaced `bash<x.sh`, and the launchers `xargs`, `find -exec`, `env -S`, `uv run`/`npx`
 and `git -c alias.*`/`!`. `make`, package-manager scripts and `go run` stay `manager` tier on
 purpose (they build the worker's own worktree; clause (a) still applies). Each manager keeps a
-ledger of the items it checked (`$XDG_STATE_HOME/claude-supervisor/gate-answer/<session>.json`;
+ledger of the items it checked (`${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/gate-answer/<session>.json`;
 env overrides are honoured only under `~/.claude/state` or the service root), so a feed re-arm
 never judges a card twice.
 
@@ -462,7 +462,7 @@ starts with `run it`. `--answerer manager` carries the manager voice, not the te
 A session that hits the same gate repeatedly pays one operator answer per hit. A
 **standing grant** collapses that to one answer: `scripts/standing-permission.py request`
 posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
-grant at `$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming half;
+grant at `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming half;
 a grant written at the legacy `~/.claude/state/standing-permissions/<key>.json` before the move is still read, so an
 existing grant keeps releasing its call (`revoke` removes it from either location).
 

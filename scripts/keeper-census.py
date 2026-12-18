@@ -80,10 +80,23 @@ TASK_DIRS = ("25 Tasks", "24 Tasks")
 
 TERMINAL = {"completed", "aborted"}
 
+_DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "keeper-census",
+))
 STATE_DIR = os.path.expanduser(
-    os.environ.get("KEEPER_CENSUS_DIR") or "~/.claude/state/keeper-census"
+    os.environ.get("KEEPER_CENSUS_DIR") or _DEFAULT_STATE_DIR
 )
 EPISODES = os.path.join(STATE_DIR, "episodes.json")
+
+
+def _legacy_episodes():
+    """Pre-move episodes file, read as a fallback only while the default moved
+    dir is in use (tests and an explicit KEEPER_CENSUS_DIR have no legacy twin)."""
+    if os.environ.get("KEEPER_CENSUS_DIR") or STATE_DIR != _DEFAULT_STATE_DIR:
+        return None
+    return os.path.expanduser("~/.claude/state/keeper-census/episodes.json")
 
 #: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask.py`
 #: REFUSES the post (the trap `fleet-keeper` documents).
@@ -679,10 +692,16 @@ def render(rows, mismatches, live_count, leg_state, vault, card=None, goal_canno
 
 
 def _load_episodes():
-    try:
-        with open(EPISODES, encoding="utf-8") as fh:
-            record = json.load(fh)
-    except (OSError, ValueError):
+    record = None
+    legacy = _legacy_episodes()
+    for path in [EPISODES] + ([legacy] if legacy else []):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                record = json.load(fh)
+            break
+        except (OSError, ValueError):
+            continue
+    if record is None:
         return {}
     return record if isinstance(record, dict) else {}
 
@@ -691,12 +710,14 @@ def _save_episodes(record):
     """Persist the record — or delete it when empty, so a green fleet leaves no stale file
     (`fleet-keeper` § `end_episodes` ends an episode the same way)."""
     if not record:
-        try:
-            os.remove(EPISODES)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return False
+        legacy = _legacy_episodes()
+        for path in [EPISODES] + ([legacy] if legacy else []):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False
         return True
     try:
         os.makedirs(STATE_DIR, exist_ok=True)

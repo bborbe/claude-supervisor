@@ -14,6 +14,8 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -123,6 +125,7 @@ type Config struct {
 	// REFUSE.
 	SubjectPages     SubjectSource
 	StateDir         string
+	LegacyStateDir   string
 	SettledDir       string
 	FeedDir          string
 	HoldsPath        string
@@ -193,9 +196,15 @@ func (c Config) Validate(ctx context.Context) error {
 // subject are never defaulted.
 func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 	var err error
+	stateExplicit := c.StateDir != "" || os.Getenv("SWEEP_GATE_STATE_DIR") != ""
 	if c.StateDir, err = resolveDir(ctx, c.StateDir, "SWEEP_GATE_STATE_DIR",
-		".claude", "state", "sweep-gate"); err != nil {
+		serviceStateDir("sweep-gate")); err != nil {
 		return Config{}, err
+	}
+	if c.LegacyStateDir == "" && !stateExplicit {
+		if home, homeErr := statehome.HomeDir(); homeErr == nil && home != "" {
+			c.LegacyStateDir = filepath.Join(home, ".claude", "state", "sweep-gate")
+		}
 	}
 	if c.SettledDir, err = resolveDir(ctx, c.SettledDir, "SWEEP_GATE_SETTLED_DIR",
 		".claude", "state", "sweep-gate-settled"); err != nil {
@@ -206,11 +215,11 @@ func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 		return Config{}, err
 	}
 	if c.HoldsPath, err = resolveDir(ctx, c.HoldsPath, "SWEEP_GATE_HOLDS",
-		".claude", "state", "session-holds.json"); err != nil {
+		serviceStateDir("session-holds.json")); err != nil {
 		return Config{}, err
 	}
 	if c.PredispatchDir, err = resolveDir(ctx, c.PredispatchDir, "SWEEP_GATE_PREDISPATCH_DIR",
-		".claude", "state", "manager-predispatch"); err != nil {
+		serviceStateDir("manager-predispatch")); err != nil {
 		return Config{}, err
 	}
 	if c.WorkerManagerDir, err = resolveDir(ctx, c.WorkerManagerDir,
@@ -262,12 +271,25 @@ func resolveDir(ctx context.Context, explicit, envKey string, defaultParts ...st
 			return expandHome(ctx, value)
 		}
 	}
+	if len(defaultParts) > 0 && defaultParts[0] == "" {
+		return "", errors.Errorf(ctx, "resolve default dir failed: home directory unavailable")
+	}
+	if len(defaultParts) > 0 && filepath.IsAbs(defaultParts[0]) {
+		return filepath.Join(defaultParts...), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "resolve home dir failed")
 	}
 	parts := append([]string{home}, defaultParts...)
 	return filepath.Join(parts...), nil
+}
+
+// serviceStateDir is this service's own state root for name, honouring
+// `XDG_STATE_HOME` exactly as the Python counterparts do — with it set, the daemon
+// must write the same tree the scripts read.
+func serviceStateDir(name string) string {
+	return statehome.ServiceStateDir(name)
 }
 
 // expandHome resolves a leading `~` with os.UserHomeDir, the way

@@ -30,9 +30,15 @@ REGISTRY = os.path.expanduser("~/.claude/sessions")
 # writer pointed at one file while every reader reads another is a SILENT
 # no-op -- the claim is recorded, `list` reports it held, and no watcher ever
 # consults it. The two resolutions must not drift.
-CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or os.path.expanduser(
-    "~/.claude/state/ownership-claims.json"
-)
+_DEFAULT_CLAIMS = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "ownership-claims.json",
+))
+CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or _DEFAULT_CLAIMS
+#: Where the store lived before the move off `~/.claude/state`. Read as a fallback so
+#: pre-move claims stay visible.
+LEGACY_CLAIMS = os.path.expanduser("~/.claude/state/ownership-claims.json")
 
 _SPAWN_LEDGER = None
 
@@ -84,6 +90,8 @@ def load_claims(path=CLAIMS):
     shelling out to `ownership-claim.py`, so the caller keeps its single-process
     shape and stays runnable when the script is absent.
     """
+    if path == _DEFAULT_CLAIMS and not os.path.exists(path) and os.path.exists(LEGACY_CLAIMS):
+        path = LEGACY_CLAIMS
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)

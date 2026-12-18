@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 var (
@@ -58,28 +59,37 @@ func (ExecRunner) Run(ctx context.Context, argv []string) (int, string, string, 
 }
 
 type Deps struct {
-	HoldsPath     string
-	RoleMapPath   string
-	Now           func() time.Time
-	Panes         func() ([]Pane, bool)
-	RegistryNames func() map[string]string
-	Runner        Runner
+	HoldsPath string
+	// LegacyHoldsPath is the pre-move hold store (`~/.claude/state/session-holds.json`),
+	// read only when HoldsPath does not exist and no explicit override was set. Empty
+	// disables the fallback; writes never target it.
+	LegacyHoldsPath string
+	RoleMapPath     string
+	Now             func() time.Time
+	Panes           func() ([]Pane, bool)
+	RegistryNames   func() map[string]string
+	Runner          Runner
 }
 
 func DefaultDeps() Deps {
 	holds := os.Getenv("SUPERVISOR_SESSION_HOLDS")
+	legacyHolds := ""
 	if holds == "" {
-		holds = expandHome("~/.claude/state/session-holds.json")
+		holds = statehome.ServiceStateDir("session-holds.json")
+		if home, err := statehome.HomeDir(); err == nil && home != "" {
+			legacyHolds = filepath.Join(home, ".claude", "state", "session-holds.json")
+		}
 	}
 	roleMap := os.Getenv("SUPERVISOR_ROLE_MAP")
 	if roleMap == "" {
 		roleMap = expandHome("~/.cache/wezterm-role-map.json")
 	}
 	deps := Deps{
-		HoldsPath:   holds,
-		RoleMapPath: roleMap,
-		Now:         time.Now,
-		Runner:      ExecRunner{},
+		HoldsPath:       holds,
+		LegacyHoldsPath: legacyHolds,
+		RoleMapPath:     roleMap,
+		Now:             time.Now,
+		Runner:          ExecRunner{},
 	}
 	deps.Panes = func() ([]Pane, bool) { return defaultPanes(deps.Runner) }
 	deps.RegistryNames = func() map[string]string {
@@ -188,6 +198,19 @@ func ParseLiveIDs(stdout string) map[string]bool {
 	}
 	return ids
 }
+// holdsReadPath returns the holds store to read: the moved path when it exists,
+// else the pre-move legacy store when one is configured and exists.
+func holdsReadPath(deps Deps) string {
+	if deps.LegacyHoldsPath != "" {
+		if _, err := os.Stat(deps.HoldsPath); os.IsNotExist(err) {
+			if _, lerr := os.Stat(deps.LegacyHoldsPath); lerr == nil {
+				return deps.LegacyHoldsPath
+			}
+		}
+	}
+	return deps.HoldsPath
+}
+
 func readHolds(path string) map[string]any {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -275,7 +298,7 @@ func isHeld(deps Deps, sessionID string) bool {
 	if sessionID == "" {
 		return false
 	}
-	if _, ok := readHolds(deps.HoldsPath)[sessionID].(map[string]any); ok {
+	if _, ok := readHolds(holdsReadPath(deps))[sessionID].(map[string]any); ok {
 		return true
 	}
 	inHold, known := inHoldWindow(deps, sessionID)

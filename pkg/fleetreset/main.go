@@ -105,7 +105,15 @@ func Main(args Args, deps MainDeps) int {
 	_, _ = fmt.Fprintln(deps.Out, "2. five stores")
 	wmBefore, wmAfter := deps.ClearDir(stores.WorkerManager, args.DryRun)
 	oiBefore, oiAfter := deps.ClearDir(stores.OpenItems, args.DryRun)
+	if stores.LegacyOpenItems != "" {
+		lb, la := deps.ClearDir(stores.LegacyOpenItems, args.DryRun)
+		oiBefore, oiAfter = oiBefore+lb, oiAfter+la
+	}
 	hBefore, hAfter := deps.ClearFile(stores.Holds, deps.CountHolds(stores.Holds), args.DryRun)
+	if stores.LegacyHolds != "" {
+		lb, la := deps.ClearFile(stores.LegacyHolds, deps.CountHolds(stores.LegacyHolds), args.DryRun)
+		hBefore, hAfter = hBefore+lb, hAfter+la
+	}
 	sBefore, sAfter := deps.ClearFile(stores.Snapshot, deps.FileCount(stores.Snapshot), args.DryRun)
 	_, _ = fmt.Fprintf(deps.Out, "   worker-manager   %d → %d\n", wmBefore, wmAfter)
 	_, _ = fmt.Fprintf(deps.Out, "   open-items       %d → %d\n", oiBefore, oiAfter)

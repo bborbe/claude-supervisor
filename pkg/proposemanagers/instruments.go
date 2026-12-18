@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // livenessBranches are the branches `manager-liveness` accepts.
@@ -49,6 +50,7 @@ const resolveScript = "import { readFileSync } from 'node:fs';" +
 type environment struct {
 	home             string
 	stateDir         string
+	legacyStateDir   string
 	workerManagerDir string
 	claudeWrapper    string
 	config           string
@@ -78,7 +80,11 @@ func expandHome(path string) string {
 // resolveEnvironment reads the runtime configuration from the process environment.
 func resolveEnvironment() environment {
 	home, _ := os.UserHomeDir()
-	stateDir := filepath.Join(home, ".claude", "state", "manager-propose")
+	stateDir := statehome.ServiceStateDir("manager-propose")
+	if stateDir == "" {
+		stateDir = filepath.Join(home, ".claude", "state", "manager-propose")
+	}
+	legacyStateDir := filepath.Join(home, ".claude", "state", "manager-propose")
 	workerManager := os.Getenv("SUPERVISOR_WORKER_MANAGER_DIR")
 	if workerManager == "" {
 		workerManager = os.Getenv("WORKER_MANAGER_STATE_DIR")
@@ -106,6 +112,7 @@ func resolveEnvironment() environment {
 	return environment{
 		home:             home,
 		stateDir:         stateDir,
+		legacyStateDir:   legacyStateDir,
 		workerManagerDir: expandHome(workerManager),
 		claudeWrapper:    expandHome(wrapper),
 		config:           config,

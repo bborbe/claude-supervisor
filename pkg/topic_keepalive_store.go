@@ -36,11 +36,45 @@ const (
 	// TopicClaimTTL is how long a resume claim outlives its attempt. A claim
 	// that never landed must not block its own retry.
 	TopicClaimTTL = TopicResumeWindow
-	// defaultManagerResumesDir is the ledger root unless overridden.
-	defaultManagerResumesDir = "~/.claude/state/manager-resumes"
-	// defaultManagerFlaggedDir is the stand-down marker root unless overridden.
-	defaultManagerFlaggedDir = "~/.claude/state/manager-flagged"
 )
+
+// defaultManagerResumesDir is the ledger root unless overridden. It sits under this
+// service's own state root — outside `~/.claude/state`, which belongs to the
+// claude-wrapper daemon — and honours `XDG_STATE_HOME` as the Python side does.
+func defaultManagerResumesDir() string {
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "manager-resumes")
+}
+
+// defaultManagerFlaggedDir is the stand-down marker root unless overridden.
+func defaultManagerFlaggedDir() string {
+	root := defaultStateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, "manager-flagged")
+}
+
+// legacyManagerResumesDir is the pre-move resume ledger root.
+func legacyManagerResumesDir() string {
+	home, err := userHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "manager-resumes")
+}
+
+// legacyManagerFlaggedDir is the pre-move flagged marker root.
+func legacyManagerFlaggedDir() string {
+	home, err := userHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "manager-flagged")
+}
 
 // claimTokenPattern is the safe filename set for a session id used as a path
 // component. Anything outside it is hashed — a `claude_session_id` is page
@@ -89,7 +123,48 @@ func (s *TopicKeepaliveStore) ResumePath() string {
 // empty — the same tolerance the decision path applies, so a hand-edited or
 // briefly unreadable file does not fail every resume.
 func (s *TopicKeepaliveStore) ResumeDocument() TopicResumeDoc {
-	return s.readDoc(s.ResumePath())
+	return s.readDoc(s.resumeReadPath())
+}
+
+// resumeReadPath resolves the ledger for reading, falling back to the pre-move
+// root only when the moved file is missing and no explicit override is set.
+func (s *TopicKeepaliveStore) resumeReadPath() string {
+	primary := s.ResumePath()
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if legacy := s.legacyResumePath(); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
+// legacyResumePath is the pre-move ledger path, or "" when an override is set.
+func (s *TopicKeepaliveStore) legacyResumePath() string {
+	if s.ResumesDir != "" || os.Getenv("MANAGER_RESUMES_STATE_DIR") != "" {
+		return ""
+	}
+	root := expandedDir(legacyManagerResumesDir())
+	if root == "" || root == "." {
+		return ""
+	}
+	return filepath.Join(root, vaultStoreName(s.VaultPath),
+		s.Branch+"--"+baseSlug(s.Subject)+".json")
+}
+
+// legacyFlaggedPath is the pre-move flagged marker path, or "" when overridden.
+func (s *TopicKeepaliveStore) legacyFlaggedPath() string {
+	if s.FlaggedDir != "" || os.Getenv("MANAGER_FLAGGED_STATE_DIR") != "" {
+		return ""
+	}
+	root := expandedDir(legacyManagerFlaggedDir())
+	if root == "" || root == "." {
+		return ""
+	}
+	return filepath.Join(root, vaultStoreName(s.VaultPath),
+		s.Branch+"--"+baseSlug(s.Subject)+".flagged")
 }
 
 // ClaimPath is where one session's resume claim lives — beside the ledger, so one
@@ -168,7 +243,7 @@ func (s *TopicKeepaliveStore) ReleaseClaim(sessionID string) {
 // RecentResumes is how many resumes the subject took inside the window.
 func (s *TopicKeepaliveStore) RecentResumes() int {
 	now := float64(s.now().UnixNano()) / float64(time.Second)
-	return len(recentStamps(s.loadResumes(s.ResumePath()), now))
+	return len(recentStamps(s.loadResumes(s.resumeReadPath()), now))
 }
 
 // RecordResume arms the cap for a resume that the liveness instrument confirmed
@@ -182,9 +257,10 @@ func (s *TopicKeepaliveStore) RecordResume(ctx context.Context, sessionID string
 		return errors.Wrapf(ctx, err, "create resume ledger dir for %s failed", path)
 	}
 	now := float64(s.now().UnixNano()) / float64(time.Second)
-	keep := append(recentStamps(s.loadResumes(path), now), now)
+	readPath := s.resumeReadPath()
+	keep := append(recentStamps(s.loadResumes(readPath), now), now)
 	sessions := make([][]any, 0)
-	for _, row := range s.loadSessions(path) {
+	for _, row := range s.loadSessions(readPath) {
 		if now-row.stamp < TopicResumeWindow.Seconds() {
 			sessions = append(sessions, []any{row.stamp, row.sessionID})
 		}
@@ -234,8 +310,14 @@ func (s *TopicKeepaliveStore) RememberFlagged(ctx context.Context) error {
 // FlaggedMarkerExists reports whether the subject has ever been flagged while
 // running.
 func (s *TopicKeepaliveStore) FlaggedMarkerExists() bool {
-	_, err := os.Stat(s.FlaggedPath())
-	return err == nil
+	if _, err := os.Stat(s.FlaggedPath()); err == nil {
+		return true
+	}
+	if legacy := s.legacyFlaggedPath(); legacy != "" {
+		_, err := os.Stat(legacy)
+		return err == nil
+	}
+	return false
 }
 
 // statePath is the ledger path with its directory created — the seam a test
@@ -254,7 +336,7 @@ func (s *TopicKeepaliveStore) resumesRoot() string {
 	if fromEnv := os.Getenv("MANAGER_RESUMES_STATE_DIR"); fromEnv != "" {
 		return expandedDir(fromEnv)
 	}
-	return expandedDir(defaultManagerResumesDir)
+	return expandedDir(defaultManagerResumesDir())
 }
 
 // flaggedRoot resolves the marker root.
@@ -265,7 +347,7 @@ func (s *TopicKeepaliveStore) flaggedRoot() string {
 	if fromEnv := os.Getenv("MANAGER_FLAGGED_STATE_DIR"); fromEnv != "" {
 		return expandedDir(fromEnv)
 	}
-	return expandedDir(defaultManagerFlaggedDir)
+	return expandedDir(defaultManagerFlaggedDir())
 }
 
 // now returns the store's clock.

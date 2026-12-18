@@ -148,6 +148,7 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	env := resolveEnvironment()
 	if parsed.stateDir != "" {
 		env.stateDir = parsed.stateDir
+		env.legacyStateDir = ""
 	}
 	r := &runner{ctx: ctx, env: env, out: out, errOut: errOut, now: parsed.now}
 	return r.run(parsed)

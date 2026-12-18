@@ -31,7 +31,11 @@ PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.expanduser(
 )
 WNM_PATH = os.path.join(PLUGIN_ROOT, "scripts", "who-needs-me.py")
 SESSIONS_DIR = os.path.expanduser("~/.claude/sessions")
-VISITED_PATH = os.path.expanduser("~/.claude/state/jump-visited.json")
+VISITED_PATH = os.path.expanduser(os.environ.get("JUMP_VISITED_PATH") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "jump-visited.json",
+))
 COOLDOWN_DEFAULT_MIN = 15
 
 

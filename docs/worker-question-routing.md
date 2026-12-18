@@ -46,7 +46,7 @@ Two reasons are recorded distinctly so a count cannot hide a defect:
 | `invalid-session-id` | the session id is not path-safe, so it is never used as a file name |
 | `DECLINED` / `HIDDEN` / `NOT_OPERATOR_ANSWERED` | the store's own non-answer terminals |
 
-Records land in `~/.claude/state/worker-question-router/<session_id>.jsonl`; `SUPERVISOR_WORKER_QUESTION_ROUTER_STATE_DIR` overrides the directory.
+Records land in `~/.local/state/claude-supervisor/worker-question-router/<session_id>.jsonl`; `SUPERVISOR_WORKER_QUESTION_ROUTER_STATE_DIR` overrides the directory.
 
 Kill switch: `SUPERVISOR_WORKER_QUESTION_ROUTING=off` — allows every call and records its own line, so a switched-off hook is distinguishable from a dead one.
 

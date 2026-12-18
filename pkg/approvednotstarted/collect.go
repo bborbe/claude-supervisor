@@ -18,6 +18,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -121,9 +122,21 @@ func claimsPath() string {
 	if env := os.Getenv("SUPERVISOR_TASK_CLAIMS"); env != "" {
 		return env
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "~/.claude/state/task-claims.json"
+	if dir := statehome.ServiceStateDir("task-claims.json"); dir != "" {
+		return dir
+	}
+	return "~/.claude/state/task-claims.json"
+}
+
+// legacyClaimsPath is the pre-move ledger, read only when the moved file is
+// missing and no explicit override was set. Empty disables the fallback.
+func legacyClaimsPath() string {
+	if os.Getenv("SUPERVISOR_TASK_CLAIMS") != "" {
+		return ""
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
 	}
 	return filepath.Join(home, ".claude", "state", "task-claims.json")
 }
@@ -132,6 +145,15 @@ func claimsPath() string {
 // is an unreadable ledger (never "no claims"); an absent file is the empty ledger.
 func loadClaims(tasksDir string) (map[string]any, bool) {
 	raw, err := os.ReadFile(claimsPath())
+	if err != nil && os.IsNotExist(err) {
+		if legacy := legacyClaimsPath(); legacy != "" && legacy != claimsPath() {
+			if legacyRaw, legacyErr := os.ReadFile(legacy); legacyErr == nil {
+				raw, err = legacyRaw, nil
+			} else if !os.IsNotExist(legacyErr) {
+				return nil, false
+			}
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]any{}, true

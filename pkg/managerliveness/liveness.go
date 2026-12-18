@@ -33,6 +33,8 @@ import (
 	"sync"
 
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -71,7 +73,9 @@ type Config struct {
 	// default `~/.claude/state/sweep-gate`). Deliberately flat.
 	StateDir string
 	// GateLoopStateDir holds the detached gate's per-subject heartbeats
-	// (`MANAGER_GATE_LOOP_STATE_DIR`, default `~/.claude/state/sweep-gate-loop`).
+	// (`MANAGER_GATE_LOOP_STATE_DIR`, default
+	// `~/Library/Application Support/attention-controller/sweep-gate-loop`, the
+	// controller's own root because its notify job is the folder's writer).
 	GateLoopStateDir string
 	// ProjectsDir holds the session transcripts the WORK SIGNAL reads
 	// (`MANAGER_TRANSCRIPT_PROJECTS_DIR`, default `~/.claude/projects`).
@@ -85,6 +89,20 @@ type Config struct {
 // ConfigFromEnv resolves the configuration from the environment the way the
 // Python module does at import time. A set-but-empty variable is honoured as
 // empty, exactly like `os.environ.get(name, default)`.
+// serviceStateDir is this service's own state root for name, honouring
+// `XDG_STATE_HOME` through the injected lookup as the Python side does, so the daemon
+// and the scripts agree and a test can point the environment at a fixture.
+func serviceStateDir(lookup func(string) (string, bool), name string) string {
+	if base, ok := lookup("XDG_STATE_HOME"); ok && base != "" {
+		return filepath.Join(statehome.ExpandHome(base), "claude-supervisor", name)
+	}
+	home, err := statehome.HomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
+}
+
 func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 	pick := func(name, fallback string) string {
 		if value, ok := lookup(name); ok {
@@ -100,8 +118,9 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		}
 	}
 	return Config{
-		StateDir:         pick("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"),
-		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR", "~/.claude/state/sweep-gate-loop"),
+		StateDir: pick("MANAGER_LIVENESS_STATE_DIR", serviceStateDir(lookup, "sweep-gate")),
+		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR",
+			"~/Library/Application Support/attention-controller/sweep-gate-loop"),
 		ProjectsDir:      pick("MANAGER_TRANSCRIPT_PROJECTS_DIR", "~/.claude/projects"),
 		WorkerManagerDir: workerManager,
 		ScriptsDir: pick(

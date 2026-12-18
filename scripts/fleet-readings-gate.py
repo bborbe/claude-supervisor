@@ -123,12 +123,28 @@ SERVICE_CONFIG = os.path.expanduser("~/.claude/state/service-guard.json")
 MARKETPLACE = "claude-supervisor"
 PLUGIN = "supervisor"
 MANAGER_STATE = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "sweep-gate")
+)
+#: Pre-move sweep-gate dir, read as a fallback when the moved dir lacks the file.
+#: An explicit MANAGER_LIVENESS_STATE_DIR disables the fallback.
+LEGACY_MANAGER_STATE = (
+    None
+    if os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    else os.path.expanduser("~/.claude/state/sweep-gate")
 )
 DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
-KEEPER_EPISODES = os.path.join(
-    os.path.expanduser(os.environ.get("KEEPER_CENSUS_DIR") or "~/.claude/state/keeper-census"),
-    "episodes.json",
+KEEPER_CENSUS_DIR = os.path.expanduser(
+    os.environ.get("KEEPER_CENSUS_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "keeper-census")
+)
+KEEPER_EPISODES = os.path.join(KEEPER_CENSUS_DIR, "episodes.json")
+LEGACY_KEEPER_EPISODES = (
+    None
+    if os.environ.get("KEEPER_CENSUS_DIR")
+    else os.path.expanduser("~/.claude/state/keeper-census/episodes.json")
 )
 SESSIONS_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_SESSIONS_DIR", "~/.claude/sessions")
@@ -409,23 +425,44 @@ def _manager_terms(records: list[dict], now_dt: datetime | None = None) -> list[
     silent-skip class. The bit is therefore `now < until` — a sleep that has expired
     reads `sleeping=0` and the crossing itself moves the digest.
     """
-    if not os.path.isdir(MANAGER_STATE):
+    if not os.path.isdir(MANAGER_STATE) and not (
+        LEGACY_MANAGER_STATE and os.path.isdir(LEGACY_MANAGER_STATE)
+    ):
         return ["manager-state|absent"]
     alive = {rec.get("sessionId") for rec in records if rec.get("sessionId")}
     subjects: dict[str, dict] = {}
-    for name in sorted(os.listdir(MANAGER_STATE)):
-        if name.endswith(".cadence"):
-            subjects.setdefault(name[: -len(".cadence")], {})["cadence"] = True
-        elif name.endswith(".session"):
-            subjects.setdefault(name[: -len(".session")], {})["session"] = os.path.join(
-                MANAGER_STATE, name
-            )
-        elif name.endswith(".stopped"):
-            subjects.setdefault(name[: -len(".stopped")], {})["stopped"] = True
-        elif name.endswith(".sleeping"):
-            subjects.setdefault(name[: -len(".sleeping")], {})["sleeping"] = os.path.join(
-                MANAGER_STATE, name
-            )
+    moved_subjects: set[str] = set()
+    dirs = []
+    if os.path.isdir(MANAGER_STATE):
+        dirs.append(MANAGER_STATE)
+    if LEGACY_MANAGER_STATE and os.path.isdir(LEGACY_MANAGER_STATE):
+        dirs.append(LEGACY_MANAGER_STATE)
+    for directory in dirs:
+        is_legacy = directory != MANAGER_STATE
+        for name in sorted(os.listdir(directory)):
+            if name.endswith(".cadence"):
+                subject = name[: -len(".cadence")]
+            elif name.endswith(".session"):
+                subject = name[: -len(".session")]
+            elif name.endswith(".stopped"):
+                subject = name[: -len(".stopped")]
+            elif name.endswith(".sleeping"):
+                subject = name[: -len(".sleeping")]
+            else:
+                continue
+            if is_legacy and subject in moved_subjects:
+                continue
+            if not is_legacy:
+                moved_subjects.add(subject)
+            entry = subjects.setdefault(subject, {})
+            if name.endswith(".cadence"):
+                entry.setdefault("cadence", True)
+            elif name.endswith(".session"):
+                entry.setdefault("session", os.path.join(directory, name))
+            elif name.endswith(".stopped"):
+                entry.setdefault("stopped", True)
+            elif name.endswith(".sleeping"):
+                entry.setdefault("sleeping", os.path.join(directory, name))
     terms: list[str] = []
     for subject in sorted(subjects):
         record = subjects[subject]
@@ -688,10 +725,15 @@ def _keeper_episode_term(now_dt: datetime) -> str:
     episode's `item` id (it changes on every post) or `since` (it churns on every
     re-arm), so the digest flips exactly on the re-ask round and holds still between.
     """
-    try:
-        with open(KEEPER_EPISODES, encoding="utf-8") as fh:
-            episodes = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    episodes = None
+    for path in [KEEPER_EPISODES] + ([LEGACY_KEEPER_EPISODES] if LEGACY_KEEPER_EPISODES else []):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                episodes = json.load(fh)
+            break
+        except (OSError, json.JSONDecodeError):
+            continue
+    if episodes is None:
         return "keeper-episode|unreadable"
     red = episodes.get("red") if isinstance(episodes, dict) else None
     if not isinstance(red, dict):

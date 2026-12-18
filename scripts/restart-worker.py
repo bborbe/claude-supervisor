@@ -652,8 +652,23 @@ TASK_FRESH_PROMPT_COMMAND = "/vault-cli:work-on-task"
 
 
 HOLDS_PATH = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+    os.environ.get("SUPERVISOR_SESSION_HOLDS") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-holds.json",
+    )
 )
+#: The hold store's default path (without an env override), compared against
+#: HOLDS_PATH so the legacy fallback only fires on the real default.
+_DEFAULT_HOLDS_PATH = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "session-holds.json",
+))
+#: Where the hold store lived before the move off `~/.claude/state`. Read as a
+#: fallback when the moved store does not exist yet, so a pre-move operator hold
+#: is not read as "not held". Writes never target this path.
+LEGACY_HOLDS_PATH = os.path.expanduser("~/.claude/state/session-holds.json")
 
 
 def read_holds():
@@ -669,8 +684,15 @@ def read_holds():
     a real store as empty merely fails to honour a hold -- and this module's whole design
     is that every refusal is named rather than silent.
     """
+    path = HOLDS_PATH
+    if (
+        path == _DEFAULT_HOLDS_PATH
+        and not os.path.exists(path)
+        and os.path.exists(LEGACY_HOLDS_PATH)
+    ):
+        path = LEGACY_HOLDS_PATH
     try:
-        with open(HOLDS_PATH, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}
@@ -849,7 +871,11 @@ WEZTERM_LOCATIONS = (
 #: already running — or just spawned for — a session is visible here before the session
 #: registers itself in `~/.claude/sessions/`.
 SESSION_EXIT_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
+    os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-exit",
+    )
 )
 
 #: How recent a pane line naming the session must be to count as "that session is running

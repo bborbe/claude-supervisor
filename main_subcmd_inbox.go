@@ -94,8 +94,7 @@ func inboxDeps() inbox.MainDeps {
 			if !useResidual {
 				return map[string]bool{}
 			}
-			stateDir := envOr("MANAGER_LIVENESS_STATE_DIR",
-				filepath.Join(homeDir(), ".claude", "state", "sweep-gate"))
+			stateDir := envOr("MANAGER_LIVENESS_STATE_DIR", serviceStateDir("sweep-gate"))
 			entries, err := os.ReadDir(stateDir)
 			if err != nil {
 				return map[string]bool{}
@@ -120,8 +119,7 @@ func inboxDeps() inbox.MainDeps {
 			})
 		},
 		CachedScores: func() map[string]float64 {
-			dir := envOr("SUPERVISOR_PREDISPATCH_DIR",
-				filepath.Join(homeDir(), ".claude", "state", "manager-predispatch"))
+			dir := envOr("SUPERVISOR_PREDISPATCH_DIR", serviceStateDir("manager-predispatch"))
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				return map[string]float64{}

@@ -115,10 +115,19 @@ STORE_TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "3"))
 # for — `session_name`, `mode`, `owner`, `topic`, `task` — keyed by producer_id.
 # The store carries exactly the schema's fourteen fields, so the name a manager
 # reads off a row is joined from here, not fetched from the store.
-WATCHER_DIR = os.environ.get("ATTENTION_WATCHER_DIR") or os.path.expanduser(
-    "~/.claude/state/attention-watcher"
-)
+WATCHER_DIR = os.environ.get("ATTENTION_WATCHER_DIR") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "attention-watcher",
+))
 ENRICHED = os.path.join(WATCHER_DIR, "enriched")
+#: Pre-move enrichment dir, read as a fallback when the moved record is absent.
+#: An explicit ATTENTION_WATCHER_DIR disables the fallback.
+LEGACY_ENRICHED = (
+    None
+    if os.environ.get("ATTENTION_WATCHER_DIR")
+    else os.path.expanduser(os.path.join("~/.claude/state/attention-watcher", "enriched"))
+)
 
 # The store's `answer_mechanism` enum is {message, permission, ack}; this
 # reader's `kind` vocabulary is {permission, question}. `ack` maps to nothing —
@@ -282,11 +291,16 @@ def enrichment(session_id):
     """
     if session_id in _ENRICHED_CACHE:
         return _ENRICHED_CACHE[session_id]
-    try:
-        with open(os.path.join(ENRICHED, session_id + ".json"), encoding="utf-8") as f:
-            rec = json.load(f)
-    except Exception:
-        rec = {}
+    rec = {}
+    for root in (ENRICHED, LEGACY_ENRICHED):
+        if not root:
+            continue
+        try:
+            with open(os.path.join(root, session_id + ".json"), encoding="utf-8") as f:
+                rec = json.load(f)
+            break
+        except Exception:
+            continue
     _ENRICHED_CACHE[session_id] = rec
     return rec
 
@@ -1859,10 +1873,19 @@ CAUSE_CLASSES = (CAUSE_OPERATOR, CAUSE_TASK, CAUSE_CLOCK, CAUSE_CAP, CAUSE_UNKNO
 FLAG_CARD_MISSING = "board-card-missing"
 FLAG_CARD_EXPIRED = "board-card-expired"
 
-CAUSE_STATE_DIR = os.environ.get("WHO_NEEDS_ME_STATE_DIR") or os.path.expanduser(
-    "~/.claude/state/who-needs-me"
-)
+CAUSE_STATE_DIR = os.environ.get("WHO_NEEDS_ME_STATE_DIR") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "who-needs-me",
+))
 CAUSE_STATE_PATH = os.path.join(CAUSE_STATE_DIR, "causes.json")
+#: Pre-move cause tally, read as a fallback when the moved file is absent.
+#: An explicit WHO_NEEDS_ME_STATE_DIR disables the fallback.
+LEGACY_CAUSE_STATE_PATH = (
+    None
+    if os.environ.get("WHO_NEEDS_ME_STATE_DIR")
+    else os.path.expanduser(os.path.join("~/.claude/state/who-needs-me", "causes.json"))
+)
 
 # Distinct DAYS a class must recur before "no owning task" is worth raising. One
 # run is one invocation, deduped per calendar day, so the attention watcher's
@@ -2048,10 +2071,18 @@ def read_causes(path=None):
     counter is unreadable would make the counter's failure indistinguishable from
     the defect it counts.
     """
-    try:
-        with open(path or CAUSE_STATE_PATH, encoding="utf-8") as f:
-            state = json.load(f)
-    except Exception:
+    candidates = [path] if path else [CAUSE_STATE_PATH, LEGACY_CAUSE_STATE_PATH]
+    state = None
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            with open(candidate, encoding="utf-8") as f:
+                state = json.load(f)
+            break
+        except Exception:
+            continue
+    if state is None:
         return _empty_state()
     if not isinstance(state, dict):
         return _empty_state()

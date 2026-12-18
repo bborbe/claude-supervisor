@@ -86,10 +86,24 @@ class Refused(Exception):
 
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
+    os.environ.get("MANAGER_RECEIPT_STATE_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "manager-receipts")
+)
+LEGACY_STATE_DIR = (
+    None
+    if os.environ.get("MANAGER_RECEIPT_STATE_DIR")
+    else os.path.expanduser("~/.claude/state/manager-receipts")
 )
 LIVENESS_STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    or os.path.join(os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                    "claude-supervisor", "sweep-gate")
+)
+LEGACY_LIVENESS_STATE_DIR = (
+    None
+    if os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+    else os.path.expanduser("~/.claude/state/sweep-gate")
 )
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"
@@ -122,7 +136,27 @@ def _liveness_resolve(name, ext):
         legacy = _liveness_path(base, ext)
         if os.path.exists(legacy):
             return legacy
+    if LEGACY_LIVENESS_STATE_DIR:
+        legacy_prefixed = os.path.join(
+            LEGACY_LIVENESS_STATE_DIR, "%s.%s" % (name, ext)
+        )
+        if os.path.exists(legacy_prefixed):
+            return legacy_prefixed
+        if base:
+            legacy_base = os.path.join(
+                LEGACY_LIVENESS_STATE_DIR, "%s.%s" % (base, ext)
+            )
+            if os.path.exists(legacy_base):
+                return legacy_base
     return prefixed
+
+
+def _liveness_exists(name, ext):
+    if os.path.exists(_liveness_path(name, ext)):
+        return True
+    if LEGACY_LIVENESS_STATE_DIR:
+        return os.path.exists(os.path.join(LEGACY_LIVENESS_STATE_DIR, "%s.%s" % (name, ext)))
+    return False
 
 
 def _liveness_slug(s):
@@ -130,8 +164,7 @@ def _liveness_slug(s):
         return s
     for branch in _LIVENESS_BRANCHES:
         name = "%s--%s" % (branch, s)
-        if os.path.exists(_liveness_path(name, "cadence")) or os.path.exists(
-                _liveness_path(name, "arms")):
+        if _liveness_exists(name, "cadence") or _liveness_exists(name, "arms"):
             return name
     return s
 
@@ -153,10 +186,15 @@ def _liveness_json(slug_value):
 
 def window(s, now):
     """(started_at, limit, basis) for the round in progress -- the receipt's own rule."""
-    try:
-        with open(os.path.join(STATE_DIR, "%s.json" % s), encoding="utf-8") as fh:
-            d = json.load(fh)
-    except (OSError, ValueError):
+    d = {}
+    for directory in [STATE_DIR] + ([LEGACY_STATE_DIR] if LEGACY_STATE_DIR else []):
+        try:
+            with open(os.path.join(directory, "%s.json" % s), encoding="utf-8") as fh:
+                d = json.load(fh)
+            break
+        except (OSError, ValueError):
+            continue
+    if not isinstance(d, dict):
         d = {}
     if not isinstance(d, dict):
         d = {}

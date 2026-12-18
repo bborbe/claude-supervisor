@@ -170,7 +170,16 @@ def confined(env_name, default):
     return default
 
 
-HOLDS = confined("SUPERVISOR_SESSION_HOLDS", os.path.expanduser("~/.claude/state/session-holds.json"))
+_DEFAULT_HOLDS = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "session-holds.json",
+))
+HOLDS = confined("SUPERVISOR_SESSION_HOLDS", _DEFAULT_HOLDS)
+#: Where the hold store lived before the move off `~/.claude/state`. Read as a
+#: fallback when the moved store does not exist yet, so a pre-move operator hold
+#: is not read as "not held". Writes never target this path.
+LEGACY_HOLDS = os.path.expanduser("~/.claude/state/session-holds.json")
 TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "3"))
 LEDGER_DIR = confined("SUPERVISOR_GATE_ANSWER_DIR", os.path.expanduser(os.path.join(
     os.environ.get("XDG_STATE_HOME") or "~/.local/state", "claude-supervisor", "gate-answer",
@@ -1083,8 +1092,16 @@ def _get_json(url):
 
 
 def read_holds(path=None):
+    if path is None:
+        path = HOLDS
+        if (
+            path == _DEFAULT_HOLDS
+            and not os.path.exists(path)
+            and os.path.exists(LEGACY_HOLDS)
+        ):
+            path = LEGACY_HOLDS
     try:
-        with open(path or HOLDS, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except FileNotFoundError:
         return {}

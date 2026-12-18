@@ -325,13 +325,14 @@ func (s *SharedReads) readFeedRecords(
 
 // readHolds is ReadHolds, once per pass when shared.
 func (s *SharedReads) readHolds(ctx context.Context, cfg Config) (map[string]Hold, error) {
+	path := effectiveHoldsPath(cfg.HoldsPath)
 	if s == nil {
-		return ReadHolds(ctx, cfg.HoldsPath)
+		return ReadHolds(ctx, path)
 	}
 	if !s.holdsRead {
-		holds, err := ReadHolds(ctx, cfg.HoldsPath)
+		holds, err := ReadHolds(ctx, path)
 		if err != nil {
-			return nil, errors.Wrapf(ctx, err, "read holds %s", cfg.HoldsPath)
+			return nil, errors.Wrapf(ctx, err, "read holds %s", path)
 		}
 		s.holds, s.holdsRead = holds, true
 	}
