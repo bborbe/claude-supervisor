@@ -130,9 +130,9 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 	byName := make(map[string]VaultAPIRow, len(rows))
 	names := make([]string, 0, len(rows))
 	for _, row := range rows {
-		name := strings.TrimSpace(row.Title)
-		if name == "" {
-			name = strings.TrimSuffix(filepath.Base(row.Path), ".md")
+		name := strings.TrimSuffix(filepath.Base(row.Path), ".md")
+		if name == "" || name == "." {
+			name = strings.TrimSpace(row.Title)
 		}
 		if name == "" {
 			continue
@@ -144,6 +144,14 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 	}
 	sort.Strings(names)
 	for _, task := range names {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return DecisionParkReadings{
+				OK:     false,
+				Reason: "task rows read cancelled: " + ctxErr.Error(),
+				Rows:   []DecisionParkRow{},
+				Unread: []DecisionParkUnread{},
+			}
+		}
 		row := byName[task]
 		sid := decisionParkSessionID(row.SessionID)
 		if sid == "" || !decisionParkLiveStatus[row.Status] {

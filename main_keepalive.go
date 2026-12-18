@@ -816,7 +816,7 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 		for _, vault := range filtered {
 			decider := &pkg.DecisionParkDecider{
 				VaultPath: vault.Path,
-				Vault:     vault.Name,
+				Vault:     vaultNameOf(vault.Name, vault.Path),
 				Rows:      pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 				Session:   newTopicKeepaliveSessionProbe(),
 				Now:       func() time.Time { return now.Now().Time() },
