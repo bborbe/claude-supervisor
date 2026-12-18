@@ -65,8 +65,8 @@ changelog-archive:
 check-spawn-mode: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-mode
 
-check-spawn-keys:
-	@python3 scripts/check-spawn-keys.py
+check-spawn-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-keys
 
 check-spawn-target: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-target
