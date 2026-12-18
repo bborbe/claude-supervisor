@@ -678,6 +678,15 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		return nil
 	}
 	if session.Question == nil {
+		// ⚠️ A LIVE session that holds no park right now is not a gone park: it
+		// is between parks (a headless worker running a turn holds no Question).
+		// The answer is still deliverable by the headless arm, so record
+		// nothing and leave the card to it. Only an EXITED session has no park
+		// to come back to — that is the terminal park-gone this record exists
+		// for.
+		if session.State != StateExited {
+			return nil
+		}
 		// This process owns the session and it holds no park, so the park the
 		// card answers is gone. Record a terminal attempt before dropping the
 		// card: a silent drop is indistinguishable from an answer no carrier
