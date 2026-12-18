@@ -127,12 +127,17 @@ func taskFromRow(
 		hash = progressHash(page.Body)
 		met = checkboxCount(page.Body, "")
 	}
-	mtime := float64(0)
-	if row.Path != "" {
-		if info, err := os.Stat(filepath.Join(vault, filepath.FromSlash(row.Path))); err == nil {
-			mtime = float64(info.ModTime().UnixNano()) / 1e9
-		}
+	// A page file that cannot be stat-ed is an unreadable page: false, the same
+	// answer the disk reader gave for an unreadable file. A zero mtime would read
+	// as "last modified at the epoch" and make idleStuck flag the task at once.
+	if row.Path == "" {
+		return nil, false
 	}
+	info, err := os.Stat(filepath.Join(vault, filepath.FromSlash(row.Path)))
+	if err != nil {
+		return nil, false
+	}
+	mtime := float64(info.ModTime().UnixNano()) / 1e9
 	return &task{
 		Name:         taskNameFromRow(row),
 		Status:       row.Status,

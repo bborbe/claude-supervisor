@@ -53,6 +53,17 @@ func TestSessionIDSetReadsPrimaryAndMetrics(t *testing.T) {
 
 func TestResolveTrackedAdmitsGoalMembersAndDirectTasks(t *testing.T) {
 	vault := filepath.Join(t.TempDir(), "vault")
+	// The reader stats each page file for its mtime, so the fixture vault must
+	// carry the pages the rows name.
+	for _, name := range []string{"Alpha Task", "Beta Task", "Gamma Task", "Delta Task"} {
+		path := filepath.Join(vault, "25 Tasks", name+".md")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("---\nstatus: next\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fake := &staticVaultAPI{
 		rows: map[string][]pkg.VaultAPIRow{
 			"task": {
@@ -109,18 +120,27 @@ func TestBlockedByVerdictResolvesEveryEntry(t *testing.T) {
 	}
 	wireVaultAPI(t, fake)
 	fm := "blocked_by:\n    - '[[Done]]'\n    - '[[Open]]'\n    - '[[Missing]]'\n"
-	verdict := blockedByVerdict(ctx, fm, tasksDir)
+	verdict, err := blockedByVerdict(ctx, fm, tasksDir)
+	if err != nil {
+		t.Fatalf("verdict err = %v", err)
+	}
 	if !verdict.Blocked || len(verdict.Entries) != 3 || len(verdict.Unmet) != 2 {
 		t.Fatalf("verdict = %+v", verdict)
 	}
 	if strings.Join(verdict.Unmet, ",") != "Open,Missing" {
 		t.Fatalf("unmet = %v", verdict.Unmet)
 	}
-	unparsed := blockedByVerdict(ctx, "blocked_by:\n    - Plain Name\n", tasksDir)
+	unparsed, err := blockedByVerdict(ctx, "blocked_by:\n    - Plain Name\n", tasksDir)
+	if err != nil {
+		t.Fatalf("unparsed err = %v", err)
+	}
 	if !unparsed.Blocked || len(unparsed.Unmet) != 1 || unparsed.Unmet[0] != unparsedBlocker {
 		t.Fatalf("unparsed = %+v", unparsed)
 	}
-	ready := blockedByVerdict(ctx, "blocked_by:\n    - '[[Done]]'\n", tasksDir)
+	ready, err := blockedByVerdict(ctx, "blocked_by:\n    - '[[Done]]'\n", tasksDir)
+	if err != nil {
+		t.Fatalf("ready err = %v", err)
+	}
 	if ready.Blocked || len(ready.Unmet) != 0 {
 		t.Fatalf("ready = %+v", ready)
 	}

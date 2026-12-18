@@ -13,8 +13,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const tasksDirname = "25 Tasks"
@@ -157,17 +155,17 @@ type blockedVerdict struct {
 	Blocked bool
 }
 
-func blockedByVerdict(ctx context.Context, fm, tasksDir string) blockedVerdict {
+func blockedByVerdict(ctx context.Context, fm, tasksDir string) (blockedVerdict, error) {
 	entries := fmWikilinks(fm, "blocked_by")
 	if len(entries) == 0 && fmListBody(fm, "blocked_by") != nil {
-		return blockedVerdict{Entries: []string{}, Unmet: []string{unparsedBlocker}, Blocked: true}
+		return blockedVerdict{Entries: []string{}, Unmet: []string{unparsedBlocker}, Blocked: true}, nil
 	}
 	vaultName := vaultNameOf(filepath.Dir(filepath.Clean(tasksDir)))
 	rows, err := vaultAPIClient().ListVault(ctx, "task", vaultName)
-	byName := map[string]pkg.VaultAPIRow{}
-	if err == nil {
-		byName = taskRowsByName(rows)
+	if err != nil {
+		return blockedVerdict{}, err
 	}
+	byName := taskRowsByName(rows)
 	unmet := []string{}
 	for _, name := range entries {
 		status := ""
@@ -180,7 +178,7 @@ func blockedByVerdict(ctx context.Context, fm, tasksDir string) blockedVerdict {
 			unmet = append(unmet, name)
 		}
 	}
-	return blockedVerdict{Entries: entries, Unmet: unmet, Blocked: len(unmet) > 0}
+	return blockedVerdict{Entries: entries, Unmet: unmet, Blocked: len(unmet) > 0}, nil
 }
 
 func pathExists(path string) bool {

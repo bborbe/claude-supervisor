@@ -131,7 +131,10 @@ func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
 		if index == nil {
 			index = taskIndex(request.TasksDir)
 		}
-		verdict := blockedByVerdict(ctx, request.FM, request.TasksDir)
+		verdict, err := blockedByVerdict(ctx, request.FM, request.TasksDir)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
 		entries := verdict.Entries
 		if entries == nil {
 			entries = []string{}
