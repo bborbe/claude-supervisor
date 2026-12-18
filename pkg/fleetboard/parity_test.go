@@ -8,8 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -54,6 +58,9 @@ func assertParity(name string) {
 	t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
 	t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
 	t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
+	vaultAPI := serveFixtureVaultAPI(filepath.Join(dir, "obsidian"))
+	t.Setenv("VAULT_API_URL", vaultAPI.URL+"/api/v1")
+	ginkgo.DeferCleanup(vaultAPI.Close)
 
 	// stdout and stderr are SEPARATE buffers. A shared one mixes a warning line
 	// (R3's unreadable `wezterm cli list` on a runner that has no wezterm) into the
@@ -109,6 +116,9 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
 		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
 		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
+		vaultAPI := serveFixtureVaultAPI(filepath.Join(dir, "obsidian"))
+		t.Setenv("VAULT_API_URL", vaultAPI.URL+"/api/v1")
+		ginkgo.DeferCleanup(vaultAPI.Close)
 
 		var out, errBuf bytes.Buffer
 		ctx := context.Background()
@@ -204,3 +214,150 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		}
 	})
 })
+
+// serveFixtureVaultAPI serves a fixture obsidian tree as the vault-api the board's
+// vault index reads: the vaults list, the three row kinds and each topic's
+// declared members.
+func serveFixtureVaultAPI(obsidianDir string) *httptest.Server {
+	var vaults []map[string]any
+	rows := map[string][]map[string]any{}
+	members := map[string][]string{}
+	vaultDirs, _ := os.ReadDir(obsidianDir)
+	for _, vaultDir := range vaultDirs {
+		if !vaultDir.IsDir() {
+			continue
+		}
+		vaultName := vaultDir.Name()
+		vaultPath := filepath.Join(obsidianDir, vaultName)
+		vaults = append(vaults, map[string]any{"name": vaultName, "path": vaultPath})
+		for _, spec := range []struct{ dir, kind string }{
+			{"23 Topics", "topic"}, {"24 Goals", "goal"}, {"25 Tasks", "task"},
+		} {
+			entries, err := os.ReadDir(filepath.Join(vaultPath, spec.dir))
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+					continue
+				}
+				raw, readErr := os.ReadFile(filepath.Join(vaultPath, spec.dir, entry.Name()))
+				if readErr != nil {
+					continue
+				}
+				title := strings.TrimSuffix(entry.Name(), ".md")
+				row := map[string]any{
+					"id": title, "vault": vaultName, "title": title,
+					"path": spec.dir + "/" + entry.Name(),
+				}
+				text := string(raw)
+				switch spec.kind {
+				case "task":
+					row["goals"] = fixtureListField(text, "goals")
+					if managed := fixtureFirstField(text, "managed_by"); managed != "" {
+						row["managed_by"] = managed
+					}
+				case "topic":
+					members[title] = fixtureGoalsSection(text)
+				}
+				rows[spec.kind] = append(rows[spec.kind], row)
+			}
+		}
+	}
+	return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		path := request.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/vaults"):
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": vaults})
+		case strings.HasSuffix(path, "/topics"), strings.HasSuffix(path, "/goals"),
+			strings.HasSuffix(path, "/tasks"):
+			kind := "task"
+			switch {
+			case strings.HasSuffix(path, "/topics"):
+				kind = "topic"
+			case strings.HasSuffix(path, "/goals"):
+				kind = "goal"
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": rows[kind]})
+		case strings.HasSuffix(path, "/content"):
+			parts := strings.Split(strings.Trim(path, "/"), "/")
+			id := ""
+			if len(parts) >= 2 {
+				id = parts[len(parts)-2]
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"frontmatter": map[string]any{},
+				"body":        "",
+				"members":     members[id],
+			})
+		default:
+			_ = json.NewEncoder(writer).Encode(map[string]any{"items": []any{}})
+		}
+	}))
+}
+
+// fixtureFirstField reads one frontmatter key's scalar value, or the first entry
+// of its one-item list shape.
+func fixtureFirstField(text, key string) string {
+	if values := fixtureListField(text, key); len(values) > 0 {
+		return values[0]
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`)
+		}
+	}
+	return ""
+}
+
+// fixtureListField reads a block or inline list frontmatter key.
+func fixtureListField(text, key string) []string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, key+":") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, key+":"))
+		if rest != "" {
+			var out []string
+			for _, part := range strings.Split(strings.Trim(rest, "[]"), ",") {
+				if item := strings.Trim(strings.TrimSpace(part), `"'`); item != "" {
+					out = append(out, item)
+				}
+			}
+			return out
+		}
+		var out []string
+		for _, next := range lines[i+1:] {
+			if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+				break
+			}
+			item := strings.TrimSpace(next)
+			if strings.HasPrefix(item, "- ") {
+				out = append(out, strings.Trim(strings.TrimSpace(strings.TrimPrefix(item, "- ")), `"'`))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// fixtureGoalsSection reads a topic page's `## Goals` wikilink members.
+func fixtureGoalsSection(text string) []string {
+	var out []string
+	inside := false
+	re := regexp.MustCompile(`\[\[([^\]|#]+)`)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "#") {
+			inside = strings.TrimSpace(strings.TrimLeft(strings.ToLower(line), "#")) == "goals"
+			continue
+		}
+		if !inside {
+			continue
+		}
+		if match := re.FindStringSubmatch(line); match != nil {
+			out = append(out, match[1])
+		}
+	}
+	return out
+}
