@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.549.0
 
 - feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
 
