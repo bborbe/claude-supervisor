@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -175,6 +177,148 @@ func fakeFleetBoard(_ context.Context) (string, int) {
 	return string(body), exit
 }
 
+// vaultAPIFixtureRows turns the fixture's vault pages into the vault-api task
+// and goal rows the scan reads: one task row per page under a tasks dir and one
+// goal row per page under a goals dir, keyed by the vault directory name.
+func vaultAPIFixtureRows(root string, before map[string]fixtureFile) (tasks, goals []map[string]any) {
+	for rel, file := range before {
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) != 3 || !strings.HasSuffix(parts[2], ".md") {
+			continue
+		}
+		vault, dir, name := parts[0], parts[1], parts[2]
+		text := strings.ReplaceAll(file.Content, "<ROOT>", root)
+		row := map[string]any{
+			"vault": vault,
+			"path":  dir + "/" + name,
+			"title": strings.TrimSuffix(name, ".md"),
+		}
+		switch dir {
+		case "25 Tasks", "24 Tasks", "tasks":
+			for key, value := range vaultAPIFixtureScalars(text) {
+				row[key] = value
+			}
+			row["phase_set"] = vaultAPIFixtureHasKey(text, "phase")
+			row["goals"] = vaultAPIFixtureGoals(text)
+			tasks = append(tasks, row)
+		case "24 Goals", "23 Goals":
+			for key, value := range vaultAPIFixtureScalars(text) {
+				row[key] = value
+			}
+			row["phase_set"] = vaultAPIFixtureHasKey(text, "phase")
+			if priority, err := strconv.Atoi(strings.TrimSpace(fmtString(row["priority"]))); err == nil {
+				row["priority"] = priority
+			}
+			goals = append(goals, row)
+		}
+	}
+	return tasks, goals
+}
+
+func fmtString(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+// vaultAPIFixtureScalars reads the scalar frontmatter keys the scan consumes.
+func vaultAPIFixtureScalars(text string) map[string]any {
+	out := map[string]any{}
+	block := ""
+	if strings.HasPrefix(text, "---\n") {
+		if end := strings.Index(text[4:], "\n---"); end >= 0 {
+			block = text[4 : 4+end]
+		}
+	}
+	for _, line := range strings.Split(block, "\n") {
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.Trim(strings.TrimSpace(value), `"'`)
+		switch key {
+		case "approved_at", "status", "phase", "priority":
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// vaultAPIFixtureHasKey reports whether the fixture page's frontmatter carries
+// the key at all (presence, not value — the `phase_set` projection).
+func vaultAPIFixtureHasKey(text, key string) bool {
+	block := ""
+	if strings.HasPrefix(text, "---\n") {
+		if end := strings.Index(text[4:], "\n---"); end >= 0 {
+			block = text[4 : 4+end]
+		}
+	}
+	for _, line := range strings.Split(block, "\n") {
+		if strings.HasPrefix(line, key+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// vaultAPIFixtureGoals reads the fixture page's `goals:` entries.
+func vaultAPIFixtureGoals(text string) []string {
+	goals := []string{}
+	block := ""
+	if strings.HasPrefix(text, "---\n") {
+		if end := strings.Index(text[4:], "\n---"); end >= 0 {
+			block = text[4 : 4+end]
+		}
+	}
+	inGoals := false
+	for _, line := range strings.Split(block, "\n") {
+		if strings.HasPrefix(line, "goals:") {
+			inGoals = true
+			rest := strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "goals:")), "[]")
+			for _, part := range strings.Split(rest, ",") {
+				if item := strings.Trim(strings.TrimSpace(part), `"'`); item != "" {
+					goals = append(goals, item)
+				}
+			}
+			continue
+		}
+		if !inGoals {
+			continue
+		}
+		item := strings.TrimSpace(line)
+		if strings.HasPrefix(item, "- ") {
+			goals = append(goals, strings.Trim(strings.TrimSpace(strings.TrimPrefix(item, "- ")), `"'`))
+			continue
+		}
+		inGoals = false
+	}
+	return goals
+}
+
+// serveVaultAPI serves the fixture's vault rows so the scan reads rows instead
+// of disk pages.
+func serveVaultAPI(root string, before map[string]fixtureFile) *httptest.Server {
+	tasks, goals := vaultAPIFixtureRows(root, before)
+	return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		items := []map[string]any{}
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/tasks"):
+			vault := request.URL.Query().Get("vault")
+			for _, row := range tasks {
+				if vault == "" || row["vault"] == vault {
+					items = append(items, row)
+				}
+			}
+		case strings.HasSuffix(request.URL.Path, "/goals"):
+			items = goals
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"items": items})
+	}))
+}
+
 func runFixtureCases(doc fixtureDoc) {
 	for _, test := range doc.Cases {
 		root := ginkgo.GinkgoT().TempDir()
@@ -188,6 +332,9 @@ func runFixtureCases(doc fixtureDoc) {
 			gomega.Expect(os.MkdirAll(filepath.Join(root, dir), 0o755)).To(gomega.Succeed())
 		}
 		writeTree(root, test.Before)
+		vaultAPI := serveVaultAPI(root, test.Before)
+		originalVaultAPI, hadVaultAPI := os.LookupEnv("VAULT_API_URL")
+		gomega.Expect(os.Setenv("VAULT_API_URL", vaultAPI.URL+"/api/v1")).To(gomega.Succeed())
 		restore := applyEnv(test.Env, root)
 		oldBoard := proposemanagers.FleetBoardJSON
 		proposemanagers.FleetBoardJSON = fakeFleetBoard
@@ -199,6 +346,12 @@ func runFixtureCases(doc fixtureDoc) {
 		exit := proposemanagers.Run(context.Background(), argv, &stdout, &stderr)
 		proposemanagers.FleetBoardJSON = oldBoard
 		restore()
+		vaultAPI.Close()
+		if hadVaultAPI {
+			_ = os.Setenv("VAULT_API_URL", originalVaultAPI)
+		} else {
+			_ = os.Unsetenv("VAULT_API_URL")
+		}
 
 		gomega.Expect(exit).To(gomega.Equal(test.Exit), test.Name+": exit")
 		gomega.Expect(normalize(stdout.String(), root)).To(gomega.Equal(test.Stdout), test.Name+": stdout")

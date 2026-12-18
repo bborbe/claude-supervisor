@@ -201,6 +201,16 @@ type VaultAPIRow struct {
 	// approval-inbox hold (heldStateReason) never saw a `todo` goal that the
 	// absent-manager admission path had cleared of its provenance refusal.
 	Phase string `json:"phase"`
+	// PhaseRaw carries the page's `phase:` verbatim when vault-api could not
+	// normalise it (a legacy value such as `in_progress` or `completed`), and is
+	// empty otherwise. A reader that classifies the value the page actually said
+	// reads PhaseRaw first.
+	PhaseRaw string `json:"phase_raw,omitempty"`
+	// PhaseSet reports whether the page carries a `phase` key at all. vault-api
+	// serves it as `phase_set` on task, goal and topic rows (like `running_set`):
+	// Phase alone cannot tell a page with `phase: ""` from one that never wrote
+	// the key, since both project an empty Phase.
+	PhaseSet bool `json:"phase_set"`
 	// Priority is the page's frontmatter priority as an integer, 0 when absent.
 	// vault-api serves it on every list projection (`model.go`), so a consumer can
 	// order rows without reading the page. The bounded admission path uses it to
