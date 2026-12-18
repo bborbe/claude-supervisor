@@ -95,6 +95,32 @@ var _ = Describe("liveness-oracle edges", func() {
 		Expect(stderr).To(ContainSubstring("rows=2 registry_live=1 degraded=2"))
 	})
 
+	It("escapes non-ASCII names as Python json.dump does", func() {
+		cleanHome()
+		rows := []map[string]any{
+			{"session_id": "11111111-0000-0000-0000-000000000001", "live": true,
+				"source": "heartbeat", "state": "idle", "age_seconds": 3},
+		}
+		server := serveRows(rows)
+		defer server.Close()
+		reg := writeRegistryDir([]map[string]any{{
+			"sessionId":   "11111111-0000-0000-0000-000000000001",
+			"pid":         1,
+			"status":      "idle",
+			"name":        "⚙ a<b>&c",
+			"formerNames": []string{},
+			"cwd":         "/tmp/x",
+			"nameSource":  "peer",
+		}})
+
+		exit, stdout, _ := runCLI("--list", "--json", "--dir", reg, "--endpoint", server.URL)
+		Expect(exit).To(Equal(0))
+		bs := string(byte(92))
+		Expect(stdout).To(ContainSubstring(`"name": "` + bs + `u2699 a<b>&c"`))
+		Expect(stdout).NotTo(ContainSubstring("⚙"))
+		Expect(stdout).NotTo(ContainSubstring(bs + `u003c`))
+	})
+
 	It("reports --coverage counts and classified misses", func() {
 		cleanHome()
 		rows := []map[string]any{
