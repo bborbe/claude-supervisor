@@ -73,7 +73,7 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 	return Sources{
 		Registry:   func() (Registry, bool) { return RegistryRecords(reg) },
 		TaskIndex:  func() fleetsessions.Index { return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}) },
-		VaultIndex: func() *VaultIndex { return VaultIndexFromDisk(nil) },
+		VaultIndex: func() *VaultIndex { return VaultIndexFromLiveVaultAPI(ctx, nil) },
 		Colours:    func() map[string]string { return defaultColours(ctx) },
 		LoopSlugs:  func() map[string]bool { return LoopSlugs(SweepGateDir()) },
 		Signals: func() Signals {

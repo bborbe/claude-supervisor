@@ -498,7 +498,7 @@ func vaultIndexFor(inputs Inputs, vault string) *fleetboard.VaultIndex {
 	if inputs.IndexFor != nil {
 		return inputs.IndexFor(vault)
 	}
-	return fleetboard.VaultIndexFromDisk([]string{vault})
+	return fleetboard.VaultIndexFromLiveVaultAPI(context.Background(), []string{vault})
 }
 
 // ledgerOf returns the injected ledger, or the live one.

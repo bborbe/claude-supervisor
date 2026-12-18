@@ -37,28 +37,27 @@ func inboxDeps() inbox.MainDeps {
 			})
 		},
 		Scan: func(vaults []inbox.Vault, only string, inboxOnly bool) ([]inbox.ScannedRow, []string) {
+			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 			return inbox.Scan(vaults, only, inboxOnly, inbox.ScanDeps{
 				IsDir: func(path string) bool {
 					info, err := os.Stat(path)
 					return err == nil && info.IsDir()
 				},
-				ListDir: func(path string) ([]string, error) {
-					entries, err := os.ReadDir(path)
+				Rows: func(vault inbox.Vault) ([]pkg.VaultAPIRow, error) {
+					return client.ListVaultFields(
+						context.Background(), "task", vault.Name,
+						[]string{
+							"vault", "path", "title", "status", "phase", "flag",
+							"flag_set_by", "recurring", "topics", "goals", "blocked_by",
+						},
+					)
+				},
+				Body: func(vault inbox.Vault, row pkg.VaultAPIRow) (string, error) {
+					page, err := client.Page(context.Background(), "task", row.ID, vault.Name)
 					if err != nil {
-						return nil, err
+						return "", err
 					}
-					names := make([]string, 0, len(entries))
-					for _, entry := range entries {
-						names = append(names, entry.Name())
-					}
-					return names, nil
-				},
-				ReadFile: func(path string) (string, error) {
-					raw, err := os.ReadFile(path)
-					return string(raw), err
-				},
-				Approved: func(rawFrontmatter string) bool {
-					return pkg.FlagAdmits(rawFrontmatter, "task")
+					return page.Body, nil
 				},
 			})
 		},
