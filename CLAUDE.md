@@ -205,6 +205,7 @@ scripts/declared-wait.py                         the shared `⏰ Ends:` reader �
 scripts/observable-reprobe.py                    the `⏰ Ends:` observable probe — parses every PR a declaration names, asks `gh` whether each cleared, and prints `resumed` / `still-blocked` / `unprobeable`; clears only when EVERY named PR has, and never on an unreadable input
 scripts/wait-reprobe.py                          the round's join of declared waits to that probe — one row per declaring session, rendered as a `REPROBED` block; renders only, never resumes
 claude-wrapper round-detectors                       the round's SC1/SC2 detectors in ONE call — `NO-CARD` (a parked ask with no live store card) and `ROUTING` (an ownerless `🔴 BLOCKED` closer → the subject's manager); builds the manager chain once, and only when a row needs routing
+claude-wrapper closer-gate-lint                      the `Stop` hook (`hooks/hooks.json`) — refuses an operator gate on an allow-listed verb and the closer-shape checks (session-bound `⏰ Ends:`, unqualified PR, paneless pane-only ask, manager-owned `pick`, unpollable/absent card, ownerless `🔴 BLOCKED`); Go port of `scripts/closer-gate-lint.py`
 agents/goal-wrangler.md                routine approval loop over headless workers
 agents/topic-sweep-reader.md            the TOPIC sweep's read half — goal rows and their managers (called by topic-loop/topic-status)
 agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive and the ranked start hand-over

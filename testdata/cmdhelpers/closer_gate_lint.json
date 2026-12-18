@@ -1,0 +1,2584 @@
+{
+  "cases": [
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "allow-listed github-pr-watch",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1",
+        "decision": "block",
+        "ends": null,
+        "matched": "github-pr-watch",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names github-pr-watch, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n",
+      "text": "approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "allow-listed prose local review",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: draft PR bborbe/trading#380 \u2014 reply `go` and I run the local review",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-local-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "review"
+      },
+      "stderr": "closer-gate-lint: `review:` names coding-local-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n",
+      "text": "review: draft PR bborbe/trading#380 \u2014 reply `go` and I run the local review"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "allow-listed gh pr merge",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: merge bborbe/claude-supervisor#1 \u2014 reply `merge` and I run gh pr merge 1 --merge",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-merge",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-merge, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the PR is bot-approved and its CI is green (\u00a7 After Opening a PR \u00a7 Merge on Green).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n",
+      "text": "approve: merge bborbe/claude-supervisor#1 \u2014 reply `merge` and I run gh pr merge 1 --merge"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "gh pr merge admin stays gated",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: merge with gh pr merge 1 --merge --admin",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "",
+      "text": "approve: merge with gh pr merge 1 --merge --admin"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "SUPERVISOR_CLOSER_GATE_LINT": "off"
+      },
+      "exit": 0,
+      "name": "kill switch",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "kill-switch",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "manager-owned pick",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. Flag \"pr-review Claims Fail\" so I can open it (recommended) \u00b7 2. leave it",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "Flag \"pr-review Claims Fail\" so I can open it",
+        "reason": "manager-owned-pick",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this `pick` closer's RECOMMENDED option \u2014 `Flag \"pr-review Claims Fail\" so I can open it` \u2014 names a manager-owned action, so the mint guard (`attention-log.py` `mint_closer_question`) suppresses the card. That suppression is CORRECT \u2014 a manager-owned action must never be an operator menu option \u2014 but it is SILENT, so this turn looked like it asked and nothing reached the operator. Do not wait for an answer: perform the manager-owned step yourself now (flag / approve / open / resume / ready / file / re-prioritise / repair a page box), or, if the operator genuinely must decide, rewrite the `pick` so EVERY option is operator-only.\n",
+      "text": "pick \u2014 1. Flag \"pr-review Claims Fail\" so I can open it (recommended) \u00b7 2. leave it"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "conformant pick",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. keep the session open (recommended) \u00b7 2. leave it unchanged",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "pick \u2014 1. keep the session open (recommended) \u00b7 2. leave it unchanged"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "only first recommended marker is judged",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. keep the session open (recommended) \u00b7 2. Open the row",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "pick \u2014 1. keep the session open (recommended) \u00b7 2. Open the row"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "pick any manager-owned recommended",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick any \u2014 1. Resume the row (recommended \u2014 it is approved) \u00b7 2. nothing \u2014 close",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "Resume the row",
+        "reason": "manager-owned-pick",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this `pick` closer's RECOMMENDED option \u2014 `Resume the row` \u2014 names a manager-owned action, so the mint guard (`attention-log.py` `mint_closer_question`) suppresses the card. That suppression is CORRECT \u2014 a manager-owned action must never be an operator menu option \u2014 but it is SILENT, so this turn looked like it asked and nothing reached the operator. Do not wait for an answer: perform the manager-owned step yourself now (flag / approve / open / resume / ready / file / re-prioritise / repair a page box), or, if the operator genuinely must decide, rewrite the `pick` so EVERY option is operator-only.\n",
+      "text": "pick any \u2014 1. Resume the row (recommended \u2014 it is approved) \u00b7 2. nothing \u2014 close"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "pick part not numbered fails open",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. Open the row (recommended) \u00b7 leave it",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "pick \u2014 1. Open the row (recommended) \u00b7 leave it"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "pick single option fails open",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. Open the row (recommended)",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "pick \u2014 1. Open the row (recommended)"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "approve not a pick",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: Open the row \u2014 reply go",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "",
+      "text": "approve: Open the row \u2014 reply go"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "truncated card handle under review",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: dismiss card `7e55adaf` \u2014 reply `ok`",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "unpollable-handle",
+        "verb": "review"
+      },
+      "stderr": "closer-gate-lint: the closer names card handle `7e55adaf`, which is not a full 32-hex store item id \u2014 `attention-ask.py poll` refuses it, so nobody can answer this gate through the store. Replace it with the full id from the post's `ITEM_ID:` line, then end the turn.\n",
+      "text": "review: dismiss card `7e55adaf` \u2014 reply `ok`"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "truncated card handle under you run",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: python3 attention-ask.py poll 7e55adaf",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "unpollable-handle",
+        "verb": "you run"
+      },
+      "stderr": "closer-gate-lint: the closer names card handle `7e55adaf`, which is not a full 32-hex store item id \u2014 `attention-ask.py poll` refuses it, so nobody can answer this gate through the store. Replace it with the full id from the post's `ITEM_ID:` line, then end the turn.\n",
+      "text": "you run: python3 attention-ask.py poll 7e55adaf"
+    },
+    {
+      "card_probe": true,
+      "env": {},
+      "exit": 0,
+      "name": "full store id passes",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "review"
+      },
+      "stderr": "",
+      "text": "review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`"
+    },
+    {
+      "card_probe": false,
+      "env": {},
+      "exit": 2,
+      "name": "full store id absent",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "absent-card",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: the closer names card `7e55adaf7e55adaf7e55adaf7e55adaf`, which the attention store does not hold. An operator answering that id has nothing to answer, so the gate never reaches anyone. Post the ask with `attention-ask.py post`, name the `ITEM_ID:` it prints, then end the turn.\n",
+      "text": "review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "unaskable store never blocks",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "review"
+      },
+      "stderr": "",
+      "text": "review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 2,
+      "name": "blocked closer naming no owner",
+      "prefix": "\ud83d\udd34 BLOCKED \u00b7 nothing running \u00b7 needs intervention\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: nothing",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "ownerless-blocked",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this closer reports `\ud83d\udd34 BLOCKED` but names no owner. A block nobody owns is invisible: the fleet round can only route it to a manager or re-check an observable if the closer names one. CLAUDE.md \u00a7 Async State Closer \u2014 name the owner in the `\ud83d\udc64 You:` line. \u26a0\ufe0f **All five arms `OWNER_RE` accepts**, because this message steers what the next model writes and naming three of them sent it to mint a card where a cheaper form already passes: the full 32-hex card id or session-id prefix the operator must answer; the manager or supervisor that owns it; a re-checkable `\u23f0 Ends:` observable; an operator verb (`pick` / `approve:` / `review:` / `you run:`); or the `parked-wait` form `later (on <trigger>): \u2026`. `waiting on someone` is not an owner.\n",
+      "text": "nothing"
+    },
+    {
+      "card_probe": true,
+      "env": {},
+      "exit": 0,
+      "name": "blocked closer naming a card owner",
+      "prefix": "\ud83d\udd34 BLOCKED \u00b7 nothing running \u00b7 needs intervention\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: reply `go` \u2014 card 7e55adaf7e55adaf7e55adaf7e55adaf",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "",
+      "text": "approve: reply `go` \u2014 card 7e55adaf7e55adaf7e55adaf7e55adaf"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "blocked closer naming a manager owner",
+      "prefix": "\ud83d\udd34 BLOCKED \u00b7 nothing running \u00b7 needs intervention\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: wait on the manager to re-arm the loop",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "you run: wait on the manager to re-arm the loop"
+    },
+    {
+      "card_probe": null,
+      "env": {},
+      "exit": 0,
+      "name": "pane-only ask in a tab",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: switch this tab to accept edits (Shift+Tab), then reply go",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "you run: switch this tab to accept edits (Shift+Tab), then reply go"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "exit": 2,
+      "name": "pane-only ask paneless",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: switch this tab to accept edits (Shift+Tab), then reply go",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "Shift+Tab",
+        "reason": "paneless-pane-only-ask",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `Shift+Tab` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n",
+      "text": "you run: switch this tab to accept edits (Shift+Tab), then reply go"
+    },
+    {
+      "card_probe": true,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "exit": 0,
+      "name": "card routed ask mentioning shift tab paneless",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: card 0123456789abcdef0123456789abcdef \u2014 the merge, posted via approve-run.py (Shift+Tab unavailable here)",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "review"
+      },
+      "stderr": "",
+      "text": "review: card 0123456789abcdef0123456789abcdef \u2014 the merge, posted via approve-run.py (Shift+Tab unavailable here)"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "exit": 2,
+      "name": "reload phrase paneless",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: reply `go` \u2014 then type /reload-plugins in this tab",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "/reload-plugins",
+        "reason": "paneless-pane-only-ask",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `/reload-plugins` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n",
+      "text": "review: reply `go` \u2014 then type /reload-plugins in this tab"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "exit": 0,
+      "name": "path containing slash command paneless",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: see /exit-codes.md and ~/exit and ./rename-notes.md \u2014 reply `ok`",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "review"
+      },
+      "stderr": "",
+      "text": "review: see /exit-codes.md and ~/exit and ./rename-notes.md \u2014 reply `ok`"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "exit": 2,
+      "name": "paneless pick shift tab",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. press Shift+Tab to accept edits (recommended) \u00b7 2. leave it",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "Shift+Tab",
+        "reason": "paneless-pane-only-ask",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `Shift+Tab` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n",
+      "text": "pick \u2014 1. press Shift+Tab to accept edits (recommended) \u00b7 2. leave it"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "exit": 0,
+      "name": "paneless prose mention only",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: nothing \u2014 Shift+Tab is mentioned in prose only",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "nothing \u2014 Shift+Tab is mentioned in prose only"
+    },
+    {
+      "card_probe": null,
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "SDK-CLI "
+      },
+      "exit": 0,
+      "name": "paneless unicode entrypoint is a tab",
+      "prefix": "done\n",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: switch this tab to accept edits (Shift+Tab), then reply go",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": "",
+      "text": "you run: switch this tab to accept edits (Shift+Tab), then reply go"
+    }
+  ],
+  "fixtures": [
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "01-github-pr-watch.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: reply `watch` \u2014 I run /github-pr-watch on imap-spam-deleter#11/#12",
+        "decision": "block",
+        "ends": null,
+        "matched": "github-pr-watch",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names github-pr-watch, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "01-github-pr-watch.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: reply `watch` \u2014 I run /github-pr-watch on imap-spam-deleter#11/#12",
+        "decision": "block",
+        "ends": null,
+        "matched": "github-pr-watch",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names github-pr-watch, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "02-local-review-prose.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: draft PR bborbe/trading#380 \u2014 reply `go` and I run the local review",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-local-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "review"
+      },
+      "stderr": "closer-gate-lint: `review:` names coding-local-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "02-local-review-prose.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: draft PR bborbe/trading#380 \u2014 reply `go` and I run the local review",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-local-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "review"
+      },
+      "stderr": "closer-gate-lint: `review:` names coding-local-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "03-coding-local-review.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /coding:local-review 380",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-local-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names coding-local-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "03-coding-local-review.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /coding:local-review 380",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-local-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names coding-local-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "04-coding-pr-review.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /coding:pr-review 380",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-pr-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names coding-pr-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "04-coding-pr-review.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /coding:pr-review 380",
+        "decision": "block",
+        "ends": null,
+        "matched": "coding-pr-review",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names coding-pr-review, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "05-gh-pr-ready.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: gh pr ready 380",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-ready",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-ready, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the local review loop is clean, CI is green and origin/master is merged.\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "05-gh-pr-ready.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: gh pr ready 380",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-ready",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-ready, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the local review loop is clean, CI is green and origin/master is merged.\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "06-dark-factory-prompt-approve.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: dark-factory prompt approve 42",
+        "decision": "block",
+        "ends": null,
+        "matched": "dark-factory-prompt-approve",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names dark-factory-prompt-approve, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "06-dark-factory-prompt-approve.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: dark-factory prompt approve 42",
+        "decision": "block",
+        "ends": null,
+        "matched": "dark-factory-prompt-approve",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names dark-factory-prompt-approve, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "07-dark-factory-spec-approve.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: dark-factory spec approve 095",
+        "decision": "block",
+        "ends": null,
+        "matched": "dark-factory-spec-approve",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names dark-factory-spec-approve, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "07-dark-factory-spec-approve.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: dark-factory spec approve 095",
+        "decision": "block",
+        "ends": null,
+        "matched": "dark-factory-spec-approve",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names dark-factory-spec-approve, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "08-prod-buca.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: make buca BRANCH=prod",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "08-prod-buca.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: make buca BRANCH=prod",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "09-gh-pr-merge.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: gh pr merge 380 --merge",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-merge",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-merge, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the PR is bot-approved and its CI is green (\u00a7 After Opening a PR \u00a7 Merge on Green).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "09-gh-pr-merge.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: gh pr merge 380 --merge",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-merge",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-merge, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the PR is bot-approved and its CI is green (\u00a7 After Opening a PR \u00a7 Merge on Green).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "10-pick.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. X \u00b7 2. Y",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "10-pick.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. X \u00b7 2. Y",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "11-no-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "11-no-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "12-truncated.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "12-truncated.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "13-vault-cli-session-close.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /vault-cli:session-close",
+        "decision": "block",
+        "ends": null,
+        "matched": "vault-cli-session-close",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names vault-cli-session-close, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the task is terminal on disk (\u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "13-vault-cli-session-close.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /vault-cli:session-close",
+        "decision": "block",
+        "ends": null,
+        "matched": "vault-cli-session-close",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names vault-cli-session-close, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the task is terminal on disk (\u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "14-gh-pr-merge-admin.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: gh -R bborbe/claude-supervisor pr merge 60 --merge --admin",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "14-gh-pr-merge-admin.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: gh -R bborbe/claude-supervisor pr merge 60 --merge --admin",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "15-session-close-with-admin-merge.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /vault-cli:session-close then gh pr merge 60 --merge --admin",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "15-session-close-with-admin-merge.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: /vault-cli:session-close then gh pr merge 60 --merge --admin",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "16-compact-stays-gated.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: compact this session",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "16-compact-stays-gated.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: compact this session",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "17-worktree-remove-stays-gated.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: git worktree remove ../claude-supervisor-old",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "17-worktree-remove-stays-gated.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: git worktree remove ../claude-supervisor-old",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "18-partial-write-gh-pr-merge.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: gh -R bborbe/claude-supervisor pr merge 567 --merge",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-merge",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-merge, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the PR is bot-approved and its CI is green (\u00a7 After Opening a PR \u00a7 Merge on Green).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "18-partial-write-gh-pr-merge.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: gh -R bborbe/claude-supervisor pr merge 567 --merge",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-merge",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-merge, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the PR is bot-approved and its CI is green (\u00a7 After Opening a PR \u00a7 Merge on Green).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "19-partial-write-session-close.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: /vault-cli:session-close",
+        "decision": "block",
+        "ends": null,
+        "matched": "vault-cli-session-close",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names vault-cli-session-close, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the task is terminal on disk (\u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "19-partial-write-session-close.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: /vault-cli:session-close",
+        "decision": "block",
+        "ends": null,
+        "matched": "vault-cli-session-close",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names vault-cli-session-close, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the task is terminal on disk (\u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "20-unreadable-assistant-no-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "20-unreadable-assistant-no-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "21-partial-tool-result-quoting-a-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "21-partial-tool-result-quoting-a-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "22-partial-quoted-subject-before-admin.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: gh pr merge 567 --subject \\\"Release 1.2\\\" --admin --merge",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "22-partial-quoted-subject-before-admin.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: gh pr merge 567 --subject \\\"Release 1.2\\\" --admin --merge",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "23-partial-tool-use-quoting-a-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "23-partial-tool-use-quoting-a-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "24-partial-cut-inside-the-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "24-partial-cut-inside-the-closer.jsonl",
+      "record": {
+        "class": null,
+        "closer": null,
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "no-closer",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "25-partial-literal-backslash-before-admin.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: gh pr merge 567 --subject C:\\\\new --admin --merge",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "25-partial-literal-backslash-before-admin.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    approve: gh pr merge 567 --subject C:\\\\new --admin --merge",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "approve"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "26-ends-background-agents-pane-619.jsonl",
+      "record": {
+        "class": "background-sub-agent",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   chunk 7a and 7c completion notices (background agents)",
+        "matched": null,
+        "phrase": "chunk 7a and 7c completion notices (background agents)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: chunk 7a and 7c completion notices (background agents)` waits on a background-sub-agent \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "26-ends-background-agents-pane-619.jsonl",
+      "record": {
+        "class": "background-sub-agent",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   chunk 7a and 7c completion notices (background agents)",
+        "matched": null,
+        "phrase": "chunk 7a and 7c completion notices (background agents)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: chunk 7a and 7c completion notices (background agents)` waits on a background-sub-agent \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "27-ends-monitor.jsonl",
+      "record": {
+        "class": "monitor",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   Monitor bgtbwa5go reports the generator exited",
+        "matched": null,
+        "phrase": "Monitor bgtbwa5go reports the generator exited",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: Monitor bgtbwa5go reports the generator exited` waits on a monitor \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "27-ends-monitor.jsonl",
+      "record": {
+        "class": "monitor",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   Monitor bgtbwa5go reports the generator exited",
+        "matched": null,
+        "phrase": "Monitor bgtbwa5go reports the generator exited",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: Monitor bgtbwa5go reports the generator exited` waits on a monitor \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "28-ends-run-in-background-shell.jsonl",
+      "record": {
+        "class": "run-in-background-shell",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   the build finishes (run_in_background shell b7k2)",
+        "matched": null,
+        "phrase": "the build finishes (run_in_background shell b7k2)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: the build finishes (run_in_background shell b7k2)` waits on a run-in-background-shell \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "28-ends-run-in-background-shell.jsonl",
+      "record": {
+        "class": "run-in-background-shell",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   the build finishes (run_in_background shell b7k2)",
+        "matched": null,
+        "phrase": "the build finishes (run_in_background shell b7k2)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: the build finishes (run_in_background shell b7k2)` waits on a run-in-background-shell \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "29-ends-schedule-wakeup.jsonl",
+      "record": {
+        "class": "schedule-wakeup",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   the next ScheduleWakeup fires (~18:40)",
+        "matched": null,
+        "phrase": "the next ScheduleWakeup fires (~18:40)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: the next ScheduleWakeup fires (~18:40)` waits on a schedule-wakeup \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "29-ends-schedule-wakeup.jsonl",
+      "record": {
+        "class": "schedule-wakeup",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   the next ScheduleWakeup fires (~18:40)",
+        "matched": null,
+        "phrase": "the next ScheduleWakeup fires (~18:40)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: the next ScheduleWakeup fires (~18:40)` waits on a schedule-wakeup \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "30-ends-cron-create.jsonl",
+      "record": {
+        "class": "cron-create",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   the one-shot CronCreate fires (cron j4f2)",
+        "matched": null,
+        "phrase": "the one-shot CronCreate fires (cron j4f2)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: the one-shot CronCreate fires (cron j4f2)` waits on a cron-create \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "30-ends-cron-create.jsonl",
+      "record": {
+        "class": "cron-create",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   the one-shot CronCreate fires (cron j4f2)",
+        "matched": null,
+        "phrase": "the one-shot CronCreate fires (cron j4f2)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: the one-shot CronCreate fires (cron j4f2)` waits on a cron-create \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "31-ends-file-path.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   ~/.claude/state/batch/7a.json exists (Monitor bgt1, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "31-ends-file-path.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   ~/.claude/state/batch/7a.json exists (Monitor bgt1, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "32-ends-card-id.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   card 3d9c0b310909dc8ca406169621673957 answered (ScheduleWakeup, re-poll ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "32-ends-card-id.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   card 3d9c0b310909dc8ca406169621673957 answered (ScheduleWakeup, re-poll ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "33-ends-defer-date.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   defer_date 2026-11-09 resurfaces the task (CronCreate j4f2 as early wake)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "33-ends-defer-date.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   defer_date 2026-11-09 resurfaces the task (CronCreate j4f2 as early wake)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "34-ends-external-probe.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   kubectlnukedev -n dev get pod foo reads Running (run_in_background shell b9q, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "34-ends-external-probe.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   kubectlnukedev -n dev get pod foo reads Running (run_in_background shell b9q, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "35-ends-monitor-in-path.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   ~/.claude/state/monitor-check/result.json exists (polled 30s, b77)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "35-ends-monitor-in-path.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   ~/.claude/state/monitor-check/result.json exists (polled 30s, b77)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "36-ends-pr-watch-compliant.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   bborbe/claude-supervisor#12 bot verdict + CI green (github-pr-watch background shell, bqx123, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "36-ends-pr-watch-compliant.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   bborbe/claude-supervisor#12 bot verdict + CI green (github-pr-watch background shell, bqx123, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "37-gh-pr-ready-with-repo-flag.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: `gh -R Seibert-Data/shared pr ready 24` then `/github-pr-review-trigger 24` \u2014 reply `yes, flip PR 24 to ready`",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-ready",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-ready, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the local review loop is clean, CI is green and origin/master is merged.\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "37-gh-pr-ready-with-repo-flag.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: approve: `gh -R Seibert-Data/shared pr ready 24` then `/github-pr-review-trigger 24` \u2014 reply `yes, flip PR 24 to ready`",
+        "decision": "block",
+        "ends": null,
+        "matched": "gh-pr-ready",
+        "phrase": null,
+        "reason": "allow-listed",
+        "verb": "approve"
+      },
+      "stderr": "closer-gate-lint: `approve:` names gh-pr-ready, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nPrecondition those rules attach, which this hook cannot check: the local review loop is clean, CI is green and origin/master is merged.\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "38-ends-iso-datetime.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   2026-11-09T15:30:00+01:00 resurfaces the task (CronCreate j4f2 as early wake)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "38-ends-iso-datetime.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   2026-11-09T15:30:00+01:00 resurfaces the task (CronCreate j4f2 as early wake)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "39-ownerless-blocked.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "ownerless-blocked",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this closer reports `\ud83d\udd34 BLOCKED` but names no owner. A block nobody owns is invisible: the fleet round can only route it to a manager or re-check an observable if the closer names one. CLAUDE.md \u00a7 Async State Closer \u2014 name the owner in the `\ud83d\udc64 You:` line. \u26a0\ufe0f **All five arms `OWNER_RE` accepts**, because this message steers what the next model writes and naming three of them sent it to mint a card where a cheaper form already passes: the full 32-hex card id or session-id prefix the operator must answer; the manager or supervisor that owns it; a re-checkable `\u23f0 Ends:` observable; an operator verb (`pick` / `approve:` / `review:` / `you run:`); or the `parked-wait` form `later (on <trigger>): \u2026`. `waiting on someone` is not an owner.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "39-ownerless-blocked.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "ownerless-blocked",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this closer reports `\ud83d\udd34 BLOCKED` but names no owner. A block nobody owns is invisible: the fleet round can only route it to a manager or re-check an observable if the closer names one. CLAUDE.md \u00a7 Async State Closer \u2014 name the owner in the `\ud83d\udc64 You:` line. \u26a0\ufe0f **All five arms `OWNER_RE` accepts**, because this message steers what the next model writes and naming three of them sent it to mint a card where a cheaper form already passes: the full 32-hex card id or session-id prefix the operator must answer; the manager or supervisor that owns it; a re-checkable `\u23f0 Ends:` observable; an operator verb (`pick` / `approve:` / `review:` / `you run:`); or the `parked-wait` form `later (on <trigger>): \u2026`. `waiting on someone` is not an owner.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "40-blocked-with-manager-owner.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 the manager is re-arming the loop",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "40-blocked-with-manager-owner.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 the manager is re-arming the loop",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "41-paneless-shift-tab-recorded.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: Shift+Tab \u2192 accept edits, then say \"go\" and I open the nuke PR",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "41-paneless-shift-tab-recorded.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: Shift+Tab \u2192 accept edits, then say \"go\" and I open the nuke PR",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "Shift+Tab",
+        "reason": "paneless-pane-only-ask",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `Shift+Tab` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "42-paneless-reload-in-fleet-manager-tab.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: `/reload-plugins` \u2014 in the Fleet Manager tab",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "42-paneless-reload-in-fleet-manager-tab.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: you run: `/reload-plugins` \u2014 in the Fleet Manager tab",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "/reload-plugins",
+        "reason": "paneless-pane-only-ask",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `/reload-plugins` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "43-paneless-pick-shift-tab.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. Shift+Tab to accept edits, reply `go` \u00b7 2. run the six pushes, reply `pushed`",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "43-paneless-pick-shift-tab.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: pick \u2014 1. Shift+Tab to accept edits, reply `go` \u00b7 2. run the six pushes, reply `pushed`",
+        "decision": "block",
+        "ends": null,
+        "matched": null,
+        "phrase": "Shift+Tab",
+        "reason": "paneless-pane-only-ask",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `Shift+Tab` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "44-paneless-prose-mention-only.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "44-paneless-prose-mention-only.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "45-paneless-path-not-a-slash-command.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: `/exit-codes.md`, `~/exit`, `./rename-notes.md` and `scripts/exit-codes.md` \u2014 reply `ok`",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "review"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "45-paneless-path-not-a-slash-command.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You: review: `/exit-codes.md`, `~/exit`, `./rename-notes.md` and `scripts/exit-codes.md` \u2014 reply `ok`",
+        "decision": "allow",
+        "ends": null,
+        "matched": null,
+        "phrase": null,
+        "reason": "not-allow-listed",
+        "verb": "review"
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "46-ends-pr-bare-hash.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR #516 bot verdict at d706efbc (github-pr-watch, background shell bidlymllw, times out ~18:40)",
+        "matched": null,
+        "phrase": "PR #516",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR #516\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "46-ends-pr-bare-hash.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR #516 bot verdict at d706efbc (github-pr-watch, background shell bidlymllw, times out ~18:40)",
+        "matched": null,
+        "phrase": "PR #516",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR #516\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "47-ends-pr-bare-nohash.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR 738 approved on its head SHA with all checks complete (github-pr-watch, background shell bq7xk2, times out ~18:40)",
+        "matched": null,
+        "phrase": "PR 738",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR 738\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "47-ends-pr-bare-nohash.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR 738 approved on its head SHA with all checks complete (github-pr-watch, background shell bq7xk2, times out ~18:40)",
+        "matched": null,
+        "phrase": "PR 738",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR 738\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "48-ends-pr-repo-only.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   nuke#567's current commit gets a verdict (github-pr-watch, background shell bq9m1x, times out ~18:40)",
+        "matched": null,
+        "phrase": "nuke#567",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026nuke#567\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "48-ends-pr-repo-only.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   nuke#567's current commit gets a verdict (github-pr-watch, background shell bq9m1x, times out ~18:40)",
+        "matched": null,
+        "phrase": "nuke#567",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026nuke#567\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "49-ends-pr-qualified.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   bborbe/nuke#698 merged (github-pr-watch, background shell bq3rt8, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "49-ends-pr-qualified.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   bborbe/nuke#698 merged (github-pr-watch, background shell bq3rt8, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "50-ends-pr-url.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   https://github.com/bborbe/nuke/pull/698 reaches MERGED (github-pr-watch, background shell bq5ty4, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "50-ends-pr-url.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   https://github.com/bborbe/nuke/pull/698 reaches MERGED (github-pr-watch, background shell bq5ty4, times out ~18:40)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "51-ends-pr-mixed-slot.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR #516 on bborbe/claude-supervisor#516 gets a verdict (github-pr-watch, background shell bq8mn2, times out ~18:40)",
+        "matched": null,
+        "phrase": "PR #516",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR #516\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "51-ends-pr-mixed-slot.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR #516 on bborbe/claude-supervisor#516 gets a verdict (github-pr-watch, background shell bq8mn2, times out ~18:40)",
+        "matched": null,
+        "phrase": "PR #516",
+        "reason": "unqualified-pr-reference",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR #516\u2026` names a pull request with no repository, so the round's re-probe cannot resolve it and renders `unprobeable` \u2014 a wait nobody can re-check. Write the reference QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL. \u26a0\ufe0f `repo#N` without an owner is not enough \u2014 the owner would have to be guessed, and the probe would land on another org's identically numbered PR.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "52-ends-pr-no-number.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   `bborbe/claude-supervisor` PR for branch `fix/fleet-tail-liveness-beat-v2` reaching green or merged (github-pr-watch, background bwp2yy71l)",
+        "matched": null,
+        "phrase": "PR",
+        "reason": "pr-reference-without-number",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR\u2026` names a pull request but carries no PR number, so the round's re-probe resolves nothing and renders `unprobeable` \u2014 a wait nobody can re-check. \u26a0\ufe0f A repository or a branch name is not a PR reference: the probe needs the number. Write it QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "52-ends-pr-no-number.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   `bborbe/claude-supervisor` PR for branch `fix/fleet-tail-liveness-beat-v2` reaching green or merged (github-pr-watch, background bwp2yy71l)",
+        "matched": null,
+        "phrase": "PR",
+        "reason": "pr-reference-without-number",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR\u2026` names a pull request but carries no PR number, so the round's re-probe resolves nothing and renders `unprobeable` \u2014 a wait nobody can re-check. \u26a0\ufe0f A repository or a branch name is not a PR reference: the probe needs the number. Write it QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "53-ends-pr-word-sha-only.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR watch reports approval on `328f7ef9` and CI green (background job `bwp2yy71l`)",
+        "matched": null,
+        "phrase": "PR",
+        "reason": "pr-reference-without-number",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR\u2026` names a pull request but carries no PR number, so the round's re-probe resolves nothing and renders `unprobeable` \u2014 a wait nobody can re-check. \u26a0\ufe0f A repository or a branch name is not a PR reference: the probe needs the number. Write it QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "53-ends-pr-word-sha-only.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   PR watch reports approval on `328f7ef9` and CI green (background job `bwp2yy71l`)",
+        "matched": null,
+        "phrase": "PR",
+        "reason": "pr-reference-without-number",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: \u2026PR\u2026` names a pull request but carries no PR number, so the round's re-probe resolves nothing and renders `unprobeable` \u2014 a wait nobody can re-check. \u26a0\ufe0f A repository or a branch name is not a PR reference: the probe needs the number. Write it QUALIFIED, in the same `\u23f0 Ends:` slot: `owner/repo#N` (e.g. `bborbe/nuke#698`) or a `https://github.com/owner/repo/pull/N` URL.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "54-ends-bare-hash-no-pr-word.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   the verdict lands on #973 `1210b0df` (github-pr-watch watcher, `bqbag24r9`)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "54-ends-bare-hash-no-pr-word.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   the verdict lands on #973 `1210b0df` (github-pr-watch watcher, `bqbag24r9`)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "55-ends-monitor-watcher-observed-by.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 I continue when the tag lands.",
+        "decision": "allow",
+        "ends": "\u23f0 Ends: tag on `bborbe/github-update-go-agent` containing `d0849b7a`, observed by Monitor `bkrc2l2og`.",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "55-ends-monitor-watcher-observed-by.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 I continue when the tag lands.",
+        "decision": "allow",
+        "ends": "\u23f0 Ends: tag on `bborbe/github-update-go-agent` containing `d0849b7a`, observed by Monitor `bkrc2l2og`.",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "56-ends-monitor-watcher-slot.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 I continue when the push lands.",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   the next push to `bborbe/trading-lib` master, then a run-list read showing zero `Graph Update` runs after 10:40Z (Monitor b6yrejohe, 15 min)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "56-ends-monitor-watcher-slot.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 I continue when the push lands.",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   the next push to `bborbe/trading-lib` master, then a run-list read showing zero `Graph Update` runs after 10:40Z (Monitor b6yrejohe, 15 min)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "57-ends-monitor-watcher-via.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 I continue when master moves.",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   `bborbe/claude-supervisor` master gains a commit after `402d63c7` via Monitor `bq7xk2m1a`",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "57-ends-monitor-watcher-via.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing \u2014 I continue when master moves.",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   `bborbe/claude-supervisor` master gains a commit after `402d63c7` via Monitor `bq7xk2m1a`",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "58-ends-schedule-wakeup-producer.jsonl",
+      "record": {
+        "class": "schedule-wakeup",
+        "closer": "\ud83d\udc64 You:    nothing \u2014 the next round picks it up.",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   next fleet round 18:26 (ScheduleWakeup, 900 s)",
+        "matched": null,
+        "phrase": "next fleet round 18:26 (ScheduleWakeup, 900 s)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: next fleet round 18:26 (ScheduleWakeup, 900 s)` waits on a schedule-wakeup \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "58-ends-schedule-wakeup-producer.jsonl",
+      "record": {
+        "class": "schedule-wakeup",
+        "closer": "\ud83d\udc64 You:    nothing \u2014 the next round picks it up.",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   next fleet round 18:26 (ScheduleWakeup, 900 s)",
+        "matched": null,
+        "phrase": "next fleet round 18:26 (ScheduleWakeup, 900 s)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: next fleet round 18:26 (ScheduleWakeup, 900 s)` waits on a schedule-wakeup \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 2,
+      "fixture": "59-ends-filler-only-slot.jsonl",
+      "record": {
+        "class": "monitor",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   nothing (Monitor bgtbwa5go)",
+        "matched": null,
+        "phrase": "nothing (Monitor bgtbwa5go)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: nothing (Monitor bgtbwa5go)` waits on a monitor \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "paneless",
+      "exit": 2,
+      "fixture": "59-ends-filler-only-slot.jsonl",
+      "record": {
+        "class": "monitor",
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "block",
+        "ends": "\u23f0 Ends:   nothing (Monitor bgtbwa5go)",
+        "matched": null,
+        "phrase": "nothing (Monitor bgtbwa5go)",
+        "reason": "session-bound-ends",
+        "verb": null
+      },
+      "stderr": "closer-gate-lint: `\u23f0 Ends: nothing (Monitor bgtbwa5go)` waits on a monitor \u2014 a mechanism that runs inside this session and dies with it, so its notice can never arrive once the session ends and no keeper can probe it. CLAUDE.md \u00a7 Async State Closer: the observable must outlive the session. Rewrite `\u23f0 Ends:` to lead with something readable after this session is gone \u2014 a file (path or mtime), a full 32-hex card id, a `defer_date` / ISO date, or an external probe (PR, CI, `gh`, `kubectl`, a pod) \u2014 and keep the watcher in the `(mechanism, id)` slot as the wake. If nothing durable exists yet, make the producer write one, or set `defer_date` and exit.\n"
+    },
+    {
+      "env": "",
+      "exit": 0,
+      "fixture": "60-ends-liveness-oracle-probe.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   `liveness-oracle.py --check 345a6131-f063-45bf-a2fb-7caba6718425` reads LIVE (background shell bnu7e6xx6)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    },
+    {
+      "env": "paneless",
+      "exit": 0,
+      "fixture": "60-ends-liveness-oracle-probe.jsonl",
+      "record": {
+        "class": null,
+        "closer": "\ud83d\udc64 You:    nothing",
+        "decision": "allow",
+        "ends": "\u23f0 Ends:   `liveness-oracle.py --check 345a6131-f063-45bf-a2fb-7caba6718425` reads LIVE (background shell bnu7e6xx6)",
+        "matched": null,
+        "phrase": null,
+        "reason": "not-a-gate",
+        "verb": null
+      },
+      "stderr": ""
+    }
+  ],
+  "sequences": [
+    {
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+      },
+      "name": "paneless shift-tab retry bound",
+      "prefix": "done\n",
+      "steps": [
+        {
+          "exit": 2,
+          "record": {
+            "class": null,
+            "closer": "\ud83d\udc64 You: you run: switch this tab to accept edits (Shift+Tab), then reply go",
+            "decision": "block",
+            "ends": null,
+            "matched": null,
+            "phrase": "Shift+Tab",
+            "reason": "paneless-pane-only-ask",
+            "verb": null
+          },
+          "stderr": "closer-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `Shift+Tab` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n",
+          "stop_hook_active": false
+        },
+        {
+          "exit": 2,
+          "record": {
+            "class": null,
+            "closer": "\ud83d\udc64 You: you run: switch this tab to accept edits (Shift+Tab), then reply go",
+            "decision": "block",
+            "ends": null,
+            "matched": null,
+            "phrase": "Shift+Tab",
+            "reason": "blocked-retry",
+            "verb": null
+          },
+          "stderr": "closer-gate-lint: this closer was blocked on the previous stop and has been re-emitted unchanged. Blocking once more instead of releasing it through the loop guard; perform the step now. (A third identical stop is allowed, so this cannot loop.)\ncloser-gate-lint: this session has no pane (CLAUDE_CODE_ENTRYPOINT=sdk-cli), and the closer asks the operator for `Shift+Tab` \u2014 a keystroke or harness command nobody can perform here, so the card it mints cannot be answered. CLAUDE.md \u00a7 Permission Mode Precheck and \u00a7 Deploy Then Verify Plugins: route it instead. One risky or production-touching command \u2192 post it with `~/.claude/scripts/approve-run.py` (a card the operator answers; the helper runs the command). Routine shipping steps blocked by the classifier \u2192 `SendMessage` your manager to switch this worker's mode or respawn it with `shipping: true`, and close `\ud83d\udd34 BLOCKED` naming that manager. A plugin reload \u2192 tell your manager (a restart, same session id) or the Fleet Manager, or finish without it. Never put the keystroke to the operator.\n",
+          "stop_hook_active": true
+        },
+        {
+          "exit": 0,
+          "record": {
+            "class": null,
+            "closer": "\ud83d\udc64 You: you run: switch this tab to accept edits (Shift+Tab), then reply go",
+            "decision": "allow",
+            "ends": null,
+            "matched": null,
+            "phrase": null,
+            "reason": "stop-hook-active",
+            "verb": null
+          },
+          "stderr": "",
+          "stop_hook_active": true
+        }
+      ],
+      "text": "you run: switch this tab to accept edits (Shift+Tab), then reply go"
+    },
+    {
+      "env": {},
+      "name": "allow-listed retry bound",
+      "prefix": "done\n",
+      "steps": [
+        {
+          "exit": 2,
+          "record": {
+            "class": null,
+            "closer": "\ud83d\udc64 You: approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1",
+            "decision": "block",
+            "ends": null,
+            "matched": "github-pr-watch",
+            "phrase": null,
+            "reason": "allow-listed",
+            "verb": "approve"
+          },
+          "stderr": "closer-gate-lint: `approve:` names github-pr-watch, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n",
+          "stop_hook_active": false
+        },
+        {
+          "exit": 2,
+          "record": {
+            "class": null,
+            "closer": "\ud83d\udc64 You: approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1",
+            "decision": "block",
+            "ends": null,
+            "matched": "github-pr-watch",
+            "phrase": null,
+            "reason": "blocked-retry",
+            "verb": "approve"
+          },
+          "stderr": "closer-gate-lint: this closer was blocked on the previous stop and has been re-emitted unchanged. Blocking once more instead of releasing it through the loop guard; perform the step now. (A third identical stop is allowed, so this cannot loop.)\ncloser-gate-lint: `approve:` names github-pr-watch, which the global rules already authorise for this step (CLAUDE.md \u00a7 Execution Phase No Re-Ask; \u00a7 After Opening a PR; \u00a7 Async State Closer).\nVerify the precondition, then perform the step now and continue \u2014 do not end the turn on an operator gate. Keep the `approve:`/`review:` line only if the precondition does not hold, or the action is outside this task's declared scope.\n",
+          "stop_hook_active": true
+        },
+        {
+          "exit": 0,
+          "record": {
+            "class": null,
+            "closer": "\ud83d\udc64 You: approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1",
+            "decision": "allow",
+            "ends": null,
+            "matched": null,
+            "phrase": null,
+            "reason": "stop-hook-active",
+            "verb": null
+          },
+          "stderr": "",
+          "stop_hook_active": true
+        }
+      ],
+      "text": "approve: reply `watch` \u2014 I run /github-pr-watch on bborbe/x#1"
+    }
+  ]
+}
