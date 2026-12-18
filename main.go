@@ -689,6 +689,14 @@ func newSupervisor(
 			pkg.NewSessionRegistry(""),
 			pkg.NewHeartbeatClient(attentionURL, nil),
 		)),
+		// The durable hand-resume mark: the cc-* launcher writes a session-holds
+		// entry before exec, so a resume of a held id is refused even after the
+		// interactive process has exited — the window a process scan cannot see.
+		pkg.WithResumeHold(pkg.NewResumeHold(sessionholds.DefaultDeps())),
+		// The liveness union cannot see a process that holds the id only in the
+		// process table — a hand-resumed tab (`claude --resume <uuid>`) — so the
+		// resume guard also reads the process table for a live holder.
+		pkg.WithPsReader(pkg.NewPsReader(pkg.OraclePsTimeout)),
 		// A spawned child has no CLAUDE_CODE_SESSION_ID to answer with, so it is
 		// issued a token at spawn and the binding registered with the controller.
 		// Empty disables it and the child runs unchanged.
