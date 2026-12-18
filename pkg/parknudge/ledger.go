@@ -11,23 +11,47 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/bborbe/errors"
 )
 
-// DefaultLedgerPath is where the suppression ledger lives when no path is given:
-// `~/.claude/state/park-nudge/ledger.json`, matching the reference's
-// `Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"`. An empty
-// string means the home directory could not be resolved; callers must treat that
-// as an error rather than writing a relative path into the cwd.
-var DefaultLedgerPath = func() string {
+// DefaultLedgerPath returns where the suppression ledger lives when no path is
+// given: the service state root
+// `$XDG_STATE_HOME/claude-supervisor/park-nudge/ledger.json`, else
+// `~/.local/state/claude-supervisor/park-nudge/ledger.json` — the same path
+// the former `scripts/park-nudge.py`'s `DEFAULT_STATE` resolved. An empty string means the
+// home directory could not be resolved; callers must treat that as an error
+// rather than writing a relative path into the cwd.
+//
+// ⚠️ A function, not a var resolved at init, so `XDG_STATE_HOME` is honoured per
+// call and the two halves (this port and the former Python script) agreed
+// whenever the variable was set or changed in-process.
+func DefaultLedgerPath() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "claude-supervisor", "park-nudge", "ledger.json")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "park-nudge", "ledger.json")
+}
+
+// LegacyLedgerPath is where the ledger lived before the move off the shared
+// `~/.claude/state` root: `~/.claude/state/park-nudge/ledger.json`.
+//
+// The reader falls back to it when the default path does not exist yet, so a
+// ledger written before the move still suppresses its nudges; the next write
+// lands at the new path, which is the migration.
+func LegacyLedgerPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(home, ".claude", "state", "park-nudge", "ledger.json")
-}()
+}
 
 // ReadLedger reads the suppression ledger.
 //

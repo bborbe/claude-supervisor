@@ -13,6 +13,11 @@ import stderrors "errors"
 // take a context from. Call sites wrap them with libborbe's errors.Wrapf and
 // the real ctx, which is where the context belongs.
 var (
+	// errOpenRequestBudgetExpired is the internal signal the open request budget
+	// waiter returns when OpenRequestBudget elapses before the executor finished.
+	// It never reaches a caller: openWithBudget maps it to the in-progress
+	// verdicts and lets the executor keep opening the rows in the daemon.
+	errOpenRequestBudgetExpired = stderrors.New("open request budget expired")
 	// ErrSessionNotFound is returned for an id the supervisor does not hold.
 	ErrSessionNotFound = stderrors.New("session not found")
 	// ErrLedgerRowAbsent is returned when a ledger patch names a session the
@@ -130,8 +135,8 @@ var (
 	// Role-mode matrix Rule 2: a manager is interactive always. A headless manager
 	// has no tab, no pane and no jump link — the board renders it Live and offers
 	// nothing to click — and the pane wake cannot reach it, so its loop is never
-	// armed. Measured 2026-11-19: `census-manager-mode.py` found live headless
-	// managers carrying goal session ids. Refused rather than converted, so a
+	// armed. Measured 2026-11-19: `attention-controller-census-manager-mode` found live
+	// headless managers carrying goal session ids. Refused rather than converted, so a
 	// caller that asks for one sees the mistake.
 	ErrManagerHeadless = stderrors.New("manager headless refused")
 	// ErrUnknownVault is returned when a spawn names a vault the vault-cli config

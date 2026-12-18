@@ -19,8 +19,8 @@ import (
 // Panes serves GET /api/1.0/panes — the live WezTerm pane listing.
 //
 // It is the read half of the pane surface attention-controller reaches through
-// this daemon instead of shelling out to `wezterm cli` itself. The response is
-// `{"panes": [{"pane_id", "title", "tty_name"}, ...]}`.
+// this daemon instead of shelling out to the WezTerm CLI itself. The response is
+// `{"panes": [{"window_id", "pane_id", "title", "tty_name"}, ...]}`.
 //
 // A failure is a 500, never an empty list: "no panes" and "could not ask" are
 // different facts, and a consumer that read a failed probe as an empty fleet would
@@ -28,6 +28,13 @@ import (
 func Panes(driver pkg.PaneDriver) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
+		// A slow mux may take up to the driver's 120 s list budget; the server's
+		// 60 s write timeout would cut the response first and the caller would read
+		// a transport error instead of the listing.
+		if err := clearWriteDeadline(ctx, resp); err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
 		if req.Method != http.MethodGet {
 			writeError(resp, http.StatusMethodNotAllowed,
 				errors.Errorf(ctx, "method %q not allowed", req.Method))
@@ -50,6 +57,7 @@ func Panes(driver pkg.PaneDriver) http.Handler {
 // Actions:
 //
 //	POST …/{id}/activate  — bring the pane forward (cross-window raise)
+//	POST …/{id}/kill       — close the pane
 //	GET  …/{id}/text       — read the pane's visible text (?escapes=1 keeps SGR/OSC)
 //	POST …/{id}/text       — type text into the pane WITHOUT submitting it
 //
@@ -59,6 +67,10 @@ func Panes(driver pkg.PaneDriver) http.Handler {
 func Pane(driver pkg.PaneDriver) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
+		if err := clearWriteDeadline(ctx, resp); err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
 		rest := strings.TrimPrefix(req.URL.Path, "/api/1.0/panes/")
 		parts := strings.Split(strings.Trim(rest, "/"), "/")
 		if len(parts) == 0 || parts[0] == "" {
@@ -78,6 +90,8 @@ func Pane(driver pkg.PaneDriver) http.Handler {
 		switch action {
 		case "activate":
 			handlePaneActivate(ctx, resp, req, driver, paneID)
+		case "kill":
+			handlePaneKill(ctx, resp, req, driver, paneID)
 		case "text":
 			handlePaneText(ctx, resp, req, driver, paneID)
 		default:
@@ -104,6 +118,25 @@ func handlePaneActivate(
 		return
 	}
 	writeJSON(resp, http.StatusOK, map[string]string{"status": "activated"})
+}
+
+func handlePaneKill(
+	ctx context.Context,
+	resp http.ResponseWriter,
+	req *http.Request,
+	driver pkg.PaneDriver,
+	paneID int,
+) {
+	if req.Method != http.MethodPost {
+		writeError(resp, http.StatusMethodNotAllowed,
+			errors.Errorf(ctx, "method %q not allowed", req.Method))
+		return
+	}
+	if err := driver.Kill(ctx, paneID); err != nil {
+		writeError(resp, statusFor(err), err)
+		return
+	}
+	writeJSON(resp, http.StatusOK, map[string]string{"status": "killed"})
 }
 
 func handlePaneText(

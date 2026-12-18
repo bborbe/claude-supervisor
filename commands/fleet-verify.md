@@ -6,10 +6,10 @@ allowed-tools:
   - Grep
   - Glob
   - Task
+  - Bash(fleet-board:*)
   - Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/*)
   - Bash(claude-wrapper:*)
-  - Bash(wezterm cli list *)
-  - Bash(wezterm cli get-text *)
+  - Bash(curl -fsS http://localhost:18090/api/1.0/panes:*)
   - Bash(git status *)
   - Bash(grep:*)
   - Bash(awk:*)
@@ -51,14 +51,16 @@ render the same.
    `S=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts`
 
    ⚠️ **The scripts are not executable** — invoke every one as `python3 "$S/<name>.py"`. A bare
-   `"$S/fleet-board.py"` fails with `permission denied`, which is a **silent zero** at the shell
-   and reads as an empty fleet.
+   `"$S/<name>.py"` fails with `permission denied`, which is a **silent zero** at the shell
+   and reads as an empty fleet. The board is the exception: it is the Go binary `fleet-board`
+   (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`),
+   named bare and resolved from `PATH`.
 
    | source | invocation | readable when |
    |---|---|---|
-   | board | `python3 "$S/fleet-board.py" --json` | exit 0 **and** stdout parses as JSON |
-   | panes | `wezterm cli list --format json` | exit 0 and the array is non-empty |
-   | context | `python3 "$S/context-usage.py"` | exit 0 (text only — there is no `--json`) |
+   | board | `fleet-board --json` | exit 0 **and** stdout parses as JSON |
+   | panes | `curl -fsS http://localhost:18090/api/1.0/panes` | exit 0 and the `panes` array is non-empty |
+   | context | `claude-wrapper context-usage` | exit 0 (text only — there is no `--json`) |
    | colours | `claude-wrapper fleet-colours --json` | exit 0 **and** stdout parses as JSON |
 
    ⚠️ **`--fixture` mode swaps the source for the synthetic one named in check 2's control** — the
@@ -73,17 +75,17 @@ render the same.
    only on the worker's next tool call, so a cleared gate and a live one are byte-identical.
    Report the **delta and its direction** — `board N · live M · delta ±D`. A **negative** delta
    (board over-counts) is the known defect; a positive one means panes the board does not see.
-   Count live panes from `wezterm cli list --format json`; take the board's count from
+   Count live panes from `curl -fsS http://localhost:18090/api/1.0/panes`; take the board's count from
    `counts["needs-input"]` in the `--json` document. ⚠️ Do **not** read the count from the rendered
    box table — parse the JSON document.
 
 2. **PHANTOM PANES (read).** Every pane id a fleet script reports must exist in
-   `wezterm cli list`. `context-usage.py` reads `~/.claude/state/context/<sid>.json`, which
+   the wrapper pane list. `claude-wrapper context-usage` reads `~/.claude/state/context/<sid>.json`, which
    **outlives the pane**, so a stale entry keeps reporting a tab that no longer exists — and it
    exits 0 while doing so, which is why it cannot self-report this. Extract the `pane N` column
    from its text output and intersect against the live pane ids; **name every id that does not
    exist**, with the session name and usage next to it. Take the live id set from
-   `wezterm cli list --format json` (`pane_id`). `claude-wrapper fleet-colours --json` carries a real `pane`
+   `curl -fsS http://localhost:18090/api/1.0/panes` (`pane_id`). `claude-wrapper fleet-colours --json` carries a real `pane`
    int or `null` per session and is the cleanest join for attributing an id back to a session —
    but read its `panes_read` flag first: when that is `false` the pane read itself failed, so
    every `null` means UNKNOWN rather than "headless" and the join proves nothing.
@@ -107,7 +109,7 @@ render the same.
    is no stamp — a `\s*` parse crossed its newline and read `goals:` as a stamp shared by three files.
 
 4. **CLASSIFICATION vs PANE READ (read).** For **every** session in the board's `needs-input`
-   bucket — not a sample — compare the board's bucket against that pane's **visible screen**, with any marker matched **at the start of a line** — `Enter to select` and `Esc to cancel` are the anchors (`wezterm cli get-text --pane-id <N>` returns the visible screen by default). ⚠️ **Anchor the match — a bare containment test reports a gate on any pane that merely *discusses* one:** measured 2026-10-03, `grep -cE 'Enter to select|Esc to cancel'` returned **1** on a pane holding no modal, the hit being a task page's own sentence rendered in the viewport. A footer is a line of its own; a quotation is not. ⚠️ **Never the last non-empty line and never a fixed `tail -N`**: every Claude Code pane's last non-empty line is its status bar (`⏵⏵ auto mode on …`), and a pane that draws content below its own modal puts the footer above trailing output — measured 2026-10-03, pane 703's live permission prompt sat 8 non-empty lines from the end.
+   bucket — not a sample — compare the board's bucket against that pane's **visible screen**, with any marker matched **at the start of a line** — `Enter to select` and `Esc to cancel` are the anchors (`curl -fsS http://localhost:18090/api/1.0/panes/<N>/text` returns the visible screen only, in the JSON `text` field). ⚠️ **Anchor the match — a bare containment test reports a gate on any pane that merely *discusses* one:** measured 2026-10-03, `grep -cE 'Enter to select|Esc to cancel'` returned **1** on a pane holding no modal, the hit being a task page's own sentence rendered in the viewport. A footer is a line of its own; a quotation is not. ⚠️ **Never the last non-empty line and never a fixed `tail -N`**: every Claude Code pane's last non-empty line is its status bar (`⏵⏵ auto mode on …`), and a pane that draws content below its own modal puts the footer above trailing output — measured 2026-10-03, pane 703's live permission prompt sat 8 non-empty lines from the end.
    Report each disagreement with **both readings**. A bucket of `needs-input` whose pane shows no
    open gate is the board over-counting; the reverse is the board under-reporting a blocker.
    ⚠️ The board's rows are **lists of cell strings, not dicts**, so session identity comes from the
@@ -178,11 +180,11 @@ which fixture was used and the artifact the FAIL quoted.
 - **Read-only.** No task re-homed, no file authored, nothing spawned, no vault state written. Every
   finding is a report; every remedy is a suggestion for `/supervisor:fleet-loop`, `/supervisor:fleet-drive`, or the
   operator.
-- **Reuse, never reimplement.** Consume `fleet-board.py --json`, `claude-wrapper fleet-colours`,
-  `context-usage.py` and `wezterm cli list` as they are. This command defines **no second
-  classification** — the bucket rule lives in `fleet-board.py`, and a second predicate here would
-  drift from it silently. `context-usage.py` has no JSON mode: parse its text, do not fork it.
-- **Sources are not executable** — always `python3 <path>`.
+- **Reuse, never reimplement.** Consume `fleet-board --json`, `claude-wrapper fleet-colours`,
+  `claude-wrapper context-usage` and the wrapper pane list as they are. This command defines **no second
+  classification** — the bucket rule lives in `fleet-board`, and a second predicate here would
+  drift from it silently. `claude-wrapper context-usage` has no JSON mode: parse its text, do not fork it.
+- **Scripts are not executable** — always `python3 <path>`; the board is the Go binary `fleet-board`.
 - **The `needs-input` count is an upper bound, not a count.** Report it as a delta with a direction;
   never restate it as the fleet's state.
 - **No user prompts during execution** — never `AskUserQuestion` mid-run. There is nothing to

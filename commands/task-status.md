@@ -103,7 +103,7 @@ so a wrong pick is interruptable before the report runs — the same rule
 
 2. **Count the boxes per section** — `# Success Criteria`, `# Tasks`, `# Definition of
    Done`. Scope the count to the section, then use the repo's canonical checkbox shape
-   (`scripts/goal-closure-read.py` § `_BOX` — `^[ \t]*[-*+][ \t]*\[(.)\]`):
+   (`claude-wrapper goal-closure-read` § `boxPattern` — `^[ \t]*[-*+][ \t]*\[(.)\]`):
 
    ```bash
    for SEC in "Success Criteria" "Tasks" "Definition of Done"; do
@@ -192,7 +192,7 @@ print(name, f'{t}/{t+o}')" "$SEC" "<page>"
 
 5. **Blocked-by-you jump list — only when the session is live and gated.** Resolve the
    owning session's pane through the shipped join and emit the one-line
-   `scripts/jump-link.py <PANEID>` output. **Never a hand-written URL** — the token lives in
+   `claude-wrapper jump-link <PANEID>` output. **Never a hand-written URL** — the token lives in
    a 0600 file, so a hand-built link is either broken or leaks it. No gate → no section.
 
 6. **Never fabricate state** — report only what the page and the readings row show this run.

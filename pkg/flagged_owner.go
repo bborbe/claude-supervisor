@@ -48,11 +48,22 @@ type OwnerContext struct {
 	// SubjectLive answers "is a manager for this subject live?" by registry name.
 	// nil = unanswerable.
 	SubjectLive func(kind, name string) *bool
+	// SubjectOwnership answers the three-way ownership verdict for a subject
+	// (`owner` / `not-owner` / `cannot-tell`) when the caller holds the probes to
+	// tell them apart; nil falls back to SubjectLive. The worker ladder needs the
+	// distinction: a cannot-tell rung answers `cannot-tell`, and only a HANDS_UP
+	// cause (`loop-unarmed`, `loop-wrong-branch`) continues the walk.
+	SubjectOwnership func(kind, name string) Ownership
 	// SubjectLiveness answers "is the session this subject's page records alive?".
 	// nil = unanswerable.
 	SubjectLiveness func(kind, name string) *bool
 	// FleetLive is the fleet sentinel's own liveness. nil = unanswerable.
 	FleetLive *bool
+	// TopicUnreadable records that the task→topic map could not be read. An
+	// unreadable map is not evidence that no topic owns the row, so a caller
+	// that reaches the fleet rung with this set must answer `cannot-tell`
+	// rather than resume — the Python's `keeper_detail` refused the same way.
+	TopicUnreadable bool
 }
 
 var (
@@ -85,7 +96,7 @@ func ResolveOwner(kind, name, block string, ctx OwnerContext) Owner {
 		if keepsAsOwner(ctx.SubjectLive("goal", name)) {
 			return Owner{Kind: "goal", Name: name}
 		}
-		if topic, ok := ctx.TopicOf[name]; ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
+		if topic, ok := topicOfLookup(ctx.TopicOf, name); ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
 			return Owner{Kind: "topic", Name: topic}
 		}
 		return FleetOwnerRef
@@ -99,7 +110,7 @@ func ResolveOwner(kind, name, block string, ctx OwnerContext) Owner {
 			return Owner{Kind: "goal", Name: subject}
 		}
 	}
-	if topic, ok := ctx.TopicOf[name]; ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
+	if topic, ok := topicOfLookup(ctx.TopicOf, name); ok && keepsAsOwner(ctx.SubjectLive("topic", topic)) {
 		return Owner{Kind: "topic", Name: topic}
 	}
 	return FleetOwnerRef
@@ -125,7 +136,7 @@ func OwnerLiveness(owner Owner, kind, name string, ctx OwnerContext) (ownerLive,
 	case "goal":
 		chain := ctx.SubjectLive("goal", name)
 		if chain != nil && !*chain {
-			if topic, ok := ctx.TopicOf[name]; ok {
+			if topic, ok := topicOfLookup(ctx.TopicOf, name); ok {
 				chain = ctx.SubjectLive("topic", topic)
 			} else {
 				chain = collection.Ptr(false)

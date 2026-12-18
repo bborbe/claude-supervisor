@@ -320,10 +320,9 @@ var _ = Describe("Parker", func() {
 	// although the drive admits it and so it IS driven.
 	It("does not park the stood-down row", func() {
 		f := newFleet()
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 		rig := newParkRig(f)
 		rig.drive("s-stopped")
 

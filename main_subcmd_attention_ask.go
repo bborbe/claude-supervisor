@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	stderrors "errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpost"
 )
 
@@ -32,16 +34,20 @@ func init() {
 }
 
 // runAttentionAsk is the Go home of `scripts/attention-ask.py`. Slice 1 ports the
-// `post` verb's input and validation stage; `post-batch` and `decline` are later
-// slices, so the unknown-verb branch is a placeholder for them.
+// `post` verb's input and validation stage and `poll` runs in-process through
+// `pkg/attentionaskpoll`; `post-batch` and `decline` are later slices, so the
+// unknown-verb branch is a placeholder for them.
 func runAttentionAsk(argv []string) int {
 	if len(argv) == 0 {
-		fmt.Fprintln(os.Stderr, "attention-ask: a verb is required (post)")
+		fmt.Fprintln(os.Stderr, "attention-ask: a verb is required (post, poll)")
 		return attentionAskPostExitRefused
 	}
 	switch argv[0] {
 	case "post":
 		return runAttentionAskPost(argv[1:])
+	case "poll":
+		return attentionaskpoll.Run(
+			context.Background(), attentionaskpoll.ConfigFromEnv(), argv[1:], os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr, "attention-ask: unknown verb %q\n", argv[0])
 		return attentionAskPostExitRefused

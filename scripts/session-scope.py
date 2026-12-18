@@ -231,7 +231,7 @@ TASK_HEAD_BYTES = 1200
 #: be dropped to a manager that has just died**, so it is kept near the filter's own poll
 #: period rather than near the arm's length; the price is one resolution per distinct goal
 #: list per minute instead of per arm (two probes per rung — measured 2026-11-28 at ~0.2 s for
-#: `session-liveness.py --check` and ~0.1 s for `manager-liveness --state`).
+#: `liveness-oracle.py --check` and ~0.1 s for `manager-liveness --state`).
 KEEPER_TTL_SECONDS = 60.0
 
 
@@ -260,7 +260,7 @@ def _goals_declaration():
     a plain scalar and a nested list-of-list all returned `[]`, so a foreign page named no
     owner (`owner-unknown` instead of `foreign-goal:<goal>`) and a manager whose own task
     declared its goal that way never widened its scope — its own workers' gates left the
-    feed it exists to see. `manager-predispatch.py`, `reset.py` and `topic-spawn.py` read
+    feed it exists to see. `manager-predispatch`, `reset.py` and `topic-spawn.py` read
     through the same shared module for the same reason.
     """
     global _GOALS_DECLARATION
@@ -551,7 +551,7 @@ class Scope:
 
         ⚠️ **EVERY declared goal is handed over, in declaration order — not only the first.**
         `docs/fleet-surface.md` § Which manager owns a subject tries each goal in turn, and
-        `worker-keepalive.py` hands the resolver the whole list for the same reason: a task
+        the worker keep-alive hands the resolver the whole list for the same reason: a task
         whose SECOND goal has a live manager is that manager's row. Passing only `goals[0]`
         would route that row to the fleet here while the keep-alive defers it to the goal
         manager — two answers to one question.
@@ -661,10 +661,14 @@ class Scope:
         manager's own scope. Everything else refuses: unresolved scope, no page, two pages, a
         foreign goal, a page declaring none.
 
-        ⚠️ **One rung admits on the routing instead of the page.** The registered Fleet Manager
-        (`is_fleet_manager`) admits a card whose stored `target` is `fleet` — the escalation
-        ladder's own decision — and refuses every other target explicitly, because its scope is
-        every goal and the page checks below would otherwise admit any card at all.
+        ⚠️ **Two rungs admit on the routing instead of the page.** The registered Fleet
+        Manager (`is_fleet_manager`) admits a card whose stored `target` is `fleet` — the
+        escalation ladder's own decision — and refuses every other target explicitly, because
+        its scope is every goal and the page checks below would otherwise admit any card at
+        all. A goal or topic manager admits a card whose stored `target` names its own tier
+        (`goal:<a goal it serves>`, `topic:<a topic it serves>`) — the climbed owner: the
+        escalation ladder routed the card to this manager, which need not be the worker's
+        spawner and may hold no page for the producer.
         """
         if not self.resolved:
             return False, "scope unresolved: %s" % (self.reason or "no page for this manager")
@@ -708,6 +712,23 @@ class Scope:
             # ladder escalated to it, and nothing else.
             return False, ("fleet manager answers only fleet-targeted cards (target %r)"
                            % (target or "unset"))
+        # THE CLIMBED OWNER — the rung the escalation ladder routed the card to.
+        #
+        # `pkg/escalation-job.go` climbs a card `goal:` → `topic:` → `fleet`, and
+        # `pkg/manager-wake-job.go`'s `keeps()` wakes the manager whose own tier the stored
+        # `target` names (`ownsTier(manager, target)`). That manager did not spawn the worker
+        # and may hold no page for the producer (the producer's page may be missing, or sit
+        # under another goal), so the spawn-edge and page checks below refuse it — the
+        # ownership refusal (`not this session's worker`) this branch closes.
+        #
+        # ⚠️ **Scoped to the target, never blanket.** `goal:<g>` admits only when `<g>` is in
+        # `self_goals` (a goal manager's goal, or a topic manager's declared member goals —
+        # the same set `gate-answer-check.py`'s `manager_subjects()` builds for approve
+        # cards); `topic:<t>` admits only when `<t>` is in `self_topics`. A `fleet` target
+        # belongs to the Fleet Manager alone (handled above), and an operator or unknown
+        # target matches nothing — fail closed. Self-approval was refused above.
+        if self._own_tier_target(target):
+            return True, "climbed tier: card is targeted %r" % target
         entries = self.sessions.get(session_id) or []
         titles = {entry.title for entry in entries}
         if not titles:
@@ -721,6 +742,23 @@ class Scope:
         if goal:
             return False, "foreign-goal:%s" % goal
         return False, "owner-unknown"
+
+    def _own_tier_target(self, target):
+        """Whether the stored `target` names this manager's own goal or topic tier.
+
+        The target spellings `attention-controller` `resolveTarget` writes
+        (`pkg/attention-target.go:28-30`): `goal:<goal title>` and `topic:<topic title>`.
+        `fleet` is the Fleet Manager's tier alone (handled in `admission()` before this
+        call), and any other value (`operator`, empty, unknown) matches nothing.
+        """
+        target = str(target or "")
+        if target.startswith("goal:"):
+            name = target[len("goal:"):]
+            return bool(name) and name in (self.self_goals or ())
+        if target.startswith("topic:"):
+            name = target[len("topic:"):]
+            return bool(name) and name in (self.self_topics or ())
+        return False
 
 
 def _read_task(path):

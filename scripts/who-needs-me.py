@@ -38,7 +38,7 @@ store's `pkg/session-liveness-checker.go`. Pane existence alone is not liveness 
 panes are renumbered and reused, and a session killed without `SessionEnd` leaves
 its item open on a pane that outlives it, which is how orphans reached this feed.
 """
-import argparse, glob, importlib.util, json, math, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, glob, importlib.util, json, math, os, re, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
 STATE = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser("~/.claude/state/attention")
@@ -54,7 +54,7 @@ LIVE_WINDOW = 5 * 60
 # The sweep's `stalled` class needs a transcript-quiet bound, not only a task-file one:
 # a session in a long turn writes its transcript continuously and edits its task file
 # never, so task mtime alone reads it as stalled. Two consecutive sweeps at the loop's
-# 15-min cadence. It shares its VALUE with `manager-predispatch.py`'s `STUCK_SECONDS`
+# 15-min cadence. It shares its VALUE with `manager-predispatch`'s `STUCK_SECONDS`
 # and nothing else — that rule measures the task file's mtime, this one the transcript's.
 STALL_TRANSCRIPT_SECONDS = 30 * 60
 
@@ -539,7 +539,7 @@ def load_events():
     return out
 
 
-#: The budget for one `wezterm cli list`, and for its single retry. Measured on this
+#: The budget for one pane-list read, and for its single retry. Measured on this
 #: machine with the exact command below:
 #:
 #:   2026-11-08, load 21–102 on 18 cores, 51–52 panes — 0.05, 0.09, 2.10, 6.20, 88.78 s
@@ -571,10 +571,55 @@ def pane_read_failure():
     return _pane_read_failure
 
 
+WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
+WRAPPER_DEFAULT_BASE = "http://localhost:18090"
+
+
+def _wrapper_base():
+    raw = (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).strip()
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return WRAPPER_DEFAULT_BASE
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _wrapper_get(path, timeout):
+    """GET one claude-wrapper pane route, returning (status, text).
+
+    A transport failure raises; a timeout raises TimeoutError so the caller can retry.
+    """
+    req = urllib.request.Request(_wrapper_base() + path, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+
+
+def _wrapper_post(path, body, timeout):
+    """POST one claude-wrapper pane route, returning (status, text)."""
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["content-type"] = "application/json"
+    req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+
+
+def activate_command(pane):
+    """The one-line command that activates a pane through the claude-wrapper route."""
+    return f"curl -fsS -X POST '{_wrapper_base()}/api/1.0/panes/{pane}/activate'"
+
+
 def wezterm_panes():
     """The live panes as `pane id -> the wezterm record`, or `None` if the query failed.
 
-    `None` is a distinct answer from `{}` — a failed `wezterm cli list` cannot prove
+    `None` is a distinct answer from `{}` — a failed pane list read cannot prove
     a pane is gone any more than it can prove one is live, so no caller may read it
     as "no panes exist". Same convention as `read_registry()` below, same reason.
 
@@ -596,24 +641,34 @@ def wezterm_panes():
     failure = PANE_FAIL_UNREADABLE
     for budget in (PANE_LIST_TIMEOUT, PANE_LIST_RETRY_TIMEOUT):
         try:
-            r = subprocess.run(["wezterm", "cli", "list", "--format", "json"],
-                               capture_output=True, text=True, timeout=budget)
-        except subprocess.TimeoutExpired:
+            status, body = _wrapper_get("/api/1.0/panes", timeout=budget)
+        except (TimeoutError, socket.timeout):
             # The one failure a retry can fix: a contended mux answers late, and the
             # next attempt may well answer in time.
             failure = PANE_FAIL_TIMEOUT
             continue
-        except Exception:
-            # Deterministic — a missing binary, a permission error. A second attempt
-            # cannot help, and `break` keeps the refusal honest: the timeout wording
-            # is then only reachable when EVERY attempt timed out.
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                failure = PANE_FAIL_TIMEOUT
+                continue
             failure = PANE_FAIL_UNREADABLE
             break
-        if r.returncode != 0:
+        except Exception:
+            # Deterministic — an unreachable wrapper. A second attempt cannot help, and
+            # `break` keeps the refusal honest: the timeout wording is then only reachable
+            # when EVERY attempt timed out.
+            failure = PANE_FAIL_UNREADABLE
+            break
+        if status != 200:
+            if status == 500 and "signal: killed" in body:
+                # The wrapper cut the read off at its own subprocess deadline: the
+                # mux is slow, not dead — the same timeout the old budget named.
+                failure = PANE_FAIL_TIMEOUT
+                continue
             failure = PANE_FAIL_UNREADABLE
             break
         try:
-            return {str(p["pane_id"]): p for p in json.loads(r.stdout)}
+            return {str(p["pane_id"]): p for p in json.loads(body)["panes"]}
         except (ValueError, KeyError, TypeError):
             failure = PANE_FAIL_UNREADABLE
             break
@@ -1115,7 +1170,7 @@ def is_live(rec, pmap, quiet):
     the session check alone would keep a row the operator cannot jump to, and the
     jump line is this feed's payload. `quiet` is a set of ids, and `None` (an
     unreadable registry) reads as empty — drop nothing. `pmap` follows the same
-    convention: `None` is an unreadable `wezterm cli list`, which cannot prove a
+    convention: `None` is an unreadable pane list, which cannot prove a
     pane is gone, so the row is kept. Only a *readable* map that lacks the pane
     drops it — `{}` is a real "no panes exist" answer and still drops everything.
 
@@ -2520,7 +2575,7 @@ def row(rec, pmap, what, registry=None, store_ref=False):
     pane = rec.get("pane")
     headless = renders_headless(rec)
     if pane and is_routable(rec, pmap, registry):
-        jump = f"wezterm cli activate-pane --pane-id {pane}"
+        jump = activate_command(pane)
     else:
         if pane:
             # Present but unvalidatable. Never rendered as a route: the id may now
@@ -2609,7 +2664,7 @@ def pane_for_maps(session_id, registry, pmap, records):
 
     A batch caller reads those three ONCE per run. `pane_for` re-reads them per call
     because its callers are one-shot; `flagged-rows.py` resolves ~17 rows a run, and
-    re-reading them cost 17 `wezterm cli list` spawns and 40.7 s of a 51 s run. The
+    re-reading them cost 17 pane-list reads and 40.7 s of a 51 s run. The
     import is not what cost that: measured 2026-11-17 at ~0.09 s per spawn, the time
     was the per-spawn I/O — one registry read and one pane list per child.
     """
@@ -2794,8 +2849,8 @@ def pane_read_refusal(subject="record can be proven live",
 
     `subject` and `consequence` are the only parts that differ between callers — the
     sentence itself is one definition, so a wording fix cannot leave a sibling asserting
-    the claim this exists to retire. `who-needs-my-help.py` and `manager-menu-footer.py`
-    both call this rather than carrying a copy.
+    the claim this exists to retire. `claude-wrapper who-needs-my-help` and the menu-footer consumer both call this rather than
+    carrying a copy.
     """
     kind = pane_read_failure()
     if kind == PANE_FAIL_TIMEOUT:
@@ -2852,7 +2907,7 @@ def pane_table_implausible(pmap, registry):
     if registry is None:
         return False
     # Cheapest test first: a pane table carrying no `tty_name` anywhere is not the
-    # shape `wezterm cli list --format json` emits, so the comparison cannot be made
+    # shape the wrapper pane list emits, so the comparison cannot be made
     # and the `ps` below would be spent to learn nothing.
     pane_ttys = {p.get("tty_name") for p in pmap.values() if p.get("tty_name")}
     if not pane_ttys:
@@ -2924,13 +2979,22 @@ def main():
             print("\t".join(ages_row(sid)))
         sys.exit(0)
     if a.jump:
-        sys.exit(subprocess.call(["wezterm", "cli", "activate-pane", "--pane-id", a.jump]))
+        try:
+            status, body = _wrapper_post(f"/api/1.0/panes/{a.jump}/activate", None, 20)
+        except Exception as exc:
+            print(f"❌ activate pane {a.jump} failed: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if status != 200:
+            print(f"❌ activate pane {a.jump} answered {status}: {body.strip()}",
+                  file=sys.stderr)
+            sys.exit(1)
+        sys.exit(0)
     if a.pane_for:
         sys.exit(pane_for(a.pane_for))
 
     # `wezterm_panes()` directly, not `panes()`: the latter folds a failed query into
     # `{}`, and every record below is filtered through `is_live()`, whose test is
-    # membership in this map. A failed `wezterm cli list` therefore drops *every*
+    # membership in this map. A failed pane list read therefore drops *every*
     # record and this command prints `Needs you (0)` / `Nothing needs you.` and exits
     # 0 — a confident clear fleet, certified by the success code, for a transport it
     # never reached. Measured 2026-09-25: with the mux socket unreachable the feed
@@ -3077,7 +3141,7 @@ def main():
         # in-process SDK headless worker holds no registry entry at all (this file's
         # own `current_session_name()` says so: "0 of 21 in the registry"), so a
         # `CLOSERS` section built from the registry alone still carried no row for
-        # exactly the sessions this channel exists for. `session-liveness.py --list`
+        # exactly the sessions this channel exists for. `liveness-oracle.py --list`
         # is the plugin's one reader over that store and lists endpoint-only rows
         # too, so it is the population source. Paid only here, inside the opt-in
         # section: the default render must not buy a subprocess and an HTTP read.

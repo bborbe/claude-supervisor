@@ -2,6 +2,7 @@
 description: Read-only fleet roster — every peer Claude Code session, its live status, and its vault task mapping. Zero side effects. Ends with a blocked-by-you jump list (waiting sessions + clickable jump links).
 allowed-tools:
   - ListAgents
+  - Bash(fleet-board:*)
   - Bash(python3:*)
   - Bash(wezterm cli list:*)
   - Bash(date:*)
@@ -17,10 +18,10 @@ This is NOT `/supervisor:worker-drive`. `/supervisor:worker-drive` = what should
 
 Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
-1. `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py` — **the board**. One row per live session, read through the plugin's single liveness reader (`scripts/session-liveness.py` — the registry **and** the heartbeat store, so a headless or cluster worker is a row rather than an omission), each classified into `running` / `idle` / `needs-input` / `problem`. It performs the whole join itself — registry, attention store, transcript ages and the vault task lookup — and **asserts its own coverage**: it exits non-zero rather than printing a table that silently omits a session, because a table that renders correctly and drops a row is the exact failure this board exists to prevent.
+1. `fleet-board` — **the board**, the Go binary (`cmd/fleet-board`, installed at `~/.local/bin/fleet-board` by `make install-fleet-board`; a plugin update does not install it). One row per live session, read through the plugin's single liveness reader (`scripts/liveness-oracle.py` — the registry **and** the heartbeat store, so a headless or cluster worker is a row rather than an omission), each classified into `running` / `idle` / `needs-input` / `problem`. It performs the whole join itself — registry, attention store, transcript ages and the vault task lookup — and **asserts its own coverage**: it exits non-zero rather than printing a table that silently omits a session, because a table that renders correctly and drops a row is the exact failure this board exists to prevent.
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-board.py --json \
+   fleet-board --json \
      | claude-wrapper box-table
    ```
 
@@ -33,7 +34,7 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 
    **No id column.** Key on the session id internally; the operator sees the name.
 
-   **The join is on the session id, not the name — and it now lives in `fleet-board.py`, not in prose here.** The board keys on the registry's `sessionId`; `claude-wrapper fleet-sessions` is a *lookup* (session id → task title), never the row set: measured 2026-09-21 it returns 2352 rows, every stamped task ever, so using it as a roster would render the table useless.
+   **The join is on the session id, not the name — and it now lives in `fleet-board`, not in prose here.** The board keys on the registry's `sessionId`; `claude-wrapper fleet-sessions` is a *lookup* (session id → task title), never the row set: measured 2026-09-21 it returns 2352 rows, every stamped task ever, so using it as a roster would render the table useless.
 
    **Why not the name.** The previous join was `ListAgents` name == `claude-wrapper fleet-sessions` `WORKING ON`, which holds only because `/rename <task title>` happens to make the two strings equal. Rename a session to anything else and the join silently drops it: its open gates stop appearing in the sweep while the session is alive and possibly blocked on an unanswered gate. Measured 2026-09-18 — the same name-match in `/supervisor:open` Step 2C spawned a **second** manager onto a live topic, and neither knew about the other. The session id is stable across `/rename`; verified 2026-09-18 on three sessions carrying `formerNames`, each holding one constant `sessionId` through every rename.
 
@@ -50,10 +51,10 @@ Pure snapshot, no mutation, no messages sent. Safe to run as often as you like.
 4. **Fallback: resolve the name across every vault when `claude-wrapper fleet-sessions` returns nothing for it.** `claude-wrapper fleet-sessions` only maps sessions that wrote a `claude_session_id:` stamp into a task file — plenty of sessions are working a task they never stamped, and those come back blank. Before writing `—` for a peer, resolve its `ListAgents` name through the sweep reader's own resolver:
 
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resolve-task-file.py" "$NAME" | cut -f2
+   "${CLAUDE_WRAPPER_BIN}" resolve-task-file "$NAME" --tsv | cut -f2
    ```
 
-   `scripts/resolve-task-file.py` is the **single home** of the name-based resolution rule — read it there rather than restating it. It searches **every configured vault**, `tasks_dir` before `goals_dir`, and resolves only on exactly one hit in the tier reached; a blank value means no resolution, and the peer renders `—`. ⚠️ **A value of `UNKNOWN` is not a blank and must not render `—`** — it means the vault list itself could not be read, so say that rather than reporting a peer as unowned. It is carried on **stdout** precisely so this pipeline sees it; the same reason also goes to stderr as `DEGRADED`. ⚠️ **A single-`$VAULT` loop used to sit here and carried the same false-*unowned* defect the sweep reader had** — a peer working a task in a sibling vault rendered `—` as though it were doing nothing. That is why this step was repointed rather than left as a second copy of the rule.
+   `claude-wrapper resolve-task-file` is the **single home** of the name-based resolution rule — read it there rather than restating it. It searches **every configured vault**, `tasks_dir` before `goals_dir`, and resolves only on exactly one hit in the tier reached; a blank value means no resolution, and the peer renders `—`. ⚠️ **A value of `UNKNOWN` is not a blank and must not render `—`** — it means the vault list itself could not be read, so say that rather than reporting a peer as unowned. It is carried on **stdout** precisely so this pipeline sees it; the same reason also goes to stderr as `DEGRADED`. ⚠️ **A single-`$VAULT` loop used to sit here and carried the same false-*unowned* defect the sweep reader had** — a peer working a task in a sibling vault rendered `—` as though it were doing nothing. That is why this step was repointed rather than left as a second copy of the rule.
 
    This is a **filename-keyword match in a known flat tree** — the documented narrow exception to "semantic search for discovery", not a discovery sweep. Do not `find`, do not fuzzy-match: exact `<name>.md` only. A near-miss is worse than a blank, because it attributes work to a peer that isn't doing it.
 
@@ -93,12 +94,12 @@ After the counts and one-source notes, emit a **blocked-by-you group** so the op
 
    ```text
    ⌛ Blocked by you (N waiting — waiting ≠ confirmed blocked; verify before acting)
-     1. <name> — <age> · jump: <jump-link.py PANEID>
-     2. <name> — <age> · jump: <jump-link.py PANEID>
-     Next blocker to jump to: <name> → <jump-link.py PANEID --label>
+     1. <name> — <age> · jump: <claude-wrapper jump-link PANEID>
+     2. <name> — <age> · jump: <claude-wrapper jump-link PANEID>
+     Next blocker to jump to: <name> → <claude-wrapper jump-link PANEID --label>
    ```
 
-   **Each `jump:` field is the one-line output of `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/jump-link.py <PANEID>` — never a hand-written URL, and never the token.** With the local fleet-jump server configured that is a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…` link the operator follows with **SHIFT+CMD+click** (the click is three keys, not one: inside a mouse-reporting TUI like Claude Code the modifier is what bypasses reporting, and WezTerm's own config documents this); without it the script prints the `/supervisor:jump <N>` command, so the row is always usable. **Never print a bare URL you built yourself** — the token lives in a 0600 file outside every repo, so a hand-written link is either broken or leaks the token into the repo. Emitting the link is a read-only act: printing a URL mutates nothing, which is what keeps this command inside its no-mutation contract.
+   **Each `jump:` field is the one-line output of `claude-wrapper jump-link <PANEID>` — never a hand-written URL, and never the token.** With the local fleet-jump server configured that is a clickable `http://127.0.0.1:1337/jump?pane=<N>&t=…` link the operator follows with **SHIFT+CMD+click** (the click is three keys, not one: inside a mouse-reporting TUI like Claude Code the modifier is what bypasses reporting, and WezTerm's own config documents this); without it the script prints the `/supervisor:jump <N>` command, so the row is always usable. **Never print a bare URL you built yourself** — the token lives in a 0600 file outside every repo, so a hand-written link is either broken or leaks the token into the repo. Emitting the link is a read-only act: printing a URL mutates nothing, which is what keeps this command inside its no-mutation contract.
 
    The link carries a pane id; **hand over a pane id, never a tab id** — a tab that moves windows is renumbered, so a handed-over `--tab-id` goes dead (measured 2026-09-18: three spawned workers routed as tabs 158/159/160 in window 0 became tabs 163/164/165 in window 2, and `activate-tab --tab-id 159` failed outright with *"could not determine which pane should be active"*, while `activate-pane --pane-id 239` worked immediately). Cross-window raise still needs Accessibility — no `activate-window` in wezterm CLI.
 

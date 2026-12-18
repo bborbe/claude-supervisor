@@ -2,22 +2,26 @@
 
 Captured from `scripts/liveness-oracle.py` before it is ported.
 
-## ⚠️ Read this before estimating the port
+## Scope — the merged script, both paths
 
-**`liveness-oracle.py` is a 227-line shim, not a script.** It loads the 1,822-line
-`session-liveness.py`, replaces that module's `check()` with one that asks the Go
-oracle endpoint, and hands the rest of the CLI — `--list`, `--list --json`, the
-`--endpoint` / `--dir` / `--heartbeat-dir` overrides — to the original `main()`.
-Its own docstring says PR 4 deletes both files and the suites then stub the wrapper
-endpoint directly.
+At `origin/master` `08a235679` (2026-12-16) `scripts/session-liveness.py` is **deleted**
+and `scripts/liveness-oracle.py` is the 1,948-line script carrying **both** paths:
 
-**Scope settled in the owning task: re-point, do not port `session-liveness.py`.**
-The Go subcommand serves the verdict path (`--check`) from the oracle. `--list` and
-`--list --json` stay on `session-liveness.py` and belong to whichever task ports that
-file. So this fixture pins the whole of what a re-point has to preserve, and nothing
-about `--list`.
+* `--check <id>` — the verdict path, which asks the wrapper's oracle endpoint
+  (`WRAPPER_LIVENESS_ORACLE_URL`) first and falls back to the store read only for an
+  `unknown` verdict.
+* `--list` / `--list --json` — the roster path, which reads the attention store's
+  `/api/1.0/session-heartbeat` and `/api/1.0/session-ledger` endpoints and the identity
+  registry (`--dir`).
 
-## Cases
+Both paths are in the owning task's scope, so the directory holds two fixture files:
+
+| file | path | cases |
+|---|---|---|
+| `fixtures.json` | `--check` | 5 |
+| `list-fixtures.json` | `--list`, `--list --json` | 5 |
+
+## `fixtures.json` — `--check` cases
 
 | case | exit | stream | stdout / stderr |
 |---|---|---|---|
@@ -27,7 +31,7 @@ about `--list`.
 | `ambiguous` | 3 | **stderr** | `AMBIGUOUS — 2 session ids match dddddddd — pass a longer id: …` |
 | `refusal-missing-check-value` | 2 | stderr | argparse usage |
 
-## ⚠️ Two traps the fixture exists to catch
+### ⚠️ Two traps the fixture exists to catch
 
 1. **The stream split.** Only `live` writes to **stdout**; every other verdict goes
    to **stderr**. A port that prints all verdicts to stdout passes a naive
@@ -37,17 +41,41 @@ about `--list`.
    reuses the `UNKNOWN` word. Mapping the message to an exit code instead of the
    state would produce 2 here.
 
-## The fixture oracle
+### The fixture oracle
 
 `capture.py` runs an in-process HTTP server that answers one row per known session and
 honours the `?session=` filter. Five rows: one `live`, one `not-live`, one
 `malformed`, and two sharing the `dddddddd` prefix so the 8-character `--check`
 exercises the ambiguous branch.
 
-The fallback path — an UNKNOWN oracle verdict delegating to `session-liveness.py`'s
-own store read — is **not** captured here. It cannot be made deterministic without a
-store fixture, and it is `session-liveness.py`'s behaviour rather than the shim's.
-A re-point that drops the fallback is a behaviour change and must say so in the PR.
+## `list-fixtures.json` — `--list` / `--list --json` cases
+
+Each case records its inputs beside its output: `heartbeat` (the
+`/api/1.0/session-heartbeat` rows), `ledger` (the `/api/1.0/session-ledger` rows) and
+`registry` (the identity-registry records written into `--dir`; `null` means the
+directory does not exist, so the missing default registry path is used).
+
+| case | exit | what it pins |
+|---|---|---|
+| `list` | 0 | human roster: `sessionId  where  name  [source]`, sorted by session id, with a `DEGRADED` mark on a registry-live row with no live heartbeat row; stderr `rows=3 registry_live=2 degraded=1` |
+| `list-json` | 0 | the same three rows as JSON — the shape `/supervisor:open` and `plugin-version-census` read |
+| `list-empty` | 0 | empty endpoint + empty registry: `no live sessions on the session-heartbeat endpoint` (a positive claim, still paying the coverage precondition) |
+| `list-json-empty` | 0 | the same as `[]` |
+| `list-refusal-missing-registry` | 2 | unreadable identity registry refuses the whole list with `UNKNOWN — …` on stderr |
+
+### ⚠️ What the `list` inputs pin
+
+* **The `alive` tri-state.** The live and stale registry records carry `pid: 1` and no
+  `procStart`, so `session-identity.py` reads `alive: None` — occupied but identity
+  cannot be proved — and `_list_payload` **includes** them (`alive is not False`). The
+  dead record's pid is held by no process, so it reads `alive: False` and is excluded.
+  A port that treats a missing `procStart` as death drops two rows.
+* **A registry-live session with no live heartbeat row is `degraded: true`, not
+  omitted** — `22222222-…` appears with `[none]  DEGRADED (no live heartbeat row)` and
+  `"state": "unstamped"`.
+* **An endpoint-only live row is listed too** — `44444444-…` (a cluster row, no
+  registry entry) renders with `age 12s` and `(no name)`.
+* **The counts line goes to stderr**, never stdout.
 
 ## Re-capture
 
@@ -55,4 +83,5 @@ A re-point that drops the fallback is a behaviour change and must say so in the 
 python3 -I testdata/livenessoracle/capture.py
 ```
 
-Expect exit 0 / 1 / 4 / 3 / 2 in that order.
+Expect the five `--check` exits 0 / 1 / 4 / 3 / 2, then the five `--list` exits
+0 / 0 / 0 / 0 / 2.

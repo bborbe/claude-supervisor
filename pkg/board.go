@@ -82,6 +82,10 @@ type BoardItem struct {
 	// this field, not `state`, is what says the card carries an answer.
 	AnsweredAt string `json:"answered_at"`
 	CreatedAt  string `json:"created_at"`
+	// AskedAt is the gate's own ask time, preferred over CreatedAt as the base of
+	// the store's manager-tier grace window. Absent on items pushed before the
+	// field existed.
+	AskedAt string `json:"asked_at,omitempty"`
 	// RequestID is the permission gate this card's answer settled — the wrapper's
 	// own request id, not the store's item id. The store stamps it on the
 	// open → answered transition from the answer body, so it is absent while the
@@ -287,6 +291,9 @@ func (s *boardStore) Answer(
 		if claimMismatchBody(respBody) {
 			return &claimMismatchError{body: respBody}
 		}
+		if managerTierAnswerGraceBody(respBody) {
+			return &managerTierAnswerGraceError{body: respBody}
+		}
 		if alreadyAnsweredBody(respBody) {
 			return nil
 		}
@@ -331,6 +338,34 @@ func claimMismatchBody(body []byte) bool {
 	}
 	reason, _ := details["reason"].(string)
 	return reason == ClaimMismatchReason
+}
+
+// managerTierAnswerGraceError reports that the store refused an answer with the
+// MANAGER_TIER_ANSWER_GRACE 409: the item is a manager-tier card answered inside
+// its grace window. It is a time-bounded refusal, not a terminal one, so the
+// caller may wait out the window and repost once.
+type managerTierAnswerGraceError struct{ body []byte }
+
+func (e *managerTierAnswerGraceError) Error() string {
+	return "answer refused: manager-tier answer inside the grace window"
+}
+
+// managerTierAnswerGraceBody reports whether a 409 body carries the store's
+// MANAGER_TIER_ANSWER_GRACE code (bborbe/attention-controller
+// ErrorCodeManagerTierAnswerGrace; the CLI path names the same code as
+// attentionanswer.StoreCodeManagerTierAnswerGrace) — the one 409 that is
+// time-bounded rather than terminal. Keyed on the code, so a VALIDATION_ERROR
+// body never gets the retry.
+func managerTierAnswerGraceBody(body []byte) bool {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return false
+	}
+	return parsed.Error.Code == "MANAGER_TIER_ANSWER_GRACE"
 }
 
 // alreadyAnsweredBody reports whether a 409 body carries the store's ALREADY_ANSWERED
@@ -643,6 +678,15 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		return nil
 	}
 	if session.Question == nil {
+		// ⚠️ A LIVE session that holds no park right now is not a gone park: it
+		// is between parks (a headless worker running a turn holds no Question).
+		// The answer is still deliverable by the headless arm, so record
+		// nothing and leave the card to it. Only an EXITED session has no park
+		// to come back to — that is the terminal park-gone this record exists
+		// for.
+		if session.State != StateExited {
+			return nil
+		}
 		// This process owns the session and it holds no park, so the park the
 		// card answers is gone. Record a terminal attempt before dropping the
 		// card: a silent drop is indistinguishable from an answer no carrier

@@ -151,5 +151,43 @@ class PollOnBoardFlagTest(unittest.TestCase):
                 self.assertEqual(store.board_calls, 1)
 
 
+class PollHeldCardTest(unittest.TestCase):
+    """A HELD card (state open + answered_at) is the operator's live answer
+    awaiting delivery — poll must print ANSWERED, not OPEN. A card reopened
+    after a failed delivery (answer_delivery failed_returned) stays OPEN."""
+
+    def test_held_card_prints_answered(self):
+        held = {
+            "item_id": STORE_ITEM_ID,
+            "state": "open",
+            "answered_at": "2026-12-17T18:43:11Z",
+            "answered_by": "operator",
+            "answered_client": {
+                "user_agent": "Mozilla/5.0",
+                "remote_addr": "127.0.0.1:1",
+                "automation": False,
+            },
+            "answer": {"kind": "option", "value": "run it"},
+            "target": "operator",
+        }
+        rc, text, store = poll(held, [])
+        self.assertEqual(rc, 0)
+        self.assertIn("ANSWERED: option: run it", text)
+        self.assertNotIn("OPEN", text.splitlines())
+
+    def test_reopened_card_prints_open(self):
+        reopened = {
+            "item_id": STORE_ITEM_ID,
+            "state": "open",
+            "answer_delivery": "failed_returned",
+            "answered_at": "2026-12-17T18:43:11Z",
+            "answered_by": "operator",
+            "target": "operator",
+        }
+        rc, text, store = poll(reopened, [{"item_id": STORE_ITEM_ID}])
+        self.assertEqual(rc, 0)
+        self.assertIn("OPEN", text.splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

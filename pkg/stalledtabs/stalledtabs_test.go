@@ -174,12 +174,6 @@ func (w *fakeWorld) run(
 				item = fmt.Sprintf("item-%d", w.counter)
 			}
 			return "ITEM_ID: " + item + "\nPOLL: python3 attention-ask.py poll " + item + "\n", "", 0, nil
-		case "poll":
-			poll, _ := w.control["poll"].(string)
-			if poll == "" {
-				poll = "OPEN"
-			}
-			return poll + "\n", "", 0, nil
 		}
 		return "", "", 2, nil
 	case "fake-holds.py":
@@ -188,6 +182,29 @@ func (w *fakeWorld) run(
 	default:
 		return "", "", 0, fmt.Errorf("unexpected child %q", name)
 	}
+}
+
+// dryRunRefusal is the in-process restart-worker --dry-run seam: it records the same
+// parity call the Python child produced so the captured fixture still compares, while
+// production runs the ported guard without spawning anything.
+func (w *fakeWorld) dryRunRefusal(_ context.Context, sessionID string) (string, int) {
+	w.calls = append(w.calls, parityCall{
+		Script: "restart", Argv: []string{sessionID, "--reason", "lapse", "--dry-run"},
+	})
+	spec, _ := w.control["restart"].(map[string]any)["dry"].(map[string]any)
+	return strings.Join(stringsOf(spec["out"]), "\n"), intOf(spec["rc"])
+}
+
+// pollCard is the in-process attention-ask poll seam: it records the same parity call
+// the Python child produced so the captured fixture still compares, while production
+// runs pkg/attentionaskpoll without spawning anything.
+func (w *fakeWorld) pollCard(_ context.Context, itemID string) string {
+	w.calls = append(w.calls, parityCall{Script: "ask", Argv: []string{"poll", itemID}})
+	poll, _ := w.control["poll"].(string)
+	if poll == "" {
+		poll = "OPEN"
+	}
+	return poll + "\n"
 }
 
 func stringsOf(value any) []string {
@@ -253,14 +270,15 @@ var _ = ginkgo.Describe("the ported leg", func() {
 
 			world := &fakeWorld{control: specs[0].control}
 			deps := Deps{
-				StateDir:     filepath.Join(root, "state"),
-				RestartPath:  restartPath,
-				AskPath:      askPath,
-				Wrapper:      restartPath,
-				HoldsCmd:     []string{holdsPath},
-				PythonBin:    "python3",
-				SnapshotPath: filepath.Join(root, "fleet-snapshot.json"),
-				Run:          world.run,
+				StateDir:      filepath.Join(root, "state"),
+				DryRunRefusal: world.dryRunRefusal,
+				AskPath:       askPath,
+				Wrapper:       restartPath,
+				HoldsCmd:      []string{holdsPath},
+				PythonBin:     "python3",
+				SnapshotPath:  filepath.Join(root, "fleet-snapshot.json"),
+				Run:           world.run,
+				PollCard:      world.pollCard,
 			}
 
 			for index, spec := range specs {

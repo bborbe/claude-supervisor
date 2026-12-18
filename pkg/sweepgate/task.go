@@ -171,7 +171,7 @@ func WikilinkTarget(entry string) string {
 // ⚠️ Applied to the FRONTMATTER side of a name comparison, and only that side.
 // DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
 // escape and is deliberately not unescaped — the same asymmetry
-// scripts/manager-predispatch.py states. A no-op for every name carrying no
+// claude-wrapper manager-predispatch states. A no-op for every name carrying no
 // `”`, which is every other name in the vault.
 func UnescapeApostrophes(name string) string {
 	return strings.ReplaceAll(name, "''", "'")
@@ -250,6 +250,12 @@ func ProgressHash(text string) string {
 // It is the human-readable half of the stall signal: ProgressHash says the
 // section has not moved, and this says what it last said — so an escalation can
 // quote the wait instead of only its hash.
+//
+// The returned line is cloned out of text. A substring of the page body shares
+// the body's backing array, so retaining the tail would pin the whole page body
+// in the flagged-tick row snapshot — measured 2026-12-15 on v0.499.0 (profile
+// 11:52:25, pid 81363): 29.93 MiB of retained task page bodies under the
+// snapshot cache's taskFields path, pinned by these tail substrings.
 func ProgressTail(text string) string {
 	body, ok := cutProgressSection(text)
 	if !ok {
@@ -258,7 +264,7 @@ func ProgressTail(text string) string {
 	lines := strings.Split(body, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
-			return trimmed
+			return strings.Clone(trimmed)
 		}
 	}
 	return ""

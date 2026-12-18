@@ -43,6 +43,116 @@
       "visible_is_dim": false
     }
   ],
+  "cli": [
+    {
+      "args": [
+        "--no-panes"
+      ],
+      "exit": 0,
+      "installed": {
+        "plugins": {
+          "supervisor@claude-supervisor": [
+            {
+              "installPath": "/c/supervisor/0.500.0"
+            }
+          ]
+        }
+      },
+      "markers": [
+        {
+          "mtime": 2000,
+          "pid": 1001,
+          "version": "0.500.0"
+        },
+        {
+          "mtime": 2000,
+          "pid": 1002,
+          "version": "0.490.0"
+        }
+      ],
+      "name": "cli-report",
+      "sessions": [
+        {
+          "name": "worker-a",
+          "pid": 1001,
+          "sessionId": "aaaaaaaa-0000-0000-0000-000000000001"
+        },
+        {
+          "name": "worker-b",
+          "pid": 1002,
+          "sessionId": "bbbbbbbb-0000-0000-0000-000000000002"
+        },
+        {
+          "name": "worker-c",
+          "pid": 1003,
+          "sessionId": "cccccccc-0000-0000-0000-000000000003"
+        }
+      ],
+      "stderr": "",
+      "stdout": "installed: 0.500.0 \u00b7 live: 3 \u00b7 stale: 1 \u00b7 unknown: 1\n  bbbbbbbb  loaded 0.490.0  worker-b  \u2014\n"
+    },
+    {
+      "args": [
+        "--json",
+        "--no-panes"
+      ],
+      "exit": 0,
+      "installed": {
+        "plugins": {
+          "supervisor@claude-supervisor": [
+            {
+              "installPath": "/c/supervisor/0.500.0"
+            }
+          ]
+        }
+      },
+      "markers": [
+        {
+          "mtime": 2000,
+          "pid": 1001,
+          "version": "0.500.0"
+        },
+        {
+          "mtime": 2000,
+          "pid": 1002,
+          "version": "0.490.0"
+        }
+      ],
+      "name": "cli-json",
+      "sessions": [
+        {
+          "name": "worker-a",
+          "pid": 1001,
+          "sessionId": "aaaaaaaa-0000-0000-0000-000000000001"
+        },
+        {
+          "name": "worker-b",
+          "pid": 1002,
+          "sessionId": "bbbbbbbb-0000-0000-0000-000000000002"
+        },
+        {
+          "name": "worker-c",
+          "pid": 1003,
+          "sessionId": "cccccccc-0000-0000-0000-000000000003"
+        }
+      ],
+      "stderr": "",
+      "stdout": "{\n  \"installed\": \"0.500.0\",\n  \"rows\": [\n    {\n      \"session_id\": \"bbbbbbbb-0000-0000-0000-000000000002\",\n      \"sid8\": \"bbbbbbbb\",\n      \"name\": \"worker-b\",\n      \"pid\": 1002,\n      \"loaded\": \"0.490.0\",\n      \"marker_mtime\": 2000.0,\n      \"state\": \"stale\"\n    },\n    {\n      \"session_id\": \"cccccccc-0000-0000-0000-000000000003\",\n      \"sid8\": \"cccccccc\",\n      \"name\": \"worker-c\",\n      \"pid\": 1003,\n      \"loaded\": null,\n      \"marker_mtime\": null,\n      \"state\": \"unknown\"\n    },\n    {\n      \"session_id\": \"aaaaaaaa-0000-0000-0000-000000000001\",\n      \"sid8\": \"aaaaaaaa\",\n      \"name\": \"worker-a\",\n      \"pid\": 1001,\n      \"loaded\": \"0.500.0\",\n      \"marker_mtime\": 2000.0,\n      \"state\": \"current\"\n    }\n  ]\n}\n"
+    },
+    {
+      "args": [
+        "--reload",
+        "--no-panes"
+      ],
+      "exit": 2,
+      "installed": null,
+      "markers": [],
+      "name": "cli-refusal-reload-no-panes",
+      "sessions": null,
+      "stderr": "--reload needs pane resolution; --no-panes disables it\n",
+      "stdout": ""
+    }
+  ],
   "installed": [
     {
       "body": {

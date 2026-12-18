@@ -179,6 +179,10 @@ type RosterToolServer struct {
 	// Now bounds the pane-send readiness and confirmation polls. Nil falls back to
 	// the system clock, which is what a test wants to override.
 	Now libtime.CurrentDateTimeGetter
+	// Sleep waits d or until ctx is done, reporting false when the context ended
+	// first. Nil uses a real timer; a test injects a fake so the 120 s
+	// manager-tier grace wait runs on a fake clock without sleeping.
+	Sleep func(ctx context.Context, d time.Duration) bool
 	// Caps enforces the fleet-wide worker cap, manager cap and start rate before
 	// a local spawn — tab or headless — creates anything. Nil disables
 	// enforcement, which is correct only for a unit test; the daemon always wires
@@ -234,13 +238,12 @@ type RosterToolServer struct {
 	// same sentence for a refused park and one that reached nobody. Nil records
 	// nothing; the refusal text is unaffected.
 	TierRefusalRecorder RefusalRecorder
-	// AnswerTierScript is claude-supervisor's answer-tier.py
-	// (DefaultAnswerTierScript). answer_permission records which manager tier must
-	// answer a worker's park and whether the caller is that tier. Empty disables
-	// the observation — the answer still lands, it is just not compared against the
-	// expected tier. ⚠️ It is deliberately NOT a gate: refusing the spawner without
-	// a delivery path would strand the worker on the 15-minute deny.
-	AnswerTierScript string
+	// AnswerTier records which manager tier must answer a worker's park and
+	// whether the caller is that tier. Nil disables the observation — the answer
+	// still lands, it is just not compared against the expected tier. ⚠️ It is
+	// deliberately NOT a gate: refusing the spawner without a delivery path would
+	// strand the worker on the 15-minute deny.
+	AnswerTier AnswerTierResolver
 	// Runner runs the `vault-cli` bind of a spawned session to its task. Nil means
 	// a task-bearing spawn reports a failed bind and writes nothing — the correct
 	// degradation for a daemon started without a runner.

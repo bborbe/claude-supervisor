@@ -324,7 +324,7 @@ class CloserGateLintTest(unittest.TestCase):
         # ⚠️ One case per verb the guard's OWN predicate names, read from the loaded module
         # — so a copy of the verb list that drifts from the guard cannot pass this.
         guard = self.mod._manager_guard()
-        self.assertIsNotNone(guard, "manager-menu-guard.py must load beside the lint")
+        self.assertIsNotNone(guard, "claude-wrapper manager-menu-guard must answer beside the lint")
         self.assertTrue(guard.MANAGER_VERBS)
         for verb in guard.MANAGER_VERBS:
             with self.subTest(verb=verb):
@@ -932,9 +932,9 @@ class CloserGateLintTest(unittest.TestCase):
         # § Async State Closer REQUIRES — decided the outcome. The probe is re-runnable
         # after the session ends, which is the closer contract's own test.
         for body in (
-            "⏰ Ends:   `session-liveness.py --check 345a6131-f063-45bf-a2fb-7caba6718425`"
+            "⏰ Ends:   `liveness-oracle.py --check 345a6131-f063-45bf-a2fb-7caba6718425`"
             " reads LIVE (background shell bnu7e6xx6)",
-            "⏰ Ends:   `session-liveness.py --check` reads LIVE for"
+            "⏰ Ends:   `liveness-oracle.py --check` reads LIVE for"
             " `345a6131-f063-45bf-a2fb-7caba6718425` and"
             " `49b471f1-a8a6-48b0-b2b2-14b9cb2437e3` (background shell bnu7e6xx6)",
         ):
@@ -944,13 +944,13 @@ class CloserGateLintTest(unittest.TestCase):
         # probe AND a full uuid, so either half alone still blocks.
         for body in (
             # an 8-char prefix is not re-probeable (`/supervisor:open` refuses it)
-            "⏰ Ends:   `session-liveness.py --check 345a6131` reads LIVE"
+            "⏰ Ends:   `liveness-oracle.py --check 345a6131` reads LIVE"
             " (background shell bnu7e6xx6)",
             # the same uuid against a non-probe script
             "⏰ Ends:   `foo.py --check 345a6131-f063-45bf-a2fb-7caba6718425` reads LIVE"
             " (background shell bnu7e6xx6)",
             # the probe with no id at all
-            "⏰ Ends:   `session-liveness.py --check` reads LIVE"
+            "⏰ Ends:   `liveness-oracle.py --check` reads LIVE"
             " (background shell bnu7e6xx6)",
             # a uuid with no probe name
             "⏰ Ends:   345a6131-f063-45bf-a2fb-7caba6718425 is the id"
@@ -1184,8 +1184,10 @@ class CloserGateLintTest(unittest.TestCase):
         # `…-15:30`). The assertion is two-sided by construction: each value must be
         # parser-accepted AND lint-cleared, so an entry the parser rejects fails here
         # rather than silently widening the gate.
+        # The parser is `claude-wrapper defer-date` now; `leaf-port.py` is its client, so
+        # this still compares the real parser against the lint rather than a copy.
         spec = importlib.util.spec_from_file_location(
-            "defer_date", os.path.join(os.path.dirname(_HERE), "defer-date.py"))
+            "leaf_port", os.path.join(os.path.dirname(_HERE), "leaf-port.py"))
         defer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(defer)
         sample = (
@@ -1205,7 +1207,7 @@ class CloserGateLintTest(unittest.TestCase):
         )
         for value in sample:
             with self.subTest(value=value):
-                _parsed, reason = defer.parse_defer_date(value)
+                _parsed, reason = defer.parse_defer_date(value)  # leaf-port → the Go parser
                 self.assertIsNone(reason, f"{value!r} is not parser-accepted — fix the sample")
                 self.assertIsNone(
                     self.mod.session_bound_class(

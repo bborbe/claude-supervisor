@@ -15,9 +15,9 @@ error.
 | | |
 |---|---|
 | Eligible rows | vault-api's list projection, filtered by `flag=true&status=in_progress&due=now` |
-| Per-row enrichment | vault-api's record endpoint (`role`, `mode`, `flag_set_by`, `defer_date`, `blocked_by`) |
+| Per-row enrichment | vault-api's typed list projection (`role`, `mode`, `flag_set_by`, `cwd`, `defer_date`, `blocked_by`, `managed_by`, `goals`, `phase`, `running_set`); the record endpoint is read for the task body alone (ProgressHash, Met, progress tail) |
 | Branch + provenance rules | `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_branch.go`, `pkg/flagged_refused.go` |
-| Read cost | one list request + one record read per eligible task |
+| Read cost | one list request per kind + one record body read per eligible task |
 | Ownership | vault-api owns the index; claude-wrapper owns the rules |
 
 The tick bounds the read with a timeout (`predicateTimeout`, 25 minutes) and
@@ -78,7 +78,7 @@ reads; everything else is ignored.
 | `blocked_by` | Unresolved blockers, as a list | A non-empty list skips the row |
 | `refused` | The provenance verdicts this source computed | A non-empty list refuses the row |
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
-| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
+| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. vault-api **serves** the `running=true` list filter — measured 2026-12-14: `GET /api/v1/tasks?running=true` answers `200` in 10.9 ms with 150 items, all `running: true`, against 54.7 MB for the unfiltered list — so the source asks for it directly (`ListRunning`). The client falls back to filtering the unfiltered list (`runningFromFullList`) **only** when vault-api answers `400 unknown_filter`; a timeout, a 5xx or a transport error is a fault and is surfaced, never converted into a full download |
 
 **Every kind — task, goal and topic — is held by `running: false` alone.** The
 `.stopped` marker read is gone from the tick and from the by-name open:
@@ -90,9 +90,11 @@ reads; everything else is ignored.
 - `pkg/open_park.go`'s `Park` reads the page's `running: false`, then the
   `.sleeping` marker, then `defer_date`. It reads no marker file.
 
-Presence comes from vault-api on both paths: a task's from its record endpoint's
-raw frontmatter, a goal's or topic's from the list projection's `running_set`
-(vault-api, the release carrying `running_set`). `RunningSet` is what makes the hold safe — an absent
+Presence comes from vault-api's typed list projection on every kind: `running_set`
+is served on `GoalItem` / `TopicItem` and, since vault-api v0.84.0, on `TaskItem`
+too, so a task's presence is read from its list row like a goal's or topic's (a
+vault-api older than v0.84.0 omits `running_set` on task rows, so a task reads
+`RunningSet == false` there). `RunningSet` is what makes the hold safe — an absent
 `running` key is not a stand-down, so a newly flagged row still opens.
 
 So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
@@ -218,9 +220,9 @@ hold's population is a row the operator has not flagged.
 An operator-flagged `todo` row carrying a future `defer_date` holds as `deferred`
 rather than as the inbox — the row is already decided, so the date outranks it.
 
-**Goals and topics carry their phase too.** It is read off the list projection
-(vault-api serves `phase` on `GoalItem` / `TopicItem`; it is decoded into
-`VaultAPIRow.Phase`), while a task's comes from its record endpoint. An
+**Goals and topics carry their phase too.** It is read off the typed list
+projection on every kind (vault-api serves `phase` on `TaskItem`, `GoalItem` and
+`TopicItem`; it is decoded into `VaultAPIRow.Phase`). An
 operator-flagged goal or topic below `execution` is **opened**, never held for
 its phase — its manager runs the `planning → execution` gate itself
 (claude-supervisor `docs/subject-resolution.md` § The phase precondition). A goal
@@ -323,9 +325,9 @@ Its candidate set is `ClosableRowSource.ClosableRows` — every task, goal or
 topic whose page is at `status: hold`, or `in_progress` with a `defer_date` more
 than `DeferredAutoCloseFloor` (15 minutes) out, and whose recorded session is
 LIVE. A row with no recorded session, or one whose session already ended, is not
-offered a close. A task's own `defer_date` is read from its record endpoint and
-inherits its parent goal's date when it has none, exactly as the reopen decision
-reads it.
+offered a close. A task's own `defer_date` is read from the typed list projection,
+like every other kind's, and inherits its parent goal's date when it has none,
+exactly as the reopen decision reads it.
 
 Each candidate is closed through `Stopper.CloseGuarded` — the Stop endpoint's
 close step alone, with the same guards and refusal tokens, and **without** the

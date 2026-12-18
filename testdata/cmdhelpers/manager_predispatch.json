@@ -1,0 +1,2574 @@
+{
+  "cases": [
+    {
+      "name": "usage missing subject",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                           --print | --save | --write-tracked |\n                           --write-buckets | --write-verdicts |\n                           --content-keys | --predicate | --write-payload |\n                           --compare-tracked | --blocked-verdicts |\n                           --staged-divergence) [--heal] [--payload PATH]\n                           [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: the following arguments are required: --subject\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "usage missing vault",
+      "argv": [
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                           --print | --save | --write-tracked |\n                           --write-buckets | --write-verdicts |\n                           --content-keys | --predicate | --write-payload |\n                           --compare-tracked | --blocked-verdicts |\n                           --staged-divergence) [--heal] [--payload PATH]\n                           [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: the following arguments are required: --vault\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "usage no mode",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                           --print | --save | --write-tracked |\n                           --write-buckets | --write-verdicts |\n                           --content-keys | --predicate | --write-payload |\n                           --compare-tracked | --blocked-verdicts |\n                           --staged-divergence) [--heal] [--payload PATH]\n                           [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: one of the arguments --check --print --save --write-tracked --write-buckets --write-verdicts --content-keys --predicate --write-payload --compare-tracked --blocked-verdicts --staged-divergence is required\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "usage two modes",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--content-keys",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "usage: manager-predispatch [-h] --subject SUBJECT --vault VAULT (--check |\n                           --print | --save | --write-tracked |\n                           --write-buckets | --write-verdicts |\n                           --content-keys | --predicate | --write-payload |\n                           --compare-tracked | --blocked-verdicts |\n                           --staged-divergence) [--heal] [--payload PATH]\n                           [--buckets BUCKETS] [--runbook RUNBOOK]\nmanager-predispatch: error: argument --write-tracked: not allowed with argument --content-keys\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "vault relative path is a usage error",
+      "argv": [
+        "--vault",
+        "vault",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "--vault must be an absolute path: 'vault' — a relative path (a vault NAME included) resolves against the caller's cwd, so the same call gates a different tree depending on where it runs\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "vault missing directory is a usage error",
+      "argv": [
+        "--vault",
+        "<ROOT>/nope",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "--vault is not a directory: '<ROOT>/nope'\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "vault file is a usage error",
+      "argv": [
+        "--vault",
+        "<ROOT>/not-a-dir",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "not-a-dir": "x"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "--vault is not a directory: '<ROOT>/not-a-dir'\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "vault without markers is a usage error",
+      "argv": [
+        "--vault",
+        "<ROOT>/plain",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [
+        "plain"
+      ],
+      "stdout": "",
+      "stderr": "--vault is not a vault root: '<ROOT>/plain' — it holds no '24 Goals' or '23 Topics'\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "heal without compare-tracked is a usage error",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--heal",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "--heal requires --compare-tracked\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "content-keys excludes the four tick fields with their blocks",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "<ROOT>/rows/Row.md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "rows/Row.md": "---\nstatus: in_progress\nphase: execution\nmode: interactive\nlast_auto_resume: 2026-01-01\nclaude_session_id: abc-123\nmetrics_sessions:\n    - session_id: one\n    - session_id: two\ngoals:\n    - '[[Goal One]]'\nassignee: manager\n---\n\nbody\n"
+      },
+      "dirs": [],
+      "stdout": "39eba9411bdd0a5a\t<ROOT>/rows/Row.md\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {}
+    },
+    {
+      "name": "content-keys keeps input order and trims paths",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "\n  <ROOT>/rows/A.md  \n\n<ROOT>/rows/B.md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "rows/A.md": "---\nstatus: next\n---\n",
+        "rows/B.md": "---\nstatus: done\n---\n"
+      },
+      "dirs": [],
+      "stdout": "18e9fdf682354b8c\t<ROOT>/rows/A.md\n2ea502a49479c38b\t<ROOT>/rows/B.md\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {}
+    },
+    {
+      "name": "content-keys blank line ends an excluded block",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "<ROOT>/rows/Blank.md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "rows/Blank.md": "---\nmetrics_sessions:\n    - session_id: one\n\n    - session_id: kept\nstatus: next\n---\n"
+      },
+      "dirs": [],
+      "stdout": "255b0fdf8cad4b9a\t<ROOT>/rows/Blank.md\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {}
+    },
+    {
+      "name": "content-keys reports an unreadable path and exits 2",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "<ROOT>/rows/A.md\n<ROOT>/rows/Missing.md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "rows/A.md": "---\nstatus: next\n---\n"
+      },
+      "dirs": [],
+      "stdout": "18e9fdf682354b8c\t<ROOT>/rows/A.md\n",
+      "stderr": "UNREADABLE: <ROOT>/rows/Missing.md: [Errno 2] No such file or directory: '<ROOT>/rows/Missing.md'\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "content-keys reports a directory path unreadable",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--content-keys"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "<ROOT>/rows/Dir.md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [
+        "rows/Dir.md"
+      ],
+      "stdout": "",
+      "stderr": "UNREADABLE: <ROOT>/rows/Dir.md: [Errno 21] Is a directory: '<ROOT>/rows/Dir.md'\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-tracked writes the bare stems and prints the path",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "Alpha Task\nBeta Task\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.tracked.txt\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.tracked.txt": "Alpha Task\nBeta Task\n"
+      }
+    },
+    {
+      "name": "write-tracked normalises suffixes, paths and duplicates",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "25 Tasks/Alpha Task.md\nAlpha Task\nbeta task.md\nBeta Task\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.tracked.txt\n",
+      "stderr": "note: normalised 2 tracked-set line(s) to the bare stem: '25 Tasks/Alpha Task.md' → 'Alpha Task' · 'beta task.md' → 'beta task'\n",
+      "exit": 0,
+      "after": {
+        "state/goal-one.tracked.txt": "Alpha Task\nbeta task\nBeta Task\n"
+      }
+    },
+    {
+      "name": "write-tracked truncates the normalisation note past ten",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "Task 0.md\nTask 1.md\nTask 2.md\nTask 3.md\nTask 4.md\nTask 5.md\nTask 6.md\nTask 7.md\nTask 8.md\nTask 9.md\nTask 10.md\nTask 11.md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.tracked.txt\n",
+      "stderr": "note: normalised 12 tracked-set line(s) to the bare stem: 'Task 0.md' → 'Task 0' · 'Task 1.md' → 'Task 1' · 'Task 2.md' → 'Task 2' · 'Task 3.md' → 'Task 3' · 'Task 4.md' → 'Task 4' · 'Task 5.md' → 'Task 5' · 'Task 6.md' → 'Task 6' · 'Task 7.md' → 'Task 7' · 'Task 8.md' → 'Task 8' · 'Task 9.md' → 'Task 9' · … and 2 more\n",
+      "exit": 0,
+      "after": {
+        "state/goal-one.tracked.txt": "Task 0\nTask 1\nTask 2\nTask 3\nTask 4\nTask 5\nTask 6\nTask 7\nTask 8\nTask 9\nTask 10\nTask 11\n"
+      }
+    },
+    {
+      "name": "write-tracked refuses an empty set and leaves the previous file",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "\n   \n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Previous\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write an empty tracked set: nothing on stdin, so the previous file is left unchanged.\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.tracked.txt": "Previous\n"
+      }
+    },
+    {
+      "name": "write-tracked refuses a set that normalises away",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": ".md\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Previous\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write an empty tracked set: every name on stdin normalised away, so the previous file is left unchanged.\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.tracked.txt": "Previous\n"
+      }
+    },
+    {
+      "name": "write-tracked keys the file on the subject slug",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Some Subject!",
+        "--write-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "Alpha Task\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/some-subject.tracked.txt\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/some-subject.tracked.txt": "Alpha Task\n"
+      }
+    },
+    {
+      "name": "write-buckets accepts a complete declared classification",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Beta Task\"], \"ready-to-start\": [\"Alpha Task\"], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.buckets.json\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.buckets.json": "{\n  \"backlog\": [],\n  \"blocked-upstream\": [],\n  \"close-me\": [],\n  \"done\": [\n    \"Beta Task\"\n  ],\n  \"hold\": [],\n  \"orphaned\": [],\n  \"parked-on-unregistered-gate\": [],\n  \"progressing\": [],\n  \"ready-to-start\": [\n    \"Alpha Task\"\n  ],\n  \"stuck\": [],\n  \"waiting-approval\": [],\n  \"waiting-on-human\": [],\n  \"\\ud83d\\udc64 YOURS\": []\n}"
+      }
+    },
+    {
+      "name": "write-buckets accepts empty buckets beside a populated one",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": [\"Alpha Task\"], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.buckets.json\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.buckets.json": "{\n  \"backlog\": [],\n  \"blocked-upstream\": [],\n  \"close-me\": [],\n  \"done\": [],\n  \"hold\": [],\n  \"orphaned\": [],\n  \"parked-on-unregistered-gate\": [],\n  \"progressing\": [\n    \"Alpha Task\"\n  ],\n  \"ready-to-start\": [],\n  \"stuck\": [],\n  \"waiting-approval\": [],\n  \"waiting-on-human\": [],\n  \"\\ud83d\\udc64 YOURS\": []\n}"
+      }
+    },
+    {
+      "name": "write-buckets refuses invalid JSON",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "not json",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "bucket sets must be JSON: Expecting value: line 1 column 1 (char 0)\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses an empty object",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "bucket sets must be a non-empty JSON object\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses a count where names are required",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": 5}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "bucket 'progressing' must map to a list of names\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses an all-empty set",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"done\": []}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "bucket set maps every bucket to an empty list — a non-empty tracked set always populates at least one bucket, so this is the shape a broken parse produces rather than a quiet tick\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses an undeclared key",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": [], \"orphan\": [\"Alpha Task\"]}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "bucket set carries keys the runbook does not declare: 'orphan' — declared: backlog, blocked-upstream, close-me, done, hold, orphaned, parked-on-unregistered-gate, progressing, ready-to-start, stuck, waiting-approval, waiting-on-human, 👤 YOURS\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses a missing declared bucket",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": [\"Alpha Task\"], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "bucket set omits buckets the runbook declares: 'done' — every declared bucket must appear, mapped to its names or to an empty list\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses a vault with no runbook",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Alpha Task\"], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "no bucket declaration found under '<ROOT>/vault' — expected one of '65 Runbooks/Manager Session.md', '70 Runbooks/Manager Session.md'; pass --runbook <path>\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets refuses an unparseable declaration",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Alpha Task\"], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "# Runbook\n\nNo declaration here.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "could not parse the bucket set from '<ROOT>/vault/65 Runbooks/Manager Session.md' — expected a parenthesised, `/`-separated run on the 'Step 4 — Classify into the full bucket set' line\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-buckets reads the --runbook override",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-buckets",
+        "--runbook",
+        "<ROOT>/other.md"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"alpha\": [\"A\"], \"beta\": [], \"gamma\": [\"B\"]}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "other.md": "# Other\n\nStep 4 — Classify into the full bucket set ( alpha / beta ):\n\n- **Non-bucket dispositions — `gamma`.**\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.buckets.json\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.buckets.json": "{\n  \"alpha\": [\n    \"A\"\n  ],\n  \"beta\": [],\n  \"gamma\": [\n    \"B\"\n  ]\n}"
+      }
+    },
+    {
+      "name": "write-verdicts writes the cache and prints its path",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"score\": null, \"content_key\": \"aaaa1111bbbb2222\"}, \"Beta Task\": {\"verdict\": \"unfixable\", \"score\": 3, \"content_key\": \"cccc3333dddd4444\", \"reason\": \"needs a human\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"content_key\": \"aaaa1111bbbb2222\",\n    \"score\": null,\n    \"verdict\": \"blocked\"\n  },\n  \"Beta Task\": {\n    \"content_key\": \"cccc3333dddd4444\",\n    \"reason\": \"needs a human\",\n    \"score\": 3,\n    \"verdict\": \"unfixable\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts refuses invalid JSON",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{oops",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "verdicts must be JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses a non-object payload",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "[]",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: verdicts must be a non-empty JSON object\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses an empty cache",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: verdicts must be a non-empty JSON object\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses an entry with no content_key",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"score\": null}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' must carry a non-blank content_key\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses an entry with no verdict",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' must carry a non-blank verdict\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses a needs-you entry with no reason",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"needs-you\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' is 'needs-you' and must carry a non-blank reason — the auditor's own words are what the operator is handed\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses a blank reason on a verdict that needs one",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"reframe\", \"content_key\": \"k\", \"reason\": \"  \"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' is 'reframe' and must carry a non-blank reason — the auditor's own words are what the operator is handed\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses a non-string reason",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"k\", \"reason\": 5}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' reason must be a string when present\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses a bool score",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"k\", \"score\": true}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' score must be an integer or null\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses a float score",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"k\", \"score\": 1.5}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' score must be an integer or null\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts grandfathers an unchanged reasonless entry",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"needs-you\", \"content_key\": \"samekey\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"verdict\": \"needs-you\",\n    \"content_key\": \"samekey\"\n  }\n}"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "note: carrying 'Alpha Task' forward with no reason — its stored content_key is unchanged, so there is no audit to re-derive the auditor's words from\n",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"content_key\": \"samekey\",\n    \"verdict\": \"needs-you\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts refuses a needs-you entry once its content_key moves",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"needs-you\", \"content_key\": \"newkey\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"verdict\": \"needs-you\",\n    \"content_key\": \"oldkey\"\n  }\n}"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' is 'needs-you' and must carry a non-blank reason — the auditor's own words are what the operator is handed\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"verdict\": \"needs-you\",\n    \"content_key\": \"oldkey\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts refuses a key carrying the abbreviation marker",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha\\u2026Task\": {\"verdict\": \"blocked\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha…Task' carries the abbreviation marker '…' — a name rendered short is not a name, and guessing its remainder is what stored stale titles; read the row's own title and re-send it\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts stores a resolvable name under the file's own title",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"alpha task\": {\"verdict\": \"blocked\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"content_key\": \"k\",\n    \"verdict\": \"blocked\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts names the re-keyed title on a refusal",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"alpha task\": {\"verdict\": \"needs-you\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' is 'needs-you' and must carry a non-blank reason — the auditor's own words are what the operator is handed\n  (keys re-keyed onto the task files' own titles: 'Alpha Task' ← 'alpha task')\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts refuses two keys that resolve to one row",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"alpha task\": {\"verdict\": \"blocked\", \"content_key\": \"a\"}, \"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"b\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: 'Alpha Task' and 'alpha task' both name 'Alpha Task' — one row cannot carry two verdicts\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "write-verdicts strips a suffix from an unresolvable name",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Missing.md\": {\"verdict\": \"blocked\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Missing\": {\n    \"content_key\": \"k\",\n    \"verdict\": \"blocked\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts tolerates a two-spelling stored cache and names the drop",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"needs-you\", \"content_key\": \"samekey\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.verdicts.json": "{\"alpha task\": {\"verdict\": \"needs-you\", \"content_key\": \"samekey\"}, \"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"other\"}}"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "note: stored cache holds 'alpha task' and 'Alpha Task', both naming 'Alpha Task' — keeping 'alpha task'; if that is not the entry this payload matches, the write is refused for a missing reason\nnote: carrying 'Alpha Task' forward with no reason — its stored content_key is unchanged, so there is no audit to re-derive the auditor's words from\n",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"content_key\": \"samekey\",\n    \"verdict\": \"needs-you\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts notes an unreadable tasks dir",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "note: cannot read <ROOT>/vault/25 Tasks (No such file or directory) — every verdict name is stored as sent, unnormalised\n",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"content_key\": \"k\",\n    \"verdict\": \"blocked\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts notes an empty tasks dir",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"k\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n"
+      },
+      "dirs": [
+        "vault/25 Tasks"
+      ],
+      "stdout": "<ROOT>/state/goal-one.verdicts.json\n",
+      "stderr": "note: <ROOT>/vault/25 Tasks is empty — every verdict name is stored as sent, unnormalised\n",
+      "exit": 0,
+      "after": {
+        "state/goal-one.verdicts.json": "{\n  \"Alpha Task\": {\n    \"content_key\": \"k\",\n    \"verdict\": \"blocked\"\n  }\n}"
+      }
+    },
+    {
+      "name": "write-verdicts refusal leaves the previous cache untouched",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "{\"Alpha Task\": {\"verdict\": \"needs-you\", \"content_key\": \"bad\"}}",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.verdicts.json": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"good\"}}"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write these verdicts: entry 'Alpha Task' is 'needs-you' and must carry a non-blank reason — the auditor's own words are what the operator is handed\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.verdicts.json": "{\"Alpha Task\": {\"verdict\": \"blocked\", \"content_key\": \"good\"}}"
+      }
+    },
+    {
+      "name": "write-payload writes the table and prints its path",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-payload"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "┌ Table ┐\n│ Alpha Task │\n└────────────┘\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Alpha Task\nBeta Task\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.table\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.table": "┌ Table ┐\n│ Alpha Task │\n└────────────┘\n",
+        "state/goal-one.tracked.txt": "Alpha Task\nBeta Task\n"
+      }
+    },
+    {
+      "name": "write-payload strips OSC 8 hyperlinks",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-payload"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "row \u001b]8;;https://x\u001b\\Alpha Task\u001b]8;;\u001b\\ end\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Alpha Task\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.table\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.table": "row Alpha Task end\n",
+        "state/goal-one.tracked.txt": "Alpha Task\n"
+      }
+    },
+    {
+      "name": "write-payload refuses an empty table and leaves the previous file",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-payload"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "  \n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "Previous table\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "refusing to write an empty payload: nothing on stdin, so the previous file is left unchanged.\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.table": "Previous table\n"
+      }
+    },
+    {
+      "name": "write-payload refuses a table sharing no name with the staged set",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-payload"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "│ Other Subject Row │\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Alpha Task\n",
+        "state/goal-one.table": "Previous table\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "⛔ refusing to write a payload that shares no name with the staged tracked set for 'Goal One': the table belongs to another subject. The previous payload is left unchanged.\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.table": "Previous table\n",
+        "state/goal-one.tracked.txt": "Alpha Task\n"
+      }
+    },
+    {
+      "name": "write-payload is unpoliced without a staged tracked set",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-payload"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "│ Other Subject Row │\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.table\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.table": "│ Other Subject Row │\n"
+      }
+    },
+    {
+      "name": "write-payload accepts an elided long name by prefix",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--write-payload"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "│ A Very Long Task Nam… │\n",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "A Very Long Task Name That Exceeds Twenty Characters\n"
+      },
+      "dirs": [],
+      "stdout": "<ROOT>/state/goal-one.table\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.table": "│ A Very Long Task Nam… │\n",
+        "state/goal-one.tracked.txt": "A Very Long Task Name That Exceeds Twenty Characters\n"
+      }
+    },
+    {
+      "name": "compare-tracked reports identical memberships",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 1 names · gate 1 names\n  memberships identical\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\n"
+      }
+    },
+    {
+      "name": "compare-tracked --heal reports complete on identical memberships",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked",
+        "--heal"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 1 names · gate 1 names\n  memberships identical\n✅ TRACKED complete — 1 names, missing 0, extra 0\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\n"
+      }
+    },
+    {
+      "name": "compare-tracked renders the healthy asymmetry without a warning",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Topic One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/topic-one.tracked.txt": "Goal One\nGoal Two\n",
+        "sweep-gate-loop/vault/topic-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 2 names · gate 1 names\n  reading: caller-only 1 · gate-only 0 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n✅ COMPARE healthy — caller-only is within the 2 declared member(s) and gate-only is empty — the known healthy asymmetry, not a divergence\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/topic-one.tracked.txt": "Goal One\nGoal Two\n"
+      }
+    },
+    {
+      "name": "compare-tracked reports caller-scan-suspect and exits 10",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Topic One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/topic-one.tracked.txt": "Goal One\n",
+        "sweep-gate-loop/vault/topic-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {}, \"Goal Two\": {}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 1 names · gate 2 names\n  reading: caller-only 0 · gate-only 1 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n⚠️ DIVERGENCE (caller-scan-suspect): the caller carries nothing beyond the declared membership while the gate carries names it lacks — the caller's scan is the side more likely wrong: it dropped something\n  gate-only: Goal Two\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/topic-one.tracked.txt": "Goal One\n"
+      }
+    },
+    {
+      "name": "compare-tracked --heal refreshes a strict subset",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Topic One",
+        "--compare-tracked",
+        "--heal"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/topic-one.tracked.txt": "Goal One\n",
+        "sweep-gate-loop/vault/topic-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {}, \"Goal Two\": {}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 1 names · gate 2 names\n  reading: caller-only 0 · gate-only 1 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n  TRACKED missing 1 · extra 0 — missing is against the gate's 2-name membership\n⚠️ DIVERGENCE (caller-scan-suspect): the caller carries nothing beyond the declared membership while the gate carries names it lacks — the caller's scan is the side more likely wrong: it dropped something\nREFRESHED tracked set 1 → 2 (+1): Goal Two\n✅ TRACKED complete — 2 names, missing 0, extra 0\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/topic-one.tracked.txt": "Goal One\nGoal Two\n"
+      }
+    },
+    {
+      "name": "compare-tracked --heal never writes on caller-overshoot",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked",
+        "--heal"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\nExtra\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 2 names · gate 1 names\n  reading: caller-only 1 · gate-only 0 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n  TRACKED missing 0 · extra 1 — missing is against the gate's 1-name membership\n⚠️ DIVERGENCE (caller-overshoot): the caller carries names the gate does not, beyond the declared membership — the caller's scan is too large, or the gate's snapshot is a refresh behind\n  caller-only: Extra\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\nExtra\n"
+      }
+    },
+    {
+      "name": "compare-tracked --heal never writes when neither side is exonerated",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked",
+        "--heal"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\nExtra\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {\"status\": \"next\"}, \"Gate Extra\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 2 names · gate 2 names\n  reading: caller-only 1 · gate-only 1 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n  TRACKED missing 1 · extra 1 — missing is against the gate's 2-name membership\n⚠️ DIVERGENCE (both-sides-moved): the caller carries names beyond the declared membership and the gate carries names the caller lacks — neither side is exonerated\n  caller-only: Extra\n  gate-only: Gate Extra\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\nExtra\n"
+      }
+    },
+    {
+      "name": "compare-tracked flags a disjoint pair as caller-format exit 11",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Caller A\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Gate B\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 1 names · gate 1 names\n  reading: caller-only 1 · gate-only 1 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n⛔ COMPARE caller-format — the two sets share no name at all — two independently-derived memberships cannot each hold every name the other lacks, so this is a caller-side format error (suffixes, casing, or an extractor that kept a description tail), not a membership disagreement\n  caller-only: Caller A\n  gate-only: Gate B\n",
+      "stderr": "",
+      "exit": 11,
+      "after": {
+        "state/goal-one.tracked.txt": "Caller A\n"
+      }
+    },
+    {
+      "name": "compare-tracked truncates the name lists past ten",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Caller 0\nCaller 1\nCaller 2\nCaller 3\nCaller 4\nCaller 5\nCaller 6\nCaller 7\nCaller 8\nCaller 9\nCaller 10\nCaller 11\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Gate 0\": {\"status\": \"next\"}, \"Gate 1\": {\"status\": \"next\"}, \"Gate 2\": {\"status\": \"next\"}, \"Gate 3\": {\"status\": \"next\"}, \"Gate 4\": {\"status\": \"next\"}, \"Gate 5\": {\"status\": \"next\"}, \"Gate 6\": {\"status\": \"next\"}, \"Gate 7\": {\"status\": \"next\"}, \"Gate 8\": {\"status\": \"next\"}, \"Gate 9\": {\"status\": \"next\"}, \"Gate 10\": {\"status\": \"next\"}, \"Gate 11\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 12 names · gate 12 names\n  reading: caller-only 12 · gate-only 12 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n⛔ COMPARE caller-format — the two sets share no name at all — two independently-derived memberships cannot each hold every name the other lacks, so this is a caller-side format error (suffixes, casing, or an extractor that kept a description tail), not a membership disagreement\n  caller-only: Caller 0\n  caller-only: Caller 1\n  caller-only: Caller 10\n  caller-only: Caller 11\n  caller-only: Caller 2\n  caller-only: Caller 3\n  caller-only: Caller 4\n  caller-only: Caller 5\n  caller-only: Caller 6\n  caller-only: Caller 7\n  … and 2 more caller-only\n  gate-only: Gate 0\n  gate-only: Gate 1\n  gate-only: Gate 10\n  gate-only: Gate 11\n  gate-only: Gate 2\n  gate-only: Gate 3\n  gate-only: Gate 4\n  gate-only: Gate 5\n  gate-only: Gate 6\n  gate-only: Gate 7\n  … and 2 more gate-only\n",
+      "stderr": "",
+      "exit": 11,
+      "after": {
+        "state/goal-one.tracked.txt": "Caller 0\nCaller 1\nCaller 2\nCaller 3\nCaller 4\nCaller 5\nCaller 6\nCaller 7\nCaller 8\nCaller 9\nCaller 10\nCaller 11\n"
+      }
+    },
+    {
+      "name": "compare-tracked never reports agreement when the snapshot is missing",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\n"
+      },
+      "dirs": [],
+      "stdout": "COMPARE unavailable — <ROOT>/sweep-gate-loop/vault/goal-one.snapshot.json unreadable ([Errno 2] No such file or directory: '<ROOT>/sweep-gate-loop/vault/goal-one.snapshot.json')\n  caller 1 names · gate unknown — NOT compared\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\n"
+      }
+    },
+    {
+      "name": "compare-tracked reports a corrupt snapshot unavailable",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{bad"
+      },
+      "dirs": [],
+      "stdout": "COMPARE unavailable — <ROOT>/sweep-gate-loop/vault/goal-one.snapshot.json unreadable (Expecting property name enclosed in double quotes: line 1 column 2 (char 1))\n  caller 1 names · gate unknown — NOT compared\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\n"
+      }
+    },
+    {
+      "name": "compare-tracked reports a snapshot with no tasks membership",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.tracked.txt": "Goal One\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE unavailable — <ROOT>/sweep-gate-loop/vault/goal-one.snapshot.json carries no `tasks` membership\n  caller 1 names · gate 0 — NOT compared\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.tracked.txt": "Goal One\n"
+      }
+    },
+    {
+      "name": "compare-tracked without a staged set is a usage error",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "sweep-gate-loop/vault/goal-one.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Goal One\": {\"status\": \"next\"}}}"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "no staged tracked set to compare ([Errno 2] No such file or directory: '<ROOT>/state/goal-one.tracked.txt')\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "compare-tracked says unclassified when the declaration cannot be read",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Broken Topic",
+        "--compare-tracked"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/23 Topics/Broken Topic.md": "---\npage_type: topic\n---\n\nNo goals section.\n",
+        "state/broken-topic.tracked.txt": "Caller A\n",
+        "sweep-gate-loop/vault/broken-topic.snapshot.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\", \"tasks\": {\"Gate B\": {}}}"
+      },
+      "dirs": [],
+      "stdout": "COMPARE caller 1 names · gate 1 names\n  reading: caller-only 1 · gate-only 1 · gate snapshot last digest change <ISO> · caller scan written <ISO>\n⚠️ DIVERGENCE (unclassified): the page's declared membership could not be read, so the shape is unclassified and neither side is exonerated\n  caller-only: Caller A\n  gate-only: Gate B\n",
+      "stderr": "  declared membership unreadable (no `## Goals` section in <ROOT>/vault/23 Topics/Broken Topic.md)\n",
+      "exit": 10,
+      "after": {
+        "state/broken-topic.tracked.txt": "Caller A\n"
+      }
+    },
+    {
+      "name": "blocked-verdicts classifies every staged row in order",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--blocked-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Done Task.md": "---\nstatus: completed\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Open Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Done's Task.md": "---\nstatus: completed\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Ready Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Mixed Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[Done Task]]'\n    - '[[Open Task]]'\n    - '[[Missing Task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/All Met Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[Done Task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Escaped Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[Done''s Task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Case Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[done task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Unparsed Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - Plain Name\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Declared Empty.md": "---\nstatus: in_progress\nphase: execution\nblocked_by: []\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Unreadable Task.md": "no frontmatter here\n",
+        "state/goal-one.tracked.txt": "Mixed Task\nAll Met Task\nReady Task\nUnparsed Task\nEscaped Task\nCase Task\nDeclared Empty\nUnreadable Task\nMissing File\nopen task\n"
+      },
+      "dirs": [],
+      "stdout": "Mixed Task\tblocked\tOpen Task, Missing Task\t3\nAll Met Task\tready\t\t1\nReady Task\tready\t\t0\nUnparsed Task\tblocked\t<unparsed blocked_by entry>\t0\nEscaped Task\tready\t\t1\nCase Task\tready\t\t1\nDeclared Empty\tready\t\t0\nUnreadable Task\tunreadable\t\t\nMissing File\tunreadable\t\t\nopen task\tready\t\t0\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.tracked.txt": "Mixed Task\nAll Met Task\nReady Task\nUnparsed Task\nEscaped Task\nCase Task\nDeclared Empty\nUnreadable Task\nMissing File\nopen task\n"
+      }
+    },
+    {
+      "name": "blocked-verdicts without a staged set is a usage error",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--blocked-verdicts"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Done Task.md": "---\nstatus: completed\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Open Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Done's Task.md": "---\nstatus: completed\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Ready Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Mixed Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[Done Task]]'\n    - '[[Open Task]]'\n    - '[[Missing Task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/All Met Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[Done Task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Escaped Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[Done''s Task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Case Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - '[[done task]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Unparsed Task.md": "---\nstatus: in_progress\nphase: execution\nblocked_by:\n    - Plain Name\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Declared Empty.md": "---\nstatus: in_progress\nphase: execution\nblocked_by: []\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Unreadable Task.md": "no frontmatter here\n"
+      },
+      "dirs": [],
+      "stdout": "",
+      "stderr": "no staged tracked set to classify ([Errno 2] No such file or directory: '<ROOT>/state/goal-one.tracked.txt')\n",
+      "exit": 2,
+      "after": {}
+    },
+    {
+      "name": "staged-divergence with no store fails open",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "stdout": "CONSISTENT no store yet — nothing to compare against\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {}
+    },
+    {
+      "name": "staged-divergence reports an unreadable store as consistent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{bad"
+      },
+      "dirs": [],
+      "stdout": "CONSISTENT store unreadable (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)) — cannot compare\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{bad"
+      }
+    },
+    {
+      "name": "staged-divergence reports a non-object store as consistent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "[]"
+      },
+      "dirs": [],
+      "stdout": "CONSISTENT store is not an object — cannot compare\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "[]"
+      }
+    },
+    {
+      "name": "staged-divergence with no staged classification is consistent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}, \"recorded_at\": \"2026-01-01T00:00:00+00:00\"}"
+      },
+      "dirs": [],
+      "stdout": "CONSISTENT no staged classification this tick\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}, \"recorded_at\": \"<ISO>\"}"
+      }
+    },
+    {
+      "name": "staged-divergence reports an unreadable staged file divergent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}}",
+        "state/goal-one.buckets.json": "{bad"
+      },
+      "dirs": [],
+      "stdout": "DIVERGENT staged classification unreadable (Expecting property name enclosed in double quotes: line 1 column 2 (char 1))\n  staged: <ROOT>/state/goal-one.buckets.json (unreadable)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "{bad",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}}"
+      }
+    },
+    {
+      "name": "staged-divergence reports a non-object staged file divergent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}}",
+        "state/goal-one.buckets.json": "[]"
+      },
+      "dirs": [],
+      "stdout": "DIVERGENT staged classification is not an object\n  staged: <ROOT>/state/goal-one.buckets.json\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "[]",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}}"
+      }
+    },
+    {
+      "name": "staged-divergence reports a store with no bucket half divergent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"recorded_at\": \"2026-01-01T00:00:00+00:00\"}",
+        "state/goal-one.buckets.json": "{\"done\": [\"A\", \"B\"]}"
+      },
+      "dirs": [],
+      "stdout": "DIVERGENT the store holds no bucket half\n  staged 2 names against a store with none · recorded_at <ISO>\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "{\"done\": [\"A\", \"B\"]}",
+        "state/goal-one.json": "{\"recorded_at\": \"<ISO>\"}"
+      }
+    },
+    {
+      "name": "staged-divergence reports equal content consistent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"], \"ready-to-start\": [\"B\", \"C\"]}, \"recorded_at\": \"2026-01-01T00:00:00+00:00\"}",
+        "state/goal-one.buckets.json": "{\"done\": [\"A\"], \"ready-to-start\": [\"B\", \"C\"]}"
+      },
+      "dirs": [],
+      "stdout": "CONSISTENT store and staged classification agree — 3 names across 2 buckets · recorded_at <ISO>\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.buckets.json": "{\"done\": [\"A\"], \"ready-to-start\": [\"B\", \"C\"]}",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"], \"ready-to-start\": [\"B\", \"C\"]}, \"recorded_at\": \"<ISO>\"}"
+      }
+    },
+    {
+      "name": "staged-divergence names the moved buckets and exits 10",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"B\"], \"ready-to-start\": [\"A\"], \"waiting-on-human\": [\"Old\"]}, \"recorded_at\": \"2026-01-01T00:00:00+00:00\"}",
+        "state/goal-one.buckets.json": "{\"done\": [\"B\"], \"ready-to-start\": [\"C\"], \"stuck\": [\"D\"]}"
+      },
+      "dirs": [],
+      "stdout": "DIVERGENT staged classification differs from the store's in 3 bucket(s)\n  ready-to-start 1→1 · stuck absent→1 · waiting-on-human 1→absent · recorded_at <ISO>\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "{\"done\": [\"B\"], \"ready-to-start\": [\"C\"], \"stuck\": [\"D\"]}",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"B\"], \"ready-to-start\": [\"A\"], \"waiting-on-human\": [\"Old\"]}, \"recorded_at\": \"<ISO>\"}"
+      }
+    },
+    {
+      "name": "staged-divergence names an unstated recorded_at",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--staged-divergence"
+      ],
+      "env": {
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state"
+      },
+      "stdin": "",
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/24 Goals/Goal Two.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n- [[Goal Two]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Gamma Task.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}}",
+        "state/goal-one.buckets.json": "{\"done\": [\"A\"]}"
+      },
+      "dirs": [],
+      "stdout": "CONSISTENT store and staged classification agree — 1 names across 1 buckets · recorded_at unstated\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.buckets.json": "{\"done\": [\"A\"]}",
+        "state/goal-one.json": "{\"bucket_sets\": {\"done\": [\"A\"]}}"
+      }
+    }
+  ]
+}

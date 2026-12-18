@@ -14,16 +14,16 @@ You take that and you **drive** — for each declared goal, run the goal-drive a
 goal's task rows.
 
 ⚠️ **A goal manager IS an ownership source again (2026-11-28).** Before acting on any row of a
-declared goal, ask the takeover gate — it composes `owner.py`'s `keeper_detail()` and is the
-single home of the takeover rule. Never call the resolver directly:
+declared goal, ask the takeover gate — it composes the keeper resolver (`keeper_detail`, now
+in Go) and is the single home of the takeover rule. Never call the resolver directly:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
+claude-wrapper takeover-leg \
   --vault "<vault-root>" --tier topic --action <nudge|reap|open> --goal "<goal>"
 ```
 
-Line 1 is `act`, `hold`, `waiting` or `report`; `scripts/takeover-leg.py`'s docstring is the
-rule, so read it there rather than re-deriving it here. Act on line 1, never on a page's
+Line 1 is `act`, `hold`, `waiting` or `report`; `claude-wrapper takeover-leg`'s docstring is
+the rule, so read it there rather than re-deriving it here. Act on line 1, never on a page's
 `claude_session_id` alone:
 
 - **`act`** — this tier is the keeper. Perform the action: keep the row alive, nudge it, answer
@@ -52,7 +52,7 @@ spawn-recipe rules — the exact failure this split exists to stop.
 <constraints>
 - ALWAYS take the rows from **this tick's** classification. A recalled row is
   indistinguishable from a computed one at the point of use.
-- ALWAYS ask the takeover gate (`takeover-leg.py`) before driving a declared goal, and act on
+- ALWAYS ask the takeover gate (`claude-wrapper takeover-leg`) before driving a declared goal, and act on
   its answer.
   The goal manager is the first answerer while it reads `owner`; this tier is the second.
 - ALWAYS drive a goal through `agents/goal-drive.md` — never by acting on a worker yourself.
@@ -98,10 +98,10 @@ tier down. The sweep is the product; everything else is delegated.
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
    - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**
-     `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --predicate`.
+     `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>" --predicate`.
 
      ```bash
-     python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py" \
+     claude-wrapper manager-predispatch \
        --vault "<vault-root>" --subject "<goal>" --predicate
      ```
 
@@ -150,7 +150,7 @@ tier down. The sweep is the product; everything else is delegated.
      not to this leg.
 
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
-     and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
+     and write the set with `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
      later leg reads the set off disk. ⚠️ **Without this call the sweep reader has no tracked
      set and drives nothing** (the round-9 finding). ⚠️ **Pipe names in whatever shape your
@@ -170,7 +170,7 @@ tier down. The sweep is the product; everything else is delegated.
      classification (`--write-buckets`) to the gate's own paths. ⚠️ **The bucket vocabulary
      comes from the vault's `65 Runbooks/Manager Session.md`** — a vault without it cannot
      classify, and the reader refuses by name rather than falling back.
-   - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save < /dev/null`,
+   - **Save** — `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>" --save < /dev/null`,
      then `echo "SAVE_EXIT=$?"` — run both unpiped (exit **10** is success; never feed it a
      table on stdin). ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its
      full output and exit code in the round's transcript.** `SAVED digest differs` is the line a

@@ -6,8 +6,8 @@ package pkg
 
 import (
 	"context"
-	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -23,43 +23,172 @@ import (
 // configured vault** — in the lister's own order, first hit wins. Searching one
 // vault would make the leg report `none` forever on any fleet whose managers live
 // in another, which is the silent-failure class this port keeps finding.
-func ReadOpenPage(ctx context.Context, vault Vault, kind, name string) OpenPage {
-	return readOpenPage(ctx, vault, kind, name)
+func ReadOpenPage(
+	ctx context.Context,
+	pages VaultScopedTaskLister,
+	vault Vault,
+	kind, name string,
+) OpenPage {
+	return readOpenPage(ctx, pages, vault, kind, name)
 }
 
 // readOpenPage reads the page an open row names.
 //
-// Folders are looked up by kind, in the same order the rest of the package
-// uses. The surfaces validate a name before it reaches here; this guard is
-// defensive, because the name is joined into a path and a separator or a `..`
-// segment must never read outside the vault.
-func readOpenPage(ctx context.Context, vault Vault, kind, name string) OpenPage {
+// The page is resolved by TITLE through vault-api's vault-scoped list, so this
+// process no longer carries a second definition of a vault page. The kind picks
+// the endpoint, which is a stricter disambiguation than the folder order this
+// replaces: a task lookup can only ever match a task.
+//
+// ⚠️ **Every kind's fields come from the list projection**, so this reader no
+// longer calls the task record endpoint: vault-api serves `goal_loop`, `target`
+// and `shipping` on `TaskItem` since v0.83.0, and `running_set` on it too, so a
+// task's explicit `running: false` stays distinguishable from a page that never
+// carried the key. Reading a task's fields off the projection before those fields
+// existed would have silently dropped them.
+//
+// The surfaces validate a name before it reaches here; the guard is kept because
+// a blank or path-bearing name must never become a lookup key.
+func readOpenPage(
+	ctx context.Context,
+	pages VaultScopedTaskLister,
+	vault Vault,
+	kind, name string,
+) OpenPage {
 	if !validOpenPageName(name) {
 		return OpenPage{}
 	}
-	if strings.TrimSpace(vault.Path) == "" {
-		return OpenPage{ReadErr: errors.Errorf(ctx, "vault %q has no path", vault.Name)}
+	if strings.TrimSpace(vault.Name) == "" {
+		return OpenPage{ReadErr: errors.Errorf(ctx, "vault %q has no name", vault.Name)}
 	}
-	for _, folder := range openFoldersForKind(kind) {
-		path := filepath.Join(vault.Path, folder, name+".md")
-		// #nosec G304 -- the path is composed from a configured vault path, a
-		// fixed folder constant and a name this function has already validated.
-		if _, err := os.Stat(path); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return OpenPage{ReadErr: errors.Wrapf(ctx, err, "stat %s page %q failed", kind, name)}
-		}
-		fields, err := readFrontmatter(ctx, path)
-		if err != nil {
-			return OpenPage{Found: true, Path: path, ReadErr: err}
-		}
-		return OpenPage{Found: true, Path: path, Fields: fields}
+	row, found, err := RowByTitle(ctx, pages, kind, vault.Name, name)
+	if err != nil {
+		// An outage is an error, never "no page": callers treat a read error as
+		// "cannot tell" and fall back, while an empty page would read as a
+		// considered absence.
+		return OpenPage{ReadErr: err}
 	}
-	return OpenPage{}
+	if !found {
+		return OpenPage{}
+	}
+	pagePath := openPagePath(vault, row.Path)
+	if kind != OpenKindTask {
+		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(row)}
+	}
+	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(row)}
 }
 
-// validOpenPageName reports whether a title may be joined into a vault folder.
+// openPageFieldsFromRow renders a goal's or topic's list projection as the
+// scalar map, so a caller cannot tell which route its fields arrived by.
+//
+// ⚠️ **`running` is set only when the page carries the key at all.** An absent
+// `running` is not a stand-down: `explicitRunning` falls back to the legacy
+// `stopped` pair and then to the markers, and writing "false" for a page that
+// never carried the field would silently stand down every pre-cutover manager.
+func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
+	fields := map[string]string{"flag": strconv.FormatBool(row.Flag)}
+	setFieldIfPresent(fields, "flag_set_by", row.FlagSetBy)
+	setFieldIfPresent(fields, "claude_session_id", row.SessionID)
+	setFieldIfPresent(fields, "role", row.Role)
+	setFieldIfPresent(fields, "mode", row.Mode)
+	// `defer_date` is read by the park reader: without it a deferred goal or topic
+	// no longer parks and opens early.
+	setFieldIfPresent(fields, "defer_date", row.DeferDate)
+	if row.RunningSet {
+		fields["running"] = strconv.FormatBool(row.Running)
+	}
+	if row.Stopped {
+		fields["stopped"] = "true"
+	}
+	return fields
+}
+
+// openPageFieldsFromTaskRow renders a task's list projection as the same scalar
+// map a goal's or topic's row produces, plus the four task-only values the open
+// decision and the park reader consult: `status`, `goal_loop`, `target` and
+// `shipping`.
+//
+// The booleans are written only when true because every reader compares them to
+// the string "true": an absent key and "false" are the same answer, and leaving
+// the key out keeps the map the shape the frontmatter reader produced for a page
+// that never declared the field.
+func openPageFieldsFromTaskRow(row VaultAPIRow) map[string]string {
+	fields := openPageFieldsFromRow(row)
+	setFieldIfPresent(fields, "status", row.Status)
+	if row.GoalLoop {
+		fields["goal_loop"] = "true"
+	}
+	if row.Shipping {
+		fields["shipping"] = "true"
+	}
+	setFieldIfPresent(fields, "target", row.Target)
+	return fields
+}
+
+// setFieldIfPresent writes a non-blank value, leaving the key absent otherwise.
+//
+// Absent and empty are not the same answer to every consumer: `explicitRunning`
+// distinguishes "the page decided nothing" from "the page decided false", so a
+// key written as "" would land on the wrong side of that test.
+func setFieldIfPresent(fields map[string]string, key, value string) {
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		fields[key] = trimmed
+	}
+}
+
+// RowByTitle resolves a page title to its row in ONE kind of ONE vault.
+//
+// The title is the only join available: a candidate slug carries no path, and a
+// path-keyed lookup is the thing this conversion removes. An empty title or vault
+// name is refused rather than looked up — a blank vault would list the default
+// vault instead of the one meant, and a blank title would match nothing anyway.
+//
+// A nil client is an unreadable index, not "no rows": a daemon started without one
+// must fail closed rather than report that no page carries the name.
+//
+// Exported because `pkg/managerfleet`'s census resolves its subject the same way;
+// one resolver means the two readers cannot disagree on what "matches a title"
+// means.
+func RowByTitle(
+	ctx context.Context,
+	rows VaultTaskRows,
+	kind, vaultName, title string,
+) (VaultAPIRow, bool, error) {
+	trimmedTitle := strings.TrimSpace(title)
+	trimmedVault := strings.TrimSpace(vaultName)
+	if trimmedTitle == "" || trimmedVault == "" {
+		return VaultAPIRow{}, false, nil
+	}
+	if rows == nil {
+		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
+	}
+	list, err := rows.ListVault(ctx, kind, trimmedVault)
+	if err != nil {
+		return VaultAPIRow{}, false, errors.Wrapf(
+			ctx, err, "list %s rows of vault %q", kind, trimmedVault,
+		)
+	}
+	for _, row := range list {
+		if strings.TrimSpace(row.Title) == trimmedTitle {
+			return row, true, nil
+		}
+	}
+	return VaultAPIRow{}, false, nil
+}
+
+// openPagePath turns the vault-relative path vault-api serves into the absolute
+// path callers open.
+//
+// ⚠️ The record's `path` is relative to the vault root, and downstream readers hand
+// it to a script that opens it — a relative path resolves against the daemon's cwd
+// and the read silently fails. An already-absolute path is kept as-is.
+func openPagePath(vault Vault, relative string) string {
+	if relative == "" || filepath.IsAbs(relative) || strings.TrimSpace(vault.Path) == "" {
+		return relative
+	}
+	return filepath.Join(vault.Path, relative)
+}
+
+// validOpenPageName reports whether a title may be used as a lookup key.
 func validOpenPageName(name string) bool {
 	if name == "" {
 		return false
@@ -68,17 +197,4 @@ func validOpenPageName(name string) bool {
 		return false
 	}
 	return !hasDotDotSegment(name)
-}
-
-// openFoldersForKind maps a row kind to the folders its page may live in.
-func openFoldersForKind(kind string) []string {
-	switch kind {
-	case OpenKindTask:
-		return taskFolders
-	case OpenKindGoal:
-		return goalDirs
-	case OpenKindTopic:
-		return topicDirs
-	}
-	return nil
 }

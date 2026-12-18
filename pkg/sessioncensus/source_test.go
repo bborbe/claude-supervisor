@@ -31,13 +31,22 @@ func (f fakeRegistry) Live(ctx context.Context) ([]pkg.RegistryEntry, error) {
 	return f.entries, nil
 }
 
-// fakeIndex answers ListAll per kind, from rows or a per-kind error.
+// fakeIndex answers ListFields per kind, from rows or a per-kind error.
 type fakeIndex struct {
 	rows map[string][]pkg.VaultAPIRow
 	errs map[string]error
+	// requested, when non-nil, records the field list passed per kind.
+	requested map[string][]string
 }
 
-func (f fakeIndex) ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+func (f fakeIndex) ListFields(
+	ctx context.Context,
+	kind string,
+	fields []string,
+) ([]pkg.VaultAPIRow, error) {
+	if f.requested != nil {
+		f.requested[kind] = append([]string(nil), fields...)
+	}
 	if err := f.errs[kind]; err != nil {
 		return nil, err
 	}
@@ -252,5 +261,21 @@ var _ = ginkgo.Describe("registry: the on-disk entrypoint key is read", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(live).To(gomega.HaveLen(1))
 		gomega.Expect(live[0].Entrypoint).To(gomega.Equal("sdk-cli"))
+	})
+})
+
+var _ = ginkgo.Describe("index projection: the census requests the fields its anchors read", func() {
+	ctx := context.Background()
+
+	ginkgo.It("asks for every anchor field for every kind", func() {
+		requested := map[string][]string{}
+		index := fakeIndex{requested: requested}
+		_, err := newSource(fakeRegistry{}, index).Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, kind := range []string{"topic", "goal", "task"} {
+			gomega.Expect(requested[kind]).To(gomega.ContainElements(
+				"claude_session_id", "role", "mode", "title", "status", "defer_date",
+			))
+		}
 	})
 })

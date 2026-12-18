@@ -7,7 +7,7 @@
 // It answers one question for a Python consumer: where a subject's resume stamps
 // are recorded, and what they say. The path and the file's shape are
 // `pkg.TopicKeepaliveStore`'s, so this helper is a thin CLI over that store rather
-// than a second definition — `manager-receipt.py` reads a resume's proof through
+// than a second definition — `manager-receipt` reads a resume's proof through
 // it instead of importing the Python script the store replaced.
 package keepaliveresumes
 

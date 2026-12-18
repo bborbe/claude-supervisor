@@ -1,0 +1,965 @@
+[
+  {
+    "name": "dry-run-wake",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"wake\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"dry-run\", \"would_send\": \"Fleet wake: you are idle at the prompt with open work. Take the next unchecked subtask on your anchored task. Nothing was authorised on your behalf and this is not a green light past any gate.\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-self-session",
+    "argv": [
+      "--session",
+      "me"
+    ],
+    "records": [
+      {
+        "sessionId": "me",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": "me",
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"me\", \"pid\": 100, \"tty\": null, \"pane\": null, \"verdict\": \"skip:self\", \"outcome\": \"skip:self\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-self-pane",
+    "argv": [
+      "--session",
+      "b"
+    ],
+    "records": [
+      {
+        "sessionId": "b",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": "10"
+    },
+    "stdout": "{\"session_id\": \"b\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"skip:self\", \"outcome\": \"skip:self\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-fleet-manager",
+    "argv": [
+      "--session",
+      "fm"
+    ],
+    "records": [
+      {
+        "sessionId": "fm",
+        "pid": 100,
+        "name": "Fleet Manager",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"fm\", \"pid\": 100, \"tty\": null, \"pane\": null, \"verdict\": \"skip:fleet-manager\", \"outcome\": \"skip:fleet-manager\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-pusher",
+    "argv": [
+      "--session",
+      "t"
+    ],
+    "records": [
+      {
+        "sessionId": "t",
+        "pid": 100,
+        "name": "Fleet Triage",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"t\", \"pid\": 100, \"tty\": null, \"pane\": null, \"verdict\": \"skip:pusher\", \"outcome\": \"skip:pusher\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-not-live",
+    "argv": [
+      "--session",
+      "dead",
+      "--session",
+      "ghost"
+    ],
+    "records": [
+      {
+        "sessionId": "dead",
+        "pid": 100,
+        "name": "worker",
+        "alive": false
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"dead\", \"pid\": 100, \"tty\": null, \"pane\": null, \"verdict\": \"skip:not-live\", \"outcome\": \"skip:not-live\"}\n{\"session_id\": \"ghost\", \"pid\": null, \"tty\": null, \"pane\": null, \"verdict\": \"skip:not-live\", \"outcome\": \"skip:not-live\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-no-pane",
+    "argv": [
+      "--session",
+      "h"
+    ],
+    "records": [
+      {
+        "sessionId": "h",
+        "pid": 999,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "999 ttys099"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"h\", \"pid\": 999, \"tty\": \"ttys099\", \"pane\": null, \"verdict\": \"skip:no-pane\", \"outcome\": \"skip:no-pane\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-open-card",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [
+      {
+        "name": "a-0.open.json",
+        "body": {
+          "item_id": "abc",
+          "cleared_by": null
+        }
+      }
+    ],
+    "poll": {
+      "stdout": "OPEN: waiting\n",
+      "exit": 0
+    },
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"skip:open-card\", \"card\": \"abc\", \"outcome\": \"skip:open-card\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-sleeping-subject",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": {
+      "session_id": "a",
+      "subject": "Goal X",
+      "branch": "goal",
+      "vault": "/vaults/goal-x"
+    },
+    "state": {
+      "stdout": "SLEEPING\tslug\tuntil X\n",
+      "exit": 0
+    },
+    "quiet": {
+      "stdout": "armed\t1\t0\t0\n",
+      "exit": 0
+    },
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"skip:sleeping\", \"subject_state\": \"SLEEPING\", \"blocked_reason\": null, \"outcome\": \"skip:sleeping\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-blocked-stood-down",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": {
+      "session_id": "a",
+      "subject": "Goal X",
+      "branch": "goal",
+      "vault": "/vaults/goal-x"
+    },
+    "state": {
+      "stdout": "OK\tslug\tdetail\n",
+      "exit": 0
+    },
+    "quiet": {
+      "stdout": "stood-down\t0\t3\t2\nStood down: zero runnable tasks; reopen on no named trigger\n",
+      "exit": 0
+    },
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"skip:blocked\", \"subject_state\": \"OK\", \"blocked_reason\": \"stood-down\", \"outcome\": \"skip:blocked\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "skip-guard-spinner",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "✶ Determining… (2s · esc to interrupt)\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"skip:spinner\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"skip:spinner\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "wake-with-subject-state-ok",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": {
+      "session_id": "a",
+      "subject": "Goal X",
+      "branch": "goal",
+      "vault": "/vaults/goal-x"
+    },
+    "state": {
+      "stdout": "OK\tslug\tdetail\n",
+      "exit": 0
+    },
+    "quiet": {
+      "stdout": "armed\t1\t0\t0\n",
+      "exit": 0
+    },
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"wake\", \"subject_state\": \"OK\", \"blocked_reason\": null, \"outcome\": \"dry-run\", \"would_send\": \"Fleet wake: you are idle at the prompt with open work. Take the next unchecked subtask on your anchored task. Nothing was authorised on your behalf and this is not a green light past any gate.\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "send-delivered",
+    "argv": [
+      "--session",
+      "a",
+      "--send",
+      "--message",
+      "hello"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on",
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on",
+        "✶ Determining… (2s · esc to interrupt)\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"wake\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"delivered\"}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "send-unverified",
+    "argv": [
+      "--session",
+      "a",
+      "--send",
+      "--message",
+      "hello"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on",
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"wake\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"unverified\"}\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "send-failed-guard-flipped",
+    "argv": [
+      "--session",
+      "a",
+      "--send",
+      "--message",
+      "hello"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on",
+        "Pick:\n❯ 1. Yes\n  2. No\nEnter to select · Esc to cancel"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"wake\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"failed:guard-flipped skip:option-list\"}\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "send-failed-exit",
+    "argv": [
+      "--session",
+      "a",
+      "--send",
+      "--message",
+      "hello"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on",
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 7,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"wake\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"failed:send-text exit 7\"}\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "error-unreadable-pane",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        null
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"session_id\": \"a\", \"pid\": 100, \"tty\": \"ttys010\", \"pane\": \"10\", \"verdict\": \"error:unreadable\", \"subject_state\": null, \"blocked_reason\": null, \"outcome\": \"error:unreadable\"}\n",
+    "stderr": "",
+    "exit": 2
+  },
+  {
+    "name": "read-failure-liveness",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": "boom",
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"error\": \"liveness: liveness-oracle.py exited 1: boom\"}\n",
+    "stderr": "",
+    "exit": 2
+  },
+  {
+    "name": "read-failure-wezterm-list",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": true,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": false,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"error\": \"wezterm cli list failed\"}\n",
+    "stderr": "",
+    "exit": 2
+  },
+  {
+    "name": "read-failure-ps",
+    "argv": [
+      "--session",
+      "a"
+    ],
+    "records": [
+      {
+        "sessionId": "a",
+        "pid": 100,
+        "name": "worker",
+        "alive": true
+      }
+    ],
+    "liveness_error": null,
+    "panes": [
+      {
+        "pane_id": 10,
+        "tty_name": "/dev/ttys010"
+      }
+    ],
+    "panes_error": false,
+    "ps": [
+      "100 ttys010"
+    ],
+    "ps_error": true,
+    "screens": {
+      "10": [
+        "⏺ Done.\n❯ \n  ⏵⏵ auto mode on"
+      ]
+    },
+    "send_exit": 0,
+    "attention_files": [],
+    "poll": null,
+    "worker_record": null,
+    "state": null,
+    "quiet": null,
+    "env": {
+      "self_session": null,
+      "self_pane": null
+    },
+    "stdout": "{\"error\": \"ps failed\"}\n",
+    "stderr": "",
+    "exit": 2
+  }
+]

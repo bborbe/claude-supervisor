@@ -130,6 +130,17 @@ var _ = ginkgo.Describe("the rebase gates", func() {
 		gomega.Expect(rebaseagent.GateSingleUnreleased("## Unreleased\n- a\n")).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("detects the from-commits marker so the Unreleased gate can be skipped", func() {
+		optedIn := "changelog: from-commits\nrelease:\n  autoRelease: true\n"
+		gomega.Expect(rebaseagent.FromCommits(optedIn)).To(gomega.BeTrue())
+		gomega.Expect(rebaseagent.FromCommits("changelog: from-commits\n")).To(gomega.BeTrue())
+		gomega.Expect(rebaseagent.FromCommits("release:\n  autoRelease: true\n")).To(gomega.BeFalse())
+		gomega.Expect(rebaseagent.FromCommits("# changelog: from-commits\n")).To(gomega.BeFalse())
+		// A from-commits repo has no `## Unreleased` heading, so the gate would refuse every PR.
+		gomega.Expect(rebaseagent.GateSingleUnreleased("## v0.1.0\n\n- feat: x\n")).To(
+			gomega.ContainSubstring("0 `## Unreleased` headings"))
+	})
+
 	ginkgo.It("matches a removed bullet with two hyphens, not one", func() {
 		diff := "--- a/CHANGELOG.md\n+++ b/CHANGELOG.md\n-- - dropped bullet\n+- added\n"
 		gomega.Expect(rebaseagent.GateDroppedBullet(diff)).To(gomega.ContainSubstring("dropped 1 bullet(s)"))

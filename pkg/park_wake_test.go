@@ -58,6 +58,16 @@ func (s stubAnswerTier) Resolve(context.Context, string, string) (AnswerTier, st
 	return AnswerTier{Expected: s.expected, Tier: s.tier}, s.readFailure
 }
 
+// deadlineAnswerTier records whether the wake bounded the resolver's context.
+type deadlineAnswerTier struct {
+	sawDeadline bool
+}
+
+func (d *deadlineAnswerTier) Resolve(ctx context.Context, _, _ string) (AnswerTier, string) {
+	_, d.sawDeadline = ctx.Deadline()
+	return AnswerTier{Expected: "goal-mgr", Tier: "goal"}, ""
+}
+
 func (r *staticRoster) Get(_ context.Context, agentID string) (*AgentRow, error) {
 	for index := range r.rows {
 		if r.rows[index].AgentID == agentID {
@@ -132,6 +142,18 @@ var _ = ginkgo.Describe("ParkWake", func() {
 		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
 		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("goal-mgr"))
 		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeDelivered))
+	})
+
+	ginkgo.It("bounds the resolver with the answer-tier probe timeout", func() {
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		tier := &deadlineAnswerTier{}
+		wake.ExpectedTier = tier
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+		gomega.Expect(tier.sawDeadline).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("falls back to the spawner when the tier cannot be resolved", func() {

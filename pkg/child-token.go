@@ -58,12 +58,15 @@ const (
 	// That refusal used to be returned as nil, which left the token unbound for
 	// the session's whole life: every observed write for it was 403 and the
 	// exited write was refused with it.
-	childTokenRegistrationAttempts = 3
+	//
+	// 80 attempts with a 500 ms backoff keep the loop alive for 39.5 s when
+	// the controller's startup gate answers 503 immediately — more than twice
+	// the worst measured startup gate (18.253 s on 2026-12-14, controller
+	// pid 60069, 19:31:09.676 → 19:31:27.929 UTC). The per-attempt 3 s timeout
+	// is not part of that window: an immediate 503 spends no timeout budget.
+	childTokenRegistrationAttempts = 80
 
-	// childTokenRegistrationBackoff is the wait between attempts. Three 3 s
-	// attempts plus two backoffs is a 10 s ceiling — long enough to outlast a
-	// controller restart's init (the BoltDB open and the vault walk), short
-	// enough that the goroutine cannot linger.
+	// childTokenRegistrationBackoff is the wait between attempts.
 	childTokenRegistrationBackoff = 500 * time.Millisecond
 )
 
@@ -78,18 +81,26 @@ const (
 // It returns the caller's map untouched when there is no attention URL, and a
 // copy when there is: the token is minted for this spawn and must not reach the
 // session record, which is the caller's own configuration.
+//
+// The third return is a channel closed when the registration completes. The
+// registration runs off the spawn path — a slow or unreachable controller must
+// not delay the child — so the record poster awaits this channel before its
+// first post. Without that wait the first record post races the registration
+// and the controller refuses it 403 `no token matched session` (measured: the
+// first post lands ~19 ms after spawn, before the binding is persisted). It is
+// nil when no registration was started, which means nothing to await.
 func (s *supervisor) childTokenEnv(
 	ctx context.Context,
 	id string,
 	overrides map[string]string,
-) (map[string]string, string) {
+) (map[string]string, string, <-chan struct{}) {
 	if s.attentionURL == "" {
-		return overrides, ""
+		return overrides, "", nil
 	}
 	token, err := mintChildToken()
 	if err != nil {
 		glog.V(2).Infof("child token mint failed: session=%s err=%v", id, err)
-		return overrides, ""
+		return overrides, "", nil
 	}
 	merged := make(map[string]string, len(overrides)+2)
 	for key, value := range overrides {
@@ -100,12 +111,14 @@ func (s *supervisor) childTokenEnv(
 	// Registered off the spawn path: a slow or unreachable controller must not
 	// delay the child, and an unregistered token only means its answers read
 	// unverified.
+	registered := make(chan struct{})
 	go func() {
+		defer close(registered)
 		if err := registerChildToken(ctx, s.attentionURL, id, token); err != nil {
 			glog.V(2).Infof("child token registration failed: session=%s err=%v", id, err)
 		}
 	}()
-	return merged, token
+	return merged, token, registered
 }
 
 // mintChildToken returns a fresh 256-bit token, hex encoded.
@@ -139,7 +152,9 @@ func registerChildToken(ctx context.Context, attentionURL, sessionID, token stri
 		status, err := postChildTokenRegistration(ctx, attentionURL, sessionID, token)
 		if err == nil && status == http.StatusOK {
 			if attempt > 1 {
-				glog.V(2).Infof(
+				// stdlib log, not glog: glog's default sink is os.TempDir(), so
+				// the retry success would not appear in the wrapper's stderr log.
+				log.Printf(
 					"child token registered on attempt %d: session=%s", attempt, sessionID,
 				)
 			}

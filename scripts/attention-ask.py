@@ -914,7 +914,7 @@ def _worker_manager_dir():
 
 
 def _obsidian_root():
-    """The Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard.py` resolves it."""
+    """The Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard` resolves it."""
     return os.path.expanduser(os.environ.get("OBSIDIAN_DIR", "~/Documents/Obsidian"))
 
 
@@ -1067,11 +1067,10 @@ def build_options(labels, recommended):
     return options
 
 
-GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     "manager-menu-guard.py")
-# ⚠️ `manager-menu-corpus.py` carries a `_load(module_name, filename)` helper for
-# this same guard. Kept separate rather than shared: both are standalone scripts,
-# and importing one from the other drags its argparse into this path.
+#: The Go `manager-menu-guard` subcommand owns the predicate and manager rule. An
+#: absolute default so a launchd job's minimal PATH resolves it; CLAUDE_WRAPPER_BIN
+#: overrides in tests. `GUARD` is the binary seam the fail-open test overrides.
+GUARD = CLAUDE_WRAPPER
 
 
 def _warn(msg):
@@ -1079,23 +1078,50 @@ def _warn(msg):
     print(f"attention-ask: {msg}", file=sys.stderr)
 
 
-def manager_guard():
-    """The canonical predicate module, or None when it cannot be loaded.
+class _GoManagerGuard:
+    """Adapter over `claude-wrapper manager-menu-guard`'s query forms."""
 
-    Loaded, never mirrored. `manager-menu-guard.py`'s docstring records that the
-    naive ONE-CLAUSE predicate — a bare word-boundary match on any option label —
-    was MEASURED WRONG on 2026-10-16, and that its two-clause
-    `names_manager_owned_action` is the corrected form. The corrected form is
-    what is loaded here.
+    def _query(self, args, payload=None):
+        proc = subprocess.run(
+            [GUARD, "manager-menu-guard", *args],
+            input=None if payload is None else json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or "").strip() or "manager-menu-guard refused")
+        return json.loads(proc.stdout)
+
+    def registry_entry(self, session_id):
+        return self._query(["--registry-entry", session_id])
+
+    def vault_page_names(self):
+        data = self._query(["--vault-page-names"])
+        return data.get("topics") or {}, data.get("goals") or {}
+
+    def manager_arm(self, entry, topics, goals):
+        return self._query(["--manager-arm"], entry)
+
+    def names_manager_owned_action(self, label, page_titles=()):
+        args = ["--check-labels"]
+        if page_titles:
+            args.append("--page-titles")
+        return self._query(args, [label])[0]
+
+
+def manager_guard():
+    """The canonical predicate, or None when the Go binary cannot be reached.
+
+    Never mirrored. The Go subcommand records that the naive ONE-CLAUSE predicate —
+    a bare word-boundary match on any option label — was MEASURED WRONG on
+    2026-10-16, and that its two-clause `names_manager_owned_action` is the
+    corrected form. The corrected form is what is queried here.
     """
-    try:
-        spec = importlib.util.spec_from_file_location("manager_menu_guard", GUARD)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod if hasattr(mod, "names_manager_owned_action") else None
-    except Exception as err:
-        _warn(f"manager guard unavailable ({err}) — manager-owned check skipped")
+    if not os.path.exists(GUARD):
+        _warn(f"manager guard unavailable ({GUARD} missing) — manager-owned check skipped")
         return None
+    return _GoManagerGuard()
 
 
 WIDE_REACH_GUARD = os.path.join(
@@ -1258,10 +1284,10 @@ def names_reload_route(options, payload):
 
 
 def _liveness_rows(script_dir=None, timeout=20):
-    """The `session-liveness.py --list --json` rows, or `None` when unreadable."""
+    """The `liveness-oracle.py --list --json` rows, or `None` when unreadable."""
     path = os.path.join(
         script_dir or os.path.dirname(os.path.abspath(__file__)),
-        "session-liveness.py")
+        "liveness-oracle.py")
     if not os.path.exists(path):
         return None
     try:
@@ -1827,7 +1853,7 @@ def _fleet_manager_sid():
 
     Reads the registration `scripts/fleet-register.py` writes — the same store
     `gate-owner-filter.py`'s `fleet_manager()` reads. Liveness is NOT checked
-    here: `deliver-message.py` reports a dead session as a refusal, and a
+    here: `claude-wrapper deliver-message` reports a dead session as a refusal, and a
     delivery failure is surfaced rather than swallowed.
     """
     directory = _worker_manager_dir()
@@ -1851,7 +1877,7 @@ def _fleet_manager_sid():
 def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_key=""):
     """Deliver the refused question. `"delivered"` / `"refused"` / `"unknown"`.
 
-    ⚠️ A Python script cannot call `SendMessage`; `deliver-message.py` is the
+    ⚠️ A Python script cannot call `SendMessage`; `claude-wrapper deliver-message` is the
     script-side carrier, and its exit 2 means delivery-unknown — never "not
     delivered", because the request may have landed.
 
@@ -1873,7 +1899,7 @@ def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_k
                  f" --dedup-key {dedup_key} [--declined] --reason '...'")
     try:
         proc = subprocess.run(
-            [sys.executable, os.path.join(_scripts_dir(), "deliver-message.py"),
+            [CLAUDE_WRAPPER, "deliver-message",
              "--session-id", address, "--text", text],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):

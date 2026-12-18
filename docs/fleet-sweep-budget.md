@@ -9,7 +9,7 @@ why it is a share rather than an absolute, and what its three branches mean.
 
 The fleet round delegates its machine half to `supervisor:fleet-round`, which dispatches
 `supervisor:fleet-sweep-reader` and then runs the drive leg (row 5) and own-parks (row 5d).
-The round has a bound — `period + SLACK`, from `manager-receipt.py`'s `window()` — but the
+The round has a bound — `period + SLACK`, from `manager-receipt`'s `window()` — but the
 delegate consults it only **between legs** (`agents/fleet-round.md`), so a sweep that runs
 long spends the whole round and the drive leg never starts.
 
@@ -80,7 +80,7 @@ verdict and no row — it is named on the `TERMINAL:` line so the next round pic
 
 `sweep_seconds` is the sweep leg's **dispatch-to-return** wall clock, never a single pass's
 duration. `agents/fleet-round.md` measures it around the dispatch, persists it with
-`manager-receipt.py --sweep-seconds <n>`, and carries it on the round's hand-back. A reading
+`manager-receipt --sweep-seconds <n>`, and carries it on the round's hand-back. A reading
 composed from the last pass rather than the dispatch would satisfy the cap on a sweep that
 still overran.
 
@@ -89,8 +89,9 @@ still overran.
 - **The share's value** is the `DEFAULT_SWEEP_SHARE_PERCENT` constant in
   `scripts/fleet-sweep-budget.py`, and nowhere else. A second copy in prose is one a `grep`
   cannot tell from a real one.
-- **The round's limit** is `manager-receipt.py`'s `window()`, imported by the script — never
-  restated, so the brake and the share cannot disagree about how long a round may run.
+- **The round's limit** is `manager-receipt`'s `window()`, mirrored by the script with the
+  same receipt, liveness and cadence fallback — never a different arithmetic, so the brake
+  and the share cannot disagree about how long a round may run.
 - **The rule** is `agents/fleet-sweep-reader.md` step 0.
 - **This page** is the rationale. `claude-wrapper check fleet-sweep-budget` keeps the clause
   wired to the script — the callee exists, the script is named at least twice, the verdict

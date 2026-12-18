@@ -246,10 +246,9 @@ var _ = Describe("Driver", func() {
 	// drive is how its manager says what the operator has to release.
 	It("admits a stood-down subject", func() {
 		f := newFleet()
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 		pane := &fakePane{pane: "42", screen: idleScreen}
 
 		result, err := f.driver(pane).Drive(ctx, "s-stopped")
@@ -278,10 +277,9 @@ var _ = Describe("Driver", func() {
 	// asleep. The sleep marker is read for a stood-down row too.
 	It("refuses a stood-down subject that is also date-gated asleep", func() {
 		f := newFleet()
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 		write(filepath.Join(f.state, "goal--stopped-goal.sleeping"),
 			censusNow.Add(time.Hour).Format(time.RFC3339))
 		pane := &fakePane{pane: "42", screen: idleScreen}
@@ -300,10 +298,9 @@ var _ = Describe("Driver", func() {
 	// fails closed and names the cause.
 	It("refuses a stood-down subject whose sleep marker cannot be read", func() {
 		f := newFleet()
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 		// A directory where the marker file belongs: it exists and cannot be read.
 		Expect(os.Mkdir(filepath.Join(f.state, "goal--stopped-goal.sleeping"), 0o700)).To(Succeed())
 		pane := &fakePane{pane: "42", screen: idleScreen}
