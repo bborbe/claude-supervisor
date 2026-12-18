@@ -21,6 +21,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -48,6 +49,12 @@ var ErrPaneNotFound = errors.New(context.Background(), "pane not found")
 // "signal: killed" message; a caller that distinguishes a slow mux from a dead one
 // retries on this error rather than reporting the socket as unreadable.
 var ErrPaneReadTimeout = errors.New(context.Background(), "pane read timed out")
+
+// ErrPaneTransportAbsent marks a wrapper that is not listening at all (the
+// connection was refused). A host with no claude-wrapper daemon has no panes —
+// the absent-transport case of docs/pane-reads.md, distinct from a daemon that
+// answered badly.
+var ErrPaneTransportAbsent = errors.New(context.Background(), "pane transport absent")
 
 // Pane is one entry of the wrapper's pane listing.
 type Pane struct {
@@ -215,6 +222,10 @@ func (c *Client) request(
 	if err != nil {
 		glog.V(2).Infof("pane route %s %s elapsed_ms=%d err=%v",
 			method, path, time.Since(start).Milliseconds(), err)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, errors.Wrapf(ctx, ErrPaneTransportAbsent,
+				"pane request %s %s failed: %v", method, path, err)
+		}
 		return nil, errors.Wrapf(ctx, err, "pane request %s %s failed", method, path)
 	}
 	defer func() { _ = resp.Body.Close() }()

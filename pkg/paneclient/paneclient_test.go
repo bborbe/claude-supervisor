@@ -106,6 +106,12 @@ var _ = Describe("PaneClient", func() {
 		Expect(paneclient.New(srv.URL).Kill(context.Background(), 9)).NotTo(Succeed())
 	})
 
+	It("reports a refused connection as ErrPaneTransportAbsent", func() {
+		_, err := paneclient.New("http://127.0.0.1:1").List(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(paneclient.ErrPaneTransportAbsent))
+	})
+
 	It("reports malformed listing JSON as an error", func() {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`not json`))

@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
@@ -24,10 +26,14 @@ var activityGlyph = regexp.MustCompile(`^[^[:alnum:]_[:space:]]{1,2}[[:space:]]+
 // ⚠️ **`ok=false` is a FAILED query, never an empty list.** A failed pane-list read cannot
 // prove a pane is gone any more than it can prove one is live, so the caller must treat it as the
 // unanswered third state. An EMPTY list with `ok=true` is reserved for a transport that answered
-// with zero panes; any failure stays `ok=false`.
+// with zero panes — and for an absent daemon (connection refused), the absent-transport case
+// of docs/pane-reads.md; any other failure stays `ok=false`.
 func ReadPanes(ctx context.Context) ([]Pane, bool) {
 	list, err := paneclient.FromEnv().List(ctx)
 	if err != nil {
+		if errors.Is(err, paneclient.ErrPaneTransportAbsent) {
+			return []Pane{}, true
+		}
 		return nil, false
 	}
 	panes := make([]Pane, 0, len(list))

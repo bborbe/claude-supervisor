@@ -92,4 +92,13 @@ var _ = ginkgo.Describe("ReadPanes", func() {
 		gomega.Expect(ok).To(gomega.BeFalse())
 		gomega.Expect(panes).To(gomega.BeNil())
 	})
+
+	ginkgo.It("treats an absent wrapper daemon as no panes", func() {
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:1")
+
+		panes, ok := notifygate.ReadPanes(context.Background())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(panes).NotTo(gomega.BeNil())
+		gomega.Expect(panes).To(gomega.BeEmpty())
+	})
 })

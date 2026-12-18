@@ -327,4 +327,48 @@ var _ = ginkgo.Describe("the pane listing", func() {
 		gomega.Expect(out.String()).To(gomega.Equal(HoldWindowReason + "\n"))
 		gomega.Expect(<-requested).To(gomega.Equal("GET /api/1.0/panes"))
 	})
+
+	ginkgo.It("reports a failed route read as an error, never an empty list", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		roleMap := filepath.Join(root, "role-map.json")
+		gomega.Expect(os.WriteFile(roleMap, []byte(`{"Hold":{"window_id":2}}`), 0o600)).
+			To(gomega.Succeed())
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "mux wedged", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		deps := Deps{
+			StorePath:   filepath.Join(root, "session-holds.json"),
+			LockPath:    filepath.Join(root, "session-holds.json.lock"),
+			RoleMapPath: roleMap,
+			RegistryDir: filepath.Join(root, "sessions"),
+			Environ:     func(string) string { return "" },
+		}
+		out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+		code := RunCLI(context.Background(), deps, []string{"is-held", "83"}, out, errOut)
+		gomega.Expect(code).To(gomega.Equal(ExitBadTarget))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("the WezTerm pane list could not be read"))
+	})
+
+	ginkgo.It("treats an absent wrapper daemon as no panes", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		roleMap := filepath.Join(root, "role-map.json")
+		gomega.Expect(os.WriteFile(roleMap, []byte(`{"Hold":{"window_id":2}}`), 0o600)).
+			To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:1")
+
+		deps := Deps{
+			StorePath:   filepath.Join(root, "session-holds.json"),
+			LockPath:    filepath.Join(root, "session-holds.json.lock"),
+			RoleMapPath: roleMap,
+			RegistryDir: filepath.Join(root, "sessions"),
+			Environ:     func(string) string { return "" },
+		}
+		out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+		code := RunCLI(context.Background(), deps, []string{"is-held", "83"}, out, errOut)
+		gomega.Expect(code).To(gomega.Equal(ExitNotHeld))
+		gomega.Expect(errOut.String()).To(gomega.BeEmpty())
+	})
 })

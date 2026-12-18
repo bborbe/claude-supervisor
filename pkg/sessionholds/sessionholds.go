@@ -900,12 +900,21 @@ func orDefault(value, fallback string) string {
 // wrapperPanes reads the live pane list from the claude-wrapper pane route and
 // reduces it to Panes.
 //
-// ⚠️ A FAILED read is an error, never an empty list (docs/pane-reads.md): the
-// route is the only transport, so a wrapper that cannot answer is the Unknown
-// third state, not "not held".
+// ⚠️ A FAILED read is an error, never an empty list (docs/pane-reads.md): a
+// wrapper that answers badly is the Unknown third state, not "not held". An
+// ABSENT daemon (connection refused) is the absent-transport case and answers an
+// empty slice — a host with no claude-wrapper has no panes, and folding it into
+// the failure state makes every `is-held <session>` exit non-zero on a headless
+// runner (the false-refusal severity of docs/pane-reads.md, measured 2026-10-12
+// on CI).
 func wrapperPanes(ctx context.Context) ([]Pane, error) {
-	list, err := paneclient.FromEnv().List(ctx)
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	list, err := paneclient.FromEnv().List(callCtx)
 	if err != nil {
+		if errors.Is(err, paneclient.ErrPaneTransportAbsent) {
+			return []Pane{}, nil
+		}
 		return nil, err
 	}
 	panes := make([]Pane, 0, len(list))

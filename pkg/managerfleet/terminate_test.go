@@ -77,4 +77,9 @@ var _ = ginkgo.Describe("closing a pane", func() {
 
 		gomega.Expect(managerfleet.KillPane(context.Background(), "83")).NotTo(gomega.Succeed())
 	})
+
+	ginkgo.It("refuses a non-numeric pane id", func() {
+		gomega.Expect(managerfleet.KillPane(context.Background(), "pane-83")).NotTo(gomega.Succeed())
+		gomega.Expect(managerfleet.KillPane(context.Background(), "  ")).NotTo(gomega.Succeed())
+	})
 })

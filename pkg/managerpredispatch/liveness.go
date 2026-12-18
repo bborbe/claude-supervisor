@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
@@ -486,14 +488,21 @@ func (e *gateEnv) readHolds() map[string]*jsonObject {
 }
 
 // panes mirrors Python `panes()` — nil means the query failed, an empty
-// non-nil slice means the transport answered with nothing.
+// non-nil slice means the transport answered with nothing (or is absent).
 func (e *gateEnv) panes() ([]map[string]any, bool) {
 	if e.panesLoaded {
 		return e.panesList, e.panesOK
 	}
 	e.panesLoaded = true
-	list, err := paneclient.FromEnv().List(e.ctx)
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	list, err := paneclient.FromEnv().List(ctx)
 	if err != nil {
+		if errors.Is(err, paneclient.ErrPaneTransportAbsent) {
+			e.panesList = []map[string]any{}
+			e.panesOK = true
+			return e.panesList, true
+		}
 		e.panesList = nil
 		e.panesOK = false
 		return nil, false
