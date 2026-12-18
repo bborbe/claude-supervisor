@@ -299,11 +299,20 @@ type ScannedRow struct {
 // ⚠️ **The body is read only for the rows the scan keeps.** `--locate` keeps every
 // row in a vault (tens of thousands) and renders no impact line, so reading every
 // body there would be one HTTP round trip per task for a field nobody prints.
-func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]ScannedRow, []string) {
+func Scan(
+	ctx context.Context, vaults []Vault, only string, inboxOnly bool, deps ScanDeps,
+) ([]ScannedRow, []string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var rows []ScannedRow
 	var skipped []string
 	for _, vault := range vaults {
 		if only != "" && vault.Name != only {
+			continue
+		}
+		if ctx.Err() != nil {
+			skipped = append(skipped, vault.Name+" (scan cancelled)")
 			continue
 		}
 		dir := filepath.Join(vault.Path, vault.TasksDir)
@@ -324,8 +333,13 @@ func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]Scanned
 			return vaultRows[a].Path < vaultRows[b].Path
 		})
 		for _, row := range vaultRows {
+			if ctx.Err() != nil {
+				skipped = append(skipped, vault.Name+" (scan cancelled)")
+				break
+			}
 			title := rowTitle(row)
 			if title == "" {
+				skipped = append(skipped, vault.Name+" (row with no title: "+row.Path+")")
 				continue
 			}
 			// An operator-flagged `todo` row is approved, so it is not inbox work.
@@ -374,10 +388,13 @@ func rowTitle(row pkg.VaultAPIRow) string {
 type MainDeps struct {
 	Stdout io.Writer
 	Stderr io.Writer
+	// Context is the caller's context; nil is context.Background() at the CLI
+	// boundary.
+	Context context.Context
 	// LoadVaults reads vault-cli's config.
 	LoadVaults func() ([]Vault, error)
 	// Scan runs the scan.
-	Scan func(vaults []Vault, only string, inboxOnly bool) ([]ScannedRow, []string)
+	Scan func(ctx context.Context, vaults []Vault, only string, inboxOnly bool) ([]ScannedRow, []string)
 	// Clause7Cap reads clause (7)'s recommendation cap.
 	Clause7Cap func() (int, error)
 	// SessionSubject is this session's manager subject, or "".
@@ -421,13 +438,17 @@ func Main(argv []string, deps MainDeps) int {
 		return 2
 	}
 
+	ctx := deps.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if *locate != "" {
-		rows, skipped := deps.Scan(vaults, *vault, false)
+		rows, skipped := deps.Scan(ctx, vaults, *vault, false)
 		return reportHits(rows, skipped, *locate, deps,
 			"no task named", "in any scanned vault")
 	}
 
-	rows, skipped := deps.Scan(vaults, *vault, true)
+	rows, skipped := deps.Scan(ctx, vaults, *vault, true)
 	if *resolve != "" {
 		return reportHits(rows, skipped, *resolve, deps,
 			"no live row named", "— it is approved, rejected, deferred, or does not exist")

@@ -36,16 +36,16 @@ func inboxDeps() inbox.MainDeps {
 				return runVaultConfigListQuiet()
 			})
 		},
-		Scan: func(vaults []inbox.Vault, only string, inboxOnly bool) ([]inbox.ScannedRow, []string) {
+		Scan: func(ctx context.Context, vaults []inbox.Vault, only string, inboxOnly bool) ([]inbox.ScannedRow, []string) {
 			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
-			return inbox.Scan(vaults, only, inboxOnly, inbox.ScanDeps{
+			return inbox.Scan(ctx, vaults, only, inboxOnly, inbox.ScanDeps{
 				IsDir: func(path string) bool {
 					info, err := os.Stat(path)
 					return err == nil && info.IsDir()
 				},
 				Rows: func(vault inbox.Vault) ([]pkg.VaultAPIRow, error) {
 					return client.ListVaultFields(
-						context.Background(), "task", vault.Name,
+						ctx, "task", vault.Name,
 						[]string{
 							"vault", "path", "title", "status", "phase", "flag",
 							"flag_set_by", "recurring", "topics", "goals", "blocked_by",
@@ -53,7 +53,7 @@ func inboxDeps() inbox.MainDeps {
 					)
 				},
 				Body: func(vault inbox.Vault, row pkg.VaultAPIRow) (string, error) {
-					page, err := client.Page(context.Background(), "task", row.ID, vault.Name)
+					page, err := client.Page(ctx, "task", row.ID, vault.Name)
 					if err != nil {
 						return "", err
 					}

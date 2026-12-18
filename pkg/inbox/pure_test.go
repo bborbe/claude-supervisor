@@ -6,6 +6,7 @@ package inbox_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -154,7 +155,7 @@ var _ = Describe("Scan", func() {
 	vaults := []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25 Tasks", HasTopics: true}}
 
 	It("keeps only phase:todo rows and drops recurring ones", func() {
-		got, skipped := inbox.Scan(vaults, "", true, deps)
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, deps)
 		titles := []string{}
 		for _, row := range got {
 			titles = append(titles, row.Title)
@@ -165,7 +166,7 @@ var _ = Describe("Scan", func() {
 	})
 
 	It("keeps every row when inboxOnly is false — ready's input is the COMPLEMENT", func() {
-		got, _ := inbox.Scan(vaults, "", false, deps)
+		got, _ := inbox.Scan(context.Background(), vaults, "", false, deps)
 		Expect(len(got)).To(BeNumerically(">=", 5),
 			"a resolver scoped to phase:todo would resolve the set ready must reject")
 	})
@@ -173,7 +174,7 @@ var _ = Describe("Scan", func() {
 	It("REPORTS an unreadable directory rather than dropping it", func() {
 		bad := deps
 		bad.IsDir = func(string) bool { return false }
-		_, skipped := inbox.Scan(vaults, "", true, bad)
+		_, skipped := inbox.Scan(context.Background(), vaults, "", true, bad)
 		Expect(skipped).To(HaveLen(1))
 		Expect(skipped[0]).To(ContainSubstring("no 25 Tasks/"))
 	})
@@ -183,14 +184,14 @@ var _ = Describe("Scan", func() {
 		bad.Rows = func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
 			return nil, errors.New("vault-api unavailable")
 		}
-		got, skipped := inbox.Scan(vaults, "", true, bad)
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, bad)
 		Expect(got).To(BeEmpty())
 		Expect(skipped).To(HaveLen(1))
 		Expect(skipped[0]).To(ContainSubstring("vault-api unavailable"))
 	})
 
 	It("groups a row by its topic when the vault has topics", func() {
-		got, _ := inbox.Scan(vaults, "", true, deps)
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, deps)
 		groups := map[string]string{}
 		for _, row := range got {
 			groups[row.Title] = row.Group
@@ -210,8 +211,41 @@ var _ = Describe("Scan", func() {
 			},
 			Body: deps.Body,
 		}
-		got, _ := inbox.Scan(vaults, "", true, flagged)
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, flagged)
 		Expect(got).To(BeEmpty(), "an operator-flagged todo row is approved, not inbox work")
+	})
+
+	It("reports a body read error as a skipped row, not a kept one", func() {
+		bad := deps
+		bad.Body = func(inbox.Vault, pkg.VaultAPIRow) (string, error) {
+			return "", errors.New("page unavailable")
+		}
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, bad)
+		for _, row := range got {
+			Expect(row.Title).NotTo(BeElementOf("todo", "topic"))
+		}
+		Expect(skipped).To(ContainElement(ContainSubstring("page unavailable")))
+	})
+
+	It("answers an empty Why when Body is nil", func() {
+		noBody := deps
+		noBody.Body = nil
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, noBody)
+		Expect(got).NotTo(BeEmpty())
+		for _, row := range got {
+			Expect(row.Why).To(BeEmpty())
+		}
+	})
+
+	It("never calls Body when inboxOnly is false", func() {
+		called := false
+		noBody := deps
+		noBody.Body = func(inbox.Vault, pkg.VaultAPIRow) (string, error) {
+			called = true
+			return "", nil
+		}
+		_, _ = inbox.Scan(context.Background(), vaults, "", false, noBody)
+		Expect(called).To(BeFalse(), "--locate renders no impact line")
 	})
 })
 
@@ -222,7 +256,7 @@ var _ = Describe("Main", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
 				return rows, skipped
 			},
 		}
@@ -343,7 +377,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
 				return []inbox.ScannedRow{{Group: "G", Title: "T", Vault: "V", Why: "w"}}, nil
 			},
 			Clause7Cap:     func() (int, error) { return 5, nil },
@@ -364,7 +398,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) { return nil, nil },
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) { return nil, nil },
 			Clause7Cap: func() (int, error) {
 				return 0, errors.New("no cap found in clause (7)")
 			},
@@ -380,7 +414,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
 				return []inbox.ScannedRow{
 					{Group: "G", Title: "A", Vault: "V", Why: "w"},
 					{Group: "G", Title: "B", Vault: "V", Why: "w"},
