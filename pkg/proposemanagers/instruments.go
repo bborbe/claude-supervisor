@@ -121,6 +121,8 @@ type runner struct {
 	out    io.Writer
 	errOut io.Writer
 	now    string
+	// rows reads the vault-api row projection the scan consumes.
+	rows VaultRowReader
 }
 
 // slug builds the branch-prefixed state slug, refusing an unknown branch.
