@@ -147,7 +147,7 @@ addressable session: no live record in `scripts/liveness-oracle.py --list --json
 for an addressable session spends the operator's attention on a route the manager could have
 taken itself.
 
-**The fleet reading is `scripts/plugin-version-census.py` — the probe above answers "am I
+**The fleet reading is `claude-wrapper plugin-version-census` — the probe above answers "am I
 stale", this answers "who is".** It takes the live sessions from `liveness-oracle.py --list
 --json` (never from the cache — see the trap below), resolves each pid's **newest** `.in_use`
 marker, and prints one header plus one line per stale session, each carrying the jump target

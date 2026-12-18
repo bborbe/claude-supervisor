@@ -21,7 +21,7 @@ import (
 // This is the one piece claude-wrapper did not have. The registry is keyed by pid
 // and WezTerm is keyed by pane id, and the tty is the only value both carry — so
 // the join is pid → tty (`ps`) → pane (the claude-wrapper pane list). Ported from
-// `plugin-version-census.py` `wezterm_panes` / `_pid_ttys` / `panes_for_pids`.
+// the former `plugin-version-census` script's `wezterm_panes` / `_pid_ttys` / `panes_for_pids`.
 type PaneJoiner interface {
 	// PanesForPIDs returns {pid: pane id} for every pid whose tty has a pane.
 	//

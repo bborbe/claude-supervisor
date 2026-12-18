@@ -15,7 +15,7 @@ import (
 // pattern leaves those bytes in the visible text, where they read as non-faint
 // characters and turn a genuinely empty composer into "not ready".
 //
-// Ported from `plugin-version-census.py` `_SGR` (verbatim); the reload lever and
+// Ported from the former `plugin-version-census` script's `_SGR` (verbatim); the reload lever and
 // this guard MUST agree on what the visible text is, or one of them types into a
 // composer the other refuses.
 var ansiEscape = regexp.MustCompile(
