@@ -87,8 +87,8 @@ check-bucket-clause: $(CHECK_BIN)
 
 TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
 
-check-content-key-formula: $(TEST_WRAPPER_BIN)
-	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 scripts/check-content-key-formula.py
+check-content-key-formula: $(CHECK_BIN) $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" $(CHECK_BIN) content-key-formula
 
 check-subject-write-scope:
 	@python3 scripts/check-subject-write-scope.py
@@ -125,8 +125,8 @@ check-round-split: $(CHECK_BIN)
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
 
-check-checkbox-regex-drift:
-	@python3 scripts/check-checkbox-regex-drift.py
+check-checkbox-regex-drift: $(CHECK_BIN)
+	@$(CHECK_BIN) checkbox-regex-drift
 
 check-handback-keys: $(CHECK_BIN)
 	@$(CHECK_BIN) handback-keys
