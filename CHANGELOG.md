@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`liveness-oracle --list --json` escapes non-ASCII names the way Python's `json.dump(ensure_ascii=True)` does.** Go's JSON encoder emitted a session name such as `⚙ …` as raw UTF-8 while the Python wrote a unicode escape, so the live `--list --json` output diverged once a session with a non-ASCII name was live. The `--list --json` and `--coverage --json` documents now go through `writePythonJSON` (two-space indent, HTML characters raw, every non-ASCII rune escaped the way `ensure_ascii=True` does, with a surrogate pair above U+FFFF). Change set: `pkg/livenessoracle/livenessoracle.go`, `pkg/livenessoracle/cli_edges_test.go`, `CHANGELOG.md`.
+
 ## v0.538.0
 
 - test: **the keep-alive restart deferral chain is asserted end-to-end in one Go test — busy composer → `result=deferred` (record written) → `action=drain-pending result=restarted id=<uuid>` on the next tick, record removed.** Red-on-deletion for both the defer branch and `DrainRestartDeferrals`. Change set: `pkg/keepalive_lapsed_manager_test.go`, `CHANGELOG.md`. Task: 3bd43e28-ce19-42b6-91b9-61b0240e927a

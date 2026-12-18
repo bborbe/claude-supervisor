@@ -22,6 +22,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	libtime "github.com/bborbe/time"
 
@@ -578,9 +580,7 @@ func renderList(
 		return ExitLive
 	}
 	if parsed.json {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		_ = encoder.Encode(payload)
+		_ = writePythonJSON(stdout, payload)
 		return ExitLive
 	}
 	records := append([]listRecord(nil), payload...)
@@ -602,6 +602,44 @@ func renderList(
 			record.SessionID, where, name, record.Source, mark)
 	}
 	return ExitLive
+}
+
+// writePythonJSON writes v as Python's `json.dump(v, sys.stdout, indent=2)` does:
+// two-space indent, HTML characters raw, every non-ASCII rune escaped as
+// `\uXXXX` (ensure_ascii=True).
+func writePythonJSON(w io.Writer, v any) error {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(v); err != nil {
+		return err
+	}
+	_, err := w.Write(escapeJSONNonASCII(buffer.Bytes()))
+	return err
+}
+
+// escapeJSONNonASCII rewrites every non-ASCII rune as Python's
+// ensure_ascii=True does, using a surrogate pair above U+FFFF.
+func escapeJSONNonASCII(raw []byte) []byte {
+	var out bytes.Buffer
+	out.Grow(len(raw))
+	for index := 0; index < len(raw); {
+		if raw[index] < utf8.RuneSelf {
+			out.WriteByte(raw[index])
+			index++
+			continue
+		}
+		r, size := utf8.DecodeRune(raw[index:])
+		if r > 0xFFFF {
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, `\u%04x\u%04x`, hi, lo)
+		} else {
+			fmt.Fprintf(&out, `\u%04x`, r)
+		}
+		index += size
+	}
+	return out.Bytes()
 }
 
 // liveHeartbeatRows keeps the endpoint rows that are live session records.
@@ -1029,9 +1067,7 @@ func runCoverage(ctx context.Context, parsed args, stdout, stderr io.Writer) int
 		if misses == nil {
 			misses = []coverageMiss{}
 		}
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		_ = encoder.Encode(coveragePayload{Verdict: name, Line: line, Misses: misses})
+		_ = writePythonJSON(stdout, coveragePayload{Verdict: name, Line: line, Misses: misses})
 		return verdict
 	}
 	fmt.Fprintln(stdout, line)
