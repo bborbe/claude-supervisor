@@ -51,9 +51,6 @@ type RowReader func(ctx context.Context, vault string) (VaultRows, error)
 // CollectDeps are the inputs of one collect run.
 type CollectDeps struct {
 	Today time.Time
-	// Vault is the vault name the rows are read for. Empty resolves the vault
-	// whose root owns the tasks dir (Inputs.VaultName).
-	Vault string
 	// Stderr receives the invalid-defer line.
 	Stderr io.Writer
 	// Inputs carries the row reader (Inputs.Rows), the vault-name resolver and
@@ -90,15 +87,14 @@ func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []S
 		absTasksDir = tasksDir
 	}
 	vaultRoot := filepath.Dir(absTasksDir)
-	vaultName := strings.TrimSpace(deps.Vault)
-	if vaultName == "" {
-		resolved, resolveErr := deps.Inputs.vaultName(ctx, vaultRoot)
-		if resolveErr != nil {
-			return nil, nil, errors.Wrapf(
-				ctx, ErrRowsUnreadable, "resolve the vault owning %s: %v", vaultRoot, resolveErr,
-			)
-		}
-		vaultName = resolved
+	// The vault-api key is the configured vault owning the tasks dir — never the
+	// `--vault` flag (that is the display name for the ready-to-run action) and
+	// never the directory basename.
+	vaultName, resolveErr := deps.Inputs.vaultName(ctx, vaultRoot)
+	if resolveErr != nil {
+		return nil, nil, errors.Wrapf(
+			ctx, ErrRowsUnreadable, "resolve the vault owning %s: %v", vaultRoot, resolveErr,
+		)
 	}
 	if deps.Inputs.Rows == nil {
 		return nil, nil, errors.Wrapf(

@@ -155,7 +155,6 @@ func Main(argv []string, deps MainDeps) int {
 	}
 	rows, skipped, err := Collect(ctx, opts.tasksDir, CollectDeps{
 		Today:  today,
-		Vault:  opts.vault,
 		Stderr: stderr,
 		Inputs: deps.Inputs,
 	})
