@@ -29,7 +29,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -39,6 +38,8 @@ import (
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // Exit codes, identical to the Python's.
@@ -111,8 +112,8 @@ type Deps struct {
 	// read — the caller must refuse rather than report "not held", because a hold
 	// suppresses ACTS and collapsing a broken read into "not held" is what lets a
 	// manager nudge a session the operator parked. An empty slice is a transport
-	// that ANSWERED with zero panes (or a machine with no `wezterm` binary at all),
-	// which is a real answer. nil means the default exec.
+	// that ANSWERED with zero panes, which is a real answer. nil means the default
+	// claude-wrapper pane route.
 	Panes func(ctx context.Context) ([]Pane, error)
 	// RegistryNames maps a registry `name` to its session id; nil means the default
 	// reader over RegistryDir.
@@ -173,7 +174,7 @@ func (d Deps) resolved() Deps {
 		d.Now = time.Now
 	}
 	if d.Panes == nil {
-		d.Panes = weztermPanes
+		d.Panes = wrapperPanes
 	}
 	if d.RegistryNames == nil {
 		d.RegistryNames = func(ctx context.Context) (map[string]string, error) {
@@ -896,63 +897,36 @@ func orDefault(value, fallback string) string {
 	return value
 }
 
-// weztermPanes runs `wezterm cli list --format json` and reduces it to Panes.
+// wrapperPanes reads the live pane list from the claude-wrapper pane route and
+// reduces it to Panes.
 //
-// ⚠️ An ABSENT `wezterm` binary is not a FAILED one: it answers an empty slice,
-// because an absent transport has no panes and the Hold window is a WezTerm
-// concept. Folding it in with the failure state makes every `is-held <session>`
-// exit non-zero on a headless runner — the false-refusal severity of
-// `docs/pane-reads.md`, measured 2026-10-12 on CI.
-func weztermPanes(ctx context.Context) ([]Pane, error) {
+// ⚠️ A FAILED read is an error, never an empty list (docs/pane-reads.md): a
+// wrapper that answers badly is the Unknown third state, not "not held". An
+// ABSENT daemon (connection refused) is the absent-transport case and answers an
+// empty slice — a host with no claude-wrapper has no panes, and folding it into
+// the failure state makes every `is-held <session>` exit non-zero on a headless
+// runner (the false-refusal severity of docs/pane-reads.md, measured 2026-10-12
+// on CI).
+func wrapperPanes(ctx context.Context) ([]Pane, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(callCtx, "wezterm", "cli", "list", "--format", "json").Output()
+	list, err := paneclient.FromEnv().List(callCtx)
 	if err != nil {
-		if isBinaryMissing(err) {
+		if errors.Is(err, paneclient.ErrPaneTransportAbsent) {
 			return []Pane{}, nil
 		}
 		return nil, err
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(output)))
-	decoder.UseNumber()
-	var rows []map[string]any
-	if err := decoder.Decode(&rows); err != nil {
-		return nil, err
-	}
-	panes := make([]Pane, 0, len(rows))
-	for _, row := range rows {
-		pane := Pane{Title: stringField(row["title"])}
-		if id, present := row["pane_id"]; present && id != nil {
-			pane.PaneID = fmt.Sprint(id)
-		}
-		if window, ok := integerValue(row["window_id"]); ok {
-			pane.WindowID = &window
-		}
-		panes = append(panes, pane)
+	panes := make([]Pane, 0, len(list))
+	for _, row := range list {
+		window := row.WindowID
+		panes = append(panes, Pane{
+			PaneID:   strconv.Itoa(row.PaneID),
+			WindowID: &window,
+			Title:    row.Title,
+		})
 	}
 	return panes, nil
-}
-
-// integerValue accepts a JSON integer from a UseNumber decoder and nothing else.
-func integerValue(value any) (int, bool) {
-	number, ok := value.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	parsed, err := strconv.Atoi(number.String())
-	if err != nil {
-		return 0, false
-	}
-	return parsed, true
-}
-
-// isBinaryMissing reports whether the exec failed because the binary is absent.
-func isBinaryMissing(err error) bool {
-	var execErr *exec.Error
-	if errors.As(err, &execErr) {
-		return errors.Is(execErr.Err, exec.ErrNotFound)
-	}
-	return errors.Is(err, exec.ErrNotFound)
 }
 
 // registryEntry is the slice of a registry file this package reads.
