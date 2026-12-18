@@ -12,6 +12,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
@@ -150,13 +154,24 @@ func fleetResetDeps(pattern *regexp.Regexp) fleetreset.MainDeps {
 // itself: the vault has one writer, and `task clear` removes the key and its
 // indented block while leaving every other line untouched.
 func clearTaskField(ctx context.Context, vault, taskName, key string) error {
+	start := time.Now()
+	// `--` terminates flag parsing, so a vault-controlled task name starting with
+	// `-` is a positional argument and never a flag to vault-cli.
 	output, err := exec.CommandContext(
-		ctx, "vault-cli", "--vault", vault, "task", "clear", taskName, key,
+		ctx, "vault-cli", "--vault", vault, "task", "clear", "--", taskName, key,
 	).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("vault-cli task clear %q %q on vault %q: %w: %s",
-			taskName, key, vault, err, strings.TrimSpace(string(output)))
+		glog.Warningf(
+			"exec vault-cli task clear vault=%q task=%q key=%q elapsed_ms=%d err=%v",
+			vault, taskName, key, time.Since(start).Milliseconds(), err,
+		)
+		return errors.Wrapf(ctx, err, "vault-cli task clear %q %q on vault %q: %s",
+			taskName, key, vault, strings.TrimSpace(string(output)))
 	}
+	glog.Infof(
+		"exec vault-cli task clear vault=%q task=%q key=%q elapsed_ms=%d",
+		vault, taskName, key, time.Since(start).Milliseconds(),
+	)
 	return nil
 }
 
