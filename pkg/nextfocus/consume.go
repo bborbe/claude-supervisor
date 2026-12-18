@@ -21,7 +21,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -114,6 +117,63 @@ type MainDeps struct {
 	Stderr       io.Writer
 	IsDir        func(string) bool
 	FetchHistory func(store string, timeout float64, limit int) ([]HistoryItem, error)
+	// VaultAPI answers the board pages' status and phase from the vault-api task
+	// projection. nil answers "" for every page (fail-closed, never a fabricated
+	// state).
+	VaultAPI pkg.VaultAPIClient
+}
+
+// PageState reads a board page's status and phase from its vault-api row by the
+// vault root path and the page's vault-relative path (e.g. `25 Tasks/My Task.md`).
+// Both values are "" when no row matches or the index could not be read.
+type PageState func(vaultPath, relPath string) (status, phase string)
+
+// vaultAPIPageState builds the page-state lookup over the vault-api list
+// projections. The rows are read once per process for the three kinds that carry
+// status and phase; a read error leaves the lookup empty, so every page answers ""
+// — fail-closed, never a fabricated state.
+func vaultAPIPageState(client pkg.VaultAPIClient) PageState {
+	var once sync.Once
+	states := map[string][2]string{}
+	load := func() {
+		if client == nil {
+			return
+		}
+		ctx := context.Background()
+		loaded := map[string][2]string{}
+		for _, kind := range []string{"task", "goal", "topic"} {
+			start := time.Now()
+			rows, err := client.ListFields(ctx, kind, []string{"vault", "path", "status", "phase"})
+			if err != nil {
+				// One audit line per boundary call — the failure branch.
+				glog.Warningf(
+					"vault-api list %s rows fields=vault,path,status,phase rows=0 elapsed_ms=%d err=%v",
+					kind,
+					time.Since(start).Milliseconds(),
+					err,
+				)
+				return
+			}
+			glog.Infof(
+				"vault-api list %s rows fields=vault,path,status,phase rows=%d elapsed_ms=%d",
+				kind,
+				len(rows),
+				time.Since(start).Milliseconds(),
+			)
+			for _, row := range rows {
+				loaded[row.Vault+"|"+row.Path] = [2]string{row.Status, row.Phase}
+			}
+		}
+		states = loaded
+	}
+	return func(vaultPath, relPath string) (string, string) {
+		once.Do(load)
+		state, ok := states[filepath.Base(vaultPath)+"|"+relPath]
+		if !ok {
+			return "", ""
+		}
+		return state[0], state[1]
+	}
 }
 
 // DefaultArgs are the defaults the Python argparse defines.
@@ -384,7 +444,7 @@ func rsplit(text, sep string, count int) []string {
 }
 
 // AddToPlan writes both weekly-note artifacts, idempotent by task name.
-func AddToPlan(vault, tasksDir, name string, day time.Time, whyText string) (planDetail, []string, error) {
+func AddToPlan(vault, tasksDir, name string, day time.Time, whyText string, state PageState) (planDetail, []string, error) {
 	board := Board{Vault: vault, TasksDir: tasksDir}
 	weekly := PlanPath(vault, "weekly", IsoWeek(day))
 	text, reason := ReadText(weekly)
@@ -431,7 +491,7 @@ func AddToPlan(vault, tasksDir, name string, day time.Time, whyText string) (pla
 	} else {
 		notes = append(notes, "block already present")
 	}
-	status, phase := taskState(board, name)
+	status, phase := taskState(board, name, state)
 	why := fmt.Sprintf("Added %s on the operator's answer — %s.", day.Format("2006-01-02"),
 		orDefault(whyText, "in no current plan"))
 	if status != "" || phase != "" {
@@ -469,17 +529,19 @@ func orDefault(value, fallback string) string {
 	return fallback
 }
 
-func taskState(board Board, name string) (string, string) {
-	path := board.PagePath(name)
+func taskState(board Board, name string, state PageState) (string, string) {
+	if state == nil {
+		return "", ""
+	}
+	_, path := board.Find(name)
 	if path == "" {
 		return "", ""
 	}
-	text, reason := ReadText(path)
-	if reason != "" {
+	rel, err := filepath.Rel(board.Vault, path)
+	if err != nil {
 		return "", ""
 	}
-	fm := Frontmatter(text)
-	return fm["status"], fm["phase"]
+	return state(board.Vault, filepath.ToSlash(rel))
 }
 
 func writeAtomic(path, text string) error {
@@ -547,7 +609,7 @@ type consumedKey struct {
 }
 
 // ConsumeItems applies every answered proposal card not yet consumed.
-func ConsumeItems(items []HistoryItem, vault, tasksDir, dismissedDir, consumedDir string, now time.Time) ([]ConsumedResult, []string, int, error) {
+func ConsumeItems(items []HistoryItem, vault, tasksDir, dismissedDir, consumedDir string, now time.Time, state PageState) ([]ConsumedResult, []string, int, error) {
 	board := Board{Vault: vault, TasksDir: tasksDir}
 	byKey := map[string][]HistoryItem{}
 	for _, item := range items {
@@ -620,7 +682,7 @@ func ConsumeItems(items []HistoryItem, vault, tasksDir, dismissedDir, consumedDi
 				detail = planDetail{}
 			} else {
 				var extra []string
-				detail, extra, err = AddToPlan(vault, tasksDir, name, now, whyText)
+				detail, extra, err = AddToPlan(vault, tasksDir, name, now, whyText, state)
 				if err != nil {
 					var unresolvable *UnresolvableError
 					if errors.As(err, &unresolvable) {
@@ -711,7 +773,7 @@ func Main(argv []string, deps MainDeps) int {
 		return 2
 	}
 	consumed, notes, pending, err := ConsumeItems(items, args.Vault, args.TasksDir,
-		args.DismissedDir, args.ConsumedDir, now)
+		args.DismissedDir, args.ConsumedDir, now, vaultAPIPageState(deps.VaultAPI))
 	if err != nil {
 		var refused *RefusedError
 		if errors.As(err, &refused) {
