@@ -128,12 +128,12 @@ SITE_LIST = {
     ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
     ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
     # added 2026-10-20 — `send-delivery-drill.py`, the reproduction harness for the
-    # swallowed-submit defect. Its `wezterm` helper is the only transport call. The READS
-    # built on it (`pane_text`, `composer`) return `None` for a failed read, never `''`:
-    # an unreadable pane must never read as a clean composer, because a clean composer is
-    # exactly the state the defect misreads as delivery. Enumerated so the mechanism and
-    # this list agree.
-    ("send-delivery-drill.py", "wezterm"),
+    # swallowed-submit defect. Converted 2026-12-18 onto the claude-wrapper pane routes
+    # (`GET /api/1.0/panes`, `GET|POST /api/1.0/panes/{id}/text`), so its only transport
+    # read is `pane_text`; it returns `None` for a failed read, never `''`: an unreadable
+    # pane must never read as a clean composer, because a clean composer is exactly the
+    # state the defect misreads as delivery. Enumerated so the mechanism and this list agree.
+    ("send-delivery-drill.py", "pane_text"),
     # added 2026-10-22 — the pane viewport read: the
     # `wezterm cli get-text` behind the 2-consecutive-unverifiable rule. It returns `None`
     # for a failed read, never `''` -- an unreadable pane and a pane rendering no closer
