@@ -66,10 +66,11 @@ type anchorRow struct {
 // Every field the anchor reads must be named here — a projected row carries only
 // the fields requested, and a missing field arrives empty with no error.
 //
-// ⚠️ `running_set` is served on the goal and topic projections only: vault-api's
-// TaskItem carries `running` and no `running_set`, so requesting it for the task
-// kind would 400 `unknown_field` and load() would drop every task row. A task's
-// absent-vs-false distinction comes from the page frontmatter instead (see Open).
+// ⚠️ `running_set` is served on `GoalItem` / `TopicItem` and, since vault-api
+// v0.84.0, on `TaskItem` too. The task kind still omits it from the request list:
+// a vault-api older than v0.84.0 answers 400 `unknown_field` for it, and load()
+// would drop every task row. A task's absent-vs-false distinction comes from the
+// page frontmatter instead (see Open) until the vault-api cask reaches v0.84.0.
 var anchorFieldsByKind = map[string][]string{
 	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
 	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
