@@ -7,6 +7,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,74 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/progresswindow"
 )
+
+// progressWindowVaultRows serves the fixture vaults' task pages as the vault-api
+// task projection, so the anchor-goals lookup reads rows instead of disk.
+func progressWindowVaultRows(root string) []map[string]any {
+	rows := []map[string]any{}
+	repos, _ := os.ReadDir(root)
+	for _, repo := range repos {
+		if !repo.IsDir() {
+			continue
+		}
+		repoPath := filepath.Join(root, repo.Name())
+		for _, sub := range []string{"25 Tasks", "24 Tasks", "tasks"} {
+			entries, err := os.ReadDir(filepath.Join(repoPath, sub))
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join(repoPath, sub, entry.Name()))
+				if err != nil {
+					continue
+				}
+				rows = append(rows, map[string]any{
+					"vault": repo.Name(),
+					"path":  sub + "/" + entry.Name(),
+					"title": strings.TrimSuffix(entry.Name(), ".md"),
+					"goals": progressWindowFixtureGoals(string(raw)),
+				})
+			}
+		}
+	}
+	return rows
+}
+
+// fixtureGoals reads a fixture page's `goals:` wikilinks.
+func progressWindowFixtureGoals(text string) []string {
+	goals := []string{}
+	if !strings.HasPrefix(text, "---") {
+		return goals
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return goals
+	}
+	inGoals := false
+	for _, line := range strings.Split(text[3:3+end], "\n") {
+		if strings.HasPrefix(line, "goals:") {
+			inGoals = true
+			continue
+		}
+		if !inGoals {
+			continue
+		}
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "-") {
+			if idx := strings.Index(line, "[["); idx >= 0 {
+				rest := line[idx:]
+				if closeIdx := strings.Index(rest, "]]"); closeIdx > 0 {
+					goals = append(goals, rest[:closeIdx+2])
+				}
+			}
+			continue
+		}
+		inGoals = false
+	}
+	return goals
+}
 
 // Parity test for `progress-window`, asserted against the fixture captured from the
 // Python (`testdata/cmdhelpers/capture_batch31.py`) before deletion. Never regenerate it.
@@ -97,6 +167,14 @@ var _ = ginkgo.Describe("progress-window parity", func() {
 		time.Local = time.FixedZone("CEST", 2*60*60)
 		defer func() { time.Local = originalLocal }()
 		heldOut := 0
+		originalVaultAPI, hadVaultAPI := os.LookupEnv("VAULT_API_URL")
+		defer func() {
+			if hadVaultAPI {
+				_ = os.Setenv("VAULT_API_URL", originalVaultAPI)
+			} else {
+				_ = os.Unsetenv("VAULT_API_URL")
+			}
+		}()
 		for _, test := range loadProgressWindowCases() {
 			if test.HeldOut {
 				heldOut++
@@ -154,12 +232,19 @@ var _ = ginkgo.Describe("progress-window parity", func() {
 				cli := filepath.Join(root, "claude-wrapper")
 				gomega.Expect(os.WriteFile(cli, []byte("#!/bin/sh\n"+test.Stub), 0o755)).To(gomega.Succeed())
 			}
-			for _, key := range []string{"SUPERVISOR_PROJECTS_DIR", "SUPERVISOR_SESSIONS_DIR", "SUPERVISOR_STATE_DIR", "OBSIDIAN_ROOT", "CLAUDE_WRAPPER_BIN", "ATTENTION_STATE_DIR"} {
+			for _, key := range []string{"SUPERVISOR_PROJECTS_DIR", "SUPERVISOR_SESSIONS_DIR", "SUPERVISOR_STATE_DIR", "OBSIDIAN_ROOT", "CLAUDE_WRAPPER_BIN", "ATTENTION_STATE_DIR", "VAULT_API_URL"} {
 				gomega.Expect(os.Unsetenv(key)).To(gomega.Succeed())
 			}
 			for key, value := range test.Env {
 				gomega.Expect(os.Setenv(key, substitute(value))).To(gomega.Succeed())
 			}
+			vaultAPI := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				rows := progressWindowVaultRows(root)
+				_ = json.NewEncoder(writer).Encode(map[string]any{"items": rows, "total": len(rows)})
+			}))
+			defer vaultAPI.Close()
+			gomega.Expect(os.Setenv("VAULT_API_URL", vaultAPI.URL+"/api/v1")).To(gomega.Succeed())
 			argv := make([]string, 0, len(test.Argv))
 			for _, argument := range test.Argv {
 				argv = append(argv, substitute(argument))
