@@ -89,3 +89,30 @@ var _ = ginkgo.Describe("GoalNames", func() {
 		gomega.Expect(goalsdeclaration.GoalNames(frontmatter)).To(gomega.Equal([]string{"C", "A", "B"}))
 	})
 })
+
+var _ = ginkgo.Describe("GoalNamesFromEntries", func() {
+	ginkgo.DescribeTable("the raw entries vault-api's row projection carries",
+		func(entries []string, expected []string) {
+			gomega.Expect(goalsdeclaration.GoalNamesFromEntries(entries)).To(gomega.Equal(expected))
+		},
+		ginkgo.Entry("wikilink entries lose their brackets",
+			[]string{"[[X]]", "[[Y]]"}, []string{"X", "Y"}),
+		ginkgo.Entry("bare entries stay names",
+			[]string{"X", "Y"}, []string{"X", "Y"}),
+		ginkgo.Entry("a wikilink alias names the page before the pipe",
+			[]string{"[[Page|alias]]"}, []string{"Page"}),
+		ginkgo.Entry("a wikilink heading names the page before the hash",
+			[]string{"[[Page#Heading]]"}, []string{"Page"}),
+		ginkgo.Entry("a bare name carrying a pipe or hash is a name",
+			[]string{"A|B", "C#D"}, []string{"A|B", "C#D"}),
+		ginkgo.Entry("quoted entries lose their quotes",
+			[]string{"'[[X]]'", `"Y"`}, []string{"X", "Y"}),
+		ginkgo.Entry("a list marker is stripped",
+			[]string{"- X"}, []string{"X"}),
+		ginkgo.Entry("duplicates collapse in order",
+			[]string{"[[X]]", "X", "[[Y]]"}, []string{"X", "Y"}),
+		ginkgo.Entry("an item spelling emptiness is not a phantom name",
+			[]string{"[]", "null", "", "~"}, nil),
+		ginkgo.Entry("no entries declares nothing", []string{}, nil),
+	)
+})
