@@ -35,9 +35,9 @@ var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": 
 var interpreterWords = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
 	"python": true, "python3": true, "node": true, "deno": true, "bun": true,
-	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true,
+	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true, "csh": true, "tcsh": true,
 }
-var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
+var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
 
 const (
@@ -441,6 +441,39 @@ func wrapperOperandOption(head, option string) bool {
 	return false
 }
 
+func gitConfigWritesExecutable(args []string) bool {
+	sub := ""
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-C" || arg == "-c" || arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace" || arg == "--file" || arg == "-f" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		sub = arg
+		rest = args[i+1:]
+		break
+	}
+	if sub != "config" {
+		return false
+	}
+	for _, arg := range rest {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		lower := strings.ToLower(arg)
+		if strings.HasPrefix(lower, "alias.") || strings.Contains(lower, ".cmd") ||
+			strings.Contains(lower, ".command") || strings.Contains(lower, ".textconv") ||
+			strings.Contains(arg, "!") || tokensMentionScript(splitShellWords(arg)) {
+			return true
+		}
+	}
+	return false
+}
+
 func gitExecSubcommand(args []string) bool {
 	sub := ""
 	var rest []string
@@ -545,7 +578,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if base == "git" {
 		args := argv[1:]
-		if gitExecSubcommand(args) {
+		if gitExecSubcommand(args) || gitConfigWritesExecutable(args) {
 			return true
 		}
 		for i, arg := range args {
@@ -575,13 +608,15 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if interpreterWords[base] {
 		letters := "c"
 		switch base {
-		case "node", "deno", "bun", "perl", "ruby", "tsx", "ts-node", "osascript":
+		case "node", "deno", "bun", "ruby", "tsx", "ts-node", "osascript":
 			letters = "e"
 			if base == "node" || base == "deno" || base == "bun" {
 				letters = "ep"
 			}
 		case "php":
 			letters = "r"
+		case "perl":
+			letters = "eE"
 		}
 		if shellWords[base] {
 			for _, arg := range argv[1:] {
@@ -691,7 +726,7 @@ func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bo
 			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
 				break
 			}
-			if strings.ContainsRune(letters, rune(strings.ToLower(string(ch))[0])) {
+			if strings.ContainsRune(letters, rune(ch)) {
 				return true
 			}
 		}
@@ -730,7 +765,7 @@ func inlineProgramIndex(argv []string, letters string, stopAtOperand bool) int {
 			}
 			continue
 		}
-		if shortFlagRe.MatchString(arg) && strings.Contains(letters, strings.ToLower(string(arg[len(arg)-1]))) {
+		if shortFlagRe.MatchString(arg) && strings.Contains(letters, string(arg[len(arg)-1])) {
 			return i + 1
 		}
 	}

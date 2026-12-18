@@ -27,9 +27,9 @@ type DenyClass struct {
 var PickDeny = []DenyClass{
 	{"prod/deploy", regexp.MustCompile(`(?i)\bprod(uction)?\b|-prod\b|\bdeploy|make (apply|buca)|nuke-deploy|\brollout\b`)},
 	{"merge/release", regexp.MustCompile(`(?i)\bmerg(e|es|ed|ing)\b|\brelease`)},
-	{"delete", regexp.MustCompile(`(?i)\bdelet|\brm -|\bdrop\b|\bpurge|\bwipe|\bdestroy`)},
-	{"force-push", regexp.MustCompile(`(?i)force[- ]?push|--force|reset --hard`)},
-	{"secrets", regexp.MustCompile(`(?i)secret|credential|password|\btokens?\b|api[- ]?key|teamvault|keychain|\.env\b`)},
+	{"delete", regexp.MustCompile(`(?i)\bdelet|\brm\s+-|\bdrop\b|\bpurge|\bwipe|\bdestroy`)},
+	{"force-push", regexp.MustCompile(`(?i)force[-_ ]?push|--force|reset --hard`)},
+	{"secrets", regexp.MustCompile(`(?i)secret|credential|password|\btokens?\b|api[-_ ]?key|teamvault|keychain|\.env\b`)},
 	{"live-trade", regexp.MustCompile(`(?i)\btrad(e|es|ing)\b|live account|\bbroker`)},
 	{"tdr", regexp.MustCompile(`(?i)\bTDR\b|40 Decisions`)},
 	{"approve", regexp.MustCompile(`(?i)\bapprov`)},
