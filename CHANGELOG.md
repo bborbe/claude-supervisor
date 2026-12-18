@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **flagged-blockers reads the approval record and managed_by from the typed list row instead of fetching the task record's frontmatter map.** `Index.Frontmatter` and the `PageGetter.Frontmatter` method are removed; `ActionFor` and `ApprovalSubjects` read `approved_at`/`approved_by`/`managed_by` off the row the list projection serves (vault-api PR #189 adds `approved_at`/`approved_by` to `TaskItem`), so `pkg/flaggedblockers` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/flaggedblockers/pure.go`, `pkg/flaggedblockers/cli.go`, `pkg/flaggedblockers/cli_test.go`, `pkg/flaggedblockers/parity_test.go`, `pkg/flaggedblockers/typed_approval_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
 ## v0.541.1
 
 - refactor: **the sweep task source's `TaskByID` builds its task from the typed list row and reads the record endpoint for the body alone.** `VaultAPITaskSource.TaskByID` keeps every typed field of the shallow row the list projection served and computes `ProgressHash` and `Met` from `page.Body`; it no longer reads the record endpoint's untyped `frontmatter` map (`sweepgate.TaskFromPage` stays for the test oracle only), so `pkg/task_source_vaultapi.go` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/task_source_vaultapi.go`, `pkg/task_source_vaultapi_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3

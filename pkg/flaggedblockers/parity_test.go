@@ -59,38 +59,32 @@ var _ = Describe("flagged-blockers parity", func() {
 			name      string
 			page      map[string]any
 			reason    string
-			fm        map[string]any
 			managerOf bool
 			live      map[string]bool
 		}{
-			{"none", nil, "", nil, false, nil},
-			{"goal", map[string]any{"kind": "goal", "status": "next"}, "", nil, false, nil},
-			{"aborted", map[string]any{"kind": "task", "status": "aborted"}, "", nil, false, nil},
-			{"hold", map[string]any{"kind": "task", "status": "hold"}, "", nil, false, nil},
-			{"backlog", map[string]any{"kind": "task", "status": "backlog"}, "", nil, false, nil},
-			{"next", map[string]any{"kind": "task", "status": "next"}, "", nil, false, nil},
-			{"live", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution", "claude_session_id": "s1"}, "", nil, false, nil},
-			{"stalled", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution"}, "progress-stalled", nil, false, nil},
-			{"flag", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "flag": true}, "", nil, false, nil},
-			{"approved_todo", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo"}, "", map[string]any{"approved_at": "2026-01-01"}, false, nil},
-			{"approve", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "vault": "v"}, "", nil, true, nil},
-			{"needs_manager", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "vault": "v"}, "", nil, true, nil},
-			{"ai_review", map[string]any{"kind": "task", "status": "in_progress", "phase": "ai_review"}, "", nil, false, nil},
-			{"human_review", map[string]any{"kind": "task", "status": "in_progress", "phase": "human_review"}, "", nil, false, nil},
-			{"done", map[string]any{"kind": "task", "status": "in_progress", "phase": "done"}, "", nil, false, nil},
-			{"open", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution"}, "", nil, false, nil},
-			{"parked_future", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution", "defer_date": "2026-12-01"}, "", nil, false, nil},
-			{"parked_invalid", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution", "defer_date": "not-a-date"}, "", nil, false, nil},
+			{"none", nil, "", false, nil},
+			{"goal", map[string]any{"kind": "goal", "status": "next"}, "", false, nil},
+			{"aborted", map[string]any{"kind": "task", "status": "aborted"}, "", false, nil},
+			{"hold", map[string]any{"kind": "task", "status": "hold"}, "", false, nil},
+			{"backlog", map[string]any{"kind": "task", "status": "backlog"}, "", false, nil},
+			{"next", map[string]any{"kind": "task", "status": "next"}, "", false, nil},
+			{"live", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution", "claude_session_id": "s1"}, "", false, nil},
+			{"stalled", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution"}, "progress-stalled", false, nil},
+			{"flag", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "flag": true}, "", false, nil},
+			{"approved_todo", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "approved_at": "2026-01-01"}, "", false, nil},
+			{"approve", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "vault": "v"}, "", true, nil},
+			{"needs_manager", map[string]any{"kind": "task", "status": "in_progress", "phase": "todo", "vault": "v"}, "", true, nil},
+			{"ai_review", map[string]any{"kind": "task", "status": "in_progress", "phase": "ai_review"}, "", false, nil},
+			{"human_review", map[string]any{"kind": "task", "status": "in_progress", "phase": "human_review"}, "", false, nil},
+			{"done", map[string]any{"kind": "task", "status": "in_progress", "phase": "done"}, "", false, nil},
+			{"open", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution"}, "", false, nil},
+			{"parked_future", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution", "defer_date": "2026-12-01"}, "", false, nil},
+			{"parked_invalid", map[string]any{"kind": "task", "status": "in_progress", "phase": "execution", "defer_date": "not-a-date"}, "", false, nil},
 		}
 		var expected []caseRow
 		Expect(json.Unmarshal(fixture["action_for"], &expected)).To(Succeed())
 		Expect(expected).To(HaveLen(len(cases)))
 		for i, c := range cases {
-			var fmOf func(map[string]any) map[string]any
-			if c.fm != nil {
-				fm := c.fm
-				fmOf = func(map[string]any) map[string]any { return fm }
-			}
 			var mgrOf func(string, string) bool
 			if c.name == "approve" {
 				mgrOf = func(string, string) bool { return true }
@@ -98,7 +92,7 @@ var _ = Describe("flagged-blockers parity", func() {
 			if c.name == "needs_manager" {
 				mgrOf = func(string, string) bool { return false }
 			}
-			action, why := flaggedblockers.ActionFor(c.page, c.reason, c.live, fmOf, mgrOf, now)
+			action, why := flaggedblockers.ActionFor(c.page, c.reason, c.live, mgrOf, now)
 			Expect(action).To(Equal(*expected[i].Action), c.name)
 			Expect(why).To(Equal(expected[i].Why), c.name)
 		}
