@@ -223,11 +223,14 @@ func ReadVaultRows(
 // rowInDir reports whether a vault-relative path sits under dir (matched by the
 // directory's base name, which is all the vault-relative path carries).
 func rowInDir(relPath, dir string) bool {
-	if relPath == "" {
-		return true
+	// Only a direct child of the tasks dir: the old scan listed the directory
+	// non-recursively, so a row without a path or one nested deeper is not a task
+	// of this root.
+	parts := strings.Split(filepath.ToSlash(relPath), "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return false
 	}
-	parent := filepath.Base(filepath.Dir(filepath.FromSlash(relPath)))
-	return parent == filepath.Base(dir)
+	return parts[0] == filepath.Base(dir)
 }
 
 // goalRow looks a goal's row up by title (case-insensitive), or ok=false.
@@ -255,10 +258,16 @@ func goalPhase(rows VaultRows, goalsDir, name string) *string {
 		return nil
 	}
 	row, ok := goalRow(rows, name)
-	if !ok || (row.Phase == "" && !row.PhaseSet) {
+	if !ok {
 		return nil
 	}
 	value := row.Phase
+	if strings.TrimSpace(row.PhaseRaw) != "" {
+		value = row.PhaseRaw
+	}
+	if value == "" && !row.PhaseSet {
+		return nil
+	}
 	return &value
 }
 
