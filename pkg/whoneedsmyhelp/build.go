@@ -7,7 +7,9 @@ package whoneedsmyhelp
 import (
 	"context"
 	"sort"
+	"sync"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/transcriptage"
 )
 
@@ -59,6 +61,8 @@ type engine struct {
 	storeOK         bool
 	sourceNote      string
 	storeCarded     map[string]struct{}
+	taskRowsOnce    sync.Once
+	taskRows        []pkg.VaultAPIRow
 }
 
 // newEngine builds one run's engine.
@@ -94,7 +98,7 @@ func (e *engine) build(
 		fresh[index] = e.withLiveCloser(rec)
 	}
 	carded := e.storeSessionIDs(records)
-	taskStatus := e.taskStatusFromCloser
+	taskStatus := func(rec Record) *string { return e.taskStatusFromCloser(ctx, rec) }
 	openPanes := make(map[string]struct{})
 	for _, rec := range fresh {
 		if e.isOpenGate(rec, nil, taskStatus, false) {
@@ -178,7 +182,7 @@ func (e *engine) buildNotParkedRow(
 ) Row {
 	pane := rec.Pane
 	manager := e.isManager(rec, registry)
-	taskStatus := e.taskStatusFromCloser(rec)
+	taskStatus := e.taskStatusFromCloser(ctx, rec)
 	state, reason := e.stateOf(
 		regStatus, "", "", "", "", taskStatus, nil,
 		e.lastAssistantText(rec) != "", false, "", alive, e.declaredState(rec))
@@ -210,7 +214,7 @@ func (e *engine) buildParkedRow(
 	pmap PaneMap,
 	registry map[string]string,
 ) Row {
-	taskStatusFn := e.taskStatusFromCloser
+	taskStatusFn := func(rec Record) *string { return e.taskStatusFromCloser(ctx, rec) }
 	cause := e.causeClass(rec, openPanes, taskStatusFn)
 	flags := e.boardFlags(rec, cause, carded, e.storeOK)
 	pane := rec.Pane

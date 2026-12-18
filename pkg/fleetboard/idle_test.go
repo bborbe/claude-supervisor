@@ -116,6 +116,18 @@ var _ = ginkgo.Describe("TaskStatusFromCloser", func() {
 		gomega.Expect(got).To(gomega.Equal("completed"))
 	})
 
+	ginkgo.It("matches the linked folder path, not only a duplicate file name", func() {
+		withDuplicate := append([]pkg.VaultAPIRow{
+			{Vault: "V", Path: "24 Tasks/Some Task.md", Title: "Some Task", Status: "in_progress"},
+		}, rows...)
+		in25 := "📌 Task: [Some Task](obsidian://open?vault=V&file=25%20Tasks%2FSome%20Task)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(in25), withDuplicate)).
+			To(gomega.Equal("completed"))
+		in24 := "📌 Task: [Some Task](obsidian://open?vault=V&file=24%20Tasks%2FSome%20Task)"
+		gomega.Expect(fleetboard.TaskStatusFromCloser(fleetboard.FeedRecord{}, text(in24), withDuplicate)).
+			To(gomega.Equal("in_progress"))
+	})
+
 	ginkgo.It("takes the client's row over a disagreeing page on disk", func() {
 		// The page on disk says in_progress while the index row says completed; the
 		// reader must never open the page, so the client's answer wins.
