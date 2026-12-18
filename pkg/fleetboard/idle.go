@@ -6,18 +6,9 @@ package fleetboard
 
 import (
 	"context"
-	"net/url"
-	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg"
-)
-
-var (
-	// taskLink captures the vault name and the vault-relative task path from a
-	// closer's `📌 Task:` link.
-	taskLink = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=([^&]+)&file=([^)]+)\)`)
 )
 
 // ReclassifyIdle re-derives an `idle` record from the transcript, because the Stop
@@ -63,14 +54,7 @@ func ReclassifyIdle(rec FeedRecord, fromTranscript func(FeedRecord) string, post
 // missing page gave before the conversion. Callers read it ONCE per pass and hand
 // the rows to TaskStatusFromCloser for every record.
 func TaskStatusRows(ctx context.Context, client pkg.VaultAPIClient) []pkg.VaultAPIRow {
-	if client == nil {
-		return nil
-	}
-	rows, err := client.ListFields(ctx, "task", []string{"vault", "path", "title", "status"})
-	if err != nil {
-		return nil
-	}
-	return rows
+	return pkg.TaskStatusRows(ctx, client)
 }
 
 // TaskStatusFromCloser reads the `status:` of the vault task this session anchored,
@@ -84,47 +68,5 @@ func TaskStatusFromCloser(rec FeedRecord, lastText func(FeedRecord) string, rows
 	if lastText == nil {
 		return ""
 	}
-	m := taskLink.FindStringSubmatch(lastText(rec))
-	if m == nil {
-		return ""
-	}
-	// PathUnescape, not QueryUnescape: the value is a URL PATH inside the obsidian
-	// link, and QueryUnescape turns a literal `+` into a space where Python's
-	// urllib.parse.unquote leaves it alone — a task title with a `+` would resolve to
-	// a different file. The repo's other path decoders use PathUnescape for the same
-	// reason (chunked review, 2026-12-14, chunk 9).
-	vault, err := url.PathUnescape(m[1])
-	if err != nil {
-		vault = m[1]
-	}
-	rel, err := url.PathUnescape(m[2])
-	if err != nil {
-		rel = m[2]
-	}
-	// The link is transcript data — any session can write it — so a `..` segment must
-	// never address a page outside the vault it names. The Python joins the same value
-	// unguarded; this is a deliberate divergence, and it costs nothing because a real
-	// `📌 Task:` link is always vault-relative.
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if part == ".." {
-			return ""
-		}
-	}
-	name := strings.TrimSuffix(filepath.Base(rel), ".md")
-	if name == "" || name == "." || name == "/" {
-		return ""
-	}
-	for _, row := range rows {
-		if row.Vault != "" && vault != "" && row.Vault != vault {
-			continue
-		}
-		rowName := row.Title
-		if row.Path != "" {
-			rowName = strings.TrimSuffix(filepath.Base(row.Path), ".md")
-		}
-		if rowName == name {
-			return row.Status
-		}
-	}
-	return ""
+	return pkg.TaskStatusFromCloserText(lastText(rec), rows)
 }
