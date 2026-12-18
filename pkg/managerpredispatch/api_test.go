@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,13 +21,21 @@ import (
 type staticVaultAPI struct {
 	rows  map[string][]pkg.VaultAPIRow
 	pages map[string]pkg.VaultAPIPage
+	// err, when set, is returned by every read — the outage shape.
+	err error
 }
 
 func (f *staticVaultAPI) ListVault(_ context.Context, kind, _ string) ([]pkg.VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	return f.rows[kind], nil
 }
 
 func (f *staticVaultAPI) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	if f.err != nil {
+		return pkg.VaultAPIPage{}, f.err
+	}
 	if page, ok := f.pages[id]; ok {
 		return page, nil
 	}
@@ -120,29 +129,36 @@ func TestBlockedByVerdictResolvesEveryEntry(t *testing.T) {
 	}
 	wireVaultAPI(t, fake)
 	fm := "blocked_by:\n    - '[[Done]]'\n    - '[[Open]]'\n    - '[[Missing]]'\n"
-	verdict, err := blockedByVerdict(ctx, fm, tasksDir)
-	if err != nil {
-		t.Fatalf("verdict err = %v", err)
-	}
+	verdict := blockedByVerdict(ctx, fm, tasksDir)
 	if !verdict.Blocked || len(verdict.Entries) != 3 || len(verdict.Unmet) != 2 {
 		t.Fatalf("verdict = %+v", verdict)
 	}
 	if strings.Join(verdict.Unmet, ",") != "Open,Missing" {
 		t.Fatalf("unmet = %v", verdict.Unmet)
 	}
-	unparsed, err := blockedByVerdict(ctx, "blocked_by:\n    - Plain Name\n", tasksDir)
-	if err != nil {
-		t.Fatalf("unparsed err = %v", err)
-	}
+	unparsed := blockedByVerdict(ctx, "blocked_by:\n    - Plain Name\n", tasksDir)
 	if !unparsed.Blocked || len(unparsed.Unmet) != 1 || unparsed.Unmet[0] != unparsedBlocker {
 		t.Fatalf("unparsed = %+v", unparsed)
 	}
-	ready, err := blockedByVerdict(ctx, "blocked_by:\n    - '[[Done]]'\n", tasksDir)
-	if err != nil {
-		t.Fatalf("ready err = %v", err)
-	}
+	ready := blockedByVerdict(ctx, "blocked_by:\n    - '[[Done]]'\n", tasksDir)
 	if ready.Blocked || len(ready.Unmet) != 0 {
 		t.Fatalf("ready = %+v", ready)
+	}
+}
+
+func TestBlockedByVerdictFailsClosedOnOutage(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	tasksDir := filepath.Join(root, "vault", "25 Tasks")
+	wireVaultAPI(t, &staticVaultAPI{err: errors.New("vault-api down")})
+
+	fm := "blocked_by:\n    - '[[Done]]'\n    - '[[Open]]'\n"
+	verdict := blockedByVerdict(ctx, fm, tasksDir)
+	if !verdict.Blocked || len(verdict.Unmet) != 2 {
+		t.Fatalf("outage must fail closed: %+v", verdict)
+	}
+	if strings.Join(verdict.Unmet, ",") != "Done,Open" {
+		t.Fatalf("unmet = %v", verdict.Unmet)
 	}
 }
 

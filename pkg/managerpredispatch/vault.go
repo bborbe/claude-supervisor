@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/golang/glog"
 )
 
 const tasksDirname = "25 Tasks"
@@ -155,15 +157,21 @@ type blockedVerdict struct {
 	Blocked bool
 }
 
-func blockedByVerdict(ctx context.Context, fm, tasksDir string) (blockedVerdict, error) {
+func blockedByVerdict(ctx context.Context, fm, tasksDir string) blockedVerdict {
 	entries := fmWikilinks(fm, "blocked_by")
 	if len(entries) == 0 && fmListBody(fm, "blocked_by") != nil {
-		return blockedVerdict{Entries: []string{}, Unmet: []string{unparsedBlocker}, Blocked: true}, nil
+		return blockedVerdict{Entries: []string{}, Unmet: []string{unparsedBlocker}, Blocked: true}
 	}
 	vaultName := vaultNameOf(filepath.Dir(filepath.Clean(tasksDir)))
 	rows, err := vaultAPIClient().ListVault(ctx, "task", vaultName)
 	if err != nil {
-		return blockedVerdict{}, err
+		// Fail closed: the Python client reads a missing `blocked` field as
+		// not-blocked, so an outage must never answer that shape. Every declared
+		// blocker is reported unmet, which keeps the row blocked.
+		glog.Warningf(
+			"blocked_by_verdict: list vault %q: %v — treating every blocker as unmet", vaultName, err,
+		)
+		return blockedVerdict{Entries: entries, Unmet: entries, Blocked: len(entries) > 0}
 	}
 	byName := taskRowsByName(rows)
 	unmet := []string{}
@@ -178,7 +186,7 @@ func blockedByVerdict(ctx context.Context, fm, tasksDir string) (blockedVerdict,
 			unmet = append(unmet, name)
 		}
 	}
-	return blockedVerdict{Entries: entries, Unmet: unmet, Blocked: len(unmet) > 0}, nil
+	return blockedVerdict{Entries: entries, Unmet: unmet, Blocked: len(unmet) > 0}
 }
 
 func pathExists(path string) bool {
