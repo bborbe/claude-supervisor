@@ -319,8 +319,8 @@ func (s VaultAPIFlaggedRowsSource) rowsFrom(
 //
 // It is a COUNT-ONLY read: these rows are never opened, handed to a gate or
 // written to. The rows carry only what the state classifier reads — key, kind,
-// session and the defer flag. No cwd is available: the vault-api list projection
-// serves none for any kind, so these rows cannot be liveness-checked.
+// session and the defer flag. They carry no cwd (the deferred count reads none),
+// so these rows cannot be liveness-checked.
 func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
 	allByKind, err := s.allRows(ctx)
 	if err != nil {
@@ -367,10 +367,9 @@ func deferredRowsFrom(allByKind map[string][]VaultAPIRow) []FlaggedRow {
 // nothing to close and is dropped. Liveness is the same verdict Rows computes,
 // so a row whose session already ended is not offered a close.
 //
-// A task's own `defer_date` is read from its record endpoint (its list
-// projection does not serve it) and a task with none inherits its parent goal's,
-// exactly as rowForItem reads it. One unreadable task page is skipped, never
-// fatal: the close pass fails closed by not closing what it could not read.
+// A task's own `defer_date` is read from the typed list projection, like every
+// other kind's, and a task with none inherits its parent goal's, exactly as
+// rowForItem reads it.
 func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]ClosableRow, error) {
 	allByKind, err := s.allRows(ctx)
 	if err != nil {
@@ -431,15 +430,9 @@ func (s VaultAPIFlaggedRowsSource) closableRow(
 	if item.Status != "in_progress" {
 		return ClosableRow{}, false
 	}
+	// Every kind's typed list projection carries `defer_date`; no record fetch is
+	// needed here.
 	deferDate := item.DeferDate
-	if kind == "task" {
-		// The task list projection serves no defer_date; the record endpoint does.
-		enriched, err := s.taskFields(ctx, item)
-		if err != nil {
-			return ClosableRow{}, false
-		}
-		deferDate = enriched.deferDate
-	}
 	if strings.TrimSpace(deferDate) == "" && kind == "task" {
 		deferDate = index.parentGoalDeferDate(item.Vault, item.Goals)
 	}
@@ -815,11 +808,10 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 
 // rowForItem projects one eligible row into the tick's vocabulary.
 //
-// Only a task carries enrichment frontmatter — role, mode, blocked_by,
-// flag_set_by, defer_date — and only the task endpoint serves it. A goal or topic
-// is its list projection, which is everything the tick reads for those kinds: the
-// branch partition resolves their manager chain from the recorded session, not
-// from a page.
+// Every kind's enrichment — role, mode, flag_set_by, cwd, defer_date, blocked_by,
+// managed_by, goals, phase, running_set — comes from the typed list projection
+// (`VaultAPIRow`). Only a task's body-derived values (ProgressHash, Met and the
+// progress tail) need the record endpoint's body.
 func (s VaultAPIFlaggedRowsSource) rowForItem(
 	ctx context.Context,
 	kind string,
@@ -830,21 +822,19 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	liveByName map[string]bool,
 	verdictErr error,
 ) (FlaggedRow, bool, error) {
-	// Every kind now carries the same five enrichment fields on the list
-	// projection, so none of them is kind-gated. They were, and that was the
-	// defect: a goal deferred to the future opened its manager early, a goal's own
-	// role was ignored, and its blockers and provenance were invisible — all
-	// because the page-reading source parsed those fields from every page and the
-	// index-backed one read them only for tasks.
-	// The two projections differ, so each kind is read from the one that carries its
-	// fields: `TaskItem` serves none of role, mode, flag_set_by or blocked_by (a
-	// task's record endpoint does), while GoalItem/TopicItem carry all five. Reading
-	// the wrong side is silent — a missing value looks like an absent field.
+	// Every kind now carries the same enrichment fields on its typed list
+	// projection (`TaskItem`, `GoalItem`, `TopicItem`), so none of them is
+	// kind-gated. They were, and that was the defect: a goal deferred to the future
+	// opened its manager early, a goal's own role was ignored, and its blockers and
+	// provenance were invisible — all because the page-reading source parsed those
+	// fields from every page and the index-backed one read them only for tasks.
 	role, mode, flagSetBy, deferDate, blockedBy :=
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
 	var progressHash, progressTail, met, phase string
-	// Every kind's list projection now carries `running_set` (see VaultAPIRow).
+	// Every kind's list projection carries `running_set`: GoalItem/TopicItem since
+	// earlier releases, `TaskItem` since vault-api v0.84.0. A vault-api older than
+	// v0.84.0 omits the field on task rows, so a task reads RunningSet=false there.
 	runningSet := item.RunningSet
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)

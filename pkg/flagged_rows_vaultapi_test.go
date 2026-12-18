@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"time"
 
@@ -886,5 +887,37 @@ var _ = ginkgo.Describe("running presence", func() {
 		gomega.Expect(byName["Stopped Topic"].RunningSet).To(gomega.BeTrue())
 		gomega.Expect(byName["Stopped Topic"].Running).To(gomega.BeFalse())
 		gomega.Expect(byName["Unmarked Topic"].RunningSet).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("VaultAPIRow decodes the wire shape vault-api serves", func() {
+	// The fakes above set struct fields directly, so a missing or renamed JSON tag
+	// would pass every one of them and read as a zero value against the real API.
+	// This decodes the exact JSON keys vault-api's TaskItem emits.
+	ginkgo.It("decodes every typed TaskItem field the flagged-rows source reads", func() {
+		const wire = `{
+			"id": "task-1", "title": "Alpha", "path": "25 Tasks/Alpha.md",
+			"status": "in_progress", "phase": "execution", "flag": true,
+			"flag_set_by": "operator", "vault": "private-personal",
+			"claude_session_id": "sid-1", "goals": ["[[Goal A]]"],
+			"blocked_by": ["[[Blocker A]]"], "role": "agent", "mode": "headless",
+			"cwd": "/tmp/work", "defer_date": "2026-12-19T00:00:00Z",
+			"managed_by": "manager", "running": false, "running_set": true,
+			"progress_hash": "abc123", "met": "1/2"
+		}`
+		var row VaultAPIRow
+		gomega.Expect(json.Unmarshal([]byte(wire), &row)).To(gomega.Succeed())
+		gomega.Expect(row.Role).To(gomega.Equal("agent"))
+		gomega.Expect(row.Mode).To(gomega.Equal("headless"))
+		gomega.Expect(row.FlagSetBy).To(gomega.Equal("operator"))
+		gomega.Expect(row.Cwd).To(gomega.Equal("/tmp/work"))
+		gomega.Expect(row.DeferDate).To(gomega.Equal("2026-12-19T00:00:00Z"))
+		gomega.Expect(row.BlockedBy).To(gomega.Equal([]string{"[[Blocker A]]"}))
+		gomega.Expect(row.ManagedBy).To(gomega.Equal("manager"))
+		gomega.Expect(row.Goals).To(gomega.Equal([]string{"[[Goal A]]"}))
+		gomega.Expect(row.Phase).To(gomega.Equal("execution"))
+		gomega.Expect(row.RunningSet).To(gomega.BeTrue())
+		gomega.Expect(row.Running).To(gomega.BeFalse())
+		gomega.Expect(row.SessionID).To(gomega.Equal("sid-1"))
 	})
 })
