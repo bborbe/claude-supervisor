@@ -11,33 +11,46 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
-	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
-// topicsDirname is the vault's topic folder beside the task folder.
-const topicsDirname = "23 Topics"
+// VaultRows is the typed vault-api projection one vault contributes to a
+// collect run: every task row, every goal row, and every topic row with its
+// declared `## Goals` members.
+type VaultRows struct {
+	Tasks  []pkg.VaultAPIRow
+	Goals  []pkg.VaultAPIRow
+	Topics []TopicMembers
+}
 
-// goalDirnames are the vault's goal folders beside the task folder, newest first.
-var goalDirnames = []string{"24 Goals", "23 Goals"}
+// TopicMembers is one topic row's title and the members its `## Goals` section
+// declares (vault-api's `/content` route parses the section).
+type TopicMembers struct {
+	Title   string
+	Members []string
+}
+
+// RowReader reads one vault's typed rows. An error is an index outage and is
+// returned, never read as an empty vault.
+type RowReader func(ctx context.Context, vault string) (VaultRows, error)
 
 // CollectDeps are the inputs of one collect run.
 type CollectDeps struct {
 	Today time.Time
-	// TopicsDir and GoalsDir are nil when the flag was absent, so the vault's
-	// sibling folders are derived; a set-but-empty value stays empty.
-	TopicsDir *string
-	GoalsDir  *string
-	Stderr    io.Writer
-	Inputs    Inputs
+	// Vault is the vault name the rows are read for. Empty derives it from the
+	// tasks dir's parent directory name.
+	Vault string
+	// Rows reads the vault's typed rows from vault-api. nil is an unreadable
+	// source and fails the collect.
+	Rows   RowReader
+	Stderr io.Writer
+	Inputs Inputs
 }
 
 // GuardEnv is the context one row's guards are evaluated against.
@@ -46,8 +59,9 @@ type GuardEnv struct {
 	AttentionDir string
 	Name         string
 	Index        *fleetboard.VaultIndex
-	TasksDir     string
-	TaskIndex    map[string]string
+	// Statuses maps a blocker's lowered task name (with or without `.md`) to its
+	// status. A blocker absent from the map is unreadable and counts as unmet.
+	Statuses     map[string]string
 	Stderr       io.Writer
 	Stopped      func(subject, branch string) bool
 	DeclaredWait func(sid, stateDir string, now time.Time) (verdict, mechanism string, err error)
@@ -61,38 +75,50 @@ func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []S
 		return nil, nil, err
 	}
 	entries := payload.Rows
-	blocks := make(map[string]*string, len(entries))
-	for _, entry := range entries {
-		blocks[entry.Name] = readFrontmatter(tasksDir, entry.Name)
-	}
-	topicsDir := defaultTopicsDir(tasksDir)
-	if deps.TopicsDir != nil {
-		topicsDir = *deps.TopicsDir
-	}
-	goalsDir := defaultGoalsDir(tasksDir)
-	if deps.GoalsDir != nil {
-		goalsDir = *deps.GoalsDir
-	}
-	index := SubjectIndex(tasksDir, topicsDir, blocks, goalsDir)
-	taskIndex := taskIndex(tasksDir)
 	attentionDir := deps.Inputs.attentionDir()
 	absTasksDir, absErr := filepath.Abs(tasksDir)
 	if absErr != nil {
 		absTasksDir = tasksDir
 	}
 	vaultRoot := filepath.Dir(absTasksDir)
+	vaultName := strings.TrimSpace(deps.Vault)
+	if vaultName == "" {
+		vaultName = filepath.Base(vaultRoot)
+	}
+	if deps.Rows == nil {
+		return nil, nil, fmt.Errorf("no vault-api row reader wired for vault %q", vaultName)
+	}
+	vaultRows, err := deps.Rows(ctx, vaultName)
+	if err != nil {
+		return nil, nil, err
+	}
+	rowByName := make(map[string]pkg.VaultAPIRow, len(vaultRows.Tasks))
+	statuses := make(map[string]string, len(vaultRows.Tasks))
+	for _, taskRow := range vaultRows.Tasks {
+		name := rowName(taskRow)
+		if name == "" {
+			continue
+		}
+		rowByName[name] = taskRow
+		statuses[strings.ToLower(name)] = taskRow.Status
+		statuses[strings.ToLower(name)+".md"] = taskRow.Status
+	}
+	index := SubjectIndex(vaultRows)
 
 	rows := make([]Row, 0, len(entries))
 	skipped := make([]Skipped, 0)
 	for _, entry := range entries {
-		block := blocks[entry.Name]
-		reason, guardErr := Guards(ctx, block, GuardEnv{
+		taskRow, found := rowByName[entry.Name]
+		var rowPtr *pkg.VaultAPIRow
+		if found {
+			rowPtr = &taskRow
+		}
+		reason, guardErr := Guards(ctx, rowPtr, GuardEnv{
 			Today:        deps.Today,
 			AttentionDir: attentionDir,
 			Name:         entry.Name,
 			Index:        index,
-			TasksDir:     tasksDir,
-			TaskIndex:    taskIndex,
+			Statuses:     statuses,
 			Stderr:       deps.Stderr,
 			Stopped: func(subject, branch string) bool {
 				return deps.Inputs.stopped(vaultRoot, subject, branch)
@@ -111,8 +137,8 @@ func Collect(ctx context.Context, tasksDir string, deps CollectDeps) ([]Row, []S
 			ApprovedAt: entry.ApprovedAt,
 			AgeSeconds: entry.AgeSeconds,
 			Manager:    entry.Manager,
-			Flagged:    isFlagged(block),
-			Priority:   priorityOf(block),
+			Flagged:    isFlagged(taskRow),
+			Priority:   priorityOf(taskRow),
 		})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -130,37 +156,37 @@ func rankLess(a, b Row) bool {
 	if b.Priority != nil {
 		pb = *b.Priority
 	}
-	if pa != pb {
-		return pa < pb
-	}
-	return a.AgeSeconds > b.AgeSeconds
+	return pa < pb || (pa == pb && a.AgeSeconds > b.AgeSeconds)
 }
 
 // Guards returns the reason this row may not open, or "" when it may.
-func Guards(ctx context.Context, block *string, env GuardEnv) (string, error) {
-	if block == nil {
+//
+// A nil row is a task the vault-api projection does not hold — the same
+// "unreadable task file" answer an unreadable page gave.
+func Guards(ctx context.Context, row *pkg.VaultAPIRow, env GuardEnv) (string, error) {
+	if row == nil {
 		return "unreadable task file", nil
 	}
-	flagged := pkg.FlagAdmits(*block, "task")
-	if pkg.FlaggedField(*block, "phase") == "todo" && !flagged {
+	flagged := pkg.FlagAdmitsRow(*row)
+	if row.Phase == "todo" && !flagged {
 		return "waiting approval", nil
 	}
-	if pkg.IsStopped(block) {
+	if pkg.IsStoppedRow(*row) {
 		return "stopped", nil
 	}
 	if env.Name != "" && env.Index != nil && env.Stopped != nil &&
 		stoppedSubjectOf(env.Name, env.Index, env.Stopped) && !flagged {
 		return "subject stood down", nil
 	}
-	if HasBlockedBy(*block) {
-		if env.TasksDir == "" {
+	if HasBlockedBy(*row) {
+		if env.Statuses == nil {
 			return "blocked", nil
 		}
-		if BlockedByVerdict(*block, env.TasksDir, env.TaskIndex).Blocked {
+		if BlockedByVerdict(*row, env.Statuses).Blocked {
 			return "blocked", nil
 		}
 	}
-	state, detail := deferStateOf(ctx, *block, env.Today)
+	state, detail := deferStateOf(ctx, *row, env.Today)
 	if state == string(pkg.DeferInvalid) {
 		if env.Stderr != nil {
 			fmt.Fprintf(env.Stderr, "open-queue: %s — treating as deferred\n", detail)
@@ -169,13 +195,21 @@ func Guards(ctx context.Context, block *string, env GuardEnv) (string, error) {
 	if state == string(pkg.DeferDeferred) || state == string(pkg.DeferInvalid) {
 		return "deferred", nil
 	}
-	return PriorWait(block, env.AttentionDir, env.Today, env.DeclaredWait)
+	return PriorWait(row, env.AttentionDir, env.Today, env.DeclaredWait)
 }
 
 // deferStateOf returns the row's defer state and the reason when invalid.
-func deferStateOf(ctx context.Context, block string, today time.Time) (string, string) {
-	value := pkg.FlaggedField(block, "defer_date")
-	state, _, err := pkg.DeferState(ctx, value, today)
+func deferStateOf(ctx context.Context, row pkg.VaultAPIRow, today time.Time) (string, string) {
+	if row.DeferDateInvalid {
+		// A non-empty defer_date vault-api could not parse: feed the raw value to
+		// the defer-date parser so the reason line keeps its exact wording.
+		state, _, err := pkg.DeferState(ctx, row.DeferDateRaw, today)
+		if state == pkg.DeferInvalid && err != nil {
+			return string(state), err.Error()
+		}
+		return string(pkg.DeferInvalid), fmt.Sprintf("defer_date %q is not a date", row.DeferDateRaw)
+	}
+	state, _, err := pkg.DeferState(ctx, row.DeferDateRaw, today)
 	if state == pkg.DeferInvalid && err != nil {
 		return string(state), err.Error()
 	}
@@ -183,46 +217,62 @@ func deferStateOf(ctx context.Context, block string, today time.Time) (string, s
 }
 
 // SubjectIndex builds the task→goal→topic links the subject-tier stand-down read
-// needs, from the vault on disk and the payload rows' own frontmatter blocks.
-func SubjectIndex(
-	tasksDir, topicsDir string, blocks map[string]*string, goalsDir string,
-) *fleetboard.VaultIndex {
-	taskOrder, taskTitles := pageTitles(tasksDir)
-	topicOrder, _ := pageTitles(topicsDir)
-	goalOrder, goalPages := pageTitles(goalsDir)
-	taskGoals, taskManagedBy := blockLinks(blocks)
-
-	goals := make(map[string]string, len(goalPages))
-	goalsOrder := make([]string, 0, len(goalOrder))
-	for _, goal := range goalOrder {
-		key := strings.ToLower(goal)
-		if _, exists := goals[key]; !exists {
-			goalsOrder = append(goalsOrder, goal)
+// needs, from the typed vault-api rows.
+func SubjectIndex(rows VaultRows) *fleetboard.VaultIndex {
+	taskOrder := []string{}
+	taskTitles := map[string]string{}
+	taskGoals := map[string][]string{}
+	taskManagedBy := map[string]string{}
+	for _, row := range rows.Tasks {
+		name := rowName(row)
+		if name == "" {
+			continue
 		}
-		goals[key] = goal
+		key := strings.ToLower(name)
+		if _, exists := taskTitles[key]; !exists {
+			taskOrder = append(taskOrder, name)
+		}
+		taskTitles[key] = name
+		if goals := trimAll(pkg.GoalNamesFromRow(row.Goals)); len(goals) > 0 {
+			taskGoals[key] = goals
+		}
+		if owner := managedByOf(row); owner != "" {
+			taskManagedBy[key] = owner
+		}
+	}
+	goals := map[string]string{}
+	goalsOrder := []string{}
+	for _, row := range rows.Goals {
+		name := rowName(row)
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, exists := goals[key]; !exists {
+			goalsOrder = append(goalsOrder, name)
+		}
+		goals[key] = name
 	}
 	goalTopics := map[string][]string{}
 	taskTopics := map[string][]string{}
-	for _, topic := range topicOrder {
-		text, err := os.ReadFile(filepath.Join(topicsDir, topic+".md"))
-		if err != nil {
-			continue
-		}
-		for _, link := range goalsSectionLinks(string(text)) {
+	topicOrder := make([]string, 0, len(rows.Topics))
+	for _, topic := range rows.Topics {
+		topicOrder = append(topicOrder, topic.Title)
+		for _, link := range topic.Members {
 			key := strings.ToLower(strings.TrimSpace(link))
 			if key == "" {
 				continue
 			}
-			if _, ok := goalPages[key]; ok {
-				goalTopics[key] = append(goalTopics[key], topic)
+			if _, ok := goals[key]; ok {
+				goalTopics[key] = append(goalTopics[key], topic.Title)
 			} else if _, ok := taskTitles[key]; ok {
-				taskTopics[key] = append(taskTopics[key], topic)
+				taskTopics[key] = append(taskTopics[key], topic.Title)
 			} else {
 				if _, exists := goals[key]; !exists {
 					goalsOrder = append(goalsOrder, strings.TrimSpace(link))
 				}
 				goals[key] = strings.TrimSpace(link)
-				goalTopics[key] = append(goalTopics[key], topic)
+				goalTopics[key] = append(goalTopics[key], topic.Title)
 			}
 		}
 	}
@@ -237,23 +287,26 @@ func SubjectIndex(
 	})
 }
 
-// blockLinks reads the `goals:` and `managed_by:` links of the payload blocks.
-func blockLinks(blocks map[string]*string) (map[string][]string, map[string]string) {
-	taskGoals := map[string][]string{}
-	taskManagedBy := map[string]string{}
-	for name, block := range blocks {
-		if block == nil {
-			continue
-		}
-		goals := trimAll(fleetboard.FrontmatterLinks(*block, "goals"))
-		if len(goals) > 0 {
-			taskGoals[strings.ToLower(name)] = goals
-		}
-		if owner := fleetboard.FrontmatterLinks(*block, "managed_by"); len(owner) > 0 {
-			taskManagedBy[strings.ToLower(name)] = strings.TrimSpace(owner[0])
+// rowName is a row's page name: the path's file stem, falling back to Title.
+func rowName(row pkg.VaultAPIRow) string {
+	if row.Path != "" {
+		if stem := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md"); stem != "" {
+			return stem
 		}
 	}
-	return taskGoals, taskManagedBy
+	return strings.TrimSpace(row.Title)
+}
+
+// managedByOf returns the subject a task row's `managed_by` names.
+func managedByOf(row pkg.VaultAPIRow) string {
+	value := strings.TrimSpace(row.ManagedBy)
+	if value == "" {
+		return ""
+	}
+	if names := pkg.GoalNamesFromRow([]string{value}); len(names) > 0 {
+		return names[0]
+	}
+	return strings.Trim(value, `"'`)
 }
 
 // trimAll trims every link.
@@ -263,82 +316,6 @@ func trimAll(links []string) []string {
 		out[index] = strings.TrimSpace(link)
 	}
 	return out
-}
-
-// pageTitles returns the `.md` stems of a directory in directory order, plus the
-// lowercased lookup the Python dict carried. An unreadable directory is empty.
-func pageTitles(directory string) ([]string, map[string]string) {
-	byLower := map[string]string{}
-	handle, err := os.Open(directory)
-	if err != nil {
-		return nil, byLower
-	}
-	defer handle.Close()
-	names, err := handle.Readdirnames(-1)
-	if err != nil {
-		return nil, byLower
-	}
-	ordered := make([]string, 0, len(names))
-	for _, name := range names {
-		if !strings.HasSuffix(name, ".md") {
-			continue
-		}
-		stem := strings.TrimSuffix(name, ".md")
-		key := strings.ToLower(stem)
-		if _, exists := byLower[key]; !exists {
-			ordered = append(ordered, stem)
-		}
-		byLower[key] = stem
-	}
-	return ordered, byLower
-}
-
-// goalsSectionListItem and goalsSectionWikilink mirror `fleet-board.py`'s list
-// item and wikilink patterns for the `## Goals` section.
-var (
-	goalsSectionListItem = regexp.MustCompile(`^\s*-\s`)
-	goalsSectionWikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
-)
-
-// goalsSectionLinks returns the wikilinks under a page's `## Goals` heading, one
-// per list item — the port of `fleet-board._goals_section_links()`.
-func goalsSectionLinks(text string) []string {
-	out := []string{}
-	for _, line := range ownership.GoalsSection(text) {
-		if !goalsSectionListItem.MatchString(line) {
-			continue
-		}
-		if match := goalsSectionWikilink.FindStringSubmatch(line); match != nil {
-			out = append(out, match[1])
-		}
-	}
-	return out
-}
-
-// defaultTopicsDir is the vault's `23 Topics/` beside tasksDir.
-func defaultTopicsDir(tasksDir string) string {
-	abs, err := filepath.Abs(tasksDir)
-	if err != nil {
-		abs = tasksDir
-	}
-	return filepath.Join(filepath.Dir(abs), topicsDirname)
-}
-
-// defaultGoalsDir is the vault's goal folder beside tasksDir: `24 Goals`, else
-// `23 Goals`.
-func defaultGoalsDir(tasksDir string) string {
-	abs, err := filepath.Abs(tasksDir)
-	if err != nil {
-		abs = tasksDir
-	}
-	root := filepath.Dir(abs)
-	for _, name := range goalDirnames {
-		candidate := filepath.Join(root, name)
-		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
-			return candidate
-		}
-	}
-	return filepath.Join(root, goalDirnames[0])
 }
 
 // stoppedSubjectOf reports whether any container the task belongs to is stood
@@ -375,16 +352,16 @@ func stoppedSubjectOf(
 // PriorWait reports whether the row's last session ended on a wait a new session
 // cannot clear: `waiting-external` | `waiting-operator` | "".
 func PriorWait(
-	block *string, attentionDir string, now time.Time,
+	row *pkg.VaultAPIRow, attentionDir string, now time.Time,
 	declaredWait func(sid, stateDir string, now time.Time) (verdict, mechanism string, err error),
 ) (string, error) {
-	if block == nil {
+	if row == nil {
 		return "", nil
 	}
 	newestSID := ""
 	var newest map[string]any
 	closed := map[string]bool{}
-	for _, sid := range sessionIDSet(*block) {
+	for _, sid := range sessionIDSet(*row) {
 		record, done := newestStop(sid, attentionDir)
 		for key := range done {
 			closed[key] = true
@@ -468,22 +445,19 @@ func newestStop(sessionID, attentionDir string) (map[string]any, map[string]bool
 	return newest, closed
 }
 
-// sessionIDPattern matches every `metrics_sessions` session id.
-var sessionIDPattern = regexp.MustCompile(`(?m)^\s*-\s*session_id:\s*(\S+)`)
-
-// sessionIDSet returns `claude_session_id` plus every `metrics_sessions` id.
-func sessionIDSet(block string) []string {
+// sessionIDSet returns the row's `claude_session_id` plus every
+// `metrics_sessions` id, de-duplicated.
+func sessionIDSet(row pkg.VaultAPIRow) []string {
 	ids := []string{}
-	primary := strings.Trim(fmScalar(block, "claude_session_id"), `'"`)
-	if primary != "" {
+	if primary := strings.TrimSpace(row.SessionID); primary != "" {
 		ids = append(ids, primary)
 	}
-	for _, match := range sessionIDPattern.FindAllStringSubmatch(block, -1) {
-		sid := strings.Trim(match[1], `'"`)
-		if sid == "" || contains(ids, sid) {
+	for _, sid := range row.MetricsSessions {
+		trimmed := strings.TrimSpace(sid)
+		if trimmed == "" || contains(ids, trimmed) {
 			continue
 		}
-		ids = append(ids, sid)
+		ids = append(ids, trimmed)
 	}
 	return ids
 }
@@ -498,67 +472,22 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-// blockedByKey is `^blocked_by:[ \t]*(.*)$` (MULTILINE).
-var blockedByKey = regexp.MustCompile(`(?m)^blocked_by:[ \t]*(.*)$`)
-
 // HasBlockedBy reports whether the row declares any blocker, in either
-// frontmatter shape.
-func HasBlockedBy(block string) bool {
-	loc := blockedByKey.FindStringSubmatchIndex(block)
-	if loc == nil {
-		return false
-	}
-	inline := strings.Trim(strings.Trim(strings.TrimSpace(block[loc[2]:loc[3]]), `"`), `'`)
-	if inline != "" {
-		return inline != "[]" && inline != "[ ]"
-	}
-	for _, line := range strings.Split(block[loc[1]:], "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			if strings.HasPrefix(strings.TrimSpace(line), "-") {
-				return true
-			}
-			continue
-		}
-		break
-	}
-	return false
+// frontmatter shape: a list entry or the legacy scalar value.
+func HasBlockedBy(row pkg.VaultAPIRow) bool {
+	return len(row.BlockedBy) > 0 || row.BlockedByScalar
 }
 
-// priorityOf returns the row's `priority` as an int, or nil when absent or
-// unparseable.
-func priorityOf(block *string) *int {
-	if block == nil {
+// priorityOf returns the row's priority as an int, or nil when absent.
+func priorityOf(row pkg.VaultAPIRow) *int {
+	if row.Priority == 0 {
 		return nil
 	}
-	raw := strings.TrimSpace(pkg.FlaggedField(*block, "priority"))
-	if raw == "" {
-		return nil
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return nil
-	}
+	value := row.Priority
 	return &value
 }
 
 // isFlagged reports whether the row's flag admits it, provenance included.
-func isFlagged(block *string) bool {
-	if block == nil {
-		return false
-	}
-	return pkg.FlagAdmits(*block, "task")
-}
-
-// readFrontmatter returns the frontmatter block of one task file, or nil when
-// it cannot be read — nil is distinct from "".
-func readFrontmatter(tasksDir, name string) *string {
-	data, err := os.ReadFile(filepath.Join(tasksDir, name+".md"))
-	if err != nil {
-		return nil
-	}
-	block := pkg.FlaggedFrontmatter(string(data))
-	return &block
+func isFlagged(row pkg.VaultAPIRow) bool {
+	return pkg.FlagAdmitsRow(row)
 }
