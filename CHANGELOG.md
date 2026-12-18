@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **`sweepgate.IsOpenGate` short-circuits the answered / non-gate kind checks before converting a feed record to the who-needs-me record shape.** The eager `wnmRecord` conversion ran `wnmDetail`'s closer parsing and whitespace normalisation on every record, including the ~90k idle and answered rows in the event-log fold whose detail no branch reads; the early return mirrors the first check of `wnmsurface.IsOpenGate` and leaves every verdict unchanged. Change set: `pkg/sweepgate/liveness.go`, `pkg/sweepgate/liveness_test.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
+
 ## v0.549.0
 
 - feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
