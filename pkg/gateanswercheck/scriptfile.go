@@ -18,7 +18,6 @@ var (
 	python3Re    = regexp.MustCompile(`^python3(\.\d+)?$`)
 	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
 	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
-	durationRe   = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
 )
 
 var wrapperWords = map[string]bool{
@@ -36,6 +35,7 @@ var interpreterWords = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
 	"python": true, "python3": true, "node": true, "deno": true, "bun": true,
 	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true, "csh": true, "tcsh": true,
+	"awk": true, "gawk": true, "mawk": true, "nawk": true, "lua": true, "luajit": true, "busybox": true,
 }
 var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
@@ -109,11 +109,14 @@ func isPathQualifiedNonSystem(word string) bool {
 }
 
 func dangerousEnvAssignment(token string) bool {
-	if !assignmentRe.MatchString(token) {
+	idx := strings.Index(token, "=")
+	if idx <= 0 {
 		return false
 	}
-	key, _, _ := strings.Cut(token, "=")
-	key = strings.TrimSuffix(key, "+")
+	key := strings.TrimSuffix(token[:idx], "+")
+	if key == "" {
+		return false
+	}
 	switch strings.ToUpper(key) {
 	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE",
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
@@ -140,6 +143,7 @@ func stripKeywords(tokens []string) ([]string, bool) {
 	return tokens, false
 }
 
+//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one linear shell-token pass; splitting would scatter the redirect and option tables
 func rawSegmentArgv(segment string) ([]string, bool) {
 	tokens := splitShellWords(segment)
 	for _, token := range tokens {
@@ -539,6 +543,7 @@ func tokenRunsScript(token string) bool {
 	return tokensMentionScript(splitShellWords(token))
 }
 
+//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if len(argv) == 0 {
 		return false
@@ -582,6 +587,9 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			return true
 		}
 		for i, arg := range args {
+			if arg == "--config-env" || strings.HasPrefix(arg, "--config-env=") {
+				return true
+			}
 			value := ""
 			if arg == "-c" && i+1 < len(args) {
 				value = args[i+1]
