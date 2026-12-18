@@ -22,8 +22,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/golang/glog"
 )
 
 const usageLine = "Usage: resolve-launcher.py <session-id> --cwd <cwd>"
@@ -50,6 +52,11 @@ type Deps struct {
 	Getenv  func(string) string
 	// VaultConfigs returns the configured vaults, or ok=false when unreadable.
 	VaultConfigs func(ctx context.Context) ([]pkg.Vault, bool)
+	// VaultAPI answers which page claims a session and each page's role,
+	// launcher and manager_launcher from the vault-api row projection. nil means
+	// the default client; a failed read refuses the resolution rather than
+	// answering as though no page claimed the session.
+	VaultAPI pkg.VaultAPIClient
 }
 
 // DefaultDeps wires the entry point to the real machine.
@@ -59,6 +66,7 @@ func DefaultDeps() Deps {
 		Stderr:       os.Stderr,
 		Getenv:       os.Getenv,
 		VaultConfigs: pkg.ReadVaultConfigs,
+		VaultAPI:     pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL),
 	}
 }
 
@@ -132,11 +140,12 @@ func parseArgs(argv []string, stderr io.Writer) (string, string, int, bool) {
 
 // resolve returns the four output fields, or errText on refusal.
 func resolve(ctx context.Context, sessionID, cwd string, deps Deps) (string, string, string, string, string) {
-	role, subject, roleErr := resumeRole(ctx, sessionID, cwd, deps)
+	source := newPageRows(ctx, deps)
+	role, subject, roleErr := resumeRole(ctx, sessionID, cwd, deps, source)
 	if roleErr != "" {
 		return "", roleErr, "", "", roleErr
 	}
-	launcher, launcherSource := resolveLauncher(ctx, sessionID, cwd, subject, deps)
+	launcher, launcherSource := resolveLauncher(ctx, sessionID, cwd, subject, deps, source)
 	if launcher == "" {
 		return "", launcherSource, "", "", launcherSource
 	}
@@ -224,29 +233,30 @@ func expandHome(path string) string {
 }
 
 // resumeRole returns (role, subject, error) a resume must launch and colour by.
-func resumeRole(ctx context.Context, sid, cwd string, deps Deps) (string, *subjectRef, string) {
+func resumeRole(ctx context.Context, sid, cwd string, deps Deps, source *pageRows) (string, *subjectRef, string) {
 	configs, ok := deps.VaultConfigs(ctx)
 	if !ok {
 		return "agent", nil, ""
 	}
-	root, _, found := vaultForCwd(cwd, configs)
+	root, vault, found := vaultForCwd(cwd, configs)
 	if !found {
 		return "agent", nil, ""
 	}
-	subject, errText := sessionSubject(sid, root)
+	vaultName := vaultNameOf(vault, root)
+	subject, errText := sessionSubject(sid, vaultName, source)
 	if errText != "" {
 		return "agent", nil, errText
 	}
 	if subject != nil {
 		return "manager", subject, ""
 	}
-	claimant, claimantErr := sessionClaimant(sid, root)
+	claimant, claimantErr := sessionClaimant(sid, vaultName, source)
 	if claimantErr != "" {
 		return "agent", nil, claimantErr
 	}
 	role := ""
-	if claimant != "" {
-		role = pageField(claimant, "role")
+	if claimant != nil {
+		role = claimant.Role
 	}
 	if role == "" {
 		role = "agent"
@@ -261,21 +271,21 @@ type subjectRef struct {
 }
 
 // sessionSubject returns the goal or topic page claiming sid, or an error text.
-func sessionSubject(sid, root string) (*subjectRef, string) {
+func sessionSubject(sid, vaultName string, source *pageRows) (*subjectRef, string) {
 	claims := []subjectRef{}
 	for _, group := range []struct {
 		kind    string
 		subdirs []string
 	}{{"topic", topicSubdirs}, {"goal", goalSubdirs}} {
-		for _, path := range pages(root, group.subdirs) {
-			text := readText(path)
-			if !strings.Contains(text, sid) {
+		rows, err := source.rows(group.kind, vaultName, group.subdirs)
+		if err != nil {
+			return nil, vaultAPIErrorText(err)
+		}
+		for _, row := range rows {
+			if !claimsRow(row, sid) {
 				continue
 			}
-			if containsString(sessionIDSet(frontmatter(text)), sid) {
-				title := strings.TrimSuffix(filepath.Base(path), ".md")
-				claims = append(claims, subjectRef{kind: group.kind, title: title})
-			}
+			claims = append(claims, subjectRef{kind: group.kind, title: pageName(row)})
 		}
 	}
 	if len(claims) > 1 {
@@ -292,32 +302,32 @@ func sessionSubject(sid, root string) (*subjectRef, string) {
 }
 
 // sessionClaimant returns the task page claiming sid, or an error text.
-func sessionClaimant(sid, root string) (string, string) {
-	claimants := []string{}
-	for _, path := range pages(root, taskSubdirs) {
-		text := readText(path)
-		if !strings.Contains(text, sid) {
-			continue
-		}
-		if containsString(sessionIDSet(frontmatter(text)), sid) {
-			claimants = append(claimants, path)
+func sessionClaimant(sid, vaultName string, source *pageRows) (*pkg.VaultAPIRow, string) {
+	rows, err := source.rows("task", vaultName, taskSubdirs)
+	if err != nil {
+		return nil, vaultAPIErrorText(err)
+	}
+	claimants := []pkg.VaultAPIRow{}
+	for _, row := range rows {
+		if claimsRow(row, sid) {
+			claimants = append(claimants, row)
 		}
 	}
 	if len(claimants) > 1 {
 		names := make([]string, 0, len(claimants))
-		for _, path := range claimants {
-			names = append(names, strings.TrimSuffix(filepath.Base(path), ".md"))
+		for _, row := range claimants {
+			names = append(names, pageName(row))
 		}
-		return "", fmt.Sprintf("%d task pages claim session %s (%s)", len(claimants), sid, strings.Join(names, ", "))
+		return nil, fmt.Sprintf("%d task pages claim session %s (%s)", len(claimants), sid, strings.Join(names, ", "))
 	}
 	if len(claimants) == 0 {
-		return "", ""
+		return nil, ""
 	}
-	return claimants[0], ""
+	return &claimants[0], ""
 }
 
 // resolveLauncher returns (launcher, source), or ("", reason).
-func resolveLauncher(ctx context.Context, sid, cwd string, subject *subjectRef, deps Deps) (string, string) {
+func resolveLauncher(ctx context.Context, sid, cwd string, subject *subjectRef, deps Deps, pages *pageRows) (string, string) {
 	if override := deps.Getenv("SUPERVISOR_LAUNCHER"); override != "" {
 		return override, "override"
 	}
@@ -344,16 +354,17 @@ func resolveLauncher(ctx context.Context, sid, cwd string, subject *subjectRef, 
 	if vaultLauncher == "" {
 		return "", fmt.Sprintf("vault %s has no claude_script", pythonRepr(vault.Name))
 	}
+	vaultName := vaultNameOf(vault, root)
 	if subject != nil {
-		return resolveManagerLauncher(root, vault, vaultLauncher, subject)
+		return resolveManagerLauncher(vault, vaultName, vaultLauncher, subject, pages)
 	}
-	claimant, claimantErr := sessionClaimant(sid, root)
+	claimant, claimantErr := sessionClaimant(sid, vaultName, pages)
 	if claimantErr != "" {
 		return "", claimantErr
 	}
 	own := ""
-	if claimant != "" {
-		own = pageField(claimant, "launcher")
+	if claimant != nil {
+		own = claimant.Launcher
 	}
 	workerDefault := strings.TrimSpace(vault.WorkerLauncher)
 	for _, value := range []string{own, workerDefault} {
@@ -379,34 +390,41 @@ func resolveLauncher(ctx context.Context, sid, cwd string, subject *subjectRef, 
 }
 
 // resolveManagerLauncher applies the manager launcher rule.
-func resolveManagerLauncher(root string, vault pkg.Vault, vaultLauncher string, subject *subjectRef) (string, string) {
+func resolveManagerLauncher(
+	vault pkg.Vault,
+	vaultName, vaultLauncher string,
+	subject *subjectRef,
+	source *pageRows,
+) (string, string) {
 	subdirs := goalSubdirs
+	kind := "goal"
 	if subject.kind == "topic" {
 		subdirs = topicSubdirs
+		kind = "topic"
 	}
-	page := ""
-	for _, path := range pages(root, subdirs) {
-		if strings.EqualFold(strings.TrimSuffix(filepath.Base(path), ".md"), strings.TrimSpace(subject.title)) {
-			page = path
+	rows, err := source.rows(kind, vaultName, subdirs)
+	if err != nil {
+		return "", vaultAPIErrorText(err)
+	}
+	own := ""
+	for _, row := range rows {
+		if strings.EqualFold(pageName(row), strings.TrimSpace(subject.title)) {
+			own = row.ManagerLauncher
 			break
 		}
 	}
 	managerDefault := strings.TrimSpace(vault.ManagerLauncher)
 	if managerDefault == "" {
-		return managerLauncherResolve(vaultLauncher, page, "vault")
+		return managerLauncherResolve(vaultLauncher, own, "vault")
 	}
 	if !strings.Contains(managerDefault, "/") {
 		managerDefault = filepath.Join(filepath.Dir(vaultLauncher), managerDefault)
 	}
-	return managerLauncherResolve(managerDefault, page, "manager-default")
+	return managerLauncherResolve(managerDefault, own, "manager-default")
 }
 
 // managerLauncherResolve ports manager-launcher.py's resolve.
-func managerLauncherResolve(launcher, page, defaultSource string) (string, string) {
-	own := ""
-	if page != "" {
-		own = pageField(page, "manager_launcher")
-	}
+func managerLauncherResolve(launcher, own, defaultSource string) (string, string) {
 	name, source := "", ""
 	if own != "" {
 		if !safeLauncher.MatchString(own) || hasDotDot(own) {
@@ -488,108 +506,121 @@ func realPath(path string) string {
 	return path
 }
 
-// pages returns sorted *.md files under the first existing subdirs of root.
-func pages(root string, subdirs []string) []string {
-	out := []string{}
-	for _, sub := range subdirs {
-		dir := filepath.Join(root, sub)
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue
+// pageRows loads one vault's page rows from vault-api, once per kind, and
+// answers the lookups the disk scan used to: which goal or topic page claims a
+// session, which task page claims it, and which subject page names a
+// manager_launcher.
+//
+// Each kind's list call emits one audit log line (success or failure).
+type pageRows struct {
+	ctx    context.Context
+	deps   Deps
+	byKind map[string][]pkg.VaultAPIRow
+}
+
+// newPageRows builds a row source for one resolve call.
+func newPageRows(ctx context.Context, deps Deps) *pageRows {
+	return &pageRows{ctx: ctx, deps: deps, byKind: map[string][]pkg.VaultAPIRow{}}
+}
+
+// fieldsFor returns the projection fields one kind's rows are read with. A task
+// row carries no manager_launcher and a goal or topic row carries no launcher, so
+// each kind asks only for the fields its projection serves.
+func fieldsFor(kind string) []string {
+	if kind == "task" {
+		return []string{"vault", "path", "title", "claude_session_id", "metrics_sessions", "role", "launcher"}
+	}
+	return []string{"vault", "path", "title", "claude_session_id", "metrics_sessions", "role", "manager_launcher"}
+}
+
+// rows returns the rows of one kind for vaultName in the order the disk scan
+// served them: subdir order, then path order within each subdir.
+func (p *pageRows) rows(kind, vaultName string, subdirs []string) ([]pkg.VaultAPIRow, error) {
+	all, cached := p.byKind[kind]
+	if !cached {
+		client := p.deps.VaultAPI
+		if client == nil {
+			return nil, fmt.Errorf("vault-api unavailable: no client")
 		}
-		matches, err := filepath.Glob(filepath.Join(dir, "*.md"))
+		start := time.Now()
+		fields := fieldsFor(kind)
+		rows, err := client.ListFields(p.ctx, kind, fields)
 		if err != nil {
-			continue
+			glog.Warningf(
+				"vault-api list %s rows fields=%s rows=0 elapsed_ms=%d err=%v",
+				kind, strings.Join(fields, ","), time.Since(start).Milliseconds(), err,
+			)
+			return nil, err
 		}
-		sort.Strings(matches)
-		out = append(out, matches...)
+		glog.Infof(
+			"vault-api list %s rows fields=%s rows=%d elapsed_ms=%d",
+			kind, strings.Join(fields, ","), len(rows), time.Since(start).Milliseconds(),
+		)
+		p.byKind[kind] = rows
+		all = rows
 	}
-	return out
-}
-
-// readText returns a page's text or "".
-func readText(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return string(raw)
-}
-
-// frontmatter returns the block between the leading --- lines, or "".
-func frontmatter(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	rest := text[3:]
-	idx := strings.Index(rest, "\n---")
-	if idx < 0 {
-		return ""
-	}
-	return rest[:idx]
-}
-
-// sessionIDSet mirrors manager-predispatch.py's session_id_set.
-func sessionIDSet(fm string) []string {
-	ids := []string{}
-	primary := strings.Trim(scalarField(fm, "claude_session_id"), `"'`)
-	if primary != "" {
-		ids = append(ids, primary)
-	}
-	pattern := regexp.MustCompile(`(?m)^\s*-\s*session_id:\s*(\S+)`)
-	for _, match := range pattern.FindAllStringSubmatch(fm, -1) {
-		sid := strings.Trim(match[1], `"'`)
-		if sid != "" && !containsString(ids, sid) {
-			ids = append(ids, sid)
+	out := []pkg.VaultAPIRow{}
+	for _, sub := range subdirs {
+		dir := filepath.ToSlash(filepath.Clean(sub))
+		matched := []pkg.VaultAPIRow{}
+		for _, row := range all {
+			if vaultName != "" && row.Vault != "" && row.Vault != vaultName {
+				continue
+			}
+			if filepath.ToSlash(filepath.Dir(filepath.FromSlash(row.Path))) != dir {
+				continue
+			}
+			matched = append(matched, row)
 		}
+		sort.SliceStable(matched, func(i, j int) bool {
+			return matched[i].Path < matched[j].Path
+		})
+		out = append(out, matched...)
 	}
-	return ids
+	return out, nil
 }
 
-// scalarField reads one frontmatter scalar.
-func scalarField(fm, key string) string {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(.+)$`)
-	match := pattern.FindStringSubmatch(fm)
-	if match == nil {
-		return ""
+// claimsRow reports whether the row records sid as its session — the page's
+// claude_session_id or one of its metrics_sessions.
+func claimsRow(row pkg.VaultAPIRow, sid string) bool {
+	if row.SessionID == sid {
+		return true
 	}
-	value := strings.TrimSpace(match[1])
-	value = strings.Trim(value, `"`)
-	value = strings.Trim(value, `'`)
-	return value
-}
-
-// pageField reads one frontmatter scalar from a page, or "" when absent.
-func pageField(path, key string) string {
-	text := readText(path)
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	end := strings.Index(text[3:], "\n---")
-	fm := ""
-	if end != -1 {
-		fm = text[3 : 3+end]
-	}
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*['"]?([^'"\n]*?)['"]?[ \t]*$`)
-	match := pattern.FindStringSubmatch(fm)
-	if match == nil {
-		return ""
-	}
-	return strings.TrimSpace(match[1])
-}
-
-// containsString reports whether values contains want.
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
+	for _, id := range row.MetricsSessions {
+		if id == sid {
 			return true
 		}
 	}
 	return false
+}
+
+// pageName is the page title the error lines name: the file's base name without
+// its `.md` suffix.
+func pageName(row pkg.VaultAPIRow) string {
+	base := filepath.Base(filepath.FromSlash(row.Path))
+	return strings.TrimSuffix(base, ".md")
+}
+
+// vaultNameOf is the vault name a row carries in its `vault` field: the
+// configured name, or the vault directory's basename when the config named only
+// a path.
+func vaultNameOf(vault pkg.Vault, root string) string {
+	if name := strings.TrimSpace(vault.Name); name != "" {
+		return name
+	}
+	if root == "" {
+		return ""
+	}
+	if base := filepath.Base(root); base != "." && base != string(filepath.Separator) {
+		return base
+	}
+	return ""
+}
+
+// vaultAPIErrorText is the refusal printed when vault-api cannot answer: a
+// failed read must never read as "no page claims the session".
+func vaultAPIErrorText(err error) string {
+	return fmt.Sprintf("vault-api unavailable: %v", err)
 }
 
 // isFile reports whether path is an existing regular file.
