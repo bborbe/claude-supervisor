@@ -22,8 +22,9 @@ const (
 	// DefaultPermissionTierScript classifies a parked permission prompt's tier, so
 	// answer_permission can refuse an operator-tier gate instead of settling it.
 	DefaultPermissionTierScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/permission-tier.py"
-	// DefaultAttentionAskScript posts a card to the operator's attention board.
-	DefaultAttentionAskScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/attention-ask.py"
+	// DefaultAttentionAskBin posts a card to the operator's attention board — the
+	// attention-controller attention-ask binary that replaced attention-ask.
+	DefaultAttentionAskBin = "~/.local/bin/attention-ask"
 )
 
 // ScriptPython is the interpreter claude-supervisor's scripts run under.

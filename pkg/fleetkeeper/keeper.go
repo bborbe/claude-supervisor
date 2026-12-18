@@ -22,6 +22,7 @@ import (
 
 	libtime "github.com/bborbe/time"
 
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 	"github.com/bborbe/claude-supervisor/pkg/fleetkeepalive"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
@@ -569,7 +570,7 @@ func (s *run) saveEpisodes(episodes map[string]record) bool {
 // failed. ⚠️ An explicit producer is mandatory: a launchd job has no Claude session.
 func (s *run) notify(dedupKey, payload string, options []string, context string) string {
 	argv := []string{
-		filepath.Join(s.cfg.ScriptsDir, "attention-ask.py"), "post",
+		"post",
 		"--producer-id", ProducerID, "--producer-kind", "cron",
 		"--dedup-key", dedupKey, "--payload", payload,
 	}
@@ -581,7 +582,7 @@ func (s *run) notify(dedupKey, payload string, options []string, context string)
 	}
 	probeCtx, cancel := contextWithProbeTimeout(s.ctx)
 	defer cancel()
-	result, err := s.k.exec(probeCtx, s.cfg.Python, argv...)
+	result, err := s.k.exec(probeCtx, attentionaskbin.Bin(), argv...)
 	if err != nil {
 		s.logNow("notify failed: " + err.Error())
 		return ""

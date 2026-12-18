@@ -26,7 +26,7 @@ var answerPrefixes = []string{"option:", "text:", "values:", "skip"}
 
 // AnswerText is the answer with the poll render's `<kind>: ` prefix stripped.
 //
-// ⚠️ **The strip is not cosmetic.** `attention-ask.py poll` renders an answer as
+// ⚠️ **The strip is not cosmetic.** `attention-ask poll` renders an answer as
 // `<kind>: <value>`, so without it a short label like `a` would match the word `text` in the
 // prefix itself rather than in the answer.
 func AnswerText(answer string) string {

@@ -48,6 +48,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,9 +59,16 @@ HERE = Path(__file__).resolve().parent
 #: The classifier is the installed binary, not a script file. `CLAUDE_WRAPPER_BIN` is what the
 #: Makefile sets for the suite; production resolves `claude-wrapper` from PATH.
 TIER_COMMAND = os.environ.get("CLAUDE_WRAPPER_BIN", "claude-wrapper")
-#: The asking half. Overridable so a test can stand in a stub; production always
-#: resolves to the shipped script.
-ASK_SCRIPT = Path(os.environ.get("STANDING_PERMISSION_ASK", str(HERE / "attention-ask.py")))
+#: The asking half. Overridable so a test can stand in a stub; production resolves
+#: the installed attention-ask binary ($ATTENTION_ASK_BIN, PATH, then ~/.local/bin).
+ASK_SCRIPT = Path(
+    os.environ.get(
+        "STANDING_PERMISSION_ASK",
+        os.environ.get("ATTENTION_ASK_BIN", "").strip()
+        or shutil.which("attention-ask")
+        or os.path.expanduser("~/.local/bin/attention-ask"),
+    )
+)
 
 STATE_DIR = Path(
     os.environ.get(
@@ -99,7 +107,7 @@ DECLINE_OPTION = "no"
 #: than trusted: one path segment, lowercase, no traversal.
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 
-#: A store item id is 32 lowercase hex characters (attention-ask.py's own rule).
+#: A store item id is 32 lowercase hex characters (attention-ask's own rule).
 ITEM_ID_RE = re.compile(r"ITEM_ID:\s*([0-9a-f]{32})")
 
 EXIT_GRANTED = 0
@@ -212,14 +220,14 @@ def write_grant(key: str, grant: dict) -> None:
 
 
 def poll_once(item_id: str) -> tuple[str, str]:
-    """`(terminal, line)` from one `attention-ask.py poll`.
+    """`(terminal, line)` from one `attention-ask poll`.
 
     The terminal is the first word of the line, so the caller keys on the same
     vocabulary every other consumer of this store uses.
     """
     try:
         out = subprocess.run(
-            [sys.executable, str(ASK_SCRIPT), "poll", item_id],
+            [str(ASK_SCRIPT), "poll", item_id],
             capture_output=True,
             text=True,
             timeout=20,
@@ -276,7 +284,6 @@ def cmd_request(args: argparse.Namespace) -> int:
         )
         post = subprocess.run(
             [
-                sys.executable,
                 str(ASK_SCRIPT),
                 "post",
                 "--dedup-key",
@@ -344,7 +351,7 @@ def cmd_request(args: argparse.Namespace) -> int:
 def answer_value(line: str) -> str:
     """The option text out of an `ANSWERED:` line.
 
-    `attention-ask.py` renders a stored answer as `<kind>: <value>` — an option
+    `attention-ask` renders a stored answer as `<kind>: <value>` — an option
     answer reads `ANSWERED: option: yes, standing` — so the value is after the
     kind prefix, not after the terminal. Comparing the whole remainder against
     the option never matches, which is a silent functional no-op: the card is
@@ -365,7 +372,7 @@ def verify_provenance(grant: dict) -> str | None:
 
     A store file is a local fact anything can write, so the file alone is not
     evidence that the operator ever answered. The card is: only `ANSWERED:` with
-    the standing option releases a gate, and `attention-ask.py poll` is the
+    the standing option releases a gate, and `attention-ask poll` is the
     authority on that. An unreachable store is a refusal, never a pass.
     """
     card_id = grant.get("card_id")
@@ -723,12 +730,12 @@ def main(argv: list[str] | None = None) -> int:
     request.add_argument(
         "--producer-id",
         default="",
-        help="the asking session id; defaults to attention-ask.py's own default",
+        help="the asking session id; defaults to attention-ask's own default",
     )
     request.add_argument(
         "--expires-at",
         default="",
-        help="card expiry (RFC3339); defaults to attention-ask.py's 24h — pass a longer one for a standing grant",
+        help="card expiry (RFC3339); defaults to attention-ask's 24h — pass a longer one for a standing grant",
     )
     request.add_argument("--wait", type=int, default=0, help="seconds to poll before printing PENDING (default 0)")
     request.add_argument(

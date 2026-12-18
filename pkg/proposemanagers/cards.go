@@ -6,8 +6,9 @@ package proposemanagers
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 )
 
 // card is one attention card's fields.
@@ -82,11 +83,10 @@ func cardFor(item candidate, free *int, capLimit *int) card {
 	}
 }
 
-// postCard posts one card through `attention-ask.py`, returning its item id or "".
+// postCard posts one card through the attention-ask binary, returning its item id or "".
 func (r *runner) postCard(item card) string {
-	ask := filepath.Join(r.env.scriptsDir, "attention-ask.py")
 	args := []string{
-		ask, "post",
+		"post",
 		"--producer-kind", "manager",
 		"--dedup-key", item.DedupKey,
 		"--payload", item.Payload,
@@ -96,7 +96,7 @@ func (r *runner) postCard(item card) string {
 	for _, option := range item.Options {
 		args = append(args, "--option", option)
 	}
-	result := runCommand(r.ctx, "python3", args, commandOptions{})
+	result := runCommand(r.ctx, attentionaskbin.Bin(), args, commandOptions{})
 	if result.err != nil {
 		fmt.Fprintf(r.errOut, "❌ post failed: %s\n", result.err.Error())
 		return ""

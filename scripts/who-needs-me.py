@@ -1576,7 +1576,7 @@ def posted_closer(session_id):
     returns. Measured 2026-10-03: the store carried one item while the feed still
     rendered the echo.
 
-    Written by `attention-ask.py`'s `record_posted_closer`. Absent or unreadable,
+    Written by `attention-ask`'s `record_posted_closer`. Absent or unreadable,
     this returns "" and the reader behaves exactly as it did before — the fix
     degrades to a no-op, never to a wrong suppression.
 
@@ -2630,7 +2630,7 @@ def row(rec, pmap, what, registry=None, store_ref=False):
         owner_line = f"\n         owner: {rec['session_id']}"
     prov = provenance_of(rec)
     # The store id is what a reader needs to trace an answered item — it is the
-    # key `attention-answer.py` and `attention-ask.py poll` both take, and
+    # key `attention-answer.py` and `attention-ask poll` both take, and
     # without it a CLOSERS row names a session whose item cannot be found. Only
     # a store-sourced record has one; a synthetic pane-free row has none and
     # renders unchanged.

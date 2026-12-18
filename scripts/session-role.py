@@ -56,7 +56,7 @@ Usage
 always wins, and only the `session` default is eligible for resolution.
 
 `ssl_context` and `headers` exist because a producer that already supports an
-HTTPS or authenticated store must not silently lose that here — `attention-ask.py`
+HTTPS or authenticated store must not silently lose that here — `attention-ask`
 passes its own `_ssl_context()` / `_headers()`. The default (None) is the plain
 local HTTP store the watcher already talks to.
 """

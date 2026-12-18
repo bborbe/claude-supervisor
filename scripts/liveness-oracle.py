@@ -272,7 +272,7 @@ def _transcript_idle_seconds(sid, projects_dir=None, now=None):
 
 
 # The attention store, resolved exactly as the rest of the plugin resolves it: the same
-# variable and default `who-needs-me.py`, `attention-board.py` and `attention-ask.py` carry,
+# variable and default `who-needs-me.py`, `attention-board.py` and `attention-ask` carry,
 # so a store moved once moves everywhere and this file gains no second convention to drift.
 ENDPOINT_DEFAULT = "http://localhost:18080"
 HEARTBEAT_PATH = "/api/1.0/session-heartbeat"
