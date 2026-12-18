@@ -94,18 +94,9 @@ SITE_LIST = {
     # means it was read. Never collapsed into "no process", which would make a recycled pid
     # indistinguishable from a live one.
     ("reap-idle-headless.py", "process_start"),
-    # added 2026-10-07 — `plugin-version-census.py`, the fleet reading of which plugin
-    # version each live session serves. Its two READS keep the three-state contract and are
-    # driven below: `wezterm_panes` (the pane map the jump target is joined through) and
-    # `_pid_ttys` (the `ps` half of that join). ⚠️ `_pid_ttys` shipped returning `{}` for a
-    # failed query, which is the collapse this check exists to catch — caught here, on the
-    # first run, in a script whose whole output is a count.
-    # ⚠️ `reload_pane` is enumerated because it IS a transport call site (activate-pane /
-    # get-text / send-text) and the mechanism derives it, but it is an ACTION, not a read:
-    # it returns `{ok, why}` and names every failure, so it is deliberately not driven into
-    # the three states below. It is listed here so the mechanism and this enumeration agree.
-    ("plugin-version-census.py", "wezterm_panes"), ("plugin-version-census.py", "_pid_ttys"),
-    ("plugin-version-census.py", "reload_pane"),
+    # plugin-version-census was deleted 2026-12-18: its pane readers and reload lever
+    # moved to Go (`pkg/pluginversioncensus`, `claude-wrapper plugin-version-census`), so
+    # there is no Python transport accessor left to drive here.
     # added 2026-10-10 — `restart-worker.py`'s live-argv read: the `--mcp-config` path the
     # worker was launched with, read before the kill because the registry carries no argv.
     # It returns `None` for a failed query, never an empty argv, and an unreadable argv can
@@ -259,8 +250,6 @@ POPULATED = {
     ("jmp", "pane_sessions"): "101 ttys001",
     ("fs", "live_processes"): "claude --settings {} --model m",
     ("sp", "gate_processes"): "101 00:01 sweep-gate",
-    ("pvc", "wezterm_panes"): '[{"pane_id": "204", "tty_name": "/dev/ttys001"}]',
-    ("pvc", "_pid_ttys"): "101 ttys001",
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("pwg", "read_pane"): "\u276f\u00a0",
@@ -310,7 +299,7 @@ def probe(mod, fn_name, broken, args=(), stdout=None):
     else:
         runner = lambda *_a, _s=stdout, **_k: _Proc(stdout=_s, returncode=0)
     mod.subprocess = _SubprocessStub(runner)
-    # who-needs-me.py and plugin-version-census.py read panes through the
+    # who-needs-me.py reads panes through the
     # claude-wrapper HTTP pane route (GET /api/1.0/panes), not a wezterm subprocess.
     # Stub that seam too, with the same three answers wrapped in the route's envelope.
     wrapper_attr = None
@@ -354,7 +343,6 @@ def main():
             ("jmp", "jump.py"),
             ("fs", "fleet-sessions.py"),
             ("sp", "stop-probe.py"),
-            ("pvc", "plugin-version-census.py"),
                     ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("rih", "reap-idle-headless.py"),
@@ -381,7 +369,6 @@ def main():
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
-        ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
         ("ng", "panes", ()),
         ("rw", "panes", ()),
         # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
