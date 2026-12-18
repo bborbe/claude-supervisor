@@ -5,6 +5,7 @@
 package progresswindow_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,50 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/progresswindow"
 )
+
+// fakeProgressVaultAPI answers the task projection the anchor-goals lookup reads.
+type fakeProgressVaultAPI struct {
+	rows []pkg.VaultAPIRow
+	err  error
+}
+
+func (f *fakeProgressVaultAPI) List(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeProgressVaultAPI) ListAll(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeProgressVaultAPI) ListFields(
+	_ context.Context,
+	kind string,
+	_ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if kind != "task" {
+		return nil, nil
+	}
+	return f.rows, nil
+}
+
+func (f *fakeProgressVaultAPI) ListRunning(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeProgressVaultAPI) Page(
+	context.Context,
+	string,
+	string,
+	string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
 
 type world struct {
 	root, projects, sessions, state, vault, anchor, sid string
@@ -74,6 +117,9 @@ var _ = ginkgo.Describe("progress-window measure and CLI", func() {
 		report, err := progresswindow.Measure(progresswindow.Options{
 			Session: w.sid, Anchor: w.anchor, Since: progresswindow.ISO(w.since),
 			Until: progresswindow.ISO(w.until), Now: progresswindow.ISO(w.now), JSON: true,
+			VaultAPI: &fakeProgressVaultAPI{rows: []pkg.VaultAPIRow{
+				{Vault: filepath.Base(w.vault), Path: "25 Tasks/T.md", Goals: []string{"[[The Goal]]"}},
+			}},
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(report.Verdict).To(gomega.Equal("PROGRESSING"))
@@ -82,6 +128,51 @@ var _ = ginkgo.Describe("progress-window measure and CLI", func() {
 		for _, field := range []string{"⏱ Window", "Moved:", "Toward:", "Subject:", "Activity:"} {
 			gomega.Expect(report.Block).To(gomega.ContainSubstring(field))
 		}
+	})
+	ginkgo.It("takes the anchor goals from the vault-api row over a disagreeing page on disk", func() {
+		w := newWorld()
+		w.writeTranscript(`{"type":"user","timestamp":"2026-10-18T10:00:00Z","message":{"role":"user","content":"start"}}`)
+		ticked := strings.Replace(anchorText([]string{"[x] SC1: first criterion", "[ ] SC2: second criterion"},
+			[]string{"[ ] make precommit green"}, nil, nil, []string{"- [ ] do the work"}),
+			"[[The Goal]]", "[[Other Goal]]", 1)
+		w.tickAt(w.since.Add(5*time.Minute), ticked)
+		report, err := progresswindow.Measure(progresswindow.Options{
+			Session: w.sid, Anchor: w.anchor, Since: progresswindow.ISO(w.since),
+			Until: progresswindow.ISO(w.until), Now: progresswindow.ISO(w.now), JSON: true,
+			VaultAPI: &fakeProgressVaultAPI{rows: []pkg.VaultAPIRow{
+				{Vault: filepath.Base(w.vault), Path: "25 Tasks/T.md", Goals: []string{"[[The Goal]]"}},
+			}},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Toward).To(gomega.ContainElement("Task SC1 → Goal SC2"))
+	})
+	ginkgo.It("drops the goal links on a vault-api outage instead of falling back to disk", func() {
+		w := newWorld()
+		w.writeTranscript(`{"type":"user","timestamp":"2026-10-18T10:00:00Z","message":{"role":"user","content":"start"}}`)
+		ticked := anchorText([]string{"[x] SC1: first criterion", "[ ] SC2: second criterion"},
+			[]string{"[ ] make precommit green"}, nil, nil, []string{"- [ ] do the work"})
+		w.tickAt(w.since.Add(5*time.Minute), ticked)
+		report, err := progresswindow.Measure(progresswindow.Options{
+			Session: w.sid, Anchor: w.anchor, Since: progresswindow.ISO(w.since),
+			Until: progresswindow.ISO(w.until), Now: progresswindow.ISO(w.now), JSON: true,
+			VaultAPI: &fakeProgressVaultAPI{err: pkg.ErrVaultAPIUnavailable},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Toward).NotTo(gomega.ContainElement("Task SC1 → Goal SC2"))
+	})
+	ginkgo.It("drops the goal links when no row matches the anchor", func() {
+		w := newWorld()
+		w.writeTranscript(`{"type":"user","timestamp":"2026-10-18T10:00:00Z","message":{"role":"user","content":"start"}}`)
+		ticked := anchorText([]string{"[x] SC1: first criterion", "[ ] SC2: second criterion"},
+			[]string{"[ ] make precommit green"}, nil, nil, []string{"- [ ] do the work"})
+		w.tickAt(w.since.Add(5*time.Minute), ticked)
+		report, err := progresswindow.Measure(progresswindow.Options{
+			Session: w.sid, Anchor: w.anchor, Since: progresswindow.ISO(w.since),
+			Until: progresswindow.ISO(w.until), Now: progresswindow.ISO(w.now), JSON: true,
+			VaultAPI: &fakeProgressVaultAPI{},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Toward).NotTo(gomega.ContainElement("Task SC1 → Goal SC2"))
 	})
 	ginkgo.It("classifies BUSY-NO-MOVE loop and drift", func() {
 		w := newWorld()
