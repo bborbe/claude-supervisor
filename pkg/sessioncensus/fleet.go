@@ -45,6 +45,10 @@ type fleetRow struct {
 // FleetRowsSource answers the fleet's eligible flagged rows — the Go
 // replacement for the `flagged-rows.py --json --no-pane` subprocess the census
 // used to run.
+//
+// The fake in fleet_test.go is hand-written, matching the repo's convention
+// (no counterfeiter tooling in go.mod or the Makefile); there is deliberately no
+// //counterfeiter:generate directive.
 type FleetRowsSource interface {
 	Rows(ctx context.Context) ([]pkg.FlaggedRow, error)
 }

@@ -17,10 +17,10 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
-	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -1137,6 +1137,7 @@ func newSessionCensusTickWith(
 				Heartbeats: heartbeats,
 				Registry:   registry,
 				Now:        now,
+				Waits:      &censusWaitReader{now: now},
 			},
 		},
 		// The startup-kill counter reads the wrapper log incrementally: only the
@@ -1196,31 +1197,31 @@ type censusFleetRows struct {
 	Heartbeats pkg.HeartbeatReader
 	Registry   pkg.SessionRegistry
 	Now        libtime.CurrentDateTimeGetter
-	// Waits reads the declared-wait session-id set once per read. nil uses
-	// declaredWaits; a test injects a fake here.
-	Waits func(ctx context.Context) (map[string]bool, error)
+	// Waits reads the declared-wait session-id set; nil uses a reader built for
+	// this call (the production wiring shares one across ticks).
+	Waits *censusWaitReader
 }
 
 // Rows reads the eligible flagged rows with the declared-wait park signal
 // wired, so a parked row classifies `parked` exactly as the Python classifier
-// did with --no-pane. The wait set is read once per call: DeclaredWaitIDs is
-// the whole-store form, and a per-row call would re-open the store for each.
+// did with --no-pane.
 //
 // A row carrying RowError — its own page could not be read — is skipped: the
 // source leaves its Branch empty, and the census classifier would reject the
 // empty branch as outside its state map, blanking the whole fleet family. The
 // Python classifier dropped unreadable pages too.
+//
+// A row that is unflagged or future-deferred is skipped as well: the retired
+// Python classifier's eligible() emitted only flagged, due rows for every kind
+// (`not flagged` / `deferred` were skipped), while the vault-api source also
+// returns unflagged in_progress goals/topics and running rows. Keeping the
+// filter here holds the published coverage metric to the same row population.
 func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
-	waits := c.Waits
-	if waits == nil {
-		waits = func(ctx context.Context) (map[string]bool, error) {
-			return declaredWaits(ctx, c.Now)
-		}
+	reader := c.Waits
+	if reader == nil {
+		reader = &censusWaitReader{now: c.Now}
 	}
-	parked, err := waits(ctx)
-	if err != nil {
-		return nil, err
-	}
+	parked := reader.wait(ctx)
 	rows, err := pkg.VaultAPIFlaggedRowsSource{
 		Client:     c.Client,
 		Supervisor: c.Supervisor,
@@ -1237,34 +1238,94 @@ func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
 		if row.RowError != "" {
 			continue
 		}
+		if !row.Flag || row.Deferred {
+			continue
+		}
 		kept = append(kept, row)
 	}
 	return kept, nil
 }
 
-// declaredWaits reads the declared-wait session-id set bounded by ctx. The
-// store read takes no context and its cost grows with the attention log, so it
-// runs in its own goroutine and the caller's deadline is honoured by the
-// select: a slow store cannot hold the census tick past its read bound.
-func declaredWaits(ctx context.Context, now libtime.CurrentDateTimeGetter) (map[string]bool, error) {
-	cfg := declaredwait.Config{}
-	if now != nil {
-		cfg.Now = now.Now().Time()
-	}
-	ids := make(chan []string, 1)
-	go func() {
-		ids <- declaredwait.DeclaredWaitIDs(cfg)
-	}()
-	select {
-	case list := <-ids:
-		waits := make(map[string]bool, len(list))
-		for _, sid := range list {
-			waits[sid] = true
+// censusWaitReader reads the declared-wait session-id set for the census with
+// at most one read in flight. DeclaredWaitIDs takes no context and its cost
+// grows with the append-only attention logs, so a slow store must not stack one
+// abandoned reader per 60 s tick behind the fleet-rows bound: a caller arriving
+// while a read runs joins it instead of starting another, and on a context
+// deadline the last completed set is returned.
+type censusWaitReader struct {
+	// read returns the declared-wait session ids; nil uses
+	// declaredwait.DeclaredWaitIDs.
+	read func(declaredwait.Config) []string
+	// now supplies the clock for the config.
+	now libtime.CurrentDateTimeGetter
+
+	mu       sync.Mutex
+	ids      map[string]bool
+	inflight chan struct{}
+}
+
+// wait returns the declared-wait set. When ctx expires before the read
+// finishes it returns the last completed set (empty when none has completed)
+// rather than failing the whole fleet family.
+func (r *censusWaitReader) wait(ctx context.Context) map[string]bool {
+	r.mu.Lock()
+	if done := r.inflight; done != nil {
+		last := r.ids
+		r.mu.Unlock()
+		select {
+		case <-done:
+			return r.current()
+		case <-ctx.Done():
+			return orEmptySet(last)
 		}
-		return waits, nil
-	case <-ctx.Done():
-		return nil, errors.Wrap(ctx, ctx.Err(), "read declared waits")
 	}
+	done := make(chan struct{})
+	r.inflight = done
+	read := r.read
+	if read == nil {
+		read = declaredwait.DeclaredWaitIDs
+	}
+	cfg := declaredwait.Config{}
+	if r.now != nil {
+		cfg.Now = r.now.Now().Time()
+	}
+	go func() {
+		list := read(cfg)
+		ids := make(map[string]bool, len(list))
+		for _, sid := range list {
+			ids[sid] = true
+		}
+		r.mu.Lock()
+		r.ids = ids
+		r.inflight = nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	r.mu.Unlock()
+	select {
+	case <-done:
+		return r.current()
+	case <-ctx.Done():
+		r.mu.Lock()
+		last := r.ids
+		r.mu.Unlock()
+		return orEmptySet(last)
+	}
+}
+
+// current returns the last completed set under the lock.
+func (r *censusWaitReader) current() map[string]bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return orEmptySet(r.ids)
+}
+
+// orEmptySet normalises a nil set to an empty map.
+func orEmptySet(ids map[string]bool) map[string]bool {
+	if ids == nil {
+		return map[string]bool{}
+	}
+	return ids
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.
