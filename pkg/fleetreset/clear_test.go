@@ -112,4 +112,15 @@ var _ = Describe("fleet-reset clear helpers", func() {
 		})
 		Expect(vaults).To(Equal([]fleetreset.VaultRef{{Name: "v1", Dir: "/v1/25 Tasks"}}))
 	})
+
+	It("matches an explicit dir after cleaning its path", func() {
+		vaults := fleetreset.TaskVaults([]string{"/v1/25 Tasks/", "/v1//25 Tasks"}, fleetreset.TaskDirDeps{
+			Run: func([]string) (string, int, error) {
+				return `[{"name":"v1","path":"/v1","tasks_dir":"25 Tasks"}]`, 0, nil
+			},
+		})
+		Expect(vaults).To(HaveLen(2))
+		Expect(vaults[0].Name).To(Equal("v1"))
+		Expect(vaults[1].Name).To(Equal("v1"))
+	})
 })

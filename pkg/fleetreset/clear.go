@@ -57,7 +57,7 @@ func TaskVaults(explicit []string, deps TaskDirDeps) []VaultRef {
 	}
 	byDir := make(map[string]string, len(configured))
 	for _, vault := range configured {
-		byDir[vault.Dir] = vault.Name
+		byDir[filepath.Clean(vault.Dir)] = vault.Name
 	}
 	out := make([]VaultRef, 0, len(explicit))
 	for _, path := range explicit {
@@ -65,7 +65,7 @@ func TaskVaults(explicit []string, deps TaskDirDeps) []VaultRef {
 		if dir == "" {
 			continue
 		}
-		out = append(out, VaultRef{Name: byDir[dir], Dir: dir})
+		out = append(out, VaultRef{Name: byDir[filepath.Clean(dir)], Dir: dir})
 	}
 	return out
 }

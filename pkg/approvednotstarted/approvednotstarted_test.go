@@ -336,6 +336,48 @@ var _ = Describe("approved-not-started", func() {
 		Expect(stderr.String()).To(ContainSubstring("cannot resolve vault"))
 	})
 
+	It("takes the legacy-flag approval time from the page file mtime, not the row's updated_at", func() {
+		// vault-api's updated_at is the index-build stamp, not the page mtime; the
+		// disk reader's legacy fallback stat-ed the file, and the row-based reader
+		// keeps that answer.
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "Legacy Task.md")
+		Expect(os.WriteFile(path, []byte("---\nstatus: next\n---\n"), 0o644)).To(Succeed())
+		when := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
+		Expect(os.Chtimes(path, when, when)).To(Succeed())
+		indexStamp := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		deps.ListTasks = func(context.Context, string) ([]pkg.VaultAPIRow, error) {
+			return []pkg.VaultAPIRow{{
+				Title:     "Legacy Task",
+				Path:      "25 Tasks/Legacy Task.md",
+				Status:    "next",
+				Flag:      true,
+				FlagSetBy: "legacy",
+				UpdatedAt: &indexStamp,
+			}}, nil
+		}
+		code := approvednotstarted.Main([]string{
+			"--tasks-dir", dir,
+			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
+			"--json",
+		}, deps)
+		Expect(code).To(Equal(0), "stderr=%s", stderr.String())
+		var payload struct {
+			Rows []struct {
+				Name       string `json:"name"`
+				ApprovedAt string `json:"approved_at"`
+			} `json:"rows"`
+		}
+		Expect(json.Unmarshal(stdout.Bytes(), &payload)).To(Succeed())
+		Expect(payload.Rows).To(HaveLen(1))
+		Expect(payload.Rows[0].ApprovedAt).To(Equal("2026-11-03T10:00:00+00:00"))
+	})
+
 	It("refuses a missing --tasks-dir flag with exit 2", func() {
 		var stdout, stderr bytes.Buffer
 		deps := fixtureDeps()

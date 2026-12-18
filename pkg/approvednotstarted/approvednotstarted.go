@@ -188,6 +188,7 @@ func Main(argv []string, deps Deps) int {
 	}
 	rows, collectErr := collect(collectOptions{
 		rows:     apiRows,
+		tasksDir: opts.tasksDir,
 		liveIDs:  liveIDs,
 		now:      now,
 		claims:   claims,

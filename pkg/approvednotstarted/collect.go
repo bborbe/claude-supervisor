@@ -195,6 +195,7 @@ type Row struct {
 // collectOptions are the readers one collect pass composes.
 type collectOptions struct {
 	rows     []pkg.VaultAPIRow
+	tasksDir string
 	liveIDs  map[string]bool
 	now      time.Time
 	claims   map[string]any
@@ -259,10 +260,10 @@ func collect(o collectOptions) ([]Row, error) {
 			}
 			approved = parseISO(apiRow.CreatedDate)
 			if approved == nil {
-				if apiRow.UpdatedAt == nil {
+				mtime, ok := taskFileMtime(o.tasksDir, apiRow)
+				if !ok {
 					continue
 				}
-				mtime := apiRow.UpdatedAt.UTC()
 				approved = &mtime
 			}
 		}
@@ -304,6 +305,22 @@ func collect(o collectOptions) ([]Row, error) {
 		return rows[i].AgeSeconds > rows[j].AgeSeconds
 	})
 	return rows, nil
+}
+
+// taskFileMtime is the page file's own mtime — the legacy-flag approval fallback
+// the disk reader used. vault-api's UpdatedAt is the index-build stamp, not the
+// page mtime (pkg/vaultapi_client.go documents it), so the file is stat-ed here.
+// A page that cannot be stat-ed is skipped, the same answer the disk reader gave.
+func taskFileMtime(tasksDir string, row pkg.VaultAPIRow) (time.Time, bool) {
+	name := filepath.Base(row.Path)
+	if row.Path == "" || name == "." || name == string(filepath.Separator) {
+		name = taskNameFromRow(row) + ".md"
+	}
+	info, err := os.Stat(filepath.Join(tasksDir, name))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return info.ModTime().UTC(), true
 }
 
 // pythonISO renders a time like Python's aware datetime.isoformat(): six
