@@ -174,6 +174,11 @@ var _ = ginkgo.Describe("command helper parity", func() {
 		rows := stampRowsFromTree(fixture.Tree)
 		originalLister := stampCheckLister
 		ginkgo.DeferCleanup(func() { stampCheckLister = originalLister })
+		originalVaultName := stampCheckVaultName
+		ginkgo.DeferCleanup(func() { stampCheckVaultName = originalVaultName })
+		stampCheckVaultName = func(context.Context, string) (string, error) {
+			return "private-personal", nil
+		}
 
 		for _, test := range []struct {
 			label string

@@ -7,12 +7,23 @@ package pkg
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"os"
 	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
+
+// stampCheckFakeVaults serves a fixed vault list for the name resolver.
+type stampCheckFakeVaults struct {
+	vaults []Vault
+	err    error
+}
+
+func (f stampCheckFakeVaults) List(context.Context) ([]Vault, error) {
+	return f.vaults, f.err
+}
 
 // stampCheckFakeClient serves fixed typed task rows for one vault.
 type stampCheckFakeClient struct {
@@ -132,39 +143,66 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 		gomega.Expect(document.Violations).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("resolves the vault name from a relative tasks dir", func() {
-		vaultRoot := filepath.Join(ginkgo.GinkgoT().TempDir(), "private-personal")
-		tasksDir := filepath.Join(vaultRoot, "25 Tasks")
+	ginkgo.It("resolves the registered vault name from the configured path, not the directory basename", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		vaultDir := filepath.Join(root, "Personal")
+		tasksDir := filepath.Join(vaultDir, "25 Tasks")
 		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
-		cwd, err := os.Getwd()
+		lister := stampCheckFakeVaults{vaults: []Vault{{
+			Name: "private-personal", Path: vaultDir, TasksDir: "25 Tasks",
+		}}}
+		vault, err := StampCheckVaultForTasksDir(context.Background(), lister, tasksDir)
 		gomega.Expect(err).To(gomega.BeNil())
-		rel, err := filepath.Rel(cwd, tasksDir)
-		gomega.Expect(err).To(gomega.BeNil())
-		var vaults []string
-		client := stampCheckFakeClient{
-			rows:   []VaultAPIRow{row("A", "abcdef12", "in_progress")},
-			vaults: &vaults,
-		}
-		_, err = StampCheckClassify(context.Background(), client, rel)
-		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(vaults).To(gomega.Equal([]string{"private-personal"}))
+		gomega.Expect(vault).To(gomega.Equal("private-personal"))
 	})
 
-	ginkgo.It("resolves the vault name through a symlinked vault path", func() {
+	ginkgo.It("matches a symlinked tasks dir against the configured vault", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		realVault := filepath.Join(root, "private-personal")
 		tasksDir := filepath.Join(realVault, "25 Tasks")
 		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
 		link := filepath.Join(root, "Personal")
 		gomega.Expect(os.Symlink(realVault, link)).To(gomega.Succeed())
-		var vaults []string
-		client := stampCheckFakeClient{
-			rows:   []VaultAPIRow{row("A", "abcdef12", "in_progress")},
-			vaults: &vaults,
-		}
-		_, err := StampCheckClassify(context.Background(), client, filepath.Join(link, "25 Tasks"))
+		lister := stampCheckFakeVaults{vaults: []Vault{{
+			Name: "private-personal", Path: realVault, TasksDir: "25 Tasks",
+		}}}
+		vault, err := StampCheckVaultForTasksDir(
+			context.Background(), lister, filepath.Join(link, "25 Tasks"),
+		)
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(vaults).To(gomega.Equal([]string{"private-personal"}))
+		gomega.Expect(vault).To(gomega.Equal("private-personal"))
+	})
+
+	ginkgo.It("refuses a tasks dir no configured vault names", func() {
+		tasksDir := filepath.Join(ginkgo.GinkgoT().TempDir(), "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+		_, err := StampCheckVaultForTasksDir(
+			context.Background(), stampCheckFakeVaults{}, tasksDir,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no configured vault"))
+	})
+
+	ginkgo.It("refuses an ambiguous tasks dir", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		tasksDir := filepath.Join(root, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+		lister := stampCheckFakeVaults{vaults: []Vault{
+			{Name: "private-personal", Path: root, TasksDir: "25 Tasks"},
+			{Name: "alias-personal", Path: root, TasksDir: "25 Tasks"},
+		}}
+		_, err := StampCheckVaultForTasksDir(context.Background(), lister, tasksDir)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("ambiguous"))
+	})
+
+	ginkgo.It("reports a vault list outage", func() {
+		tasksDir := filepath.Join(ginkgo.GinkgoT().TempDir(), "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+		lister := stampCheckFakeVaults{err: ErrVaultListUnreadable}
+		_, err := StampCheckVaultForTasksDir(context.Background(), lister, tasksDir)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("vault list"))
 	})
 
 	ginkgo.It("takes the client's rows over a disagreeing page on disk", func() {
@@ -181,11 +219,15 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 			row("A", "client-stamp-a", "in_progress"),
 			row("B", "client-stamp-b", "in_progress"),
 		}}
-		document, err := StampCheckClassify(context.Background(), client, dir)
+		document, err := StampCheckClassify(context.Background(), client, "private-personal")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(document.Violations).To(gomega.BeEmpty())
 		gomega.Expect(document.Stamps).To(gomega.Equal(2))
 	})
+
+	resolveVault := func(context.Context, string) (string, error) {
+		return "private-personal", nil
+	}
 
 	ginkgo.DescribeTable("the exit code",
 		func(rows []VaultAPIRow, expected int) {
@@ -193,6 +235,7 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 			code := RunStampCheck(
 				context.Background(),
 				stampCheckFakeClient{rows: rows},
+				resolveVault,
 				ginkgo.GinkgoT().TempDir(),
 				true,
 				&out,
@@ -217,6 +260,7 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 			code := RunStampCheck(
 				context.Background(),
 				client,
+				resolveVault,
 				tasksDir,
 				true,
 				&out,
@@ -230,4 +274,24 @@ var _ = ginkgo.Describe("stamp-check classification", func() {
 			stampCheckFakeClient{err: ErrVaultAPIUnavailable}, 2, "unreadable"),
 		ginkgo.Entry("an empty vault exits 2", stampCheckFakeClient{}, 2, "no task files"),
 	)
+
+	ginkgo.It("a vault-name resolution failure exits 2 without reading rows", func() {
+		tasksDir := filepath.Join(ginkgo.GinkgoT().TempDir(), "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+		var out, errOut bytes.Buffer
+		code := RunStampCheck(
+			context.Background(),
+			stampCheckFakeClient{rows: []VaultAPIRow{row("A", "abcdef12", "in_progress")}},
+			func(context.Context, string) (string, error) {
+				return "", stderrors.New("no configured vault has tasks_dir")
+			},
+			tasksDir,
+			true,
+			&out,
+			&errOut,
+		)
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("refusing to report it clean"))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("no configured vault"))
+	})
 })

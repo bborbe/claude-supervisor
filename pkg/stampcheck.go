@@ -167,12 +167,8 @@ func StampCheckClassifyRows(rows []VaultAPIRow) StampCheckDocument {
 func StampCheckClassify(
 	ctx context.Context,
 	client VaultScopedTaskLister,
-	tasksDir string,
+	vault string,
 ) (StampCheckDocument, error) {
-	vault, err := stampCheckVaultName(ctx, tasksDir)
-	if err != nil {
-		return StampCheckDocument{}, err
-	}
 	rows, err := client.ListVault(ctx, "task", vault)
 	if err != nil {
 		return StampCheckDocument{}, err
@@ -180,24 +176,61 @@ func StampCheckClassify(
 	return StampCheckClassifyRows(rows), nil
 }
 
-// stampCheckVaultName resolves the vault's registered name from a tasks
-// directory path.
+// StampCheckVaultForTasksDir resolves the registered vault name whose configured
+// tasks directory is tasksDir, from vault-api's vault list.
 //
-// The path is made absolute and symlinks resolved first: a relative path's
-// parent is `.`, and a vault reached through a symlink (for example
-// `Obsidian/Personal` -> `private-personal`) carries the link's name, not the
-// registered vault name — either would ask vault-api for a vault that does not
-// exist and report the failure as an unreadable vault.
-func stampCheckVaultName(ctx context.Context, tasksDir string) (string, error) {
-	abs, err := filepath.Abs(tasksDir)
+// The vault name is NOT derivable from the directory path: the repo's
+// resolve-folders contract documents that a vault's on-disk directory name
+// routinely differs from its registered name (`Personal` on disk,
+// `private-personal` in config), and a relative path's parent is `.`. So the
+// configured path+tasks_dir pair is compared instead, with both sides made
+// absolute and symlink-resolved.
+func StampCheckVaultForTasksDir(
+	ctx context.Context,
+	lister VaultLister,
+	tasksDir string,
+) (string, error) {
+	want, err := canonicalStampCheckPath(tasksDir)
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "resolve tasks dir %q", tasksDir)
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	vaults, err := lister.List(ctx)
 	if err != nil {
-		return "", errors.Wrapf(ctx, err, "resolve tasks dir %q", tasksDir)
+		return "", errors.Wrap(ctx, err, "read vault list")
 	}
-	return vaultNameFromPath(ctx, filepath.Dir(resolved))
+	var matches []string
+	for _, vault := range vaults {
+		if strings.TrimSpace(vault.TasksDir) == "" || strings.TrimSpace(vault.Path) == "" {
+			continue
+		}
+		candidate, err := canonicalStampCheckPath(filepath.Join(vault.Path, vault.TasksDir))
+		if err != nil {
+			continue
+		}
+		if candidate == want {
+			matches = append(matches, vault.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", errors.Errorf(ctx, "no configured vault has tasks_dir %q", tasksDir)
+	case 1:
+		return matches[0], nil
+	default:
+		sort.Strings(matches)
+		return "", errors.Errorf(
+			ctx, "tasks_dir %q is ambiguous: %s", tasksDir, strings.Join(matches, ", "),
+		)
+	}
+}
+
+// canonicalStampCheckPath makes path absolute and resolves symlinks.
+func canonicalStampCheckPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 // sortedCopy returns a sorted copy, never nil, so the JSON reads `[]` as Python's
@@ -226,6 +259,7 @@ func sortedKeys(values map[string]bool) []string {
 func RunStampCheck(
 	ctx context.Context,
 	client VaultScopedTaskLister,
+	vaultForTasksDir func(context.Context, string) (string, error),
 	tasksDir string,
 	asJSON bool,
 	out, errOut io.Writer,
@@ -235,7 +269,16 @@ func RunStampCheck(
 		fmt.Fprintf(errOut, "stamp-check: %s is not a directory — refusing to report it clean\n", tasksDir)
 		return 2
 	}
-	document, err := StampCheckClassify(ctx, client, tasksDir)
+	if vaultForTasksDir == nil {
+		fmt.Fprintf(errOut, "stamp-check: %s unreadable (no vault resolver) — refusing to report it clean\n", tasksDir)
+		return 2
+	}
+	vault, err := vaultForTasksDir(ctx, tasksDir)
+	if err != nil {
+		fmt.Fprintf(errOut, "stamp-check: %s unreadable (%v) — refusing to report it clean\n", tasksDir, err)
+		return 2
+	}
+	document, err := StampCheckClassify(ctx, client, vault)
 	if err != nil {
 		fmt.Fprintf(errOut, "stamp-check: %s unreadable (%v) — refusing to report it clean\n", tasksDir, err)
 		return 2

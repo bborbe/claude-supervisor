@@ -45,6 +45,16 @@ var stampCheckLister = func() pkg.VaultScopedTaskLister {
 	return pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 }
 
+// stampCheckVaultName resolves the registered vault name for a tasks directory
+// from vault-api's vault list; a variable so tests can inject a fake.
+var stampCheckVaultName = func(ctx context.Context, tasksDir string) (string, error) {
+	return pkg.StampCheckVaultForTasksDir(
+		ctx,
+		pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)),
+		tasksDir,
+	)
+}
+
 // runStampCheck is `stamp-check <tasks_dir> [--json]`. The flag may follow the
 // positional (the callers write it that way and argparse accepts it), so it is
 // lifted out before the FlagSet would stop at the positional.
@@ -66,6 +76,7 @@ func runStampCheck(argv []string, out, errOut io.Writer) int {
 	return pkg.RunStampCheck(
 		ctx,
 		stampCheckLister(),
+		stampCheckVaultName,
 		positional[0],
 		asJSON,
 		out,
