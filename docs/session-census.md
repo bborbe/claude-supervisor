@@ -100,7 +100,7 @@ Each bound is named, never "reasonable".
 | bound | value | a reader that exceeds it |
 |---|---|---|
 | `VAULT_READ_TIMEOUT` | 45 s | the source read is cancelled, the notes name it, and the run pushes a **partial** payload rather than a missed one |
-| `FLEET_ROWS_TIMEOUT` | 45 s | the classifier run fails, so `claude_fleet_rows_census_ok` is `0` and no `claude_fleet_rows` sample is emitted |
+| `FLEET_ROWS_TIMEOUT` | 45 s | the rows read fails, so `claude_fleet_rows_census_ok` is `0` and no `claude_fleet_rows` sample is emitted |
 | push timeout | 25 s | the push fails, the rendered body is buffered, the tick writes a `FAIL` line and the next tick replays it |
 | `TOKEN_WINDOW_MIN` | 15 min | not a timeout: it is the counting span, and a transcript untouched since the window opened is skipped without being parsed |
 
@@ -157,11 +157,13 @@ truncated `.prom` that would replay a partial body.
 
 ## The fleet family's source
 
-The fleet family is produced by `scripts/flagged-rows.py`, invoked as a subprocess with `--json
---no-pane` — never re-derived in Go, because a second classifier drifts. A classifier that does not
-declare the `parked` branch, or that fails, yields `claude_fleet_rows_census_ok 0` and no
-`claude_fleet_rows` samples. A branch outside the classifier's vocabulary is an error, never a
-quiet zero.
+The fleet family is produced in-process by the Go flagged-rows source
+(`pkg.VaultAPIFlaggedRowsSource`, the same source the flagged tick reads), not by a
+`scripts/flagged-rows.py` subprocess. It reads the eligible rows through vault-api, enriches
+each with liveness, owner and branch, and wires the declared-wait park signal so a parked row
+classifies `parked` exactly as the Python classifier did with `--no-pane`. A source read that
+fails yields `claude_fleet_rows_census_ok 0` and no `claude_fleet_rows` samples. A branch
+outside the classifier's vocabulary is an error, never a quiet zero.
 
 ## Difference from the manager census
 

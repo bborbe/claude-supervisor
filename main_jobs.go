@@ -23,6 +23,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -951,6 +952,8 @@ func startTabRecordWriter(
 func startDaemonJobs(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
+	registry pkg.SessionRegistry,
+	heartbeats pkg.HeartbeatReader,
 	sweepGate sweepGateFlags,
 	census sessionCensusFlags,
 	censusDaily sessionCensusDailyFlags,
@@ -972,7 +975,7 @@ func startDaemonJobs(
 	// it is the only thing that expires an item.
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
 	// The per-minute session census. One goroutine, every read bounded.
-	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime())
+	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime(), supervisor, registry, heartbeats)
 	// The day-end idle census. One goroutine, sequential, every read bounded.
 	go startSessionCensusDaily(ctx, censusDaily, libtime.NewCurrentDateTime())
 }
@@ -984,8 +987,9 @@ func startDaemonJobs(
 // disables it.
 func startSessionCensus(
 	ctx context.Context, flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
 ) {
-	tick := newSessionCensusTick(flags, now)
+	tick := newSessionCensusTick(flags, now, supervisor, registry, heartbeats)
 	if tick == nil {
 		log.Printf("session census disabled (--session-census-interval=%s)", *flags.interval)
 		return
@@ -1093,11 +1097,12 @@ type sessionCensusDeps struct {
 // the interval disables it. Split out so the wiring is testable.
 func newSessionCensusTick(
 	flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
 ) *sessioncensus.Tick {
 	if *flags.interval <= 0 {
 		return nil
 	}
-	return newSessionCensusTickWith(flags, now, sessionCensusDeps{})
+	return newSessionCensusTickWith(flags, now, supervisor, registry, heartbeats, sessionCensusDeps{})
 }
 
 // newSessionCensusTickWith builds the production tick with optional overrides.
@@ -1109,6 +1114,9 @@ func newSessionCensusTick(
 func newSessionCensusTickWith(
 	flags sessionCensusFlags,
 	now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister,
+	registry pkg.SessionRegistry,
+	heartbeats pkg.HeartbeatReader,
 	deps sessionCensusDeps,
 ) *sessioncensus.Tick {
 	tick := &sessioncensus.Tick{
@@ -1118,7 +1126,18 @@ func newSessionCensusTickWith(
 			Now:      now,
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
-		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		// The fleet family is read in-process from the Go flagged-rows source —
+		// no `python3 scripts/flagged-rows.py --json --no-pane` subprocess.
+		Fleet: &sessioncensus.FleetReader{
+			Now: now,
+			Rows: censusFleetRows{
+				Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+				Supervisor: supervisor,
+				Heartbeats: heartbeats,
+				Registry:   registry,
+				Now:        now,
+			},
+		},
 		// The startup-kill counter reads the wrapper log incrementally: only the
 		// bytes appended since the previous tick are parsed, not the whole log.
 		KillsPath: expandHome("~/Library/Logs/claude-wrapper/stderr.log"),
@@ -1166,6 +1185,39 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	if deps.Buffer != nil {
 		tick.Buffer = deps.Buffer
 	}
+}
+
+// censusFleetRows reads the session census' fleet rows from the Go
+// flagged-rows source, so the census no longer execs scripts/flagged-rows.py.
+type censusFleetRows struct {
+	Client     pkg.VaultAPIClient
+	Supervisor pkg.ChildLister
+	Heartbeats pkg.HeartbeatReader
+	Registry   pkg.SessionRegistry
+	Now        libtime.CurrentDateTimeGetter
+}
+
+// Rows reads the eligible flagged rows with the declared-wait park signal
+// wired, so a parked row classifies `parked` exactly as the Python classifier
+// did with --no-pane. The wait set is read once per call: DeclaredWaitIDs is
+// the whole-store form, and a per-row call would re-open the store for each.
+func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
+	cfg := declaredwait.Config{}
+	if c.Now != nil {
+		cfg.Now = c.Now.Now().Time()
+	}
+	waits := map[string]bool{}
+	for _, sid := range declaredwait.DeclaredWaitIDs(cfg) {
+		waits[sid] = true
+	}
+	return pkg.VaultAPIFlaggedRowsSource{
+		Client:     c.Client,
+		Supervisor: c.Supervisor,
+		Heartbeats: c.Heartbeats,
+		Registry:   c.Registry,
+		Now:        c.Now,
+		Parked:     func(sessionID string) bool { return waits[sessionID] },
+	}.Rows(ctx)
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.
