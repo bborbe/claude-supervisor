@@ -102,6 +102,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -505,10 +506,24 @@ def _live_records() -> list[dict]:
     a per-session state, so a session entering or leaving degradation moves the digest
     while a standing one does not.
     """
-    pvc = _load("plugin_version_census", os.path.join(_HERE, "plugin-version-census.py"))
-    records, error = pvc.live_sessions()
-    if error or records is None:
-        raise RuntimeError(f"session-liveness --list failed: {error}")
+    liveness = os.path.join(_HERE, "liveness-oracle.py")
+    if not os.path.exists(liveness):
+        raise RuntimeError(f"liveness-oracle.py not found at {liveness}")
+    try:
+        proc = subprocess.run(
+            [sys.executable, liveness, "--list", "--json"],
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"could not run liveness-oracle.py: {exc}")
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"liveness-oracle.py exited {proc.returncode}: {proc.stderr.strip()}"
+        )
+    try:
+        records = json.loads(proc.stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"liveness-oracle.py emitted unparseable JSON: {exc}")
     _check_degraded(records)
     return records
 
@@ -527,17 +542,37 @@ def _check_degraded(records: list[dict]) -> None:
 
 
 def _plugin_terms(records: list[dict]) -> list[str]:
-    pvc = _load("plugin_version_census", os.path.join(_HERE, "plugin-version-census.py"))
-    installed = pvc.installed_version(DEFAULT_INSTALLED, PLUGIN, MARKETPLACE)
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+        json.dump(records, handle)
+        sessions_path = handle.name
+    try:
+        proc = subprocess.run(
+            [
+                _claude_wrapper(), "plugin-version-census", "--json", "--no-panes",
+                "--marketplace", MARKETPLACE, "--plugin", PLUGIN,
+                "--cache-dir", DEFAULT_CACHE, "--installed-json", DEFAULT_INSTALLED,
+                "--sessions-json", sessions_path,
+            ],
+            capture_output=True, text=True, timeout=30,
+        )
+    finally:
+        try:
+            os.unlink(sessions_path)
+        except OSError:
+            pass
+    if proc.returncode != 0:
+        raise RuntimeError(f"plugin-version-census failed: {proc.stderr.strip()}")
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"plugin-version-census emitted unparseable JSON: {exc}")
+    installed = payload.get("installed") or ""
     terms = [f"plugin-installed|{installed or 'unknown'}"]
-    for row in pvc.census(
-        records, installed,
-        cache_dir=DEFAULT_CACHE, marketplace=MARKETPLACE, plugin=PLUGIN,
-    ):
+    for row in payload.get("rows") or []:
         # ⚠️ `name` is hashed because the census SORTS its rows by it, so a rename
         # reorders and relabels the rendered lines without moving `loaded` or `state`.
         terms.append(
-            f"plugin|{row['session_id']}|{row['loaded'] or '-'}|{row['state']}"
+            f"plugin|{row['session_id']}|{row.get('loaded') or '-'}|{row.get('state')}"
             f"|{row.get('name') or ''}"
         )
     return terms
