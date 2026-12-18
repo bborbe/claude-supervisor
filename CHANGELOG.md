@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **the open endpoint resolves a manager row's launcher in-process instead of running `manager-launcher.py`.** `pkg/open_tab.go` `managerLauncher` calls `pkg.ManagerLauncherResolve` (the single Go home of the script's `resolve`, also delegated to by `pkg/resolvelauncher`), so the `--manager-launcher-script` Python exec is gone from the open path. `scripts/manager-launcher.py` stays while its Python caller `restart-worker.py:577`/`:580` remains. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+
 ## v0.544.0
 
 - refactor: **the wnm surface reads a closer's anchored-task status from the vault-api task rows instead of parsing the task page's frontmatter off disk.** The shared matching/logging helper moves to the leaf package `pkg/closerstatus` (`StatusFromText`, `LoggedRows`, `HasTaskLink`) so `pkg` and `pkg/wnmsurface` share one rule without an import cycle; `wnmsurface.Config` gains `TaskStatusFetcher`, `readTaskStatus` and the `status:`/task-link regexes are deleted from `pkg/wnmsurface/taskstatus.go`, and new tests pin client-over-disk, outage, zero-row and no-link answers. Change set: `pkg/closerstatus/closerstatus.go`, `pkg/closer_task_status.go`, `pkg/wnmsurface/taskstatus.go`, `pkg/wnmsurface/record.go`, `pkg/wnmsurface/quiet_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3

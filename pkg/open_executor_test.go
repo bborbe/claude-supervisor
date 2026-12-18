@@ -216,7 +216,7 @@ func newOpenExecutorFixture() *openExecutorFixture {
 		Name:            "v1",
 		Path:            dir,
 		ClaudeScript:    "/scripts/cc-v1",
-		ManagerLauncher: "/scripts/mgr",
+		ManagerLauncher: testManagerLauncher(),
 	}
 	f := &openExecutorFixture{
 		dir:      dir,
@@ -711,12 +711,12 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		gomega.Expect(verdict.Message).To(gomega.ContainSubstring("completed"))
 		gomega.Expect(supervisor.spawned).To(gomega.BeEmpty())
 
-		// manager-launcher.py refuses.
+		// manager-launcher resolution refuses (the Go home of manager-launcher.py).
 		f = newOpenExecutorFixture()
+		f.vaults.vaults[0].ManagerLauncher = "/nonexistent/missing"
 		tabs := &fakeTabClient{}
 		scripts := &fakeScriptRunner{results: map[string]ScriptResult{
-			openAnswerPathScript:           {ExitCode: 0},
-			"/scripts/manager-launcher.py": {ExitCode: 1, Stderr: "unsafe launcher: x\n"},
+			openAnswerPathScript: {ExitCode: 0},
 		}}
 		opener := &openTabOpener{
 			tabs:                  tabs,
@@ -735,7 +735,7 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		verdict = NewOpenExecutor(deps).
 			OpenRequest(ctx, []OpenRow{{Kind: OpenKindGoal, Vault: "v1", Name: "G"}}, "caller-1")[0]
 		gomega.Expect(verdict.Reason).To(gomega.Equal(OpenReasonSpawnRefused))
-		gomega.Expect(verdict.Message).To(gomega.Equal("unsafe launcher: x"))
+		gomega.Expect(verdict.Message).To(gomega.Equal("launcher /nonexistent/missing (manager-default) does not exist"))
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 
