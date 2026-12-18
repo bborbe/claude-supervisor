@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -50,16 +51,22 @@ var sessionVerdictByExit = map[int]string{
 // prose mention do not count.
 var absentWord = regexp.MustCompile(`^ABSENT\b`)
 
-// NewSessionLivenessProbe answers `liveness-oracle.py --check <id>`.
+// NewSessionLivenessProbe answers this binary's `liveness-oracle --check <id>`
+// subcommand.
 //
 // An unrunnable or hung probe is UNKNOWN, never ABSENT — the source's own rule,
 // and the one that keeps an I/O error from becoming permission to resume.
 func NewSessionLivenessProbe(script string) SessionLivenessProbe {
+	_ = script
 	return func(ctx context.Context, sessionID string) (string, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
 		defer cancel()
+		wrapper, err := os.Executable()
+		if err != nil {
+			return SessionVerdictUnknown, nil
+		}
 		_, errText, code, err := runScript(
-			probeCtx, PythonBin, expandedDir(script), "--check", sessionID,
+			probeCtx, wrapper, "liveness-oracle", "--check", sessionID,
 		)
 		if err != nil {
 			return SessionVerdictUnknown, nil
@@ -115,19 +122,24 @@ func NewLoopStateProbe(invoke ManagerLivenessInvoker) LoopStateProbe {
 	}
 }
 
-// NewLiveSessionNamesProbe answers `liveness-oracle.py --list --json` with the
-// names LIVE sessions carry.
+// NewLiveSessionNamesProbe answers this binary's `liveness-oracle --list --json`
+// subcommand with the names LIVE sessions carry.
 //
 // ⚠️ **An unreadable roster is `readable=false`, never an empty list.** "No live
 // session carries this name" is the answer that licenses an open, so a failed
 // probe must be undecidable rather than empty — otherwise an outage spawns a
 // duplicate manager over a live one.
 func NewLiveSessionNamesProbe(script string) LiveSessionNamesProbe {
+	_ = script
 	return func(ctx context.Context) ([]string, bool, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
 		defer cancel()
+		wrapper, err := os.Executable()
+		if err != nil {
+			return nil, false, nil
+		}
 		out, _, code, err := runScript(
-			probeCtx, PythonBin, expandedDir(script), "--list", "--json",
+			probeCtx, wrapper, "liveness-oracle", "--list", "--json",
 		)
 		if err != nil || code != 0 {
 			return nil, false, nil
