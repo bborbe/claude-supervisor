@@ -202,7 +202,10 @@ def activate_tab(tab_id, tabs, dry_run, pmap=None):
         if raise_pane(tab_focus_pane(tab_id, tabs, pmap), pmap):
             return 0
     # Fallback — same-window only; the report() warning covers the cross-window case.
-    status, _ = _wrapper_post(f"/api/1.0/tabs/{tab_id}/activate")
+    try:
+        status, _ = _wrapper_post(f"/api/1.0/tabs/{tab_id}/activate")
+    except Exception:
+        return 1
     return 0 if 200 <= status < 300 else 1
 
 
@@ -421,7 +424,10 @@ def activate_pane_by_id(pane, tabs, pmap, dry_run):
         return 0
     raised = raise_pane(pane, pmap)
     if not raised:
-        _wrapper_post(f"/api/1.0/panes/{pane}/activate")
+        try:
+            _wrapper_post(f"/api/1.0/panes/{pane}/activate")
+        except Exception:
+            pass
     report(tid, tabs, False, raised)
     return 0
 
@@ -550,7 +556,10 @@ def main():
         # The attention row names the exact pane — raise that, not the tab's guess.
         raised = a.dry_run or raise_pane(pane, pmap)
         if not raised:
-            _wrapper_post(f"/api/1.0/panes/{pane}/activate")
+            try:
+                _wrapper_post(f"/api/1.0/panes/{pane}/activate")
+            except Exception:
+                pass
         if not a.dry_run:
             record_visit(rec.get("session_id"), visited)
         report(tid, tabs, a.dry_run, raised)
