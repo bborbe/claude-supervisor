@@ -24,18 +24,80 @@ own working session, and the first version of this file said "a pane the caller 
 owns" — which is how a drill once typed nine messages into a live operator session.
 Never point it at a pane you did not create.
 """
-import argparse, json, subprocess, sys, time
+import argparse, importlib.util, json, os, subprocess, sys, time
+import urllib.error, urllib.parse, urllib.request
 
 MARKER = "SEND-DELIVERY-DRILL"
+_HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def wezterm(args):
-    return subprocess.run(["wezterm", *args], capture_output=True, text=True)
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
+WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
+WRAPPER_DEFAULT_BASE = "http://localhost:18090"
+WRAPPER_TIMEOUT = 20
+
+
+def _wrapper_base():
+    raw = (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).strip()
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or host not in ("localhost", "127.0.0.1", "::1")
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return WRAPPER_DEFAULT_BASE
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _wrapper_get(path, timeout=WRAPPER_TIMEOUT):
+    """GET one claude-wrapper pane route, returning (status, text)."""
+    req = urllib.request.Request(_wrapper_base() + path, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+
+
+def _wrapper_post(path, body=None, timeout=WRAPPER_TIMEOUT):
+    """POST one claude-wrapper pane route, returning (status, text)."""
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["content-type"] = "application/json"
+    req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
 
 
 def pane_text(pane_id, scrollback=200):
-    res = wezterm(["cli", "get-text", "--pane-id", str(pane_id), "--start-line", str(-scrollback)])
-    return res.stdout if res.returncode == 0 else None
+    """The pane's text including `scrollback` lines above the screen, or None on failure."""
+    try:
+        status, body = _wrapper_get(f"/api/1.0/panes/{pane_id}/text?scrollback={int(scrollback)}")
+    except Exception:
+        return None
+    if status != 200:
+        return None
+    try:
+        return json.loads(body)["text"]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def composer(pane_id):
@@ -50,11 +112,11 @@ def composer(pane_id):
 
 
 def pane_exists(pane_id):
-    res = wezterm(["cli", "list", "--format", "json"])
-    if res.returncode != 0:
-        return False
     try:
-        return any(str(p.get("pane_id")) == str(pane_id) for p in json.loads(res.stdout))
+        status, body = _wrapper_get("/api/1.0/panes")
+        if status != 200:
+            return False
+        return any(str(p.get("pane_id")) == str(pane_id) for p in json.loads(body)["panes"])
     except Exception:
         return False
 
@@ -65,7 +127,13 @@ def type_and_enter(pane_id, text):
     No activation — the send reaches a background tab, and activating would steal the
     operator's focus mid-keystroke (measured 2026-11-09).
     """
-    return wezterm(["cli", "send-text", "--pane-id", str(pane_id), "--no-paste", f"{text}\r"])
+    try:
+        status, body = _wrapper_post(f"/api/1.0/panes/{pane_id}/text", {"text": f"{text}\r"})
+    except Exception as exc:
+        return subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr=str(exc))
+    return subprocess.CompletedProcess(
+        args=[], returncode=0 if 200 <= status < 300 else 1, stdout=body, stderr=""
+    )
 
 
 def observe(pane_id, seconds):

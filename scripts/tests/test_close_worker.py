@@ -523,7 +523,9 @@ class _StubStore:
                 path = self.path.split("?", 1)[0]
                 prefix = "/api/1.0/attention"
                 body = None
-                if path == prefix:
+                if path == "/api/1.0/panes":
+                    body = case.store_panes
+                elif path == prefix:
                     body = case.store_open
                 elif path.endswith("/attempt"):
                     body = case.store_attempts.get(path[len(prefix) + 1:-len("/attempt")])
@@ -592,6 +594,9 @@ class TestCliRefusals(unittest.TestCase):
         # The spawn ledger the live-worker guard reads. `[]` is a readable, empty ledger
         # (no workers); `None` makes the stub answer 404, which is "unreadable".
         self.store_ledger = []
+        # The claude-wrapper pane listing `jump.wezterm_panes()` reads. None makes the
+        # stub answer 404, which reads as a failed pane list.
+        self.store_panes = None
         self.store = _StubStore(self)
         self.addCleanup(self.store.close)
         self.store_url = self.store.url
@@ -629,6 +634,7 @@ class TestCliRefusals(unittest.TestCase):
         env["SUPERVISOR_SESSION_HOLDS"] = holds or os.path.join(self.tmp, "no-holds.json")
         env["ATTENTION_STATE_DIR"] = self.attention
         env["ATTENTION_STORE_URL"] = self.store_url
+        env["SUPERVISOR_WRAPPER_URL"] = self.store_url
         env["PROJECTS_DIR"] = self.projects
         # The live-worker guard reads the heartbeat store too; point it at an empty temp
         # dir so the verdict never depends on the operator's real store.
@@ -860,10 +866,12 @@ class TestCliRefusals(unittest.TestCase):
         bin_dir = self._shim(
             "wezterm",
             'case "$1 $2" in\n'
-            '  "cli list") echo \'[{"pane_id": 238, "tty_name": "/dev/ttys042"}]\' ;;\n'
             '  *) exit 0 ;;\n'
             'esac',
         )
+        self.store_panes = {"panes": [
+            {"pane_id": 238, "tab_id": 1, "window_id": 0, "title": "", "tty_name": "/dev/ttys042"}
+        ]}
         self._shim("ps", 'echo "%d ttys042"' % pid)
         done = self._run(bin_dir=bin_dir, home=home)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
