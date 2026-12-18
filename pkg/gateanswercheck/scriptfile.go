@@ -28,7 +28,7 @@ var extendedWrappers = map[string]bool{
 	"caffeinate": true, "flock": true, "taskset": true, "ionice": true, "chrt": true,
 	"chroot": true, "unshare": true, "bwrap": true, "firejail": true, "watch": true,
 	"parallel": true, "unbuffer": true, "script": true, "nsenter": true, "strace": true, "ltrace": true,
-	"arch": true, "xcrun": true, "sandbox-exec": true,
+	"arch": true, "xcrun": true, "sandbox-exec": true, "sudo": true, "doas": true, "su": true,
 }
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{
@@ -151,38 +151,127 @@ func stripKeywords(tokens []string) ([]string, bool) {
 
 // stripLineContinuations removes shell backslash-newline continuations outside single quotes,
 // so a quoted `$\<newline>(...)` becomes the command substitution the shell actually runs.
+// Escaped quotes never change quote state, and heredoc bodies are copied untouched so an
+// unbalanced quote inside one cannot desync the tracker.
 func stripLineContinuations(cmd string) string {
-	runes := []rune(cmd)
+	lines := strings.SplitAfter(cmd, "\n")
 	var out strings.Builder
 	out.Grow(len(cmd))
 	var quote rune
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		if quote == '\'' {
-			out.WriteRune(r)
-			if r == '\'' {
-				quote = 0
+	type heredoc struct {
+		delim string
+		tabs  bool
+	}
+	var pending []heredoc
+	inBody := false
+	for _, line := range lines {
+		if inBody {
+			out.WriteString(line)
+			content := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+			if pending[0].tabs {
+				content = strings.TrimLeft(content, "\t")
+			}
+			if content == pending[0].delim {
+				pending = pending[1:]
+				inBody = len(pending) > 0
 			}
 			continue
 		}
-		if r == '\\' && i+1 < len(runes) {
-			if runes[i+1] == '\n' {
-				i++
+		hasNL := strings.HasSuffix(line, "\n")
+		content := strings.TrimSuffix(line, "\n")
+		runes := []rune(content)
+		continued := false
+		for i := 0; i < len(runes); i++ {
+			r := runes[i]
+			if quote == '\'' {
+				out.WriteRune(r)
+				if r == '\'' {
+					quote = 0
+				}
 				continue
 			}
-			if runes[i+1] == '\r' && i+2 < len(runes) && runes[i+2] == '\n' {
-				i += 2
+			if r == '\\' {
+				if i+1 < len(runes) {
+					out.WriteRune(r)
+					out.WriteRune(runes[i+1])
+					i++
+					continue
+				}
+				if hasNL {
+					continued = true
+					continue
+				}
+				out.WriteRune(r)
 				continue
 			}
+			if quote == 0 && r == '<' && i+1 < len(runes) && runes[i+1] == '<' &&
+				(i+2 >= len(runes) || runes[i+2] != '<') {
+				if delim, tabs, ok := parseHeredocDelimiter(runes[i+2:]); ok {
+					pending = append(pending, heredoc{delim: delim, tabs: tabs})
+				}
+			}
+			if quote == 0 && (r == '\'' || r == '"') {
+				quote = r
+			} else if quote == '"' && r == '"' {
+				quote = 0
+			}
+			out.WriteRune(r)
 		}
-		if quote == 0 && (r == '\'' || r == '"') {
-			quote = r
-		} else if quote == '"' && r == '"' {
-			quote = 0
+		if !continued && hasNL {
+			out.WriteRune('\n')
+			if len(pending) > 0 {
+				inBody = true
+			}
 		}
-		out.WriteRune(r)
 	}
 	return out.String()
+}
+
+func parseHeredocDelimiter(rest []rune) (string, bool, bool) {
+	i := 0
+	tabs := false
+	if i < len(rest) && rest[i] == '-' {
+		tabs = true
+		i++
+	}
+	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+		i++
+	}
+	if i >= len(rest) {
+		return "", tabs, false
+	}
+	var delim strings.Builder
+	quote := rune(0)
+	if rest[i] == '\'' || rest[i] == '"' {
+		quote = rest[i]
+		i++
+	}
+	for i < len(rest) {
+		r := rest[i]
+		if quote != 0 {
+			if r == quote {
+				i++
+				break
+			}
+			delim.WriteRune(r)
+			i++
+			continue
+		}
+		if r == '\\' && i+1 < len(rest) {
+			delim.WriteRune(rest[i+1])
+			i += 2
+			continue
+		}
+		if r == ' ' || r == '\t' || r == ';' || r == '|' || r == '&' || r == '<' || r == '>' || r == '(' || r == ')' {
+			break
+		}
+		delim.WriteRune(r)
+		i++
+	}
+	if delim.Len() == 0 {
+		return "", tabs, false
+	}
+	return delim.String(), tabs, true
 }
 
 // rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps
@@ -536,6 +625,7 @@ func dangerousGitConfigKey(lowerKey string) bool {
 		lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
 		lowerKey == "core.hookspath" || lowerKey == "core.sshcommand" || lowerKey == "core.gitproxy" ||
 		lowerKey == "sequence.editor" || lowerKey == "gpg.program" || lowerKey == "gpg.ssh.program" ||
+		lowerKey == "core.askpass" || lowerKey == "core.alternaterefscommand" ||
 		lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
 		strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd") ||
 		strings.HasSuffix(lowerKey, ".driver") || strings.HasSuffix(lowerKey, ".uploadpack") ||
