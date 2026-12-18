@@ -2,8 +2,8 @@
 
 The single home for the topic act leg's wall-clock bound: why it exists, why it is a
 clock rather than a goal count, and what its three branches mean.
-`agents/topic-drive-act.md` step 1 states the rule and points here; the script is
-`scripts/topic-sweep-budget.py`.
+`agents/topic-drive-act.md` step 1 states the rule and points here; the tool is
+`claude-wrapper check topic-sweep-budget --value`.
 
 ## The defect
 
@@ -42,7 +42,7 @@ Read the act leg's own start **once** (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, **bef
 every `goal-sweep-reader` dispatch**, run:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/topic-sweep-budget.py \
+claude-wrapper check topic-sweep-budget --value \
   --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" [--remaining "<goal>" ...]
 ```
 
@@ -74,12 +74,12 @@ round picks it up.
 
 ## Single homes
 
-- **The bound's value** is the `DEFAULT_BUDGET_SECONDS` constant in
-  `scripts/topic-sweep-budget.py`, and nowhere else. A second copy in prose is one a
-  `grep` cannot tell from a real one.
+- **The bound's value** is the `topicSweepBudgetDefaultSeconds` constant in
+  `pkg/check/topic_sweep_budget_value.go`, and nowhere else. A second copy in prose is one
+  a `grep` cannot tell from a real one.
 - **The rule** is `agents/topic-drive-act.md` step 1.
-- **This page** is the rationale. `scripts/check-topic-sweep-budget.py` keeps the clause
-  wired to the script — the callee exists, the script is named at least twice, the
-  verdict read precedes the dispatch, all three branch tokens survive, and the value is
-  stated nowhere in the prose. `scripts/tests/test_topic_sweep_budget.py` exercises the
+- **This page** is the rationale. `claude-wrapper check topic-sweep-budget` keeps the
+  clause wired to the command — the Python script is gone, the command is named at least
+  twice, the verdict read precedes the dispatch, all three branch tokens survive, and the
+  value is stated nowhere in the prose. `pkg/check/checks_batch12_test.go` exercises the
   bound's own verdicts, including the at-the-bound case and the `REFUSED` third state.

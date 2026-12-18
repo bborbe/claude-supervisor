@@ -97,15 +97,26 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 // rootlessInvocation reports whether this invocation reads no repository tree. The
-// drive-audit-budget tool mode is invoked from a vault cwd, where no go.mod exists above;
-// the Python tool it replaces read nothing from the working directory, so requiring a
-// repository root here would refuse every real call.
+// drive-audit-budget and topic-sweep-budget tool modes are invoked from a vault cwd, where
+// no go.mod exists above; the Python tools they replace read nothing from the working
+// directory, so requiring a repository root here would refuse every real call.
 func rootlessInvocation(args []string) bool {
-	if len(args) < 2 || args[0] != "drive-audit-budget" {
+	if len(args) < 2 {
 		return false
 	}
-	for _, arg := range args[1:] {
-		if arg == driveAuditBudgetValueFlag {
+	switch args[0] {
+	case "drive-audit-budget":
+		return containsArg(args[1:], driveAuditBudgetValueFlag)
+	case "topic-sweep-budget":
+		return containsArg(args[1:], topicSweepBudgetValueFlag)
+	}
+	return false
+}
+
+// containsArg reports whether target appears among args.
+func containsArg(args []string, target string) bool {
+	for _, arg := range args {
+		if arg == target {
 			return true
 		}
 	}
