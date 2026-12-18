@@ -17,7 +17,6 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
-	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // The parity fixture: `testdata/managerquiet/fixtures.json`, captured from
@@ -185,11 +184,12 @@ func pinLiveWorkers() {
 		return pinnedLiveWorkerLister{}
 	}
 	// The fixture vault is a temp directory with no index, so the two read seams
-	// point at disk. `DiskSubjectSource` / `DiskTaskSource` parse with sweepgate's
-	// own readers, so this compares the port against the fixture rather than
-	// against a second opinion about what a task page is.
+	// point at disk. The fixture sources decode each page the way vault-api serves
+	// it and build the row through sweepgate's own map-side builder, so this
+	// compares the port against the fixture rather than against a second opinion
+	// about what a task page is.
 	sourcesFor = func() (sweepgate.SubjectSource, sweepgate.TaskSource) {
-		return sweepgatetest.DiskSubjectSource{}, sweepgatetest.DiskTaskSource{}
+		return fixtureSubjectSource{}, fixtureTaskSource{}
 	}
 }
 
