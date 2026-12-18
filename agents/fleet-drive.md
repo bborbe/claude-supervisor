@@ -254,7 +254,7 @@ this session's `<sid8>` gives `· <manager> (<source>)`; append `· manager <man
 manager, `⏰ Ends:`), was not a `🔴 BLOCKED` line, or the chain failed. ⚠️ **The third differs:** a
 failed read lists it under `DETECTORS` → `UNKNOWN` (`manager chain unreadable`), so render
 `manager UNKNOWN (<reason>)` — cannot-tell must not look owner-named. Never `fleet`, `—` or
-`unresolved`. ⚠️ **Never re-resolve:** `round-detectors.py` builds the chain once per round (387 s); a
+`unresolved`. ⚠️ **Never re-resolve:** `claude-wrapper round-detectors` builds the chain once (387s);
 second read is how two tiers own one subject. A missing or `UNKNOWN` `DETECTORS`
 section is a malformed handoff — say so. ⚠️ **Scope is `blocked` rows only:**
 `claude-wrapper drive-unverifiable` (step 6b) emits no `manager` — `unverifiable` rows are carded, not

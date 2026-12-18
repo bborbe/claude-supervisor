@@ -1853,7 +1853,7 @@ def _fleet_manager_sid():
 
     Reads the registration `scripts/fleet-register.py` writes — the same store
     `gate-owner-filter.py`'s `fleet_manager()` reads. Liveness is NOT checked
-    here: `deliver-message.py` reports a dead session as a refusal, and a
+    here: `claude-wrapper deliver-message` reports a dead session as a refusal, and a
     delivery failure is surfaced rather than swallowed.
     """
     directory = _worker_manager_dir()
@@ -1877,7 +1877,7 @@ def _fleet_manager_sid():
 def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_key=""):
     """Deliver the refused question. `"delivered"` / `"refused"` / `"unknown"`.
 
-    ⚠️ A Python script cannot call `SendMessage`; `deliver-message.py` is the
+    ⚠️ A Python script cannot call `SendMessage`; `claude-wrapper deliver-message` is the
     script-side carrier, and its exit 2 means delivery-unknown — never "not
     delivered", because the request may have landed.
 
@@ -1899,7 +1899,7 @@ def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_k
                  f" --dedup-key {dedup_key} [--declined] --reason '...'")
     try:
         proc = subprocess.run(
-            [sys.executable, os.path.join(_scripts_dir(), "deliver-message.py"),
+            [CLAUDE_WRAPPER, "deliver-message",
              "--session-id", address, "--text", text],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
