@@ -8,11 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.546.0
+## Unreleased
 
 - chore: **`scripts/attention-ask.py` and its four test files are deleted, and every caller repointed to the attention-controller `attention-ask` binary.** New `pkg/attentionaskbin` (`Bin()`: `$ATTENTION_ASK_BIN` → `LookPath` → `~/.local/bin/attention-ask`); Go callers — `pkg/fleetkeeper` (`notify`, `Config.ScriptsDir`/`Python` dropped), `pkg/managerfleet` (`NewScriptCardPoster` takes the binary), `pkg/proposemanagers`, `pkg/crashed_managers_probe`, `pkg/stalledtabs` (`Deps.AskPath`, `PythonBin` dropped), `pkg/openitems`, `pkg/flagged_reopen`, `pkg/menuguard`, `pkg/voiceaskpairing`, `pkg/check/gate_class_order`, `main.go` (`--attention-ask-bin`), `pkg/open_surface.go` (`DefaultAttentionAskBin`) — and Python callers `scripts/drive-escalate.py`, `scripts/keeper-census.py`, `scripts/standing-permission.py` exec the binary; docs, commands, agents and comments repointed (`attention-ask post` / `poll` / `post-batch` / `decline`). Budget baselines tightened for the shortened command docs. Change set: the above files + `CHANGELOG.md`. Task: 2cfb52da-94b0-4f28-8520-c93058f12377
 
+## v0.546.0
+
 - refactor: **resolve-launcher reads page claims, role, launcher and manager_launcher from the vault-api row projection instead of parsing goal, topic and task pages off disk.** `Deps` gains `VaultAPI` (default `VaultAPIClientFromEnv`), `VaultAPIRow` gains `manager_launcher`, rows are listed once per kind with one audit log line per call, a vault-api outage refuses the resolution instead of answering as though no page claimed the session, and new tests pin client-over-disk (role and manager_launcher), metrics_sessions claims, outage, and the empty-row answer. Change set: `pkg/resolvelauncher/resolvelauncher.go`, `pkg/resolvelauncher/resolvelauncher_test.go`, `pkg/vaultapi_client.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+- refactor: **the open endpoint resolves a manager row's launcher in-process instead of running `manager-launcher.py`.** `pkg/open_tab.go` `managerLauncher` calls `pkg.ManagerLauncherResolve` (the single Go home of the script's `resolve`, also delegated to by `pkg/resolvelauncher`), so the `--manager-launcher-script` Python exec is gone from the open path. `scripts/manager-launcher.py` stays while its Python caller `restart-worker.py:577`/`:580` remains. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.545.0
 
