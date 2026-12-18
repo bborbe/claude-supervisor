@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **claude-wrapper's remaining Go call sites ask the Go liveness-oracle home instead of `python3 liveness-oracle.py`.** `fleet-reset`, `defer-teardown`, `pane-wake`, `unarmed-goals` and `incident-ledger` run `pkg/livenessoracle.Run` in-process; a2a liveness, crashed-managers, the topic-keepalive probes and fleet-keeper run this binary's `liveness-oracle` subcommand; `scripts/liveness-oracle.py` stays while its Python callers remain. Change set: `fleet_reset_deps.go`, `main_subcmd_defer_teardown.go`, `main_subcmd_pane_wake.go`, `main_subcmd_unarmed_goals.go`, `pkg/a2a_liveness.go`, `pkg/crashed_managers_probe.go`, `pkg/topic_keepalive_probe.go`, `pkg/fleetkeeper/keeper.go`, `pkg/incidentledger/incidentledger.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 - docs: document the A2A gate answer allowlist
 
 ## v0.541.2

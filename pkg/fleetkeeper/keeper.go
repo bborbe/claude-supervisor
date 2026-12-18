@@ -454,12 +454,15 @@ func (s *run) standDown() string {
 var livenessByExit = map[int]string{0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
 
 // liveness is LIVE / ABSENT / UNKNOWN / AMBIGUOUS / MALFORMED, from the EXIT CODE
-// of `liveness-oracle.py --check`, never its text.
+// of this binary's `liveness-oracle --check` subcommand, never its text.
 func (s *run) liveness(sid string) string {
 	probeCtx, cancel := context.WithTimeout(s.ctx, ProbeTimeout)
 	defer cancel()
-	result, err := s.k.exec(probeCtx, s.cfg.Python,
-		filepath.Join(s.cfg.ScriptsDir, "liveness-oracle.py"), "--check", sid)
+	wrapper, err := os.Executable()
+	if err != nil {
+		return "UNKNOWN"
+	}
+	result, err := s.k.exec(probeCtx, wrapper, "liveness-oracle", "--check", sid)
 	if err != nil {
 		return "UNKNOWN"
 	}
