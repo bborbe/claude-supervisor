@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.538.1
 
 - fix: **`liveness-oracle --list --json` escapes non-ASCII names the way Python's `json.dump(ensure_ascii=True)` does.** Go's JSON encoder emitted a session name such as `⚙ …` as raw UTF-8 while the Python wrote a unicode escape, so the live `--list --json` output diverged once a session with a non-ASCII name was live. The `--list --json` and `--coverage --json` documents now go through `writePythonJSON` (two-space indent, HTML characters raw, every non-ASCII rune escaped the way `ensure_ascii=True` does, with a surrogate pair above U+FFFF). Change set: `pkg/livenessoracle/livenessoracle.go`, `pkg/livenessoracle/cli_edges_test.go`, `CHANGELOG.md`.
 
