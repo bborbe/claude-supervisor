@@ -214,7 +214,7 @@ class JumpTransportTest(unittest.TestCase):
         """`None` from the transport refuses, and says the READ failed."""
         rc, out, err = self.run_jump(None)
         self.assertEqual(1, rc)
-        self.assertIn("wezterm cli list` unreadable", err)
+        self.assertIn("`pane list` unreadable", err)
         self.assertEqual("", out)
 
     def test_healthy_transport_with_panes_is_unchanged(self):

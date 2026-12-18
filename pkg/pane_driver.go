@@ -28,7 +28,11 @@ import (
 // pane's own tty — and it is a device path, never a credential and never a title.
 type PaneRecord struct {
 	// WindowID is the OS window that owns the pane.
-	WindowID int    `json:"window_id"`
+	WindowID int `json:"window_id"`
+	// TabID is the tab inside that window that holds the pane.
+	TabID int `json:"tab_id"`
+	// IsActive reports whether WezTerm marks the pane as its tab's active pane.
+	IsActive bool   `json:"is_active"`
 	PaneID   int    `json:"pane_id"`
 	Title    string `json:"title"`
 	TTYName  string `json:"tty_name"`
@@ -52,14 +56,20 @@ type PaneDriver interface {
 	// It resolves paneID against the live listing first, so a stale id activates
 	// nothing and says so.
 	Activate(ctx context.Context, paneID int) error
+	// ActivateTab brings tabID's pane forward, raising the OS window across
+	// windows. It resolves tabID against the live listing first, so a stale id
+	// activates nothing and says so.
+	ActivateTab(ctx context.Context, tabID int) error
 	// TypeText writes text into the pane WITHOUT submitting it. The caller sends
 	// Enter separately, once the text is drawn: sent as one burst the TUI swallows
 	// the carriage return and leaves the answer unsubmitted.
 	TypeText(ctx context.Context, paneID int, text string) error
-	// ReadText returns the pane's visible text, with SGR/OSC escapes when escapes
-	// is set. The composer classifier needs the escapes to tell a faint suggestion
-	// from a human's draft.
-	ReadText(ctx context.Context, paneID int, escapes bool) (string, error)
+	// ReadText returns the pane's text, with SGR/OSC escapes when escapes is set.
+	// scrollback > 0 starts that many lines above the visible screen
+	// (`--start-line -scrollback`); scrollback <= 0 returns the visible screen only.
+	// The composer classifier needs the escapes to tell a faint suggestion from a
+	// human's draft.
+	ReadText(ctx context.Context, paneID int, escapes bool, scrollback int) (string, error)
 	// Kill closes the pane. It resolves paneID against the live listing first, so
 	// a stale id kills nothing and reports ErrPaneNotFound rather than a wezterm
 	// CLI error.
@@ -186,6 +196,41 @@ func (d *weztermPaneDriver) Activate(ctx context.Context, paneID int) error {
 	return nil
 }
 
+// ActivateTab brings tabID's pane forward.
+//
+// It resolves tabID against the live listing first (a stale id activates nothing
+// and reports ErrPaneNotFound), then raises the tab's pane the same way Activate
+// raises a pane — the OSC 1337 escape fires the user-var hook in wezterm.lua,
+// which can cross OS windows. WezTerm's own `activate-tab` is the same-window
+// fallback.
+func (d *weztermPaneDriver) ActivateTab(ctx context.Context, tabID int) error {
+	ctx, cancel := context.WithTimeout(ctx, paneActivateTimeout)
+	defer cancel()
+	panes, err := d.List(ctx)
+	if err != nil {
+		return errors.Wrap(ctx, err, "list panes failed")
+	}
+	var target *PaneRecord
+	for i := range panes {
+		if panes[i].TabID == tabID {
+			target = &panes[i]
+			break
+		}
+	}
+	if target == nil {
+		return errors.Wrapf(ctx, ErrPaneNotFound, "tab %d is not a live tab", tabID)
+	}
+	if !d.raise(ctx, *target) {
+		if err := d.activateTab(ctx, tabID); err != nil {
+			return err
+		}
+	}
+	// Same best-effort app raise as Activate: the tab is already active inside
+	// WezTerm, so a failure here degrades to "focused inside WezTerm".
+	d.raiseApp(ctx)
+	return nil
+}
+
 // Kill closes the pane: `wezterm cli --no-auto-start kill-pane --pane-id <id>`.
 //
 // It resolves paneID against the live listing first, mirroring Activate: a stale
@@ -285,6 +330,21 @@ func (d *weztermPaneDriver) activatePane(ctx context.Context, paneID int) error 
 	return nil
 }
 
+// activateTab is the same-window fallback through WezTerm's own tab activation.
+func (d *weztermPaneDriver) activateTab(ctx context.Context, tabID int) error {
+	binary, err := resolveBinary(ctx, d.bin)
+	if err != nil {
+		return err
+	}
+	// #nosec G204 -- binary is the resolved wezterm CLI; tabID is an integer.
+	if err := exec.CommandContext(
+		ctx, binary, "cli", "--no-auto-start", "activate-tab", "--tab-id", strconv.Itoa(tabID),
+	).Run(); err != nil {
+		return errors.Wrapf(ctx, err, "activate tab %d failed", tabID)
+	}
+	return nil
+}
+
 // raiseApp makes WezTerm the frontmost macOS app. Bounded and best-effort.
 func (d *weztermPaneDriver) raiseApp(ctx context.Context) {
 	// #nosec G204 -- the command and every argument are compile-time literals.
@@ -325,12 +385,19 @@ func (d *weztermPaneDriver) TypeText(ctx context.Context, paneID int, text strin
 	return nil
 }
 
-// ReadText returns the pane's visible text.
+// ReadText returns the pane's text.
 //
-// ⚠️ Like TypeText it acts on paneID directly without resolving it against the
-// live listing: it is called on the composer hot path (every keystroke), so an
-// extra listing per read is a cost the delivery loop cannot pay.
-func (d *weztermPaneDriver) ReadText(ctx context.Context, paneID int, escapes bool) (string, error) {
+// scrollback > 0 adds `--start-line -scrollback`, so the read starts that many
+// lines above the visible screen; scrollback <= 0 returns the visible screen
+// only. ⚠️ Like TypeText it acts on paneID directly without resolving it against
+// the live listing: it is called on the composer hot path (every keystroke), so
+// an extra listing per read is a cost the delivery loop cannot pay.
+func (d *weztermPaneDriver) ReadText(
+	ctx context.Context,
+	paneID int,
+	escapes bool,
+	scrollback int,
+) (string, error) {
 	binary, err := resolveBinary(ctx, d.bin)
 	if err != nil {
 		return "", err
@@ -341,7 +408,10 @@ func (d *weztermPaneDriver) ReadText(ctx context.Context, paneID int, escapes bo
 	if escapes {
 		args = append(args, "--escapes")
 	}
-	// #nosec G204 -- binary is the resolved wezterm CLI; paneID is an integer.
+	if scrollback > 0 {
+		args = append(args, "--start-line", strconv.Itoa(-scrollback))
+	}
+	// #nosec G204 -- binary is the resolved wezterm CLI; paneID and scrollback are integers.
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.WaitDelay = 500 * time.Millisecond
 	raw, err := cmd.Output()
