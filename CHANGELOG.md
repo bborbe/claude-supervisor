@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.548.0
 
 - feat: port `attention-ask post`'s guard-chain core to Go (slice 2a of 6) — `pkg/attentionaskpost` guard helpers, task-decision resolver, session-liveness parsing and producer-vault resolution
 
