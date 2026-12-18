@@ -158,6 +158,7 @@ func stripLineContinuations(cmd string) string {
 	var out strings.Builder
 	out.Grow(len(cmd))
 	var quote rune
+	arithDepth := 0
 	type heredoc struct {
 		delim string
 		tabs  bool
@@ -189,6 +190,25 @@ func stripLineContinuations(cmd string) string {
 					quote = 0
 				}
 				continue
+			}
+			if arithDepth > 0 {
+				out.WriteRune(r)
+				if r == '(' {
+					arithDepth++
+				} else if r == ')' {
+					arithDepth--
+				}
+				continue
+			}
+			if quote == 0 && r == '$' && i+2 < len(runes) && runes[i+1] == '(' && runes[i+2] == '(' {
+				out.WriteString("$((")
+				i += 2
+				arithDepth = 2
+				continue
+			}
+			if quote == 0 && r == '#' && (i == 0 || isShellWordBreak(runes[i-1])) {
+				out.WriteString(string(runes[i:]))
+				break
 			}
 			if r == '\\' {
 				if i+1 < len(runes) {
@@ -227,6 +247,14 @@ func stripLineContinuations(cmd string) string {
 	return out.String()
 }
 
+func isShellWordBreak(r rune) bool {
+	switch r {
+	case ' ', '\t', ';', '|', '&', '(', ')', '<', '>', '\n':
+		return true
+	}
+	return false
+}
+
 func parseHeredocDelimiter(rest []rune) (string, bool, bool) {
 	i := 0
 	tabs := false
@@ -237,41 +265,31 @@ func parseHeredocDelimiter(rest []rune) (string, bool, bool) {
 	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
 		i++
 	}
-	if i >= len(rest) {
-		return "", tabs, false
-	}
-	var delim strings.Builder
 	quote := rune(0)
-	if rest[i] == '\'' || rest[i] == '"' {
+	if i < len(rest) && (rest[i] == '\'' || rest[i] == '"') {
 		quote = rest[i]
 		i++
 	}
-	for i < len(rest) {
-		r := rest[i]
-		if quote != 0 {
-			if r == quote {
-				i++
-				break
-			}
-			delim.WriteRune(r)
-			i++
-			continue
-		}
-		if r == '\\' && i+1 < len(rest) {
-			delim.WriteRune(rest[i+1])
-			i += 2
-			continue
-		}
-		if r == ' ' || r == '\t' || r == ';' || r == '|' || r == '&' || r == '<' || r == '>' || r == '(' || r == ')' {
-			break
-		}
-		delim.WriteRune(r)
-		i++
-	}
-	if delim.Len() == 0 {
+	if i >= len(rest) || !isIdentRune(rest[i], true) {
 		return "", tabs, false
 	}
-	return delim.String(), tabs, true
+	start := i
+	i++
+	for i < len(rest) && isIdentRune(rest[i], false) {
+		i++
+	}
+	delim := string(rest[start:i])
+	if quote != 0 && (i >= len(rest) || rest[i] != quote) {
+		return "", tabs, false
+	}
+	return delim, tabs, true
+}
+
+func isIdentRune(r rune, first bool) bool {
+	if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+		return true
+	}
+	return !first && r >= '0' && r <= '9'
 }
 
 // rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps
@@ -810,6 +828,63 @@ func tokenRunsScript(token string) bool {
 }
 
 //nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
+func xargsCommandIndex(argv []string) (int, bool) {
+	shortOperand := "nLIPdEsa"
+	longOperand := map[string]bool{
+		"--max-args": true, "--max-lines": true, "--replace": true, "--max-procs": true,
+		"--delimiter": true, "--eof": true, "--max-chars": true, "--arg-file": true,
+	}
+	longBool := map[string]bool{
+		"--null": true, "--verbose": true, "--exit": true, "--interactive": true,
+		"--show-limits": true, "--no-run-if-empty": true, "--version": true, "--help": true,
+	}
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			if i+1 < len(argv) {
+				return i + 1, false
+			}
+			return -1, false
+		}
+		if strings.HasPrefix(arg, "--") {
+			name := arg
+			if idx := strings.Index(name, "="); idx >= 0 {
+				name = name[:idx]
+			}
+			if longOperand[name] {
+				if !strings.Contains(arg, "=") {
+					if i+1 >= len(argv) {
+						return -1, true
+					}
+					i++
+				}
+				continue
+			}
+			if longBool[name] {
+				continue
+			}
+			return -1, true
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			body := arg[1:]
+			for j := 0; j < len(body); j++ {
+				if strings.ContainsRune(shortOperand, rune(body[j])) {
+					if j == len(body)-1 {
+						if i+1 >= len(argv) {
+							return -1, true
+						}
+						i++
+					}
+					break
+				}
+			}
+			continue
+		}
+		return i, false
+	}
+	return -1, false
+}
+
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if len(argv) == 0 {
 		return false
@@ -829,12 +904,17 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		base = "python3"
 	}
 	if base == "xargs" {
-		for _, arg := range argv[1:] {
-			if tokenRunsScript(arg) {
-				return true
-			}
+		idx, failClosed := xargsCommandIndex(argv)
+		if failClosed {
+			return true
 		}
-		return false
+		if idx < 0 {
+			return false
+		}
+		if depth > 8 {
+			return true
+		}
+		return argvRunsScript(argv[idx:], entries, depth+1)
 	}
 	if base == "find" {
 		for _, arg := range argv[1:] {
