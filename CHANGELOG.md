@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.541.3
 
 - refactor: **the close path's vault anchor reads running state and card_id from the typed row projection instead of the page frontmatter map.** `anchorFieldsByKind` requests `running_set` and `card_id` for all three kinds (vault-api serves `running_set` on `TaskItem` since v0.84.0 and `card_id` since PR #189); `Open` reads the row's `running`/`running_set` and fails closed when the row load was incomplete, and a vault-api that refuses a newer field (400 `unknown_field`) falls back to the legacy projection (`anchorFieldsLegacyByKind`) so the close path keeps answering until the build is upgraded; `GateUncarded` reads the row's `card_id` via `CardRecorded(cardID, body)`; `frontmatterRunning` is deleted and `pkg/vaultapi_client.go` `VaultAPIRow` gains `card_id`. Change set: `pkg/vaultapi_client.go`, `pkg/managerfleet/vault_anchor.go`, `pkg/managerfleet/vault_anchor_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - docs: document the A2A gate answer allowlist
