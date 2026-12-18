@@ -8,6 +8,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -36,10 +37,21 @@ func (s *supervisor) reserve(ctx context.Context, id string) error {
 	}
 	s.mutex.Unlock()
 
+	// The hold check runs FIRST: it is the durable mark a hand-resume writes
+	// before exec, and it outlives the interactive process — the one signal that
+	// still holds after the operator's tab exits, when both the liveness union
+	// and the process table are silent.
+	if err := s.refuseHeld(ctx, id); err != nil {
+		return err
+	}
+
 	// The liveness probe runs OUTSIDE the lock. It reads the session registry and
 	// the heartbeat store, and holding s.mutex across that read would stall every
 	// other spawn for as long as a store takes to answer.
 	if err := s.refuseForeignLive(ctx, id); err != nil {
+		return err
+	}
+	if err := s.refuseProcessHolder(ctx, id); err != nil {
 		return err
 	}
 
@@ -96,6 +108,109 @@ func (s *supervisor) refuseForeignLive(ctx context.Context, id string) error {
 			"or address it directly by its pane",
 		id,
 	)
+}
+
+// refuseHeld refuses a resume whose session the operator holds.
+//
+// The hold is the durable mark a hand-resume writes before exec (`session-holds
+// hold <sid>`). It is the fix for the incident this guard exists for: the
+// operator's interactive process exited at 18:42:18 and the wrapper spawned its
+// own headless child at 18:42:20 — a 2-second gap in which neither the liveness
+// union nor a process-table scan sees a holder. The hold outlives the process,
+// so the wrapper still declines to spawn, and every resume path (flagged tick,
+// keepalive, reopen, spawn_agent) funnels through reserve — the flagged tick
+// does not consult session-holds on its own, so this is the single chokepoint.
+//
+// HoldUnknown (an unreadable hold store or pane list) refuses too: the hold
+// store suppresses acts, and a broken read must never license a resume.
+func (s *supervisor) refuseHeld(ctx context.Context, id string) error {
+	if s.hold == nil {
+		return nil
+	}
+	state, reason := s.hold(ctx, id)
+	switch state {
+	case HoldHeld:
+		log.Printf("agent %s: refusing resume — held: %s", id, reason)
+		return errors.Wrapf(
+			ctx, ErrSessionLive,
+			"session %q is held (%s) — refusing to resume; release the hold with "+
+				"`session-holds release %s`",
+			id, reason, id,
+		)
+	case HoldUnknown:
+		log.Printf("WARNING: the hold state of %q could not be read — refusing resume", id)
+		return errors.Wrapf(
+			ctx, ErrSessionLive,
+			"session %q hold state could not be read — refusing to resume",
+			id,
+		)
+	}
+	return nil
+}
+
+// refuseProcessHolder refuses a resume whose target is held by a live process
+// in the process table that this daemon does not know about.
+//
+// It is the live-overlap BACKSTOP behind refuseHeld and refuseForeignLive: the
+// liveness union sees only the session registry and the heartbeat store, so a
+// hand-resumed tab whose registry entry is missing or stale is invisible to it
+// while its process is alive. The match is EXACT (a prefix would refuse a
+// different session sharing a prefix), and `--mcp-stdio` helper grandchildren
+// are skipped: a just-killed headless child's grandchild carries the same
+// `--session-id` for a sub-second window and is not a holder.
+//
+// An unreadable or nil table is not evidence of death, but not evidence of life
+// either: the resume proceeds as before and the skip is LOGGED.
+func (s *supervisor) refuseProcessHolder(ctx context.Context, id string) error {
+	if s.ps == nil {
+		return nil
+	}
+	table, err := s.ps.Table(ctx)
+	if err != nil {
+		log.Printf(
+			"WARNING: the process table could not be read for resume %q (%v) — the process-holder check was skipped",
+			id, err,
+		)
+		return nil
+	}
+	if table == nil {
+		log.Printf(
+			"WARNING: the process table read returned no rows for resume %q — the process-holder check was skipped",
+			id,
+		)
+		return nil
+	}
+	if pid, held := processHolder(table, id); held {
+		log.Printf("agent %s: refusing resume — external holder: live process %s holds %s", id, pid, id)
+		return errors.Wrapf(
+			ctx, ErrSessionLive,
+			"session %q is held by an external process (live process %s holds %s) — refusing to spawn a "+
+				"competing headless child; let that session exit or drive it there",
+			id, pid, id,
+		)
+	}
+	return nil
+}
+
+// processHolder returns the first live process whose command line names id
+// exactly via `--resume <id>` / `--session-id <id>` (either spelling), skipping
+// `--mcp-stdio` helper grandchildren.
+func processHolder(table PsTable, id string) (string, bool) {
+	want := strings.ToLower(strings.TrimSpace(id))
+	if want == "" {
+		return "", false
+	}
+	for _, row := range table {
+		if strings.Contains(row[1], "--mcp-stdio") {
+			continue
+		}
+		for _, target := range resumeTargets(row[1]) {
+			if strings.ToLower(strings.TrimSpace(target)) == want {
+				return row[0], true
+			}
+		}
+	}
+	return "", false
 }
 
 func (s *supervisor) release(id string) {
