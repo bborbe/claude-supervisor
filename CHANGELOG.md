@@ -11,7 +11,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - refactor: **the keep-alive deciders read the page from the vault-api row projection instead of parsing frontmatter off disk.** `TopicKeepaliveDecider` takes a `Row` probe (`NewTopicKeepaliveVaultAPIRowProbe`: title → `claude_session_id`, `flag`, `flag_set_by`) and `WorkerKeepaliveDecider` takes a `Page` probe (`NewWorkerKeepaliveVaultAPIPageProbe`: row + record body, one task-row list per vault per tick), `RecordWorkerResume` reads the task page through the same probe, `VaultAPIRow` gains `flag_set_at`, `repo`, `phase_raw`, `phase_set`, `blocked_by_scalar`, `defer_date_raw`, `defer_date_invalid`, the `topicFrontmatter`/`topicScalar`/`readWorkerTaskPageIn` parsers are deleted, and new tests pin client-over-disk, outage and zero-row answers. Change set: `pkg/topic_keepalive.go`, `pkg/worker_keepalive_decider.go`, `pkg/worker_keepalive_record.go`, `pkg/vaultapi_client.go`, `main_keepalive.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
-- feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
 
 - refactor: **`flag-provenance --file` and `standdown-order --file` resolve the page's typed vault-api row by path instead of parsing its frontmatter block off disk.** `VaultRowByFile` (vault via `VaultForPath`, row by vault-relative path or title) feeds the new row-keyed predicates (`FlagSetRow`, `FlagAdmitsRow`, `FlagRefusalRow`, `IsApprovedRow`, `ApprovalInstantRow`, `IsStoppedRow`, `GoalNamesFromRow`); `readFrontmatterBlock`/`deref` are deleted and an outage fails closed (exit 1). Change set: `pkg/flagprovenance_row.go`, `pkg/vaultapi_row_file.go`, `main_subcmd_flag_provenance.go`, `main_subcmd_standdown_order.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
@@ -22,6 +21,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - refactor: **the fleet board's vault index reads from the vault-api row projection instead of parsing pages off disk.** `VaultIndexFromVaultAPI`/`VaultIndexFromLiveVaultAPI` replace `VaultIndexFromDisk`/`VaultIndexFromDiskContext` (titles, `goals`/`managed_by` and topic members from the row projection and `/content`), `fleetboard.Frontmatter`/`FrontmatterLinks` and `readTaskHead` are deleted, and callers (`defaultsources`, `answertier`, `main_subcmd_answer_tier`, `main_subcmd_manager_menu_footer`) and their fixture vaults move to the row reader. Change set: `pkg/fleetboard/vaultdisk.go`, `pkg/fleetboard/vault.go`, `pkg/fleetboard/defaultsources.go`, `pkg/fleetboard/vault_test.go`, `pkg/answertier/`, `main_subcmd_answer_tier.go`, `main_subcmd_manager_menu_footer.go`, `pkg/approvednotstarted/`, `pkg/managerfor/`, `main_subcmd_escalation_manager_test.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
 - refactor: **the inbox scan reads the vault-api task rows instead of parsing task pages off disk.** `inbox.Scan` takes a `ctx` and `Rows`/`Body` deps over the task rows (`Parse`, `frontmatterBlock` and `fmRe` deleted) and reads a page body only for a row the scan keeps; `main_subcmd_inbox.go` wires `ListVaultFields` + `Page`. Change set: `pkg/inbox/pure.go`, `pkg/inbox/pure_test.go`, `main_subcmd_inbox.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
+
+## v0.549.0
+
+- feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
 
 ## v0.548.3
 

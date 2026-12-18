@@ -201,7 +201,8 @@ func ReadVaultRows(
 			return nil, err
 		}
 		goalRows, err := reader.ListVaultFields(
-			ctx, "goal", vault.Name, []string{"vault", "title", "phase", "phase_set", "priority"},
+			ctx, "goal", vault.Name,
+			[]string{"vault", "path", "title", "phase", "phase_set", "priority", "priority_set"},
 		)
 		if err != nil {
 			return nil, err
@@ -213,7 +214,7 @@ func ReadVaultRows(
 			}
 		}
 		for _, row := range goalRows {
-			rows.Goals[strings.ToLower(strings.TrimSpace(row.Title))] = row
+			rows.Goals[goalRowKey(row)] = row
 		}
 		out[vault.Name] = rows
 	}
@@ -233,19 +234,34 @@ func rowInDir(relPath, dir string) bool {
 	return parts[0] == filepath.Base(dir)
 }
 
-// goalRow looks a goal's row up by title (case-insensitive), or ok=false.
+// goalRowKey is the name the old file lookup resolved a goal page by: the
+// filename stem (case-insensitive), falling back to the title only when the row
+// carries no path.
+func goalRowKey(row pkg.VaultAPIRow) string {
+	if row.Path != "" {
+		if stem := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md"); stem != "" {
+			return strings.ToLower(stem)
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(row.Title))
+}
+
+// goalRow looks a goal's row up by the filename the old lookup read
+// (case-insensitive), or ok=false.
 func goalRow(rows VaultRows, name string) (pkg.VaultAPIRow, bool) {
 	row, ok := rows.Goals[strings.ToLower(strings.TrimSpace(name))]
 	return row, ok
 }
 
-// goalPriority returns the goal row's priority, or nil when it carries none.
+// goalPriority returns the goal row's priority, or nil when it carries none. An
+// explicit `priority: 0` is a value, not an absence, so presence comes from
+// PrioritySet.
 func goalPriority(rows VaultRows, goalsDir, name string) *int {
 	if goalsDir == "" {
 		return nil
 	}
 	row, ok := goalRow(rows, name)
-	if !ok || row.Priority == 0 {
+	if !ok || !row.PrioritySet {
 		return nil
 	}
 	value := row.Priority
