@@ -47,6 +47,7 @@ var registry = map[string]Func{
 	"own-parks-routing":        runOwnParksRouting,
 	"provenance-sentence":      runProvenanceSentence,
 	"recording-step":           runRecordingStep,
+	"spawn-keys":               runSpawnKeys,
 	"spawn-mode":               runSpawnMode,
 	"spawn-target":             runSpawnTarget,
 	"round-gate-exit-code":     runRoundGateExitCode,
