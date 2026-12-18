@@ -387,8 +387,9 @@ Every call between claude-supervisor and attention-controller is an HTTP route w
 | GET | /api/1.0/panes | attention-controller → claude-supervisor | List panes |
 | POST | /api/1.0/panes/{paneID}/activate | attention-controller → claude-supervisor | Activate a pane |
 | POST | /api/1.0/panes/{paneID}/kill | attention-controller → claude-supervisor | Kill a pane |
-| GET | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Read a pane's text |
+| GET | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Read a pane's text (optional `?scrollback=N`) |
 | POST | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Type into a pane |
+| POST | /api/1.0/tabs/{tabID}/activate | attention-controller → claude-supervisor | Activate a tab |
 <!-- interaction-table:end -->
 
 Non-HTTP channels are listed below. They are not part of the route contract; they are read by the grep probes in the same test and by `One Writer Owns the attention and worker-manager State Folders`.
