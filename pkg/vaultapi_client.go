@@ -209,6 +209,11 @@ type VaultAPIRow struct {
 	// managerquiet reads the reason off the row instead of the page frontmatter
 	// map.
 	QuietCheckExempt string `json:"quiet_check_exempt,omitempty"`
+	// CardID is the page's `card_id` — the attention card id recorded on the
+	// page — empty when none. vault-api serves it typed on TaskItem, GoalItem and
+	// TopicItem, so the close path's uncarded-gate check reads it off the row
+	// instead of the page frontmatter map.
+	CardID string `json:"card_id,omitempty"`
 	// UpdatedAt is the page's last-modified time, which vault-api serves from the
 	// file's mtime (vault-cli's `FileMetadata.ModifiedDate`). It is a pointer
 	// because a page the storage layer reported no mtime for must be

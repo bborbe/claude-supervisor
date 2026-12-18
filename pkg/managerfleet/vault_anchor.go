@@ -60,21 +60,21 @@ type anchorRow struct {
 	running    bool
 	runningSet bool
 	deferDate  string
+	cardID     string
 }
 
 // anchorFieldsByKind is the projection load() asks vault-api for, per kind.
 // Every field the anchor reads must be named here — a projected row carries only
 // the fields requested, and a missing field arrives empty with no error.
 //
-// ⚠️ `running_set` is served on `GoalItem` / `TopicItem` and, since vault-api
-// v0.84.0, on `TaskItem` too. The task kind still omits it from the request list:
-// a vault-api older than v0.84.0 answers 400 `unknown_field` for it, and load()
-// would drop every task row. A task's absent-vs-false distinction comes from the
-// page frontmatter instead (see Open) until the vault-api cask reaches v0.84.0.
+// `running_set` is served on all three projections since vault-api v0.84.0 and
+// `card_id` since PR #189; a vault-api older than that answers 400
+// `unknown_field` for a field it does not serve, so the running vault-api must
+// be at least that release before this projection is deployed.
 var anchorFieldsByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
+	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
 }
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
@@ -115,14 +115,16 @@ func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
 // refuse a goal the operator parked on `hold` — whose session must not keep a slot.
 //
 // The page's `running` field is the only stand-down signal: an absent `running`
-// is never a stand-down. A goal or topic row carries the absent-vs-false
-// distinction in its `running_set` projection; a task row does not, so its page
-// frontmatter is read here.
+// is never a stand-down. Every kind's row carries the absent-vs-false distinction
+// in its `running_set` projection.
 func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	a.load()
 	row, ok := a.rows[sessionID]
 	if !ok {
-		return false
+		// A load that could not read every kind cannot prove the session is
+		// unanchored: fail CLOSED and refuse the close rather than read an
+		// unreadable index as terminal.
+		return !a.complete
 	}
 	terminal := taskTerminal
 	if row.kind != "task" {
@@ -130,15 +132,6 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	}
 	if terminal[strings.ToLower(strings.TrimSpace(row.status))] {
 		return false
-	}
-	if row.kind == "task" {
-		page, err := a.Client.Page(ctx, row.kind, row.id, row.vault)
-		if err != nil {
-			// Cannot tell whether the task is non-terminal: fail CLOSED and refuse
-			// the close rather than read an unreadable page as terminal.
-			return true
-		}
-		row.running, row.runningSet = frontmatterRunning(page.Frontmatter)
 	}
 	if row.runningSet && !row.running {
 		// The operator's own stand-down.
@@ -149,34 +142,6 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 		return false
 	}
 	return true
-}
-
-// frontmatterRunning reads a page's `running` value, reporting whether the page
-// carries a parseable one at all. An absent or unparseable `running` is never a
-// stand-down.
-func frontmatterRunning(frontmatter map[string]any) (bool, bool) {
-	raw, ok := frontmatter["running"]
-	if !ok {
-		return false, false
-	}
-	switch typed := raw.(type) {
-	case bool:
-		return typed, true
-	case int:
-		return typed != 0, true
-	case int64:
-		return typed != 0, true
-	case float64:
-		return typed != 0, true
-	case string:
-		switch strings.ToLower(strings.TrimSpace(typed)) {
-		case "true", "yes", "1":
-			return true, true
-		case "false", "no", "0":
-			return false, true
-		}
-	}
-	return false, false
 }
 
 // now is the clock the defer comparison uses.
@@ -205,7 +170,7 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	if !GateDeclared(page.Body) {
 		return false
 	}
-	return !CardRecorded(page.Frontmatter, page.Body)
+	return !CardRecorded(row.cardID, page.Body)
 }
 
 // load reads the row index once.
@@ -237,6 +202,7 @@ func (a *VaultAnchor) load() {
 					running:    row.Running,
 					runningSet: row.RunningSet,
 					deferDate:  row.DeferDate,
+					cardID:     row.CardID,
 				}
 			}
 		}
@@ -307,9 +273,9 @@ func GateDeclared(body string) bool {
 }
 
 // CardRecorded is `card_recorded()`: a card id by either convention — the
-// frontmatter key, or a 32-hex token in the body's last progress line.
-func CardRecorded(frontmatter map[string]any, body string) bool {
-	if id, ok := frontmatter["card_id"].(string); ok && strings.TrimSpace(id) != "" {
+// typed `card_id` field, or a 32-hex token in the body's last progress line.
+func CardRecorded(cardID, body string) bool {
+	if strings.TrimSpace(cardID) != "" {
 		return true
 	}
 	tail := LastProgressLine(body)
