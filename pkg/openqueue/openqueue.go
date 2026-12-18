@@ -49,6 +49,9 @@ type MainDeps struct {
 type Inputs struct {
 	// Approved returns the approved-but-unstarted rows for tasksDir.
 	Approved func(ctx context.Context, tasksDir string) (ApprovedPayload, error)
+	// Rows reads the vault's typed vault-api rows for the collect. nil fails the
+	// collect — an empty row set would open nothing on a broken read.
+	Rows RowReader
 	// Capacity returns live workers and the target (nil = unlimited); ok false is
 	// an unreadable capacity store, never zero free slots.
 	Capacity func(ctx context.Context) (live int, target *int, ok bool)
@@ -149,11 +152,11 @@ func Main(argv []string, deps MainDeps) int {
 		return 2
 	}
 	rows, skipped, err := Collect(ctx, opts.tasksDir, CollectDeps{
-		Today:     today,
-		TopicsDir: opts.topicsDir,
-		GoalsDir:  opts.goalsDir,
-		Stderr:    stderr,
-		Inputs:    deps.Inputs,
+		Today:  today,
+		Vault:  opts.vault,
+		Rows:   deps.Inputs.Rows,
+		Stderr: stderr,
+		Inputs: deps.Inputs,
 	})
 	if err != nil {
 		fmt.Fprintln(stdout, "open-queue: unknown")

@@ -55,7 +55,9 @@ func DefaultDeps() Deps {
 			return err == nil && info.IsDir()
 		},
 		LiveRegistry: LiveRegistry,
-		VaultIndex:   fleetboard.VaultIndexFromDiskContext,
+		VaultIndex: func(ctx context.Context, roots []string) *fleetboard.VaultIndex {
+			return fleetboard.VaultIndexFromLiveVaultAPI(ctx, roots)
+		},
 		Colours:      fleetboard.ColourCensus,
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())

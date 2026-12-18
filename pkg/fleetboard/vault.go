@@ -70,61 +70,6 @@ func containsStr(list []string, want string) bool {
 	return false
 }
 
-// Frontmatter returns the frontmatter block of a vault page, or "" when it carries
-// none. The block is the text between the opening `---` and the next `\n---`.
-func Frontmatter(text string) string {
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	end := strings.Index(text[3:], "\n---")
-	if end == -1 {
-		return ""
-	}
-	return text[3 : 3+end]
-}
-
-// UnescapeYAMLScalar undoes YAML's `”` escape for an apostrophe inside a
-// single-quoted scalar. It is the FRONTMATTER side of a cross-file name
-// comparison, and only that side: `_goals_section_links` reads markdown, which
-// never carries the escape, so it is deliberately not unescaped.
-func UnescapeYAMLScalar(text string) string {
-	return strings.ReplaceAll(text, "''", "'")
-}
-
-// FrontmatterLinks returns the wikilink targets under one frontmatter list key
-// (`goals:`), in order. Reads only the list form: `goals: []` and an absent key
-// both answer nil, which is the same answer the grouping wants for both.
-func FrontmatterLinks(fm, key string) []string {
-	keyRe := regexp.MustCompile("^" + regexp.QuoteMeta(key) + `\s*:`)
-	var out []string
-	capturing := false
-	for _, line := range strings.Split(fm, "\n") {
-		if keyRe.MatchString(line) {
-			capturing = true
-			out = append(out, linkTargets(line)...)
-			continue
-		}
-		if !capturing {
-			continue
-		}
-		if listItem.MatchString(line) {
-			out = append(out, linkTargets(line)...)
-		} else if strings.TrimSpace(line) != "" {
-			capturing = false
-		}
-	}
-	return out
-}
-
-func linkTargets(line string) []string {
-	matches := wikilink.FindAllStringSubmatch(line, -1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, UnescapeYAMLScalar(m[1]))
-	}
-	return out
-}
-
 // NormSessionName is the casefolded, decoration-stripped session label, for the
 // task-file match. A registry label carries the `⚙ ` marker a task title does not,
 // so a raw equality test never matches.

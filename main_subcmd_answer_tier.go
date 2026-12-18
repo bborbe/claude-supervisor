@@ -46,7 +46,7 @@ func answerTierDeps(cache *fleetsessions.TaskIndexCache) answertier.MainDeps {
 			},
 			Roots: answertier.DefaultVaultRoots(),
 			IndexFor: func(vault string) *fleetboard.VaultIndex {
-				return fleetboard.VaultIndexFromDisk([]string{vault})
+				return fleetboard.VaultIndexFromLiveVaultAPI(context.Background(), []string{vault})
 			},
 			Ledger: func(ctx context.Context) pkg.SpawnLedger {
 				// Bounded by the probe ctx so an attention-store outage cannot stall

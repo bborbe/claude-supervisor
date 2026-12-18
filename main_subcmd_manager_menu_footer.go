@@ -51,7 +51,7 @@ func managerMenuFooterDeps() menufooter.MainDeps {
 			return managerMenuFooterLines(out), true
 		},
 		Index: func() *fleetboard.VaultIndex {
-			return fleetboard.VaultIndexFromDisk(nil)
+			return fleetboard.VaultIndexFromLiveVaultAPI(context.Background(), nil)
 		},
 		SessionsDir: managerrule.SessionsDir,
 		ManagerArm:  managerrule.ManagerArm,

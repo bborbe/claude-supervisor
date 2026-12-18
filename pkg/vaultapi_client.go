@@ -154,10 +154,21 @@ type VaultAPIRow struct {
 	// needs and a task's record endpoint already served. Goals and topics carry
 	// them since v0.31.0; without them the tick applied the task defaults, so a
 	// future-deferred goal opened its manager early.
-	Role      string   `json:"role"`
-	Mode      string   `json:"mode"`
-	DeferDate string   `json:"defer_date"`
-	BlockedBy []string `json:"blocked_by"`
+	Role      string `json:"role"`
+	Mode      string `json:"mode"`
+	DeferDate string `json:"defer_date"`
+	// DeferDateRaw is the page's `defer_date` as the string a defer-date parser
+	// expects (the written scalar, or a date-only / RFC3339 rendering), and
+	// DeferDateInvalid reports a non-empty unparseable value. vault-api serves
+	// both on TaskItem: a consumer with its own defer-date grammar (date-only
+	// means local midnight) reads these rather than the parsed DeferDate.
+	DeferDateRaw     string   `json:"defer_date_raw,omitempty"`
+	DeferDateInvalid bool     `json:"defer_date_invalid,omitempty"`
+	BlockedBy        []string `json:"blocked_by"`
+	// BlockedByScalar reports a non-empty scalar `blocked_by` (the legacy
+	// malformed shape the list projection drops), served on task, goal and topic
+	// rows.
+	BlockedByScalar bool `json:"blocked_by_scalar"`
 	// Cwd and ManagedBy are the two task-page fields the flagged tick reads and
 	// vault-api serves on the TaskItem projection. Served on the same terms as
 	// Role/Mode: projected from the same parsed page, so a consumer reads them off
