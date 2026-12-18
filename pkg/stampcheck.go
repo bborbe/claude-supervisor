@@ -5,12 +5,12 @@
 package pkg
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -56,60 +56,11 @@ type StampCheckDocument struct {
 	Permitted  []StampCheckEntry `json:"permitted"`
 }
 
-// The three readers, each anchored to a line start. `[ \t]*`, never `\s*`: `\s`
-// crosses the newline after an empty `claude_session_id:` and returns the next line
-// as the value.
-var (
-	stampCheckStamp  = regexp.MustCompile(`(?m)^claude_session_id:[ \t]*['"]?([^'"\n]*?)['"]?[ \t]*$`)
-	stampCheckStatus = regexp.MustCompile(`(?m)^status:[ \t]*['"]?([A-Za-z_]+)`)
-	stampCheckWorker = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*session_id:[ \t]*['"]?([0-9a-f-]{8,})`)
-	stampCheckWorked = regexp.MustCompile(`(?m)^metrics_sessions:[ \t]*\n((?:[ \t].*\n?)*)`)
-)
-
-// StampCheckFrontmatter returns the block between the first two `---` lines, empty
-// when there is none.
-func StampCheckFrontmatter(text string) string {
-	lines := strings.Split(text, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return ""
-	}
-	for index, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			return strings.Join(lines[1:index+1], "\n")
-		}
-	}
-	return ""
-}
-
-// stampOf returns the stamp, or "" for an absent or empty field.
-func stampOf(frontmatter string) string {
-	match := stampCheckStamp.FindStringSubmatch(frontmatter)
-	if match == nil {
-		return ""
-	}
-	return strings.TrimSpace(match[1])
-}
-
-// statusOf returns the page's status, or "" when it declares none.
-func statusOf(frontmatter string) string {
-	match := stampCheckStatus.FindStringSubmatch(frontmatter)
-	if match == nil {
-		return ""
-	}
-	return match[1]
-}
-
-// workedBy returns the session ids listed under `metrics_sessions`.
-func workedBy(frontmatter string) map[string]bool {
-	out := map[string]bool{}
-	match := stampCheckWorked.FindStringSubmatch(frontmatter + "\n")
-	if match == nil {
-		return out
-	}
-	for _, worker := range stampCheckWorker.FindAllStringSubmatch(match[1], -1) {
-		out[worker[1]] = true
-	}
-	return out
+// stampCheckRow is the per-task data the rule reads, projected from one typed row.
+type stampCheckRow struct {
+	stamp   string
+	status  string
+	workers map[string]bool
 }
 
 // isTerminal reports whether a status counts as finished. No `status:` is not
@@ -119,32 +70,44 @@ func isTerminal(status string) bool {
 	return status == stampCheckTerminalCompleted || status == stampCheckTerminalAborted
 }
 
-// StampCheckClassify reads every `*.md` under tasksDir and returns the document.
-func StampCheckClassify(tasksDir string) StampCheckDocument {
+// StampCheckClassifyRows builds the document from the typed task rows vault-api
+// serves. Names are the page file stems, in sorted order, so the output matches
+// the previous directory scan.
+func StampCheckClassifyRows(rows []VaultAPIRow) StampCheckDocument {
 	document := StampCheckDocument{
 		Violations: []StampCheckEntry{},
 		Suspects:   []StampCheckEntry{},
 		Permitted:  []StampCheckEntry{},
 	}
-	paths, _ := filepath.Glob(filepath.Join(tasksDir, "*.md"))
-	sort.Strings(paths)
-
-	files := map[string]string{}
-	var order []string
-	for _, path := range paths {
-		body, err := os.ReadFile(path)
-		if err != nil {
+	projected := make(map[string]stampCheckRow, len(rows))
+	order := make([]string, 0, len(rows))
+	for _, row := range rows {
+		name := strings.TrimSuffix(filepath.Base(row.Path), ".md")
+		if name == "" || name == "." {
+			name = row.Title
+		}
+		if name == "" {
 			continue
 		}
-		name := strings.TrimSuffix(filepath.Base(path), ".md")
-		files[name] = StampCheckFrontmatter(string(body))
+		workers := make(map[string]bool, len(row.MetricsSessions))
+		for _, worker := range row.MetricsSessions {
+			if trimmed := strings.TrimSpace(worker); trimmed != "" {
+				workers[trimmed] = true
+			}
+		}
+		projected[name] = stampCheckRow{
+			stamp:   strings.TrimSpace(row.SessionID),
+			status:  row.Status,
+			workers: workers,
+		}
 		order = append(order, name)
 	}
-	document.Files = len(files)
+	sort.Strings(order)
+	document.Files = len(projected)
 
 	byStamp := map[string][]string{}
 	for _, name := range order {
-		stamp := stampOf(files[name])
+		stamp := projected[name].stamp
 		if stamp == "" {
 			document.Unstamped++
 			continue
@@ -166,7 +129,7 @@ func StampCheckClassify(tasksDir string) StampCheckDocument {
 		}
 		var opened []string
 		for _, name := range names {
-			if !isTerminal(statusOf(files[name])) {
+			if !isTerminal(projected[name].status) {
 				opened = append(opened, name)
 			}
 		}
@@ -180,7 +143,7 @@ func StampCheckClassify(tasksDir string) StampCheckDocument {
 			continue
 		}
 		if len(opened) == 1 {
-			workers := workedBy(files[opened[0]])
+			workers := projected[opened[0]].workers
 			if len(workers) > 0 && !workers[stamp] {
 				entry.WorkedBy = sortedKeys(workers)
 				document.Suspects = append(document.Suspects, entry)
@@ -190,6 +153,24 @@ func StampCheckClassify(tasksDir string) StampCheckDocument {
 		document.Permitted = append(document.Permitted, entry)
 	}
 	return document
+}
+
+// StampCheckClassify reads the vault's task rows through vault-api and returns
+// the document.
+func StampCheckClassify(
+	ctx context.Context,
+	client VaultScopedTaskLister,
+	tasksDir string,
+) (StampCheckDocument, error) {
+	vault, err := vaultNameFromPath(ctx, filepath.Dir(filepath.Clean(tasksDir)))
+	if err != nil {
+		return StampCheckDocument{}, err
+	}
+	rows, err := client.ListVault(ctx, "task", vault)
+	if err != nil {
+		return StampCheckDocument{}, err
+	}
+	return StampCheckClassifyRows(rows), nil
 }
 
 // sortedCopy returns a sorted copy, never nil, so the JSON reads `[]` as Python's
@@ -212,16 +193,26 @@ func sortedKeys(values map[string]bool) []string {
 }
 
 // RunStampCheck applies the rule and prints the text report or the `--json`
-// document. Exit 0 clean, 1 on any violation, 2 when the directory is missing or
-// holds no task file — an unreadable vault must never render as one with no
+// document. Exit 0 clean, 1 on any violation, 2 when the vault read fails or
+// holds no task row — an unreadable vault must never render as one with no
 // violations.
-func RunStampCheck(tasksDir string, asJSON bool, out, errOut io.Writer) int {
-	info, err := os.Stat(tasksDir)
-	if err != nil || !info.IsDir() {
+func RunStampCheck(
+	ctx context.Context,
+	client VaultScopedTaskLister,
+	tasksDir string,
+	asJSON bool,
+	out, errOut io.Writer,
+) int {
+	info, statErr := os.Stat(tasksDir)
+	if statErr != nil || !info.IsDir() {
 		fmt.Fprintf(errOut, "stamp-check: %s is not a directory — refusing to report it clean\n", tasksDir)
 		return 2
 	}
-	document := StampCheckClassify(tasksDir)
+	document, err := StampCheckClassify(ctx, client, tasksDir)
+	if err != nil {
+		fmt.Fprintf(errOut, "stamp-check: %s unreadable (%v) — refusing to report it clean\n", tasksDir, err)
+		return 2
+	}
 	if document.Files == 0 {
 		fmt.Fprintf(errOut, "stamp-check: no task files under %s — refusing to report it clean\n", tasksDir)
 		return 2

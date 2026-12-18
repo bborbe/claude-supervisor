@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -38,6 +39,12 @@ func init() {
 	})
 }
 
+// stampCheckLister builds the vault-api lister the stamp-check command reads
+// through; a variable so tests can inject a fake.
+var stampCheckLister = func() pkg.VaultScopedTaskLister {
+	return pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+}
+
 // runStampCheck is `stamp-check <tasks_dir> [--json]`. The flag may follow the
 // positional (the callers write it that way and argparse accepts it), so it is
 // lifted out before the FlagSet would stop at the positional.
@@ -55,7 +62,14 @@ func runStampCheck(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "usage: stamp-check <tasks_dir> [--json]")
 		return 2
 	}
-	return pkg.RunStampCheck(positional[0], asJSON, out, errOut)
+	return pkg.RunStampCheck(
+		context.Background(),
+		stampCheckLister(),
+		positional[0],
+		asJSON,
+		out,
+		errOut,
+	)
 }
 
 // runClosureNameSafe is `closure-name-safe <name>`: exit 0 safe, 1 unsafe, 2 usage.

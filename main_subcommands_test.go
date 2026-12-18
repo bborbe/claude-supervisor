@@ -6,15 +6,72 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// stampCheckFixtureLister serves the fixture's task pages as typed vault-api
+// rows, so the captured stamp-check runs read the same values through the
+// client the production command uses.
+type stampCheckFixtureLister struct {
+	rows []pkg.VaultAPIRow
+}
+
+func (l stampCheckFixtureLister) ListVault(
+	context.Context, string, string,
+) ([]pkg.VaultAPIRow, error) {
+	return l.rows, nil
+}
+
+func (l stampCheckFixtureLister) Page(
+	context.Context, string, string, string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
+
+// stampRowsFromTree projects the captured fixture's task pages onto typed rows.
+func stampRowsFromTree(tree map[string]string) []pkg.VaultAPIRow {
+	names := make([]string, 0, len(tree))
+	for name := range tree {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	rows := make([]pkg.VaultAPIRow, 0, len(names))
+	for _, name := range names {
+		row := pkg.VaultAPIRow{Title: strings.TrimSuffix(name, ".md"), Path: "tasks/" + name}
+		inMetrics := false
+		for _, line := range strings.Split(tree[name], "\n") {
+			trimmed := strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, "claude_session_id:"):
+				row.SessionID = strings.Trim(
+					strings.TrimSpace(strings.TrimPrefix(line, "claude_session_id:")), `"'`)
+				inMetrics = false
+			case strings.HasPrefix(line, "status:"):
+				row.Status = strings.Trim(
+					strings.TrimSpace(strings.TrimPrefix(line, "status:")), `"'`)
+				inMetrics = false
+			case strings.HasPrefix(trimmed, "metrics_sessions:"):
+				inMetrics = true
+			case inMetrics && strings.HasPrefix(trimmed, "- session_id:"):
+				value := strings.TrimSpace(strings.TrimPrefix(trimmed, "- session_id:"))
+				row.MetricsSessions = append(row.MetricsSessions, strings.Trim(value, `"'`))
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
 
 // Parity tests for the `claude-wrapper <name>` helpers against fixtures captured
 // from the Python before it was deleted (`testdata/cmdhelpers/capture.py`). The
@@ -114,16 +171,24 @@ var _ = ginkgo.Describe("command helper parity", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		materialise(filepath.Join(root, fixture.TreeRoot), fixture.Tree)
 		gomega.Expect(os.MkdirAll(filepath.Join(root, "empty-tasks"), 0o750)).To(gomega.Succeed())
+		rows := stampRowsFromTree(fixture.Tree)
+		originalLister := stampCheckLister
+		ginkgo.DeferCleanup(func() { stampCheckLister = originalLister })
 
 		for _, test := range []struct {
 			label string
 			want  recordedRun
+			rows  []pkg.VaultAPIRow
 		}{
-			{"text", fixture.Text},
-			{"json", fixture.JSON},
-			{"missing", fixture.Missing},
-			{"empty", fixture.Empty},
+			{"text", fixture.Text, rows},
+			{"json", fixture.JSON, rows},
+			{"missing", fixture.Missing, rows},
+			{"empty", fixture.Empty, nil},
 		} {
+			testRows := test.rows
+			stampCheckLister = func() pkg.VaultScopedTaskLister {
+				return stampCheckFixtureLister{rows: testRows}
+			}
 			var stdout, stderr bytes.Buffer
 			exit := runStampCheck(substitute(test.want.Args, root), &stdout, &stderr)
 			assertRun("stamp-check "+test.label, test.want, stdout.String(),
