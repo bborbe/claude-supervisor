@@ -203,6 +203,12 @@ type VaultAPIRow struct {
 	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
 	// fallback after the task path dropped one.
 	RunningSet bool `json:"running_set"`
+	// QuietCheckExempt is the page's `quiet_check_exempt` reason — present when a
+	// goal or topic is exempt from the quiet stand-down check, empty when the page
+	// carries no marker. vault-api serves it typed on GoalItem and TopicItem, so
+	// managerquiet reads the reason off the row instead of the page frontmatter
+	// map.
+	QuietCheckExempt string `json:"quiet_check_exempt,omitempty"`
 	// UpdatedAt is the page's last-modified time, which vault-api serves from the
 	// file's mtime (vault-cli's `FileMetadata.ModifiedDate`). It is a pointer
 	// because a page the storage layer reported no mtime for must be
