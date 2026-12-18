@@ -106,6 +106,36 @@ var _ = Describe("attention-ask poll", func() {
 		Expect(stdout).To(Equal("OPEN\nCARD_TARGET: operator\n"))
 	})
 
+	It("prints ANSWERED for a HELD card and OPEN for a reopened one", func() {
+		// A HELD card (state open + answered_at, not marked failed_returned) is the
+		// operator's live answer awaiting delivery — poll must print ANSWERED.
+		held := map[string]map[string]any{testItemID: {
+			"item_id": testItemID, "state": "open", "payload": "p",
+			"answered_at": "2026-12-17T18:43:11Z", "answered_by": "operator",
+			"answered_client": map[string]any{"user_agent": "Mozilla/5.0", "remote_addr": "127.0.0.1:1", "automation": false},
+			"answer":          map[string]any{"kind": "option", "value": "run it"},
+		}}
+		server := newStore(held, nil)
+		defer server.Close()
+		cfg := attentionaskpoll.Config{StoreURL: server.URL, Timeout: 5 * time.Second, Client: server.Client()}
+		stdout, _, code := runPoll(cfg, testItemID)
+		Expect(code).To(Equal(0))
+		Expect(stdout).To(ContainSubstring("ANSWERED: option: run it"))
+		Expect(stdout).NotTo(ContainSubstring("OPEN\n"))
+
+		// A card reopened after a failed delivery is a live gate again: OPEN.
+		reopened := map[string]map[string]any{testItemID: {
+			"item_id": testItemID, "state": "open", "payload": "p",
+			"answer_delivery": "failed_returned", "answered_at": "2026-12-17T18:43:11Z", "answered_by": "operator",
+		}}
+		rserver := newStore(reopened, nil)
+		defer rserver.Close()
+		rcfg := attentionaskpoll.Config{StoreURL: rserver.URL, Timeout: 5 * time.Second, Client: rserver.Client()}
+		stdout, _, code = runPoll(rcfg, testItemID)
+		Expect(code).To(Equal(0))
+		Expect(stdout).To(Equal("OPEN\n"))
+	})
+
 	It("prints ON_BOARD: no only when the board read succeeded and omits the card", func() {
 		items := map[string]map[string]any{testItemID: {"item_id": testItemID, "state": "open", "payload": "p"}}
 		emptyBoard := func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode([]any{}) }
