@@ -219,7 +219,7 @@ func loadInputs(ctx context.Context, selfID string) inputs {
 	wrapperBase := strings.TrimRight(envOr("CLAUDE_WRAPPER_URL", "http://localhost:18090"), "/")
 	timeout := 3 * time.Second
 	if raw := os.Getenv("ATTENTION_STORE_TIMEOUT"); raw != "" {
-		if parsed, err := time.ParseDuration(raw + "s"); err == nil {
+		if parsed, err := time.ParseDuration(raw + "s"); err == nil && parsed > 0 {
 			timeout = parsed
 		}
 	}
@@ -432,19 +432,11 @@ func walkPages(ctx context.Context) []pageFile {
 			if err != nil {
 				continue
 			}
-			matches := claudeStampRe.FindAllStringSubmatch(head, -1)
-			if len(matches) == 0 {
+			match := claudeStampRe.FindStringSubmatch(head)
+			if match == nil {
 				continue
 			}
-			stamps := make([]string, 0, len(matches))
-			seen := map[string]bool{}
-			for _, match := range matches {
-				if !seen[match[1]] {
-					seen[match[1]] = true
-					stamps = append(stamps, match[1])
-				}
-			}
-			pages = append(pages, pageFile{Path: path, Dir: pageDirectory.Kind, Stamps: stamps})
+			pages = append(pages, pageFile{Path: path, Dir: pageDirectory.Kind, Stamps: []string{match[1]}})
 		}
 	}
 	return pages
@@ -614,9 +606,6 @@ func isFleetManager(selfID string) bool {
 
 func loadAllowlist() []permissiontier.AllowlistEntry {
 	candidates := []string{}
-	if root := os.Getenv("CLAUDE_PLUGIN_ROOT"); root != "" {
-		candidates = append(candidates, filepath.Join(root, "server", "manager-allowlist.json"))
-	}
 	if executable, err := os.Executable(); err == nil {
 		binDir := filepath.Dir(executable)
 		candidates = append(candidates,

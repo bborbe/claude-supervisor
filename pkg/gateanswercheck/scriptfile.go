@@ -120,6 +120,9 @@ func dangerousEnvAssignment(token string) bool {
 		"DYLD_FRAMEWORK_PATH", "PATH":
 		return true
 	}
+	if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+		return true
+	}
 	return false
 }
 
@@ -159,7 +162,10 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 			continue
 		}
 		if cut := strings.IndexAny(token, "<>"); cut > 0 {
-			normalised = append(normalised, token[:cut])
+			prefix := strings.TrimSuffix(token[:cut], "&")
+			if prefix != "" {
+				normalised = append(normalised, prefix)
+			}
 			continue
 		}
 		normalised = append(normalised, token)
@@ -193,8 +199,7 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 				}
 				break
 			}
-			if head == "env" && (token == "-S" || strings.HasPrefix(token, "-S") || strings.HasPrefix(token, "--split-string") ||
-				(strings.HasPrefix(token, "-") && !strings.HasPrefix(token, "--") && strings.ContainsRune(token[1:], 'S'))) {
+			if head == "env" && envSplitStringOption(token) {
 				return nil, true
 			}
 			if takesNext, recognized := wrapperOptionOperand(head, token); recognized {
@@ -329,6 +334,23 @@ func isRedirectToken(token string) bool {
 		idx++
 	}
 	return idx > 0 && idx < len(token) && (token[idx] == '>' || token[idx] == '<')
+}
+
+func envSplitStringOption(token string) bool {
+	if token == "-S" || strings.HasPrefix(token, "-S") {
+		return true
+	}
+	name := token
+	if idx := strings.Index(name, "="); idx >= 0 {
+		name = name[:idx]
+	}
+	if strings.HasPrefix(name, "--split-string") {
+		return true
+	}
+	if strings.HasPrefix(name, "--") && len(name) > 2 && strings.HasPrefix("--split-string", name) {
+		return true
+	}
+	return strings.HasPrefix(token, "-") && !strings.HasPrefix(token, "--") && strings.ContainsRune(token[1:], 'S')
 }
 
 func wrapperOptionOperand(head, token string) (bool, bool) {
@@ -628,8 +650,7 @@ func isShebangScript(path string) bool {
 
 func systemBinaryDir(dir string) bool {
 	switch dir {
-	case "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/usr/local/sbin",
-		"/opt/homebrew/bin", "/opt/homebrew/sbin":
+	case "/usr/bin", "/bin", "/usr/sbin", "/sbin":
 		return true
 	}
 	return false
