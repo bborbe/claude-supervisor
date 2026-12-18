@@ -76,12 +76,12 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
 5. **Reverse index — tasks claiming a dead session (Step 2b).**
    ```bash
    cd "$VAULT/$TASKS_DIR"
-   python3 $P/orphan-candidates.py --tasks-dir . --max-age-days 7 || {
+   claude-wrapper orphan-candidates --tasks-dir . --max-age-days 7 || {
        echo "⚠️ ORPHAN CHECK FAILED — the orphan section of this sweep is UNKNOWN, not clean."
        exit 1
      }
    ```
-   The exit code is load-bearing: on failure the orphan section is **UNKNOWN**, never clean — say so in the digest. The script seeds from `claude_session_id` (never `claude_session_started`), reads frontmatter only, filters `status: in_progress`, applies the **park filter** (future `defer_date` ∪ `created_by: recurring-task-creator`) and the **7-day upper bound only** (no lower bound). Name both filters when reporting. Then cross-check each candidate against the caller's roster: present there → alive, drop it. Quote filenames — they contain spaces.
+   The exit code is load-bearing: on failure the orphan section is **UNKNOWN**, never clean — say so in the digest. It seeds from `claude_session_id` (never `claude_session_started`), reads frontmatter only, filters `status: in_progress`, applies the **park filter** (future `defer_date` ∪ `created_by: recurring-task-creator`) and the **7-day upper bound only** (no lower bound). Name both filters when reporting. Then cross-check each candidate against the caller's roster: present there → alive, drop it. Quote filenames — they contain spaces.
 
 6. **Collision candidates (Step 2c).** For each pair of sessions with resolved task files, look for a shared subject: same `repo:` or `owner/repo` in both bodies · same PR number on the same repo · same parent goal in `goals:` (a prior, not a collision) · overlapping distinctive name tokens (`update-go`, `s2s`, `strimzi`, `pr-reviewer`; ignore common words) · the same Deployment/StatefulSet/topic/queue being mutated. List the pair and the shared artifact; the caller confirms it is the same artifact.
 
