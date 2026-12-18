@@ -193,7 +193,7 @@ elif override == "headless":
     row["headless"] = True
 rows = [row]
 # Honour the repo's wrapper-URL override, the same variable every other caller reads
-# (deliver-message.py, manager-liveness): a hardcoded origin breaks any non-default port.
+# (deliver-message, manager-liveness): a hardcoded origin breaks any non-default port.
 # It stays loopback-only — the open endpoint spawns processes, so a non-loopback origin would
 # let an env var redirect an open to another host. A redirect is refused for the same reason.
 BASE = os.environ.get("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:18090").rstrip("/")

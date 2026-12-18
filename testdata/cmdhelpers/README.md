@@ -216,3 +216,9 @@ deliberately — never to make a failing Go test pass.
   role map, pane/registry read, argv, stdout, stderr and exit code. `leaf_port.as_now` is
   pinned to a fixed instant; the Go parity test sets each file's mtime to reproduce the
   recorded ages.
+- **`deliver-message` (`capture_batch39.py`, `deliver_message.json`) — 26 cases, exits
+  {0, 1, 2}, one held out (index 15, `--answer --behavior deny --message`).** Each case pins
+  the stubbed liveness answer, roster row (or read failure), REST post result, ordered MCP
+  responses, pane lookup/delivery result, argv, stdout, stderr and exit code. The Go parity
+  test injects the same stubs; stdout is asserted byte-for-byte including Python's
+  `json.dumps` spacing and key order.
