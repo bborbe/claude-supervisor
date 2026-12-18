@@ -1,0 +1,74 @@
+[
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p"
+    ],
+    "env": {},
+    "exit": 2,
+    "items": {},
+    "name": "no-producer-no-session",
+    "stderr": "",
+    "stdout": "REFUSED: no --producer-id and CLAUDE_CODE_SESSION_ID is unset, so this item would have no producer to poll it back. Pass --producer-id explicitly.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer",
+      "--option",
+      "/reload-plugins",
+      "--recommend",
+      "/reload-plugins"
+    ],
+    "env": {},
+    "exit": 2,
+    "items": {},
+    "name": "reload-route-no-subject",
+    "stderr": "",
+    "stdout": "REFUSED: --subject is required when an option or payload names /reload-plugins: the route rule cannot tell whether the target session is addressable without it. Pass --subject <sid>, or drop the reload option.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--producer-id",
+      "fx-producer",
+      "--payload",
+      "please type something into pane 42"
+    ],
+    "env": {},
+    "exit": 2,
+    "items": {},
+    "name": "pane-ask-refusal",
+    "stderr": "",
+    "stdout": "REFUSED: this card asks the operator to type into pane 42, which is the asking session's own action: run `wezterm cli send-text --pane-id 42` and Enter yourself, or drop the ask if that pane is gone.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--payload",
+      "p",
+      "--producer-id",
+      "fx-producer",
+      "--manager-declined",
+      "not-a-valid-id"
+    ],
+    "env": {},
+    "exit": 2,
+    "items": {},
+    "name": "manager-declined-invalid-id",
+    "stderr": "",
+    "stdout": "REFUSED: --manager-declined 'not-a-valid-id' is not a store item id\n"
+  }
+]
