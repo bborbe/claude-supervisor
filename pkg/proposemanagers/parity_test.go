@@ -181,7 +181,16 @@ func fakeFleetBoard(_ context.Context) (string, int) {
 // and goal rows the scan reads: one task row per page under a tasks dir and one
 // goal row per page under a goals dir, keyed by the vault directory name.
 func vaultAPIFixtureRows(root string, before map[string]fixtureFile) (tasks, goals []map[string]any) {
-	for rel, file := range before {
+	// Sorted keys: a Go map iterates in random order, and the scan preserves the
+	// row order into the JSON startability key order — an unsorted walk made the
+	// golden comparison flaky.
+	rels := make([]string, 0, len(before))
+	for rel := range before {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		file := before[rel]
 		parts := strings.Split(filepath.ToSlash(rel), "/")
 		if len(parts) != 3 || !strings.HasSuffix(parts[2], ".md") {
 			continue
@@ -299,12 +308,16 @@ func vaultAPIFixtureGoals(text string) []string {
 }
 
 // serveVaultAPI serves the fixture's vault rows so the scan reads rows instead
-// of disk pages.
+// of disk pages: the vault list (from the fixture's vault-cli.json), the task
+// rows and the goal rows.
 func serveVaultAPI(root string, before map[string]fixtureFile) *httptest.Server {
 	tasks, goals := vaultAPIFixtureRows(root, before)
+	vaults := vaultAPIFixtureVaults(root, before)
 	return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		items := []map[string]any{}
 		switch {
+		case strings.HasSuffix(request.URL.Path, "/vaults"):
+			items = vaults
 		case strings.HasSuffix(request.URL.Path, "/tasks"):
 			vault := request.URL.Query().Get("vault")
 			for _, row := range tasks {
@@ -315,8 +328,24 @@ func serveVaultAPI(root string, before map[string]fixtureFile) *httptest.Server 
 		case strings.HasSuffix(request.URL.Path, "/goals"):
 			items = goals
 		}
-		_ = json.NewEncoder(writer).Encode(map[string]any{"items": items})
+		_ = json.NewEncoder(writer).Encode(map[string]any{"items": items, "total": len(items)})
 	}))
+}
+
+// vaultAPIFixtureVaults reads the fixture's vault-cli.json as the vault list the
+// vault-api /vaults route serves, so a --tasks-dir root resolves to its
+// configured vault name by path.
+func vaultAPIFixtureVaults(root string, before map[string]fixtureFile) []map[string]any {
+	file, ok := before["vault-cli.json"]
+	if !ok {
+		return nil
+	}
+	text := strings.ReplaceAll(file.Content, "<ROOT>", root)
+	var vaults []map[string]any
+	if err := json.Unmarshal([]byte(text), &vaults); err != nil {
+		return nil
+	}
+	return vaults
 }
 
 // writeAttentionAskStub writes a shell stub standing in for the attention-ask
