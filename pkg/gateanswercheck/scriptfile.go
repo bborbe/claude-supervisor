@@ -17,7 +17,7 @@ var (
 	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
 	python3Re    = regexp.MustCompile(`^python3(\.\d+)?$`)
 	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
-	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=.*`)
+	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
 	durationRe   = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
 )
 
@@ -29,6 +29,7 @@ var extendedWrappers = map[string]bool{
 	"caffeinate": true, "flock": true, "taskset": true, "ionice": true, "chrt": true,
 	"chroot": true, "unshare": true, "bwrap": true, "firejail": true, "watch": true,
 	"parallel": true, "unbuffer": true, "script": true, "nsenter": true, "strace": true, "ltrace": true,
+	"arch": true, "xcrun": true, "sandbox-exec": true,
 }
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{
@@ -112,8 +113,11 @@ func dangerousEnvAssignment(token string) bool {
 		return false
 	}
 	key, _, _ := strings.Cut(token, "=")
+	key = strings.TrimSuffix(key, "+")
 	switch strings.ToUpper(key) {
-	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE":
+	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE",
+		"LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+		"DYLD_FRAMEWORK_PATH", "PATH":
 		return true
 	}
 	return false
@@ -168,7 +172,7 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 		if isPathQualifiedNonSystem(tokens[0]) {
 			return nil, true
 		}
-		head := filepath.Base(tokens[0])
+		head := strings.ToLower(filepath.Base(tokens[0]))
 		if extendedWrappers[head] {
 			return nil, true
 		}
@@ -282,7 +286,7 @@ func restoreQuotedRedirects(tokens []string) []string {
 
 func tokensMentionScript(tokens []string) bool {
 	for _, token := range tokens {
-		base := filepath.Base(token)
+		base := strings.ToLower(filepath.Base(token))
 		if python3Re.MatchString(base) {
 			base = "python3"
 		}
@@ -444,7 +448,7 @@ func tokenRunsScript(token string) bool {
 	if isPathQualifiedNonSystem(token) {
 		return true
 	}
-	b := filepath.Base(token)
+	b := strings.ToLower(filepath.Base(token))
 	if python3Re.MatchString(b) {
 		b = "python3"
 	}
@@ -468,7 +472,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if isPathQualifiedNonSystem(word) {
 		return true
 	}
-	base := filepath.Base(word)
+	base := strings.ToLower(filepath.Base(word))
 	if base == "trap" {
 		return true
 	}
