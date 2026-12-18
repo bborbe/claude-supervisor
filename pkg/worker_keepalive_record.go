@@ -196,7 +196,12 @@ func RecordWorkerResume(
 	found := false
 	if page != nil {
 		got, ok, pageErr := page(ctx)
-		if pageErr == nil && ok {
+		if pageErr != nil {
+			// A vault-api outage is not "no page": folding it into the absent-page
+			// branch would record a resume with no progress signal and hide the fault.
+			return errors.Wrapf(ctx, pageErr, "worker record-resume %s could not read the task page", task)
+		}
+		if ok {
 			text, repo, found = got.Body, got.Row.Repo, true
 		}
 	}
