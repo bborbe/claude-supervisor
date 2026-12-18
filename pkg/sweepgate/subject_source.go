@@ -66,17 +66,21 @@ type SubjectSource interface {
 
 // PageDocument is one goal or topic page as the index serves it.
 type PageDocument struct {
-	// Frontmatter is the page's own parsed keys.
-	//
-	// ⚠️ Kept for the one reader whose key the index does not project yet
-	// (managerquiet's `quiet_check_exempt`); every other consumer reads the typed
-	// fields below, never this map.
-	Frontmatter map[string]any
 	// Status is the page's `status:` scalar, typed by the index.
 	//
 	// It is a field of its own rather than a frontmatter-map lookup so a goal row
 	// renders its status without this package parsing the page's keys.
 	Status string
+	// Running is the page's `running:` value, typed by the index.
+	Running bool
+	// RunningSet reports whether the page carries a `running` key at all, so an
+	// explicit `running: false` — a deliberate stand-down — stays distinguishable
+	// from a page that never carried the key.
+	RunningSet bool
+	// QuietCheckExempt is the page's `quiet_check_exempt` reason — present when
+	// managerquiet exempts the subject from the quiet stand-down check, empty when
+	// the page carries no marker.
+	QuietCheckExempt string
 	// Body is the markdown after the closing `---` fence, starting at the page's
 	// first non-frontmatter line — the shape `taskBody` gives a task.
 	Body string
