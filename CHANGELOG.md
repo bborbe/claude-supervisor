@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.548.1
 
 - fix: **a hand-resumed session is held in `session-holds` by the `cc-*` launcher and a held id is refused by every wrapper resume path, so the wrapper no longer spawns a competing headless child on a session the operator resumed by hand (and no longer SIGKILLs its own headless child at turn end).** `pkg/resume_hold.go` (`NewResumeHold`) reads the session-holds store; `pkg/stale_holder.go` `refuseHeld` refuses a resume with the positive log line `agent <id>: refusing resume — held: <reason>` (`ErrSessionLive`, release via `session-holds release <id>`), and `refuseProcessHolder` is kept as a filtered backstop (exact-id `processHolder` match, skipping `--mcp-stdio` grandchildren); `pkg/supervisor_options.go` gains `WithResumeHold` and `WithPsReader`, wired in `main.go` beside `WithLiveness`. Change set: `pkg/resume_hold.go`, `pkg/stale_holder.go`, `pkg/stale_holder_ps_test.go`, `pkg/supervisor.go`, `pkg/supervisor_options.go`, `main.go`, `CHANGELOG.md`. Task: edf6e4e6-0cba-4d9c-9aa5-36acd7286d5a
 
