@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.541.2
+## Unreleased
 
 - fix: **the open request faces answer within a request budget instead of letting the caller's 60 s MCP tool-call timeout expire with no verdict.** `OpenSurface.Serve` waits up to `OpenRequestBudget` (45 s) for `OpenExecutor.OpenRequest`; past it the response carries one `in-progress` verdict per row and a failure record naming the task (row key plus the vault-api task id) is appended to `~/.claude/state/claude-wrapper/open-timeouts.jsonl`, while the executor keeps opening the rows on a detached context. Observed 2026-12-18: a goal manager's `open_rows` call returned `The operation timed out.` after 60.4 s with no verdict and no record, and the row stayed unspawned. Change set: `pkg/open_budget.go`, `pkg/open_budget_test.go`, `pkg/open_surface.go`, `pkg/open_decision.go`, `pkg/open_rows_mcp.go`, `pkg/handler/open_test.go`, `main.go`, `docs/open-endpoint.md`, `commands/open.md`, `CHANGELOG.md`. Task: c9859a31-3ac0-4f0b-b99b-7fbdccc9a8bd
+
+## v0.541.2
+
 - refactor: **the subject-page reader and managerquiet read typed row fields instead of a page frontmatter map.** `sweepgate.PageDocument` carries typed `running`/`running_set`/`quiet_check_exempt` filled by `VaultAPISubjectSource.Page` from the record endpoint's typed row (vault-api PR #189 serves `quiet_check_exempt` on `GoalItem`/`TopicItem`), so `managerquiet`'s exemption check and `sweepgate`'s stand-down check no longer read a frontmatter map; `pkg/subject_reader.go` builds a task's open-page fields from the list row (`openPageFieldsFromTaskRow`) instead of fetching the record's frontmatter, and the now-unused frontmatter-map helpers are deleted. Change set: `pkg/vaultapi_client.go`, `pkg/sweepgate/subject_source.go`, `pkg/subject_source_vaultapi.go`, `pkg/subject_source_vaultapi_test.go`, `pkg/managerquiet/managerquiet.go`, `pkg/managerquiet/exemption_test.go`, `pkg/sweepgate/armed.go`, `pkg/sweepgate/stooddown_test.go`, `pkg/sweepgate/pages_disk.go`, `pkg/subject_reader.go`, `pkg/open_page.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.541.1
