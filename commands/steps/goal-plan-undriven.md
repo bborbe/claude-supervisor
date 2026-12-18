@@ -51,7 +51,7 @@ PAYLOAD
   SUBJECT
   )"
   ITEM="$(claude-wrapper waiting-approval-state read --topic "$SUBJECT" | sed -n 's/^card_item_id: //p')"
-  python3 ${CLAUDE_PLUGIN_ROOT}/scripts/attention-ask.py poll "$ITEM"
+  attention-ask poll "$ITEM"
   ```
 
   `open` is true when that prints anything other than `ANSWERED:` / `DECLINED:` / `HIDDEN:` — i.e. while the card is still unanswered. ⚠️ **All three of those mean "this card will not be answered again"**, so all three set `open: false`; only an unanswered card blocks a second post. ⚠️ A box the operator already turned down needs no separate skip list: it is closed by `dup_of` above, because the filed task quotes the box and the next tick's search finds it.

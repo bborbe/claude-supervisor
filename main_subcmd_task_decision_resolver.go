@@ -30,7 +30,7 @@ import (
 // Registered through the shared dispatcher in `main_subcommands.go`.
 //
 // ⚠️ The `.py` stays until its two outside callers move: `vault-cli`'s close path (a
-// different repository) and `scripts/attention-ask.py`'s `resolve_task()` import (the
+// different repository) and `scripts/attention-ask`'s `resolve_task()` import (the
 // sibling task). This subcommand is the close path's replacement, not its deletion.
 
 // init registers the helper with the subcommand dispatcher.

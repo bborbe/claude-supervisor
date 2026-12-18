@@ -159,7 +159,7 @@ var _ = ginkgo.Describe("gate-class-order", func() {
 	ginkgo.BeforeEach(func() {
 		root = ginkgo.GinkgoT().TempDir()
 		writeFixture(root, "commands/steps/goal-gates.md",
-			"# Gates\n\nFirst, classify the gate before you act on it.\n\nThen attention-ask.py post.\n")
+			"# Gates\n\nFirst, classify the gate before you act on it.\n\nThen attention-ask post.\n")
 	})
 
 	ginkgo.It("passes when the class test comes first", func() {
@@ -170,14 +170,14 @@ var _ = ginkgo.Describe("gate-class-order", func() {
 
 	ginkgo.It("fails when the post comes first", func() {
 		writeFixture(root, "commands/steps/goal-gates.md",
-			"# Gates\n\nattention-ask.py post first.\n\nclassify the gate before you act on it.\n")
+			"# Gates\n\nattention-ask post first.\n\nclassify the gate before you act on it.\n")
 		_, stderr, code := runCheck(runGateClassOrder, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("the class test must come FIRST"))
 	})
 
 	ginkgo.It("fails when the class test is absent", func() {
-		writeFixture(root, "commands/steps/goal-gates.md", "# Gates\n\nattention-ask.py post\n")
+		writeFixture(root, "commands/steps/goal-gates.md", "# Gates\n\nattention-ask post\n")
 		_, stderr, code := runCheck(runGateClassOrder, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("does not carry the class test"))

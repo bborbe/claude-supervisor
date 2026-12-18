@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package attentionaskpoll is the Go home of `scripts/attention-ask.py`'s `poll` verb:
+// Package attentionaskpoll is the Go home of `scripts/attention-ask`'s `poll` verb:
 // GET one attention-store item and print its terminal (`OPEN`, `ANSWERED: …`, `DECLINED: …`,
 // `HIDDEN`, `NOT_OPERATOR_ANSWERED: …`) with the store's attribution rules.
 package attentionaskpoll

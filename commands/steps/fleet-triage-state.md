@@ -83,7 +83,7 @@ All three:
 them.** `task_title` and the task file path are read off the board, not authored here; inside
 `"…"` the shell expands `$`, a backtick and `\` **before** the command runs, so a title carrying
 `$(…)` executes in this manager's shell. The same applies to the `--subject` queries in § 3.6
-and to `attention-ask.py poll` in § 3.2 — those values are already single-quoted for the same
+and to `attention-ask poll` in § 3.2 — those values are already single-quoted for the same
 reason. A literal `'` in the value closes the quoting: escape it as `'\''`, and treat a value
 needing that as unreadable rather than proceeding. The subject additionally passes
 `claude-wrapper closure-name-safe` first (§ 3.6), because it is the one value this step later interpolates
@@ -102,7 +102,7 @@ scope questions a manager can settle.
 
 - `bucket == 'needs-input'`, or `unblocks == 'operator-keystroke'`, or
   `details[session_id]` names a human answer — **and** the release test says operator.
-- An open attention card: `attention-ask.py poll '<item-id>'` → `OPEN`.
+- An open attention card: `attention-ask poll '<item-id>'` → `OPEN`.
   **`NOT_OPERATOR_ANSWERED:`, `DECLINED:` and `HIDDEN` all read exactly as `OPEN`** — treat all
   four as an unreleased gate and keep the row OPERATOR. `DECLINED:` is the operator dismissing
   the card (a decline, not an acceptance), and `HIDDEN` is them closing it as handled elsewhere

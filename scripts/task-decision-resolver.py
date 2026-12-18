@@ -3,7 +3,7 @@
 
 One resolver, called by both entry points:
 
-  * the **post path** — `attention-ask.py` imports `resolve_task()` and refuses a
+  * the **post path** — `attention-ask` imports `resolve_task()` and refuses a
     deciding card when the resolved task has a pending decision (SC1);
   * the **close path** — `vault-cli` shells out to `resolve` and refuses to close
     a task whose required record is not accepted (SC2).
