@@ -6,18 +6,9 @@ package pkg
 
 import (
 	"context"
-	"net/url"
-	"path/filepath"
-	"regexp"
-	"strings"
-	"time"
 
-	"github.com/golang/glog"
+	"github.com/bborbe/claude-supervisor/pkg/closerstatus"
 )
-
-// closerTaskLink captures the vault name and the vault-relative task path from a
-// closer's `📌 Task:` link.
-var closerTaskLink = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=([^&]+)&file=([^)]+)\)`)
 
 // TaskStatusRows reads the vault-api task rows a closer's anchored-task status
 // lookup matches against.
@@ -30,23 +21,38 @@ func TaskStatusRows(ctx context.Context, client VaultAPIClient) []VaultAPIRow {
 	if client == nil {
 		return nil
 	}
-	start := time.Now()
-	rows, err := client.ListFields(ctx, "task", []string{"vault", "path", "title", "status"})
-	if err != nil {
-		// One audit line per boundary call — the failure branch.
-		glog.Warningf(
-			"vault-api list task rows fields=vault,path,title,status rows=0 elapsed_ms=%d err=%v",
-			time.Since(start).Milliseconds(),
-			err,
-		)
+	rows := closerstatus.LoggedRows(ctx, func(
+		ctx context.Context,
+		fields []string,
+	) ([]closerstatus.Row, error) {
+		apiRows, err := client.ListFields(ctx, "task", fields)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]closerstatus.Row, 0, len(apiRows))
+		for _, row := range apiRows {
+			out = append(out, closerstatus.Row{
+				Vault:  row.Vault,
+				Path:   row.Path,
+				Title:  row.Title,
+				Status: row.Status,
+			})
+		}
+		return out, nil
+	})
+	if rows == nil {
 		return nil
 	}
-	glog.Infof(
-		"vault-api list task rows fields=vault,path,title,status rows=%d elapsed_ms=%d",
-		len(rows),
-		time.Since(start).Milliseconds(),
-	)
-	return rows
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, VaultAPIRow{
+			Vault:  row.Vault,
+			Path:   row.Path,
+			Title:  row.Title,
+			Status: row.Status,
+		})
+	}
+	return out
 }
 
 // TaskStatusFromCloserText reads the status of the vault task a closer's `📌 Task:`
@@ -57,60 +63,14 @@ func TaskStatusRows(ctx context.Context, client VaultAPIClient) []VaultAPIRow {
 // row set is a valid "unresolvable" answer, which keeps the record an open gate
 // rather than suppressing it.
 func TaskStatusFromCloserText(text string, rows []VaultAPIRow) string {
-	m := closerTaskLink.FindStringSubmatch(text)
-	if m == nil {
-		return ""
-	}
-	// PathUnescape, not QueryUnescape: the value is a URL PATH inside the obsidian
-	// link, and QueryUnescape turns a literal `+` into a space where Python's
-	// urllib.parse.unquote leaves it alone — a task title with a `+` would resolve
-	// to a different file.
-	vault, err := url.PathUnescape(m[1])
-	if err != nil {
-		vault = m[1]
-	}
-	rel, err := url.PathUnescape(m[2])
-	if err != nil {
-		rel = m[2]
-	}
-	// The link is transcript data — any session can write it — so a `..` segment
-	// must never address a page outside the vault it names. The Python joins the
-	// same value unguarded; this is a deliberate divergence, and it costs nothing
-	// because a real `📌 Task:` link is always vault-relative.
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if part == ".." {
-			return ""
-		}
-	}
-	want := strings.TrimSuffix(
-		strings.TrimPrefix(filepath.ToSlash(rel), "/"), ".md")
-	want = filepath.ToSlash(filepath.Clean(want))
-	base := want
-	if idx := strings.LastIndex(want, "/"); idx >= 0 {
-		base = want[idx+1:]
-	}
-	if want == "" || want == "." || base == "" {
-		return ""
-	}
+	converted := make([]closerstatus.Row, 0, len(rows))
 	for _, row := range rows {
-		if row.Vault != "" && vault != "" && row.Vault != vault {
-			continue
-		}
-		// Match the full vault-relative path when the row carries one, so a
-		// duplicate basename in another folder cannot answer with the wrong
-		// task's status; fall back to the title only when the projection
-		// omitted the path.
-		if row.Path != "" {
-			rowPath := strings.TrimSuffix(
-				strings.TrimPrefix(filepath.ToSlash(row.Path), "/"), ".md")
-			if rowPath == want {
-				return row.Status
-			}
-			continue
-		}
-		if row.Title == base {
-			return row.Status
-		}
+		converted = append(converted, closerstatus.Row{
+			Vault:  row.Vault,
+			Path:   row.Path,
+			Title:  row.Title,
+			Status: row.Status,
+		})
 	}
-	return ""
+	return closerstatus.StatusFromText(text, converted)
 }
