@@ -7,8 +7,8 @@ package main
 import (
 	"context"
 
-	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
+	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,23 +118,11 @@ func runVaultCLI(args []string) (string, int, error) {
 // ⚠️ **Read from the EXIT CODE, not the text** — the oracle prints LIVE on stdout and every
 // other verdict on stderr, so a stdout-only reader could never report ABSENT.
 func probeLiveness(sid string) (string, string, int, error) {
-	script := os.Getenv("FLEET_RESET_LIVENESS_ORACLE")
-	if script == "" {
-		script = expandHome(pkg.SupervisorScriptsDir + "/liveness-oracle.py")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", script, "--check", sid)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			return string(out), stderr.String(), exitErr.ExitCode(), nil
-		}
-		return "", "", 2, err
-	}
-	return string(out), stderr.String(), 0, nil
+	var stdout, stderr strings.Builder
+	code := livenessoracle.Run(ctx, []string{"--check", sid}, &stdout, &stderr)
+	return stdout.String(), stderr.String(), code, nil
 }
 
 // unusedStrconv keeps the import honest for the numeric helpers above.
