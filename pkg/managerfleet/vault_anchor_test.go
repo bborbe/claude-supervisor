@@ -25,6 +25,7 @@ type fakeVault struct {
 	pageErr     error
 	requests    *[]fieldRequest
 	unsupported map[string]bool
+	respectCtx  bool
 }
 
 // fieldRequest records one ListFields call's kind and projected fields.
@@ -48,7 +49,10 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 // field the request did not name. The anchor reads only a few fields of a row;
 // a field dropped from its projection list must fail here rather than arrive
 // empty in production and answer a terminal status, a stop or a defer wrongly.
-func (f fakeVault) ListFields(_ context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
+func (f fakeVault) ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
+	if f.respectCtx && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if f.requests != nil {
 		*f.requests = append(*f.requests, fieldRequest{kind: kind, fields: fields})
 	}
@@ -238,6 +242,21 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		gomega.Expect(carried).To(gomega.HaveKey("sid-2"))
 		// On the legacy task projection running_set is not requested, so the row
 		// reads with no presence and the task stays open.
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not let a cancelled first caller poison the cached load", func() {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			respectCtx: true,
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+		}}
+		carried, complete := anchor.Sessions(cancelled)
+		gomega.Expect(complete).To(gomega.BeTrue())
+		gomega.Expect(carried).To(gomega.HaveKey("sid-1"))
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
 	})
 

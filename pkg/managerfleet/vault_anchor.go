@@ -226,8 +226,13 @@ func (a *VaultAnchor) load(ctx context.Context) {
 			return
 		}
 		complete := true
+		// The row index is cached for the anchor's lifetime, so the read must
+		// not inherit the first caller's cancellation: one cancelled request
+		// would poison the cache for every later close. WithoutCancel keeps the
+		// caller's values and drops only its cancellation.
+		loadCtx := context.WithoutCancel(ctx)
 		for _, kind := range anchorKinds {
-			rows, err := a.Client.ListFields(ctx, kind, anchorFieldsByKind[kind])
+			rows, err := a.Client.ListFields(loadCtx, kind, anchorFieldsByKind[kind])
 			legacy := false
 			if err != nil {
 				// Only an older vault-api refusing a newer projection field
@@ -237,7 +242,7 @@ func (a *VaultAnchor) load(ctx context.Context) {
 					complete = false
 					continue
 				}
-				rows, err = a.Client.ListFields(ctx, kind, anchorFieldsLegacyByKind[kind])
+				rows, err = a.Client.ListFields(loadCtx, kind, anchorFieldsLegacyByKind[kind])
 				if err != nil {
 					complete = false
 					continue

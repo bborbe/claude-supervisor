@@ -840,8 +840,8 @@ func (c HTTPVaultAPIClient) Page(
 	}
 	var typed struct {
 		Fm struct {
-			CardID  string `json:"card_id"`
-			Running *bool  `json:"running"`
+			CardID  string          `json:"card_id"`
+			Running json.RawMessage `json:"running"`
 		} `json:"frontmatter"`
 	}
 	if err := json.Unmarshal(raw, &typed); err != nil {
@@ -852,8 +852,41 @@ func (c HTTPVaultAPIClient) Page(
 		Body:        payload.Body,
 		Members:     payload.Members,
 		CardID:      typed.Fm.CardID,
-		Running:     typed.Fm.Running,
+		Running:     decodePageRunning(typed.Fm.Running),
 	}, nil
+}
+
+// decodePageRunning reads the record's `running` value tolerantly, the way the
+// deleted frontmatter reader did: a page may spell a boolean as bool, number,
+// or string ("true"/"yes"/"1"/"false"/"no"/"0"), and a strict *bool decode
+// would fail the whole page for every caller. nil means absent or unparseable
+// — never a stand-down.
+func decodePageRunning(raw json.RawMessage) *bool {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return nil
+	}
+	var flag bool
+	if err := json.Unmarshal(raw, &flag); err == nil {
+		return &flag
+	}
+	var number float64
+	if err := json.Unmarshal(raw, &number); err == nil {
+		value := number != 0
+		return &value
+	}
+	var word string
+	if err := json.Unmarshal(raw, &word); err == nil {
+		switch strings.ToLower(strings.TrimSpace(word)) {
+		case "true", "yes", "1":
+			value := true
+			return &value
+		case "false", "no", "0":
+			value := false
+			return &value
+		}
+	}
+	return nil
 }
 
 // Row returns one goal or topic row as the record endpoint projects it.

@@ -435,6 +435,30 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(*page.Running).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("reads running spelled as a string or number without failing the page", func() {
+		for body, want := range map[string]bool{
+			`{"frontmatter":{"running":"false"},"body":"Body\n"}`: false,
+			`{"frontmatter":{"running":"yes"},"body":"Body\n"}`:   true,
+			`{"frontmatter":{"running":1},"body":"Body\n"}`:       true,
+			`{"frontmatter":{"running":0},"body":"Body\n"}`:       false,
+		} {
+			serve(http.StatusOK, body)
+			page, err := client.Page(ctx, "task", "abc", "")
+			gomega.Expect(err).To(gomega.BeNil(), body)
+			gomega.Expect(page.Running).NotTo(gomega.BeNil(), body)
+			gomega.Expect(*page.Running).To(gomega.Equal(want), body)
+			gomega.Expect(page.Body).To(gomega.Equal("Body\n"), body)
+		}
+	})
+
+	ginkgo.It("leaves running nil when the page carries no parseable running", func() {
+		serve(http.StatusOK, `{"frontmatter":{"running":"maybe"},"body":"Body\n"}`)
+		page, err := client.Page(ctx, "task", "abc", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Running).To(gomega.BeNil())
+		gomega.Expect(page.Body).To(gomega.Equal("Body\n"))
+	})
+
 	ginkgo.It("reports a 400 unknown_field projection refusal as ErrVaultAPIUnknownField", func() {
 		serve(http.StatusBadRequest, `{"error":"unknown_field","field":"card_id"}`)
 
