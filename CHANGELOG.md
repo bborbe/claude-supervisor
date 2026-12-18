@@ -8,14 +8,17 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.549.0
+## Unreleased
 
 - refactor: **the keep-alive deciders read the page from the vault-api row projection instead of parsing frontmatter off disk.** `TopicKeepaliveDecider` takes a `Row` probe (`NewTopicKeepaliveVaultAPIRowProbe`: title → `claude_session_id`, `flag`, `flag_set_by`) and `WorkerKeepaliveDecider` takes a `Page` probe (`NewWorkerKeepaliveVaultAPIPageProbe`: row + record body, one task-row list per vault per tick), `RecordWorkerResume` reads the task page through the same probe, `VaultAPIRow` gains `flag_set_at`, `repo`, `phase_raw`, `phase_set`, `blocked_by_scalar`, `defer_date_raw`, `defer_date_invalid`, the `topicFrontmatter`/`topicScalar`/`readWorkerTaskPageIn` parsers are deleted, and new tests pin client-over-disk, outage and zero-row answers. Change set: `pkg/topic_keepalive.go`, `pkg/worker_keepalive_decider.go`, `pkg/worker_keepalive_record.go`, `pkg/vaultapi_client.go`, `main_keepalive.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
-- feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
 
 - refactor: **`flag-provenance --file` and `standdown-order --file` resolve the page's typed vault-api row by path instead of parsing its frontmatter block off disk.** `VaultRowByFile` (vault via `VaultForPath`, row by vault-relative path or title) feeds the new row-keyed predicates (`FlagSetRow`, `FlagAdmitsRow`, `FlagRefusalRow`, `IsApprovedRow`, `ApprovalInstantRow`, `IsStoppedRow`, `GoalNamesFromRow`); `readFrontmatterBlock`/`deref` are deleted and an outage fails closed (exit 1). Change set: `pkg/flagprovenance_row.go`, `pkg/vaultapi_row_file.go`, `main_subcmd_flag_provenance.go`, `main_subcmd_standdown_order.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
 - refactor: **propose-managers reads its task and goal scan from the vault-api row projection instead of parsing pages off disk.** `ReadVaultRows` reads each root's task rows (`status`, `phase`, `phase_raw`, `phase_set`, `approved_at`, `goals`) and goal rows (`phase`, `phase_set`, `priority`) once per vault with one error path (an outage refuses the run instead of proposing zero managers), `scan`/`goalPriority`/`goalPhase` take the typed rows, and the parity replay serves the fixture vaults through an httptest vault-api stub. Change set: `pkg/proposemanagers/parse.go`, `pkg/proposemanagers/run.go`, `pkg/proposemanagers/instruments.go`, `pkg/proposemanagers/parity_test.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
+
+## v0.549.0
+
+- feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
 
 ## v0.548.3
 
