@@ -128,13 +128,6 @@ SITE_LIST = {
     # tree and is removed in the deletion PR with the Go port.
     ("close-worker.py", "main"),
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
-    # added 2026-12-15 — `deliver-message.py`'s local-pane fallback for a live local tab
-    # the daemon's `send_agent_message` cannot reach (the operator-kept Fleet Manager has
-    # no spawn-ledger row). `_pane_read` is the three-state viewport read — `None` on a
-    # failed `get-text`, never `""` — and is driven below; `_pane_send_text` is an ACTION
-    # (like `reload_pane`) returning `(ok, why)` and naming every failure, so it is listed
-    # so the mechanism and the enumeration agree.
-    ("deliver-message.py", "_pane_read"), ("deliver-message.py", "_pane_send_text"),
     # removed 2026-12-17 — the who-needs-my-help sweep is ported to Go
     # (`pkg/whoneedsmyhelp`, `claude-wrapper who-needs-my-help`): its pane-viewport
     # read (`wezterm cli get-text`, three-state `None` on failure) is Go now, so
@@ -366,7 +359,6 @@ def main():
             ("rw", "restart-worker.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
-            ("dm", "deliver-message.py"),
         )
     }
 
@@ -407,9 +399,6 @@ def main():
         ("rw", "parent_pid", (1,)),
         # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
         ("pwg", "read_pane", (1,)),
-        # added 2026-12-15 — deliver-message's pane viewport read, driven like the
-        # pane wake's: a failed `get-text` must stay `None`, never `""`.
-        ("dm", "_pane_read", (1,)),
     ]
     if args.capture:
         print(f"== three-state captures — {os.path.abspath(args.tree)}")
