@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.541.1
 
 - refactor: **the sweep task source's `TaskByID` builds its task from the typed list row and reads the record endpoint for the body alone.** `VaultAPITaskSource.TaskByID` keeps every typed field of the shallow row the list projection served and computes `ProgressHash` and `Met` from `page.Body`; it no longer reads the record endpoint's untyped `frontmatter` map (`sweepgate.TaskFromPage` stays for the test oracle only), so `pkg/task_source_vaultapi.go` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/task_source_vaultapi.go`, `pkg/task_source_vaultapi_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
