@@ -215,7 +215,7 @@ func resolveTrackedByMember(ctx context.Context, vault string, members []string)
 		if len(admitted) == 0 {
 			continue
 		}
-		item, ok := taskFromRow(ctx, client, vaultName, row)
+		item, ok := taskFromRow(ctx, client, vault, row)
 		if !ok {
 			continue
 		}

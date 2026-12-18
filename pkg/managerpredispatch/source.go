@@ -6,6 +6,7 @@ package managerpredispatch
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -99,12 +100,20 @@ func flagText(flag bool) string {
 // The two body-derived fields come off the row when the list projection serves
 // them; otherwise the page body is read by id. An unreadable page is false, the
 // same answer the disk reader gave for an unreadable file.
+//
+// Mtime is the page file's own mtime, stat-ed here, NOT the row's `updated_at`:
+// vault-api's UpdatedAt is the index-build stamp (every row of a vault can
+// carry the same few seconds while the pages' mtimes span days — measured
+// 2026-12-14), and using it as the page mtime silently breaks idle-stuck
+// detection and the frozen quiet-clock. The disk reader stat-ed the file; the
+// converted reader keeps that answer.
 func taskFromRow(
 	ctx context.Context,
 	client VaultAPI,
-	vaultName string,
+	vault string,
 	row pkg.VaultAPIRow,
 ) (*task, bool) {
+	vaultName := vaultNameOf(vault)
 	hash := ""
 	met := ""
 	if row.ProgressHash != nil && row.Met != nil {
@@ -119,8 +128,10 @@ func taskFromRow(
 		met = checkboxCount(page.Body, "")
 	}
 	mtime := float64(0)
-	if row.UpdatedAt != nil {
-		mtime = float64(row.UpdatedAt.UnixNano()) / 1e9
+	if row.Path != "" {
+		if info, err := os.Stat(filepath.Join(vault, filepath.FromSlash(row.Path))); err == nil {
+			mtime = float64(info.ModTime().UnixNano()) / 1e9
+		}
 	}
 	return &task{
 		Name:         taskNameFromRow(row),
