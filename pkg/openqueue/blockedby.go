@@ -34,6 +34,12 @@ type BlockedByResult struct {
 // status; a blocker absent from the map is unreadable and counts as unmet.
 func BlockedByVerdict(row pkg.VaultAPIRow, statuses map[string]string) BlockedByResult {
 	entries := blockedByWikilinks(row.BlockedBy)
+	if len(entries) == 0 && row.BlockedByScalar {
+		// A legacy scalar `blocked_by: '[[X]]'` projects as an empty list; its
+		// wikilink targets live on BlockedByRaw, so a scalar row is parsed the way
+		// the frontmatter reader parsed it instead of always reading unparsed.
+		entries = blockedByWikilinks([]string{row.BlockedByRaw})
+	}
 	if len(entries) == 0 && (len(row.BlockedBy) > 0 || row.BlockedByScalar) {
 		return BlockedByResult{
 			Entries: []string{},

@@ -26,6 +26,14 @@ type VaultRowFileLister interface {
 	) ([]VaultAPIRow, error)
 }
 
+// vaultRowFileFields is the task projection VaultRowByFile asks for: every field
+// the row-keyed predicates read, and nothing else (the full task list is ~14 MB).
+// Goal and topic rows have no field projection and fall back to the full list.
+var vaultRowFileFields = []string{
+	"path", "title", "flag", "flag_set_by", "flag_set_at",
+	"approved_at", "stopped", "stop_date",
+}
+
 // VaultRowByFile resolves one page's typed vault-api row from its filesystem path.
 //
 // The vault is the configured vault whose root owns the path (VaultForPath), and
@@ -62,7 +70,7 @@ func VaultRowByFile(
 		)
 	}
 	relSlash := strings.TrimPrefix(filepath.ToSlash(rel), "/")
-	rows, err := client.ListVaultFields(ctx, kind, vaultName, nil)
+	rows, err := client.ListVaultFields(ctx, kind, vaultName, vaultRowFileFields)
 	if err != nil {
 		return VaultAPIRow{}, false, err
 	}
