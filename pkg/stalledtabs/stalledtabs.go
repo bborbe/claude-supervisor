@@ -57,6 +57,7 @@ import (
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
 
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
@@ -115,14 +116,12 @@ type Deps struct {
 	// DryRunRefusal runs the unattended dry-run guard for one session and returns its
 	// stdout and exit code; nil means the in-process port (`dryRunRefusal`).
 	DryRunRefusal func(ctx context.Context, sessionID string) (stdout string, exit int)
-	// AskPath is `attention-ask.py`, the card store's CLI.
+	// AskPath is the attention-ask binary, the card store's CLI.
 	AskPath string
 	// Wrapper is the absolute `claude-wrapper` binary that performs the real restart.
 	Wrapper string
 	// HoldsCmd is the hold probe, a list so a test can point it at a fake.
 	HoldsCmd []string
-	// PythonBin is the interpreter both Python helpers are run with.
-	PythonBin string
 	// SnapshotPath is the fleet snapshot the row source reads.
 	SnapshotPath string
 	// Now is the clock; nil means time.Now.
@@ -144,8 +143,6 @@ type Deps struct {
 // `sessionholds.DefaultDeps`. This is not a k8s binary and binds no argument
 // struct.
 func DefaultDeps() Deps {
-	scripts := filepath.Join(homeDir(), ".claude", "plugins", "marketplaces",
-		"claude-supervisor", "scripts")
 	wrapper := os.Getenv("CLAUDE_WRAPPER_BIN")
 	if wrapper == "" {
 		wrapper = filepath.Join(homeDir(), ".local", "bin", "claude-wrapper")
@@ -160,10 +157,9 @@ func DefaultDeps() Deps {
 	}
 	return Deps{
 		StateDir:     state,
-		AskPath:      filepath.Join(scripts, "attention-ask.py"),
+		AskPath:      attentionaskbin.Bin(),
 		Wrapper:      wrapper,
 		HoldsCmd:     []string{wrapper, "session-holds"},
-		PythonBin:    "/opt/homebrew/bin/python3",
 		SnapshotPath: snapshot,
 		Now:          time.Now,
 	}
@@ -192,9 +188,6 @@ func (d Deps) resolved() Deps {
 	}
 	if len(d.HoldsCmd) == 0 {
 		d.HoldsCmd = []string{d.Wrapper, "session-holds"}
-	}
-	if d.PythonBin == "" {
-		d.PythonBin = defaults.PythonBin
 	}
 	if d.SnapshotPath == "" {
 		d.SnapshotPath = defaults.SnapshotPath
@@ -393,7 +386,7 @@ func freshState() state {
 
 // answerValue strips the store's `{kind}: ` prefix.
 //
-// ⚠️ **The store does not print the bare label.** `attention-ask.py` renders an
+// ⚠️ **The store does not print the bare label.** `attention-ask` renders an
 // answer through `describe_one`, whose shape is `{kind}: {value}` — so an option
 // click arrives as `option: restart it`. Comparing the raw content against
 // `restart it` never matches, and because the mismatch falls into the leave-it
@@ -732,7 +725,7 @@ func postCard(
 	if !fileExists(deps.AskPath) {
 		return ""
 	}
-	stdout, _, code, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "post",
+	stdout, _, code, err := runChild(ctx, deps, CardTimeout, deps.AskPath, "post",
 		"--dedup-key", cardKey(options.Task, entry),
 		// A stable producer id: the poster is not always the session that polls.
 		"--producer-id", "stalled-tab:"+slugFor(options.Task),
@@ -753,7 +746,7 @@ func postCard(
 		return ""
 	}
 	// ⚠️ The id is on the `ITEM_ID:` line, and `post` prints a SECOND line (`POLL:
-	// python3 attention-ask.py poll <id>`) after it. Reading the last line yields
+	// python3 attention-ask poll <id>`) after it. Reading the last line yields
 	// that command, `poll` then answers `cannot-tell` forever, and the leg reports
 	// `carded` every round while never restarting anything.
 	for _, line := range strings.Split(stdout, "\n") {
@@ -809,7 +802,7 @@ func escalate(ctx context.Context, deps Deps, options Options, restarts int) boo
 	// The generation is the restart count, exactly as cardKey's is: after a
 	// progress reset the cap can be spent again, and a bare slug would resolve to
 	// the already-consumed escalation and never re-alert.
-	_, _, code, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "post",
+	_, _, code, err := runChild(ctx, deps, CardTimeout, deps.AskPath, "post",
 		"--dedup-key", fmt.Sprintf("stuck-tab-capped:%s:%d", slugFor(options.Task), restarts),
 		"--payload", fmt.Sprintf(
 			"STALLED TAB WORKER CAP: %s (%s) has been restarted %d times with no "+

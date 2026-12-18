@@ -319,6 +319,45 @@ func serveVaultAPI(root string, before map[string]fixtureFile) *httptest.Server 
 	}))
 }
 
+// writeAttentionAskStub writes a shell stub standing in for the attention-ask
+// binary — the same log/counter/mode contract the fixture's bin/python3 stub
+// carries for the former attention-ask.py script. It lives outside the fixture
+// root so the captured after-tree stays byte-identical.
+func writeAttentionAskStub(dir string) string {
+	path := filepath.Join(dir, "attention-ask")
+	script := `#!/bin/sh
+if [ -n "$ATTENTION_ASK_LOG" ]; then printf '%s\n' "$*" >> "$ATTENTION_ASK_LOG"; fi
+mode="${ATTENTION_ASK_MODE:-ok}"
+case "$mode" in
+  fail) echo "refused by store" >&2; exit 3 ;;
+  noid) echo "posted ok"; exit 0 ;;
+  *)
+    count=$(cat "$ATTENTION_ASK_COUNTER" 2>/dev/null || echo 0)
+    count=$((count+1))
+    echo "$count" > "$ATTENTION_ASK_COUNTER"
+    printf 'ITEM_ID: id-%s\nPOLL: poll it\n' "$count"
+    exit 0
+    ;;
+esac
+`
+	gomega.Expect(os.WriteFile(path, []byte(script), 0o755)).To(gomega.Succeed())
+	return path
+}
+
+// setAttentionAskBin points the attention-ask resolver at stub for one case and
+// returns the restore function.
+func setAttentionAskBin(stub string) func() {
+	prior, had := os.LookupEnv("ATTENTION_ASK_BIN")
+	gomega.Expect(os.Setenv("ATTENTION_ASK_BIN", stub)).To(gomega.Succeed())
+	return func() {
+		if had {
+			_ = os.Setenv("ATTENTION_ASK_BIN", prior)
+		} else {
+			_ = os.Unsetenv("ATTENTION_ASK_BIN")
+		}
+	}
+}
+
 func runFixtureCases(doc fixtureDoc) {
 	for _, test := range doc.Cases {
 		root := ginkgo.GinkgoT().TempDir()
@@ -336,6 +375,7 @@ func runFixtureCases(doc fixtureDoc) {
 		originalVaultAPI, hadVaultAPI := os.LookupEnv("VAULT_API_URL")
 		gomega.Expect(os.Setenv("VAULT_API_URL", vaultAPI.URL+"/api/v1")).To(gomega.Succeed())
 		restore := applyEnv(test.Env, root)
+		restoreAsk := setAttentionAskBin(writeAttentionAskStub(ginkgo.GinkgoT().TempDir()))
 		oldBoard := proposemanagers.FleetBoardJSON
 		proposemanagers.FleetBoardJSON = fakeFleetBoard
 		argv := make([]string, 0, len(test.Argv))
@@ -346,6 +386,7 @@ func runFixtureCases(doc fixtureDoc) {
 		exit := proposemanagers.Run(context.Background(), argv, &stdout, &stderr)
 		proposemanagers.FleetBoardJSON = oldBoard
 		restore()
+		restoreAsk()
 		vaultAPI.Close()
 		if hadVaultAPI {
 			_ = os.Setenv("VAULT_API_URL", originalVaultAPI)

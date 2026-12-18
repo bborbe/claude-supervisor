@@ -92,7 +92,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 
 Full text and the `⚠️` clauses live in `steps/rules.md`.
 
-- **Voice** — a `?` in `mcp__tts__say` ⇒ an `attention-ask.py post` within 60 s (`docs/voice-asks.md`).
+- **Voice** — a `?` in `mcp__tts__say` ⇒ an `attention-ask post` within 60 s (`docs/voice-asks.md`).
 - **A manager manages, it does not build** — no code edits, no repo/PR/k8s verification, no investigation, no debugging; delegate the work, not the bookkeeping.
 - **Never widen past the boundary** — a task-file write is management only while it changes tracking state; reading code or verifying a runtime fact is work.
 - **No worker → spawn one, without asking** — via `/supervisor:open "<task>"`, never in-line (fleet-surface § Spawn a worker).

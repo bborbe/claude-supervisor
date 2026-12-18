@@ -748,7 +748,7 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 	It("posts the card as an ack for the manager's session", func() {
 		scripts := &fakeScripts{}
-		poster := managerfleet.NewScriptCardPoster(scripts, "python3", "/scripts/attention-ask.py")
+		poster := managerfleet.NewScriptCardPoster(scripts, "/scripts/attention-ask")
 
 		err := poster.Post(ctx, managerfleet.ParkCard{
 			DedupKey: "manager-park-goal--waiting-goal-abc", Payload: "parked 3 times", SessionID: "s-wait",
@@ -756,9 +756,9 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 		Expect(err).To(BeNil())
 		Expect(scripts.runs).To(Equal([]scriptRun{{
-			name: "python3",
+			name: "/scripts/attention-ask",
 			args: []string{
-				"/scripts/attention-ask.py", "post",
+				"post",
 				"--dedup-key", "manager-park-goal--waiting-goal-abc",
 				"--payload", "parked 3 times",
 				"--mechanism", "ack",
@@ -770,7 +770,7 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 	It("reports a card the board refused", func() {
 		scripts := &fakeScripts{result: pkg.ScriptResult{ExitCode: 2, Stdout: "REFUSED: no store\n"}}
-		poster := managerfleet.NewScriptCardPoster(scripts, "python3", "/scripts/attention-ask.py")
+		poster := managerfleet.NewScriptCardPoster(scripts, "/scripts/attention-ask")
 
 		err := poster.Post(ctx, managerfleet.ParkCard{DedupKey: "k", Payload: "p", SessionID: "s"})
 
