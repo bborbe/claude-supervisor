@@ -17,12 +17,14 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -951,6 +953,8 @@ func startTabRecordWriter(
 func startDaemonJobs(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
+	registry pkg.SessionRegistry,
+	heartbeats pkg.HeartbeatReader,
 	sweepGate sweepGateFlags,
 	census sessionCensusFlags,
 	censusDaily sessionCensusDailyFlags,
@@ -972,7 +976,7 @@ func startDaemonJobs(
 	// it is the only thing that expires an item.
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
 	// The per-minute session census. One goroutine, every read bounded.
-	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime())
+	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime(), supervisor, registry, heartbeats)
 	// The day-end idle census. One goroutine, sequential, every read bounded.
 	go startSessionCensusDaily(ctx, censusDaily, libtime.NewCurrentDateTime())
 }
@@ -984,8 +988,9 @@ func startDaemonJobs(
 // disables it.
 func startSessionCensus(
 	ctx context.Context, flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
 ) {
-	tick := newSessionCensusTick(flags, now)
+	tick := newSessionCensusTick(flags, now, supervisor, registry, heartbeats)
 	if tick == nil {
 		log.Printf("session census disabled (--session-census-interval=%s)", *flags.interval)
 		return
@@ -1093,11 +1098,12 @@ type sessionCensusDeps struct {
 // the interval disables it. Split out so the wiring is testable.
 func newSessionCensusTick(
 	flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
 ) *sessioncensus.Tick {
 	if *flags.interval <= 0 {
 		return nil
 	}
-	return newSessionCensusTickWith(flags, now, sessionCensusDeps{})
+	return newSessionCensusTickWith(flags, now, supervisor, registry, heartbeats, sessionCensusDeps{})
 }
 
 // newSessionCensusTickWith builds the production tick with optional overrides.
@@ -1109,6 +1115,9 @@ func newSessionCensusTick(
 func newSessionCensusTickWith(
 	flags sessionCensusFlags,
 	now libtime.CurrentDateTimeGetter,
+	supervisor pkg.ChildLister,
+	registry pkg.SessionRegistry,
+	heartbeats pkg.HeartbeatReader,
 	deps sessionCensusDeps,
 ) *sessioncensus.Tick {
 	tick := &sessioncensus.Tick{
@@ -1118,7 +1127,19 @@ func newSessionCensusTickWith(
 			Now:      now,
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
-		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		// The fleet family is read in-process from the Go flagged-rows source —
+		// no `python3 scripts/flagged-rows.py --json --no-pane` subprocess.
+		Fleet: &sessioncensus.FleetReader{
+			Now: now,
+			Rows: censusFleetRows{
+				Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+				Supervisor: supervisor,
+				Heartbeats: heartbeats,
+				Registry:   registry,
+				Now:        now,
+				Waits:      &censusWaitReader{now: now},
+			},
+		},
 		// The startup-kill counter reads the wrapper log incrementally: only the
 		// bytes appended since the previous tick are parsed, not the whole log.
 		KillsPath: expandHome("~/Library/Logs/claude-wrapper/stderr.log"),
@@ -1166,6 +1187,145 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	if deps.Buffer != nil {
 		tick.Buffer = deps.Buffer
 	}
+}
+
+// censusFleetRows reads the session census' fleet rows from the Go
+// flagged-rows source, so the census no longer execs scripts/flagged-rows.py.
+type censusFleetRows struct {
+	Client     pkg.VaultAPIClient
+	Supervisor pkg.ChildLister
+	Heartbeats pkg.HeartbeatReader
+	Registry   pkg.SessionRegistry
+	Now        libtime.CurrentDateTimeGetter
+	// Waits reads the declared-wait session-id set; nil uses a reader built for
+	// this call (the production wiring shares one across ticks).
+	Waits *censusWaitReader
+}
+
+// Rows reads the eligible flagged rows with the declared-wait park signal
+// wired, so a parked row classifies `parked` exactly as the Python classifier
+// did with --no-pane.
+//
+// A row carrying RowError — its own page could not be read — is skipped: the
+// source leaves its Branch empty, and the census classifier would reject the
+// empty branch as outside its state map, blanking the whole fleet family. The
+// Python classifier dropped unreadable pages too.
+//
+// A row that is unflagged or future-deferred is skipped as well: the retired
+// Python classifier's eligible() emitted only flagged, due rows for every kind
+// (`not flagged` / `deferred` were skipped), while the vault-api source also
+// returns unflagged in_progress goals/topics and running rows. Keeping the
+// filter here holds the published coverage metric to the same row population.
+func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
+	reader := c.Waits
+	if reader == nil {
+		reader = &censusWaitReader{now: c.Now}
+	}
+	parked := reader.wait(ctx)
+	rows, err := pkg.VaultAPIFlaggedRowsSource{
+		Client:     c.Client,
+		Supervisor: c.Supervisor,
+		Heartbeats: c.Heartbeats,
+		Registry:   c.Registry,
+		Now:        c.Now,
+		Parked:     func(sessionID string) bool { return parked[sessionID] },
+	}.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]pkg.FlaggedRow, 0, len(rows))
+	for _, row := range rows {
+		if row.RowError != "" {
+			continue
+		}
+		if !row.Flag || row.Deferred {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept, nil
+}
+
+// censusWaitReader reads the declared-wait session-id set for the census with
+// at most one read in flight. DeclaredWaitIDs takes no context and its cost
+// grows with the append-only attention logs, so a slow store must not stack one
+// abandoned reader per 60 s tick behind the fleet-rows bound: a caller arriving
+// while a read runs joins it instead of starting another, and on a context
+// deadline the last completed set is returned.
+type censusWaitReader struct {
+	// read returns the declared-wait session ids; nil uses
+	// declaredwait.DeclaredWaitIDs.
+	read func(declaredwait.Config) []string
+	// now supplies the clock for the config.
+	now libtime.CurrentDateTimeGetter
+
+	mu       sync.Mutex
+	ids      map[string]bool
+	inflight chan struct{}
+}
+
+// wait returns the declared-wait set. When ctx expires before the read
+// finishes it returns the last completed set (empty when none has completed)
+// rather than failing the whole fleet family.
+func (r *censusWaitReader) wait(ctx context.Context) map[string]bool {
+	r.mu.Lock()
+	if done := r.inflight; done != nil {
+		last := r.ids
+		r.mu.Unlock()
+		select {
+		case <-done:
+			return r.current()
+		case <-ctx.Done():
+			return orEmptySet(last)
+		}
+	}
+	done := make(chan struct{})
+	r.inflight = done
+	read := r.read
+	if read == nil {
+		read = declaredwait.DeclaredWaitIDs
+	}
+	cfg := declaredwait.Config{}
+	if r.now != nil {
+		cfg.Now = r.now.Now().Time()
+	}
+	go func() {
+		list := read(cfg)
+		ids := make(map[string]bool, len(list))
+		for _, sid := range list {
+			ids[sid] = true
+		}
+		r.mu.Lock()
+		r.ids = ids
+		r.inflight = nil
+		close(done)
+		r.mu.Unlock()
+	}()
+	r.mu.Unlock()
+	select {
+	case <-done:
+		return r.current()
+	case <-ctx.Done():
+		r.mu.Lock()
+		last := r.ids
+		r.mu.Unlock()
+		return orEmptySet(last)
+	}
+}
+
+// current returns the last completed set under the lock.
+func (r *censusWaitReader) current() map[string]bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return orEmptySet(r.ids)
+}
+
+// orEmptySet normalises a nil set to an empty map.
+func orEmptySet(ids map[string]bool) map[string]bool {
+	if ids == nil {
+		return map[string]bool{}
+	}
+	return ids
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.
