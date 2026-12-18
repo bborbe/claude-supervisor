@@ -507,9 +507,11 @@ func main() {
 	sequencer := pkg.NewSequencer(
 		supervisor, libtime.NewCurrentDateTime(), locks, 30*time.Minute)
 
+	registry := pkg.NewSessionRegistry("")
+	heartbeats := pkg.NewHeartbeatClient(*f.attentionURL, nil)
 	mux := newMux(
 		supervisor, sequencer, locks,
-		pkg.NewSessionRegistry(""), pkg.NewHeartbeatClient(*f.attentionURL, nil),
+		registry, heartbeats,
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
 		libtime.NewCurrentDateTime(),
@@ -524,7 +526,7 @@ func main() {
 		*f.listen,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
+	startDaemonJobs(ctx, supervisor, registry, heartbeats, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }

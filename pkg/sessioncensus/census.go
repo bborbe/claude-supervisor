@@ -6,7 +6,7 @@ package sessioncensus
 
 import "time"
 
-// Fleet is the coverage family, as `flagged-rows.py` classified it.
+// Fleet is the coverage family, as the Go flagged-rows classifier reported it.
 type Fleet struct {
 	// Counts is kind -> role -> state -> n. Every kind/role pair present is
 	// rendered with ALL five states, a missing state as 0: a zero-absent tick
