@@ -6,36 +6,30 @@ package sessioncensus
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
 
-// recordingRunner records the command it was given and returns a fixed result.
-type recordingRunner struct {
-	out []byte
-	err error
-	cmd Command
+// fakeFleetRows answers fixed rows or an error and records whether the read
+// carried a deadline.
+type fakeFleetRows struct {
+	rows        []pkg.FlaggedRow
+	err         error
+	sawDeadline bool
 }
 
-func (r *recordingRunner) Run(ctx context.Context, cmd Command) ([]byte, error) {
-	r.cmd = cmd
-	return r.out, r.err
-}
-
-// writeClassifier writes a script file whose body the parked guard accepts.
-func writeClassifier(body string) string {
-	path := filepath.Join(ginkgo.GinkgoT().TempDir(), "flagged-rows.py")
-	gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
-	return path
+func (f *fakeFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
+	_, f.sawDeadline = ctx.Deadline()
+	return f.rows, f.err
 }
 
 // writeTranscript creates <projects>/proj/<id>.jsonl with the given mtime.
@@ -47,16 +41,8 @@ func writeTranscript(projects, id string, mtime time.Time) {
 	gomega.Expect(os.Chtimes(path, mtime, mtime)).To(gomega.Succeed())
 }
 
-// marshalRows encodes rows as the classifier's payload.
-func marshalRows(rows []map[string]any) []byte {
-	out, err := json.Marshal(map[string]any{"rows": rows})
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	return out
-}
-
-var _ = ginkgo.Describe("fleet: the fleet family comes from flagged-rows.py", func() {
+var _ = ginkgo.Describe("fleet: the fleet family comes from the Go flagged-rows source", func() {
 	ctx := context.Background()
-	const parkedBody = `BRANCHES = {"parked": True}`
 
 	ginkgo.It("publishes every state including zero", func() {
 		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -67,21 +53,20 @@ var _ = ginkgo.Describe("fleet: the fleet family comes from flagged-rows.py", fu
 		writeTranscript(projects, "absent-b", now.Add(-200*time.Second))
 		writeTranscript(projects, "absent-c", now.Add(-50*time.Second))
 
-		runner := &recordingRunner{out: marshalRows([]map[string]any{
-			{"kind": "task", "role": "agent", "branch": "jump"},
-			{"kind": "task", "role": "agent", "branch": "resume", "session_id": "absent-a"},
-			{"kind": "task", "role": "agent", "branch": "create", "session_id": "absent-b"},
-			{"kind": "task", "role": "agent", "branch": "degraded"},
-			{"kind": "task", "role": "agent", "branch": "parked"},
-			{"kind": "task", "role": "agent", "branch": "held-owner-live"},
-			{"kind": "goal", "role": "manager", "branch": "jump"},
-			{"kind": "goal", "role": "manager", "branch": "resume", "session_id": "absent-c"},
-			{"kind": "topic", "role": "manager", "branch": "skip", "refused": []string{"manager-row"}},
-			{"kind": "topic", "role": "manager", "branch": "skip"},
-		})}
+		source := &fakeFleetRows{rows: []pkg.FlaggedRow{
+			{Kind: "task", Role: "agent", Branch: "jump"},
+			{Kind: "task", Role: "agent", Branch: "resume", SessionID: "absent-a"},
+			{Kind: "task", Role: "agent", Branch: "create", SessionID: "absent-b"},
+			{Kind: "task", Role: "agent", Branch: "degraded"},
+			{Kind: "task", Role: "agent", Branch: "parked"},
+			{Kind: "task", Role: "agent", Branch: "held-owner-live"},
+			{Kind: "goal", Role: "manager", Branch: "jump"},
+			{Kind: "goal", Role: "manager", Branch: "resume", SessionID: "absent-c"},
+			{Kind: "topic", Role: "manager", Branch: "skip", Refused: []string{"manager-row"}},
+			{Kind: "topic", Role: "manager", Branch: "skip"},
+		}}
 		reader := FleetReader{
-			Script:      writeClassifier(parkedBody),
-			Runner:      runner,
+			Rows:        source,
 			ProjectsDir: projects,
 			Now:         clock,
 		}
@@ -112,15 +97,12 @@ var _ = ginkgo.Describe("fleet: the fleet family comes from flagged-rows.py", fu
 			`claude_fleet_absent_age_seconds{role="manager",quantile="0.5"} 50`))
 	})
 
-	ginkgo.It("degrades to census_ok 0 when the classifier fails", func() {
-		stderr := "Traceback (most recent call last):\n  File \"x\", line 1\nFileNotFoundError: 'vault-cli'"
-		runner := &recordingRunner{err: errors.Errorf(
-			ctx, "run python3 failed: exit 1: %s", lastNonEmptyLine(stderr))}
-		reader := FleetReader{Script: writeClassifier(parkedBody), Runner: runner}
+	ginkgo.It("degrades to census_ok 0 when the rows source fails", func() {
+		source := &fakeFleetRows{err: errors.Errorf(ctx, "vault-api unavailable")}
+		reader := FleetReader{Rows: source}
 		_, _, err := reader.Read(ctx)
 		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("FileNotFoundError: 'vault-cli'"))
-		gomega.Expect(err.Error()).NotTo(gomega.ContainSubstring("Traceback"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("vault-api unavailable"))
 
 		text, renderErr := Render(ctx, Census{FleetErr: err.Error()})
 		gomega.Expect(renderErr).NotTo(gomega.HaveOccurred())
@@ -128,37 +110,26 @@ var _ = ginkgo.Describe("fleet: the fleet family comes from flagged-rows.py", fu
 		gomega.Expect(text).NotTo(gomega.ContainSubstring("claude_fleet_rows{"))
 	})
 
-	ginkgo.It("refuses a classifier that does not declare parked", func() {
-		path := writeClassifier("print('no branches here')")
-		reader := FleetReader{Script: path, Runner: &recordingRunner{out: marshalRows(nil)}}
-		_, _, err := reader.Read(ctx)
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring(path))
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("claude-supervisor plugin must be updated"))
-	})
-
 	ginkgo.It("refuses a branch outside the state map", func() {
-		runner := &recordingRunner{out: marshalRows([]map[string]any{
-			{"kind": "task", "role": "agent", "branch": "frobnicate"},
-		})}
-		reader := FleetReader{Script: writeClassifier(parkedBody), Runner: runner}
+		source := &fakeFleetRows{rows: []pkg.FlaggedRow{
+			{Kind: "task", Role: "agent", Branch: "frobnicate"},
+		}}
+		reader := FleetReader{Rows: source}
 		_, _, err := reader.Read(ctx)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("frobnicate"))
 	})
 
-	ginkgo.It("invokes the script with a fixed argv and a bound", func() {
-		runner := &recordingRunner{out: marshalRows(nil)}
-		reader := FleetReader{Script: writeClassifier(parkedBody), Runner: runner}
+	ginkgo.It("bounds the rows read and refuses a missing source", func() {
+		source := &fakeFleetRows{}
+		reader := FleetReader{Rows: source, Timeout: 3 * time.Second}
 		_, _, err := reader.Read(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(runner.cmd.Name).To(gomega.Equal("python3"))
-		gomega.Expect(runner.cmd.Args).To(gomega.HaveLen(3))
-		gomega.Expect(runner.cmd.Args[1:]).To(gomega.Equal([]string{"--json", "--no-pane"}))
-		gomega.Expect(runner.cmd.Timeout).To(gomega.Equal(DefaultFleetRowsTimeout))
-		pathEntry, ok := envValue(runner.cmd.Env, "PATH")
-		gomega.Expect(ok).To(gomega.BeTrue())
-		gomega.Expect(pathEntry).NotTo(gomega.BeEmpty())
+		gomega.Expect(source.sawDeadline).To(gomega.BeTrue())
+
+		_, _, err = (&FleetReader{}).Read(ctx)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no fleet rows source wired"))
 	})
 })
 
@@ -184,15 +155,4 @@ var _ = ginkgo.Describe("fleet: startup kills since local midnight", func() {
 // libtm converts a std time into libtime's DateTime.
 func libtm(value time.Time) libtime.DateTime {
 	return libtime.DateTime(value)
-}
-
-// envValue returns the value of key in env.
-func envValue(env []string, key string) (string, bool) {
-	prefix := key + "="
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			return strings.TrimPrefix(entry, prefix), true
-		}
-	}
-	return "", false
 }
