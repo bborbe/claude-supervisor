@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.546.0
 
 - refactor: **resolve-launcher reads page claims, role, launcher and manager_launcher from the vault-api row projection instead of parsing goal, topic and task pages off disk.** `Deps` gains `VaultAPI` (default `VaultAPIClientFromEnv`), `VaultAPIRow` gains `manager_launcher`, rows are listed once per kind with one audit log line per call, a vault-api outage refuses the resolution instead of answering as though no page claimed the session, and new tests pin client-over-disk (role and manager_launcher), metrics_sessions claims, outage, and the empty-row answer. Change set: `pkg/resolvelauncher/resolvelauncher.go`, `pkg/resolvelauncher/resolvelauncher_test.go`, `pkg/vaultapi_client.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
