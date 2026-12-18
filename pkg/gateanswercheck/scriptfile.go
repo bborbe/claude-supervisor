@@ -56,6 +56,7 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 	if depth > 8 {
 		return true
 	}
+	cmd = stripLineContinuations(cmd)
 	lex, err := permissiontier.Lex(cmd)
 	if err != nil {
 		return true
@@ -100,9 +101,6 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 	return false
 }
 
-// rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps
-// command wrappers while consuming their option operands. `force` reports a wrapper form that
-// must fail closed (`env -S`).
 func isPathQualifiedNonSystem(word string) bool {
 	if !strings.Contains(word, "/") {
 		return false
@@ -126,7 +124,8 @@ func dangerousEnvAssignment(token string) bool {
 	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE",
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
 		"DYLD_FRAMEWORK_PATH", "PATH", "NODE_OPTIONS", "PERL5OPT", "RUBYOPT",
-		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME":
+		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "EDITOR", "VISUAL", "GOFLAGS",
+		"MAKEFLAGS", "MFLAGS", "LESSOPEN", "LESSCLOSE", "PAGER", "BROWSER":
 		return true
 	}
 	upper := strings.ToUpper(key)
@@ -150,6 +149,46 @@ func stripKeywords(tokens []string) ([]string, bool) {
 	return tokens, false
 }
 
+// stripLineContinuations removes shell backslash-newline continuations outside single quotes,
+// so a quoted `$\<newline>(...)` becomes the command substitution the shell actually runs.
+func stripLineContinuations(cmd string) string {
+	runes := []rune(cmd)
+	var out strings.Builder
+	out.Grow(len(cmd))
+	var quote rune
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if quote == '\'' {
+			out.WriteRune(r)
+			if r == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		if r == '\\' && i+1 < len(runes) {
+			if runes[i+1] == '\n' {
+				i++
+				continue
+			}
+			if runes[i+1] == '\r' && i+2 < len(runes) && runes[i+2] == '\n' {
+				i += 2
+				continue
+			}
+		}
+		if quote == 0 && (r == '\'' || r == '"') {
+			quote = r
+		} else if quote == '"' && r == '"' {
+			quote = 0
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+// rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps
+// command wrappers while consuming their option operands. `force` reports a wrapper form that
+// must fail closed (`env -S`).
+//
 //nolint:funlen,gocognit,nestif,maintidx,gocyclo // one linear shell-token pass; splitting would scatter the redirect and option tables
 func rawSegmentArgv(segment string) ([]string, bool) {
 	tokens := splitShellWords(segment)
