@@ -67,7 +67,8 @@ def main():
             "stdout": proc.stdout,
         })
     print(json.dumps(out, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
