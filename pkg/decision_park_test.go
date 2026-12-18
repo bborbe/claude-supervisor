@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +67,60 @@ var _ = ginkgo.Describe("DecisionParkDecider", func() {
 		}
 	})
 
+	ginkgo.It("takes the client's row over a disagreeing page on disk", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(root, "vault")
+		tasksDir := filepath.Join(vault, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(tasksDir, "A Row.md"),
+			[]byte("---\nclaude_session_id: disk-sid\napproved_at: 2026-11-06T00:00:00Z\nstatus: in_progress\n---\n"),
+			0o600)).To(gomega.Succeed())
+		projects := filepath.Join(root, "projects")
+		gomega.Expect(os.MkdirAll(filepath.Join(projects, "-Users-someone-vault"), 0o750)).To(gomega.Succeed())
+		writeDecisionParkTranscript(projects, "client-sid", "2026-11-01T00:00:00Z")
+		decider := &DecisionParkDecider{
+			VaultPath: vault,
+			Vault:     "vault",
+			Rows: decisionParkFakeRows{rows: []VaultAPIRow{{
+				Title: "A Row", Status: "in_progress", SessionID: "client-sid",
+				ApprovedAt: "2026-11-06T00:00:00Z",
+			}}},
+			TranscriptDir: projects,
+			Now:           func() time.Time { return time.Unix(1800000000, 0) },
+			Session: func(context.Context, string) (string, error) {
+				return "ABSENT", nil
+			},
+		}
+		readings := decider.Decide(context.Background())
+		gomega.Expect(readings.OK).To(gomega.BeTrue())
+		gomega.Expect(readings.Rows).To(gomega.HaveLen(1))
+		gomega.Expect(readings.Rows[0].SessionID).To(gomega.Equal("client-sid"))
+	})
+
+	ginkgo.It("reports a vault-api outage as not ok, never an empty result", func() {
+		decider := &DecisionParkDecider{
+			VaultPath: ginkgo.GinkgoT().TempDir(),
+			Vault:     "vault",
+			Rows:      decisionParkFakeRows{err: stderrors.New("vault-api down")},
+		}
+		readings := decider.Decide(context.Background())
+		gomega.Expect(readings.OK).To(gomega.BeFalse())
+		gomega.Expect(readings.Reason).To(gomega.ContainSubstring("task rows unreadable"))
+		gomega.Expect(readings.Rows).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("answers an empty vault as no candidates, not an error", func() {
+		decider := &DecisionParkDecider{
+			VaultPath: ginkgo.GinkgoT().TempDir(),
+			Vault:     "vault",
+			Rows:      decisionParkFakeRows{},
+		}
+		readings := decider.Decide(context.Background())
+		gomega.Expect(readings.OK).To(gomega.BeTrue())
+		gomega.Expect(readings.Candidates).To(gomega.Equal(0))
+		gomega.Expect(readings.Rows).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("derives the .decision path from the digest stem and refuses a non-digest", func() {
 		ctx := context.Background()
 		path, err := DecisionParkDecisionPath(ctx, "/state/handback/2026-11-13T00-15Z.digest")
@@ -101,22 +156,62 @@ var _ = ginkgo.Describe("DecisionParkDecider", func() {
 	})
 })
 
+// decisionParkFakeRows serves fixed typed task rows for the decider.
+type decisionParkFakeRows struct {
+	rows []VaultAPIRow
+	err  error
+}
+
+func (f decisionParkFakeRows) ListVault(context.Context, string, string) ([]VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.rows, nil
+}
+
+func (f decisionParkFakeRows) Page(context.Context, string, string, string) (VaultAPIPage, error) {
+	return VaultAPIPage{}, nil
+}
+
+// decisionParkRowFromFixture projects one captured fixture page's frontmatter
+// onto the typed row vault-api serves, test-side only.
+func decisionParkRowFromFixture(name string, fm map[string]string) VaultAPIRow {
+	row := VaultAPIRow{Title: name, Path: "25 Tasks/" + name + ".md"}
+	for key, value := range fm {
+		switch key {
+		case "status":
+			row.Status = value
+		case "claude_session_id":
+			row.SessionID = value
+		case "approved_at":
+			row.ApprovedAt = value
+		case "reapproved_at":
+			row.ReapprovedAt = value
+		case "completed_date":
+			row.CompletedDate = value
+		case "blocked_by":
+			row.BlockedBy = []string{value}
+		}
+	}
+	return row
+}
+
 // replayDecisionPark builds a temp vault from one captured case and runs the Go
-// decider over it.
+// decider over the fixture's typed rows.
 func replayDecisionPark(c decisionParkCase, now float64) DecisionParkReadings {
 	root := ginkgo.GinkgoT().TempDir()
 	vault := filepath.Join(root, "vault")
-	tasks := filepath.Join(vault, "25 Tasks")
 	projects := filepath.Join(root, "projects")
 	store := filepath.Join(root, "store")
-	for _, dir := range []string{tasks, filepath.Join(projects, "-Users-someone-vault"), store} {
+	for _, dir := range []string{filepath.Join(projects, "-Users-someone-vault"), store} {
 		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
 	}
+	rows := make([]VaultAPIRow, 0, len(c.Case.Tasks)+len(c.Case.Deps))
 	for name, fm := range c.Case.Tasks {
-		writeDecisionParkTask(tasks, name, fm)
+		rows = append(rows, decisionParkRowFromFixture(name, fm))
 	}
 	for name, fm := range c.Case.Deps {
-		writeDecisionParkTask(tasks, name, fm)
+		rows = append(rows, decisionParkRowFromFixture(name, fm))
 	}
 	for sid, last := range c.Case.Transcripts {
 		writeDecisionParkTranscript(projects, sid, last)
@@ -130,14 +225,15 @@ func replayDecisionPark(c decisionParkCase, now float64) DecisionParkReadings {
 			gomega.Expect(seed.RecordResume(ctx, "sid-1")).To(gomega.Succeed())
 		}
 	}
-	tasksDir := tasks
+	var rowSource VaultScopedTaskLister = decisionParkFakeRows{rows: rows}
 	if c.Case.MissingTasksDir {
-		tasksDir = filepath.Join(root, "nope")
+		rowSource = decisionParkFakeRows{err: stderrors.New("vault-api down")}
 	}
 	verdicts := c.Case.Verdicts
 	decider := &DecisionParkDecider{
 		VaultPath:     vault,
-		TasksDir:      tasksDir,
+		Vault:         "vault",
+		Rows:          rowSource,
 		ResumesDir:    store,
 		TranscriptDir: projects,
 		Now:           func() time.Time { return time.Unix(int64(now), 0) },
@@ -149,16 +245,6 @@ func replayDecisionPark(c decisionParkCase, now float64) DecisionParkReadings {
 		},
 	}
 	return decider.Decide(ctx)
-}
-
-func writeDecisionParkTask(dir, name string, fm map[string]string) {
-	var builder strings.Builder
-	builder.WriteString("---\n")
-	for key, value := range fm {
-		builder.WriteString(key + ": " + value + "\n")
-	}
-	builder.WriteString("---\n\n# Impact\n")
-	gomega.Expect(os.WriteFile(filepath.Join(dir, name+".md"), []byte(builder.String()), 0o600)).To(gomega.Succeed())
 }
 
 func writeDecisionParkTranscript(projects, sid, last string) {
