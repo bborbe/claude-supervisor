@@ -294,7 +294,7 @@ func tokensMentionScript(tokens []string) bool {
 			return true
 		}
 		if strings.HasPrefix(token, "./") || strings.HasPrefix(token, "../") || strings.HasPrefix(token, "~/") ||
-			scriptExtRe.MatchString(token) {
+			strings.HasPrefix(token, "/") || scriptExtRe.MatchString(token) {
 			return true
 		}
 	}
@@ -379,19 +379,42 @@ func wrapperShortOperandLetters(head string) string {
 }
 
 func wrapperOperandOption(head, option string) bool {
+	var longs []string
 	switch head {
 	case "env":
-		return option == "-u" || option == "--unset" || option == "-C" || option == "--chdir" || option == "-S" || option == "--split-string"
+		longs = []string{"--unset", "--chdir", "--split-string", "--argv0"}
+		if option == "-u" || option == "-C" || option == "-S" {
+			return true
+		}
 	case "nice":
-		return option == "-n" || option == "--adjustment"
+		longs = []string{"--adjustment"}
+		if option == "-n" {
+			return true
+		}
 	case "timeout":
-		return option == "-s" || option == "--signal" || option == "-k" || option == "--kill-after"
+		longs = []string{"--signal", "--kill-after"}
+		if option == "-s" || option == "-k" {
+			return true
+		}
 	case "time":
-		return option == "-o" || option == "--output" || option == "-f" || option == "--format"
+		longs = []string{"--output", "--format"}
+		if option == "-o" || option == "-f" {
+			return true
+		}
 	case "stdbuf":
-		return option == "-i" || option == "-o" || option == "-e" || option == "--input" || option == "--output" || option == "--error"
+		longs = []string{"--input", "--output", "--error"}
+		if option == "-i" || option == "-o" || option == "-e" {
+			return true
+		}
 	case "exec":
 		return option == "-a"
+	}
+	if strings.HasPrefix(option, "--") && len(option) > 2 {
+		for _, full := range longs {
+			if strings.HasPrefix(full, option) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -518,8 +541,10 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			if strings.Contains(setting, "!") || strings.HasPrefix(lowerKey, "alias.") ||
 				tokensMentionScript(splitShellWords(setting)) ||
 				lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
-				lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
-				strings.Contains(lowerKey, ".command") || strings.HasPrefix(lowerKey, "filter.") {
+				lowerKey == "core.hookspath" || lowerKey == "core.sshcommand" || lowerKey == "sequence.editor" ||
+				lowerKey == "gpg.program" || lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
+				strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd") ||
+				strings.HasPrefix(lowerKey, "filter.") {
 				return true
 			}
 		}

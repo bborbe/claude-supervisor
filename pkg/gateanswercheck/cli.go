@@ -241,18 +241,7 @@ func loadInputs(ctx context.Context, selfID string) inputs {
 }
 
 func loadScope(ctx context.Context, selfID string) *sessionscope.Scope {
-	root := obsidianRoot()
-	var paths []string
-	if os.Getenv("OBSIDIAN_DIR") != "" || os.Getenv("SUPERVISOR_VAULTS_ROOT") != "" {
-		if entries, err := os.ReadDir(root); err == nil {
-			for _, entry := range entries {
-				if entry.IsDir() {
-					paths = append(paths, filepath.Join(root, entry.Name()))
-				}
-			}
-		}
-	}
-	return sessionscope.Load(ctx, selfID, paths, sessionscope.LoadOptions{VaultsRoot: root})
+	return sessionscope.Load(ctx, selfID, nil, sessionscope.LoadOptions{VaultsRoot: obsidianRoot()})
 }
 
 func envOr(key, fallback string) string {
