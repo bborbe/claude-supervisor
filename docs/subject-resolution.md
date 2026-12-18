@@ -135,7 +135,7 @@ The branch line follows it, exactly as in the siblings: `Branch: <goal|topic> (<
 | `/supervisor:topic-status` | yes | **not required** — read-only inspection must reach a `planning` subject |
 | `/supervisor:topic-verify` | yes | **not required** — it *is* the pre-execution check |
 
-⚠️ **This is not § *Reconcile the subject's status*'s write-scope table** — that one governs writes and is parsed by `scripts/check-subject-write-scope.py`; this one governs arming. Keep the verdict cells as `**required**` / `**not required**`, never `**yes**` / `**no**`, so the write-scope parser cannot read these rows as a second copy of its own table.
+⚠️ **This is not § *Reconcile the subject's status*'s write-scope table** — that one governs writes and is parsed by `claude-wrapper check subject-write-scope`; this one governs arming. Keep the verdict cells as `**required**` / `**not required**`, never `**yes**` / `**no**`, so the write-scope parser cannot read these rows as a second copy of its own table.
 
 ⚠️ **The `*-verify` pair is excluded by definition, not by oversight** — they are the commands that *produce* the readiness a `planning → execution` flip needs, so gating them on `execution` would make the gate unreachable. ⚠️ **The `*-status` pair is excluded by its own read-only contract**, the same carve-out § *Reconcile the subject's status* records: the operator's first move on a refusal is to look at the page.
 

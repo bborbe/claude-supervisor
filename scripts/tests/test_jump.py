@@ -214,7 +214,7 @@ class JumpTransportTest(unittest.TestCase):
         """`None` from the transport refuses, and says the READ failed."""
         rc, out, err = self.run_jump(None)
         self.assertEqual(1, rc)
-        self.assertIn("wezterm cli list` unreadable", err)
+        self.assertIn("`pane list` unreadable", err)
         self.assertEqual("", out)
 
     def test_healthy_transport_with_panes_is_unchanged(self):
@@ -239,6 +239,49 @@ class JumpTransportTest(unittest.TestCase):
         broken, empty = self.run_jump(None), self.run_jump({})
         self.assertNotEqual(broken[0], empty[0])
         self.assertNotEqual(broken[2], empty[2])
+
+
+class JumpWrapperRouteTest(unittest.TestCase):
+    """The converted wrapper paths: pane listing, activate-tab and loopback validation."""
+
+    def test_wezterm_panes_reads_the_wrapper_route(self):
+        body = ('{"panes": [{"pane_id": 5, "tab_id": 1, "window_id": 0, '
+                '"title": "Session", "tty_name": "/dev/ttys001", "is_active": true}]}')
+        with mock.patch.object(jmp, "_wrapper_get", lambda *_a, **_k: (200, body)):
+            panes = jmp.wezterm_panes()
+        self.assertIn("5", panes)
+        self.assertEqual(panes["5"]["tab_id"], 1)
+
+    def test_wezterm_panes_is_none_on_a_non_200(self):
+        with mock.patch.object(jmp, "_wrapper_get", lambda *_a, **_k: (500, "")):
+            self.assertIsNone(jmp.wezterm_panes())
+
+    def test_activate_tab_falls_back_to_the_wrapper_route(self):
+        seen = []
+
+        def fake_post(path, body=None, timeout=None):
+            seen.append(path)
+            return 200, '{"status":"activated"}'
+
+        with mock.patch.object(jmp, "_wrapper_post", fake_post):
+            rc = jmp.activate_tab(7, {7: {"window_id": 0, "title": "t", "pane_ids": ["5"]}},
+                                  False, None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, ["/api/1.0/tabs/7/activate"])
+
+    def test_activate_tab_returns_nonzero_on_route_failure(self):
+        with mock.patch.object(jmp, "_wrapper_post", lambda *_a, **_k: (404, "")):
+            rc = jmp.activate_tab(7, {7: {"window_id": 0, "title": "t", "pane_ids": ["5"]}},
+                                  False, None)
+        self.assertEqual(rc, 1)
+
+    def test_wrapper_base_accepts_loopback_and_rejects_remote(self):
+        with mock.patch.dict(os.environ, {"SUPERVISOR_WRAPPER_URL": "http://127.0.0.1:19999"}):
+            self.assertEqual(jmp._wrapper_base(), "http://127.0.0.1:19999")
+        with mock.patch.dict(os.environ, {"SUPERVISOR_WRAPPER_URL": "http://evil.example:18090"}):
+            self.assertEqual(jmp._wrapper_base(), "http://localhost:18090")
+        with mock.patch.dict(os.environ, {"SUPERVISOR_WRAPPER_URL": "not-a-url"}):
+            self.assertEqual(jmp._wrapper_base(), "http://localhost:18090")
 
 
 if __name__ == "__main__":
