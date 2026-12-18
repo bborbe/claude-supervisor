@@ -1,0 +1,13 @@
+⌛ 3 unapproved · 2 group(s) · read-only, nothing written
+
+▸ Alpha (2)
+  • A task
+    [V] why a
+  • B task
+    [V] why b
+
+▸ Beta (1)
+  • C task
+    [W] why c
+
+⚠️ skipped 2: skip one; skip two

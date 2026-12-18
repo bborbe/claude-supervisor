@@ -12,10 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
+	"github.com/bborbe/claude-supervisor/pkg/sessionactivity"
 	"github.com/bborbe/errors"
 )
 
@@ -47,59 +48,47 @@ type activityPayload struct {
 	} `json:"sessions"`
 }
 
-// ActivityReader runs `session-activity.py --json` and decodes its payload.
+// ActivityReader reads the session-activity census in-process and decodes its
+// JSON payload.
+//
+// It is in-process: the classifier lives in pkg/sessionactivity, the port of
+// the installed session-activity script, so no interpreter starts on the census
+// path and no argv or timeout can drift from the fleet's rule.
 type ActivityReader struct {
-	// Script is the installed probe; empty resolves
-	// ~/.local/bin/session-activity.py. The installed copy is the one the
-	// fleet's own install step keeps in sync.
-	Script string
-	// Python is the interpreter, default "python3".
-	Python  string
-	Runner  CommandRunner
+	// WindowMin is the activity window in minutes; 0 means 15.
+	WindowMin int
+	// Collect produces the JSON payload; nil runs the sessionactivity
+	// production collector in-process.
+	Collect func(ctx context.Context, windowMin int) ([]byte, error)
+	// Timeout bounds the read; 0 means DefaultActivityTimeout.
 	Timeout time.Duration
 }
 
 // Read runs the probe once.
 func (r ActivityReader) Read(ctx context.Context) (Activity, error) {
-	script, err := r.resolveScript(ctx)
-	if err != nil {
-		return Activity{}, err
-	}
-	python := r.Python
-	if python == "" {
-		python = "python3"
-	}
-	runner := r.Runner
-	if runner == nil {
-		runner = ExecCommandRunner{}
+	windowMin := r.WindowMin
+	if windowMin == 0 {
+		windowMin = sessionactivity.DefaultWindowMin
 	}
 	timeout := r.Timeout
 	if timeout == 0 {
 		timeout = DefaultActivityTimeout
 	}
-	// `--json` is load-bearing: without it the probe prints a human table and
-	// the decode fails, turning a healthy fleet into a failed run.
-	out, err := runner.Run(ctx, Command{
-		Name:    python,
-		Args:    []string{script, "--json"},
-		Timeout: timeout,
-	})
+	collect := r.Collect
+	if collect == nil {
+		collect = func(ctx context.Context, windowMin int) ([]byte, error) {
+			return sessionactivity.JSON(ctx, windowMin, sessionactivity.DefaultConfig())
+		}
+	}
+	readCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// The payload is the JSON form: the decoder below reads the same keys the
+	// Python's `--json` printed.
+	out, err := collect(readCtx, windowMin)
 	if err != nil {
 		return Activity{}, errors.Wrap(ctx, err, "run session-activity")
 	}
 	return decodeActivity(ctx, out)
-}
-
-// resolveScript resolves the activity probe's path.
-func (r ActivityReader) resolveScript(ctx context.Context) (string, error) {
-	if r.Script != "" {
-		return r.Script, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "resolve session-activity.py")
-	}
-	return filepath.Join(home, ".local", "bin", "session-activity.py"), nil
 }
 
 // decodeActivity decodes the probe payload, naming the first 200 bytes of
@@ -170,74 +159,52 @@ func (DailyExecRunner) Run(ctx context.Context, name string, args ...string) ([]
 	return stdout.Bytes(), -1, err
 }
 
-// CloserReader asks the fleet's own closer classifier about one session.
-// Re-deriving its rule here is forbidden: a second classifier drifts from the
-// one the fleet reaps on.
+// CloserReader answers the fleet's own closer question about one session.
+//
+// It is in-process: the classifier lives in pkg/reapcloser, the port of
+// scripts/reap-closer.py, so no interpreter starts per session and no argv or
+// timeout can drift from the fleet's rule. Re-deriving the rule here stays
+// forbidden — a second classifier drifts from the one the fleet reaps on.
 type CloserReader struct {
-	// Script is reap-closer.py; empty resolves
-	// <marketplace>/claude-supervisor/scripts/reap-closer.py via
-	// defaultPluginDir, which this package already has.
-	Script  string
-	Python  string
-	Runner  DailyExitRunner
-	Timeout time.Duration
+	// ProjectsDir is the transcript root. Empty means ~/.claude/projects.
+	ProjectsDir string
 }
 
-// Verdict returns the classifier's exit code and its own text for one session.
-// An exit outside 0..3 folds to CloserUnreadable and its text falls back to
-// "reap-closer exit <n>" when the classifier printed nothing.
-func (r CloserReader) Verdict(ctx context.Context, sessionID string) (int, string, error) {
-	script, err := r.resolveScript(ctx)
-	if err != nil {
-		return CloserUnreadable, "", err
+// Verdict returns the classifier's verdict code and its own text for one session.
+//
+// The codes are the reference's own vocabulary: 0 closed, 1 open, 2 unreadable,
+// 3 parked. A PARKED verdict is a successful classification, not an error.
+func (r CloserReader) Verdict(_ context.Context, sessionID string) (int, string, error) {
+	projectsDir := r.ProjectsDir
+	if projectsDir == "" {
+		projectsDir = defaultProjectsDir()
 	}
-	python := r.Python
-	if python == "" {
-		python = "python3"
-	}
-	runner := r.Runner
-	if runner == nil {
-		runner = DailyExecRunner{}
-	}
-	timeout := r.Timeout
-	if timeout == 0 {
-		timeout = DefaultCloserTimeout
-	}
-	// The bound must be owned here, not inherited from the runner: a
-	// context-kill is an *exec.ExitError with ExitCode() == -1, which the
-	// runner reports as (-1, nil) — an exit code, not an error. Checking the
-	// run context after Run turns that into a failed run instead.
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	out, exitCode, err := runner.Run(runCtx, python, script, sessionID)
-	if err != nil {
-		return CloserUnreadable, "", errors.Wrapf(ctx, err, "run reap-closer %s", sessionID)
-	}
-	if runCtx.Err() != nil {
-		return CloserUnreadable, "", errors.Wrapf(
-			ctx, runCtx.Err(), "reap-closer %s exceeded %s", sessionID, timeout)
-	}
-	originalExit := exitCode
-	if exitCode < CloserClosed || exitCode > CloserParked {
-		exitCode = CloserUnreadable
-	}
-	text := strings.TrimSpace(string(out))
-	if text == "" {
-		text = "reap-closer exit " + strconv.Itoa(originalExit)
-	}
-	return exitCode, text, nil
+	verdict, text := reapcloser.Classify(sessionID, projectsDir)
+	return closerCode(verdict), text, nil
 }
 
-// resolveScript resolves the closer classifier's path.
-func (r CloserReader) resolveScript(ctx context.Context) (string, error) {
-	if r.Script != "" {
-		return r.Script, nil
+// closerCode maps a verdict to the reference's exit code.
+func closerCode(verdict string) int {
+	switch verdict {
+	case reapcloser.Closed:
+		return CloserClosed
+	case reapcloser.Open:
+		return CloserOpen
+	case reapcloser.Parked:
+		return CloserParked
+	default:
+		return CloserUnreadable
 	}
-	marketplaceDir := defaultPluginDir("marketplaces", "")
-	if marketplaceDir == "" {
-		return "", errors.Errorf(ctx, "resolve reap-closer.py: home directory unavailable")
+}
+
+// defaultProjectsDir is the transcript root the reference reads when
+// REAP_CLOSER_PROJECTS_DIR is unset.
+func defaultProjectsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
 	}
-	return filepath.Join(marketplaceDir, "scripts", "reap-closer.py"), nil
+	return filepath.Join(home, ".claude", "projects")
 }
 
 // ParkedReason returns the reason a live idle session is NOT closable, or ""

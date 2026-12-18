@@ -98,6 +98,7 @@ def load_sibling(filename):
 
 close_worker = load_sibling("close-worker.py")
 precheck = load_sibling("restart-precheck.py")
+store_tls = load_sibling("store-tls.py")
 # The owning-pid rule lives beside `find_target` so the three close verbs share one
 # implementation instead of three drifting copies.
 restart_worker = load_sibling("restart-worker.py")
@@ -132,7 +133,7 @@ _UNSET = object()
 EXIT_DEADLINE = 8.0
 
 WRAPPER_URL = os.environ.get("SUPERVISOR_WRAPPER_URL") or "http://localhost:18090"
-#: The attention store — **the repo's own name for it**, not a second one. `session-liveness.py`,
+#: The attention store — **the repo's own name for it**, not a second one. `liveness-oracle.py`,
 #: `attention-ask.py`, `restart-precheck.py` and `server/config.mjs` all resolve it from
 #: `ATTENTION_STORE_URL` (the server additionally honours `SUPERVISOR_ATTENTION_STORE`), and
 #: the rule in `server/config.mjs` is explicit: an operator who moves the store must not have
@@ -371,7 +372,9 @@ def process_start(pid):
 def fetch_json(url, timeout=3):
     """The parsed JSON at `url`, or None when it cannot be read."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(
+            url, timeout=timeout, context=store_tls._ssl_context()
+        ) as response:
             return json.load(response)
     except Exception:
         return None
@@ -517,7 +520,7 @@ def transcript_path(cwd, session_id, projects_dir=None):
     ⚠️ **Both `/` and `.` munge to `-`.** Claude Code escapes the cwd that way, so a
     checkout under `github.com` lands in `-repos-github-com-…`; escaping only `/` derived
     a path that never exists, and the success assertion then reported `transcript MISSING`
-    for a reap that worked. The same formula is in `manager-menu-guard.py`.
+    for a reap that worked. The same formula is in `manager-menu-guard`.
     """
     escaped = (cwd or "").replace("/", "-").replace(".", "-")
     return os.path.join(projects_dir or PROJECTS_DIR, escaped, f"{session_id}.jsonl")
@@ -723,7 +726,7 @@ def main(argv=None):
     elif not session_ids:
         parser.error("pass at least one session id, or --all")
 
-    today = close_worker.defer_date.as_now()
+    today = close_worker.leaf_port.as_now()
     exit_code = 0
 
     for session_id in session_ids:

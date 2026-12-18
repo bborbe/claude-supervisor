@@ -24,17 +24,17 @@ package fleetsessions
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // probeDirs is probed only for vaults absent from the vault-cli config (e.g. the
@@ -106,19 +106,39 @@ type Config struct {
 
 // BuildTaskIndex walks every vault once and returns the titles and meta indexes.
 func BuildTaskIndex(ctx context.Context, cfg Config) Index {
+	return buildTaskIndexFrom(listPageFiles(ctx, cfg))
+}
+
+// pageState is the parsed state of one stamped page. Its strings are copies of
+// the read buffer, never substrings of it, so the page's full text can be freed.
+type pageState struct {
+	Status    string
+	Phase     string
+	OpenBoxes int
+	DeferDate string
+}
+
+// buildTaskIndexFrom builds the index from an already-listed page set, so the
+// cache can build from the very pages it fingerprinted.
+func buildTaskIndexFrom(pages []pageFile) Index {
 	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
-	for _, stamp := range walkTaskStamps(ctx, cfg) {
-		index.Titles[stamp.SessionID] = append(index.Titles[stamp.SessionID], stamp.Title)
-		if _, seen := index.Meta[stamp.SessionID]; seen {
+	for _, file := range pages {
+		sessionID, state, ok := readStamped(file.path)
+		if !ok {
 			continue
 		}
-		index.Meta[stamp.SessionID] = TaskMeta{
-			Title:     stamp.Title,
-			Path:      stamp.Path,
-			Status:    firstSubmatch(taskStatusRe, stamp.Text),
-			Phase:     firstSubmatch(taskPhaseRe, stamp.Text),
-			OpenBoxes: len(openBoxRe.FindAllStringIndex(stamp.Text, -1)),
-			DeferDate: unquote(firstSubmatch(taskDeferRe, stamp.Text)),
+		title := strings.TrimSuffix(file.name, ".md")
+		index.Titles[sessionID] = append(index.Titles[sessionID], title)
+		if _, seen := index.Meta[sessionID]; seen {
+			continue
+		}
+		index.Meta[sessionID] = TaskMeta{
+			Title:     title,
+			Path:      file.path,
+			Status:    state.Status,
+			Phase:     state.Phase,
+			OpenBoxes: state.OpenBoxes,
+			DeferDate: state.DeferDate,
 		}
 	}
 	return index
@@ -138,30 +158,36 @@ func HumanAge(seconds float64) string {
 	}
 }
 
-// stamp is one page carrying a session stamp.
-type stamp struct {
-	SessionID string
-	Title     string
-	Path      string
-	Text      string
+// pageFile is one candidate page the walk reads.
+type pageFile struct {
+	path    string
+	name    string
+	size    int64
+	modTime time.Time
 }
 
-// walkTaskStamps yields every (session id, page, text) a vault task or goal file
-// stamps.
-func walkTaskStamps(ctx context.Context, cfg Config) []stamp {
+// listPageFiles lists every markdown page in every vault's tasks and goals
+// directories, with its stat. It is the single enumeration shared by the stamp
+// walk and the cache fingerprint, so the two can never disagree about which
+// files the index is built from. It stops early when ctx is done.
+//
+// ⚠️ An unreadable vault is not an empty one, and it must not be fatal — see the
+// package note.
+func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 	root := obsidianDir(cfg.ObsidianDir)
 	if !isDir(root) {
 		return nil
 	}
 	vaults, err := os.ReadDir(root)
 	if err != nil {
-		// ⚠️ An unreadable vault is not an empty one, and it must not be fatal — see
-		// the package note.
 		return nil
 	}
 	known := readVaultDirs(ctx, cfg)
-	out := make([]stamp, 0, 64)
+	out := make([]pageFile, 0, 64)
 	for _, vault := range vaults {
+		if ctx.Err() != nil {
+			return out
+		}
 		vaultPath := filepath.Join(root, vault.Name())
 		if !isDir(vaultPath) {
 			continue
@@ -171,6 +197,9 @@ func walkTaskStamps(ctx context.Context, cfg Config) []stamp {
 			subs = probeDirs
 		}
 		for _, sub := range subs {
+			if ctx.Err() != nil {
+				return out
+			}
 			dir := filepath.Join(vaultPath, sub)
 			if !isDir(dir) {
 				continue
@@ -179,67 +208,86 @@ func walkTaskStamps(ctx context.Context, cfg Config) []stamp {
 			if err != nil {
 				continue
 			}
-			names := make([]string, 0, len(entries))
+			files := make([]pageFile, 0, len(entries))
 			for _, entry := range entries {
 				if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
 					continue
 				}
-				names = append(names, entry.Name())
+				path := filepath.Join(dir, entry.Name())
+				// Stat follows a symlinked page to the file readStamped opens, so a
+				// changed target moves the fingerprint.
+				info, err := os.Stat(path)
+				if err != nil || info.IsDir() {
+					continue
+				}
+				files = append(files, pageFile{
+					path:    path,
+					name:    entry.Name(),
+					size:    info.Size(),
+					modTime: info.ModTime(),
+				})
 			}
 			// Sorted so a walk is reproducible; the Python's glob order was the
 			// directory's own, which is stable enough on APFS but not contractual.
-			sort.Strings(names)
-			for _, name := range names {
-				path := filepath.Join(dir, name)
-				sessionID, text, ok := readStamped(path)
-				if !ok {
-					continue
-				}
-				out = append(out, stamp{
-					SessionID: sessionID,
-					Title:     strings.TrimSuffix(name, ".md"),
-					Path:      path,
-					Text:      text,
-				})
-			}
+			sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+			out = append(out, files...)
 		}
 	}
 	return out
 }
 
-// readStamped returns a page's stamp, its full text, and whether it is stamped.
+// readStamped returns a page's stamp, its parsed state, and whether it is stamped.
 //
-// Head first, whole file only when stamped.
-func readStamped(path string) (sessionID, text string, ok bool) {
+// Head first, whole file only when stamped. The regexes run over bytes and every
+// retained capture is copied with string([]byte), so no TaskMeta field pins the
+// page's full text in the heap.
+func readStamped(path string) (sessionID string, state pageState, ok bool) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", "", false
+		return "", pageState{}, false
 	}
 	defer func() { _ = file.Close() }()
 	head := make([]byte, headBytes)
 	read, err := io.ReadFull(file, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", "", false
+		return "", pageState{}, false
 	}
 	head = head[:read]
 	match := stampRe.FindSubmatch(head)
 	if match == nil {
-		return "", "", false
+		return "", pageState{}, false
 	}
 	rest, err := io.ReadAll(file)
 	if err != nil {
-		return "", "", false
+		return "", pageState{}, false
 	}
-	return string(match[1]), string(head) + string(rest), true
+	buf := make([]byte, 0, read+len(rest))
+	buf = append(buf, head...)
+	buf = append(buf, rest...)
+	return string(match[1]), parsePageState(buf), true
+}
+
+// parsePageState scans one stamped page's bytes for its frontmatter state and
+// open boxes. Every returned string is copied out of buf.
+func parsePageState(buf []byte) pageState {
+	return pageState{
+		Status:    firstBytesSubmatch(taskStatusRe, buf),
+		Phase:     firstBytesSubmatch(taskPhaseRe, buf),
+		OpenBoxes: len(openBoxRe.FindAllIndex(buf, -1)),
+		DeferDate: unquote(firstBytesSubmatch(taskDeferRe, buf)),
+	}
 }
 
 // readVaultDirs returns vault path → its [tasks dir, goals dir] subdirectories, read
-// from vault-cli's config.
+// from vault-api.
 //
-// vault-cli's config is the single source of truth for where each vault keeps its
+// The configured set is the single source of truth for where each vault keeps its
 // tasks and goals, so a vault folder rename needs no edit here. Vaults missing from
 // the config fall back to probeDirs. Any failure returns an empty map so the caller
 // degrades to probing rather than losing the work map entirely.
+//
+// It reads vault-api in process — never a `vault-cli config list` subprocess: this
+// runs inside the daemon, which starts no vault-cli process.
 func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
 	if cfg.ReadVaultDirs != nil {
 		return cfg.ReadVaultDirs(ctx)
@@ -249,29 +297,21 @@ func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, vaultCLITimeout)
 	defer cancel()
-	out, err := exec.CommandContext(
-		timeoutCtx, "vault-cli", "--output", "json", "config", "list",
-	).Output()
+	vaults, err := pkg.NewVaultAPILister(
+		pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL),
+	).List(timeoutCtx)
 	if err != nil {
 		return map[string][]string{}
 	}
-	var entries []struct {
-		Path     string `json:"path"`
-		TasksDir string `json:"tasks_dir"`
-		GoalsDir string `json:"goals_dir"`
-	}
-	if err := json.Unmarshal(out, &entries); err != nil {
-		return map[string][]string{}
-	}
-	dirs := make(map[string][]string, len(entries))
-	for _, entry := range entries {
-		path := expandHome(entry.Path)
+	dirs := make(map[string][]string, len(vaults))
+	for _, vault := range vaults {
+		path := expandHome(vault.Path)
 		subs := make([]string, 0, 2)
-		if entry.TasksDir != "" {
-			subs = append(subs, entry.TasksDir)
+		if vault.TasksDir != "" {
+			subs = append(subs, vault.TasksDir)
 		}
-		if entry.GoalsDir != "" {
-			subs = append(subs, entry.GoalsDir)
+		if vault.GoalsDir != "" {
+			subs = append(subs, vault.GoalsDir)
 		}
 		if path == "" || len(subs) == 0 {
 			continue
@@ -305,13 +345,15 @@ func realPath(path string) string {
 	return resolved
 }
 
-// firstSubmatch returns the first capture group of the first match, or "".
-func firstSubmatch(pattern *regexp.Regexp, text string) string {
-	match := pattern.FindStringSubmatch(text)
+// firstBytesSubmatch returns a copy of the first capture group of the first
+// match, or "". The copy is load-bearing: a regexp submatch is a slice into the
+// input, so returning it directly would keep the whole page buffer alive.
+func firstBytesSubmatch(pattern *regexp.Regexp, buf []byte) string {
+	match := pattern.FindSubmatch(buf)
 	if len(match) < 2 {
 		return ""
 	}
-	return match[1]
+	return string(match[1])
 }
 
 // unquote strips a frontmatter scalar's surrounding quotes, then trims.

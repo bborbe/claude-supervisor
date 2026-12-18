@@ -73,8 +73,8 @@ All three:
    `aborted` are terminal** — *"`hold` is parked, not finished — sync and report it, never end
    the session on it"*. So a `hold` task is a **report row, never a close**: route it to the
    EXTERNAL/OPERATOR buckets by what it waits on, name the hold, and leave the session running.
-   ⚠️ **`close-worker.py` would happily close it** — its task `TERMINAL` set includes `hold`
-   (`scripts/close-worker.py:120`) — so nothing downstream will stop you; the rule has to hold
+   ⚠️ **`close-worker` would happily close it** — its task `TERMINAL` set includes `hold`
+   so nothing downstream will stop you; the rule has to hold
    here. It is also the same distinction this release makes for subjects
    (`commands/steps/goal-closure.md` — a `hold` subject is a pause, not a closure).
 3. `grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' '<task file>'` prints **0**.
@@ -133,8 +133,8 @@ sessions only. Send it, wake the pane through `commands/steps/fleet-triage-act.m
 item 3 (a bare `SendMessage` reports as `sendmessage`, not a delivered nudge), and record the
 unarmed loop as the fleet finding it is.
 
-⚠️ **Never type into a pane except through `scripts/pane-wake.py`** — never a raw `wezterm cli
-send-text`. Unguarded typing turns a question into a menu selection.
+⚠️ **Never type into a pane except through `claude-wrapper pane-wake`** — never a raw pane text
+POST. Unguarded typing turns a question into a menu selection.
 
 ⚠️ **A fleet session does not release another manager's gate — and this is mechanical, not
 just policy.** Two reasons, both measured 2026-10-29 by the manager that owns that path:
@@ -167,8 +167,10 @@ something specific by y, name it and I'll act on it"*, and the board called it w
 Read the pane for any row that is `idle` or older than ~20 minutes:
 
 ```bash
-wezterm cli get-text --pane-id <pane-id>
+curl -fsS http://localhost:18090/api/1.0/panes/<pane-id>/text
 ```
+
+The pane's visible screen is the JSON `text` field of that response.
 
 ⚠️ **Never triage by position — no fixed `tail -N`, and never "the last non-empty line".**
 `commands/steps/round-readings.md:27` owns that rule and it applies here verbatim: every Claude
@@ -190,7 +192,7 @@ on a healthy pane and on a parked one alike. Test each line for a **marker that 
 scan per idle headless row (3.2d) and three script calls per manager (3.6) is 50+ `Bash`
 invocations on a 28-session fleet — the price of a one-pass command that must classify every live
 session, not a defect. Each read targets a different pane, transcript or subject, `wezterm`
-exposes no bulk `get-text`, and the board read is already one `fleet-board.py --json`. If it ever
+exposes no bulk `get-text`, and the board read is already one `fleet-board --json`. If it ever
 needs to shrink, batch the pane reads into a single `python3` loop over the collected pane ids —
 never drop a read the classification depends on.
 
@@ -283,7 +285,7 @@ turn never ended, so nothing was written to the transcript.
 registry file is keyed on the pid, so resolve the pair in one read:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/session-liveness.py" --list --json
+python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/liveness-oracle.py" --list --json
 ```
 
 It returns `sessionId` / `pid` / `status` together (`agents/goal-drive.md:123` owns that join);
@@ -313,7 +315,7 @@ below matches it exactly. Apply these signals only to a session that fails that 
 Signals — any one:
 
 - idle with a non-terminal task and open boxes,
-- a session `session-liveness.py --check <sid>` reports as `ABSENT` **and** that `ABSENT` is
+- a session `liveness-oracle.py --check <sid>` reports as `ABSENT` **and** that `ABSENT` is
   corroborated by a registry pid, a transcript mtime or pane text — never on the `ABSENT` alone
   (§ 3.6, and `commands/steps/rules.md` § ABSENT-is-not-a-death-verdict) — whose task is
   `in_progress`,
@@ -402,7 +404,7 @@ claude-wrapper manager-liveness \
 vault's manager is refused.
 
 ⚠️ **`--state` cannot tell an auto-quiet stand-down from a deliberate `/supervisor:stop`** — both
-read `STOPPED` with a marker. The distinguishing read is `manager-quiet.py`, which prints
+read `STOPPED` with a marker. The distinguishing read is `claude-wrapper manager-quiet`, which prints
 `<verdict>` TAB `<n_runnable>` TAB `<n_quiet>` TAB `<consecutive_quiet>` on stdout — **four
 fields**; `stood-down` is the auto-quiet verdict (field 1), so the decision reads the verdict
 without parsing the rest,
@@ -413,8 +415,8 @@ never reaches this branch:** a date-gated subject writes `<slug>.sleeping` (stat
 
 
 ⚠️ **`--vault` takes the vault's ABSOLUTE ROOT, and neither the board nor this step supplies
-one.** The sweep's `sessions[]` carries no vault field, and `manager-quiet.py` runs
-`vault_root_error()` first, which rejects a registered *name* as well as a relative path — a
+one.** The sweep's `sessions[]` carries no vault field, and `claude-wrapper manager-quiet`
+validates the vault root first, rejecting a registered *name* as well as a relative path — a
 name exits 2 and would then read as "unreadable" rather than as "auto-quiet". Resolve the root
 from the subject's own page: the vault is whichever registered entry's goals folder holds it.
 
@@ -433,7 +435,7 @@ else:
 
 ⚠️ **`goals_dir` is read with `.get("goals_dir") or ""`, never indexed.** A registered vault that
 carries no `goals_dir` raises `KeyError` on a bare index and aborts the whole subject→vault loop
-before a later matching vault is reached — `scripts/resolve-task-file.py:111` and
+before a later matching vault is reached — `claude-wrapper resolve-task-file` and
 `scripts/session-scope.py:258` both guard it the same way,
 and `scripts/tests/test_resolve_folders.py` treats the missing key as a real shape. An empty
 value is "not this vault", so the loop continues and an unmatched subject still prints
@@ -444,7 +446,7 @@ value is "not this vault", so the loop continues and an unmatched subject still 
 (`claude-wrapper resolve-folders` resolves the **current session's** vault, not a subject's.)
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-quiet.py" \
+claude-wrapper manager-quiet \
   --subject '<subject>' --vault '<the absolute vault root from above>'
 ```
 
@@ -457,7 +459,7 @@ verdict**: report the manager as unread and leave the loop alone.
 | `WORKING` / `LAPSED` / `IDLE` | mid-turn, no round / armed, no round, no work | **no** — never drive a re-arm or restart |
 | `STOPPED` + subject page reads `status: completed` / `aborted` | the subject is **terminal** | **no** — a loop on a closed subject is the bug |
 | `STOPPED` + subject page reads `status: hold` | a **pause**, not a closure — see `commands/steps/goal-closure.md` | **no** — a `hold` subject never closes and never authorises a stop, so an armed loop on one is correct, not a defect |
-| `STOPPED` + `manager-quiet.py` reports `stood-down` for the subject | **auto-quiet** | **no** — re-arming without adding work just reproduces the stand-down. The lever is the quiet threshold, not the marker |
+| `STOPPED` + `claude-wrapper manager-quiet` reports `stood-down` for the subject | **auto-quiet** | **no** — re-arming without adding work just reproduces the stand-down. The lever is the quiet threshold, not the marker |
 | `STOPPED` with a marker and a **live, non-terminal** subject carrying runnable work | a deliberate `/supervisor:stop` | **operator row** — only they release it |
 | `UNARMED`, or `STALE` beyond one full observed period **and** the subject has runnable work | a genuine lapse | **drive it** — tell the manager to re-arm in its own pane |
 | `STALE` inside one observed period | round duration exceeded the declared interval | **no** — see the calibration note below |
@@ -473,7 +475,7 @@ A manager whose round exceeds its declared interval flaps `STALE` between arms w
 wrong. Measured 2026-11-04: a manager was reported lapsed twice in one hour; it had a pending
 wakeup the whole time, and one re-arm moved its observed period 963s → 1647s.
 
-⚠️ **`ABSENT` from `session-liveness.py --check` is not a death verdict either.** It returned
+⚠️ **`ABSENT` from `liveness-oracle.py --check` is not a death verdict either.** It returned
 `ABSENT` on 2026-11-04 for two sessions that were demonstrably alive — registry pid present,
 transcript written minutes earlier, pane rendering. **Any lapsed / absent / unarmed verdict from
 a single probe is a hypothesis.** Corroborate it against a registry pid, a transcript mtime or

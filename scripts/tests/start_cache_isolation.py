@@ -1,12 +1,12 @@
 """One isolated start-time cache for the whole test run — imported for its side effect.
 
-`session-liveness.py` caches `pid -> start-epoch` in a file, and it is keyed by PID, so a suite
+`liveness-oracle.py` caches `pid -> start-epoch` in a file, and it is keyed by PID, so a suite
 that reads the machine's real store answers for whatever process last held that number: a result
 that depends on the host rather than on the code. That is the same rule the heartbeat store
 already carries ("an isolated heartbeat store, and it is not optional"), and it is why every
 suite that loads the module imports this one first.
 
-⚠️ **ONE assignment, in ONE module, deliberately.** Five suites load `session-liveness.py`, and
+⚠️ **ONE assignment, in ONE module, deliberately.** Five suites load `liveness-oracle.py`, and
 the documented run command (`python3 -m unittest discover -s scripts/tests`) imports every test
 module into a SINGLE process. Five import-time assignments of the same environment key therefore
 do not isolate five suites — only the last one survives, and because `_start_cache_path()` is

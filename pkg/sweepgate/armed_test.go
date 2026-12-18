@@ -30,13 +30,13 @@ type armedFixture struct {
 // process's own pid, which is the one pid a test can rely on being alive.
 func newArmedFixture() *armedFixture {
 	dir := ginkgo.GinkgoT().TempDir()
-	fixture := &armedFixture{cfg: Config{
+	fixture := &armedFixture{cfg: withDiskSources(Config{
 		Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
 		StateDir:         filepath.Join(dir, "state"),
 		WorkerManagerDir: filepath.Join(dir, "worker-manager"),
 		RegistryDir:      filepath.Join(dir, "sessions"),
 		Armed:            true,
-	}}
+	})}
 	for _, sub := range []string{fixture.cfg.StateDir, fixture.cfg.WorkerManagerDir, fixture.cfg.RegistryDir} {
 		gomega.Expect(os.MkdirAll(sub, 0o700)).To(gomega.Succeed())
 	}
@@ -73,6 +73,24 @@ func (f *armedFixture) aliveIn(session, cwd string) {
 // arm writes the `.session` marker `manager-liveness.py --arm` writes.
 func (f *armedFixture) arm(key, session string) {
 	f.write(f.cfg.StateDir, key+".session", session+"\n")
+}
+
+// goalPageIn points the fixture at a temp vault holding one goal page whose
+// frontmatter carries the given lines, and returns the vault's base name for
+// registration.
+func (f *armedFixture) goalPageIn(frontmatter string) string {
+	vault := ginkgo.GinkgoT().TempDir()
+	writeGoalPage(vault, frontmatter)
+	f.cfg.Vault = vault
+	return filepath.Base(vault)
+}
+
+// writeGoalPage writes the fixture goal page into a vault directory.
+func writeGoalPage(vault, frontmatter string) {
+	dir := filepath.Join(vault, "24 Goals")
+	gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(dir, "Parity Goal.md"),
+		[]byte("---\n"+frontmatter+"---\n\n# Parity Goal\n"), 0o600)).To(gomega.Succeed())
 }
 
 var _ = ginkgo.Describe("ArmedSubjects", func() {
@@ -344,16 +362,31 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 			"goal--parity-topic (no goal page in this vault)"))
 	})
 
-	ginkgo.It("omits, silently, a subject stood down by a legacy unprefixed marker", func() {
-		// Written before stand-down records carried their branch. It is still a
-		// decision to stop.
-		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+	ginkgo.It("keeps a subject whose page carries running: true even with a planted marker", func() {
+		// The page's `running` field is the only stand-down signal: the stop path
+		// no longer writes `.stopped`, so a leftover marker is not a decision.
+		vault := fixture.goalPageIn("running: true\n")
+		fixture.register(armedLiveSession, "Parity Goal", "goal", vault)
 		fixture.arm("goal--parity-goal", armedLiveSession)
-		fixture.write(fixture.cfg.StateDir, "parity-goal.stopped", "")
+		fixture.write(fixture.cfg.StateDir, "goal--parity-goal.stopped", "")
 
 		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
 
-		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(subjects).To(gomega.Equal([]string{"Parity Goal"}))
+		gomega.Expect(withheld).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps a subject whose page has no running field", func() {
+		// An absent `running` is never a stand-down: the field was written by the
+		// cutover, and reading absence as stopped would retire every pre-cutover
+		// subject on deploy.
+		vault := fixture.goalPageIn("status: in_progress\n")
+		fixture.register(armedLiveSession, "Parity Goal", "goal", vault)
+		fixture.arm("goal--parity-goal", armedLiveSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.Equal([]string{"Parity Goal"}))
 		gomega.Expect(withheld).To(gomega.BeEmpty())
 	})
 
@@ -369,10 +402,10 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 			"goal--parity-goal (arming session now registers another subject)"))
 	})
 
-	ginkgo.It("omits, silently, a stood-down subject even while its session is live", func() {
-		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+	ginkgo.It("omits, silently, a subject whose page carries running: false", func() {
+		vault := fixture.goalPageIn("running: false\n")
+		fixture.register(armedLiveSession, "Parity Goal", "goal", vault)
 		fixture.arm("goal--parity-goal", armedLiveSession)
-		fixture.write(fixture.cfg.StateDir, "goal--parity-goal.stopped", "")
 
 		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
 
@@ -709,16 +742,17 @@ var _ = ginkgo.Describe("passConfigs marks a subject newly armed once", func() {
 
 	ginkgo.It("marks it again after a pass in which it was not armed", func() {
 		fixture := newArmedFixture()
-		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+		vault := fixture.goalPageIn("running: true\n")
+		fixture.register(armedLiveSession, "Parity Goal", "goal", vault)
 		fixture.arm("goal--parity-goal", armedLiveSession)
 		cfg := fixture.cfg
 		cfg.Logf = func(string, ...any) {}
 		runner := &TickRunner{Base: cfg, Logf: cfg.Logf}
 
 		runner.passConfigs(context.Background())
-		fixture.write(cfg.StateDir, "goal--parity-goal.stopped", "")
+		writeGoalPage(cfg.Vault, "running: false\n")
 		gomega.Expect(runner.passConfigs(context.Background())).To(gomega.BeEmpty())
-		gomega.Expect(os.Remove(filepath.Join(cfg.StateDir, "goal--parity-goal.stopped"))).To(gomega.Succeed())
+		writeGoalPage(cfg.Vault, "running: true\n")
 		third := runner.passConfigs(context.Background())
 
 		gomega.Expect(third).To(gomega.HaveLen(1))

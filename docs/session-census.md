@@ -86,6 +86,13 @@ twelfth, `claude_session_census_partial`, is the run marker.
 `unknown`, `parked`, `held` — a missing state as `0`, so a zero-absent tick still emits `absent=0`.
 Coverage is `live/(live+absent+unknown)`; `parked` and `held` are excluded from the denominator.
 
+`claude_fleet_startup_kills` is counted incrementally: `StartupKillReader` remembers the wrapper
+log's file identity and the byte offset of the last complete line, and each tick reads only the
+bytes appended since the previous tick. A replaced or truncated log re-reads from byte 0, a new
+local day restarts the count (the timestamp check already excludes the previous day's lines), and
+a trailing line with no newline yet stays unread until it is complete. The pure `StartupKills`
+remains the full-scan reference for parity tests.
+
 ## Bounds
 
 Each bound is named, never "reasonable".
@@ -94,7 +101,7 @@ Each bound is named, never "reasonable".
 |---|---|---|
 | `VAULT_READ_TIMEOUT` | 45 s | the source read is cancelled, the notes name it, and the run pushes a **partial** payload rather than a missed one |
 | `FLEET_ROWS_TIMEOUT` | 45 s | the classifier run fails, so `claude_fleet_rows_census_ok` is `0` and no `claude_fleet_rows` sample is emitted |
-| push timeout | 25 s | the push fails, the tick writes a `FAIL` line and the next tick retries |
+| push timeout | 25 s | the push fails, the rendered body is buffered, the tick writes a `FAIL` line and the next tick replays it |
 | `TOKEN_WINDOW_MIN` | 15 min | not a timeout: it is the counting span, and a transcript untouched since the window opened is skipped without being parsed |
 
 A cancelled token read is a partial count: the map built so far is returned and the run is marked
@@ -102,11 +109,13 @@ partial, so a bound on the token phase costs freshness rather than the whole pus
 
 ## The log line
 
-Every run appends exactly one line to `~/Library/Logs/claude-session-census.log`. The format is
-frozen:
+Every run appends **one outcome line** to `~/Library/Logs/claude-session-census.log` — `ok` or
+`FAIL` — plus a `FLUSH` line on any run that replayed buffered payloads. The formats are frozen:
 
 ```
 <stamp> claude-session-census: ok total=<n> series=<n> <stats> | <mix> | tok 15m manager=<sum> worker=<sum> | fleet <note>
+<stamp> claude-session-census: FAIL <reason>
+<stamp> claude-session-census: FLUSH replayed=<n> sha256=<h1,…> last_success=<epoch>
 ```
 
 - `<stamp>` is `%Y-%m-%dT%H:%M:%S%z` — no colon in the offset.
@@ -123,6 +132,28 @@ round when the line is missing. Only a hard failure — an unreadable registry, 
 or a push that did not land — writes `FAIL <reason>` and no `tok` slot, because a run that pushed
 nothing has no token sum to report. A degraded run still writes the `ok` line, with its reason in
 the `fleet` note.
+
+### The FLUSH line
+
+A payload that cannot be pushed is written verbatim to
+`~/.claude/state/claude-wrapper/session-census-buffer/` and replayed by the next tick that can
+reach the Pushgateway. `FLUSH` is the line that run writes, before its own outcome line:
+
+- `replayed=<n>` is how many buffered payloads this run landed, oldest first.
+- `sha256=<h1,…>` is each replayed body's hash, in replay order, so a reader can compare it against
+  the file it saw in the buffer directory during the outage.
+- `last_success=<epoch>` is the **newest replayed body's own** `last_success_timestamp_seconds`,
+  not the flush clock. A re-render made at flush time would report the flush clock instead; that
+  difference is the whole point of the line.
+
+The line is written as soon as the replay lands, **before** this tick's own push. A replay that
+landed therefore stays recorded even when the current body then fails, and the `FAIL` line that
+follows cannot be read as the replay's outcome. Replay runs before the snapshot for the same
+reason: a vault-read failure must not hold a recovery back another interval.
+
+Entries are capped at `DefaultBufferLimit` (120 — two hours at the 60 s cadence), oldest evicted
+first, and each is written through a temp file + `fsync` + `rename` so a crash can never leave a
+truncated `.prom` that would replay a partial body.
 
 ## The fleet family's source
 

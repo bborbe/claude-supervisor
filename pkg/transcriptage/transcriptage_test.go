@@ -32,6 +32,42 @@ func writeTranscript(projectsDir, project, sid string, age time.Duration, now ti
 	return path
 }
 
+var _ = ginkgo.Describe("FreshIDs", func() {
+	var (
+		projectsDir string
+		now         time.Time
+	)
+
+	ginkgo.BeforeEach(func() {
+		projectsDir = ginkgo.GinkgoT().TempDir()
+		now = time.Date(2026, time.December, 10, 19, 0, 0, 0, time.UTC)
+	})
+
+	ginkgo.It("returns only the ids written inside the window", func() {
+		writeTranscript(projectsDir, "-Users-b-me", "fresh", 30*time.Second, now)
+		writeTranscript(projectsDir, "-Users-b-me", "stale", 10*time.Minute, now)
+
+		reader := transcriptage.New(transcriptage.Config{
+			ProjectsDir: projectsDir,
+			Now:         func() time.Time { return now },
+		})
+
+		got := reader.FreshIDs(5 * time.Minute)
+
+		gomega.Expect(got).To(gomega.HaveKey("fresh"))
+		gomega.Expect(got).NotTo(gomega.HaveKey("stale"))
+	})
+
+	ginkgo.It("returns an empty set when the root cannot be read", func() {
+		reader := transcriptage.New(transcriptage.Config{
+			ProjectsDir: filepath.Join(projectsDir, "no-such-dir"),
+			Now:         func() time.Time { return now },
+		})
+
+		gomega.Expect(reader.FreshIDs(5 * time.Minute)).To(gomega.BeEmpty())
+	})
+})
+
 var _ = ginkgo.Describe("Age", func() {
 	var (
 		projectsDir string

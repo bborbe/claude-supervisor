@@ -5,12 +5,13 @@
 package pkg
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// The oracle's two transcript windows, ported from `session-liveness.py`.
+// Ported from `scripts/liveness-oracle.py`: the oracle's two transcript windows.
 //
 // ⚠️ They are shared by BOTH ABSENT licences on purpose. One window and one
 // resolver is what keeps `--check`'s two paths from drifting apart, and a
@@ -118,6 +119,8 @@ type OracleRegistry struct {
 // process), nil (occupied but identity cannot be proved). Only false is death.
 type OracleEntry struct {
 	Alive *bool
+	// PID is the record's pid, printed in the "reports pid N alive" message.
+	PID *int
 }
 
 // OracleHolderState is the outcome of the process-table scan for a live
@@ -161,6 +164,11 @@ type OracleInput struct {
 
 	Registry OracleRegistry
 	Holder   OracleHolderState
+	// RegistryDir is the directory the registry read used; "" means the default.
+	RegistryDir string
+	// HolderDetail is the process-table scan's own detail text, e.g.
+	// "live process 44169 holds <id>", from HolderFromTable / HolderIndex.Lookup.
+	HolderDetail string
 
 	// ClusterReachable is the local reachability marker: true (fresh), false
 	// (stale or absent), nil (could not be resolved).
@@ -232,7 +240,7 @@ func OracleVerdict(in OracleInput) OracleResult {
 	case in.RowFound:
 		return verdictForRow(in, sid, in.Row)
 	case in.RowMissing:
-		return absentLicensed(in, sid, "the endpoint holds no row for it", true, OracleRow{})
+		return absentLicensed(in, sid, "holds no row for it", "not-registered", true, OracleRow{})
 	default:
 		return OracleResult{
 			State:   LivenessUnknown,
@@ -272,22 +280,27 @@ func verdictForRow(in OracleInput, sid string, row OracleRow) OracleResult {
 	}
 	if row.Live != nil && !*row.Live {
 		if row.Cluster() && (in.ClusterReachable == nil || !*in.ClusterReachable) {
+			why := "the local reachability marker is stale"
+			if in.ClusterReachable == nil {
+				why = "the local reachability marker could not be resolved (`live-workers.py` is " +
+					"unavailable or unreadable)"
+			}
 			return OracleResult{
 				State:  LivenessUnknown,
 				Source: LivenessSourceCluster,
-				Message: full + " is a cluster session and the local reachability marker " +
-					"does not prove the cluster was read, so this row's staleness proves nothing",
+				Message: full + " is a cluster session and " + why +
+					" — the cluster could not be read, so this row's staleness proves nothing",
 			}
 		}
-		return absentLicensed(in, full, "the endpoint serves a stale `live: false` row for it", false, row)
+		return absentLicensed(in, full, "serves a stale `live: false` row for it", "expired", false, row)
 	}
 	if row.Empty() {
-		return absentLicensed(in, full, "the endpoint holds no usable record for it", true, row)
+		return absentLicensed(in, full, "holds no row for it", "not-registered", true, row)
 	}
 	return OracleResult{
 		State:   LivenessUnknown,
 		Source:  LivenessSourceEndpoint,
-		Message: full + " has a heartbeat row with no usable live flag — cannot decide liveness",
+		Message: full + " has a heartbeat row with no usable `live` flag — cannot decide liveness",
 	}
 }
 
@@ -308,18 +321,20 @@ func absentLicensed(
 	in OracleInput,
 	sid string,
 	endpointState string,
+	cause string,
 	noHeartbeatRow bool,
 	row OracleRow,
 ) OracleResult {
-	if holder := holderVerdict(in.Holder, sid); holder != nil {
+	if holder := holderVerdict(in.Holder, in.HolderDetail, sid); holder != nil {
 		return *holder
 	}
 	if !in.Registry.Readable {
 		return OracleResult{
 			State:  LivenessUnknown,
 			Source: LivenessSourceRegistry,
-			Message: "the identity registry could not be read, so the endpoint's coverage of " +
-				"live sessions could not be measured and ABSENT cannot be licensed for " + sid,
+			Message: "the identity registry could not be read (" + registryDirLabel(in.RegistryDir) +
+				"), so the endpoint's coverage of live sessions could not be measured and ABSENT " +
+				"cannot be licensed for " + sid,
 		}
 	}
 
@@ -344,7 +359,8 @@ func absentLicensed(
 				State:  LivenessNotLive,
 				Source: LivenessSourceTranscript,
 				Message: "no identity-registry record, no heartbeat row, and no live process " +
-					"holds " + sid + " (transcript idle past the threshold)",
+					"holds " + sid + " (transcript idle for " +
+					strconv.Itoa(int(*in.TranscriptIdle/time.Minute)) + " minutes)",
 			}
 		}
 		// The startup shape: a session spawned moments ago is absent from the
@@ -354,7 +370,9 @@ func absentLicensed(
 			State:  LivenessUnknown,
 			Source: LivenessSourceRegistry,
 			Message: "the identity registry holds no entry for " + sid + ", so the endpoint's " +
-				"coverage of live sessions could not be measured and ABSENT cannot be licensed",
+				"coverage of live sessions could not be measured for it and ABSENT cannot be " +
+				"licensed (a session spawned moments ago is absent from the registry until it " +
+				"is written)",
 		}
 	}
 
@@ -364,8 +382,9 @@ func absentLicensed(
 				State:  LivenessUnknown,
 				Source: LivenessSourceRegistry,
 				Message: key + " is held by the identity registry as non-dead while the " +
-					"endpoint " + endpointState + " — the endpoint's coverage of live sessions " +
-					"is incomplete, so ABSENT cannot be licensed",
+					"session-heartbeat endpoint " + endpointState + " — the endpoint's coverage " +
+					"of live sessions is incomplete, so ABSENT cannot be licensed (cause: " +
+					cause + ")",
 			}
 		}
 	}
@@ -379,9 +398,11 @@ func absentLicensed(
 		return OracleResult{
 			State:  LivenessUnknown,
 			Source: LivenessSourceTranscript,
-			Message: matched[0] + " is held by the identity registry as dead while its " +
-				"transcript was written recently — a live session whose record's pid was " +
-				"recycled reads this way, so ABSENT cannot be licensed",
+			Message: matched[0] + " is held by the identity registry as dead (alive: False) " +
+				"while its transcript was written " +
+				strconv.Itoa(int(*in.TranscriptIdle/time.Second)) + "s ago — a live session " +
+				"whose record's pid was recycled reads this way, so ABSENT cannot be licensed " +
+				"(cause: " + cause + ")",
 		}
 	}
 	return OracleResult{
@@ -400,15 +421,15 @@ func absentLicensed(
 // session, which has no local entry by construction. Nothing separates them
 // without the endpoint, and ABSENT authorises a resume.
 func localVerdict(in OracleInput, sid string, why string) OracleResult {
-	if holder := holderVerdict(in.Holder, sid); holder != nil {
+	if holder := holderVerdict(in.Holder, in.HolderDetail, sid); holder != nil {
 		return *holder
 	}
 	if !in.Registry.Readable {
 		return OracleResult{
 			State:  LivenessUnknown,
 			Source: LivenessSourceRegistry,
-			Message: why + " — and the identity registry could not be read either, so liveness " +
-				"cannot be measured for " + sid,
+			Message: why + " — and the identity registry could not be read either (" +
+				registryDirLabel(in.RegistryDir) + "), so liveness cannot be measured for " + sid,
 		}
 	}
 
@@ -447,7 +468,7 @@ func localVerdict(in OracleInput, sid string, why string) OracleResult {
 		return OracleResult{
 			State:   LivenessLive,
 			Source:  LivenessSourceRegistry,
-			Message: why + " (identity registry reports the pid alive)",
+			Message: why + " (identity registry reports pid " + formatPID(entry.PID) + " alive)",
 		}
 	}
 	if !ok || entry.Alive == nil {
@@ -475,42 +496,63 @@ func localVerdict(in OracleInput, sid string, why string) OracleResult {
 			State:  LivenessUnknown,
 			Source: LivenessSourceTranscript,
 			Message: why + " — " + matched[0] + " computes dead, but its transcript was " +
-				"written recently; a live session whose record's pid was recycled reads this " +
-				"way, so ABSENT cannot be licensed",
+				"written " + strconv.Itoa(int(*in.TranscriptIdle/time.Second)) + "s ago; a " +
+				"live session whose record's pid was recycled reads this way, so ABSENT " +
+				"cannot be licensed",
 		}
 	}
 	return OracleResult{
-		State:   LivenessNotLive,
-		Source:  LivenessSourceRegistry,
-		Message: why + " (identity registry reports the pid gone for " + matched[0] + ")",
+		State:  LivenessNotLive,
+		Source: LivenessSourceRegistry,
+		Message: why + " (identity registry reports the pid gone for " + matched[0] +
+			", and no live process holds it)",
 	}
 }
 
 // holderVerdict maps the process-table scan onto a verdict, or nil when a
-// completed scan found no holder and the caller may continue.
-func holderVerdict(state OracleHolderState, sid string) *OracleResult {
+// completed scan found no holder and the caller may continue. The detail is the
+// scan's own text ("live process 44169 holds <id>"), matching the Python's
+// `_holder_verdict`.
+func holderVerdict(state OracleHolderState, detail string, sid string) *OracleResult {
 	switch state {
 	case OracleHolderHeld:
 		return &OracleResult{
 			State:   LivenessLive,
 			Source:  LivenessSourceRegistry,
-			Message: sid + " — a live process holds it, so the record's death is not believed",
+			Message: sid + " — " + detail + ", so the record's death is not believed",
 		}
 	case OracleHolderAmbiguous:
 		return &OracleResult{
 			State:   LivenessAmbiguous,
 			Source:  LivenessSourceRegistry,
-			Message: sid + " — several live processes hold ids matching it, so ABSENT cannot be licensed",
+			Message: sid + " — " + detail + ", so ABSENT cannot be licensed",
 		}
 	case OracleHolderUnreadable:
 		return &OracleResult{
 			State:   LivenessUnknown,
 			Source:  LivenessSourceRegistry,
-			Message: sid + " — the process table could not be read, so ABSENT cannot be licensed",
+			Message: sid + " — " + detail + ", so ABSENT cannot be licensed",
 		}
 	default:
 		return nil
 	}
+}
+
+// registryDirLabel renders the registry directory the way the Python's
+// `registry_dir or "default path"` does.
+func registryDirLabel(dir string) string {
+	if dir == "" {
+		return "default path"
+	}
+	return dir
+}
+
+// formatPID renders the record's pid the way Python's `%s` of a JSON value does.
+func formatPID(pid *int) string {
+	if pid == nil {
+		return "None"
+	}
+	return strconv.Itoa(*pid)
 }
 
 // exactRow returns the row whose id equals sid, case-folded.
@@ -625,8 +667,10 @@ func unionOracleIDs(a, b []string) []string {
 // ambiguousMessage names the collision and hands back the 12-char recovery
 // prefixes, which is what a caller needs to pass a longer id.
 func ambiguousMessage(count int, sid string, ids []string) string {
-	shortened := make([]string, 0, len(ids))
-	for _, id := range ids {
+	sorted := append([]string{}, ids...)
+	sort.Strings(sorted)
+	shortened := make([]string, 0, len(sorted))
+	for _, id := range sorted {
 		if len(id) > 12 {
 			id = id[:12]
 		}

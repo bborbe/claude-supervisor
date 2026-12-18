@@ -6,6 +6,12 @@ package attentionanswer
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -120,5 +126,67 @@ var _ = ginkgo.Describe("answer", func() {
 			"FINAL: i1 is now answered -- the store refuses a second verdict (ALREADY_ANSWERED), " +
 				"so a wrong or empty answer cannot be corrected. Read the record back before " +
 				"reporting this gate settled.\n"))
+	})
+
+	// The regression this file exists for: `resolved_by` and `invocation_id` name the same
+	// binding through different channels, and the store refuses a body carrying both unless
+	// they agree (`attention-controller` `answerResolver`). Measured 2026-12-13: every held
+	// permission card answered by this arm returned
+	// `400 VALIDATION_ERROR: resolved_by "…" and invocation_id "…" name different invocations`,
+	// and the claim-mismatch retry 400'd the same way, so no held card could be answered.
+	ginkgo.Describe("PostAnswer wire body", func() {
+		// capture returns the decoded body this arm POSTs, so the assertion is on the wire
+		// shape rather than on a struct that could hide the disagreement.
+		capture := func(resolvedBy string, options ...AnswerOptions) map[string]any {
+			var posted map[string]any
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					_ = json.Unmarshal(body, &posted)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"answered_at":"2026-12-13T22:00:00Z","answered_by":"arm"}`))
+				}))
+			defer server.Close()
+			_, err := PostAnswer(
+				context.Background(),
+				Config{StoreURL: server.URL, Timeout: 3 * time.Second},
+				"i1", "arm", resolvedBy, "allow", nil, options...,
+			)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			return posted
+		}
+
+		ginkgo.It("sends invocation_id alone, letting the store derive the resolver", func() {
+			posted := capture("session-1", AnswerOptions{InvocationID: "inv-1"})
+			gomega.Expect(posted).To(gomega.HaveKeyWithValue("invocation_id", "inv-1"))
+			gomega.Expect(posted).NotTo(gomega.HaveKey("resolved_by"),
+				"a body carrying both is refused 400 by the store's answerResolver")
+		})
+
+		ginkgo.It("sends resolved_by when no claim exists", func() {
+			posted := capture("session-1")
+			gomega.Expect(posted).To(gomega.HaveKeyWithValue("resolved_by", "session-1"))
+			gomega.Expect(posted).NotTo(gomega.HaveKey("invocation_id"))
+		})
+
+		ginkgo.It("still sends the verdict and the arm", func() {
+			posted := capture("session-1", AnswerOptions{InvocationID: "inv-1"})
+			gomega.Expect(posted).To(gomega.HaveKeyWithValue("answered_by", "arm"))
+			gomega.Expect(posted).To(gomega.HaveKeyWithValue("decision", "allow"))
+		})
+	})
+
+	ginkgo.Describe("StoreExplanation", func() {
+		ginkgo.It("names the store's code and message, so a 400 is not a bare status", func() {
+			body := []byte(`{"error":{"code":"VALIDATION_ERROR","message":` +
+				`"resolved_by \"s\" and invocation_id \"i\" name different invocations"}}`)
+			gomega.Expect(StoreExplanation(body)).To(gomega.Equal(
+				`VALIDATION_ERROR: resolved_by "s" and invocation_id "i" name different invocations`))
+		})
+
+		ginkgo.It("returns empty rather than guessing on an unreadable body", func() {
+			gomega.Expect(StoreExplanation([]byte("not json"))).To(gomega.BeEmpty())
+			gomega.Expect(StoreExplanation([]byte(`{"error":{}}`))).To(gomega.BeEmpty())
+		})
 	})
 })

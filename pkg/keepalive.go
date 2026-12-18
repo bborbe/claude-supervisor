@@ -44,6 +44,12 @@ const (
 	KeepaliveResultResumed KeepaliveResult = "resumed"
 	// KeepaliveResultRestarted means a lapsed session was restarted in place.
 	KeepaliveResultRestarted KeepaliveResult = "restarted"
+	// KeepaliveResultDeferred means the act could not complete because the target
+	// pane's composer was busy — the keystrokes never landed. It is a WAIT, not a
+	// failure: the act enqueues a store-side pending record and a later tick
+	// re-attempts it, so the deferral is logged with its session id and must NOT
+	// read as `error`.
+	KeepaliveResultDeferred KeepaliveResult = "deferred"
 	// KeepaliveResultClosed is the REAPER's word, not the tick's. It is kept as a
 	// constant because the reaper job's own line format uses it, but it is NOT in
 	// KeepaliveEffects: a keepalive procedure that returned it would claim a close
@@ -77,6 +83,7 @@ const (
 var KeepaliveEffects = []KeepaliveResult{
 	KeepaliveResultResumed,
 	KeepaliveResultRestarted,
+	KeepaliveResultDeferred,
 	KeepaliveResultNudged,
 	KeepaliveResultKept,
 	KeepaliveResultReleased,
@@ -104,7 +111,7 @@ func (r KeepaliveResult) Known() bool {
 // a `capped` or `skipped` may name a subject rather than a session.
 func requiresSessionID(result KeepaliveResult) bool {
 	switch result {
-	case KeepaliveResultResumed, KeepaliveResultRestarted, KeepaliveResultNudged, KeepaliveResultReleased:
+	case KeepaliveResultResumed, KeepaliveResultRestarted, KeepaliveResultDeferred, KeepaliveResultNudged, KeepaliveResultReleased:
 		return true
 	default:
 		return false
@@ -135,6 +142,12 @@ type KeepaliveEffect struct {
 	// rendered as `count=`, so a per-run resume count is readable from the tick's
 	// own line, which is the only evidence a drain bound can be checked against.
 	Count int
+	// Reparked names the park watches this effect re-armed — the watch slugs, in
+	// the order they were re-parked. It is the causal artifact a resumed watch
+	// leaving the due set is proven from: rendered as `repark=<slug>[,<slug>…]`
+	// on the tick's own line, so a store reading alone cannot be mistaken for a
+	// tick re-park. Empty when the procedure re-parked nothing.
+	Reparked []string
 }
 
 // KeepaliveProcedure is one of the seven keep-alive acts.
@@ -240,6 +253,9 @@ func (j *KeepaliveJob) runOne(ctx context.Context, procedure KeepaliveProcedure)
 	}
 	if effect.Count > 0 {
 		kv = append(kv, "count", strconv.Itoa(effect.Count))
+	}
+	if len(effect.Reparked) > 0 {
+		kv = append(kv, "repark", strings.Join(effect.Reparked, ","))
 	}
 	return JobLine(KeepaliveJobName, procedure.Name(), kv...)
 }

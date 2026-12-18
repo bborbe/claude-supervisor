@@ -9,12 +9,17 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
 
 const (
@@ -31,8 +36,54 @@ var kindFromMechanism = map[string]string{
 	"message":    "question",
 }
 
-// entityRe matches the `&nbsp;` family of entities the closer panel emits.
-var entityRe = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
+// taskLinkRe matches the anchored-task link a closer renders.
+var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
+
+// taskStatusFromCloser is the reference's `task_status_from_closer`: the `status:`
+// of the vault task the record's closer names.
+//
+// "" when there is no anchor or the page is not on disk, which keeps the record an
+// open gate rather than suppressing it. The reference reads the live transcript and
+// scans every vault; this reads the cached Detail and the configured vault, the two
+// inputs this package holds.
+func taskStatusFromCloser(ctx context.Context, cfg Config) func(FeedRecord) string {
+	// ⚠️ The status comes from the index, not from a page read. The rows are
+	// listed ONCE per card build and cached here: this closure is called once per
+	// feed record, and a per-record read would put the filesystem back on the hot
+	// path the whole conversion removed.
+	var (
+		once     sync.Once
+		statuses map[string]string
+	)
+	load := func() {
+		statuses = map[string]string{}
+		if cfg.Tasks == nil || cfg.Vault == "" {
+			return
+		}
+		rows, err := cfg.Tasks.ListTasks(ctx, cfg.Vault)
+		if err != nil {
+			return
+		}
+		for _, task := range rows {
+			statuses[task.Name] = task.Status
+		}
+	}
+	return func(rec FeedRecord) string {
+		if cfg.Vault == "" {
+			return ""
+		}
+		m := taskLinkRe.FindStringSubmatch(rec.Detail)
+		if m == nil {
+			return ""
+		}
+		rel, err := url.PathUnescape(m[1])
+		if err != nil {
+			return ""
+		}
+		once.Do(load)
+		return statuses[path.Base(rel)]
+	}
+}
 
 // RegistryRecord is one session registry entry.
 type RegistryRecord struct {
@@ -185,6 +236,22 @@ func (p *PaneRef) UnmarshalJSON(raw []byte) error {
 // and only for sessions the primary did not cover. An unreachable store is not an
 // error: it falls through to the event log.
 func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRecord, error) {
+	feed, _, err := ReadFeedRecords(ctx, cfg, now)
+	return feed, err
+}
+
+// ReadFeedRecords is ReadFeed plus every record it considered, before the
+// one-per-session collapse.
+//
+// The reference derives its open-pane set from that full list, not from the
+// collapsed feed, so a caller building a GateContext needs the same population —
+// otherwise a pane whose gate record lost the collapse is invisible to
+// names_peer_gate.
+func ReadFeedRecords(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
 	byItem := make(map[string]FeedRecord, len(events))
 	for _, rec := range events {
@@ -192,6 +259,7 @@ func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRe
 	}
 	out := map[string]FeedRecord{}
 	covered := map[string]bool{}
+	all := make([]FeedRecord, 0, len(events))
 
 	items, ok := storeItems(ctx, cfg.StoreURL)
 	if ok {
@@ -200,24 +268,27 @@ func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRe
 			if !keep {
 				continue
 			}
-			keepRecord(out, rec)
+			all = append(all, rec)
+			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
 		for _, rec := range events {
 			if rec.Kind == "idle" {
-				keepRecord(out, rec)
+				all = append(all, rec)
+				keepRecord(ctx, out, rec)
 			}
 		}
 	} else {
 		for _, rec := range events {
 			rec.Replayed = true
-			keepRecord(out, rec)
+			all = append(all, rec)
+			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
 	}
 
-	mergeLegacyNeeds(cfg.FeedDir, out, covered)
-	return out, nil
+	all = append(all, mergeLegacyNeeds(ctx, cfg.FeedDir, out, covered)...)
+	return out, all, nil
 }
 
 // storeItems reads the attention store. Only a 200 is a read; every failure is
@@ -316,13 +387,19 @@ func foldEventLog(path string) []FeedRecord {
 	return foldRecords(opened, closed)
 }
 
-// mergeLegacyNeeds merges the legacy `<sid>.needs.json` snapshot for sessions the
-// primary source did not cover.
-func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) {
+// mergeLegacyNeeds folds `<sid>.needs.json` records the primary source did not
+// cover into out, and returns them so the caller's full-record list stays complete.
+func mergeLegacyNeeds(
+	ctx context.Context,
+	feedDir string,
+	out map[string]FeedRecord,
+	covered map[string]bool,
+) []FeedRecord {
 	entries, err := os.ReadDir(feedDir)
 	if err != nil {
-		return
+		return nil
 	}
+	merged := make([]FeedRecord, 0)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".needs.json") {
 			continue
@@ -338,41 +415,131 @@ func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[str
 		if rec.SessionID == "" || covered[rec.SessionID] {
 			continue
 		}
-		keepRecord(out, rec)
+		keepRecord(ctx, out, rec)
+		merged = append(merged, rec)
 	}
+	return merged
 }
 
 // keepRecord keeps one record per session, preferring a raised gate.
-func keepRecord(out map[string]FeedRecord, rec FeedRecord) {
+func keepRecord(ctx context.Context, out map[string]FeedRecord, rec FeedRecord) {
 	if rec.SessionID == "" {
 		return
 	}
 	prev, ok := out[rec.SessionID]
-	if !ok || (!IsOpenGate(prev) && IsOpenGate(rec)) {
+	if !ok || (!IsOpenGate(ctx, prev, GateContext{}) && IsOpenGate(ctx, rec, GateContext{})) {
 		out[rec.SessionID] = rec
 	}
+}
+
+// GateContext carries the context the context-dependent gate classes need.
+//
+// The zero value degrades to the text-only rule, which is what a caller with no
+// task store and no pane set can honestly answer.
+type GateContext struct {
+	// Panes names the panes that are themselves open gates in this run. A closer
+	// that restates one of them is a relay, not a second decision.
+	Panes map[string]struct{}
+	// TaskStatus returns the vault `status:` of the task a record is anchored to,
+	// or "" when unknown. A nil func means the caller has no task store.
+	TaskStatus func(FeedRecord) string
+	// IncludePanels counts a rendered Stop panel as a gate. Callers pass true to
+	// enumerate the panel group through this same predicate, so the two surfaces
+	// cannot disagree about which rows are panels.
+	IncludePanels bool
 }
 
 // IsOpenGate reports whether a record is a raised gate the operator has not
 // answered. `state: open` alone is not a park: the dominant idle record is not a
 // gate.
-func IsOpenGate(rec FeedRecord) bool {
-	if rec.State == "answered" {
-		return false
+//
+// The rule is `wnmsurface.IsOpenGate`; this converts the sweep record and its
+// context to the wnmsurface shapes and delegates. A case that disagrees with the
+// Python golden is this port's bug, never the golden's.
+func IsOpenGate(ctx context.Context, rec FeedRecord, gc GateContext) bool {
+	var taskStatus func(wnmsurface.Record) string
+	if gc.TaskStatus != nil {
+		status := gc.TaskStatus
+		taskStatus = func(wnmsurface.Record) string { return status(rec) }
 	}
-	if rec.Kind != "permission" && rec.Kind != "question" {
-		return false
+	return wnmsurface.IsOpenGate(
+		ctx,
+		wnmsurface.Config{},
+		wnmRecord(rec),
+		gc.Panes,
+		taskStatus,
+		gc.IncludePanels,
+	)
+}
+
+// wnmRecord converts a feed record to the wnmsurface record shape.
+func wnmRecord(rec FeedRecord) wnmsurface.Record {
+	return wnmsurface.Record{
+		SessionID: rec.SessionID,
+		Pane:      rec.Pane,
+		Kind:      rec.Kind,
+		State:     rec.State,
+		Detail:    wnmDetail(rec.Detail),
+		Event:     rec.Event,
+		ItemID:    rec.ItemID,
+		Replayed:  rec.Replayed,
+		TS:        rec.TS,
 	}
-	// A rendered closer panel is not a parked gate.
-	if rec.Event == "Stop" {
-		return false
+}
+
+// wnmDetail converts a feed record's Detail to the wnmsurface record's Detail.
+//
+// wnmsurface reads one Detail for every predicate, while the reference reads the
+// transcript's closer line for the reapable branch and the record's detail for the
+// parked-verb and peer-pane branches. A detail that renders a closer line is
+// therefore prefixed with that line so the reapable branch matches the closer verb
+// from the front; the original detail follows, so the peer-pane branch still sees
+// every pane it named. The ` · 2.` separator closes the pick-menu match at the
+// closer line so the appended detail cannot leak into the captured first option,
+// and a detail or closer that is itself a parked verb is left untouched so the
+// parked-verb branch keeps reading the detail's own prefix.
+func wnmDetail(detail string) string {
+	closer := wnmsurface.CloserLine(detail)
+	if closer == "" || wnmsurface.IsParkedVerb(detail) || wnmsurface.IsParkedVerb(closer) {
+		return detail
 	}
-	return !strings.HasPrefix(normalizeDetail(rec.Detail), "later (on ")
+	return closer + " · 2.\n" + detail
+}
+
+// closerLine mirrors the reference's `_closer_line` over a record's Detail.
+//
+// A `👤 You:` line always wins, and the verb is everything after its first colon.
+// When the detail carries no such line the whole detail is used, which is the same
+// fallback `current_closer` takes when no transcript is readable.
+func closerLine(detail string) string {
+	if line := wnmsurface.CloserLine(detail); line != "" {
+		return line
+	}
+	return normalizeDetail(detail)
+}
+
+// openPanes names the panes that are themselves open gates in this run.
+//
+// Computed from the text-only rule, the same first pass the Python makes: the
+// pane set is what the second pass suppresses against, so it cannot itself depend
+// on the suppression.
+func openPanes(ctx context.Context, records []FeedRecord, gc GateContext) map[string]struct{} {
+	gc.IncludePanels = false
+	out := make(map[string]struct{})
+	for _, rec := range records {
+		if rec.Pane == "" {
+			continue
+		}
+		if IsOpenGate(ctx, rec, gc) {
+			out[rec.Pane] = struct{}{}
+		}
+	}
+	return out
 }
 
 // normalizeDetail resolves the `&nbsp;` family and collapses whitespace.
 func normalizeDetail(detail string) string {
-	return strings.Join(strings.Fields(entityRe.ReplaceAllString(detail, " ")), " ")
+	return wnmsurface.NormalizeCloser(detail)
 }
 
 // IsExternalWait reports a stopped worker that declared a machine-watched wait.
@@ -392,6 +559,7 @@ type HeartbeatFunc func(sessionID string) (live bool, readable bool)
 // The registry answers for interactive sessions; the heartbeat answers for the
 // headless workers the registry cannot see.
 func LivenessOf(
+	ctx context.Context,
 	sid string,
 	registry map[string]RegistryRecord,
 	feed map[string]FeedRecord,
@@ -401,7 +569,7 @@ func LivenessOf(
 		return LivenessNone
 	}
 	if rec, ok := registry[sid]; ok && rec.Alive {
-		if IsOpenGate(feed[sid]) || rec.Status == "waiting" {
+		if IsOpenGate(ctx, feed[sid], GateContext{}) || rec.Status == "waiting" {
 			return LivenessParked
 		}
 		return LivenessLive
@@ -413,7 +581,7 @@ func LivenessOf(
 	if !live {
 		return LivenessNone
 	}
-	if IsOpenGate(feed[sid]) {
+	if IsOpenGate(ctx, feed[sid], GateContext{}) {
 		return LivenessParked
 	}
 	return LivenessLive
@@ -424,6 +592,7 @@ func LivenessOf(
 // Precedence is live > parked > none, so a dead `claude_session_id` cannot mask a
 // live `metrics_sessions` id.
 func LivenessOfSet(
+	ctx context.Context,
 	ids []string,
 	registry map[string]RegistryRecord,
 	feed map[string]FeedRecord,
@@ -431,7 +600,7 @@ func LivenessOfSet(
 ) string {
 	sawParked := false
 	for _, sid := range ids {
-		switch LivenessOf(sid, registry, feed, heartbeat) {
+		switch LivenessOf(ctx, sid, registry, feed, heartbeat) {
 		case LivenessLive:
 			return LivenessLive
 		case LivenessParked:
@@ -464,6 +633,6 @@ func EnrichLiveness(
 		if len(ids) == 0 && tasks[i].Session != "" {
 			ids = []string{tasks[i].Session}
 		}
-		tasks[i].Liveness = LivenessOfSet(ids, registry, feed, heartbeat)
+		tasks[i].Liveness = LivenessOfSet(ctx, ids, registry, feed, heartbeat)
 	}
 }

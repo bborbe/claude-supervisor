@@ -28,49 +28,24 @@ var sessionIDShape = regexp.MustCompile(`^[0-9a-zA-Z-]{1,64}$`)
 // ⚠️ The match is by bare filename across every vault directory, so a
 // same-named goal in another vault can keep this subject's heartbeat fresh for
 // up to GateSubjectFresh. Bounded, not new.
+//
+// ⚠️ The directory walk lives in gateScan (scan_cache.go): one pass per
+// invocation answers every `goal--` subject, where the previous per-subject scan
+// re-read the whole gate tree each time.
 func (r *Runner) gateWatched(s string, now float64) (subjectAge int, loopAlive bool, ok bool) {
 	base := s
 	if _, after, found := strings.Cut(s, "--"); found {
 		base = after
 	}
-	vaults, err := os.ReadDir(r.Config.GateLoopStateDir)
-	if err != nil {
+	scan := r.gateScan()
+	if scan.failed || !scan.haveNewest {
 		return 0, false, false
 	}
-	var subjectHB, newest float64
-	haveSubject, haveNewest := false, false
-	for _, vault := range vaults {
-		dir := filepath.Join(r.Config.GateLoopStateDir, vault.Name())
-		info, statErr := os.Stat(dir)
-		if statErr != nil || !info.IsDir() {
-			continue
-		}
-		files, listErr := os.ReadDir(dir)
-		if listErr != nil {
-			return 0, false, false
-		}
-		for _, file := range files {
-			if !strings.HasSuffix(file.Name(), ".heartbeat") {
-				continue
-			}
-			modified, readable := mtime(filepath.Join(dir, file.Name()))
-			if !readable {
-				continue
-			}
-			if !haveNewest || modified > newest {
-				newest, haveNewest = modified, true
-			}
-			if file.Name() == base+".heartbeat" {
-				if !haveSubject || modified > subjectHB {
-					subjectHB, haveSubject = modified, true
-				}
-			}
-		}
-	}
-	if !haveSubject || !haveNewest {
+	subjectHB, haveSubject := scan.newestByBase[base+".heartbeat"]
+	if !haveSubject {
 		return 0, false, false
 	}
-	return int(now - subjectHB), now-newest <= GateAlive, true
+	return int(now - subjectHB), now-scan.newest <= GateAlive, true
 }
 
 // readSessionMarker is the session id this subject's arm record names, or "".
@@ -93,33 +68,16 @@ func (r *Runner) readSessionMarker(s string) (string, bool) {
 // ⚠️ It is the transcript, not a marker and not the gate heartbeat: the transcript
 // is the artifact the session writes by existing. "cannot tell" is never "idle" —
 // the caller prints `work=none`, not a large age.
+//
+// ⚠️ The directory walk lives in transcriptScan (scan_cache.go): the walk runs
+// once per invocation, and this function stays per subject, answering from the
+// index instead of globbing the whole projects tree each time.
 func (r *Runner) workAge(s string, now float64) (int, bool) {
 	sid, ok := r.readSessionMarker(s)
 	if !ok {
 		return 0, false
 	}
-	hits, err := filepath.Glob(filepath.Join(r.Config.ProjectsDir, "*", sid+".jsonl"))
-	if err != nil {
-		return 0, false
-	}
-	newest, found := 0.0, false
-	for _, hit := range hits {
-		// Python's glob `*` never matches a dot-directory.
-		if strings.HasPrefix(filepath.Base(filepath.Dir(hit)), ".") {
-			continue
-		}
-		modified, readable := mtime(hit)
-		if !readable {
-			return 0, false
-		}
-		if !found || modified > newest {
-			newest, found = modified, true
-		}
-	}
-	if !found {
-		return 0, false
-	}
-	return int(now - newest), true
+	return r.transcriptAge(sid, now)
 }
 
 // readSleep is `(epoch, text)` for `<slug>.sleeping`.
@@ -162,9 +120,9 @@ func epochOf(instant time.Time) float64 {
 //
 // The order of the branches is the contract; each has a recorded false positive
 // behind its placement in the Python reference.
-func (r *Runner) classify(ctx context.Context, s string, now float64, deferEpoch *float64) (string, string) {
-	stoppedPath, stoppedLegacy := r.resolve(s, "stopped")
-	stopped := exists(stoppedPath)
+func (r *Runner) classify(
+	ctx context.Context, s string, now float64, deferEpoch *float64, pageStopped bool,
+) (string, string) {
 	// SLEEPING is checked BEFORE the cadence age: a date-gated subject does not
 	// re-arm until its instant, so its cadence ages past the limit by design.
 	if until, untilText, ok := r.readSleep(s); ok && now < until {
@@ -180,11 +138,8 @@ func (r *Runner) classify(ctx context.Context, s string, now float64, deferEpoch
 	// and the marker is NOT removed here. An unparseable defer_date leaves the
 	// stand-down standing (fail closed).
 	gatePassed := deferEpoch != nil && now >= *deferEpoch
-	if stopped && !gatePassed {
-		if stoppedLegacy {
-			return "STOPPED", "marker present (legacy record)"
-		}
-		return "STOPPED", "marker present"
+	if pageStopped && !gatePassed {
+		return "STOPPED", "page says running: false"
 	}
 	// An EXPIRED sleep marker must stay STALE (keyed on the FILE's existence, not
 	// the parsed instant), or a date-gated goal manager sleeps for ever.
@@ -325,7 +280,7 @@ var pageDirs = []pageDir{
 var taskDirs = []string{"25 Tasks", "24 Tasks", "tasks"}
 
 // recordExts are what counts as "a record exists on this branch".
-var recordExts = []string{"cadence", "stopped", "sleeping"}
+var recordExts = []string{"cadence", "sleeping"}
 
 func (r *Runner) recordBranches(subject string) []string {
 	base := baseSlug(subject)
@@ -393,6 +348,22 @@ func pagePath(subject, vault, kind string) (string, bool) {
 	return "", false
 }
 
+// subjectPageRunningFalse reports whether the subject's own-tier page carries
+// `running: false` — the only stand-down signal. A missing page, an unreadable
+// page, or an absent/unparseable `running` is NOT a stand-down.
+func subjectPageRunningFalse(subject, vault, kind string) bool {
+	page, found := pagePath(subject, vault, kind)
+	if !found {
+		return false
+	}
+	raw, err := os.ReadFile(page)
+	if err != nil {
+		return false
+	}
+	running, hasRunning := frontmatterValue(string(raw), "running")
+	return hasRunning && falsy(running)
+}
+
 // subjectDeferDate is the page's `defer_date` instant plus a reason when a value
 // exists and cannot be parsed. The caller reads a reason as "no gate", which
 // leaves a stand-down standing — fail closed.
@@ -434,7 +405,8 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 		fmt.Fprintf(r.Err, "manager-liveness: --state: %s — treating as no defer_date "+
 			"(a stand-down stays standing on a read error)\n", deferReason)
 	}
-	st, detail := r.classify(ctx, s, now, deferEpoch)
+	pageStopped := branch != "fleet" && subjectPageRunningFalse(subject, vault, branch)
+	st, detail := r.classify(ctx, s, now, deferEpoch, pageStopped)
 	if st == "UNARMED" && branch != "fleet" {
 		kinds := pageKinds(subject, vault)
 		var elsewhere []string
@@ -505,7 +477,7 @@ func (r *Runner) detectBranch(subject, vault string) string {
 	base := baseSlug(subject)
 	for _, branch := range Branches {
 		prefix := branch + "--" + base
-		if exists(r.path(prefix, "cadence")) || exists(r.path(prefix, "stopped")) {
+		if exists(r.path(prefix, "cadence")) {
 			return branch
 		}
 	}

@@ -22,7 +22,7 @@ The shape a sweep's **read half** and **act half** return to their caller. Nine 
     truncating only under the size-cap exception below, with the remainder in the payload.
   - the **keep-alive leg** returns the **two digest readings and the act counts** — `legs`
     (`written` = every reading this leg owes landed, each as a count **or** as its own `not-run`
-    reason; `UNKNOWN` = a `fleet-legs.py` call exited 2 and at least one reading did not land)
+    reason; `UNKNOWN` = a `claude-wrapper fleet-legs` call exited 2 and at least one reading did not land)
     with `legs-reason` (the reason when it did not, `—` otherwise), `lapsed-managers` and
     `dead-workers` (each a count or `not-run`), `dead-scan` (the `--floor` / `--exact` label the
     write used, `—` when `dead-workers` is `not-run` because no count was written and no label
@@ -33,13 +33,15 @@ The shape a sweep's **read half** and **act half** return to their caller. Nine 
     `decision-resumed-a`, `decision-resumed-d`, `decision-unread`, `decision-persist`), whose
     persisted home is the round's `.decision` (§ Which readings survive the round).
   - the **round delegate** returns the **round's bucket counts, its leg tallies and its own fill
-    level** — `round` and the two artifact paths (`digest`, `parks`), every peer bucket
+    level** — `round` and the two artifact paths (`digest`, `parks`), `sweep_seconds` (the
+    sweep leg's dispatch-to-return wall clock — what makes a bound hit attributable to a
+    named leg, `docs/fleet-sweep-budget.md`), every peer bucket
     (`progressing`, `stalled`, `parked`, `finished`, `held`, `orphan`, `collision`, `unmanaged`), the
     drive tallies (`revived`, `blocked`, `reaped`), the keep-alive tallies (`legs`, `restarted`,
     `resumed`, `parked-due`, `nudged`, `undelivered`), `managers-reaped`, the own-parks split
     (`parks-answered`, `parks-routed`, `parks-escalated` — `parks-routed` is row 11's
     trigger (and row 7's routing input)), `context70`, and
-    `self-context` — the manager's **own** fill level, the one reading `context-usage.py
+    `self-context` — the manager's **own** fill level, the one reading `claude-wrapper context-usage
     --compactable` hides and the reading that stops the loop guessing.
     ⚠️ **A count whose leg was still in flight is `not-run`**, with its reason in the payload —
     the only non-numeric token the counts admit, and it exists so a round with a missing leg
@@ -55,7 +57,7 @@ A hand-back is a message: it dies with the session that read it. So every readin
 
 | Reading (fleet keep-alive leg) | Persisted in | Written by |
 |---|---|---|
-| `lapsed-managers`, `topicless-goal-managers`, `dead-workers` | the round's `.digest`, `LEGS` section | `fleet-legs.py --leg <key> --count` |
+| `lapsed-managers`, `topicless-goal-managers`, `dead-workers` | the round's `.digest`, `LEGS` section | `claude-wrapper fleet-legs --leg <key> --count` |
 | `decision-candidates`, `decision-resumed-a`, `decision-resumed-d`, `decision-unread` | the round's `.decision` | `pkg.PersistDecisionPark` (the Go decision-park leg) |
 | the full `crash-loop:` / `cannot-tell:` lists, when truncated | the round's `.keepalive` | the leg's own atomic write |
 
@@ -71,13 +73,13 @@ The paths are siblings under one directory, keyed by the subject slug — the su
 
 | Written by | Path | Holds |
 |---|---|---|
-| `manager-predispatch.py --write-payload` | `~/.claude/state/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
-| `manager-predispatch.py --save` | `~/.claude/state/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
+| `claude-wrapper manager-predispatch --write-payload` | `~/.claude/state/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
+| `manager-predispatch --save` | `~/.claude/state/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
 | the caller | `~/.claude/state/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
 | the caller, from the drive leg's `Audit` block | `~/.claude/state/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
 | `claude-wrapper round-readings` | `~/.claude/state/manager-receipts/<slug>.readings` | the four verdict families, one record per tracked row — the document the sweep reader refuses to render without |
 | `agents/goal-spawn-reader.md` | `~/.claude/state/manager-predispatch/<slug>.spawn` | the per-row spawn decision — each gate it read, the reason it held, and the call shape the caller executes |
-| `manager-receipt.py --handback --branch fleet` (run by `agents/fleet-round.md` § 5) | `~/.claude/state/fleet-handback/<round>.round` | **the round's completion signal, not a reading** — its PRESENCE says the delegate returned, and its absence while the receipt is open is what `--start` / `--finish` call *in flight*. Nothing reads the body. |
+| `manager-receipt --handback --branch fleet` (run by `agents/fleet-round.md` § 5) | `~/.claude/state/fleet-handback/<round>.round` | **the round's completion signal, not a reading** — its PRESENCE says the delegate returned, and its absence while the receipt is open is what `--start` / `--finish` call *in flight*. Nothing reads the body. |
 | the round delegate, from router row 20 | `~/.claude/state/fleet-handback/<round>.render` | **the round's rendered output shape** — what the operator's main view shows, written by the delegate and printed verbatim by the manager **after** its row 19 tail |
 
 ⚠️ **`<round>.render` exists because the render cannot travel in either other channel.** Returned as hand-back text it would break the ≤ 1 KB cap this file exists to enforce; printed by the delegate to its own chat it would land in a headless transcript the operator never sees. So the delegate **computes** the render and writes it here, and the manager **prints** it — which is also what makes the row-19-before-render order possible: the tail judges the manager's own `re-arm` epoch and receipt and must reach the operator's block, so it runs before the print, not after.

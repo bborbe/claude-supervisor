@@ -36,14 +36,16 @@ Ask of the task **body** (never the title or frontmatter): *does finishing this 
 
 ## Answer-path remedy
 
-`/supervisor:open` probes a **headless** row's answer path before the spawn (`scripts/answer-path-check.py`; exit 1 → refuse the row, print the probe's reason, open nothing). The probe carries the reason only — the remedy a spawn site adds is **role-aware**, because Rule 2 makes the two roles' permitted outcomes opposite:
+`/supervisor:open` probes a **headless** row's answer path before the spawn (`claude-wrapper answer-path-check`; a `REFUSED` verdict → refuse the row, print the probe's reason, open nothing). The probe carries the reason only — the remedy a spawn site adds is **role-aware**, because Rule 2 makes the two roles' permitted outcomes opposite:
 
 | `role` | Remedy |
 |---|---|
-| `agent` | *Arm this session's manager loop and re-run the spawn*; where no loop can be armed (no `worker-manager` registration), the row stays **refused** for the tick. **Never** *open interactive* — that is the tab Rule 2 forbids, and it is the cheaper remedy, so a refused spawner takes it (measured 2026-11-12, the same count Rule 2 records: **24 of the 90** `agent` new-worker spawns opened as tabs in 24 h, every one `mode_source=argument`). |
+| `agent` | *Arm this session's manager loop and re-run the spawn* — `claude-wrapper manager-liveness --arm` writes the `wrapper` reach record from its own sentinel probe of the answer route; where no loop can be armed (no `worker-manager` registration), the row stays **refused** for the tick. **Never** *open interactive* — that is the tab Rule 2 forbids, and it is the cheaper remedy, so a refused spawner takes it (measured 2026-11-12, the same count Rule 2 records: **24 of the 90** `agent` new-worker spawns opened as tabs in 24 h, every one `mode_source=argument`). |
 | `human` / `manager` | Open the row `interactive`, or arm this session's manager loop and re-run — a tab is what the role is for. |
 
-⚠️ **The bound supervisor does not enforce this probe.** The live daemon is the Go `claude-wrapper` at `127.0.0.1:18090/supervisor/mcp`, and its spawn path carries no answer-path guard; the refusal belongs to the command, so a session that skips the step is not caught downstream.
+**What the reach record is, and who writes it.** Only the `wrapper` leg gates; the `mcp` leg is reported and never gated (golden case `chk-working-fresh` passes with `mcp=absent`). `pkg/answerreach.RecordWrapper` writes the `wrapper` leg, and **only** when the answer route returned HTTP **404 or 409** (`AcceptedStatuses`) — every other status writes nothing rather than recording a delivery. Its sole production writer is the arm path: `pkg/managerliveness`'s `startReach` runs the sentinel probe beside an arm. So a registered session that has never been armed carries no reach, and arming it writes one within seconds — which is why the remedy is *arm*, not *answer a parked prompt*.
+
+⚠️ **The daemon enforces this probe.** It is not a command-side step: `pkg/open_headless.go` runs `answerPathProbe` before a headless open, and `spawn_agent` passes the same guard, so a spawner whose probe reads non-OK cannot open a worker whose first permission gate would park with nobody able to answer it.
 
 ## Rule 3 — `phase`
 
@@ -52,7 +54,7 @@ A missing or empty `phase` is not decided here: it takes the existing entry path
 ## Rule 4 — how a `role: human` row opens
 
 - Always opened, into the **Direct** window, as the operator's own session — never skipped, never as a worker.
-- **On the same launcher chain as a worker**: the task's own `launcher:`, else the vault's `worker_launcher`, else `claude_script` (typically `cc-*-deepseek`). A human row is NOT special-cased (operator ruling 2026-11-20, reversing 2026-11-06): only an explicit `launcher:` moves it off the worker default, and the `-claude` sibling and `manager_launcher` are never consulted. Live code: `pkg/open_tab.go` `humanLauncher` in `bborbe/claude-wrapper` (create/open-tab path) and `restart-worker.py` `resolve_launcher` in this repo, reached through `scripts/resolve-launcher.py` (resume path).
+- **On the same launcher chain as a worker**: the task's own `launcher:`, else the vault's `worker_launcher`, else `claude_script` (typically `cc-*-deepseek`). A human row is NOT special-cased (operator ruling 2026-11-20, reversing 2026-11-06): only an explicit `launcher:` moves it off the worker default, and the `-claude` sibling and `manager_launcher` are never consulted. Live code: `pkg/open_tab.go` `humanLauncher` in `bborbe/claude-wrapper` (create/open-tab path) and `restart-worker.py` `resolve_launcher` in this repo, also exposed as `claude-wrapper resolve-launcher` (Go port; the open endpoint applies the rule in code).
 - A previous run's "leave them closed" answer never carries to the next run.
 
 ## Rule 5 — operator work found inside an agent row

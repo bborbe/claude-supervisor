@@ -5,6 +5,10 @@
 package pkg
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -60,5 +64,35 @@ var _ = ginkgo.Describe("VerdictOf", func() {
 			gomega.Expect(LoopStateKnown(state)).To(gomega.BeTrue(), "state=%s", state)
 		}
 		gomega.Expect(LoopStateKnown("MADE-UP")).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("VaultRoot", func() {
+	var configPath string
+
+	ginkgo.BeforeEach(func() {
+		configPath = filepath.Join(ginkgo.GinkgoT().TempDir(), "vaults.json")
+		gomega.Expect(os.WriteFile(configPath, []byte(
+			`[{"name":"private-personal","path":"/obsidian/private-personal"},`+
+				`{"name":"Private-Trading","path":"/obsidian/private-trading"}]`,
+		), 0o600)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_VAULT_CONFIG", configPath)
+	})
+
+	ginkgo.It("passes an absolute path through unchanged", func() {
+		gomega.Expect(VaultRoot(context.Background(), "/tmp/vault")).
+			To(gomega.Equal("/tmp/vault"))
+	})
+
+	ginkgo.It("resolves a configured vault name to its root", func() {
+		gomega.Expect(VaultRoot(context.Background(), "private-personal")).
+			To(gomega.Equal("/obsidian/private-personal"))
+		gomega.Expect(VaultRoot(context.Background(), "private-trading")).
+			To(gomega.Equal("/obsidian/private-trading"))
+	})
+
+	ginkgo.It("maps an empty or unknown vault to no root", func() {
+		gomega.Expect(VaultRoot(context.Background(), "")).To(gomega.BeEmpty())
+		gomega.Expect(VaultRoot(context.Background(), "no-such-vault")).To(gomega.BeEmpty())
 	})
 })

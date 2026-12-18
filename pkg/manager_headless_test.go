@@ -15,8 +15,8 @@ import (
 
 // A manager is interactive always (role-mode matrix Rule 2). A headless manager
 // has no tab, no pane and no jump link, and the pane wake cannot reach it, so its
-// loop is never armed. Measured 2026-11-19: `census-manager-mode.py` found live
-// headless managers carrying goal session ids.
+// loop is never armed. Measured 2026-11-19: `attention-controller-census-manager-mode`
+// found live headless managers carrying goal session ids.
 var _ = ginkgo.Describe("RosterToolServer manager headless refusal", func() {
 	const resumeID = "1c05c414-269b-4a65-887e-bb8dc25f5b1e"
 

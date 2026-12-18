@@ -105,10 +105,24 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
 
 KILL_SWITCH_ENV = "SUPERVISOR_CLOSER_GATE_LINT"
 STATE_DIR_ENV = "SUPERVISOR_CLOSER_GATE_LINT_STATE_DIR"
@@ -227,7 +241,11 @@ def card_in_store(item_id, environ=None):
     base = (environ.get("ATTENTION_STORE_URL") or "http://localhost:18080").rstrip("/")
     try:
         request = urllib.request.Request(f"{base}/api/1.0/attention/{item_id}")
-        with urllib.request.urlopen(request, timeout=STORE_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(
+            request,
+            timeout=STORE_TIMEOUT_SECONDS,
+            context=store_tls._ssl_context(),
+        ) as response:
             return 200 <= response.status < 300
     except urllib.error.HTTPError as exc:
         return False if exc.code == 404 else None
@@ -249,7 +267,7 @@ GATE_OR_HANDLE_RE = re.compile(r"^(?:approve|review|you run|pick)\b", re.IGNOREC
 # in its own turn, naming the offending option. It does NOT change the guard's decision.
 #
 # ⚠️ The VERB classification is NOT reimplemented here — it is LOADED from
-# `manager-menu-guard.py`'s `names_manager_owned_action`, the same predicate
+# `manager-menu-guard`'s `names_manager_owned_action`, the same predicate
 # `attention-log.py` loads, so the lint and the guard cannot drift. Only the `pick` option
 # PARSING is local: the closer line is the sole carrier of the menu, and the patterns mirror
 # `attention-log.py`'s `pick_options`.
@@ -259,32 +277,52 @@ _PICK_ITEM = re.compile(r"^(\d+)\.\s+(.+)$")
 _PICK_SEP = "·"
 _PICK_REC = re.compile(r"^(.*?)\s*\(recommended(?:\s*[—–-]\s*(.*?))?\)\s*$", re.I | re.S)
 
-# The guard module sits beside this script — a same-repo sibling, not a cache path.
-_MANAGER_GUARD_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "manager-menu-guard.py")
+#: The Go `manager-menu-guard` subcommand owns the predicate. An absolute default so a
+#: launchd job's minimal PATH resolves it; CLAUDE_WRAPPER_BIN overrides in tests.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 _guard_module = None
 _guard_loaded = False
 
 
-def _manager_guard():
-    """The canonical guard module, or `None` when it is not installed.
+def _manager_guard_query(args, payload=None):
+    proc = subprocess.run(
+        [CLAUDE_WRAPPER, "manager-menu-guard", *args],
+        input=None if payload is None else json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or "").strip() or "manager-menu-guard refused")
+    return json.loads(proc.stdout)
 
-    Import-safe: the guard's own side effects sit behind its `if __name__ == "__main__"`
-    block. Cached so a Stop hook pays the import once per process. Fail-OPEN by
-    construction — `None` makes the manager-owned check a no-op, so a missing module can
-    never block a turn.
+
+class _GoManagerGuard:
+    def __init__(self, verbs):
+        self.MANAGER_VERBS = verbs
+
+    def names_manager_owned_action(self, label, page_titles=()):
+        args = ["--check-labels"]
+        if page_titles:
+            args.append("--page-titles")
+        return _manager_guard_query(args, [label])[0]
+
+
+def _manager_guard():
+    """The canonical predicate, or `None` when the Go binary is not installed.
+
+    Cached so a Stop hook pays the query once per process. Fail-OPEN by construction —
+    `None` makes the manager-owned check a no-op, so a missing binary can never block a
+    turn.
     """
     global _guard_module, _guard_loaded
     if not _guard_loaded:
         _guard_loaded = True
         try:
-            spec = importlib.util.spec_from_file_location(
-                "manager_menu_guard", _MANAGER_GUARD_PATH)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                if hasattr(mod, "names_manager_owned_action"):
-                    _guard_module = mod
+            verbs = _manager_guard_query(["--manager-verbs"])
+            _guard_module = _GoManagerGuard(verbs)
         except Exception:
             _guard_module = None
     return _guard_module
@@ -333,8 +371,11 @@ def manager_owned_pick_option(body):
         label = rec.group(1).strip()
         if not label:
             return None
-        if guard.names_manager_owned_action(label):
-            return label
+        try:
+            if guard.names_manager_owned_action(label):
+                return label
+        except Exception:
+            return None
         if single:
             # The first marker is operator-only; a later marker is stripped by
             # `answer_options` and never reaches the guard.
@@ -546,8 +587,11 @@ DURABLE = (
     # The liveness arm needs BOTH halves — the probe name and a full uuid. An 8-char
     # prefix is not re-probeable (`commands/open.md` refuses one as `❌ TRUNCATED ID`),
     # and a uuid with no probe names nothing to re-run.
+    # ⚠️ `liveness-oracle.py` is the name the emitted re-check command uses since PR
+    # #1465 repointed `reap-line.py` / `closeline`; both names must match or a closer
+    # pairing a watcher with the emitted command reads as session-bound.
     ("liveness-probe", re.compile(
-        r"\bsession-liveness\.py\b[^\n]*?"
+        r"\b(?:session-liveness|liveness-oracle)\.py\b[^\n]*?"
         r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.IGNORECASE)),
     # The task-field arm is keyed to a KNOWN field name, never to "any trailing token":
     # `task get "<title>" prints execution` is a statement, not a field read, and a

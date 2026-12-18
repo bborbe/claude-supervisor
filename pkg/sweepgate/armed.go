@@ -51,8 +51,9 @@ var retiredVaults = map[string]string{
 //   - the registration's `vault` is this gate's vault. Both stores are global to
 //     the machine, so without this a manager armed in another vault would get a
 //     same-named page here ticked, and woken, as its own;
-//   - no stand-down marker stands, in either spelling (stoodDown) — a
-//     stand-down is a decision, never a lapse;
+//   - the subject's page does not say `running: false` (stoodDown) — a
+//     stand-down is a decision, never a lapse, and the page's `running` field
+//     is the only stand-down signal;
 //   - the subject resolves to a page of that same branch in cfg.Vault.
 //
 // ⚠️ A `.sleeping` marker is deliberately NOT a filter. The wake command's guard
@@ -116,14 +117,14 @@ func armedSubject(
 	if reason != "" {
 		return "", reason
 	}
-	stopped, err := stoodDown(ctx, cfg.StateDir, branch, slug)
+	stopped, err := stoodDown(ctx, cfg, branch, subject)
 	if err != nil {
 		return "", "stand-down unreadable"
 	}
 	if stopped {
 		return "", ""
 	}
-	resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
+	resolved, _, err := ResolveSubject(ctx, cfg.SubjectPages, cfg.Vault, subject)
 	if err != nil || resolved != branch {
 		return "", "no " + branch + " page in this vault"
 	}
@@ -235,20 +236,12 @@ func unregisteredSubject(
 		!insideVault(ctx, cfg.SessionProjectDir, sessionCwd) {
 		return "", "arming session has no registration and does not run in this vault"
 	}
-	folder := "24 Goals"
-	if branch == "topic" {
-		folder = "23 Topics"
-	}
-	entries, err := os.ReadDir(filepath.Join(cfg.Vault, folder))
+	names, err := listSubjectNames(ctx, cfg, cfg.Vault, branch)
 	if err != nil {
-		return "", "arming session has no registration and " + folder + " is unreadable"
+		return "", "arming session has no registration and " + subjectFolder(branch) + " is unreadable"
 	}
 	matches := 0
-	for _, entry := range entries {
-		name, isPage := strings.CutSuffix(entry.Name(), ".md")
-		if entry.IsDir() || !isPage {
-			continue
-		}
+	for _, name := range names {
 		if pageSlug, err := Slug(ctx, name); err == nil && pageSlug == slug {
 			subject = name
 			matches++
@@ -256,7 +249,7 @@ func unregisteredSubject(
 	}
 	switch matches {
 	case 1:
-		if sibling, ambiguous := ambiguousAcrossSiblings(ctx, cfg, folder, slug); ambiguous {
+		if sibling, ambiguous := ambiguousAcrossSiblings(ctx, cfg, branch, slug); ambiguous {
 			return "", "arming session has no registration and vault " + sibling +
 				" shares its session_project_dir and holds a page with this slug"
 		}
@@ -282,27 +275,58 @@ func unregisteredSubject(
 func ambiguousAcrossSiblings(
 	ctx context.Context,
 	cfg Config,
-	folder, slug string,
+	branch, slug string,
 ) (sibling string, ambiguous bool) {
 	for _, siblingVault := range cfg.SiblingVaults {
 		if strings.TrimSpace(siblingVault) == "" {
 			continue
 		}
-		entries, err := os.ReadDir(filepath.Join(siblingVault, folder))
+		names, err := listSubjectNames(ctx, cfg, siblingVault, branch)
 		if err != nil {
 			continue
 		}
-		for _, entry := range entries {
-			name, isPage := strings.CutSuffix(entry.Name(), ".md")
-			if entry.IsDir() || !isPage {
-				continue
-			}
+		for _, name := range names {
 			if pageSlug, slugErr := Slug(ctx, name); slugErr == nil && pageSlug == slug {
 				return filepath.Base(siblingVault), true
 			}
 		}
 	}
 	return "", false
+}
+
+// listSubjectNames lists one vault's goal or topic page names, without `.md`.
+//
+// It reads through the configured SubjectSource. With none wired it returns an
+// error rather than falling back to the folder: both callers only ever REFUSE on
+// this answer, and a folder fallback would quietly reinstate the filesystem read
+// this conversion removes — while a nil source is a wiring defect the operator
+// should see, not one a fallback hides.
+func listSubjectNames(
+	ctx context.Context,
+	cfg Config,
+	vault, branch string,
+) ([]string, error) {
+	if cfg.SubjectPages == nil {
+		return nil, errors.Wrapf(ctx, ErrNoSubjectSource, "list %s pages of %s", branch, vault)
+	}
+	kind := SubjectKindGoal
+	if branch == "topic" {
+		kind = SubjectKindTopic
+	}
+	names, err := cfg.SubjectPages.ListSubjects(ctx, vault, kind)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list %s pages of %s", branch, vault)
+	}
+	return names, nil
+}
+
+// subjectFolder is the vault folder a branch's pages live in, for a refusal that
+// names it.
+func subjectFolder(branch string) string {
+	if branch == "topic" {
+		return "23 Topics"
+	}
+	return "24 Goals"
 }
 
 // insideVault reports whether dir is the vault directory or lies inside it.
@@ -337,25 +361,34 @@ func canonicalDir(ctx context.Context, dir string) (string, error) {
 	return resolved, nil
 }
 
-// stoodDown reports whether a stand-down marker stands for the subject.
+// stoodDown reports whether the subject's page says it is stood down.
 //
-// Two spellings count, as they do for `manager-liveness`: the branch-keyed
-// `<branch>--<slug>.stopped`, and the legacy `<slug>.stopped` written before
-// records carried their branch. A legacy marker left unmigrated is still a
-// decision to stop; reading only the new name would tick, and wake, a manager
-// that was told to stand down. Any error other than "not found" is returned, so
-// the caller withholds rather than treating an unreadable marker as absent.
-func stoodDown(ctx context.Context, stateDir, branch, slug string) (bool, error) {
-	for _, name := range []string{branch + "--" + slug + ".stopped", slug + ".stopped"} {
-		_, err := os.Stat(filepath.Join(stateDir, name))
-		if err == nil {
-			return true, nil
-		}
-		if !os.IsNotExist(err) {
-			return false, errors.Wrapf(ctx, err, "stat stand-down marker %s", name)
-		}
+// The page's `running` field is the only stand-down signal: `running: false`
+// stands the subject down. An absent or unparseable `running` is never a
+// stand-down — the field was written by the cutover, so reading absence as
+// stopped would retire every pre-cutover subject on deploy. The legacy
+// `<branch>--<slug>.stopped` and `<slug>.stopped` markers are no longer read:
+// the stop path stopped writing them, so a leftover marker is not a decision.
+// Any page-read error is returned, so the caller withholds rather than treating
+// an unreadable page as awake.
+func stoodDown(ctx context.Context, cfg Config, branch, subject string) (bool, error) {
+	if cfg.SubjectPages == nil {
+		return false, errors.Wrapf(ctx, ErrNoSubjectSource, "read %s page %q", branch, subject)
 	}
-	return false, nil
+	relPath := subjectFolder(branch) + "/" + subject + ".md"
+	doc, found, err := cfg.SubjectPages.Page(ctx, cfg.Vault, relPath)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "read %s page %q", branch, subject)
+	}
+	if !found {
+		return false, nil
+	}
+	// A page with no `running` key is not a stand-down; only an explicit falsy
+	// value is.
+	if !doc.RunningSet {
+		return false, nil
+	}
+	return !doc.Running, nil
 }
 
 // VaultName folds a vault as a registration or a flag spells it — a bare name, a

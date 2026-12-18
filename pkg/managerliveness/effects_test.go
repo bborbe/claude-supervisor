@@ -23,11 +23,16 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
-// recordingReach counts the answer-reach emissions an arm makes.
-type recordingReach struct{ sessions []string }
+// recordingReach counts the answer-reach emissions an arm makes and reports
+// whether each one wrote a reach.
+type recordingReach struct {
+	sessions []string
+	recorded bool
+}
 
-func (r *recordingReach) Emit(_ context.Context, sessionID string, _ io.Writer) {
+func (r *recordingReach) Emit(_ context.Context, sessionID string, _ io.Writer) bool {
 	r.sessions = append(r.sessions, sessionID)
+	return r.recorded
 }
 
 var _ = ginkgo.Describe("the manager-liveness side effects", func() {
@@ -79,14 +84,14 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 			gomega.Expect(stderr.String()).To(gomega.ContainSubstring("mgr-0002 still has 1 live worker(s)"))
 		})
 
-		ginkgo.It("writes the marker and warns when liveness cannot be counted", func() {
+		ginkgo.It("writes the reset epoch and no `.stopped` marker, and warns when liveness cannot be counted", func() {
 			env["CLAUDE_CODE_SESSION_ID"] = "mgr-0001"
 			runner.Workers = fakeWorkers{known: false}
 			gomega.Expect(runner.Run(ctx, stop)).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.Equal(
 				"warning: liveness-unknown — mgr-0001's live workers could not be counted; " +
-					"writing the stand-down marker unverified\n"))
-			gomega.Expect(filepath.Join(state, "goal--my-goal.stopped")).To(gomega.BeAnExistingFile())
+					"recording the stop's reset epoch unverified\n"))
+			gomega.Expect(filepath.Join(state, "goal--my-goal.stopped")).NotTo(gomega.BeAnExistingFile())
 			gomega.Expect(filepath.Join(state, "goal--my-goal.reset")).To(gomega.BeAnExistingFile())
 		})
 
@@ -95,12 +100,14 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 			gomega.Expect(runner.Run(ctx, stop)).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.BeEmpty())
 			gomega.Expect(stdout.String()).To(gomega.Equal("stopped goal--my-goal\n"))
+			gomega.Expect(filepath.Join(state, "goal--my-goal.stopped")).NotTo(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(state, "goal--my-goal.reset")).To(gomega.BeAnExistingFile())
 		})
 	})
 
 	ginkgo.Describe("--arm", func() {
 		ginkgo.It("emits the answer-reach once, only inside a session", func() {
-			reach := &recordingReach{}
+			reach := &recordingReach{recorded: true}
 			runner.Reach = reach
 			arm := []string{"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900"}
 			gomega.Expect(runner.Run(ctx, arm)).To(gomega.Equal(0))
@@ -115,7 +122,7 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 
 		ginkgo.It("registers the fleet tier at 0600 beside the arm, and only that tier", func() {
 			env["CLAUDE_CODE_SESSION_ID"] = "fleet-1"
-			runner.Reach = &recordingReach{}
+			runner.Reach = &recordingReach{recorded: true}
 			gomega.Expect(runner.Run(ctx, []string{
 				"--arm", "--subject", "Fleet Manager", "--branch", "fleet", "--interval", "900", "--vault", "/x/my-vault/",
 			})).To(gomega.Equal(0))
@@ -139,10 +146,39 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(entries).To(gomega.HaveLen(1))
 		})
+
+		ginkgo.It("exits 4 when no wrapper reach was written, so a stale file cannot read as success", func() {
+			env["CLAUDE_CODE_SESSION_ID"] = "sess-9"
+			runner.Reach = &recordingReach{recorded: false}
+			code := runner.Run(ctx, []string{
+				"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900",
+			})
+			gomega.Expect(code).To(gomega.Equal(4))
+			// The arm's OWN write landed: this is a reach failure, not an arm
+			// failure, and a caller that reads any non-zero code as "UNARMED"
+			// would misreport it.
+			gomega.Expect(stdout.String()).To(gomega.Equal("armed goal--my-goal interval=900s\n"))
+			gomega.Expect(filepath.Join(state, "goal--my-goal.cadence")).To(gomega.BeAnExistingFile())
+		})
+
+		ginkgo.It("exits 0 when the wrapper reach landed", func() {
+			env["CLAUDE_CODE_SESSION_ID"] = "sess-9"
+			runner.Reach = &recordingReach{recorded: true}
+			gomega.Expect(runner.Run(ctx, []string{
+				"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900",
+			})).To(gomega.Equal(0))
+		})
+
+		ginkgo.It("exits 0 when there is no session, because no reach was attempted", func() {
+			runner.Reach = &recordingReach{recorded: false}
+			gomega.Expect(runner.Run(ctx, []string{
+				"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900",
+			})).To(gomega.Equal(0))
+		})
 	})
 
 	ginkgo.Describe("the wrapper answer-reach", func() {
-		ginkgo.It("POSTs the sentinel to the origin only and records the status through the helper", func() {
+		ginkgo.It("POSTs the sentinel to the origin only and records the reach in-process", func() {
 			var gotPath, gotBody, gotType string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
@@ -150,27 +186,56 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 				w.WriteHeader(http.StatusConflict)
 			}))
 			ginkgo.DeferCleanup(server.Close)
-			scripts := ginkgo.GinkgoT().TempDir()
-			record := filepath.Join(scripts, "recorded")
-			gomega.Expect(os.WriteFile(filepath.Join(scripts, "answer-reach.py"), []byte(
-				"import sys\nopen("+`"`+record+`"`+", 'w').write(' '.join(sys.argv[1:]))\n"), 0o600)).To(gomega.Succeed())
+			reachDir := ginkgo.GinkgoT().TempDir()
 
 			getenv := func(name string) string {
-				if name == "SUPERVISOR_WRAPPER_URL" {
+				switch name {
+				case "SUPERVISOR_WRAPPER_URL":
 					return server.URL + "/some/path?x=1"
+				case "SUPERVISOR_ANSWER_REACH_DIR":
+					return reachDir
 				}
 				return ""
 			}
 			var out bytes.Buffer
-			managerliveness.NewHTTPReachEmitter(scripts, getenv).Emit(ctx, "sess a/b", &out)
+			managerliveness.NewHTTPReachEmitter("", getenv).Emit(ctx, "sess-1", &out)
 
 			gomega.Expect(out.String()).To(gomega.BeEmpty())
-			gomega.Expect(gotPath).To(gomega.Equal("/api/1.0/sessions/sess%20a%2Fb/answer|POST"))
+			gomega.Expect(gotPath).To(gomega.Equal("/api/1.0/sessions/sess-1/answer|POST"))
 			gomega.Expect(gotType).To(gomega.Equal("application/json"))
 			gomega.Expect(gotBody).To(gomega.Equal(`{"request_id": "answer-path-reach-sentinel", "behavior": "allow"}`))
-			raw, err := os.ReadFile(record)
+			raw, err := os.ReadFile(filepath.Join(reachDir, "sess-1.wrapper.json"))
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-			gomega.Expect(string(raw)).To(gomega.Equal("--session-id sess a/b --status 409"))
+			gomega.Expect(string(raw)).To(gomega.ContainSubstring(`"leg":"wrapper"`))
+			gomega.Expect(string(raw)).To(gomega.ContainSubstring(`"outcome":"http-409"`))
+		})
+
+		// The bare-filename guard moved from the deleted script into the emitter, so an
+		// id that cannot be joined into a path now writes nothing HERE rather than
+		// after a doomed exec. The POST still happens — the reach is about the route.
+		ginkgo.It("refuses an id that is not a bare filename and writes no reach", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+			}))
+			ginkgo.DeferCleanup(server.Close)
+			reachDir := ginkgo.GinkgoT().TempDir()
+
+			getenv := func(name string) string {
+				switch name {
+				case "SUPERVISOR_WRAPPER_URL":
+					return server.URL
+				case "SUPERVISOR_ANSWER_REACH_DIR":
+					return reachDir
+				}
+				return ""
+			}
+			var out bytes.Buffer
+			managerliveness.NewHTTPReachEmitter("", getenv).Emit(ctx, "sess a/b", &out)
+
+			gomega.Expect(out.String()).To(gomega.ContainSubstring("not a bare filename"))
+			entries, err := os.ReadDir(reachDir)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(entries).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("reports an unreachable wrapper and writes no reach", func() {

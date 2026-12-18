@@ -24,3 +24,4 @@
 {"fixture": "57-ends-monitor-watcher-via.jsonl", "ends": "⏰ Ends:   `bborbe/claude-supervisor` master gains a commit after `402d63c7` via Monitor `bq7xk2m1a`", "class": null}
 {"fixture": "58-ends-schedule-wakeup-producer.jsonl", "ends": "⏰ Ends:   next fleet round 18:26 (ScheduleWakeup, 900 s)", "class": "schedule-wakeup"}
 {"fixture": "59-ends-filler-only-slot.jsonl", "ends": "⏰ Ends:   nothing (Monitor bgtbwa5go)", "class": "monitor"}
+{"fixture": "60-ends-liveness-oracle-probe.jsonl", "ends": "⏰ Ends:   `liveness-oracle.py --check 345a6131-f063-45bf-a2fb-7caba6718425` reads LIVE (background shell bnu7e6xx6)", "class": null}

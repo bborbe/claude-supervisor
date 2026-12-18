@@ -15,19 +15,6 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// frontmatterCache is the ONE frontmatter cache the process shares. Both readers
-// that walk the task pages — the anchored-task resolver here and the keepalive
-// page source in main_keepalive.go — take this instance, so a page is parsed once
-// per change for the whole process instead of once per consumer. Measured
-// 2026-12-11: with the resolver alone cached, `readFrontmatter` was still 8.06 %
-// of the daemon's CPU and 100 % of it came from the page source.
-//
-// A package var rather than a threaded parameter: the three assembly functions
-// that need it (taskResolverFromFlag, newReaperJob, newKeepaliveJob) are built
-// from unrelated call sites in main(), and the cache carries no configuration —
-// there is nothing for a caller to choose.
-var frontmatterCache = pkg.NewFrontmatterCache(nil)
-
 // newReaperJob builds the one ReaperJob that replaces IdleReaperJob: the four
 // reapers as five adapters (idle-close, terminal-task, stood-down-close,
 // manager-reap, drive-reap), each calling existing code unchanged.
@@ -72,10 +59,12 @@ func newReaperJob(
 		vaultNames = append(vaultNames, name)
 	}
 	var terminalResolver pkg.AnchoredTaskResolver
+	// The client is built once so the reaper can read its transport-level
+	// ListVault count: the per-pass line is what proves the resolver reads each
+	// vault once instead of once per session.
+	terminalClient := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	if len(vaultNames) > 0 {
-		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(
-			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), vaultNames,
-		)
+		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(terminalClient, vaultNames)
 	} else {
 		log.Printf("terminal-task reaper: disabled — no vault name is configured, " +
 			"so there is nothing to scope a vault-api read to")
@@ -85,10 +74,13 @@ func newReaperJob(
 	reapers := []pkg.Reaper{
 		&pkg.IdleCloseReaper{Job: idle},
 		&pkg.TerminalTaskReaper{
-			Supervisor: supervisor,
-			Resolver:   terminalResolver,
+			Supervisor:     supervisor,
+			Resolver:       terminalResolver,
+			Vaults:         vaultNames,
+			ListVaultCalls: terminalClient.ListVaultCalls,
+			Logf:           func(line string) { log.Printf("%s", line) },
 		},
-		newStoodDownReaper(supervisor, configured, verdicts),
+		newStoodDownReaper(supervisor, terminalClient, configured, verdicts),
 		pkg.NewManagerReapReaper(verdicts, roleFor, supervisor),
 		pkg.NewDriveReapReaper(verdicts, roleFor, supervisor),
 	}
@@ -101,6 +93,7 @@ func newReaperJob(
 // newStoodDownReaper builds the stood-down close, re-reading the marker store.
 func newStoodDownReaper(
 	supervisor pkg.Supervisor,
+	pages pkg.VaultScopedTaskLister,
 	vaults []pkg.Vault,
 	verdicts func(context.Context) ([]pkg.LivenessVerdict, error),
 ) pkg.Reaper {
@@ -114,7 +107,7 @@ func newStoodDownReaper(
 	sessionFor := func(ctx context.Context, base string) (string, error) {
 		for _, vault := range vaults {
 			for _, kind := range []string{pkg.OpenKindGoal, pkg.OpenKindTopic} {
-				page := pkg.ReadOpenPage(ctx, vault, kind, base)
+				page := pkg.ReadOpenPage(ctx, pages, vault, kind, base)
 				if page.Found && page.ReadErr == nil {
 					return page.Fields["claude_session_id"], nil
 				}

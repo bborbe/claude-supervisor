@@ -267,7 +267,7 @@ HOLDS_PATH = os.path.expanduser(
 # reason HOLDS_PATH is (:222-230) — this file is vault-local and does NOT inherit
 # ${CLAUDE_PLUGIN_ROOT}, so a subprocess into the plugin is a fail-open.
 #
-#   * `manager-predispatch.py` caches one audit verdict per task, per subject slug:
+#   * `manager-predispatch` caches one audit verdict per task, per subject slug:
 #     `<slug>.verdicts.json` -> `{task name: {verdict: "needs-you" | ...}}`. SC1's
 #     "blocked on the operator" predicate names `needs-you` / `below-bar`, and those
 #     verdicts exist ONLY here — `bucket()` cannot see them, because a row's audit
@@ -424,10 +424,10 @@ def fm_wikilinks(fm: str, key: str) -> list[str]:
     `    - No Session Sits Idle Unnoticed and a Lapsed Manager Is Detected` —
     no brackets, no quotes, a real declaration. The cost was the silent-drop
     class again: the snapshot's membership read 60 against the caller's 61, so
-    `manager-predispatch.py --compare-tracked` reported a divergence it could
+    `manager-predispatch --compare-tracked` reported a divergence it could
     never resolve from the plugin side, because this file builds the snapshot.
 
-    ⚠️ **This file is the FORK, and `scripts/manager-predispatch.py` is its
+    ⚠️ **This file is the FORK, and `claude-wrapper manager-predispatch` is its
     port.** The plugin cannot be imported here (`${CLAUDE_PLUGIN_ROOT}` is not
     set in this context, so a subprocess or import into it is a fail-open), so
     the two readers are kept in lockstep by hand. The plugin's side lives in
@@ -546,7 +546,7 @@ def declared_members(topic_path: str) -> list[str]:
     # 2026-10-06: `23 Topics/Unattended Execution.md` splits its membership into
     # `### Phase 1` / `### Phase 2`), and terminating on `###` silently truncated
     # the member list — 52 of 59 entries on `Manager Layer`, and 0 of 4 on
-    # `Unattended Execution`. Mirrored in `manager-predispatch.py` and `reset.py`
+    # `Unattended Execution`. Mirrored in `manager-predispatch` and `reset.py`
     # (claude-supervisor); all three must change together.
     m = re.search(r"^## Goals\s*\n(.*?)(?=\n## |\n# |\Z)", text, re.S | re.M)
     if not m:
@@ -1519,7 +1519,7 @@ def is_external_wait(rec: dict | None) -> bool:
 
     ⚠️ RENDER-ONLY, like `unregistered_park`. The flag is not a `digest_of` input, so
     the digest stays byte-identical to the one this gate computed before the branch
-    existed — which is what keeps `scripts/manager-predispatch.py` (the plugin's port,
+    existed — which is what keeps `claude-wrapper manager-predispatch` (the plugin's port,
     whose docstring requires the two not drift) in lockstep with no matching edit.
     """
     if not rec:
@@ -1613,7 +1613,7 @@ def idle_stuck(t: dict, now_ts: float) -> bool:
 
     ⚠️ The parked guard is the one WAITING carrier this function can see, and it is
     here so the two renderers' `apply_stuck` bodies stay identical — the plugin's
-    `manager-predispatch.py` carries the same guard. The other two carriers are NOT
+    `manager-predispatch` carries the same guard. The other two carriers are NOT
     visible at this point and are handled downstream: `apply_blocked_upstream` runs
     AFTER `apply_stuck` in `main()`, and `_is_waiting` is what suppresses the ⚠️ cell
     for a blocked or deferred row. This function therefore sets `stuck` more broadly
@@ -2200,7 +2200,7 @@ def park_threshold_seconds(topic: str, branch: str) -> tuple:
     """The park cell's staleness threshold — `(seconds, basis, armed)`.
 
     The rule is *"2 x the cadence interval"* (the runbook's wording), and the cadence
-    is the one the manager recorded at its last re-arm: `manager-liveness.py --arm`
+    is the one the manager recorded at its last re-arm: `claude-wrapper manager-liveness --arm`
     writes `<branch>--<slug>.cadence` into THIS directory — the same `STATE_DIR` and
     the same base transform, plus the branch prefix the writer adds. ⚠️ **The prefix
     is not decoration**: a topic and a goal may share a name, so a flat read silently
@@ -2217,7 +2217,7 @@ def park_threshold_seconds(topic: str, branch: str) -> tuple:
     ⚠️ **`STUCK_SECONDS` itself is NOT changed by this.** It stays the `stuck`
     bucket's constant, because `stuck` IS a `digest_of` input — deriving it from the
     cadence here would move the digest and break the lockstep with
-    `scripts/manager-predispatch.py` (the runbook's render-only trap). The park
+    `claude-wrapper manager-predispatch` (the runbook's render-only trap). The park
     branch is render-only, so a park-only threshold keeps the digest byte-identical.
     """
     p = os.path.join(STATE_DIR, f"{branch}--{slug(topic)}.cadence")
@@ -2282,7 +2282,7 @@ def parked_on_unregistered_gate(
 
     ⚠️ RENDER-ONLY, deliberately. The flag this sets is not a `digest_of` input, so
     the digest is byte-identical to the one this gate computed before the branch
-    existed. That is what keeps `scripts/manager-predispatch.py` — the plugin's port
+    existed. That is what keeps `claude-wrapper manager-predispatch` — the plugin's port
     of this gate, whose docstring requires the two not drift — in lockstep with no
     matching edit there. Adding the flag to the digest would silently make the two
     gates disagree about what "unchanged" means.
@@ -2324,7 +2324,7 @@ def session_in_flight(sid: str, registry: dict, now_ts: float) -> bool:
     ⚠️ RENDER-ONLY. The caller stores the answer on the row for `_classify`, and
     nothing here is a `digest_of` input, so the digest is byte-identical to the one
     this gate computed before the branch existed — which is what keeps
-    `scripts/manager-predispatch.py` in lockstep with no matching edit there.
+    `claude-wrapper manager-predispatch` in lockstep with no matching edit there.
 
     ⚠️ `False` is "not proven in flight", never "dead". Ownership is `liveness`'s
     question, taken from the registry by `enrich_liveness()`; a row that is not in
@@ -2446,7 +2446,7 @@ def apply_declared_waits(tracked: list[dict]) -> None:
         says the id is the caller's and *"this agent may not share it"*, and the
         constraints ban the means of recovering one. A directory scan instead reads
         **every other manager's** asks, suppressing a row on someone else's business.
-      - **The store does not record the fact this cell reads.** `scripts/open-items.py`
+      - **The store does not record the fact this cell reads.** the retired Python open-items script
         defines exactly three kinds — `asked-of-me` (an operator instruction, which
         *"resolves when its task reads `status: completed`"*), `asked-of-you` (a
         question put to the operator) and `pushed` (a task filed on the operator's
@@ -2471,7 +2471,7 @@ def apply_declared_waits(tracked: list[dict]) -> None:
     ⚠️ RENDER-ONLY, deliberately, exactly like `unregistered_park` and `external_wait`.
     The flag is not a `digest_of` input, so the digest stays byte-identical to the one
     this gate computed before the branch existed — which is what keeps the plugin's
-    port `scripts/manager-predispatch.py` in lockstep with no matching edit there.
+    port `claude-wrapper manager-predispatch` in lockstep with no matching edit there.
     """
     for t in tracked:
         raw = (t.get("declared_wait") or "").strip()
@@ -3148,7 +3148,7 @@ def resolve_subject(vault: str, subject: str) -> tuple[str, list[str]]:
     `branch: goal`) with the topic pages, so a GOAL subject reaches this gate by
     design. Resolving it only under `23 Topics/` made it fail open on every tick.
 
-    This mirrors `manager-predispatch.py:resolve_subject` exactly, so the gate and
+    This mirrors `manager-predispatch:resolve_subject` exactly, so the gate and
     the commands that defer to it gate the same tree. The goal branch keys on the
     folder alone; the topic branch additionally requires `page_type: topic`. The
     asymmetry is measured, not stylistic — see `docs/subject-resolution.md` § The

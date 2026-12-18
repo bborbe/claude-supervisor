@@ -105,7 +105,6 @@ import json
 import math
 import os
 import re
-import ssl
 import subprocess
 import sys
 import time
@@ -130,94 +129,9 @@ def _load(name, filename):
 
 
 attribution = _load("answered_attribution", "answered-attribution.py")
+store_tls = _load("store_tls", "store-tls.py")
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
-
-# Where a platform keeps its CA bundle when the interpreter knows of none.
-# macOS, Debian/Ubuntu, and RHEL respectively.
-CA_BUNDLE_PATHS = (
-    "/etc/ssl/cert.pem",
-    "/etc/ssl/certs/ca-certificates.crt",
-    "/etc/pki/tls/certs/ca-bundle.crt",
-)
-
-
-def _ssl_context():
-    """An SSL context that can verify a certificate, or None to keep the default.
-
-    A python.org build ships no CA bundle, so `ssl.get_default_verify_paths()`
-    returns None for both `cafile` and `capath` and `urllib` rejects every
-    certificate before the request is sent:
-
-        [SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate
-
-    That reads as a bad server certificate and is not one — the chain validates
-    under `curl` and `openssl s_client`, and the store answers normally once a
-    bundle is supplied. This went unnoticed because every store this script had
-    used was `http://localhost`, where no TLS is involved, so the first HTTPS
-    store was also the first to fail.
-
-    Resolution order, first hit wins: `$SSL_CERT_FILE` (the caller's explicit
-    choice), then `certifi` when installed, then the platform bundle. A fix
-    inside the script rather than a caller-side env var, because the next
-    caller will not know to set one.
-
-    Returns None when the interpreter's own default context actually loads
-    roots, so `urlopen` keeps its default and a machine that was working is
-    unchanged. Also None when no bundle is found anywhere: there is nothing to
-    trust, and failing loudly beats silently trusting nothing.
-
-    ⚠️ **"Loaded roots" is the test, never "a path is configured."** A bundle
-    that exists but parses to zero certificates builds a context with no trust
-    anchors; the original `CERTIFICATE_VERIFY_FAILED` then persists and the fix
-    is a silent no-op, indistinguishable from the bug it was meant to cure. The
-    same trap sits on the interpreter's own default: `get_default_verify_paths()`
-    reports the **compiled-in** OpenSSL paths, not paths that were checked — a
-    python.org macOS build names a `cert.pem` under its framework that does not
-    exist until `Install Certificates.command` has run. So the default is probed
-    by building it and counting its roots, and only a default that really trusts
-    something is accepted. Each fallback candidate is validated the same way and
-    a dud falls through to the next rather than being returned.
-    """
-    if _default_context_loads_roots():
-        return None
-    for cafile in _ca_bundle_candidates():
-        if not os.path.exists(cafile):
-            continue
-        try:
-            context = ssl.create_default_context(cafile=cafile)
-        except OSError:
-            continue
-        if context.get_ca_certs():
-            return context
-    return None
-
-
-def _default_context_loads_roots():
-    """Whether the interpreter's own default context trusts any certificate.
-
-    Probed rather than inferred from `get_default_verify_paths()`: that reports
-    what OpenSSL was *compiled* to use, and a reported path may not exist.
-    """
-    try:
-        context = ssl.create_default_context()
-    except OSError:
-        return False
-    return bool(context.get_ca_certs())
-
-
-def _ca_bundle_candidates():
-    """The bundle paths to try, in the caller's order of intent."""
-    env = os.environ.get("SSL_CERT_FILE") or ""
-    if env:
-        yield env
-    try:
-        import certifi
-
-        yield certifi.where()
-    except ImportError:
-        pass
-    yield from CA_BUNDLE_PATHS
 
 
 # Bearer token for a store that requires authentication.
@@ -1000,7 +914,7 @@ def _worker_manager_dir():
 
 
 def _obsidian_root():
-    """The Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard.py` resolves it."""
+    """The Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard` resolves it."""
     return os.path.expanduser(os.environ.get("OBSIDIAN_DIR", "~/Documents/Obsidian"))
 
 
@@ -1153,11 +1067,10 @@ def build_options(labels, recommended):
     return options
 
 
-GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     "manager-menu-guard.py")
-# ⚠️ `manager-menu-corpus.py` carries a `_load(module_name, filename)` helper for
-# this same guard. Kept separate rather than shared: both are standalone scripts,
-# and importing one from the other drags its argparse into this path.
+#: The Go `manager-menu-guard` subcommand owns the predicate and manager rule. An
+#: absolute default so a launchd job's minimal PATH resolves it; CLAUDE_WRAPPER_BIN
+#: overrides in tests. `GUARD` is the binary seam the fail-open test overrides.
+GUARD = CLAUDE_WRAPPER
 
 
 def _warn(msg):
@@ -1165,23 +1078,50 @@ def _warn(msg):
     print(f"attention-ask: {msg}", file=sys.stderr)
 
 
-def manager_guard():
-    """The canonical predicate module, or None when it cannot be loaded.
+class _GoManagerGuard:
+    """Adapter over `claude-wrapper manager-menu-guard`'s query forms."""
 
-    Loaded, never mirrored. `manager-menu-guard.py`'s docstring records that the
-    naive ONE-CLAUSE predicate — a bare word-boundary match on any option label —
-    was MEASURED WRONG on 2026-10-16, and that its two-clause
-    `names_manager_owned_action` is the corrected form. The corrected form is
-    what is loaded here.
+    def _query(self, args, payload=None):
+        proc = subprocess.run(
+            [GUARD, "manager-menu-guard", *args],
+            input=None if payload is None else json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or "").strip() or "manager-menu-guard refused")
+        return json.loads(proc.stdout)
+
+    def registry_entry(self, session_id):
+        return self._query(["--registry-entry", session_id])
+
+    def vault_page_names(self):
+        data = self._query(["--vault-page-names"])
+        return data.get("topics") or {}, data.get("goals") or {}
+
+    def manager_arm(self, entry, topics, goals):
+        return self._query(["--manager-arm"], entry)
+
+    def names_manager_owned_action(self, label, page_titles=()):
+        args = ["--check-labels"]
+        if page_titles:
+            args.append("--page-titles")
+        return self._query(args, [label])[0]
+
+
+def manager_guard():
+    """The canonical predicate, or None when the Go binary cannot be reached.
+
+    Never mirrored. The Go subcommand records that the naive ONE-CLAUSE predicate —
+    a bare word-boundary match on any option label — was MEASURED WRONG on
+    2026-10-16, and that its two-clause `names_manager_owned_action` is the
+    corrected form. The corrected form is what is queried here.
     """
-    try:
-        spec = importlib.util.spec_from_file_location("manager_menu_guard", GUARD)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod if hasattr(mod, "names_manager_owned_action") else None
-    except Exception as err:
-        _warn(f"manager guard unavailable ({err}) — manager-owned check skipped")
+    if not os.path.exists(GUARD):
+        _warn(f"manager guard unavailable ({GUARD} missing) — manager-owned check skipped")
         return None
+    return _GoManagerGuard()
 
 
 WIDE_REACH_GUARD = os.path.join(
@@ -1298,7 +1238,7 @@ def producer_kind_for(producer_id, declared):
         return mod.resolve_producer_kind(
             producer_id,
             declared,
-            ssl_context=_ssl_context(),
+            ssl_context=store_tls._ssl_context(),
             headers=_headers(),
         )
     except Exception as err:
@@ -1344,10 +1284,10 @@ def names_reload_route(options, payload):
 
 
 def _liveness_rows(script_dir=None, timeout=20):
-    """The `session-liveness.py --list --json` rows, or `None` when unreadable."""
+    """The `liveness-oracle.py --list --json` rows, or `None` when unreadable."""
     path = os.path.join(
         script_dir or os.path.dirname(os.path.abspath(__file__)),
-        "session-liveness.py")
+        "liveness-oracle.py")
     if not os.path.exists(path):
         return None
     try:
@@ -1595,7 +1535,7 @@ def post_question(
         method="POST",
     )
     with urllib.request.urlopen(
-        req, timeout=STORE_TIMEOUT, context=_ssl_context()
+        req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
     ) as resp:
         return json.load(resp)
 
@@ -1605,9 +1545,47 @@ def fetch_item(item_id):
         f"{STORE}/api/1.0/attention/{item_id}", headers=_headers()
     )
     with urllib.request.urlopen(
-        req, timeout=STORE_TIMEOUT, context=_ssl_context()
+        req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
     ) as resp:
         return json.load(resp)
+
+
+def fetch_board_ids():
+    """The ids the board's own read renders, or None when it could not be read.
+
+    ⚠️ **`None` and an empty set are different facts and must never render the
+    same.** Only a 200 carrying a JSON list is a reading. Every other outcome —
+    refused, timed out, unparseable, a non-list body, or a 404 — is `None`, and
+    a caller that reported `None` as "absent" would call every card on the
+    machine missing.
+
+    The 404 is the ordinary case on a remote store, not an error: the board
+    route is mounted on the host-local board router only (`board_routes.go`),
+    so an `ATTENTION_STORE_URL` pointing anywhere but this host answers 404 for
+    a path that exists. `attention-controller`'s `docs/attention-board.md` owns
+    the population; this reads it and decides nothing.
+    """
+    req = urllib.request.Request(
+        f"{STORE}/api/1.0/attention/board", headers=_headers()
+    )
+    try:
+        with urllib.request.urlopen(
+            req, timeout=STORE_TIMEOUT, context=store_tls._ssl_context()
+        ) as resp:
+            items = json.load(resp)
+    except (
+        urllib.error.HTTPError,
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ):
+        return None
+    if not isinstance(items, list):
+        return None
+    return {
+        row.get("item_id") for row in items if isinstance(row, dict) and row.get("item_id")
+    }
 
 
 def describe_one(answer):
@@ -1875,7 +1853,7 @@ def _fleet_manager_sid():
 
     Reads the registration `scripts/fleet-register.py` writes — the same store
     `gate-owner-filter.py`'s `fleet_manager()` reads. Liveness is NOT checked
-    here: `deliver-message.py` reports a dead session as a refusal, and a
+    here: `claude-wrapper deliver-message` reports a dead session as a refusal, and a
     delivery failure is surfaced rather than swallowed.
     """
     directory = _worker_manager_dir()
@@ -1899,7 +1877,7 @@ def _fleet_manager_sid():
 def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_key=""):
     """Deliver the refused question. `"delivered"` / `"refused"` / `"unknown"`.
 
-    ⚠️ A Python script cannot call `SendMessage`; `deliver-message.py` is the
+    ⚠️ A Python script cannot call `SendMessage`; `claude-wrapper deliver-message` is the
     script-side carrier, and its exit 2 means delivery-unknown — never "not
     delivered", because the request may have landed.
 
@@ -1921,7 +1899,7 @@ def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_k
                  f" --dedup-key {dedup_key} [--declined] --reason '...'")
     try:
         proc = subprocess.run(
-            [sys.executable, os.path.join(_scripts_dir(), "deliver-message.py"),
+            [CLAUDE_WRAPPER, "deliver-message",
              "--session-id", address, "--text", text],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -2369,9 +2347,13 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     # close of an open `permission` gate (attention-store-impl.go:1498-1506),
     # so the reaped record has no `answered_by` to read. A record whose `state`
     # is unreadable is not claimed as open either; failing closed is the point.
+    # ⚠️ `described is None` is deliberately NOT part of this test. A card the store
+    # reopened after a failed delivery keeps its stored answer, so `described` is the
+    # answer content while `state` is `open` — and requiring `described is None` printed
+    # `ANSWERED: <text>` for a gate that is live again. `state` is the field that decides,
+    # and `answered-attribution.classify` now returns NOTHING for every open item.
     if (
         verdict == attribution.NOTHING
-        and described is None
         and item.get("state") == "open"
     ):
         print("OPEN", file=out)
@@ -2379,6 +2361,29 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
         # card it is looking at, so the flag covers this terminal too.
         if target:
             print(f"CARD_TARGET: {describe_target(item)}", file=out)
+        # `OPEN` is true of the item and silent about whether the operator can
+        # SEE it. The board is the operator's surface, and it withholds an
+        # operator-targeted open row in four documented cases —
+        # `attention-controller`'s `docs/attention-board.md` § Why they differ.
+        # The answered twin is the one that withholds a row indefinitely: the
+        # suppression is keyed on dedup key + payload against a DURABLE index,
+        # so it outlives the twin's own record and refuses every later re-raise.
+        # A manager polling such a re-raise read `OPEN` on every tick and waited
+        # on a card that was never rendered. Measured 2026-12-13: 4 of 108
+        # operator-targeted open items were withheld this way, all still
+        # `state: open`.
+        #
+        # ⚠️ Scoped to `target == operator`: a `goal:`/`topic:` card is withheld
+        # BY DESIGN, and reporting that as absent would fire on every manager
+        # card. ⚠️ Printed only when the board read SUCCEEDED — `None` is "could
+        # not read", never "absent" (see `fetch_board_ids`). A flag line rather
+        # than a sixth terminal, following `CARD_TARGET:`: `OPEN` stays the one
+        # word that means "still unanswered", and every existing consumer's
+        # output is byte-identical when the board cannot be read.
+        if describe_target(item) == "operator":
+            board_ids = fetch_board_ids()
+            if board_ids is not None and item_id not in board_ids:
+                print("ON_BOARD: no", file=out)
         return 0
     answered_by = item.get("answered_by") or ""
     # The client evidence rides with the actor on every terminal that names an
@@ -2388,7 +2393,19 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     # `state`, never the word "closed": an attributed item that renders no
     # content is `answered` with nothing this renderer reads, and naming the
     # other state would misdescribe the transition that happened.
-    content = described or f"(no answer content recorded; item is {item.get('state')})"
+    # ⚠️ A `permission` item's answer IS its verdict — the store records
+    # `decision` and no `answer` text — so a reader that stops at
+    # `describe_answer` renders an answered permission card as carrying nothing,
+    # which is the same line a failed delivery produces and reads as the bug it
+    # is not. `decision` is deliberately not read inside `describe_answer` (that
+    # function is named for the answer, and the schema says the two "neither
+    # substitute for the other"), so it is rendered here, at the poll site.
+    decision = item.get("decision")
+    content = (
+        described
+        or (f"decision: {decision}" if decision else None)
+        or f"(no answer content recorded; item is {item.get('state')})"
+    )
     if verdict == attribution.ATTRIBUTED:
         print(f"ANSWERED: {content}", file=out)
         if answered_by:

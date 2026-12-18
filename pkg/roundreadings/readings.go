@@ -106,6 +106,48 @@ func RoundStartedAt(subject string) (float64, bool) {
 	return asNumber(receipt["round_started_at"])
 }
 
+// RoundHeadOpen reports whether the round's receipt window was opened by a head that ran
+// THIS round, and returns that round's start.
+//
+// The discriminator is `round_started_at` — the round's own id, written by
+// `manager-receipt --start` at the head of every round. A receipt carrying a positive
+// `round_started_at` is the round's open window.
+//
+// ⚠️ **`fields` is NOT a start marker, and reading it as one was the defect.** `--start`
+// clears `fields` to `{}`, and every leg records into it as it produces its artifact — so
+// a round that records `needs-you` before the readings leg is dispatched already has a
+// non-empty `fields`, and a guard testing `len(fields) > 0` refused a round whose head HAD
+// run. That inverted the signal: the more of the round that had already succeeded, the more
+// certainly it declared the round unstarted. Measured 2026-12-14: the readings leg refused
+// every round while `--start` had demonstrably run; with `fields` holding `needs-you` the
+// leg exited 3 (`REFUSED`) and wrote nothing.
+//
+// ⚠️ **The residual gap, stated rather than hidden:** the receipt persists across rounds,
+// so a manager that skips `manager-receipt --start` on any tick after its first still
+// finds the PREVIOUS round's positive `round_started_at`, and this guard cannot tell that
+// apart from a fresh start without a round id the leg can compare against (a `--start`
+// contract change); `--check`'s tail still reports the skipped head in that case.
+func RoundHeadOpen(subject string) (float64, bool) {
+	path := filepath.Join(ReceiptsDir(), Slug(subject)+".json")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return 0, false
+	}
+	receipt, ok := decoded.(map[string]interface{})
+	if !ok {
+		return 0, false
+	}
+	started, ok := asNumber(receipt["round_started_at"])
+	if !ok || started <= 0 {
+		return 0, false
+	}
+	return started, true
+}
+
 // ClampInterval applies the loop's own 5-minute floor.
 func ClampInterval(interval int) int {
 	if interval < 300 {

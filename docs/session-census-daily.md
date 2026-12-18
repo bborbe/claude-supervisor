@@ -35,21 +35,24 @@ byte-identical to the capture. Session identifiers are eight-character placehold
 
 ## The instruments
 
-Three readers, two of them subprocesses, kept as subprocesses on purpose:
+Three readers, all in-process:
 
 | Instrument | Source | Bound |
 |---|---|---|
 | the census total | the in-process snapshot (`len(Census.Sessions)`) | none — no I/O |
 | the registry status split | `pkg.SessionRegistry` entries (`RegistryEntry.Status`) | none — no I/O |
-| the idle buckets and both idle populations | `session-activity.py --json` | 120 s |
-| the parked verdict for one idle session | `reap-closer.py <sid>` | 30 s per session |
+| the idle buckets and both idle populations | in-process (`pkg/sessionactivity`) | 120 s timeout |
+| the parked verdict for one idle session | in-process (`pkg/reapcloser`) | none — no subprocess |
 | the goal page | a read through the writer | 45 s |
 | the compare-and-swap | retried on a moved signature | 3 attempts |
 
-`session-activity.py` is not ported because it reads `~/.claude/projects/*.jsonl` with
-its own state file — its own change. `reap-closer.py` is not re-derived because a second
-`PARKED_RE` would drift from the classifier the fleet actually reaps on; the entry names
-the classifier it used rather than reimplementing it.
+Both readers are now Go ports: `pkg/sessionactivity` is the port of the installed
+session-activity probe (it reads the Claude project transcripts with its own
+watching-state file), and `pkg/reapcloser` is the port of
+`scripts/reap-closer.py`; both this census and the sweep gate call `pkg/reapcloser`,
+so there is exactly one `PARKED_RE` — the classifier the fleet reaps on. The daily
+entry's activity line keeps the `session-activity.py --json` label the pinned parity
+fixture captured.
 
 A failing instrument is a `FAIL <reason>` line and **no entry** — never an entry quoting
 zero. A classifier that exits non-zero lists that session as not-closable with the

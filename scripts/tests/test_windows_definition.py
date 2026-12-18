@@ -19,12 +19,14 @@ an offline run reports the skip explicitly so it cannot be mistaken for coverage
 
 import importlib.util
 import json
+import re
+import types
 import os
 import unittest
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ROUTER = os.path.join(HERE, "worker-question-router.py")
+ROUTER_GO = os.path.join(HERE, "..", "pkg", "workerquestion", "router.go")
 HOOKS = os.path.join(os.path.dirname(HERE), "hooks", "hooks.json")
 
 #: The release the plugin's copies were taken from. Bump it together with the
@@ -57,10 +59,27 @@ ROUTE_S = 120 + 300 + 600
 
 
 def load_router():
-    spec = importlib.util.spec_from_file_location("worker_question_router", ROUTER)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """Read the poll budget from the Go port, which is where it lives now.
+
+    The Python carried its own copies of these numbers; the Go constants are the single source
+    after the port, so this parses them rather than importing a module that no longer exists.
+    """
+    source = open(ROUTER_GO, encoding="utf-8").read()
+
+    def seconds(name):
+        match = re.search(rf"{name}\s*=\s*(\d+)\s*\*\s*time\.Second", source)
+        if match is None:
+            raise AssertionError(f"router.go carries no {name}")
+        return int(match.group(1))
+
+    manifest = seconds("ManifestTimeout")
+    overhead = seconds("OverheadBudget")
+    return types.SimpleNamespace(
+        MANIFEST_TIMEOUT_S=float(manifest),
+        OVERHEAD_S=float(overhead),
+        MAX_BUDGET_S=float(manifest - overhead),
+        DEFAULT_TIMEOUT_S=float(seconds("DefaultTimeout")),
+    )
 
 
 def fetch_definition():
@@ -102,11 +121,15 @@ class WindowsDefinitionTest(unittest.TestCase):
         return hook["timeout"]
 
     def worker_question_timeout(self):
+        # The hook is the Go subcommand now, not the script: match the command and its verb,
+        # because `worker-question-router.py` no longer appears in any hook's args.
         for group in self.hooks["hooks"]["PreToolUse"]:
             for hook in group["hooks"]:
-                if any("worker-question-router.py" in str(a) for a in hook.get("args", [])):
+                if hook.get("command") == "claude-wrapper" and hook.get("args") == [
+                    "worker-question"
+                ]:
                     return hook["timeout"]
-        self.fail("hooks.json declares no worker-question-router.py hook")
+        self.fail("hooks.json declares no `claude-wrapper worker-question` hook")
 
     def test_the_definition_itself_satisfies_r17(self):
         self.assertGreaterEqual(

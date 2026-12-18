@@ -183,7 +183,15 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: own, Mode: SpawnModeHeadless, Role: RoleAgent},
 			}},
-			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			// The row names the successor as its owner and carries `own` only in
+			// metrics_sessions — the handed-off shape.
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v": {{
+					Title: "Handed Over", Status: "in_progress", SessionID: successor,
+					MetricsSessions: []string{own, successor}, Vault: "v",
+				}},
+			}},
 			KillProcess: func(int) error { return nil },
 		}
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
@@ -200,7 +208,9 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// Already running headless, so a carried restart changes nothing — the
+				// refusal is for the unchanged mode, not for an unknown entrypoint.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
@@ -258,14 +268,16 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalOverrideNotPermitted))
 	})
 
-	ginkgo.It("skips stale-load-path for a mode override", func() {
+	ginkgo.It("skips stale-load-path when the resolved mode differs from the running entrypoint", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		old := filepath.Join(dir, "old")
 		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// A tab (entrypoint cli) whose recorded ledger mode already says headless:
+				// the mismatched-mode population the conversion targets.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
@@ -276,13 +288,13 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
 			KillProcess:        func(int) error { return nil },
 		}
-		// A mode override changes what the session is, so "nothing would load
-		// differently" is false: the restart must get past stale-load-path. It may
+		// Converting the tab to headless changes what the session is, so "nothing would
+		// load differently" is false: the restart must get past stale-load-path. It may
 		// still fail later in the resume (this fake wires no spawner), but never as
 		// stale-load-path.
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",
-			"mode":       RestartModeInteractive,
+			"mode":       RestartModeHeadless,
 			"prompt":     "continue",
 		}), "caller")
 		if err != nil {
@@ -290,14 +302,15 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		}
 	})
 
-	ginkgo.It("still refuses stale-load-path when the override names the recorded mode", func() {
+	ginkgo.It("still refuses stale-load-path when the resolved mode matches the running entrypoint", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		old := filepath.Join(dir, "old")
 		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// Already headless (sdk-cli), so an explicit headless is a no-op.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
@@ -308,7 +321,7 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
 			KillProcess:        func(int) error { return nil },
 		}
-		// An explicit headless on a session already recorded headless changes nothing,
+		// An explicit headless on a session already running headless changes nothing,
 		// so the stale-load-path guard must still refuse it.
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",
@@ -339,11 +352,16 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 	})
 
 	ginkgo.It("kills the registry pid before resuming", func() {
+		// ⚠️ The pid is above `pid_max`, not an arbitrary small number. `restartSession` confirms
+		// the kill by probing the REAL process table, independently of the injected KillProcess,
+		// so a fixture pid that a runner happens to have in use makes this spec fail on that
+		// runner only — measured 2026-12-13: pid 4242 was live on the CI host and the spec
+		// reported "did not exit within the bound" while passing locally.
 		var killed []int
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 4242, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				{PID: 999999999, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
@@ -359,7 +377,7 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			"prompt":     "continue",
 		}), "caller")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(killed).To(gomega.Equal([]int{4242}))
+		gomega.Expect(killed).To(gomega.Equal([]int{999999999}))
 		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
 	})
 })
@@ -476,8 +494,10 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
 					Label: "task", Cwd: "/tmp"},
 			}},
-			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
-			Supervisor:  supervisor,
+			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v": {{Title: "Fix the Thing", Status: "in_progress", SessionID: "s1", Vault: "v"}},
+			}}, Supervisor: supervisor,
 			KillProcess: func(int) error { return nil },
 		}
 		// No caller prompt: the wrapper resolves the task by session id itself.

@@ -22,7 +22,7 @@ var ErrKeepaliveNoPane = errors.New(context.Background(), "session has no pane")
 // ⚠️ **The pid→pane join is done ONCE per tick, by the caller**, not here — the
 // caller runs `PanesForPIDs` over every manager pid once and passes a `paneFor`
 // that reads that pre-computed map. A per-session join here would shell out to
-// `ps` and `wezterm cli list` once per manager, which is the cost the once-per-tick
+// `ps` and the pane list once per manager, which is the cost the once-per-tick
 // rule exists to avoid.
 //
 // ⚠️ **The send is `SendWhenReady`, not raw `SendText`** — the same call

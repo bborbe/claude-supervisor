@@ -32,7 +32,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
   sweep reader. You report what a row's four families say.
 - **Never read the attention feed yourself.** The feed is one of the script's four families; a
   second read here would answer a different question at a different instant.
-- **Never open the round's receipt.** The caller runs `manager-receipt.py --start` at the
+- **Never open the round's receipt.** The caller runs `manager-receipt --start` at the
   round's head, before dispatching you; a second `--start` would clear fields the round had
   already recorded.
 - **Never carry a reading forward.** Every value is computed this run, from disk.
@@ -44,7 +44,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 
 1. **Take the caller's inputs**
 
-   1. **`tracked`** — the path `manager-predispatch.py --write-tracked` wrote, one task name
+   1. **`tracked`** — the path `claude-wrapper manager-predispatch --write-tracked` wrote, one task name
       per line.
    2. **`subject`** — the round's subject name, for the output slug and the receipt.
    3. **`vault`** — the vault **root path**.
@@ -61,7 +61,8 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 
    ```bash
    claude-wrapper round-readings \
-     --tracked "<tracked>" --subject "<subject>" --vault "<vault>" --interval <interval>
+     --tracked "<tracked>" --subject "<subject>" --vault "<vault>" --interval <interval> \
+     --require-receipt
    ```
 
    It prints the path of the document it wrote under
@@ -69,6 +70,16 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
    line when it cannot compute (an unreadable tracked set, an unresolvable vault). ⚠️ **Quote
    the `REFUSED:` line verbatim and stop** — a refusal is not a degradation, and a partial
    document renders a table that reads as a completed sweep.
+
+   ⚠️ **`--require-receipt` is load-bearing, and you must not drop it.** It makes this leg
+   refuse when the round's receipt window is not open, which is the only guard that reaches a
+   manager who never opened `commands/steps/round-readings.md`: measured 2026-12-11 (topic
+   manager `29eee251`, `0.445.1`), a round read router rows 0a and 1, reconstructed row 2 as
+   "dispatch the readings reader", and skipped step 1 — so `--start` never ran, this leg wrote
+   `round_started_at: 0` without complaint, and the round's tail reported `skipped: receipt`
+   only after every leg had run. ⚠️ **The refusal is not yours to repair:** never run
+   `manager-receipt --start` to clear it (see the constraint below); hand the `REFUSED:`
+   line back and let the caller run the head and re-dispatch.
 
 3. **Verify the document before you report it — and before it reaches the receipt.** Read the
    file and check four things; they are the shape the sweep reader consumes, and a document that
@@ -132,7 +143,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
    read from one that skipped the step:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+   claude-wrapper manager-receipt \
      --record --topic "<subject>" --step readings --path "<the path step 2 printed>"
    ```
 

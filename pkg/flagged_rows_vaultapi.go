@@ -130,13 +130,14 @@ type FlaggedRowSnapshot struct {
 	DeferredRows []FlaggedRow
 	DeferredRead bool
 	DeferredErr  error
-	// TaskRows is the unfiltered task projection this snapshot read, kept so a
-	// consumer can answer "which task does this session hold" without a second
-	// request. It is the UNFILTERED list, deliberately: the resume guard's only
-	// question is whether a session's task is already finished, and the eligible
-	// set has terminal rows filtered out — an index built from Rows could never
-	// answer it.
-	TaskRows []VaultAPIRow
+	// The unfiltered task projection is deliberately NOT a field here. It was one
+	// — `TaskRows []VaultAPIRow` — and the tick's row cache then held the whole
+	// task list of every vault between refreshes (97.14 MiB on v0.493.0, profile
+	// 18:17:22, pid 39899), although its only reader was the task index built in
+	// Snapshot. The index (9.11 MiB) is what answers "which task does this session
+	// hold"; the full rows were a second copy of the same read retained for the
+	// life of the cache. Snapshot now builds the index from the local read and
+	// lets the unfiltered rows go.
 }
 
 // FlaggedRowSnapshotter is a source that can answer every per-tick read from one
@@ -164,14 +165,15 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 		Rows:         rows,
 		DeferredRows: deferredRowsFrom(allByKind),
 		DeferredRead: true,
-		TaskRows:     allByKind["task"],
 	}
 	// The index is published here, from the same read, so the resume guard stops
 	// opening every task file in every vault to learn one field. It is built from
 	// the UNFILTERED task rows because the guard's question — is this session's
 	// task finished — is exactly the one the eligible set has already answered by
-	// dropping the terminal rows.
-	s.TaskIndex.Set(NewTaskIndexFromRows(snap.TaskRows))
+	// dropping the terminal rows. The rows themselves stay local: the index is the
+	// only thing retained from them, so the unfiltered task projection is not
+	// pinned in the tick's row cache between refreshes.
+	s.TaskIndex.Set(NewTaskIndexFromRows(allByKind["task"]))
 	// A close-pass read failure is recorded, never returned: the eligible read is
 	// the tick's primary answer and a liveness-store outage must not blind it. The
 	// tick logs the error and skips the close pass, exactly as it did when it called
@@ -249,12 +251,16 @@ func (s VaultAPIFlaggedRowsSource) rowsFrom(
 		if listErr != nil {
 			return nil, listErr
 		}
-		// The eligibility query is flag-based, and vault-api has no `running` filter
-		// (it answers `unknown_filter`). A row that carries `running` but no flag is
-		// therefore absent from `eligible`, so the unfiltered list is the only place
-		// it can be found. The union is additive only: the flagged set stays exactly
-		// what the index computed.
-		for _, item := range unionRunning(eligible, allByKind[kind.Kind]) {
+		// The eligibility query is flag-based, so a row carrying `running` but no
+		// flag is absent from `eligible`. It used to be recovered by scanning the
+		// unfiltered list of every kind; vault-api now answers `running=true`
+		// directly, so that scan of every row is gone. The union stays additive
+		// only: the flagged set is exactly what the index computed.
+		running, runErr := s.Client.ListRunning(ctx, kind.Kind)
+		if runErr != nil {
+			return nil, runErr
+		}
+		for _, item := range unionRunning(eligible, running) {
 			row, ok, rowErr := s.rowForItem(
 				ctx, kind.Kind, item, index, statuses, liveByID, liveByName, verdictErr,
 			)
@@ -313,8 +319,8 @@ func (s VaultAPIFlaggedRowsSource) rowsFrom(
 //
 // It is a COUNT-ONLY read: these rows are never opened, handed to a gate or
 // written to. The rows carry only what the state classifier reads — key, kind,
-// session and the defer flag. No cwd is available: the vault-api list projection
-// serves none for any kind, so these rows cannot be liveness-checked.
+// session and the defer flag. They carry no cwd (the deferred count reads none),
+// so these rows cannot be liveness-checked.
 func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
 	allByKind, err := s.allRows(ctx)
 	if err != nil {
@@ -361,10 +367,9 @@ func deferredRowsFrom(allByKind map[string][]VaultAPIRow) []FlaggedRow {
 // nothing to close and is dropped. Liveness is the same verdict Rows computes,
 // so a row whose session already ended is not offered a close.
 //
-// A task's own `defer_date` is read from its record endpoint (its list
-// projection does not serve it) and a task with none inherits its parent goal's,
-// exactly as rowForItem reads it. One unreadable task page is skipped, never
-// fatal: the close pass fails closed by not closing what it could not read.
+// A task's own `defer_date` is read from the typed list projection, like every
+// other kind's, and a task with none inherits its parent goal's, exactly as
+// rowForItem reads it.
 func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]ClosableRow, error) {
 	allByKind, err := s.allRows(ctx)
 	if err != nil {
@@ -425,15 +430,9 @@ func (s VaultAPIFlaggedRowsSource) closableRow(
 	if item.Status != "in_progress" {
 		return ClosableRow{}, false
 	}
+	// Every kind's typed list projection carries `defer_date`; no record fetch is
+	// needed here.
 	deferDate := item.DeferDate
-	if kind == "task" {
-		// The task list projection serves no defer_date; the record endpoint does.
-		enriched, err := s.taskFields(ctx, item)
-		if err != nil {
-			return ClosableRow{}, false
-		}
-		deferDate = enriched.deferDate
-	}
 	if strings.TrimSpace(deferDate) == "" && kind == "task" {
 		deferDate = index.parentGoalDeferDate(item.Vault, item.Goals)
 	}
@@ -466,12 +465,49 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 // allRows reads every row of each kind once. The subject index, the blocker
 // statuses and the `running` union all need the unfiltered lists, so reading
 // them per consumer cost five extra list requests per tick.
+// indexFieldsByKind is the projection the unfiltered read asks vault-api for.
+//
+// It is the union of what the consumers of that read actually read: the subject
+// index, the blocker statuses, the deferred count, the task index and the close
+// pass. It is derived from those consumers, never from what a row happens to
+// carry.
+//
+// A field missing here does not fail loudly — it arrives empty, and a consumer
+// resolves a wrong owner, a wrong blocker or a wrong defer date with no error at
+// all. That is why the parity test asserts per consumer rather than on a sample
+// field, and why this list is the thing to re-read when a consumer starts reading
+// a new one.
+//
+// `id` is load-bearing on the task set even though no index reads it: the close
+// pass fetches a task's `defer_date` from its record endpoint, keyed by the row's
+// id. Dropping it there stops every deferred task from ever being closed, and the
+// only symptom is an empty close set — caught by the projecting fake, not by a
+// compile error.
+var indexFieldsByKind = map[string][]string{
+	"task": {
+		"id", "title", "status", "vault", "claude_session_id",
+		"goals", "defer_date", "flag", "role", "mode",
+	},
+	"goal": {
+		"title", "status", "vault", "claude_session_id",
+		"defer_date", "flag", "role", "mode",
+	},
+	"topic": {
+		"title", "status", "vault", "claude_session_id",
+		"goals", "defer_date", "flag", "role", "mode",
+	},
+}
+
+// allRows reads every row of each kind once, projected to the fields the tick's
+// consumers read. The subject index, the blocker statuses, the deferred count,
+// the task index and the close pass all share it, so reading them per consumer
+// would cost five extra list requests per tick.
 func (s VaultAPIFlaggedRowsSource) allRows(
 	ctx context.Context,
 ) (map[string][]VaultAPIRow, error) {
 	out := make(map[string][]VaultAPIRow, len(kindDirs))
 	for _, kind := range kindDirs {
-		items, err := s.Client.ListAll(ctx, kind.Kind)
+		items, err := s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
 		if err != nil {
 			return nil, err
 		}
@@ -727,61 +763,55 @@ func blockersUnresolvable(
 	return "", false, false
 }
 
-// taskFields is the page-only enrichment rowForItem applies to a task row.
+// taskFields is the enrichment rowForItem applies to a task row.
 //
-// Only a task carries enrichment frontmatter — role, mode, blocked_by,
-// flag_set_by, defer_date, the stand-down marker and the two instants — and only
-// the task endpoint serves it. A goal or topic is its list projection, which is
-// everything the tick reads for those kinds.
+// The frontmatter-derived fields come from the typed list projection
+// (`VaultAPIRow`): role, mode, flag_set_by, cwd, defer_date, blocked_by,
+// managed_by, goals, phase and running_set. The record endpoint is read for the
+// body alone, which supplies the two body-derived fields the list projection
+// does not carry (ProgressHash and Met) and the progress tail.
 type taskFields struct {
 	role, mode, flagSetBy, cwd, deferDate string
 	blockedBy                             []string
 	progressHash, progressTail            string
 	met, phase, block                     string
-	// runningSet reports whether the page carries a `running` key at all. A task's
-	// list projection (`TaskItem`) serves only `running`, so the record endpoint's
-	// raw frontmatter is still the only place a task's presence can be read.
-	runningSet bool
+	runningSet                            bool
 }
 
-// taskFields reads a task's enrichment from its record endpoint.
+// taskFields reads a task's enrichment from its list projection and the record
+// endpoint's body.
 func (s VaultAPIFlaggedRowsSource) taskFields(
 	ctx context.Context,
 	item VaultAPIRow,
 ) (taskFields, error) {
-	page, err := s.Client.Page(ctx, "task", item.ID)
+	page, err := s.Client.Page(ctx, "task", item.ID, item.Vault)
 	if err != nil {
 		return taskFields{}, err
 	}
-	progressHash, progressTail, met, phase := pageStallFields(page)
-	_, runningSet := page.Frontmatter["running"]
+	progressHash, progressTail, met := pageStallFields(page)
 	return taskFields{
-		role:         frontmatterString(page.Frontmatter, "role"),
-		mode:         frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:          frontmatterString(page.Frontmatter, "cwd"),
-		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
+		role:         item.Role,
+		mode:         item.Mode,
+		flagSetBy:    item.FlagSetBy,
+		cwd:          item.Cwd,
+		deferDate:    item.DeferDate,
+		blockedBy:    item.BlockedBy,
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
-		phase:        phase,
-		runningSet:   runningSet,
+		phase:        item.Phase,
+		runningSet:   item.RunningSet,
 		// The owner ladder's task branch reads managed_by and goals off this block.
-		block: ownerBlock(
-			frontmatterString(page.Frontmatter, "managed_by"),
-			frontmatterStrings(page.Frontmatter, "goals"),
-		),
+		block: ownerBlock(item.ManagedBy, item.Goals),
 	}, nil
 }
 
 // rowForItem projects one eligible row into the tick's vocabulary.
 //
-// Only a task carries enrichment frontmatter — role, mode, blocked_by,
-// flag_set_by, defer_date — and only the task endpoint serves it. A goal or topic
-// is its list projection, which is everything the tick reads for those kinds: the
-// branch partition resolves their manager chain from the recorded session, not
-// from a page.
+// Every kind's enrichment — role, mode, flag_set_by, cwd, defer_date, blocked_by,
+// managed_by, goals, phase, running_set — comes from the typed list projection
+// (`VaultAPIRow`). Only a task's body-derived values (ProgressHash, Met and the
+// progress tail) need the record endpoint's body.
 func (s VaultAPIFlaggedRowsSource) rowForItem(
 	ctx context.Context,
 	kind string,
@@ -792,21 +822,19 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	liveByName map[string]bool,
 	verdictErr error,
 ) (FlaggedRow, bool, error) {
-	// Every kind now carries the same five enrichment fields on the list
-	// projection, so none of them is kind-gated. They were, and that was the
-	// defect: a goal deferred to the future opened its manager early, a goal's own
-	// role was ignored, and its blockers and provenance were invisible — all
-	// because the page-reading source parsed those fields from every page and the
-	// index-backed one read them only for tasks.
-	// The two projections differ, so each kind is read from the one that carries its
-	// fields: `TaskItem` serves none of role, mode, flag_set_by or blocked_by (a
-	// task's record endpoint does), while GoalItem/TopicItem carry all five. Reading
-	// the wrong side is silent — a missing value looks like an absent field.
+	// Every kind now carries the same enrichment fields on its typed list
+	// projection (`TaskItem`, `GoalItem`, `TopicItem`), so none of them is
+	// kind-gated. They were, and that was the defect: a goal deferred to the future
+	// opened its manager early, a goal's own role was ignored, and its blockers and
+	// provenance were invisible — all because the page-reading source parsed those
+	// fields from every page and the index-backed one read them only for tasks.
 	role, mode, flagSetBy, deferDate, blockedBy :=
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
 	var progressHash, progressTail, met, phase string
-	// Every kind's list projection now carries `running_set` (see VaultAPIRow).
+	// Every kind's list projection carries `running_set`: GoalItem/TopicItem since
+	// earlier releases, `TaskItem` since vault-api v0.84.0. A vault-api older than
+	// v0.84.0 omits the field on task rows, so a task reads RunningSet=false there.
 	runningSet := item.RunningSet
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)
@@ -901,12 +929,12 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 // They come from the task page's body, which a goal or topic page does not
 // serve — and the predicate excludes those kinds anyway, so an empty reading is
 // harmless. ProgressTail rides along here rather than at the call site so the
-// row builder does not grow a line for it.
-func pageStallFields(page VaultAPIPage) (progressHash, progressTail, met, phase string) {
+// row builder does not grow a line for it. The page's phase is read off the typed
+// row (`item.Phase`) instead, so this reads no frontmatter map.
+func pageStallFields(page VaultAPIPage) (progressHash, progressTail, met string) {
 	return sweepgate.ProgressHash(page.Body),
 		sweepgate.ProgressTail(page.Body),
-		sweepgate.CheckboxCount(page.Body, ""),
-		frontmatterString(page.Frontmatter, "phase")
+		sweepgate.CheckboxCount(page.Body, "")
 }
 
 // resolveBranch runs the owner ladder and the branch partition for one row.
@@ -1075,48 +1103,6 @@ func ownerName(owner Owner) string {
 		return FleetOwner
 	}
 	return owner.Name
-}
-
-// frontmatterString reads one scalar out of the record endpoint's frontmatter map
-// with quotes stripped, the empty string when the key is absent or not a string.
-func frontmatterString(frontmatter map[string]any, key string) string {
-	if frontmatter == nil {
-		return ""
-	}
-	switch value := frontmatter[key].(type) {
-	case string:
-		return strings.Trim(value, `"'`)
-	case nil:
-		return ""
-	default:
-		return strings.Trim(strings.TrimSpace(fmt.Sprint(value)), `"'`)
-	}
-}
-
-// frontmatterStrings reads one list out of the frontmatter map. A single scalar is
-// accepted as a one-element list, which is how a hand-edited `blocked_by: X` reads.
-func frontmatterStrings(frontmatter map[string]any, key string) []string {
-	if frontmatter == nil {
-		return nil
-	}
-	switch value := frontmatter[key].(type) {
-	case []any:
-		out := make([]string, 0, len(value))
-		for _, entry := range value {
-			if text, ok := entry.(string); ok && strings.TrimSpace(text) != "" {
-				out = append(out, text)
-			}
-		}
-		return out
-	case []string:
-		return value
-	case string:
-		if strings.TrimSpace(value) == "" {
-			return nil
-		}
-		return []string{value}
-	}
-	return nil
 }
 
 // refusalsFor is the provenance refusal for a row whose flag_set_by the record

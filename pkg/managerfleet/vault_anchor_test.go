@@ -18,9 +18,17 @@ import (
 
 // fakeVault is a VaultAPIClient over fixed rows and pages.
 type fakeVault struct {
-	rows  map[string][]pkg.VaultAPIRow
-	pages map[string]pkg.VaultAPIPage
-	err   error
+	rows     map[string][]pkg.VaultAPIRow
+	pages    map[string]pkg.VaultAPIPage
+	err      error
+	pageErr  error
+	requests *[]fieldRequest
+}
+
+// fieldRequest records one ListFields call's kind and projected fields.
+type fieldRequest struct {
+	kind   string
+	fields []string
 }
 
 func (f fakeVault) List(context.Context, string) ([]pkg.VaultAPIRow, error) {
@@ -34,7 +42,65 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 	return f.rows[kind], nil
 }
 
-func (f fakeVault) Page(_ context.Context, _, id string) (pkg.VaultAPIPage, error) {
+// ListFields serves the projection the way the server does — blanking every
+// field the request did not name. The anchor reads only a few fields of a row;
+// a field dropped from its projection list must fail here rather than arrive
+// empty in production and answer a terminal status, a stop or a defer wrongly.
+func (f fakeVault) ListFields(_ context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
+	if f.requests != nil {
+		*f.requests = append(*f.requests, fieldRequest{kind: kind, fields: fields})
+	}
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := wanted["id"]; !ok {
+			row.ID = ""
+		}
+		if _, ok := wanted["status"]; !ok {
+			row.Status = ""
+		}
+		if _, ok := wanted["claude_session_id"]; !ok {
+			row.SessionID = ""
+		}
+		if _, ok := wanted["defer_date"]; !ok {
+			row.DeferDate = ""
+		}
+		if _, ok := wanted["running"]; !ok {
+			row.Running = false
+		}
+		if _, ok := wanted["running_set"]; !ok {
+			row.RunningSet = false
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (f fakeVault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	if f.pageErr != nil {
+		return pkg.VaultAPIPage{}, f.pageErr
+	}
 	return f.pages[id], nil
 }
 
@@ -71,37 +137,95 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		ginkgo.Entry("hold is terminal", "hold", false),
 	)
 
-	// The task and goal/topic terminal sets differ: a goal on `hold` is parked with
-	// its manager still holding it, so it REFUSES — the opposite of a task's hold.
-	ginkgo.DescribeTable("a goal or topic page uses PAGE_TERMINAL",
+	// `hold` closes for a goal or topic too: it is the operator's park, not live
+	// work, and the row keeps its flag and its `running` field so the tick reopens
+	// it when the hold is lifted. `in_progress` and `next` still refuse.
+	ginkgo.DescribeTable("a goal or topic page uses PAGE_CLOSABLE",
 		func(kind, status string, wantOpen bool) {
 			anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
 				kind: {{ID: "p1", SessionID: "sid-1", Status: status}},
 			}}}
 			gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.Equal(wantOpen))
 		},
-		ginkgo.Entry("a goal on hold still refuses", "goal", "hold", true),
-		ginkgo.Entry("a topic on hold still refuses", "topic", "hold", true),
+		ginkgo.Entry("a goal on hold permits", "goal", "hold", false),
+		ginkgo.Entry("a topic on hold permits", "topic", "hold", false),
 		ginkgo.Entry("a goal completed permits", "goal", "completed", false),
 		ginkgo.Entry("a topic aborted permits", "topic", "aborted", false),
 		ginkgo.Entry("a goal in_progress refuses", "goal", "in_progress", true),
+		ginkgo.Entry("a topic next refuses", "topic", "next", true),
 	)
 
-	// The operator stand-down is `task_terminal()`'s fourth arm. A page carrying
-	// `stopped: true` permits the close even while its status is still open — the
-	// branch an implementation of the status arm alone would miss.
-	ginkgo.It("permits a close on an operator stand-down", func() {
+	// The operator stand-down is `task_terminal()`'s fourth arm: the page's
+	// `running: false` permits the close even while its status is still open.
+	ginkgo.It("permits a close on a task whose page says running: false", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {Frontmatter: map[string]any{"running": false}},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("permits a close on a goal whose page says running: false", func() {
 		anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
-			"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", Stopped: true}},
+			"goal": {{ID: "g1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
 		}}}
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
 	})
 
-	ginkgo.It("permits a close on a goal the operator stopped", func() {
-		anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
-			"goal": {{ID: "g1", SessionID: "sid-1", Status: "in_progress", Stopped: true}},
-		}}}
-		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	ginkgo.It("refuses the close when the task page cannot be read", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pageErr: stderrors.New("vault-api down"),
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not refuse a close when running is absent", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pages: map[string]pkg.VaultAPIPage{"t1": {Frontmatter: map[string]any{}}},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not refuse a task page carrying legacy stopped: true alongside running: true", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {Frontmatter: map[string]any{"running": true, "stopped": true}},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("requests running_set only for goal and topic, never for the task kind", func() {
+		var requests []fieldRequest
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			requests: &requests,
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+		}}
+		anchor.Open(ctx, "sid-1")
+
+		byKind := map[string][]string{}
+		for _, request := range requests {
+			byKind[request.kind] = request.fields
+		}
+		gomega.Expect(byKind["task"]).To(gomega.ContainElement("running"))
+		gomega.Expect(byKind["task"]).NotTo(gomega.ContainElement("running_set"))
+		gomega.Expect(byKind["goal"]).To(gomega.ContainElement("running_set"))
+		gomega.Expect(byKind["topic"]).To(gomega.ContainElement("running_set"))
 	})
 
 	// A future `defer_date` is `task_terminal()`'s third arm; a past one is a dead

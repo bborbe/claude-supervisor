@@ -1,0 +1,366 @@
+{
+ "captured_from": "session-activity.py",
+ "cases": [
+  {
+   "name": "mixed buckets (json)",
+   "argv": [
+    "--json"
+   ],
+   "now": 1797512400,
+   "registry": [
+    {
+     "sessionId": "w1",
+     "status": "busy",
+     "name": "Worker One"
+    },
+    {
+     "sessionId": "l1",
+     "status": "busy",
+     "name": "Light One"
+    },
+    {
+     "sessionId": "g1",
+     "status": "waiting",
+     "name": "Gated Waiting"
+    },
+    {
+     "sessionId": "g2",
+     "status": "shell",
+     "name": "Gated You"
+    },
+    {
+     "sessionId": "s1",
+     "status": "shell",
+     "name": "Watching One"
+    },
+    {
+     "sessionId": "s2",
+     "status": "shell",
+     "name": "Persisted Watch"
+    },
+    {
+     "sessionId": "s3",
+     "status": "shell",
+     "name": "Ended By Activity"
+    },
+    {
+     "sessionId": "s4",
+     "status": "shell",
+     "name": "Unclassified Shell"
+    },
+    {
+     "sessionId": "i1",
+     "status": "idle",
+     "name": "Idle One"
+    },
+    {
+     "sessionId": "i2",
+     "status": "idle",
+     "name": "drill-work-1"
+    },
+    {
+     "sessionId": "i3",
+     "status": "idle",
+     "name": "claude-7c"
+    },
+    {
+     "sessionId": "i4",
+     "status": "idle",
+     "name": "claude-wrapper-52"
+    },
+    {
+     "sessionId": "i5",
+     "status": "idle",
+     "name": "The Supervisor Runs in Go Inside claude-wrapper, and Keeps Working On The Fleet Every Day"
+    },
+    {
+     "sessionId": "u1",
+     "status": "idle",
+     "name": "⚙ Manager — Nonascii Name"
+    },
+    {
+     "sessionId": "u2",
+     "status": "busy",
+     "name": "Unknown Plain"
+    }
+   ],
+   "transcripts": [
+    {
+     "sid": "w1",
+     "mtime": 1797512370,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:46:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:47:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:48:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:49:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:50:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:51:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:59:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe2 ACTIVE \\u00b7 1 running (build) \\u00b7 nothing needed\"}], \"usage\": {\"output_tokens\": 5}}}\n"
+    },
+    {
+     "sid": "l1",
+     "mtime": 1797511800,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:50:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"light\"}], \"usage\": {\"output_tokens\": 50}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:55:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"still light\"}], \"usage\": {\"output_tokens\": 50}}}\n"
+    },
+    {
+     "sid": "g1",
+     "mtime": 1797511500,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:30:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"older than window\"}], \"usage\": {\"output_tokens\": 7}}}\n"
+    },
+    {
+     "sid": "g2",
+     "mtime": 1797512340,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"did work\\n\\n\\ud83d\\udc64 You: pick \\u2014 1. a \\u00b7 2. b\"}], \"usage\": {\"output_tokens\": 12}}}\n"
+    },
+    {
+     "sid": "s1",
+     "mtime": 1797512280,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:30:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     watch\\n   Done?:    n/a\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     re-arm\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n"
+    },
+    {
+     "sid": "s2",
+     "mtime": 1797512220,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     re-arm\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n"
+    },
+    {
+     "sid": "s3",
+     "mtime": 1797512160,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"doing work\"}]}}\n"
+    },
+    {
+     "sid": "s4",
+     "mtime": 1797512100,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"no panel here\"}], \"usage\": {\"output_tokens\": 3}}}\n"
+    },
+    {
+     "sid": "i1",
+     "mtime": 1797511980,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:00:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"old work\"}], \"usage\": {\"output_tokens\": 9}}}\n"
+    },
+    {
+     "sid": "i2",
+     "mtime": 1797511920,
+     "content": "{\"type\":\"user\",\"timestamp\":\"2026-12-17T12:57:00.000Z\",\"message\":{\"content\":\"hello\"}}\n"
+    }
+   ],
+   "state_path": "state/watching.json",
+   "state": {
+    "s2": "2026-12-17T12:20:00.000Z",
+    "s3": "2026-12-17T12:30:00.000Z",
+    "u1": "2026-12-17T12:48:00.000Z"
+   },
+   "stdout": "{\n \"window_min\": 15,\n \"live\": 15,\n \"counts\": {\n  \"working\": 1,\n  \"light\": 1,\n  \"gated\": 2,\n  \"watching\": 2,\n  \"unclassified\": 2,\n  \"idle\": 2,\n  \"unknown\": 5\n },\n \"idle_total\": 2,\n \"idle_excluding_test_sessions\": 1,\n \"test_session_rule\": {\n  \"prefixes\": [\n   \"drill-work\",\n   \"claude-wrapper\",\n   \"claude-supervisor-\"\n  ],\n  \"pattern\": \"^claude-[0-9a-f]{2}$\"\n },\n \"out_tokens\": 705,\n \"sessions\": [\n  {\n   \"sid\": \"w1\",\n   \"name\": \"Worker One\",\n   \"status\": \"busy\",\n   \"bucket\": \"working\",\n   \"calls\": 7,\n   \"out_tok\": 605,\n   \"quiet_min\": 0,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"l1\",\n   \"name\": \"Light One\",\n   \"status\": \"busy\",\n   \"bucket\": \"light\",\n   \"calls\": 2,\n   \"out_tok\": 100,\n   \"quiet_min\": 10,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"g1\",\n   \"name\": \"Gated Waiting\",\n   \"status\": \"waiting\",\n   \"bucket\": \"gated\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 15,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"g2\",\n   \"name\": \"Gated You\",\n   \"status\": \"shell\",\n   \"bucket\": \"gated\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 1,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"s1\",\n   \"name\": \"Watching One\",\n   \"status\": \"shell\",\n   \"bucket\": \"watching\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 2,\n   \"watching_min\": 30,\n   \"watching_since\": \"2026-12-17T12:30:00.000Z\",\n   \"waits_on\": \"PR watch (pr-watch)\",\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"s2\",\n   \"name\": \"Persisted Watch\",\n   \"status\": \"shell\",\n   \"bucket\": \"watching\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 3,\n   \"watching_min\": 40,\n   \"watching_since\": \"2026-12-17T12:20:00.000Z\",\n   \"waits_on\": \"PR watch (pr-watch)\",\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"s3\",\n   \"name\": \"Ended By Activity\",\n   \"status\": \"shell\",\n   \"bucket\": \"unclassified\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 4,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"s4\",\n   \"name\": \"Unclassified Shell\",\n   \"status\": \"shell\",\n   \"bucket\": \"unclassified\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 5,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"i1\",\n   \"name\": \"Idle One\",\n   \"status\": \"idle\",\n   \"bucket\": \"idle\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 7,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"i2\",\n   \"name\": \"drill-work-1\",\n   \"status\": \"idle\",\n   \"bucket\": \"idle\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 8,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": true\n  },\n  {\n   \"sid\": \"i3\",\n   \"name\": \"claude-7c\",\n   \"status\": \"idle\",\n   \"bucket\": \"unknown\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": null,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": true\n  },\n  {\n   \"sid\": \"i4\",\n   \"name\": \"claude-wrapper-52\",\n   \"status\": \"idle\",\n   \"bucket\": \"unknown\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": null,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": true\n  },\n  {\n   \"sid\": \"i5\",\n   \"name\": \"The Supervisor Runs in Go Inside claude-wrapper, and Keeps Working On \",\n   \"status\": \"idle\",\n   \"bucket\": \"unknown\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": null,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"u1\",\n   \"name\": \"\\u2699 Manager \\u2014 Nonascii Name\",\n   \"status\": \"idle\",\n   \"bucket\": \"unknown\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": null,\n   \"watching_min\": 12,\n   \"watching_since\": \"2026-12-17T12:48:00.000Z\",\n   \"waits_on\": null,\n   \"test_session\": false\n  },\n  {\n   \"sid\": \"u2\",\n   \"name\": \"Unknown Plain\",\n   \"status\": \"busy\",\n   \"bucket\": \"unknown\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": null,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  }\n ]\n}\n",
+   "stderr": "",
+   "exit": 0,
+   "state_after": "{\n \"s1\": \"2026-12-17T12:30:00.000Z\",\n \"s2\": \"2026-12-17T12:20:00.000Z\",\n \"u1\": \"2026-12-17T12:48:00.000Z\"\n}"
+  },
+  {
+   "name": "mixed buckets (text)",
+   "argv": [],
+   "now": 1797512400,
+   "registry": [
+    {
+     "sessionId": "w1",
+     "status": "busy",
+     "name": "Worker One"
+    },
+    {
+     "sessionId": "l1",
+     "status": "busy",
+     "name": "Light One"
+    },
+    {
+     "sessionId": "g1",
+     "status": "waiting",
+     "name": "Gated Waiting"
+    },
+    {
+     "sessionId": "g2",
+     "status": "shell",
+     "name": "Gated You"
+    },
+    {
+     "sessionId": "s1",
+     "status": "shell",
+     "name": "Watching One"
+    },
+    {
+     "sessionId": "s2",
+     "status": "shell",
+     "name": "Persisted Watch"
+    },
+    {
+     "sessionId": "s3",
+     "status": "shell",
+     "name": "Ended By Activity"
+    },
+    {
+     "sessionId": "s4",
+     "status": "shell",
+     "name": "Unclassified Shell"
+    },
+    {
+     "sessionId": "i1",
+     "status": "idle",
+     "name": "Idle One"
+    },
+    {
+     "sessionId": "i2",
+     "status": "idle",
+     "name": "drill-work-1"
+    },
+    {
+     "sessionId": "i3",
+     "status": "idle",
+     "name": "claude-7c"
+    },
+    {
+     "sessionId": "i4",
+     "status": "idle",
+     "name": "claude-wrapper-52"
+    },
+    {
+     "sessionId": "i5",
+     "status": "idle",
+     "name": "The Supervisor Runs in Go Inside claude-wrapper, and Keeps Working On The Fleet Every Day"
+    },
+    {
+     "sessionId": "u1",
+     "status": "idle",
+     "name": "⚙ Manager — Nonascii Name"
+    },
+    {
+     "sessionId": "u2",
+     "status": "busy",
+     "name": "Unknown Plain"
+    }
+   ],
+   "transcripts": [
+    {
+     "sid": "w1",
+     "mtime": 1797512370,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:46:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:47:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:48:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:49:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:50:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:51:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:59:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe2 ACTIVE \\u00b7 1 running (build) \\u00b7 nothing needed\"}], \"usage\": {\"output_tokens\": 5}}}\n"
+    },
+    {
+     "sid": "l1",
+     "mtime": 1797511800,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:50:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"light\"}], \"usage\": {\"output_tokens\": 50}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:55:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"still light\"}], \"usage\": {\"output_tokens\": 50}}}\n"
+    },
+    {
+     "sid": "g1",
+     "mtime": 1797511500,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:30:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"older than window\"}], \"usage\": {\"output_tokens\": 7}}}\n"
+    },
+    {
+     "sid": "g2",
+     "mtime": 1797512340,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"did work\\n\\n\\ud83d\\udc64 You: pick \\u2014 1. a \\u00b7 2. b\"}], \"usage\": {\"output_tokens\": 12}}}\n"
+    },
+    {
+     "sid": "s1",
+     "mtime": 1797512280,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:30:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     watch\\n   Done?:    n/a\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     re-arm\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n"
+    },
+    {
+     "sid": "s2",
+     "mtime": 1797512220,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     re-arm\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n"
+    },
+    {
+     "sid": "s3",
+     "mtime": 1797512160,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"doing work\"}]}}\n"
+    },
+    {
+     "sid": "s4",
+     "mtime": 1797512100,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"no panel here\"}], \"usage\": {\"output_tokens\": 3}}}\n"
+    },
+    {
+     "sid": "i1",
+     "mtime": 1797511980,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:00:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"old work\"}], \"usage\": {\"output_tokens\": 9}}}\n"
+    },
+    {
+     "sid": "i2",
+     "mtime": 1797511920,
+     "content": "{\"type\":\"user\",\"timestamp\":\"2026-12-17T12:57:00.000Z\",\"message\":{\"content\":\"hello\"}}\n"
+    }
+   ],
+   "state_path": "state/watching.json",
+   "state": {
+    "s2": "2026-12-17T12:20:00.000Z",
+    "s3": "2026-12-17T12:30:00.000Z",
+    "u1": "2026-12-17T12:48:00.000Z"
+   },
+   "stdout": "session activity (15m): 15 live · 1 working · 1 light · 2 gated · 2 watching · 2 unclassified · 2 idle · 5 unknown · 705 output tokens (1 tok/s)\nidle census: 2 total · 1 excluding test-harness sessions (drill-work, claude-wrapper, claude-supervisor-; ^claude-[0-9a-f]{2}$)\n  working     7 calls     605 tok quiet    0m watch     -  busy    Worker One\n  light       2 calls     100 tok quiet   10m watch     -  busy    Light One\n  gated       0 calls       0 tok quiet   15m watch     -  waiting Gated Waiting\n  gated       0 calls       0 tok quiet    1m watch     -  shell   Gated You\n  watching    0 calls       0 tok quiet    2m watch   30m  shell   Watching One  ← PR watch (pr-watch)\n  watching    0 calls       0 tok quiet    3m watch   40m  shell   Persisted Watch  ← PR watch (pr-watch)\n  unclassified    0 calls       0 tok quiet    4m watch     -  shell   Ended By Activity\n  unclassified    0 calls       0 tok quiet    5m watch     -  shell   Unclassified Shell\n  idle        0 calls       0 tok quiet    7m watch     -  idle    Idle One\n  idle        0 calls       0 tok quiet    8m watch     -  idle    drill-work-1\n  unknown     0 calls       0 tok quiet Nonem watch     -  idle    claude-7c\n  unknown     0 calls       0 tok quiet Nonem watch     -  idle    claude-wrapper-52\n  unknown     0 calls       0 tok quiet Nonem watch     -  idle    The Supervisor Runs in Go Inside claude-wrapper, and Keeps Working On \n  unknown     0 calls       0 tok quiet Nonem watch   12m  idle    ⚙ Manager — Nonascii Name\n  unknown     0 calls       0 tok quiet Nonem watch     -  busy    Unknown Plain\n",
+   "stderr": "",
+   "exit": 0,
+   "state_after": "{\n \"s1\": \"2026-12-17T12:30:00.000Z\",\n \"s2\": \"2026-12-17T12:20:00.000Z\",\n \"u1\": \"2026-12-17T12:48:00.000Z\"\n}"
+  },
+  {
+   "name": "window-min 5 (json)",
+   "argv": [
+    "--json",
+    "--window-min",
+    "5"
+   ],
+   "now": 1797512400,
+   "registry": [
+    {
+     "sessionId": "a1",
+     "status": "busy",
+     "name": "Window One"
+    }
+   ],
+   "transcripts": [
+    {
+     "sid": "a1",
+     "mtime": 1797512390,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:50:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"old\"}], \"usage\": {\"output_tokens\": 100}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:56:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"new\"}], \"usage\": {\"output_tokens\": 40}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:59:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"newer\"}], \"usage\": {\"output_tokens\": 2}}}\n"
+    }
+   ],
+   "state_path": "state/watching.json",
+   "state": null,
+   "stdout": "{\n \"window_min\": 5,\n \"live\": 1,\n \"counts\": {\n  \"working\": 0,\n  \"light\": 1,\n  \"gated\": 0,\n  \"watching\": 0,\n  \"unclassified\": 0,\n  \"idle\": 0,\n  \"unknown\": 0\n },\n \"idle_total\": 0,\n \"idle_excluding_test_sessions\": 0,\n \"test_session_rule\": {\n  \"prefixes\": [\n   \"drill-work\",\n   \"claude-wrapper\",\n   \"claude-supervisor-\"\n  ],\n  \"pattern\": \"^claude-[0-9a-f]{2}$\"\n },\n \"out_tokens\": 42,\n \"sessions\": [\n  {\n   \"sid\": \"a1\",\n   \"name\": \"Window One\",\n   \"status\": \"busy\",\n   \"bucket\": \"light\",\n   \"calls\": 2,\n   \"out_tok\": 42,\n   \"quiet_min\": 0,\n   \"watching_min\": null,\n   \"watching_since\": null,\n   \"waits_on\": null,\n   \"test_session\": false\n  }\n ]\n}\n",
+   "stderr": "",
+   "exit": 0,
+   "state_after": "{}"
+  },
+  {
+   "name": "empty registry (json)",
+   "argv": [
+    "--json"
+   ],
+   "now": 1797512400,
+   "registry": [],
+   "transcripts": [],
+   "state_path": "state/watching.json",
+   "state": null,
+   "stdout": "{\n \"window_min\": 15,\n \"live\": 0,\n \"counts\": {\n  \"working\": 0,\n  \"light\": 0,\n  \"gated\": 0,\n  \"watching\": 0,\n  \"unclassified\": 0,\n  \"idle\": 0,\n  \"unknown\": 0\n },\n \"idle_total\": 0,\n \"idle_excluding_test_sessions\": 0,\n \"test_session_rule\": {\n  \"prefixes\": [\n   \"drill-work\",\n   \"claude-wrapper\",\n   \"claude-supervisor-\"\n  ],\n  \"pattern\": \"^claude-[0-9a-f]{2}$\"\n },\n \"out_tokens\": 0,\n \"sessions\": []\n}\n",
+   "stderr": "",
+   "exit": 0,
+   "state_after": "{}"
+  },
+  {
+   "name": "default state path under HOME",
+   "argv": [
+    "--json"
+   ],
+   "now": 1797512400,
+   "registry": [
+    {
+     "sessionId": "d1",
+     "status": "shell",
+     "name": "Default State"
+    }
+   ],
+   "transcripts": [
+    {
+     "sid": "d1",
+     "mtime": 1797512340,
+     "content": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-17T12:40:00.000Z\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udfe1 WAITING\\n   What:     re-arm\\n\\u23f0 Ends: PR watch (pr-watch)\"}]}}\n"
+    }
+   ],
+   "state_path": null,
+   "state": null,
+   "stdout": "{\n \"window_min\": 15,\n \"live\": 1,\n \"counts\": {\n  \"working\": 0,\n  \"light\": 0,\n  \"gated\": 0,\n  \"watching\": 1,\n  \"unclassified\": 0,\n  \"idle\": 0,\n  \"unknown\": 0\n },\n \"idle_total\": 0,\n \"idle_excluding_test_sessions\": 0,\n \"test_session_rule\": {\n  \"prefixes\": [\n   \"drill-work\",\n   \"claude-wrapper\",\n   \"claude-supervisor-\"\n  ],\n  \"pattern\": \"^claude-[0-9a-f]{2}$\"\n },\n \"out_tokens\": 0,\n \"sessions\": [\n  {\n   \"sid\": \"d1\",\n   \"name\": \"Default State\",\n   \"status\": \"shell\",\n   \"bucket\": \"watching\",\n   \"calls\": 0,\n   \"out_tok\": 0,\n   \"quiet_min\": 1,\n   \"watching_min\": 20,\n   \"watching_since\": \"2026-12-17T12:40:00.000Z\",\n   \"waits_on\": \"PR watch (pr-watch)\",\n   \"test_session\": false\n  }\n ]\n}\n",
+   "stderr": "",
+   "exit": 0,
+   "state_after": "{\n \"d1\": \"2026-12-17T12:40:00.000Z\"\n}"
+  }
+ ]
+}

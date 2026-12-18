@@ -8,6 +8,8 @@ user-invocable: false
 
 When: every tick, after the sweep
 
+⚠️ **Read a task or goal page's state in-process — never an inline `awk`/`grep`/`sed` pipeline over the page.** A page's frontmatter fields, section headings, checkbox counts and a named section body are on `vault-cli task show <name>` / `vault-cli task get <name> <key>` / `vault-cli goal show <name>`; a raw page read is the `Read` tool. The ad-hoc shell pipeline is the topic round's largest inline cost (`inline/awk`+`inline/grep`+`inline/sed` = 37.5% of Bash, measured over 8 rounds of a topic-drive manager, `2026-12-08`). The drive commands keep `Bash(awk:*)` for the resolve step's own frontmatter read; a page's state is still read with `vault-cli task show` / `Read`. File mtimes are the one exception — one batched `stat`/`vault-cli task list --json` call, never a per-file loop.
+
 Rationale and incident history: the Manager Session runbook § Command rationale — maintained.
 
 - Act:
@@ -17,7 +19,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
   - **record the act artifact on the TOPIC receipt** — write the agent's aggregate report to `~/.claude/state/manager-receipts/<topic-slug>.drive`, then:
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+    claude-wrapper manager-receipt \
       --record --topic "<topic>" --tier topic --step drive --path ~/.claude/state/manager-receipts/<topic-slug>.drive
     ```
 

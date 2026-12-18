@@ -42,10 +42,30 @@ func (c *countingVaultAPI) ListAll(ctx context.Context, kind string) ([]VaultAPI
 	return c.inner.ListAll(ctx, kind)
 }
 
+// ListFields counts as an unfiltered read. It is the same row SET as ListAll,
+// only narrower, and the snapshot spec's claim is that the tick downloads each
+// kind's whole row set ONCE — which is what this read is.
+func (c *countingVaultAPI) ListFields(
+	ctx context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	c.mutex.Lock()
+	c.all[kind]++
+	c.mutex.Unlock()
+	return c.inner.ListFields(ctx, kind, fields)
+}
+
+// ListRunning is a FILTERED read and is not counted: the spec's claim is about how
+// often the whole row set is downloaded, not about every request the tick makes.
+func (c *countingVaultAPI) ListRunning(
+	ctx context.Context, kind string,
+) ([]VaultAPIRow, error) {
+	return c.inner.ListRunning(ctx, kind)
+}
+
 func (c *countingVaultAPI) Page(
-	ctx context.Context, vault, id string,
+	ctx context.Context, kind, id, vault string,
 ) (VaultAPIPage, error) {
-	return c.inner.Page(ctx, vault, id)
+	return c.inner.Page(ctx, kind, id, vault)
 }
 
 // ListAllCount reports how many unfiltered lists this client served for one kind.
@@ -71,14 +91,13 @@ func (c *countingVaultAPI) ListAllCalls() int64 {
 // snapshot reads is exercised and a per-kind count is meaningful.
 func snapshotFixture() fakeVaultAPI {
 	return fakeVaultAPI{
-		eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+		eligible: map[string][]VaultAPIRow{"task": {
+			taskRowWith("t1", "Alpha", map[string]any{"role": "agent", "flag_set_by": "operator"}),
+		}},
 		all: map[string][]VaultAPIRow{
-			"task":  {taskRow("t1", "Alpha")},
+			"task":  {taskRowWith("t1", "Alpha", map[string]any{"role": "agent", "flag_set_by": "operator"})},
 			"goal":  {{ID: "g1", Title: "Goal", Status: "in_progress", Vault: "private-personal"}},
 			"topic": {{ID: "p1", Title: "Topic", Status: "in_progress", Vault: "private-personal"}},
-		},
-		pages: map[string]VaultAPIPage{
-			"t1": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
 		},
 	}
 }
@@ -161,8 +180,10 @@ var _ = ginkgo.Describe("openable route: bounded row-set cache", func() {
 		gomega.Expect(client.ListAllCount("task")).To(gomega.Equal(1),
 			"five requests inside the TTL must cost one list, not five")
 
-		// Advance past the TTL: the cache must be bounded, not permanent.
-		clock.SetNow(libtime.DateTime(start.Add(openableCacheTTL + time.Second)))
+		// Advance past the serve bound: the cache must be bounded, not permanent.
+		// The bound is two tick intervals, so this fixture (no Interval set) uses
+		// DefaultFlaggedTickInterval.
+		clock.SetNow(libtime.DateTime(start.Add(2*DefaultFlaggedTickInterval + time.Second)))
 		_, err := tick.Openable(ctx)
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(client.ListAllCount("task")).To(gomega.Equal(2),

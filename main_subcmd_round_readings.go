@@ -13,8 +13,9 @@ import (
 	"path/filepath"
 	"time"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg"
-	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 )
 
@@ -27,6 +28,20 @@ func init() {
 	registerSubcommand("round-readings", func(argv []string) int {
 		return runRoundReadings(argv, os.Stdout, os.Stderr)
 	})
+}
+
+// roundReadingsVaultLister builds the lister pair the round-readings reader resolves
+// its vault through. It is a package variable so a spec can supply a fixed vault list
+// without a running vault-api; production leaves it nil and the real client is built.
+var roundReadingsVaultLister func(root string) (pkg.VaultScopedTaskLister, pkg.VaultLister)
+
+// roundReadingsLister returns the seam's listers for root, or the real vault-api pair.
+func roundReadingsLister(root string) (pkg.VaultScopedTaskLister, pkg.VaultLister) {
+	if roundReadingsVaultLister != nil {
+		return roundReadingsVaultLister(root)
+	}
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	return client, pkg.NewCachingVaultLister(pkg.NewVaultAPILister(client), pkg.VaultListCacheTTL)
 }
 
 // runRoundReadings is `round-readings --subject S [--tracked F] [--verify[=PATH]]
@@ -44,6 +59,8 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	outPath := flags.String("out", "", "override the output path")
 	endpoint := flags.String("endpoint", "", "attention-store base URL override")
 	registryDir := flags.String("registry-dir", "", "override the identity registry path")
+	requireReceipt := flags.Bool("require-receipt", false,
+		"refuse unless the round's receipt window is open (the manager round's readings leg)")
 
 	if err := flags.Parse(normaliseBareVerify(argv)); err != nil {
 		return 2
@@ -76,17 +93,52 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		return 2
 	}
 
+	// ⚠️ **The round's head is not optional, and this is the guard that makes it so.**
+	// `manager-receipt --start` is the ONLY place the round's window opens
+	// (`commands/steps/round-readings.md` step 1), and this leg is the first thing a
+	// round runs. Measured 2026-12-11 (topic manager 29eee251, plugin 0.445.1): the round
+	// read router rows 0a and 1, reconstructed row 2 as "dispatch the readings reader",
+	// and never opened the step file at all — so `--start` never ran, this leg wrote a
+	// document carrying `round_started_at: 0`, and every later `--record` answered
+	// "no round in progress". The tail reported `skipped: receipt` only after every leg
+	// had already run.
+	//
+	// A guard written into the step file cannot catch that: the manager never read it.
+	// The one artifact the round DOES call is this binary, so the refusal lives here and
+	// fires at the head of the round instead of at its tail.
+	//
+	// ⚠️ **It is opt-in, and that is not timidity.** `/supervisor:task-status` runs this
+	// same command outside any round (`commands/task-status.md` step 3, with `--out`), so
+	// a blanket refusal would refuse a snapshot for lacking a window it never claimed.
+	// The manager round's readings leg passes the flag; every other caller does not.
+	//
+	// ⚠️ **Refuse, never repair.** The readings agent is forbidden to call `--start` (a
+	// second call would clear fields the round had already recorded), so the only correct
+	// recovery is the caller running the head. Synthesising a window here would describe a
+	// round that already ran — the exact false green the receipt exists to close.
+	if *requireReceipt {
+		if _, open := roundreadings.RoundHeadOpen(*subject); !open {
+			fmt.Fprintf(errOut, "REFUSED: no receipt window open for %q — the round head "+
+				"(manager-receipt --start --topic %q) did not run this tick, so this "+
+				"leg's output could not be recorded against any round. Run the head, then "+
+				"re-dispatch this leg.\n", *subject, *subject)
+			return roundreadings.ExitRefused
+		}
+	}
+
 	members := roundreadings.ReadTracked(*tracked)
-	// ⚠️ `goalNames` is the fourth seam, and it is the one whose nil is NOT neutral.
-	// `ResolveTrackedByMember` admits a task only through its `goals:` declaration, so a
-	// nil reader leaves every task's Goals empty and no goal member can ever admit a row:
-	// measured 2026-12-11 on 0.446.1, a topic round over six declared goals resolved
-	// `unresolved` with `matched_members: 0` and every tracked row unseen. The Python this
-	// replaced read the declaration internally; the port turned that into an injected seam
-	// and left this call site nil. `goalsdeclaration.GoalNames` is the ONE normaliser for
-	// every `goals:` shape, so the admission rule stays single-homed.
+	// The rows and their bodies come through vault-api now. `Goals` arrives on the
+	// row, so the old `goalNames` seam — the normaliser the frontmatter parse fed —
+	// is gone with that parse.
+	client, vaultLister := roundReadingsLister(*vault)
+	reader, readerErr := newRoundReadingsReader(
+		context.Background(), client, vaultLister, *vault)
+	if readerErr != nil {
+		fmt.Fprintf(errOut, "round-readings: %v\n", readerErr)
+		return 2
+	}
 	resolved, matched := roundreadings.ResolveTrackedByMember(
-		*vault, members, goalsdeclaration.GoalNames)
+		context.Background(), reader, members)
 	trackedRows := make([]roundreadings.TrackedRow, 0, len(resolved))
 	for _, task := range resolved {
 		mtime := task.MTime
@@ -104,16 +156,18 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	// nil seam turns every tracked row UNVERIFIED. That is a regression from the Python,
 	// which wired all three.
 	//
-	// Liveness execs `session-liveness.py --check`, the same instrument the Python
-	// loaded, for the same reason `pkg`'s own probe does: re-deriving it in Go would
-	// put two definitions of one judgement in the fleet.
+	// Liveness answers from the in-process oracle — the same registry, heartbeat
+	// store, process table and transcript tree the `/liveness/oracle` route reads —
+	// so one definition of the judgement serves both, with no Python at runtime.
 	projectsDir := os.Getenv("PROJECTS_DIR")
 	if projectsDir == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			projectsDir = filepath.Join(home, ".claude", "projects")
 		}
 	}
-	livenessProbe := pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+	livenessProbe := pkg.NewInProcessSessionLivenessProbe(
+		pkg.DefaultOracleProbeSources(*endpoint, libtime.NewCurrentDateTime()),
+	)
 	livenessSeam := func(sessionIDs []string) string {
 		if len(sessionIDs) == 0 {
 			return roundreadings.LivenessUnknown
@@ -160,7 +214,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		Now:            now,
 		RoundStartedAt: roundStartedAtOrZero(*subject),
 		// ⚠️ The MCP server's version probe is NOT wired yet: it lives in
-		// `mcp-version-gap.py`, which has its own port owner. The document carries
+		// the version-gap member, which has its own port owner. The document carries
 		// `unread` with the reason rather than a silently absent field, which is what
 		// Compute produces for a nil probe — the visible gap a reader needs until the
 		// probe lands.

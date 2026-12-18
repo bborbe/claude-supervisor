@@ -25,4 +25,4 @@ When: the sweep's JSON parsed
 - `unmanaged` → never closed (no task proves it finished); report only.
 - `fleet-pusher` → never closed, never nudged, never woken. It is the session that runs this
   command, or a sibling of it, and it is idle between its own rounds by design.
-  `scripts/pane-wake.py` refuses it as `skip:pusher` (or `skip:self`).
+  `claude-wrapper pane-wake` refuses it as `skip:pusher` (or `skip:self`).

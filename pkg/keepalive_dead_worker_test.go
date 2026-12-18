@@ -259,8 +259,8 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 	})
 
 	// A resume enqueues a later-tick record carrying the worker's vault PATH + Task,
-	// so the drain records through `worker-keepalive.py --vault --task
-	// --record-resume` — and the script resolves `--vault` as a directory.
+	// so the drain records through `pkg.RecordWorkerResume` — which resolves the
+	// vault as a directory.
 	ginkgo.It("enqueues a worker pending record on resume", func() {
 		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
 		procedure := &DeadWorkerProcedure{

@@ -8,8 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -92,24 +90,30 @@ type Report struct {
 type Census struct {
 	registry pkg.SessionRegistry
 	vaults   pkg.VaultLister
-	base     sweepgate.Config
-	now      libtime.CurrentDateTimeGetter
+	// pages reads a subject page's status, defer date and operator flag from
+	// vault-api. Nil means every subject page is unreadable, which the reduction
+	// reports as an UNRESOLVED row rather than guessing — a daemon always wires one.
+	pages pkg.VaultScopedTaskLister
+	base  sweepgate.Config
+	now   libtime.CurrentDateTimeGetter
 }
 
 // NewCensus creates a Census.
 //
 // registry lists the live sessions and vaults resolves a registration's vault
-// name to its directory. base supplies the state directories the sweep gate
-// reads; an empty one takes the gate's own defaults. Its Vault, Subject and clock
-// are ignored: the vault and subject come from each registration, and the clock
-// is now, read once per census so every row is classified at one instant.
+// name to its directory. pages answers each subject's own fields; base supplies
+// the state directories the sweep gate reads, and an empty one takes the gate's
+// own defaults. Its Vault, Subject and clock are ignored: the vault and subject
+// come from each registration, and the clock is now, read once per census so every
+// row is classified at one instant.
 func NewCensus(
 	registry pkg.SessionRegistry,
 	vaults pkg.VaultLister,
+	pages pkg.VaultScopedTaskLister,
 	base sweepgate.Config,
 	now libtime.CurrentDateTimeGetter,
 ) *Census {
-	return &Census{registry: registry, vaults: vaults, base: base, now: now}
+	return &Census{registry: registry, vaults: vaults, pages: pages, base: base, now: now}
 }
 
 // Serve returns the census as the JSON document both faces answer with, so
@@ -148,12 +152,16 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 	reader := &subjectReader{
 		cfg:    cfg,
 		now:    stamp.Time(),
-		shared: sweepgate.NewSharedReads(),
-		// WithVaults, not the bare constructor: the page's `running` is the
-		// preferred stand-down signal and the bare reader sees only the markers.
-		// A census reading markers alone would disagree with the tick and the wake
-		// guard about whether a manager is stood down.
-		states: pkg.NewSubjectStateReaderWithVaults(cfg.WorkerManagerDir, cfg.StateDir, c.vaults, cfg.Now),
+		pages:  c.pages,
+		shared: sweepgate.NewSharedReads(c.base.Tasks),
+		// WithPages, not WithVaults: the page's `running` is the preferred
+		// stand-down signal and the bare reader sees only the markers. The pages
+		// client is the SAME one this census reads the subject page through — a
+		// state reader built without it reads no page at all, so `running: false`
+		// would silently fall back to the markers and disagree with the tick.
+		states: pkg.NewSubjectStateReaderWithPages(
+			cfg.WorkerManagerDir, cfg.StateDir, c.vaults, c.pages, cfg.Now,
+		),
 	}
 	reader.vaultPaths, reader.vaultsErr = c.vaultPaths(ctx)
 	// Probe every vault root once, before the per-manager reads. A daemon that
@@ -293,6 +301,7 @@ type subjectReader struct {
 	now        time.Time
 	shared     *sweepgate.SharedReads
 	states     pkg.SubjectStateReader
+	pages      pkg.VaultTaskRows
 	vaultPaths map[string]string
 	vaultsErr  error
 }
@@ -321,14 +330,14 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 	if err := r.shared.CheckTasks(ctx, vault); err != nil {
 		return unreadable("tasks of vault " + manager.Vault + " could not be read: " + err.Error())
 	}
-	branch, _, err := sweepgate.ResolveSubject(ctx, vault, manager.Subject)
+	branch, _, err := sweepgate.ResolveSubject(ctx, r.cfg.SubjectPages, vault, manager.Subject)
 	if err != nil {
 		return unreadable("subject does not resolve in vault " + manager.Vault + ": " + err.Error())
 	}
 	if branch != manager.Kind {
 		return unreadable("registered as a " + manager.Kind + " but the page is a " + branch)
 	}
-	page, err := subjectPage(ctx, vault, manager.Kind, manager.Subject)
+	page, err := subjectPage(ctx, r.pages, manager.Vault, manager.Kind, manager.Subject)
 	if err != nil {
 		return unreadable(manager.Kind + " page could not be read: " + err.Error())
 	}
@@ -354,6 +363,13 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 }
 
 // vaultPath resolves a folded vault name to its directory, or says why it cannot.
+//
+// ⚠️ **It no longer stats the directory.** Whether this host can read the vault's
+// tree is no longer a fact the census stands on: the subject's fields come from
+// vault-api, and the remaining path-based reads (the tracked-task scan and
+// `ResolveSubject`) report their own failure with a message naming the read. A
+// stat here would have been a second, weaker check that fails the whole row on a
+// local permission problem the index does not have.
 func (r *subjectReader) vaultPath(name string) (path string, reason string) {
 	if r.vaultsErr != nil {
 		return "", "configured vaults could not be listed"
@@ -362,31 +378,52 @@ func (r *subjectReader) vaultPath(name string) (path string, reason string) {
 	if !ok {
 		return "", fmt.Sprintf("vault %q is not a configured vault", name)
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
-		return "", "vault " + name + " has no readable directory"
-	}
 	return path, ""
 }
 
-// subjectPage reads the subject page's own frontmatter through the sweep gate's
-// page parser: its `status`, its `defer_date` and the operator's flag. A page with
-// no frontmatter reads as the zero page — the empty status, which no rule matches.
+// subjectPage reads the subject page's own fields from its vault-api row: its
+// `status`, its `defer_date` and the operator's flag.
 //
-// The subject has already passed sweepgate.ResolveSubject, which refuses a name
-// that would traverse a path.
-func subjectPage(ctx context.Context, vault, kind, subject string) (sweepgate.Task, error) {
-	folder := "24 Goals"
-	if kind == KindTopic {
-		folder = "23 Topics"
-	}
-	path := filepath.Join(vault, folder, subject+".md")
-	raw, err := os.ReadFile(path) //nolint:gosec // a configured vault plus a subject ResolveSubject validated
+// The operator-flag predicate is the same one `pkg/sweepgate` applies — a truthy
+// `flag:` whose `flag_set_by` names the operator or legacy — restated here because
+// the row carries the decoded boolean and its provenance separately, not a
+// frontmatter block to re-parse.
+//
+// A subject the index does not serve is an ERROR, never a zero page: a missing row
+// means the census cannot tell, and a zero status would read as "no rule matches"
+// and bucket the manager on a fact nobody established.
+func subjectPage(
+	ctx context.Context,
+	rows pkg.VaultTaskRows,
+	vaultName, kind, subject string,
+) (sweepgate.Task, error) {
+	row, found, err := pkg.RowByTitle(ctx, rows, kind, vaultName, subject)
 	if err != nil {
-		return sweepgate.Task{}, errors.Wrapf(ctx, err, "read subject page %s", path)
+		return sweepgate.Task{}, errors.Wrapf(ctx, err, "read subject page %q", subject)
 	}
-	page, _ := sweepgate.ParseTask(subject, string(raw), time.Time{})
-	return page, nil
+	if !found {
+		return sweepgate.Task{}, errors.Errorf(
+			ctx,
+			"%s page %q is not in the vault-api index",
+			kind,
+			subject,
+		)
+	}
+	return sweepgate.Task{
+		Name:            subject,
+		Status:          row.Status,
+		DeferDate:       row.DeferDate,
+		OperatorFlagged: row.Flag && operatorSetFlag(row.FlagSetBy),
+	}, nil
+}
+
+// operatorSetFlag reports whether a `flag_set_by` value names the operator.
+func operatorSetFlag(setBy string) bool {
+	switch strings.Trim(strings.TrimSpace(setBy), `'"`) {
+	case "operator", "legacy":
+		return true
+	}
+	return false
 }
 
 // openTasks returns the non-terminal tasks, in the order given.

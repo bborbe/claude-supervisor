@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"time"
 
@@ -55,7 +56,115 @@ func (f fakeVaultAPI) ListAll(_ context.Context, kind string) ([]VaultAPIRow, er
 	return []VaultAPIRow{}, nil
 }
 
-func (f fakeVaultAPI) Page(_ context.Context, _, id string) (VaultAPIPage, error) {
+// ListFields serves the projection the way the server does — by blanking every
+// field the request did not name.
+//
+// The blanking is the point. A fake that returned whole rows would let a field
+// missing from the tick's own projection list pass the whole suite and then
+// arrive empty in production, where it resolves a wrong owner, blocker or defer
+// date with no error at all. VaultAPIRow carries no omitempty, so "not served" is
+// exactly the zero value.
+func (f fakeVaultAPI) ListFields(
+	_ context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, projectedRow(row, wanted))
+	}
+	return out, nil
+}
+
+// projectedRow blanks every field the projection did not name.
+func projectedRow(row VaultAPIRow, wanted map[string]struct{}) VaultAPIRow {
+	keep := func(name string) bool {
+		_, ok := wanted[name]
+		return ok
+	}
+	if !keep("id") {
+		row.ID = ""
+	}
+	if !keep("title") {
+		row.Title = ""
+	}
+	if !keep("path") {
+		row.Path = ""
+	}
+	if !keep("status") {
+		row.Status = ""
+	}
+	if !keep("flag") {
+		row.Flag = false
+	}
+	if !keep("vault") {
+		row.Vault = ""
+	}
+	if !keep("claude_session_id") {
+		row.SessionID = ""
+	}
+	if !keep("goals") {
+		row.Goals = nil
+	}
+	if !keep("flag_set_by") {
+		row.FlagSetBy = ""
+	}
+	if !keep("role") {
+		row.Role = ""
+	}
+	if !keep("mode") {
+		row.Mode = ""
+	}
+	if !keep("defer_date") {
+		row.DeferDate = ""
+	}
+	if !keep("blocked_by") {
+		row.BlockedBy = nil
+	}
+	if !keep("stopped") {
+		row.Stopped = false
+	}
+	if !keep("stop_date") {
+		row.StopDate = nil
+	}
+	if !keep("phase") {
+		row.Phase = ""
+	}
+	if !keep("priority") {
+		row.Priority = 0
+	}
+	if !keep("running") {
+		row.Running = false
+	}
+	if !keep("running_set") {
+		row.RunningSet = false
+	}
+	return row
+}
+
+// ListRunning serves the running set, applying the same predicate the server
+// applies so a fixture's running-but-unflagged row still reaches the union.
+func (f fakeVaultAPI) ListRunning(_ context.Context, kind string) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (f fakeVaultAPI) Page(_ context.Context, _, id, _ string) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err
 	}
@@ -78,8 +187,50 @@ func taskRow(id, title string) VaultAPIRow {
 	}
 }
 
-func taskPage(fields map[string]any) VaultAPIPage {
-	return VaultAPIPage{Frontmatter: fields}
+// taskRowWith is taskRow with the frontmatter fields a spec names projected onto
+// the typed row — the projection the reader reads them from since vault-api
+// serves them on TaskItem.
+func taskRowWith(id, title string, fields map[string]any) VaultAPIRow {
+	row := taskRow(id, title)
+	if v, ok := fields["role"].(string); ok {
+		row.Role = v
+	}
+	if v, ok := fields["mode"].(string); ok {
+		row.Mode = v
+	}
+	if v, ok := fields["flag_set_by"].(string); ok {
+		row.FlagSetBy = v
+	}
+	if v, ok := fields["cwd"].(string); ok {
+		row.Cwd = v
+	}
+	if v, ok := fields["defer_date"].(string); ok {
+		row.DeferDate = v
+	}
+	if v, ok := fields["managed_by"].(string); ok {
+		row.ManagedBy = v
+	}
+	if v, ok := fields["phase"].(string); ok {
+		row.Phase = v
+	}
+	switch v := fields["blocked_by"].(type) {
+	case []any:
+		for _, entry := range v {
+			if text, ok := entry.(string); ok {
+				row.BlockedBy = append(row.BlockedBy, text)
+			}
+		}
+	case []string:
+		row.BlockedBy = v
+	}
+	if v, ok := fields["goals"].([]string); ok {
+		row.Goals = v
+	}
+	if v, ok := fields["running"].(bool); ok {
+		row.Running = v
+		row.RunningSet = true
+	}
+	return row
 }
 
 var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
@@ -97,10 +248,9 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 	ginkgo.It("reads an operator-flagged task from the client, not from disk", func() {
 		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
-			},
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRowWith("t1", "Alpha", map[string]any{"role": "agent", "flag_set_by": "operator"}),
+			}},
 		}
 
 		rows, err := source(client, nil).Rows(ctx)
@@ -118,14 +268,10 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		// bad page must become a single named row and the other rows must survive.
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{"task": {
-				taskRow("t1", "Alpha"),
+				taskRowWith("t1", "Alpha", map[string]any{"role": "agent", "flag_set_by": "operator"}),
 				taskRow("t2", "Broken"),
-				taskRow("t3", "Gamma"),
+				taskRowWith("t3", "Gamma", map[string]any{"role": "agent", "flag_set_by": "operator"}),
 			}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
-				"t3": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
-			},
 			pageErr: map[string]error{
 				"t2": stderrors.New("vault-api answered 500 for tasks/t2: vault-api unavailable"),
 			},
@@ -148,10 +294,9 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 	ginkgo.It("carries the provenance refusal for an agent-set flag", func() {
 		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"flag_set_by": "agent"}),
-			},
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRowWith("t1", "Alpha", map[string]any{"flag_set_by": "agent"}),
+			}},
 		}
 
 		rows, err := source(client, nil).Rows(ctx)
@@ -165,10 +310,9 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		// refusal names the state and the one command that records the actor, so a
 		// legitimate operator row is not permanently unopenable.
 		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"flag_set_by": "unknown"}),
-			},
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRowWith("t1", "Alpha", map[string]any{"flag_set_by": "unknown"}),
+			}},
 		}
 
 		rows, err := source(client, nil).Rows(ctx)
@@ -183,10 +327,9 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 	ginkgo.It("carries the provenance class on an admitted row", func() {
 		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"flag_set_by": "operator"}),
-			},
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRowWith("t1", "Alpha", map[string]any{"flag_set_by": "operator"}),
+			}},
 		}
 
 		rows, err := source(client, nil).Rows(ctx)
@@ -324,16 +467,11 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 	ginkgo.It("drops a blocker the index reports as completed", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{
-				"task": {{ID: "t1", Title: "Blocked", Status: "in_progress", Flag: true, Vault: "v"}},
+				"task": {{ID: "t1", Title: "Blocked", Status: "in_progress", Flag: true, Vault: "v",
+					FlagSetBy: "operator", BlockedBy: []string{"[[Done Already]]"}}},
 			},
 			all: map[string][]VaultAPIRow{
 				"task": {{ID: "t2", Title: "Done Already", Status: "completed", Vault: "v"}},
-			},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{
-					"flag_set_by": "operator",
-					"blocked_by":  []any{"[[Done Already]]"},
-				}),
 			},
 		}
 
@@ -351,6 +489,8 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		// waits on a date that will pass on its own.
 		child := taskRow("t-child", "Child of a Deferred Goal")
 		child.Goals = []string{"[[Deferred Parent Goal]]"}
+		child.Role = "agent"
+		child.Phase = "execution"
 		parent := VaultAPIRow{
 			ID: "g-parent", Title: "Deferred Parent Goal", Status: "in_progress",
 			Flag: true, Vault: "private-personal", FlagSetBy: "operator",
@@ -359,11 +499,6 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{"task": {child}},
 			all:      map[string][]VaultAPIRow{"goal": {parent}},
-			pages: map[string]VaultAPIPage{
-				"t-child": taskPage(map[string]any{
-					"role": "agent", "flag_set_by": "operator", "phase": "execution",
-				}),
-			},
 		}
 		src := source(client, nil)
 		src.Now = fixedNow(time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC))
@@ -380,6 +515,8 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 	ginkgo.It("does not defer a task whose parent goal's defer_date has already passed", func() {
 		child := taskRow("t-child", "Child of a Dead-Park Goal")
 		child.Goals = []string{"[[Past-Dated Goal]]"}
+		child.Role = "agent"
+		child.Phase = "execution"
 		parent := VaultAPIRow{
 			ID: "g-parent", Title: "Past-Dated Goal", Status: "in_progress",
 			Flag: true, Vault: "private-personal", FlagSetBy: "operator",
@@ -388,11 +525,6 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{"task": {child}},
 			all:      map[string][]VaultAPIRow{"goal": {parent}},
-			pages: map[string]VaultAPIPage{
-				"t-child": taskPage(map[string]any{
-					"role": "agent", "flag_set_by": "operator", "phase": "execution",
-				}),
-			},
 		}
 		src := source(client, nil)
 		src.Now = fixedNow(time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC))
@@ -440,10 +572,9 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 	ginkgo.It("reports a flagged page deferred to the future as deferred, without dropping it", func() {
 		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Later")}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"defer_date": "2999-01-01"}),
-			},
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRowWith("t1", "Later", map[string]any{"defer_date": "2999-01-01"}),
+			}},
 		}
 
 		rows, err := source(client, nil).Rows(ctx)
@@ -455,10 +586,9 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 	ginkgo.It("names an expired defer_date as a dead park, still openable", func() {
 		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Overdue")}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"defer_date": "2020-01-01"}),
-			},
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRowWith("t1", "Overdue", map[string]any{"defer_date": "2020-01-01"}),
+			}},
 		}
 
 		rows, err := source(client, nil).Rows(ctx)
@@ -697,20 +827,22 @@ var _ = ginkgo.Describe("running presence", func() {
 		}
 	}
 
-	ginkgo.DescribeTable("a task's presence comes from the record frontmatter",
-		func(frontmatter map[string]any, wantSet bool) {
+	ginkgo.DescribeTable("a task's presence comes from the projection's running_set",
+		func(running, runningSet, wantSet bool) {
+			row := taskRow("t1", "Alpha")
+			row.Running = running
+			row.RunningSet = runningSet
 			client := fakeVaultAPI{
-				eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
-				pages:    map[string]VaultAPIPage{"t1": taskPage(frontmatter)},
+				eligible: map[string][]VaultAPIRow{"task": {row}},
 			}
 			rows, err := src(client).Rows(ctx)
 			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(rows).To(gomega.HaveLen(1))
 			gomega.Expect(rows[0].RunningSet).To(gomega.Equal(wantSet))
 		},
-		ginkgo.Entry("explicit false is present", map[string]any{"running": false}, true),
-		ginkgo.Entry("explicit true is present", map[string]any{"running": true}, true),
-		ginkgo.Entry("absent is not present", map[string]any{}, false),
+		ginkgo.Entry("explicit false is present", false, true, true),
+		ginkgo.Entry("explicit true is present", true, true, true),
+		ginkgo.Entry("absent is not present", false, false, false),
 	)
 
 	// SC2: a goal's presence comes from the projection's `running_set`, so an
@@ -755,5 +887,37 @@ var _ = ginkgo.Describe("running presence", func() {
 		gomega.Expect(byName["Stopped Topic"].RunningSet).To(gomega.BeTrue())
 		gomega.Expect(byName["Stopped Topic"].Running).To(gomega.BeFalse())
 		gomega.Expect(byName["Unmarked Topic"].RunningSet).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("VaultAPIRow decodes the wire shape vault-api serves", func() {
+	// The fakes above set struct fields directly, so a missing or renamed JSON tag
+	// would pass every one of them and read as a zero value against the real API.
+	// This decodes the exact JSON keys vault-api's TaskItem emits.
+	ginkgo.It("decodes every typed TaskItem field the flagged-rows source reads", func() {
+		const wire = `{
+			"id": "task-1", "title": "Alpha", "path": "25 Tasks/Alpha.md",
+			"status": "in_progress", "phase": "execution", "flag": true,
+			"flag_set_by": "operator", "vault": "private-personal",
+			"claude_session_id": "sid-1", "goals": ["[[Goal A]]"],
+			"blocked_by": ["[[Blocker A]]"], "role": "agent", "mode": "headless",
+			"cwd": "/tmp/work", "defer_date": "2026-12-19T00:00:00Z",
+			"managed_by": "manager", "running": false, "running_set": true,
+			"progress_hash": "abc123", "met": "1/2"
+		}`
+		var row VaultAPIRow
+		gomega.Expect(json.Unmarshal([]byte(wire), &row)).To(gomega.Succeed())
+		gomega.Expect(row.Role).To(gomega.Equal("agent"))
+		gomega.Expect(row.Mode).To(gomega.Equal("headless"))
+		gomega.Expect(row.FlagSetBy).To(gomega.Equal("operator"))
+		gomega.Expect(row.Cwd).To(gomega.Equal("/tmp/work"))
+		gomega.Expect(row.DeferDate).To(gomega.Equal("2026-12-19T00:00:00Z"))
+		gomega.Expect(row.BlockedBy).To(gomega.Equal([]string{"[[Blocker A]]"}))
+		gomega.Expect(row.ManagedBy).To(gomega.Equal("manager"))
+		gomega.Expect(row.Goals).To(gomega.Equal([]string{"[[Goal A]]"}))
+		gomega.Expect(row.Phase).To(gomega.Equal("execution"))
+		gomega.Expect(row.RunningSet).To(gomega.BeTrue())
+		gomega.Expect(row.Running).To(gomega.BeFalse())
+		gomega.Expect(row.SessionID).To(gomega.Equal("sid-1"))
 	})
 })

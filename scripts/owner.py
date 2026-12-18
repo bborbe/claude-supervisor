@@ -15,13 +15,13 @@ four scripts each answered "who owns this" from their own combination of a page'
 
 | Site | What it called an owner (read 2026-11-08) |
 |---|---|
-| `worker-keepalive.py` `goal_manager_live()` | a goal page whose `claude_session_id` reads `LIVE` — session only, loop never read |
+| the worker keep-alive's `goal_manager_live()` (then Python, now `pkg/worker_keepalive_decider.go`) | a goal page whose `claude_session_id` reads `LIVE` — session only, loop never read |
 | `topic-keepalive.py` | session liveness **and** `manager-liveness --state` cadence, combined inline |
 | `gate-owner-filter.py` § GOAL SCOPE | the goal page's `claude_session_id` plus task-page stamps, from the vault |
 | `session-scope.py` | a page's `claude_session_id` stamp taken as ownership, loop liveness never read |
 
 The disagreement was a live hole, not a tidiness complaint: a goal manager that ran
-`/supervisor:stop` keeps its session with its loop `STOPPED`. `worker-keepalive.py` deferred to
+`/supervisor:stop` keeps its session with its loop `STOPPED`. The worker keep-alive deferred to
 it — *"the goal tier resumes it"* — but the goal round is exactly what stopped, so the worker had
 no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowed it.
 
@@ -75,9 +75,10 @@ read, which is `loop-unread`: `cannot-tell`, never `not-owner`.
 
 ## Cost
 
-One `liveness-oracle.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness.py
---state` (files only) per resolution. That is why `gate-owner-filter.py` asks once per arm about
-its own `--self` and never per poll — a caller on a hot path must cache, not re-resolve.
+One `liveness-oracle.py --check` (an HTTP probe, 30 s timeout) and one `claude-wrapper
+manager-liveness --state` (files only) per resolution. That is why `gate-owner-filter.py` asks once
+per arm about its own `--self` and never per poll — a caller on a hot path must cache, not
+re-resolve.
 
 ## Usage
 
@@ -119,7 +120,7 @@ CANNOT_TELL = "cannot-tell"
 #: "read and unknown".
 NONE = "NONE"
 
-#: `scripts/session-liveness.py`'s documented contract is the EXIT CODE, not the text:
+#: `scripts/liveness-oracle.py`'s documented contract is the EXIT CODE, not the text:
 #: `LIVE` (0) / `ABSENT` (1) / `UNKNOWN` (2) / `AMBIGUOUS` (3) / `MALFORMED` (4).
 VERDICT_BY_EXIT = {0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
 UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
@@ -127,7 +128,7 @@ UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
 #: `ABSENT` is believed only when the instrument also says so in words. ⚠️ Exit 1 is `ABSENT`'s
 #: code and every Python traceback's code, and `ABSENT` is the one verdict that authorises a
 #: resume — so a crashed instrument would read as a dead manager and a second writer would be
-#: started over a live one. `session-liveness.py --check` prints `ABSENT — <message>` to stderr
+#: started over a live one. `liveness-oracle.py --check` prints `ABSENT — <message>` to stderr
 #: on every genuine `ABSENT`; matched per LINE and on a word boundary, so `ABSENTEE` and a prose
 #: mention do not count.
 _ABSENT_WORD = re.compile(r"ABSENT\b")
@@ -203,7 +204,7 @@ class Ownership:
         ⚠️ **Callers embed this verbatim in the line they print, and a round log is grepped for
         it.** A caller's report of an owner has to carry the evidence the verdict rests on, so a
         reader — or a later audit of a round log — can tell an owner-by-definition from a jump
-        taken for some other reason. `worker-keepalive.py` prints `goal manager <id> is an owner
+        taken for some other reason. The worker keep-alive prints `goal manager <id> is an owner
         (session LIVE, loop OK)` for exactly that reason.
         """
         return f"session {self.session}, loop {self.loop}"
@@ -431,6 +432,79 @@ def registration(sid: str) -> tuple:
     return subject, branch, ""
 
 
+def registration_vault(sid: str) -> str:
+    """The vault a manager's registration names, or "" — the vault the stop's page write reads.
+
+    A stop is the page's `running: false` (no `.stopped` marker), so a resolver reading a
+    session's loop needs the vault its page lives in. Same path guards as `registration()`.
+    """
+    if not isinstance(sid, str) or not sid:
+        return ""
+    if sid in (".", "..") or "/" in sid or "\\" in sid or "\x00" in sid:
+        return ""
+    path = os.path.join(MANAGER_DIR, f"{sid}.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    vault = record.get("vault")
+    return vault if isinstance(vault, str) else ""
+
+
+_VAULT_ROOTS = None
+
+
+def _vault_roots() -> dict:
+    """`{name: root path}` from `vault-cli config list --output json`, read once per process.
+
+    `None`/`{}` when the config cannot be read — the caller then passes no `--vault`, which
+    is the pre-existing behaviour rather than a guess at a path.
+    """
+    global _VAULT_ROOTS
+    if _VAULT_ROOTS is not None:
+        return _VAULT_ROOTS
+    try:
+        proc = subprocess.run(
+            ["vault-cli", "config", "list", "--output", "json"],
+            capture_output=True, text=True, timeout=30)
+        payload = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        payload = None
+    roots = {}
+    for entry in payload or []:
+        if isinstance(entry, dict):
+            name = (entry.get("name") or "").strip()
+            path = (entry.get("path") or "").strip()
+            if name and path:
+                roots[name] = path
+    _VAULT_ROOTS = roots
+    return roots
+
+
+def vault_root(vault: str) -> str:
+    """A vault ROOT path for `manager-liveness --state --vault` (which takes a path).
+
+    A registration records the vault NAME (`private-personal`); a path passes through. An
+    unknown name maps to `""` — the state read then runs without `--vault`, the pre-existing
+    behaviour, never a wrong root.
+    """
+    if not vault:
+        return ""
+    if os.path.isabs(vault):
+        return vault
+    roots = _vault_roots()
+    if vault in roots:
+        return roots[vault]
+    folded = vault.strip().lower()
+    for name, path in roots.items():
+        if name.strip().lower() == folded:
+            return path
+    return ""
+
+
 def frontmatter(text: str) -> str:
     """The page's frontmatter block, or `""` when it has none."""
     if not text.startswith("---"):
@@ -467,7 +541,7 @@ def page_session_id(fm: str) -> str:
     lowercase prefix *by design* (it must accept the 12-char recovery prefix its own
     `AMBIGUOUS` verdict hands back). The probe therefore answers `ABSENT`, and `ABSENT` is the
     one verdict that licenses a resume, so a page carrying `null` was resumed as if it named a
-    dead session. Measured 2026-11-08: `worker-keepalive.py` printed `resume` for a row whose
+    dead session. Measured 2026-11-08: the worker keep-alive printed `resume` for a row whose
     id was the string `null`.
 
     ⚠️ **Folded here, never inside `scalar()`.** `scalar()` reads every key on the page —
@@ -499,7 +573,7 @@ def of_session(sid: str, subject: str = "", branch: str = "goal") -> Ownership:
             return Ownership(verdict, reason, session, NONE, sid, why)
         subject = resolved
     session = session_verdict(sid)
-    loop, detail = loop_state(subject, branch)
+    loop, detail = loop_state(subject, branch, vault_root(registration_vault(sid)))
     verdict, reason = verdict_of(session, loop)
     return Ownership(verdict, reason, session, loop, sid, detail)
 
@@ -539,7 +613,7 @@ def of_caller(sid: str, vault: str, subject: str, branch: str = "goal", director
     anchor = page_session_id(fm)
     if not anchor:
         return Ownership(CANNOT_TELL, "page records no session", NONE, NONE, sid, page)
-    # A caller may pass a prefix (`sid8`, a roster `[ref]`), exactly as `session-liveness.py`
+    # A caller may pass a prefix (`sid8`, a roster `[ref]`), exactly as `liveness-oracle.py`
     # accepts one. A unique 6+ char prefix resolves; anything shorter is not an identity claim.
     if anchor == sid or (len(sid) >= 6 and anchor.startswith(sid)):
         return Ownership(OWNER, "caller-anchored", NONE, NONE, anchor, page)
@@ -619,17 +693,22 @@ def goals_section(text: str) -> list[str]:
     return lines
 
 
-def declares(text: str, goal: str) -> bool:
-    """Does this topic page list `[[<goal>]]` in its goals list?"""
-    # ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
-    # goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
-    # `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
-    # 2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
-    # only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
-    #
-    # Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
-    # declare it; a case-sensitive test would card a covered manager.
-    wanted = goal.casefold()
+def declared_goals(text: str) -> list[str]:
+    """Every goal this topic page's `## Goals` list declares, first link per bullet.
+
+    The LIST twin of `declares()`. That predicate answers "does this page declare THIS goal";
+    this one answers "which goals does it declare", which is what a topic manager's scope is
+    built from (`session-scope.py`). ⚠️ **One parser, two questions** — `declares()` is
+    implemented on top of this, so the two cannot disagree about which bullets count, and the
+    narrowness below applies to both.
+
+    ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
+    goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
+    `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
+    2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
+    only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
+    """
+    out = []
     for line in goals_section(text):
         if not line.lstrip().startswith(("- ", "* ")):
             continue
@@ -639,10 +718,21 @@ def declares(text: str, goal: str) -> bool:
         ends = [i for i in (line.find("]]", start), line.find("|", start), line.find("#", start)) if i != -1]
         if not ends:
             continue
-        target = line[start + 2 : min(ends)].strip().casefold()
-        if target == wanted:
-            return True
-    return False
+        target = line[start + 2 : min(ends)].strip()
+        if target:
+            out.append(target)
+    return out
+
+
+def declares(text: str, goal: str) -> bool:
+    """Does this topic page list `[[<goal>]]` in its goals list?
+
+    Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
+    declare it; a case-sensitive test would card a covered manager. The bullet-and-first-link
+    rules live in `declared_goals()` — this is that list, case-folded.
+    """
+    wanted = goal.casefold()
+    return any(declared.casefold() == wanted for declared in declared_goals(text))
 
 
 class Unreadable(Exception):
@@ -755,7 +845,7 @@ def _page_ownership(vault: str, subject: str, branch: str, directory: str) -> Ow
     page with `verdict_of(NONE, loop)` — `not-owner` when the loop is readable — and a keeper
     walk must record that rung so the caller can NAME the dangling link it walked past. A
     `None` here would make a declared parent whose page is missing vanish from the report,
-    which is the defect `worker-keepalive.py` was fixed for when it dropped unopenable pages.
+    which is the defect the worker keep-alive was fixed for when it dropped unopenable pages.
     """
     path, why = locate(vault, subject, branch, directory)
     if why or not path:

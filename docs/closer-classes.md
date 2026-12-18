@@ -20,7 +20,7 @@ zero. Measured 2026-10-29 on round `2026-10-29T08-28-15Z`: **7 parked rows again
 closed)`.
 
 `closer_class()` in `scripts/who-needs-me.py` answers the digest's question instead,
-and `who-needs-me.py --section last-closers` prints it. The section is **opt-in**: the
+and the endpoint's `.last_closers` field carries it (its `class` and `closer` per row). The section is **opt-in** in the script: the
 no-flag render keeps its six sections byte-for-byte, so no existing consumer changes.
 
 ## The channel is pane-free
@@ -55,13 +55,13 @@ same count as `headless=<H>` on its payload header and counts line.
 | `parked-wait` | `later (on …)` — names the event that resumes the work | **unverifiable** while the declaration is live — nothing to nudge until it fires; **revive** once `scripts/declared-wait.py` rates the declaration `expired` |
 | `none` | no **readable** closer line — a missing or unreadable transcript reads the same as a turn that rendered none | **unverifiable** — captured, and there is no closer |
 
-`python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/closer-verdict.py --class <class>` prints the verdict and its reason. The table above and that script's `VERDICTS` are two copies of one mapping, and `scripts/tests/test_closer_verdict.py` pins them together (`set(CLOSER_CLASSES) == set(VERDICTS)`) so a class added to one cannot silently miss the other.
+`claude-wrapper closer-verdict --class <class>` prints the verdict and its reason. The table above and the command's `verdicts` map are two copies of one mapping, and `pkg/closerverdict` pins them together so a class added to one cannot silently miss the other.
 
 ⚠️ **The class is read from the newest block carrying a closer line in a bounded window, not from the final block alone.** A turn can be followed by a block that is not an answer — an idle compaction notice (`⮾ Compacted while idle`) or a `recap:` block — and a single-final-block read returned `none` whenever one trailed the closer (measured 2026-11-28, panes 293 and 212). `closer_from_transcript()` therefore reads the last `_CLOSER_BLOCK_SCAN` (8) assistant text blocks and returns the newest that carries a closer line, skipping a block that is only a compaction/recap notice. The window is bounded so a long transcript never becomes a whole-file scan; `last_assistant_text()` still returns the single final block for the callers (task-link, cap-refusal) that need it.
 
 ## The closer dialects
 
-A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `drive-unverifiable.py` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
+A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `claude-wrapper drive-unverifiable` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
 
 | dialect | shape | who writes it |
 |---|---|---|

@@ -1,0 +1,96 @@
+[
+  {
+    "argv": [
+      "--goal",
+      "Sample Goal",
+      "--vault",
+      "<TESTDATA>/vault",
+      "--registry-dir",
+      "<TESTDATA>/sessions"
+    ],
+    "exit": 0,
+    "stdout": "Sample Topic Manager\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--goal",
+      "Sample Goal",
+      "--vault",
+      "<TESTDATA>/vault",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--json"
+    ],
+    "exit": 0,
+    "stdout": "{\"goal\": \"Sample Goal\", \"manager\": \"Sample Topic Manager\", \"source\": \"topic\"}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--goal",
+      "Direct Goal",
+      "--vault",
+      "<TESTDATA>/vault",
+      "--registry-dir",
+      "<TESTDATA>/sessions"
+    ],
+    "exit": 0,
+    "stdout": "Direct Goal Manager\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--goal",
+      "Direct Goal",
+      "--vault",
+      "<TESTDATA>/vault",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--json"
+    ],
+    "exit": 0,
+    "stdout": "{\"goal\": \"Direct Goal\", \"manager\": \"Direct Goal Manager\", \"source\": \"goal\"}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--goal",
+      "No Such Goal",
+      "--vault",
+      "<TESTDATA>/vault",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--json"
+    ],
+    "exit": 0,
+    "stdout": "{\"goal\": \"No Such Goal\", \"manager\": null, \"source\": null}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--goal",
+      "Sample Goal",
+      "--vault",
+      "<TESTDATA>/nope",
+      "--json"
+    ],
+    "exit": 2,
+    "stdout": "",
+    "stderr": "manager-for: vault not found: <TESTDATA>/nope\n"
+  },
+  {
+    "argv": [
+      "--goal",
+      "Sample Goal",
+      "--vault",
+      "<TESTDATA>/vault",
+      "--registry-dir",
+      "<TESTDATA>/missing",
+      "--json"
+    ],
+    "exit": 2,
+    "stdout": "",
+    "stderr": "manager-for: live session read failed\n"
+  }
+]

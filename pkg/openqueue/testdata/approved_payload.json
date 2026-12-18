@@ -1,0 +1,246 @@
+{
+  "rows": [
+    {
+      "name": "High Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 100,
+      "manager": "Goal Alpha Goal Manager"
+    },
+    {
+      "name": "Mid Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 200,
+      "manager": null
+    },
+    {
+      "name": "Low Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 300,
+      "manager": null
+    },
+    {
+      "name": "No Priority Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 900,
+      "manager": null
+    },
+    {
+      "name": "Unflagged Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 50,
+      "manager": null
+    },
+    {
+      "name": "Agent Flag Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 60,
+      "manager": null
+    },
+    {
+      "name": "Bare Flag Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 70,
+      "manager": null
+    },
+    {
+      "name": "Quoted Flag Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 75,
+      "manager": null
+    },
+    {
+      "name": "Flag Yes Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 380,
+      "manager": null
+    },
+    {
+      "name": "Todo Unflagged",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 80,
+      "manager": null
+    },
+    {
+      "name": "Todo Flagged",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 110,
+      "manager": null
+    },
+    {
+      "name": "Stopped Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 120,
+      "manager": null
+    },
+    {
+      "name": "Reflagged Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 130,
+      "manager": null
+    },
+    {
+      "name": "Stopped After Flag Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 140,
+      "manager": null
+    },
+    {
+      "name": "Goal Stopped Flagged",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 150,
+      "manager": null
+    },
+    {
+      "name": "Goal Stopped Plain",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 160,
+      "manager": null
+    },
+    {
+      "name": "Topic Stopped Flagged",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 170,
+      "manager": null
+    },
+    {
+      "name": "Topic Stopped Plain",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 180,
+      "manager": null
+    },
+    {
+      "name": "Topic Direct Plain",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 190,
+      "manager": null
+    },
+    {
+      "name": "Managed By Stopped",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 195,
+      "manager": null
+    },
+    {
+      "name": "Under Collision",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 196,
+      "manager": null
+    },
+    {
+      "name": "Blocked Unmet",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 210,
+      "manager": null
+    },
+    {
+      "name": "Blocked Met",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 220,
+      "manager": null
+    },
+    {
+      "name": "Blocked Aborted",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 230,
+      "manager": null
+    },
+    {
+      "name": "Blocked Empty",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 240,
+      "manager": null
+    },
+    {
+      "name": "Blocked Block List",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 250,
+      "manager": null
+    },
+    {
+      "name": "Defer Future",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 260,
+      "manager": null
+    },
+    {
+      "name": "Defer Past",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 270,
+      "manager": null
+    },
+    {
+      "name": "Defer Invalid",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 280,
+      "manager": null
+    },
+    {
+      "name": "Defer Bare",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 290,
+      "manager": null
+    },
+    {
+      "name": "Wait External",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 310,
+      "manager": null
+    },
+    {
+      "name": "Wait Operator",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 320,
+      "manager": null
+    },
+    {
+      "name": "Wait Answered",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 330,
+      "manager": null
+    },
+    {
+      "name": "Wait Session Bound",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 340,
+      "manager": null
+    },
+    {
+      "name": "Wait Expired",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 350,
+      "manager": null
+    },
+    {
+      "name": "Wait Moved On",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 360,
+      "manager": null
+    },
+    {
+      "name": "Wait Metrics Only",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 370,
+      "manager": null
+    },
+    {
+      "name": "Odd Name $ Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 400,
+      "manager": null
+    },
+    {
+      "name": "Quoted Name's Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 410,
+      "manager": null
+    },
+    {
+      "name": "Missing Row",
+      "approved_at": "2026-10-01T09:00:00+00:00",
+      "age_seconds": 420,
+      "manager": null
+    }
+  ],
+  "tick_minutes": 30,
+  "count": 40
+}

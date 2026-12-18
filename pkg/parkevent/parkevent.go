@@ -34,7 +34,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
 )
 
 // Exit codes, identical to the Python's.
@@ -73,7 +72,8 @@ const (
 )
 
 // Watch is one event key's record. Field names and JSON shape are the Python's,
-// because `due --json` is consumed by the Go tick and by `park-nudge.py`.
+// because `due --json` is consumed by the Go tick and was consumed by
+// `park-nudge.py`.
 type Watch struct {
 	// Event is the human description the caller registered.
 	Event string `json:"event"`
@@ -92,12 +92,19 @@ type Watch struct {
 	// ReparkCount is persisted because the parked session has exited by the time
 	// the round re-checks; nothing else survives to count re-parks.
 	ReparkCount int `json:"repark_count"`
+	// Subject is the stable identity of the deferred subject — e.g.
+	// "topic:AI Character Studio" or "task:Some Task". One watch per subject: a
+	// register for the same subject reuses its record in place (same slug and
+	// created_at, new event text and recheck instant) instead of minting a new
+	// record under a slug derived from the new event text, which embeds the new
+	// defer instant. Empty on records written before this field existed.
+	Subject string `json:"subject,omitempty"`
 }
 
-// WatchMissing reports that no watch file exists for a key. Distinct from an
+// WatchMissingError reports that no watch file exists for a key. Distinct from an
 // unreadable one: absence is the normal first-register case, while an unreadable
 // record holds live memberships that must never be silently replaced.
-type WatchMissing struct {
+type WatchMissingError struct {
 	Key   string
 	Known []string
 }
@@ -105,7 +112,7 @@ type WatchMissing struct {
 // Error renders the Python's message, including the keys that DO exist — the
 // commonest miss is a caller holding a slug or a wrong identifier, and a bare
 // "no watch" reads as "nothing is parked" rather than "you passed the wrong key".
-func (w WatchMissing) Error() string {
+func (w WatchMissingError) Error() string {
 	known := strings.Join(w.Known, ", ")
 	if known == "" {
 		known = "none"

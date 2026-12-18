@@ -6,6 +6,9 @@ package sessioncensus
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -13,16 +16,44 @@ import (
 	"github.com/onsi/gomega"
 )
 
-// fakeCommandRunner records every command it is asked to run and answers from a
-// fixed payload or error.
-type fakeCommandRunner struct {
-	calls []Command
-	out   []byte
-	err   error
+// closerFixtures is the projects root the shared reap-closer goldens live under.
+var closerFixtures = filepath.Join("..", "testdata", "reap-closer")
+
+// closerFixtureDir writes one transcript carrying text and returns its projects
+// root, so a spec can drive the in-process classifier to an exact closer line.
+func closerFixtureDir(text string) string {
+	dir := ginkgo.GinkgoT().TempDir()
+	project := filepath.Join(dir, "project-1")
+	gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+	record := map[string]any{
+		"type":      "assistant",
+		"timestamp": "2026-12-12T22:00:00.000Z",
+		"message": map[string]any{
+			"role":    "assistant",
+			"content": []any{map[string]any{"type": "text", "text": text}},
+		},
+	}
+	data, err := json.Marshal(record)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(
+		os.WriteFile(filepath.Join(project, "sess-1.jsonl"), append(data, '\n'), 0o600),
+	).To(gomega.Succeed())
+	return dir
 }
 
-func (f *fakeCommandRunner) Run(ctx context.Context, cmd Command) ([]byte, error) {
-	f.calls = append(f.calls, cmd)
+// fakeActivityCollect records every collect call and answers from a fixed
+// payload or error.
+type fakeActivityCollect struct {
+	calls       []int
+	out         []byte
+	err         error
+	hasDeadline bool
+	deadline    time.Time
+}
+
+func (f *fakeActivityCollect) collect(ctx context.Context, windowMin int) ([]byte, error) {
+	f.calls = append(f.calls, windowMin)
+	f.deadline, f.hasDeadline = ctx.Deadline()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -86,8 +117,8 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 				{"sid": "00000002", "name": "Placeholder Two", "bucket": "working", "test_session": true}
 			]
 		}`
-		runner := &fakeCommandRunner{out: []byte(payload)}
-		activity, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+		runner := &fakeActivityCollect{out: []byte(payload)}
+		activity, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(activity.WindowMin).To(gomega.Equal(15))
 		gomega.Expect(activity.Counts).To(gomega.Equal(map[string]int{"working": 36, "idle": 6}))
@@ -101,84 +132,56 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 		}))
 	})
 
-	ginkgo.It("runs the activity probe with the frozen argv and bound", func() {
-		runner := &fakeCommandRunner{out: []byte(`{"counts": {}}`)}
-		_, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+	ginkgo.It("runs the activity probe in-process with the default window and bound", func() {
+		runner := &fakeActivityCollect{out: []byte(`{"counts": {}}`)}
+		_, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(runner.calls).To(gomega.HaveLen(1))
-		gomega.Expect(runner.calls[0].Args).To(gomega.Equal([]string{"/probe.py", "--json"}))
-		gomega.Expect(runner.calls[0].Timeout).To(gomega.Equal(120 * time.Second))
+		gomega.Expect(runner.calls).To(gomega.Equal([]int{15}))
+		gomega.Expect(runner.hasDeadline).To(gomega.BeTrue())
+		gomega.Expect(runner.deadline).To(gomega.BeTemporally("~", time.Now().Add(120*time.Second), 2*time.Second))
 	})
 
 	ginkgo.It("fails the run when the activity probe fails", func() {
-		runner := &fakeCommandRunner{err: errors.New(ctx, "spawn boom")}
-		activity, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+		runner := &fakeActivityCollect{err: errors.New(ctx, "spawn boom")}
+		activity, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("session-activity"))
 		gomega.Expect(activity).To(gomega.Equal(Activity{}))
 	})
 
 	ginkgo.It("fails the run when the activity payload is not JSON", func() {
-		runner := &fakeCommandRunner{out: []byte("not json at all")}
-		activity, err := ActivityReader{Script: "/probe.py", Runner: runner}.Read(ctx)
+		runner := &fakeActivityCollect{out: []byte("not json at all")}
+		activity, err := ActivityReader{Collect: runner.collect}.Read(ctx)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("not json at all"))
 		gomega.Expect(activity).To(gomega.Equal(Activity{}))
 	})
 
-	ginkgo.It("maps the closer exits to verdicts", func() {
+	ginkgo.It("maps the closer verdicts in-process, including parked", func() {
 		cases := []struct {
-			exit int
-			text string
+			id   string
 			want int
 		}{
-			{exit: CloserClosed, text: "closer: CLOSED", want: CloserClosed},
-			{exit: CloserOpen, text: "closer: OPEN", want: CloserOpen},
-			{exit: CloserUnreadable, text: "closer: UNREADABLE (why)", want: CloserUnreadable},
-			{exit: CloserParked, text: "closer: PARKED now", want: CloserParked},
+			{id: "fixture-closed", want: CloserClosed},
+			{id: "fixture-open", want: CloserOpen},
+			{id: "fixture-parked", want: CloserParked},
+			{id: "fixture-nocloser", want: CloserUnreadable},
+			{id: "fixture-missing", want: CloserUnreadable},
 		}
 		for _, tc := range cases {
-			runner := &fakeDailyExitRunner{exit: tc.exit, out: []byte(tc.text + "\n")}
-			code, text, err := CloserReader{Script: "/closer.py", Runner: runner}.Verdict(ctx, "sess")
+			code, text, err := CloserReader{ProjectsDir: closerFixtures}.Verdict(ctx, tc.id)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(code).To(gomega.Equal(tc.want))
-			gomega.Expect(text).To(gomega.Equal(tc.text))
+			gomega.Expect(code).To(gomega.Equal(tc.want), tc.id)
+			gomega.Expect(text).NotTo(gomega.BeEmpty(), tc.id)
 		}
+	})
 
-		runner := &fakeDailyExitRunner{exit: 7}
-		code, text, err := CloserReader{Script: "/closer.py", Runner: runner}.Verdict(ctx, "sess")
+	ginkgo.It("spawns no interpreter for a verdict", func() {
+		// CloserReader takes no runner: the classifier is in-process, so the
+		// per-session interpreter start is gone by construction.
+		code, _, err := CloserReader{ProjectsDir: closerFixtures}.Verdict(ctx, "fixture-closed")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(code).To(gomega.Equal(CloserUnreadable))
-		gomega.Expect(text).To(gomega.Equal("reap-closer exit 7"))
-	})
-
-	ginkgo.It("runs the closer with the frozen argv and bound", func() {
-		runner := &fakeDailyExitRunner{exit: CloserOpen, out: []byte("closer: OPEN\n")}
-		_, _, err := CloserReader{Script: "/closer.py", Runner: runner}.Verdict(ctx, "sess-1")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(runner.calls).To(gomega.HaveLen(1))
-		gomega.Expect(runner.calls[0].args).To(gomega.Equal([]string{"/closer.py", "sess-1"}))
-		gomega.Expect(runner.calls[0].hasDeadline).To(gomega.BeTrue())
-		gomega.Expect(time.Until(runner.calls[0].deadline)).
-			To(gomega.BeNumerically("~", 30*time.Second, 5*time.Second))
-	})
-
-	ginkgo.It("fails the run when the closer exceeds its bound", func() {
-		runner := &fakeDailyExitRunner{block: true}
-		_, _, err := CloserReader{
-			Script:  "/closer.py",
-			Runner:  runner,
-			Timeout: 50 * time.Millisecond,
-		}.Verdict(ctx, "sess-1")
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("exceeded"))
-	})
-
-	ginkgo.It("fails the run when the closer cannot be spawned", func() {
-		runner := &fakeDailyExitRunner{err: errors.New(ctx, "spawn boom")}
-		_, _, err := CloserReader{Script: "/closer.py", Runner: runner}.Verdict(ctx, "sess-1")
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("spawn boom"))
+		gomega.Expect(code).To(gomega.Equal(CloserClosed))
 	})
 
 	ginkgo.It("parks a session whose page carries a future defer date", func() {
@@ -186,7 +189,7 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 		reason, err := ParkedReason(
 			ctx,
 			&Anchor{Title: "Placeholder Goal Five", DeferDate: "2026-12-17T00:00:00Z"},
-			CloserReader{Script: "/closer.py", Runner: runner},
+			CloserReader{ProjectsDir: closerFixtures},
 			"sess-1",
 			"2026-12-10",
 		)
@@ -201,7 +204,7 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 		reason, err := ParkedReason(
 			ctx,
 			&Anchor{Title: "Placeholder Task Nine", Status: "hold"},
-			CloserReader{Script: "/closer.py", Runner: runner},
+			CloserReader{ProjectsDir: closerFixtures},
 			"sess-1",
 			"2026-12-10",
 		)
@@ -212,45 +215,45 @@ var _ = ginkgo.Describe("daily-instruments: bounded subprocesses and the parked 
 	})
 
 	ginkgo.It("parks a session whose closer returns PARKED", func() {
-		line := "closer: PARKED 2026-12-10T17:31:56.712Z 👤 You: pick — " +
-			"1. Placeholder option one · 2. Placeholder option two · 3. Leave it as is"
-		runner := &fakeDailyExitRunner{exit: CloserParked, out: []byte(line + "\n")}
 		reason, err := ParkedReason(
-			ctx, nil, CloserReader{Script: "/closer.py", Runner: runner}, "sess-1", "2026-12-10",
+			ctx, nil, CloserReader{ProjectsDir: closerFixtures}, "fixture-parked", "2026-12-10",
 		)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(reason).To(gomega.Equal("parked — " + line))
+		gomega.Expect(reason).To(gomega.Equal(
+			"parked — closer: PARKED 2026-12-12T22:00:00.000Z " +
+				"👤 You: pick — 1. restart the daemon"))
 	})
 
 	ginkgo.It("treats an open closer as closable and a closed one as not", func() {
-		open := &fakeDailyExitRunner{exit: CloserOpen, out: []byte("closer: OPEN\n")}
+		openDir := closerFixtureDir("👤 You: nothing")
 		reason, err := ParkedReason(
-			ctx, nil, CloserReader{Script: "/closer.py", Runner: open}, "sess-1", "2026-12-10",
+			ctx, nil, CloserReader{ProjectsDir: openDir}, "sess-1", "2026-12-10",
 		)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal(""))
 
-		closed := &fakeDailyExitRunner{exit: CloserClosed, out: []byte("closer: CLOSED now\n")}
+		closedDir := closerFixtureDir("👤 You: nothing — session closed")
 		reason, err = ParkedReason(
-			ctx, nil, CloserReader{Script: "/closer.py", Runner: closed}, "sess-1", "2026-12-10",
+			ctx, nil, CloserReader{ProjectsDir: closedDir}, "sess-1", "2026-12-10",
 		)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(reason).To(gomega.Equal("already closed — closer: CLOSED now"))
+		gomega.Expect(reason).To(gomega.Equal(
+			"already closed — closer: CLOSED 2026-12-12T22:00:00.000Z 👤 You: nothing — session closed"))
 
-		unreadable := &fakeDailyExitRunner{exit: CloserUnreadable, out: []byte("closer: UNREADABLE (why)\n")}
+		// A transcript carrying no closer is unreadable, which never suppresses the line.
+		emptyDir := closerFixtureDir("Working on it.")
 		reason, err = ParkedReason(
-			ctx, nil, CloserReader{Script: "/closer.py", Runner: unreadable}, "sess-1", "2026-12-10",
+			ctx, nil, CloserReader{ProjectsDir: emptyDir}, "sess-1", "2026-12-10",
 		)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(reason).To(gomega.Equal("unreadable — closer: UNREADABLE (why)"))
+		gomega.Expect(reason).To(gomega.Equal("unreadable — closer: UNREADABLE (no closer in window)"))
 	})
 
 	ginkgo.It("does not park a past defer date", func() {
-		runner := &fakeDailyExitRunner{exit: CloserOpen, out: []byte("closer: OPEN\n")}
 		reason, err := ParkedReason(
 			ctx,
 			&Anchor{Title: "Placeholder Goal Five", DeferDate: "2026-12-09"},
-			CloserReader{Script: "/closer.py", Runner: runner},
+			CloserReader{ProjectsDir: closerFixtureDir("👤 You: nothing")},
 			"sess-1",
 			"2026-12-10",
 		)

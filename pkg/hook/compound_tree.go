@@ -495,14 +495,17 @@ func shapeAllows(words []string, cwd string, roots []string) bool {
 	case "git":
 		return GitShapeAllows(words[1:], cwd, roots) ||
 			GitMergeAllows(words[1:], DefaultMergeRoots()) ||
-			GitWriteAllows(words[1:], DefaultMergeRoots())
+			GitWriteAllows(words[1:], DefaultMergeRoots()) ||
+			GitCheckoutAllows(words[1:], DefaultMergeRoots())
 	case "sed":
 		return SedFilterAllows(words[1:], cwd, roots)
 	case "base64":
 		return Base64DecodeAllows(words[1:])
 	case "gh":
 		return GhMergeAllows(words[1:]) || GhCreateAllows(words[1:]) ||
-			GhReadAllows(words[1:]) || GhAPIAllows(words[1:])
+			GhReadAllows(words[1:]) || GhAPIAllows(words[1:]) ||
+			GhRunReadAllows(words[1:]) || GhReadyAllows(words[1:]) ||
+			GhEditTitleAllows(words[1:]) || GhCommentAllows(words[1:])
 	}
 	return false
 }

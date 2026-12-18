@@ -10,13 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	libtime "github.com/bborbe/time"
-
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 )
 
 // OracleRows converts the heartbeat store's rows into the oracle's input rows.
@@ -115,26 +115,47 @@ func parsePsTable(out string) PsTable {
 // and calling HolderFromTable per id re-parsed every command line 1 478 times —
 // 7.96 s of an 8 s profile (14.45 %) plus most of the 42.7 % GC it fed.
 type HolderIndex struct {
-	// byTarget maps a lower-cased resume target to the pids holding it, in
-	// table order. Only targets seen at least once appear.
-	byTarget map[string][]string
+	// byTarget maps a lower-cased resume target to the FIRST pid that held it,
+	// in table order, together with the target's original spelling (which the
+	// holder message prints).
+	//
+	// ⚠️ ONE pid per target, never a slice. A cc-* launcher script is the parent
+	// of the claude process it starts and BOTH carry the identical `--resume <id>`
+	// — the shape every resumed tab session has. Counting pids read one session as
+	// two holders and answered AMBIGUOUS, which is the one verdict that withholds a
+	// takeover: five of six goal managers read `cannot-tell` and the topic round
+	// dispatched nothing. HolderFromTable keys by target for this same reason, and
+	// this index must agree with it.
+	byTarget map[string]holderTarget
+}
+
+// holderTarget is one resume target and the first pid that held it.
+type holderTarget struct {
+	target string
+	pid    string
 }
 
 // NewHolderIndex parses the table once. A nil table yields an index that
 // reports every id as unreadable, matching HolderFromTable.
 func NewHolderIndex(table PsTable) *HolderIndex {
-	index := &HolderIndex{byTarget: make(map[string][]string, len(table))}
+	index := &HolderIndex{byTarget: make(map[string]holderTarget, len(table))}
 	for _, row := range table {
 		for _, target := range resumeTargets(row[1]) {
 			low := strings.ToLower(target)
-			index.byTarget[low] = append(index.byTarget[low], row[0])
+			if _, seen := index.byTarget[low]; !seen {
+				index.byTarget[low] = holderTarget{target: target, pid: row[0]}
+			}
 		}
 	}
 	return index
 }
 
 // Lookup answers one id with HolderFromTable's semantics: exact match first,
-// then a prefix match, ambiguous when more than one target matches.
+// then a prefix match, ambiguous when more than one DISTINCT TARGET matches.
+//
+// ⚠️ Ambiguity counts targets, never pids. Several pids on one target are one
+// holder of one session; several targets under one prefix are a genuine guess
+// the caller has not licensed, and stay AMBIGUOUS.
 func (h *HolderIndex) Lookup(table PsTable, sid string) (OracleHolderState, string) {
 	sid = strings.ToLower(strings.TrimSpace(sid))
 	if sid == "" {
@@ -143,27 +164,14 @@ func (h *HolderIndex) Lookup(table PsTable, sid string) (OracleHolderState, stri
 	if table == nil {
 		return OracleHolderUnreadable, "the process table could not be read"
 	}
-	if pids, ok := h.byTarget[sid]; ok {
-		return holderVerdictFor(pids)
-	}
-	// No exact target: fall back to the prefix match HolderFromTable performs.
-	var pids []string
-	for target, targetPids := range h.byTarget {
-		if strings.HasPrefix(target, sid) {
-			pids = append(pids, targetPids...)
+	hits := map[string]string{}
+	for low, entry := range h.byTarget {
+		if low != sid && !strings.HasPrefix(low, sid) {
+			continue
 		}
+		hits[entry.target] = entry.pid
 	}
-	return holderVerdictFor(pids)
-}
-
-func holderVerdictFor(pids []string) (OracleHolderState, string) {
-	if len(pids) == 0 {
-		return OracleHolderNone, "no live process holds it"
-	}
-	if len(pids) > 1 {
-		return OracleHolderAmbiguous, "several live processes hold ids matching it"
-	}
-	return OracleHolderHeld, "live process " + pids[0] + " holds the id"
+	return holderVerdictFromHits(hits)
 }
 
 func HolderFromTable(table PsTable, sid string) (OracleHolderState, string) {
@@ -186,11 +194,27 @@ func HolderFromTable(table PsTable, sid string) (OracleHolderState, string) {
 			}
 		}
 	}
+	return holderVerdictFromHits(hits)
+}
+
+// holderVerdictFromHits renders the holder scan's detail text byte-for-byte as
+// the Python `_live_holder` does: the held shape names pid and target, the
+// ambiguous shape names the count and the first three sorted targets.
+func holderVerdictFromHits(hits map[string]string) (OracleHolderState, string) {
 	if len(hits) == 0 {
 		return OracleHolderNone, "no live process holds it"
 	}
 	if len(hits) > 1 {
-		return OracleHolderAmbiguous, "several live processes hold ids matching it"
+		targets := make([]string, 0, len(hits))
+		for target := range hits {
+			targets = append(targets, target)
+		}
+		sort.Strings(targets)
+		if len(targets) > 3 {
+			targets = targets[:3]
+		}
+		return OracleHolderAmbiguous, strconv.Itoa(len(hits)) +
+			" live processes hold ids matching it (" + strings.Join(targets, ", ") + ")"
 	}
 	for target, pid := range hits {
 		return OracleHolderHeld, "live process " + pid + " holds " + target
@@ -338,6 +362,28 @@ type transcriptSource struct {
 	// cheap: a directory that has not changed is not read again.
 	mu    sync.Mutex
 	byDir map[string]dirListing
+
+	// idleCache memoises a resolved Idle duration per session id for a short
+	// TTL. Several tick scripts poll the oracle every few seconds and every
+	// request re-stat'ed every matching transcript; the TTL collapses that
+	// storm to one stat per id per window. ⚠️ The TTL is far shorter than
+	// TranscriptRecentThreshold (120 s), so a cached answer can never turn a
+	// recent write into a stale one — the direction that would authorise a
+	// resume of a live session.
+	idleMu    sync.Mutex
+	idleCache map[string]idleEntry
+}
+
+// transcriptIdleCacheTTL bounds how long a resolved idle duration is reused.
+const transcriptIdleCacheTTL = 5 * time.Second
+
+// transcriptIdleCacheMaxEntries bounds the map so a long-lived daemon does not
+// accumulate a row per session id it has ever been asked about.
+const transcriptIdleCacheMaxEntries = 512
+
+type idleEntry struct {
+	value *time.Duration
+	at    time.Time
 }
 
 type dirListing struct {
@@ -356,7 +402,7 @@ type dirListing struct {
 func (s *transcriptSource) Snapshot(ctx context.Context) OracleTranscriptSnapshot {
 	files := s.listChanged(ctx)
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
-	return &transcriptSnapshot{files: files, now: s.now}
+	return &transcriptSnapshot{files: files, now: s.now, src: s}
 }
 
 // listChanged reads the project directory list (one cheap read plus a stat per
@@ -408,6 +454,7 @@ func (s *transcriptSource) listChanged(ctx context.Context) []TranscriptFile {
 type transcriptSnapshot struct {
 	files []TranscriptFile // sorted by Name
 	now   libtime.CurrentDateTimeGetter
+	src   *transcriptSource
 }
 
 // Idle returns the time since the newest `<projects>/*/<sid>*.jsonl` was
@@ -422,10 +469,29 @@ type transcriptSnapshot struct {
 // ⚠️ Several matches (one id resumed from two cwds, or a prefix shared by two
 // sessions) use the NEWEST mtime: any recent write is a live writer, so the
 // ambiguity can only keep the answer non-licensing.
+//
+// ⚠️ Only a RECENT answer is cached (idle <= TranscriptRecentThreshold), for at
+// most transcriptIdleCacheTTL. A stale "recent" can only fail to disprove a
+// death (the conservative direction); an "old" answer is never cached, because
+// a stale "old" would mask a transcript write that happened inside the TTL and
+// could license ABSENT for a live session. The cache collapses the per-request
+// stat storm on the common recent case without weakening the transcript guard.
 func (s *transcriptSnapshot) Idle(sid string) *time.Duration {
 	if sid == "" || strings.ContainsAny(sid, `*?[]/\`) {
 		return nil
 	}
+	if value, ok := s.src.cachedIdle(sid); ok {
+		return value
+	}
+	value := s.idleUncached(sid)
+	if value != nil && *value <= TranscriptRecentThreshold {
+		s.src.storeIdle(sid, value)
+	}
+	return value
+}
+
+// idleUncached resolves the idle duration from this snapshot's listing.
+func (s *transcriptSnapshot) idleUncached(sid string) *time.Duration {
 	start := sort.Search(len(s.files), func(i int) bool { return s.files[i].Name >= sid })
 	var newest time.Time
 	found := false
@@ -447,6 +513,45 @@ func (s *transcriptSnapshot) Idle(sid string) *time.Duration {
 		idle = 0
 	}
 	return &idle
+}
+
+// cachedIdle returns a resolved duration still inside the cache window.
+func (s *transcriptSource) cachedIdle(sid string) (*time.Duration, bool) {
+	now := time.Time(s.now.Now())
+	s.idleMu.Lock()
+	defer s.idleMu.Unlock()
+	entry, ok := s.idleCache[sid]
+	if !ok || now.Sub(entry.at) >= transcriptIdleCacheTTL {
+		return nil, false
+	}
+	return entry.value, true
+}
+
+// storeIdle records a resolved duration, pruning expired rows first once the
+// map has grown to its cap.
+func (s *transcriptSource) storeIdle(sid string, value *time.Duration) {
+	now := time.Time(s.now.Now())
+	s.idleMu.Lock()
+	defer s.idleMu.Unlock()
+	if s.idleCache == nil {
+		s.idleCache = make(map[string]idleEntry, 64)
+	}
+	if len(s.idleCache) >= transcriptIdleCacheMaxEntries {
+		for key, entry := range s.idleCache {
+			if now.Sub(entry.at) >= transcriptIdleCacheTTL {
+				delete(s.idleCache, key)
+			}
+		}
+		// Still full of fresh entries: evict arbitrary rows so the map is
+		// bounded by size, not only by expiry.
+		for len(s.idleCache) >= transcriptIdleCacheMaxEntries {
+			for key := range s.idleCache {
+				delete(s.idleCache, key)
+				break
+			}
+		}
+	}
+	s.idleCache[sid] = idleEntry{value: value, at: now}
 }
 
 // NewTranscriptLister lists the transcript tree from the filesystem.

@@ -76,6 +76,18 @@ type SpawnOptions struct {
 	// flag, not as a setting, so no setting source can reach it, and a child
 	// without it has measurably fewer servers than its hand-started twin.
 	MCPConfigs []string `json:"mcp_configs"`
+	// Launcher is the absolute path of the cc-* launcher script the child is
+	// exec'd through instead of the bare `claude` binary, or empty for the bare
+	// binary.
+	//
+	// Executing the script is what carries everything a launcher sets up beyond
+	// its `--model`: the ANTHROPIC_DEFAULT_*_MODEL exports a subagent's model
+	// alias resolves against, the effort, the settings file, its own MCP config.
+	// Under a launcher the wrapper passes no `--model` and no `--permission-mode`
+	// (the script owns both flags) and hands them over as CC_MODEL and
+	// CC_PERMISSION_MODE instead; Model is then the caller's explicit override
+	// only, and MCPConfigs is unused because the script brings its own.
+	Launcher string `json:"launcher,omitempty"`
 	// Label is the agent's human name, carried into the permissions record so a
 	// decision is attributable without a second lookup.
 	Label string `json:"label"`
@@ -90,6 +102,11 @@ type SpawnOptions struct {
 	// server applies. A file that cannot be read refuses the spawn rather than
 	// quietly becoming "no override".
 	Policy string `json:"policy"`
+	// Multiplexer names a PTY multiplexer the wrapper owns and runs the child
+	// under: `tmux` spawns an interactive claude in a tmux pane on a socket this
+	// daemon holds (the server is a foreground child, so its parent pid is the
+	// daemon's). Empty keeps the headless stream-json child.
+	Multiplexer string `json:"multiplexer,omitempty"`
 	// Mode is "headless" or "interactive". Empty means headless, which is what
 	// every wrapper child is today.
 	//
@@ -370,6 +387,9 @@ func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session,
 			return nil, err
 		}
 		defer s.release(id)
+	}
+	if options.Multiplexer != "" {
+		return s.spawnPTY(ctx, id, options)
 	}
 	c, err := s.startChild(ctx, id, options)
 	if err != nil {
@@ -947,7 +967,11 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	if err != nil {
 		return nil, err
 	}
-	options.Model = childModel(id, options.Model)
+	// Under a launcher the script picks its own model; the fallback exists only
+	// for a bare `claude`, which otherwise runs on Claude Code's default.
+	if options.Launcher == "" {
+		options.Model = childModel(id, options.Model)
+	}
 	mcpConfig, err := writeMCPConfig(ctx, id, s.selfURL, s.childHold())
 	if err != nil {
 		return nil, err
@@ -966,15 +990,16 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	// with it, and this child is supposed to outlive the daemon that spawned it.
 	// That binding was the second half of the "every restart kills every worker"
 	// defect — the first half was the daemon dying, which took the pipes with it.
-	// #nosec G204 -- claudeBin is an operator-supplied flag, never request input.
-	cmd := exec.Command(s.claudeBin, buildArgs(id, options, mcpConfig)...)
+	// #nosec G204 -- claudeBin is an operator-supplied flag and the launcher is
+	// resolved from vault-cli config through PATH, never request input.
+	cmd := exec.Command(childBinary(s.claudeBin, options), buildArgs(id, options, mcpConfig)...)
 	cmd.Dir = options.Cwd
 	// The child inherits THIS process's environment unless it is given its own,
 	// so a caller's resolved environment would otherwise be discarded without a
 	// word — the child starts, answers, and behaves differently.
 	// The child token is added to a COPY: it is minted for this spawn and must not
 	// reach the session record, which is the caller's own configuration.
-	tokenEnv, recordToken := s.childTokenEnv(s.ctx, id, options.Env)
+	tokenEnv, recordToken, tokenRegistered := s.childTokenEnv(s.ctx, id, launcherEnv(options))
 	cmd.Env = spawnEnv(os.Environ(), tokenEnv)
 	cmd.Stdin = files.ChildStdin
 	cmd.Stdout = files.EventsWriter
@@ -1018,24 +1043,25 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	}
 
 	c := &child{
-		id:           id,
-		pid:          cmd.Process.Pid,
-		procStart:    childStart,
-		now:          s.now,
-		cmd:          cmd,
-		stdin:        files.Stdin,
-		eventsPath:   files.EventsPath,
-		subscribers:  map[int]chan Event{},
-		tailDone:     make(chan struct{}),
-		policy:       policy,
-		ledger:       s.ledger,
-		exitRecorder: s.exitRecorder,
-		ctx:          s.ctx,
-		taskResolver: s.policy.TaskResolver,
-		openCards:    s.policy.OpenCards,
-		recordWriter: s.recordWriter,
-		recordQueue:  make(chan ObservedRecord, 1),
-		recordToken:  recordToken,
+		id:              id,
+		pid:             cmd.Process.Pid,
+		procStart:       childStart,
+		now:             s.now,
+		cmd:             cmd,
+		stdin:           files.Stdin,
+		eventsPath:      files.EventsPath,
+		subscribers:     map[int]chan Event{},
+		tailDone:        make(chan struct{}),
+		policy:          policy,
+		ledger:          s.ledger,
+		exitRecorder:    s.exitRecorder,
+		ctx:             s.ctx,
+		taskResolver:    s.policy.TaskResolver,
+		openCards:       s.policy.OpenCards,
+		recordWriter:    s.recordWriter,
+		recordQueue:     make(chan ObservedRecord, 1),
+		recordToken:     recordToken,
+		tokenRegistered: tokenRegistered,
 		session: Session{
 			ID:        id,
 			State:     StateStarting,
@@ -1044,12 +1070,17 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 			Cwd:       options.Cwd,
 			Mode:      sessionMode(options.Mode),
 			Role:      options.Role,
+			Launcher:  options.Launcher,
 			StartedAt: s.now.Now().Time().UTC(),
 		},
 	}
 	s.wireInbox(c, nil)
+	// ⚠️ `fresh` is NOT unconditional. A resumed spawn reuses the session id and
+	// appends to the previous session's events file, so its history must replay as
+	// history — passing true there would re-file verdicts for turns a dead daemon
+	// already closed, the exact defect the `replayed` guard exists to prevent.
 	//nolint:gosec // the child outlives every request; there is no request ctx to inherit
-	go c.tail()
+	go c.tail(options.Resume == "")
 	go c.watch()
 	if s.recordWriter != nil {
 		go c.runRecordPoster()
@@ -1152,13 +1183,65 @@ func childModel(id, model string) string {
 	return resolved
 }
 
+// childBinary is what the child is exec'd as: the launcher when one resolved,
+// else the bare claude binary.
+func childBinary(claudeBin string, options SpawnOptions) string {
+	if options.Launcher != "" {
+		return options.Launcher
+	}
+	return claudeBin
+}
+
+// childPermissionMode is the permission mode the child must run under.
+func childPermissionMode(options SpawnOptions) string {
+	if options.PermissionMode == "" {
+		return DefaultPermissionMode
+	}
+	return options.PermissionMode
+}
+
+// Launcher environment keys: a cc-* launcher reads these as the overrides of its
+// own `--model`, `--effort` and `--permission-mode` defaults.
+const (
+	launcherEnvModel          = "CC_MODEL"
+	launcherEnvPermissionMode = "CC_PERMISSION_MODE"
+)
+
+// launcherEnv returns the caller's env plus the launcher overrides a launcher
+// child needs, or the caller's env unchanged for a bare `claude` child.
+//
+// CC_PERMISSION_MODE is set ALWAYS and wins over a caller's own value: the
+// launcher's default (`auto`) must never silently replace the mode the wrapper
+// resolved — a `shipping` worker would otherwise come up in `auto`. CC_MODEL is
+// set only for an explicit model, so the launcher's own default stands
+// otherwise. A copy, never the caller's map: the session record persists the
+// caller's configuration, not these derived values.
+func launcherEnv(options SpawnOptions) map[string]string {
+	if options.Launcher == "" {
+		return options.Env
+	}
+	merged := make(map[string]string, len(options.Env)+2)
+	for key, value := range options.Env {
+		merged[key] = value
+	}
+	if model := strings.TrimSpace(options.Model); model != "" {
+		merged[launcherEnvModel] = model
+	}
+	merged[launcherEnvPermissionMode] = childPermissionMode(options)
+	return merged
+}
+
 // buildArgs pins the flags the wrapper depends on. The stream formats are
 // --print-only, which is why phase 1 wraps only children it spawns.
+//
+// Under a launcher, --permission-mode, --model and the extra MCP configs are
+// left off: the script passes its own (from CC_PERMISSION_MODE / CC_MODEL, see
+// launcherEnv) and a second copy would be a duplicate flag the CLI resolves by
+// position. The generated wrapper config survives the script's
+// --strict-mcp-config, because every --mcp-config on the line is loaded.
 func buildArgs(id string, options SpawnOptions, mcpConfig string) []string {
-	mode := options.PermissionMode
-	if mode == "" {
-		mode = DefaultPermissionMode
-	}
+	mode := childPermissionMode(options)
+	viaLauncher := options.Launcher != ""
 	args := []string{
 		"--print",
 		"--verbose",
@@ -1174,7 +1257,9 @@ func buildArgs(id string, options SpawnOptions, mcpConfig string) []string {
 	} else {
 		args = append(args, "--session-id", id)
 	}
-	args = append(args, "--permission-mode", mode)
+	if !viaLauncher {
+		args = append(args, "--permission-mode", mode)
+	}
 	// --allowedTools is the pre-approval half of a `dontAsk` child: without it
 	// dontAsk refuses every tool. It sits before --mcp-config because that flag
 	// is variadic and would otherwise swallow a non-flag value.
@@ -1186,9 +1271,11 @@ func buildArgs(id string, options SpawnOptions, mcpConfig string) []string {
 		// the generated one and before the next flag.
 		"--mcp-config", mcpConfig,
 	)
-	args = append(args, options.MCPConfigs...)
+	if !viaLauncher {
+		args = append(args, options.MCPConfigs...)
+	}
 	args = append(args, "--permission-prompt-tool", "mcp__claude-wrapper__"+PermissionToolName)
-	if options.Model != "" {
+	if !viaLauncher && options.Model != "" {
 		args = append(args, "--model", options.Model)
 	}
 	// The label is the session's display name and the join key a reap or a
@@ -1258,6 +1345,12 @@ func validateArgv(ctx context.Context, options SpawnOptions) error {
 		if strings.ContainsRune(config, 0) {
 			return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "mcp config %q contains a NUL byte", config)
 		}
+	}
+	// The launcher is exec'd, so it must be an absolute path to a file — a
+	// relative one would resolve against the child's cwd, not the daemon's.
+	if options.Launcher != "" &&
+		(!filepath.IsAbs(options.Launcher) || strings.ContainsRune(options.Launcher, 0)) {
+		return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "launcher %q is not an absolute path", options.Launcher)
 	}
 	if options.Resume != "" && !uuidPattern.MatchString(options.Resume) {
 		return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "resume %q is not a UUID", options.Resume)
@@ -1341,7 +1434,8 @@ type child struct {
 	// Each entry carries the size of the line it was decoded from, because the
 	// buffer is bounded by bytes as well as by count — see maxRetainedEventBytes.
 	events []retainedEvent
-	// eventBytes is the sum of the sizes of the retained events, maintained
+	// eventBytes is the sum of the retained events' line sizes charged at
+	// retainedEventMemoryFactor (the decoded-memory budget), maintained
 	// incrementally on publish so the byte bound costs one comparison per event
 	// instead of a walk of the buffer.
 	eventBytes int
@@ -1493,6 +1587,11 @@ type child struct {
 	// the only thing the record is for — an intermediate `busy` between two `busy`
 	// samples carries no information.
 	recordQueue chan ObservedRecord
+	// tokenRegistered is closed when this child's token registration has
+	// completed (whether it succeeded or not); nil when no registration was
+	// started. runRecordPoster waits on it before its first post so the first
+	// record does not race the binding and get refused 403.
+	tokenRegistered <-chan struct{}
 	// closed is the last question that closed, kept so the record can carry it.
 	//
 	// ⚠️ It is a separate field rather than something derived from Question,
@@ -1899,7 +1998,11 @@ func (c *child) closeQuestionLocked(by string) {
 }
 
 // tail reads the child's event file as it grows and folds each line into state.
-func (c *child) tail() {
+//
+// `fresh` is true only for a file this daemon created: nothing in it is history,
+// however late this goroutine is scheduled. An adopted child passes false, because
+// its file carries the previous daemon's events and they must replay as history.
+func (c *child) tail(fresh bool) {
 	defer close(c.tailDone)
 	tailFile(context.Background(), c.eventsPath, func(seq int, line []byte, replayed bool) {
 		if len(line) == 0 {
@@ -1915,7 +2018,7 @@ func (c *child) tail() {
 		// deliberate — a resumed child's state is rebuilt from the event file, and
 		// that rebuilt state is exactly what its record should carry.
 		c.publishRecord()
-	}, func() bool { return c.procGone.Load() })
+	}, func() bool { return c.procGone.Load() }, fresh)
 }
 
 // watch waits for the child's process to leave and then settles the session.
@@ -2102,7 +2205,7 @@ func (c *child) dropOverRetentionBounds() int {
 	drop := 0
 	for drop < len(c.events)-1 &&
 		(len(c.events)-drop > maxRetainedEvents || c.eventBytes > maxRetainedEventBytes) {
-		c.eventBytes -= c.events[drop].size
+		c.eventBytes -= c.events[drop].size * retainedEventMemoryFactor
 		drop++
 	}
 	return drop
@@ -2135,7 +2238,7 @@ func (c *child) publishSized(seq int, event Event, size int) {
 		c.firstSeq = seq
 	}
 	c.events = append(c.events, retainedEvent{event: event, size: size})
-	c.eventBytes += size
+	c.eventBytes += size * retainedEventMemoryFactor
 	if drop := c.dropOverRetentionBounds(); drop > 0 {
 		// Compact in place. This previously read
 		//   c.events = append([]Event{}, c.events[len(c.events)-maxRetainedEvents:]...)

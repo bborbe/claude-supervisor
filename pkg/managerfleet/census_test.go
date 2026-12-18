@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // deadPID is a pid no process holds, the one pkg's own registry specs use.
@@ -40,13 +42,197 @@ func (f fixedVaults) List(context.Context) ([]pkg.Vault, error) {
 
 // fleet is one temp machine: a session registry, the manager registrations, the
 // sweep gate's state directory and one vault. Every store is a real directory
-// read by the real readers.
+// read by the real readers; the subject pages are ALSO registered in a fake
+// vault-api index, because the census reads a subject's fields from the index now.
 type fleet struct {
 	sessions      string
 	workerManager string
 	state         string
 	vault         string
 	base          sweepgate.Config
+	// rows is the fake vault-api index. Every page the fixture writes is registered
+	// here too, so a spec's page and its index row agree — unless the spec overrides
+	// one, which is what the disagreement specs do.
+	rows *indexRows
+}
+
+// indexRows is a fake VaultTaskRows backed by the fixture vault on disk, so every
+// page a spec writes is also served by the index — unless the spec overrides a
+// row, which is how a disagreement spec makes the index differ from the page.
+type indexRows struct {
+	dir       string
+	overrides map[string][]pkg.VaultAPIRow
+	err       error
+}
+
+func newIndexRows(dir string) *indexRows {
+	return &indexRows{dir: dir, overrides: map[string][]pkg.VaultAPIRow{}}
+}
+
+func (r *indexRows) ListVault(
+	_ context.Context,
+	kind, vault string,
+) ([]pkg.VaultAPIRow, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	if vault != testVault {
+		return nil, nil
+	}
+	rows := r.rowsFromDisk(kind)
+	for _, override := range r.overrides[kind] {
+		replaced := false
+		for i := range rows {
+			if rows[i].Title == override.Title {
+				rows[i] = override
+				replaced = true
+			}
+		}
+		if !replaced {
+			rows = append(rows, override)
+		}
+	}
+	return rows, nil
+}
+
+// Page serves one record's typed frontmatter, as the task record endpoint does.
+func (r *indexRows) Page(
+	_ context.Context,
+	kind, id, _ string,
+) (pkg.VaultAPIPage, error) {
+	if r.err != nil {
+		return pkg.VaultAPIPage{}, r.err
+	}
+	folder, ok := indexFolderFor(kind)
+	if !ok {
+		return pkg.VaultAPIPage{}, nil
+	}
+	raw, readErr := os.ReadFile(filepath.Join(r.dir, folder, id+".md"))
+	if readErr != nil {
+		return pkg.VaultAPIPage{}, nil
+	}
+	return pkg.VaultAPIPage{Frontmatter: indexFrontmatter(string(raw))}, nil
+}
+
+// indexFrontmatter parses the fixture's own scalar frontmatter lines into the
+// typed map the record endpoint serves.
+func indexFrontmatter(raw string) map[string]any {
+	fields := map[string]any{}
+	lines := strings.Split(raw, "\n")
+	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "---" {
+		return fields
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		trimmed := strings.Trim(strings.TrimSpace(value), `"'`)
+		switch trimmed {
+		case "true":
+			fields[strings.TrimSpace(key)] = true
+		case "false":
+			fields[strings.TrimSpace(key)] = false
+		default:
+			fields[strings.TrimSpace(key)] = trimmed
+		}
+	}
+	return fields
+}
+
+// rowsFromDisk serves the rows vault-api would hold for the fixture's pages.
+func (r *indexRows) rowsFromDisk(kind string) []pkg.VaultAPIRow {
+	folder, ok := indexFolderFor(kind)
+	if !ok {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(r.dir, folder))
+	if err != nil {
+		return nil
+	}
+	rows := make([]pkg.VaultAPIRow, 0, len(entries))
+	for _, entry := range entries {
+		title := strings.TrimSuffix(entry.Name(), ".md")
+		if title == entry.Name() {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(r.dir, folder, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		rows = append(rows, indexRowFromPage(title, string(raw)))
+	}
+	return rows
+}
+
+// put replaces one row, so a spec can make the index disagree with its page.
+func (r *indexRows) put(kind string, row pkg.VaultAPIRow) {
+	rows := make([]pkg.VaultAPIRow, 0, len(r.overrides[kind])+1)
+	for _, existing := range r.overrides[kind] {
+		if existing.Title != row.Title {
+			rows = append(rows, existing)
+		}
+	}
+	r.overrides[kind] = append(rows, row)
+}
+
+// indexFolderFor maps a row kind to the folder its fixture pages live in.
+func indexFolderFor(kind string) (string, bool) {
+	switch kind {
+	case "task":
+		return "25 Tasks", true
+	case "goal":
+		return "24 Goals", true
+	case "topic":
+		return "23 Topics", true
+	}
+	return "", false
+}
+
+// indexRowFromPage builds the row vault-api would serve for a fixture page.
+func indexRowFromPage(title, raw string) pkg.VaultAPIRow {
+	running, runningSet := scalarPresent(raw, "running")
+	return pkg.VaultAPIRow{
+		ID:         title,
+		Title:      title,
+		Vault:      testVault,
+		Status:     scalar(raw, "status"),
+		DeferDate:  scalar(raw, "defer_date"),
+		Flag:       scalar(raw, "flag") == "true",
+		FlagSetBy:  scalar(raw, "flag_set_by"),
+		Running:    strings.EqualFold(running, "true"),
+		RunningSet: runningSet,
+		Stopped:    scalar(raw, "stopped") == "true",
+	}
+}
+
+// scalarPresent reads one scalar and reports whether the key was there at all —
+// `running` absent and `running: false` are different answers.
+func scalarPresent(frontmatter, key string) (string, bool) {
+	for _, line := range strings.Split(frontmatter, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`), true
+		}
+	}
+	return "", false
+}
+
+// scalar reads one top-level frontmatter scalar out of the text a fixture wrote.
+//
+// Deliberately naive: it exists so a spec's page and its index row come from the
+// SAME input, not so the test can re-implement a YAML parser.
+func scalar(frontmatter, key string) string {
+	for _, line := range strings.Split(frontmatter, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`)
+		}
+	}
+	return ""
 }
 
 func newFleet() *fleet {
@@ -56,6 +242,7 @@ func newFleet() *fleet {
 		workerManager: filepath.Join(root, "worker-manager"),
 		state:         filepath.Join(root, "sweep-gate"),
 		vault:         filepath.Join(root, "vault"),
+		rows:          newIndexRows(filepath.Join(root, "vault")),
 	}
 	for _, dir := range []string{
 		f.sessions, f.workerManager, f.state,
@@ -67,7 +254,7 @@ func newFleet() *fleet {
 	}
 	// Every directory is pinned inside the temp root, and the store URL names a
 	// port nothing listens on, so no spec reads the operator's own state.
-	f.base = sweepgate.Config{
+	f.base = sweepgatetest.WithDiskSources(sweepgate.Config{
 		StateDir:         f.state,
 		SettledDir:       filepath.Join(root, "settled"),
 		FeedDir:          filepath.Join(root, "attention"),
@@ -79,7 +266,7 @@ func newFleet() *fleet {
 		ToolMarkerDir:    filepath.Join(root, "attention"),
 		TranscriptDir:    filepath.Join(root, "projects"),
 		StoreURL:         "http://127.0.0.1:1",
-	}
+	})
 	return f
 }
 
@@ -139,6 +326,7 @@ func (f *fleet) censusOver(vaults pkg.VaultLister) *managerfleet.Census {
 	return managerfleet.NewCensus(
 		f.registry(),
 		vaults,
+		f.rows,
 		f.base,
 		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
 			return libtime.DateTime(censusNow)
@@ -254,10 +442,9 @@ var _ = Describe("Census", func() {
 		f.task("Leftover Task", "Closed Goal", "status: next\nphase: planning\n")
 		f.manager("s-closed", "goal", "Closed Goal", testVault)
 
-		f.goal("Stopped Goal", "in_progress")
+		f.goalWith("Stopped Goal", "status: in_progress\nrunning: false\n")
 		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
 		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
-		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
 
 		f.topic("Fleet Topic", "Working Goal", "Review Goal")
 		f.manager("s-topic", "topic", "Fleet Topic", testVault)
@@ -504,5 +691,48 @@ var _ = Describe("Census", func() {
 		var decoded map[string]json.RawMessage
 		Expect(json.Unmarshal(body, &decoded)).To(Succeed())
 		Expect(string(decoded["managers"])).To(Equal("[]"))
+	})
+})
+
+var _ = Describe("subject page disagreement", func() {
+	ctx := context.Background()
+
+	It("takes the subject's status from the index when the page says otherwise", func() {
+		// The page on disk says completed; the index row says in_progress. The
+		// census reads the index, so the row must NOT close on "goal page is
+		// completed" — a reader that still parsed the page would.
+		f := newFleet()
+		f.goal("Split Goal", "completed")
+		f.task("Open Task", "Split Goal", "status: in_progress\nphase: execution\n")
+		f.manager("s-split", "goal", "Split Goal", testVault)
+		f.rows.put("goal", pkg.VaultAPIRow{
+			Title: "Split Goal", Vault: testVault, Status: "in_progress",
+		})
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-split")
+		Expect(row.Bucket).NotTo(Equal(managerfleet.BucketReadyClose))
+		Expect(row.Reason).NotTo(Equal("goal page is completed"))
+	})
+
+	It("takes the subject's status from the index when the index says completed", func() {
+		// The reverse direction: the page says in_progress, the index row says
+		// completed. A reader that ignored the index would see a runnable task.
+		f := newFleet()
+		f.goal("Index Closed Goal", "in_progress")
+		f.task("Leftover Task", "Index Closed Goal", "status: next\nphase: planning\n")
+		f.manager("s-index-closed", "goal", "Index Closed Goal", testVault)
+		f.rows.put("goal", pkg.VaultAPIRow{
+			Title: "Index Closed Goal", Vault: testVault, Status: "completed",
+		})
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-index-closed")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketReadyClose))
+		Expect(row.Reason).To(Equal("goal page is completed"))
 	})
 })

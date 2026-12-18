@@ -8,12 +8,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/jumplink"
 )
 
 // sessionCellRe matches a cell that is exactly a `[<sid8>]` token. Only that
@@ -155,10 +156,15 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 }
 
 // topicRow renders the topic root row.
+//
+// The page is read through the index, not from disk. A missing page or an
+// unreachable index both render the tallies as "—", which is what an unreadable
+// page rendered before — the row is a display, not a verdict, so it degrades
+// rather than failing the whole frame.
 func topicRow(cfg Config, now time.Time) []string {
-	text := readOptional(filepath.Join(cfg.Vault, "23 Topics", cfg.Subject+".md"))
-	sc := CheckboxCount(text, "Success Criteria")
-	gate := CheckboxCount(text, "Completion Gate")
+	doc := subjectPageDoc(cfg, "23 Topics/"+cfg.Subject+".md")
+	sc := CheckboxCount(doc.Body, "Success Criteria")
+	gate := CheckboxCount(doc.Body, "Completion Gate")
 	return []string{
 		cfg.Subject,
 		"—",
@@ -168,21 +174,19 @@ func topicRow(cfg Config, now time.Time) []string {
 	}
 }
 
-// goalRow renders one member-goal row from its own page.
+// goalRow renders one member-goal row from its own page, read through the index.
 func goalRow(cfg Config, now time.Time, member, depth string) []string {
-	text := readOptional(filepath.Join(cfg.Vault, "24 Goals", member+".md"))
+	doc := subjectPageDoc(cfg, "24 Goals/"+member+".md")
 	status := "in_progress"
-	if fm, ok := SplitFrontmatter(text); ok {
-		if value := FMScalar(fm, "status"); value != "" {
-			status = value
-		}
+	if doc.Status != "" {
+		status = doc.Status
 	}
 	return []string{
 		depth + member,
 		"—",
 		StatusLabel(now, Task{Status: status}),
 		"—",
-		CheckboxCount(text, "Success Criteria"),
+		CheckboxCount(doc.Body, "Success Criteria"),
 	}
 }
 
@@ -202,12 +206,36 @@ func taskRow(now time.Time, holds map[string]Hold, task Task, depth string) []st
 
 // readOptional returns a page's text, or "" when it cannot be read. An
 // unreadable topic or goal page contributes empty text, never an error.
-func readOptional(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+// subjectPageText returns a goal or topic page's raw markdown, read through the
+// index rather than from disk.
+//
+// It is deliberately lenient: a missing page, an unwired source and an index
+// outage all return "". The callers are two display rows whose only use of the
+// text is a checkbox tally, and a frame that refused to render because one goal
+// page was momentarily unreadable would hide every other row with it. The tick's
+// own fail-closed path is the task scan, which returns an error and skips.
+func subjectPageDoc(cfg Config, relPath string) PageDocument {
+	if cfg.SubjectPages == nil {
+		return PageDocument{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultReadTimeout)
+	defer cancel()
+	doc, found, err := cfg.SubjectPages.Page(ctx, cfg.Vault, relPath)
+	if err != nil || !found {
+		return PageDocument{}
+	}
+	return doc
+}
+
+// scalarString renders one frontmatter value as the scalar a label needs.
+//
+// Frontmatter arrives as `map[string]any`, so a value can be a string, a number
+// or a bool; `%v` covers all three and an absent key yields "".
+func scalarString(value any) string {
+	if value == nil {
 		return ""
 	}
-	return string(raw)
+	return fmt.Sprintf("%v", value)
 }
 
 // Frame assembles the marker, the box two spaces under it and the action lines
@@ -242,7 +270,6 @@ func linkResolver(ctx context.Context, cfg Config, prepared Prepared) func(strin
 	if noLinksValues[strings.ToLower(strings.TrimSpace(os.Getenv("BOX_TABLE_NO_LINKS")))] {
 		return func(string) string { return "" }
 	}
-	runner := ExecRunner{}
 	resolver := &PaneResolver{
 		RegistryDir: cfg.RegistryDir,
 		Records:     recordedPanes(prepared.Feed),
@@ -257,7 +284,7 @@ func linkResolver(ctx context.Context, cfg Config, prepared Prepared) func(strin
 		if url, ok := cache[sid]; ok {
 			return url
 		}
-		url := resolveJumpURL(ctx, runner, resolver, sid)
+		url := resolveJumpURL(ctx, resolver, sid)
 		cache[sid] = url
 		return url
 	}
@@ -280,10 +307,10 @@ func recordedPanes(feed map[string]FeedRecord) []RecordedPane {
 }
 
 // resolveJumpURL turns a session-id prefix into a jump URL in two hops: the
-// ported pane resolution, then jump-link.py <pane>.
+// ported pane resolution, then the in-process jump-link port (`pkg/jumplink`,
+// the port of `scripts/jump-link.py`).
 func resolveJumpURL(
 	ctx context.Context,
-	runner ExitRunner,
 	resolver *PaneResolver,
 	sid string,
 ) string {
@@ -294,11 +321,7 @@ func resolveJumpURL(
 	if _, convErr := strconv.Atoi(pane); convErr != nil {
 		return ""
 	}
-	linkOut, linkExit, err := runner.Run(ctx, filepath.Join(scriptsDir(), "jump-link.py"), pane)
-	if err != nil || linkExit != 0 {
-		return ""
-	}
-	url := strings.TrimSpace(string(linkOut))
+	url := strings.TrimSpace(jumplink.Render(jumplink.DefaultDeps(), pane, false))
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 		return ""
 	}

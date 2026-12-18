@@ -9,7 +9,6 @@ allowed-tools:
   - Bash(python3:*)
   - Bash(mkdir:*)
   - Bash(vault-cli:*)
-  - Bash(wezterm cli list:*)
   - Read
 argument-hint: "[topic] (detected when omitted)"
 ---
@@ -84,7 +83,7 @@ cross-session state for every later tick.
 
    - `status` and `phase` from the frontmatter;
    - the `# Success Criteria` tally — `n` ticked of `m` total;
-   - a goal's own manager is resolved per goal by `takeover-leg.py` at the act leg, not probed
+   - a goal's own manager is resolved per goal by `claude-wrapper takeover-leg` at the act leg, not probed
      here; the topic manager's own state is the loop cadence below;
    - the loop cadence — `manager-liveness --state --subject "<topic>" --branch topic --vault "<vault-root>"` →
      `OK` / `STALE` / `STOPPED` / `SLEEPING` / `UNARMED` / `INVALID` / `WRONG-BRANCH`; a non-zero
@@ -116,11 +115,11 @@ cross-session state for every later tick.
    probe could not decide. The word after it is the cadence.
 
    ⚠️ **Never hand-draw the box** — render it with
-   `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/box-table.py`,
+   `claude-wrapper box-table`,
    whose stdin contract is `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`.
 
 5. **Blocked-by-you jump list** — the topic's `waiting` sessions, resolved to **pane ids**
-   via `wezterm cli list`, one `python3 .../scripts/jump-link.py <PANEID>` line each. **Never
+   via the wrapper pane list, one `claude-wrapper jump-link <PANEID>` line each. **Never
    a hand-written URL** — the token lives in a 0600 file, so a hand-built link is either
    broken or leaks it.
 
