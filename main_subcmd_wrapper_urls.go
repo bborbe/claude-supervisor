@@ -25,12 +25,12 @@ func init() {
 	})
 }
 
-// wrapperURLRoots is a repeatable --root flag.
-type wrapperURLRoots []string
+// wrapperURLRootsFlag is a repeatable --root flag.
+type wrapperURLRootsFlag []string
 
-func (r *wrapperURLRoots) String() string { return fmt.Sprint(*r) }
+func (r *wrapperURLRootsFlag) String() string { return fmt.Sprint(*r) }
 
-func (r *wrapperURLRoots) Set(value string) error {
+func (r *wrapperURLRootsFlag) Set(value string) error {
 	*r = append(*r, value)
 	return nil
 }
@@ -41,7 +41,7 @@ func (r *wrapperURLRoots) Set(value string) error {
 func runWrapperURLs(argv []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("wrapper-urls", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	var roots wrapperURLRoots
+	var roots wrapperURLRootsFlag
 	flags.Var(&roots, "root",
 		"session state root (repeatable); default: both family state roots")
 	if err := flags.Parse(argv); err != nil {
