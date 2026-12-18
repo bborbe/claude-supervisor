@@ -48,9 +48,9 @@ type CollectDeps struct {
 	Vault string
 	// Rows reads the vault's typed rows from vault-api. nil is an unreadable
 	// source and fails the collect.
-	Rows      RowReader
-	Stderr    io.Writer
-	Inputs    Inputs
+	Rows   RowReader
+	Stderr io.Writer
+	Inputs Inputs
 }
 
 // GuardEnv is the context one row's guards are evaluated against.

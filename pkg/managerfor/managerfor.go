@@ -58,7 +58,7 @@ func DefaultDeps() Deps {
 		VaultIndex: func(ctx context.Context, roots []string) *fleetboard.VaultIndex {
 			return fleetboard.VaultIndexFromLiveVaultAPI(ctx, roots)
 		},
-		Colours:      fleetboard.ColourCensus,
+		Colours: fleetboard.ColourCensus,
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())
 		},
