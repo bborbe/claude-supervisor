@@ -5,13 +5,14 @@
 package attentionaskpost
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/bborbe/claude-supervisor/pkg/managerrule"
 )
 
 // Arm values — the Python's `ARM_ROOT` / `ARM_NAME` / `ARM_COLOUR`.
@@ -119,53 +120,14 @@ const (
 
 // lastColour is the last `agent-color` record in path, or "".
 //
-// Mirrors the Python's bounded backward read: scan `colourWindow`-byte chunks from the
-// end, capped at `colourCap` bytes read, returning the last record in the first chunk
-// that carries one.
+// Delegates to `managerrule.BoundedLastColour`, which carries a record straddling a
+// read-window boundary across chunks.
 func lastColour(path string) string {
 	if path == "" {
 		return ""
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return ""
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = file.Close() }()
-	end := info.Size()
-	read := int64(0)
-	for end > 0 && read < colourCap {
-		start := end - colourWindow
-		if start < 0 {
-			start = 0
-		}
-		chunk := make([]byte, end-start)
-		if _, err := file.ReadAt(chunk, start); err != nil {
-			return ""
-		}
-		read += int64(len(chunk))
-		colour := ""
-		for _, line := range strings.Split(string(chunk), "\n") {
-			if !strings.Contains(line, `"agent-color"`) {
-				continue
-			}
-			var record map[string]any
-			if err := json.Unmarshal([]byte(line), &record); err != nil {
-				continue
-			}
-			if value, ok := record["agentColor"].(string); ok && value != "" {
-				colour = value
-			}
-		}
-		if colour != "" {
-			return colour
-		}
-		end = start
-	}
-	return ""
+	colour, _ := managerrule.BoundedLastColour(path, colourWindow, colourCap)
+	return colour
 }
 
 // ManagerArm returns which arm of rule 1 made this session a manager — "root",

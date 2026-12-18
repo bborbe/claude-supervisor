@@ -5,6 +5,10 @@
 package attentionaskpost_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -68,5 +72,34 @@ var _ = ginkgo.Describe("ManagerArm", func() {
 		gomega.Expect(attentionaskpost.ManagerArm(
 			map[string]any{"name": "Nobody", "sessionId": "s1"}, topics, nil,
 		)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns colour when the transcript's last agent-color is orange", func() {
+		projects := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(projects, "-x")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "s1.jsonl"),
+			[]byte("{\"type\":\"agent-color\",\"agentColor\":\"orange\"}\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Setenv("CLAUDE_PROJECTS_DIR", projects)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("CLAUDE_PROJECTS_DIR") }()
+		gomega.Expect(attentionaskpost.ManagerArm(
+			map[string]any{"name": "Nobody", "sessionId": "s1", "cwd": "/x"}, topics, nil,
+		)).To(gomega.Equal(attentionaskpost.ArmColour))
+	})
+
+	ginkgo.It("finds an agent-color record straddling the read-window boundary", func() {
+		projects := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(projects, "-x")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		record := `{"type":"agent-color","agentColor":"orange"}`
+		prefix := strings.Repeat("y\n", (262144-10)/2) // 262134 bytes, ends with newline
+		tailLen := 524288 - (len(prefix) + len(record) + 1)
+		body := prefix + record + "\n" + strings.Repeat("z", tailLen-1) + "\n"
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "s2.jsonl"), []byte(body), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Setenv("CLAUDE_PROJECTS_DIR", projects)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("CLAUDE_PROJECTS_DIR") }()
+		gomega.Expect(attentionaskpost.ManagerArm(
+			map[string]any{"name": "Nobody", "sessionId": "s2", "cwd": "/x"}, topics, nil,
+		)).To(gomega.Equal(attentionaskpost.ArmColour))
 	})
 })

@@ -92,8 +92,9 @@ var properNounHeadRE = regexp.MustCompile(`^[A-Z]`)
 var headWordRE = regexp.MustCompile(`[a-z][a-z'-]*`)
 
 // leadingDecorationRE is the Python's `_LEADING_DECORATION_RE`.
+// ⚠️ `_DECORATION_CHARS` includes U+00A0 (NBSP) beside the ASCII space.
 var leadingDecorationRE = regexp.MustCompile(
-	"^[ \t\\-*•·>#`'\"]*(?:\\d+[.)]\\s*)?[ \t\\-*•·>#`'\"]*",
+	"^[ \t\u00a0\\-*•·>#`'\"]*(?:\\d+[.)]\\s*)?[ \t\u00a0\\-*•·>#`'\"]*",
 )
 
 // objectWindow is the Python's `OBJECT_WINDOW`.
