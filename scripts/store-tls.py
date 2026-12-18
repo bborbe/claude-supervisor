@@ -12,7 +12,7 @@ under `curl` and `openssl s_client`, and the store answers normally once a
 bundle is supplied. It went unnoticed for as long as every store was
 `http://localhost`, where no TLS is involved.
 
-This module is the single home for the resolver: `attention-ask.py` first
+This module is the single home for the resolver: `attention-ask` first
 carried it, and every other attention-store client loads it through the repo's
 `_load()` convention instead of copying it. A new client that talks to the
 store should load this module and pass `context=store_tls._ssl_context()` to

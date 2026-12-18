@@ -129,7 +129,7 @@ func taskFromRow(
 		DeferDate:    row.DeferDate,
 		Session:      strings.Trim(row.SessionID, `'"`),
 		Sessions:     sessionIDSetFromRow(row),
-		Goals:        goalsdeclaration.GoalNamesFromList(row.Goals),
+		Goals:        goalsdeclaration.GoalNamesFromEntries(row.Goals),
 		ProgressHash: hash,
 		BlockedBy:    blockedByText(row.BlockedBy),
 		Met:          met,

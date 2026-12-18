@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"log"
+	"os"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -165,6 +166,7 @@ func (s *supervisor) newSessionRecord(id string, pid int, options SpawnOptions) 
 		Options:        options,
 		StartedAt:      startedAt,
 		ChildStartedAt: childStart,
+		WrapperURL:     resolvedWrapperURL(options, os.Environ(), s.selfURL),
 	}, childStart
 }
 

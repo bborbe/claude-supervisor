@@ -202,7 +202,7 @@ func resolveTrackedByMember(ctx context.Context, vault string, members []string)
 	matchedSet := map[string]bool{}
 	for _, name := range sortedTaskNames(rows) {
 		row := byName[name]
-		goals := goalsdeclaration.GoalNamesFromList(row.Goals)
+		goals := goalsdeclaration.GoalNamesFromEntries(row.Goals)
 		admitted := map[string]bool{}
 		for _, goal := range goals {
 			if memberSet[goal] {

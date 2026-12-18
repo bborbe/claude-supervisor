@@ -407,7 +407,7 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		vaults, vaultNameForPath(vaults, resolved.Vault), resolved.SessionProjectDir,
 	)
 	resolved.SnapshotQuarantined = snapshotQuarantinedCard(managerfleet.NewScriptCardPoster(
-		pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
+		pkg.ExecScriptRunner{}, expandHome(*attentionAskBinFlag),
 	))
 	return resolved
 }
@@ -515,7 +515,7 @@ func mountManagerDrive(
 		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
 		Closer: managerfleet.NewInProcessCloser(closeDeps),
 		Cards: managerfleet.NewScriptCardPoster(
-			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
+			pkg.ExecScriptRunner{}, expandHome(*attentionAskBinFlag),
 		),
 	}
 	rosterServer.Park = parker

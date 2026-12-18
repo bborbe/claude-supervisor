@@ -1371,7 +1371,7 @@ def tier_for_payload(payload, allowlist_entries=None, capped=True):
     be missing its tail — and the tail could carry the `git push --force`. Refusing it is a
     length-dependent verdict on purpose.
 
-    ⚠️ It must NOT be applied to a payload the caller holds in full. `attention-ask.py post`
+    ⚠️ It must NOT be applied to a payload the caller holds in full. `attention-ask post`
     classifies the producer's OWN payload, which no store has touched: a 2500-character ask was
     refused as `payload truncated at the store cap` when nothing had truncated it (measured
     2026-12-06 — five cards that day carried 2087–4000-rune details and were refused on length

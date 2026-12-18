@@ -69,7 +69,7 @@ store_tls = _load("store_tls", "store-tls.py")
 LEDGER_PATH = "/api/1.0/session-ledger"
 
 #: The attention store's default base, the same one `liveness-oracle.py`,
-#: `attention-ask.py` and `attention-board.py` use.
+#: `attention-ask` and `attention-board.py` use.
 ENDPOINT_DEFAULT = "http://localhost:18080"
 
 # Kept EQUAL to `liveness-oracle.py`'s `_HTTP_TIMEOUT` — the two halves of one count must give up

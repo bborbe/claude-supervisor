@@ -124,7 +124,7 @@ var openItemsEnvKeys = []string{
 	"CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "WEZTERM_PANE",
 	"OPEN_ITEMS_ASK_TIMEOUT", "CLAUDE_PLUGIN_ROOT",
 	"FAKE_ATTENTION_CONFIG", "FIXTURE_PANES", "FIXTURE_VAULT_CONFIG",
-	"SUPERVISOR_WRAPPER_URL",
+	"SUPERVISOR_WRAPPER_URL", "ATTENTION_ASK_BIN",
 }
 
 // startOpenItemsWrapper serves the fixture's FIXTURE_PANES through the
@@ -230,6 +230,11 @@ func runOpenItemsCase(fixture openItemsFixture, test openItemsCase) {
 	wrapper := startOpenItemsWrapper()
 	defer wrapper.Close()
 	gomega.Expect(os.Setenv("SUPERVISOR_WRAPPER_URL", wrapper.URL)).To(gomega.Succeed())
+	// The fixture's attention-ask stub was invoked through the deleted Python
+	// script; the Go port resolves the attention-ask binary instead.
+	gomega.Expect(os.Setenv("ATTENTION_ASK_BIN",
+		filepath.Join(dir, "home", ".claude", "plugins", "marketplaces",
+			"claude-supervisor", "scripts", "attention-ask.py"))).To(gomega.Succeed())
 
 	argv := make([]string, len(test.Argv))
 	for index, arg := range test.Argv {

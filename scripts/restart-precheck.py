@@ -60,11 +60,11 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The store the board answers through — the same env names `attention-ask.py` reads.
+# The store the board answers through — the same env names `attention-ask` reads.
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 STORE_TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "5"))
 
-# A full store item id. ⚠️ Shape only: `attention-ask.py` `STORE_ITEM_ID_LEN` is 32 and
+# A full store item id. ⚠️ Shape only: `attention-ask` `STORE_ITEM_ID_LEN` is 32 and
 # `poll` refuses anything shorter, so a shorter hex run is not a channel even when a
 # prefix lookup would resolve it.
 STORE_ID_RE = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
