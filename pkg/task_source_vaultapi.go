@@ -61,8 +61,11 @@ func (s *VaultAPITaskSource) ListTasks(
 // is an incomplete index rather than a page that does not exist. A caller that
 // read 404 as "not found" would skip the row silently.
 //
-// The name and mtime come from the caller's shallow row: the record endpoint
-// serves neither, and a Task built from the page alone would have to guess both.
+// Every typed field comes from the shallow row the list projection served
+// (`TaskFromRow`). The record endpoint is read for the body alone: the two
+// body-derived fields (`ProgressHash` and `Met`) are what a list row does not
+// carry, and they are computed from the body — the record endpoint's untyped
+// frontmatter map is never consulted.
 func (s *VaultAPITaskSource) TaskByID(
 	ctx context.Context,
 	vaultPath string,
@@ -76,7 +79,11 @@ func (s *VaultAPITaskSource) TaskByID(
 	if err != nil {
 		return sweepgate.Task{}, false, err
 	}
-	return sweepgate.TaskFromPage(shallow.Name, page.Frontmatter, page.Body, shallow.Mtime), true, nil
+	task := shallow
+	task.ProgressHash = sweepgate.ProgressHash(page.Body)
+	task.Met = sweepgate.CheckboxCount(page.Body, "")
+	task.BodyDerived = true
+	return task, true, nil
 }
 
 // taskRowFromAPIRow maps one list row onto sweepgate's own row type.
