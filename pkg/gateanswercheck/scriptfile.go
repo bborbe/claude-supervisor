@@ -831,9 +831,10 @@ func tokenRunsScript(token string) bool {
 func xargsCommandIndex(argv []string) (int, bool) {
 	shortOperand := "nLIPdEsa"
 	longOperand := map[string]bool{
-		"--max-args": true, "--max-lines": true, "--replace": true, "--max-procs": true,
-		"--delimiter": true, "--eof": true, "--max-chars": true, "--arg-file": true,
+		"--max-args": true, "--max-procs": true, "--delimiter": true,
+		"--max-chars": true, "--arg-file": true,
 	}
+	longOptional := map[string]bool{"--max-lines": true, "--replace": true, "--eof": true}
 	longBool := map[string]bool{
 		"--null": true, "--verbose": true, "--exit": true, "--interactive": true,
 		"--show-limits": true, "--no-run-if-empty": true, "--version": true, "--help": true,
@@ -850,6 +851,9 @@ func xargsCommandIndex(argv []string) (int, bool) {
 			name := arg
 			if idx := strings.Index(name, "="); idx >= 0 {
 				name = name[:idx]
+			}
+			if longOptional[name] {
+				continue
 			}
 			if longOperand[name] {
 				if !strings.Contains(arg, "=") {
@@ -904,6 +908,11 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		base = "python3"
 	}
 	if base == "xargs" {
+		for _, arg := range argv[1:] {
+			if tokenRunsScript(arg) {
+				return true
+			}
+		}
 		idx, failClosed := xargsCommandIndex(argv)
 		if failClosed {
 			return true
