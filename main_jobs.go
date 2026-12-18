@@ -355,9 +355,9 @@ func splitSessions(value string) []string {
 // per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
 // tick|invariant`) admit exactly the managers the daemon admits. A manual check
 // that answered differently from the running gate would be worse than no check.
-// newWakeFunc builds the sweep gate's wake from the ported decision. The guard stays
-// an exec: `pane-wake-guard.py` is its own port, the same class as the three probes the
-// keeper still runs.
+// newWakeFunc builds the sweep gate's wake from the ported decision. The guard runs
+// in-process (`runWakeGuard` in `pkg/liveness_wake_wiring.go`), the same as the wake
+// decision itself — `pane-wake-guard.py` is deleted.
 func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) string {
 	home, _ := os.UserHomeDir()
 	return pkg.NewWakeFunc(pkg.WakeWiring{
@@ -367,9 +367,8 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 			pkg.DefaultSessionMarkerDir, home),
 		SessionsDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionsRegistryDirEnv,
 			pkg.DefaultSessionsRegistryDir, home),
-		Vault:       *flags.vault,
-		WeztermBin:  pkg.DefaultWeztermBin,
-		GuardScript: pkg.SupervisorScriptsDir + "/pane-wake-guard.py",
+		Vault:      *flags.vault,
+		WeztermBin: pkg.DefaultWeztermBin,
 	})
 }
 

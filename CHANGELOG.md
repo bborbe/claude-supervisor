@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`pane-wake-guard.py` is deleted — its Go port was already the only path.** `pkg/liveness_wake_wiring.go` `runWakeGuard` calls `pkg.PaneGuardVerdictWithReason` in-process and the `claude-wrapper pane-wake-guard` subcommand is registered (`main_subcmd_pane_wake_guard.go`); no Go or Python caller executed the script. Deleted `scripts/pane-wake-guard.py` and `scripts/tests/test_pane_wake_guard.py`, retired the `transport-read-check.py` `pwg` entries (`:154`, `:349`, `:388`), and removed the dead `WakeWiring.GuardScript` field plus its `main_jobs.go` assignment. `go build ./...` clean, `go test ./pkg/ .` green, `transport-read-check.py` 30/30. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+
 ## v0.541.3
 
 - docs: document the A2A gate answer allowlist
