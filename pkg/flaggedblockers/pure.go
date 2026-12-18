@@ -118,7 +118,6 @@ func stringList(value any) []string {
 // PageGetter is the page source classify reads.
 type PageGetter interface {
 	Get(vault, title string) map[string]any
-	Frontmatter(page map[string]any) map[string]any
 }
 
 // OpenBlockers returns the page's blocked_by links that do not resolve closed.
@@ -181,18 +180,9 @@ func containsStr(values []string, target string) bool {
 }
 
 // ApprovalSubjects returns managed_by then goals, or (no goal).
-func ApprovalSubjects(page map[string]any, frontmatter map[string]any) []string {
+func ApprovalSubjects(page map[string]any) []string {
 	var out []string
-	var managedBy any
-	if value, ok := frontmatter["managed_by"]; ok {
-		if _, isString := value.(string); isString {
-			managedBy = value
-		}
-	}
-	if managedBy == nil {
-		managedBy = page["managed_by"]
-	}
-	if text, ok := managedBy.(string); ok {
+	if text, ok := page["managed_by"].(string); ok {
 		if name := NormaliseGoalLink(text); name != "" {
 			out = append(out, name)
 		}
@@ -245,7 +235,6 @@ func pyRepr(value string) string {
 
 // ActionFor returns one action per end-of-chain blocker.
 func ActionFor(page map[string]any, censusReason string, live map[string]bool,
-	frontmatterOf func(map[string]any) map[string]any,
 	managerOf func(string, string) bool, now time.Time) (string, string) {
 	if page == nil {
 		return "check", "no open page of that name in vault-api, while the census reads it open"
@@ -272,17 +261,13 @@ func ActionFor(page map[string]any, censusReason string, live map[string]bool,
 		if boolOf(page["flag"]) {
 			return "approval card", "flagged and awaiting approval; approve it on the flagged batch card"
 		}
-		fm := map[string]any{}
-		if frontmatterOf != nil {
-			fm = frontmatterOf(page)
-		}
-		if strOf(fm["approved_at"]) != "" || strOf(fm["approved_by"]) != "" {
+		if strOf(page["approved_at"]) != "" || strOf(page["approved_by"]) != "" {
 			return "check", "carries an approval but is still at phase todo"
 		}
 		if why := parked(page, now); why != "" {
 			return "parked", why
 		}
-		subjects := ApprovalSubjects(page, fm)
+		subjects := ApprovalSubjects(page)
 		if managerOf != nil && !anyLiveManager(page, subjects, managerOf) {
 			return "needs manager", "no live manager for " + subjects[0]
 		}
@@ -401,19 +386,6 @@ func Classify(census map[string]any, index PageGetter, live map[string]bool,
 			}
 		}
 	}
-	fmCache := map[string]map[string]any{}
-	frontmatterOf := func(page map[string]any) map[string]any {
-		key := strOf(page["vault"]) + "\x00" + strOf(page["title"])
-		if cached, ok := fmCache[key]; ok {
-			return cached
-		}
-		fm := index.Frontmatter(page)
-		if fm == nil {
-			fm = map[string]any{}
-		}
-		fmCache[key] = fm
-		return fm
-	}
 	endKeys := make([]string, 0, len(ends))
 	for key := range ends {
 		endKeys = append(endKeys, key)
@@ -433,7 +405,7 @@ func Classify(census map[string]any, index PageGetter, live map[string]bool,
 		if value, ok := reasons[key]; ok && value != nil {
 			reason = strOf(value)
 		}
-		action, why := ActionFor(page, reason, live, frontmatterOf, managerOf, now)
+		action, why := ActionFor(page, reason, live, managerOf, now)
 		if action == "" {
 			claimed++
 			continue

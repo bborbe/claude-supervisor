@@ -9,18 +9,17 @@ package incidentledger
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 )
 
 // Exit code for a ledger this script will not touch: unparseable on disk.
@@ -143,33 +142,11 @@ func IDKeys(sessionID any) []string {
 var livenessProbe = defaultLivenessProbe
 
 func defaultLivenessProbe() (int, string, string) {
-	script := expandHome(filepath.Join(pkg.SupervisorScriptsDir, "liveness-oracle.py"))
-	cmd := exec.Command(pkg.PythonBin, script, "--list", "--json") //nolint:gosec // fixed interpreter, fixed script
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	done := make(chan error, 1)
-	if err := cmd.Start(); err != nil {
-		return 1, "", ""
-	}
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		code := 0
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				code = exitErr.ExitCode()
-			} else {
-				code = 1
-			}
-		}
-		return code, stdout.String(), stderr.String()
-	case <-time.After(60 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
-		return 1, "", ""
-	}
+	code := livenessoracle.Run(ctx, []string{"--list", "--json"}, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
 }
 
 func expandHome(path string) string {

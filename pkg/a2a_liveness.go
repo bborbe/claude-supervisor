@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -46,9 +47,9 @@ import (
 // rule's business, and the local classification stands unchanged.
 //
 // ⚠️ **The liveness half and the id reader are REUSED, never re-derived.** The id set
-// reads in-process through `pkg/sessionids`; liveness still shells out to
-// `liveness-oracle.py`, which has not ported. Either way there is one definition of
-// each judgement in the fleet, and liveness moves in-process when it has a Go home.
+// reads in-process through `pkg/sessionids`; liveness asks the Go `liveness-oracle`
+// subcommand of this same binary — no interpreter on the path. Either way there is one
+// definition of each judgement in the fleet.
 
 const (
 	// A2ALivenessEndpointDefault is the store's base URL when neither `--endpoint` nor
@@ -377,13 +378,10 @@ func a2aLivenessIsCode(value interface{}, want int) bool {
 	return ok && code == want
 }
 
-// a2aLivenessDefaultProbes wires the three instruments: two Python scripts and one HTTP
-// read.
+// a2aLivenessDefaultProbes wires the three instruments: the session-id reader, the Go
+// liveness-oracle subcommand and one HTTP read.
 func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
-	dir := scriptsDir
-	if dir == "" {
-		dir = expandedDir(SupervisorScriptsDir)
-	}
+	_ = scriptsDir
 	return A2ALivenessProbes{
 		SessionIDs: func(_ context.Context, taskFile string) ([]string, bool) {
 			// In-process since `session-ids.py` ported. A refusal and an empty set
@@ -397,7 +395,7 @@ func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
 			return ids, true
 		},
 		Liveness: func(ctx context.Context, sessionID string) (int, bool) {
-			return a2aLivenessRunPythonCode(ctx, dir, "liveness-oracle.py", "--check", sessionID)
+			return a2aLivenessRunOracleCode(ctx, sessionID)
 		},
 		Ledger: func(ctx context.Context, endpoint string) ([]map[string]interface{}, bool) {
 			return a2aLivenessReadLedger(ctx, endpoint)
@@ -405,20 +403,20 @@ func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
 	}
 }
 
-// a2aLivenessRunPythonCode runs one script and returns its exit code, ok=false when the
-// run could not start. A non-zero exit is a RESULT here, not a failure.
-func a2aLivenessRunPythonCode(
-	ctx context.Context,
-	dir string,
-	script string,
-	args ...string,
-) (int, bool) {
+// a2aLivenessRunOracleCode runs this binary's `liveness-oracle --check` subcommand and
+// returns its exit code, ok=false when the run could not start. A non-zero exit is a
+// RESULT here, not a failure.
+func a2aLivenessRunOracleCode(ctx context.Context, sessionID string) (int, bool) {
 	runCtx, cancel := context.WithTimeout(ctx, A2ALivenessTimeout)
 	defer cancel()
-	command := exec.CommandContext(runCtx, PythonBin, append([]string{dir + "/" + script}, args...)...)
+	wrapper, err := os.Executable()
+	if err != nil {
+		return 0, false
+	}
+	command := exec.CommandContext(runCtx, wrapper, "liveness-oracle", "--check", sessionID)
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
-	err := command.Run()
+	err = command.Run()
 	if err == nil {
 		return 0, true
 	}
