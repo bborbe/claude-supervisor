@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.542.0
 
 - refactor: **flagged-blockers reads the approval record and managed_by from the typed list row instead of fetching the task record's frontmatter map.** `Index.Frontmatter` and the `PageGetter.Frontmatter` method are removed; `ActionFor` and `ApprovalSubjects` read `approved_at`/`approved_by`/`managed_by` off the row the list projection serves (vault-api PR #189 adds `approved_at`/`approved_by` to `TaskItem`), so `pkg/flaggedblockers` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/flaggedblockers/pure.go`, `pkg/flaggedblockers/cli.go`, `pkg/flaggedblockers/cli_test.go`, `pkg/flaggedblockers/parity_test.go`, `pkg/flaggedblockers/typed_approval_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
