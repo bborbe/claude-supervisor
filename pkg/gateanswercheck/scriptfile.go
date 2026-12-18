@@ -135,7 +135,7 @@ func stripKeywords(tokens []string) ([]string, bool) {
 		case "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until":
 			tokens = tokens[1:]
 			continue
-		case "function":
+		case "function", "coproc":
 			return nil, true
 		}
 		break
@@ -445,6 +445,14 @@ func wrapperOperandOption(head, option string) bool {
 	return false
 }
 
+func dangerousGitConfigKey(lowerKey string) bool {
+	return strings.HasPrefix(lowerKey, "alias.") || strings.HasPrefix(lowerKey, "filter.") ||
+		lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
+		lowerKey == "core.hookspath" || lowerKey == "core.sshcommand" || lowerKey == "sequence.editor" ||
+		lowerKey == "gpg.program" || lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
+		strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd")
+}
+
 func gitConfigWritesExecutable(args []string) bool {
 	sub := ""
 	var rest []string
@@ -469,9 +477,9 @@ func gitConfigWritesExecutable(args []string) bool {
 			continue
 		}
 		lower := strings.ToLower(arg)
-		if strings.HasPrefix(lower, "alias.") || strings.Contains(lower, ".cmd") ||
-			strings.Contains(lower, ".command") || strings.Contains(lower, ".textconv") ||
-			strings.Contains(arg, "!") || tokensMentionScript(splitShellWords(arg)) {
+		key, _, _ := strings.Cut(lower, "=")
+		if dangerousGitConfigKey(key) || strings.Contains(arg, "!") ||
+			tokensMentionScript(splitShellWords(arg)) {
 			return true
 		}
 	}
@@ -601,13 +609,8 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 			}
 			key, setting, _ := strings.Cut(value, "=")
 			lowerKey := strings.ToLower(key)
-			if strings.Contains(setting, "!") || strings.HasPrefix(lowerKey, "alias.") ||
-				tokensMentionScript(splitShellWords(setting)) ||
-				lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
-				lowerKey == "core.hookspath" || lowerKey == "core.sshcommand" || lowerKey == "sequence.editor" ||
-				lowerKey == "gpg.program" || lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
-				strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd") ||
-				strings.HasPrefix(lowerKey, "filter.") {
+			if dangerousGitConfigKey(lowerKey) || strings.Contains(setting, "!") ||
+				tokensMentionScript(splitShellWords(setting)) {
 				return true
 			}
 		}
