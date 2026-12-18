@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - refactor: **the flagged-rows task reader reads its enrichment from the typed list projection instead of the task record endpoint's frontmatter map.** `VaultAPIRow` gains `Cwd` and `ManagedBy` (vault-api `TaskItem` fields); `taskFields` reads role, mode, flag_set_by, cwd, defer_date, blocked_by, managed_by, goals, phase and running_set off the row and calls the record endpoint for the body alone (ProgressHash, Met, ProgressTail); `pageStallFields` drops the phase; `frontmatterString`/`frontmatterStrings` are deleted; all three frontmatter probes are clean on `pkg/flagged_rows_vaultapi.go`. Change set: `pkg/vaultapi_client.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_rows_vaultapi_test.go`, `pkg/progress_stall_test.go`, `pkg/auto_close_test.go`, `pkg/flagged_snapshot_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
+## v0.538.1
+
+- fix: **`liveness-oracle --list --json` escapes non-ASCII names the way Python's `json.dump(ensure_ascii=True)` does.** Go's JSON encoder emitted a session name such as `⚙ …` as raw UTF-8 while the Python wrote a unicode escape, so the live `--list --json` output diverged once a session with a non-ASCII name was live. The `--list --json` and `--coverage --json` documents now go through `writePythonJSON` (two-space indent, HTML characters raw, every non-ASCII rune escaped the way `ensure_ascii=True` does, with a surrogate pair above U+FFFF). Change set: `pkg/livenessoracle/livenessoracle.go`, `pkg/livenessoracle/cli_edges_test.go`, `CHANGELOG.md`.
+
 ## v0.538.0
 
 - test: **the keep-alive restart deferral chain is asserted end-to-end in one Go test — busy composer → `result=deferred` (record written) → `action=drain-pending result=restarted id=<uuid>` on the next tick, record removed.** Red-on-deletion for both the defer branch and `DrainRestartDeferrals`. Change set: `pkg/keepalive_lapsed_manager_test.go`, `CHANGELOG.md`. Task: 3bd43e28-ce19-42b6-91b9-61b0240e927a
