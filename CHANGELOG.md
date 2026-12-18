@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.543.5
 
 - refactor: **who-needs-my-help reads a closer's anchored-task status from the vault-api task rows instead of parsing the task page's frontmatter off disk.** `pkg.TaskStatusFromCloserText` + `pkg.TaskStatusRows` (shared with the fleet board, which now delegates to them) match the closer's `📌 Task:` link by vault and full vault-relative path; the `whoneedsmyhelp` engine caches the task projection once per run, `readStatus` and the `status:` regex are deleted from `pkg/whoneedsmyhelp/task.go`, the parity replay serves the fixture task pages through a vault-api stub, the rows read emits one audit log line, and new tests pin client-over-disk, outage, zero-row, no-link and duplicate-basename answers. Change set: `pkg/closer_task_status.go`, `pkg/whoneedsmyhelp/task.go`, `pkg/whoneedsmyhelp/build.go`, `pkg/whoneedsmyhelp/config.go`, `pkg/whoneedsmyhelp/parity_test.go`, `pkg/whoneedsmyhelp/task_status_test.go`, `pkg/fleetboard/idle.go`, `pkg/fleetboard/idle_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
