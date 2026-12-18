@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.549.0
 
 - refactor: **the keep-alive deciders read the page from the vault-api row projection instead of parsing frontmatter off disk.** `TopicKeepaliveDecider` takes a `Row` probe (`NewTopicKeepaliveVaultAPIRowProbe`: title → `claude_session_id`, `flag`, `flag_set_by`) and `WorkerKeepaliveDecider` takes a `Page` probe (`NewWorkerKeepaliveVaultAPIPageProbe`: row + record body, one task-row list per vault per tick), `RecordWorkerResume` reads the task page through the same probe, `VaultAPIRow` gains `flag_set_at`, `repo`, `phase_raw`, `phase_set`, `blocked_by_scalar`, `defer_date_raw`, `defer_date_invalid`, the `topicFrontmatter`/`topicScalar`/`readWorkerTaskPageIn` parsers are deleted, and new tests pin client-over-disk, outage and zero-row answers. Change set: `pkg/topic_keepalive.go`, `pkg/worker_keepalive_decider.go`, `pkg/worker_keepalive_record.go`, `pkg/vaultapi_client.go`, `main_keepalive.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 - feat: port `attention-ask post`'s guard verdicts to Go (slice 2b of 6) — reload/wide-reach refusal, manager-first verdict, fleet state, guard availability warnings, and the guard parity fixtures
