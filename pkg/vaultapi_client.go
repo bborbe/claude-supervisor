@@ -144,6 +144,12 @@ type VaultAPIRow struct {
 	// no provenance — which the task rule refuses. Before that release the field
 	// was absent for goals and topics and had to be read as UNKNOWN.
 	FlagSetBy string `json:"flag_set_by"`
+	// FlagSetAt is the page's `flag_set_at`, nil when absent or unparseable.
+	// vault-api serves it on `TaskItem` and `GoalItem`; the topic projection
+	// carries no FlagSetAt field, so a topic row answers nil here. The keepalive
+	// deciders and the standdown-order predicate read it off the row instead of
+	// parsing the page's frontmatter block.
+	FlagSetAt *time.Time `json:"flag_set_at,omitempty"`
 	// Role, Mode, DeferDate, BlockedBy are the per-kind enrichment a consumer
 	// needs and a task's record endpoint already served. Goals and topics carry
 	// them since v0.31.0; without them the tick applied the task defaults, so a
@@ -242,6 +248,10 @@ type VaultAPIRow struct {
 	// launcher script is never executed. vault-api serves it as a typed TaskItem
 	// field; before it did, the spawn path read the task page off disk to find it.
 	Launcher string `json:"launcher"`
+	// Repo is the page's `repo:` checkout path, carried verbatim (empty when
+	// absent). vault-api serves it on `TaskItem` (v0.87.0); the worker keep-alive
+	// reads HEAD from that checkout to detect commit progress.
+	Repo string `json:"repo,omitempty"`
 	// MetricsSessions is the page's `metrics_sessions[].session_id` set, in page
 	// order and de-duplicated by vault-api. With SessionID it is a task's WHOLE id
 	// set — the answer both the handed-off check and `claude-wrapper session-ids`
