@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **`pkg/sweepgate` carries no frontmatter parser outside tests; its raw-text reader and disk page reader move to test-only fixture code and the fixture sources decode pages the way vault-api serves them.** `pkg/sweepgate/task.go` drops `SplitFrontmatter`/`FMScalar`/`FMSessionID`/`FMMetricsSessionIDs`/`SessionIDSet`/`FMWikilinks`/`FMList`/`ParseTask`/`ParseTaskFrontmatter`/`ReadTask`/`ReadTaskShallow` and their helpers, `pkg/sweepgate/pages_disk.go` (`ReadDiskPage`) moves into `pages_disk_test.go`, and `pkg/sweepgatetest` is deleted — the fixture sources live in `_test.go` files of the consuming packages and build rows through the map-side `TaskFromPage`. New tests pin `TaskFromRow`/`TaskFromPage` absent-key zero values, the vault-api task source's absent-row zero values, and `ErrVaultAPIUnavailable` on outage. Change set: `pkg/sweepgate/task.go`, `pkg/sweepgate/task_map.go`, `pkg/sweepgate/frontmatter_parser_test.go`, `pkg/sweepgate/pages_disk_test.go`, `pkg/sweepgate/task_map_test.go`, `main_subcmd_manager_quiet_test.go`, `fixture_sources_test.go`, `pkg/task_source_vaultapi_test.go`, `pkg/subject_source_vaultapi_test.go`, `pkg/sweepgatetest/tasksource.go` (deleted), `CHANGELOG.md`. Task: 0cef19c7-5ad7-4bce-9c8f-13dad5e0b003
+
 ## v0.548.1
 
 - test: **the `handler` and `managerfleet` test packages read fixture vault pages through local test-only fixture sources instead of `pkg/sweepgatetest`.** Each fixture source decodes a page the way vault-api serves it (YAML decode feeding `sweepgate.TaskFromPage`) and builds `sweepgate.PageDocument` from the decoded frontmatter and `## Goals` section; `pkg/sweepgatetest` stays for the remaining caller. Change set: `pkg/handler/fixture_sources_test.go`, `pkg/handler/managers_test.go`, `pkg/handler/sweep_test.go`, `pkg/managerfleet/fixture_sources_test.go`, `pkg/managerfleet/census_test.go`, `CHANGELOG.md`. Task: 0cef19c7-5ad7-4bce-9c8f-13dad5e0b003
