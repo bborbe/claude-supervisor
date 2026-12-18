@@ -140,23 +140,55 @@ func NewWorkerKeepaliveVaultAPIPageProbe(
 		if err != nil {
 			return WorkerKeepalivePage{}, false, err
 		}
-		want := strings.TrimSpace(task)
-		for _, row := range rows {
-			name := strings.TrimSpace(row.Title)
-			if row.Path != "" {
-				name = strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
-			}
-			if !strings.EqualFold(name, want) {
-				continue
-			}
-			page, pageErr := client.Page(ctx, "task", row.ID, vaultName)
-			if pageErr != nil {
-				return WorkerKeepalivePage{}, false, pageErr
-			}
-			return WorkerKeepalivePage{Row: row, Body: page.Body}, true, nil
-		}
-		return WorkerKeepalivePage{}, false, nil
+		return workerPageFromRows(ctx, client, vaultName, task, rows)
 	}
+}
+
+// WorkerPageReader is the record-endpoint read the page probe makes once it has
+// matched a row.
+type WorkerPageReader interface {
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
+}
+
+// NewWorkerKeepaliveVaultAPIPageProbeFromRows builds the page probe from rows
+// the caller already listed for the vault — one ListVault per vault per tick
+// rather than one per task the tick decides.
+func NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+	client WorkerPageReader,
+	vaultName, task string,
+	rows []VaultAPIRow,
+) WorkerKeepalivePageProbe {
+	return func(ctx context.Context) (WorkerKeepalivePage, bool, error) {
+		if client == nil {
+			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
+		}
+		return workerPageFromRows(ctx, client, vaultName, task, rows)
+	}
+}
+
+// workerPageFromRows finds the task row by name and reads its body.
+func workerPageFromRows(
+	ctx context.Context,
+	client WorkerPageReader,
+	vaultName, task string,
+	rows []VaultAPIRow,
+) (WorkerKeepalivePage, bool, error) {
+	want := strings.TrimSpace(task)
+	for _, row := range rows {
+		name := strings.TrimSpace(row.Title)
+		if row.Path != "" {
+			name = strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+		}
+		if !strings.EqualFold(name, want) {
+			continue
+		}
+		page, pageErr := client.Page(ctx, "task", row.ID, vaultName)
+		if pageErr != nil {
+			return WorkerKeepalivePage{}, false, pageErr
+		}
+		return WorkerKeepalivePage{Row: row, Body: page.Body}, true, nil
+	}
+	return WorkerKeepalivePage{}, false, nil
 }
 
 // WorkerKeepaliveDecider decides one task page's keep-alive action.

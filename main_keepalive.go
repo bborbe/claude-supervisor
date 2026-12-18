@@ -778,6 +778,21 @@ func newWorkerDecisions(
 			tasksDirCache[vaultName] = dir
 			return dir
 		}
+		// One task-row list per vault per tick — the decider reads the row and the
+		// record body, never a second whole-vault download per task.
+		workerRowCache := make(map[string][]pkg.VaultAPIRow, len(vaults))
+		workerRowsFor := func(vault string) []pkg.VaultAPIRow {
+			if rows, ok := workerRowCache[vault]; ok {
+				return rows
+			}
+			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+			rows, listErr := client.ListVault(ctx, "task", vault)
+			if listErr != nil {
+				rows = nil
+			}
+			workerRowCache[vault] = rows
+			return rows
+		}
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
 		for _, ref := range refs {
@@ -791,6 +806,12 @@ func newWorkerDecisions(
 				vaultPath, ref.Name, probe,
 				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
 			)
+			if decider.Page != nil {
+				decider.Page = pkg.NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+					pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+					ref.Vault, ref.Name, workerRowsFor(ref.Vault),
+				)
+			}
 			decision, decideErr := decider.Decide(ctx)
 			if decideErr != nil {
 				return nil, decideErr
