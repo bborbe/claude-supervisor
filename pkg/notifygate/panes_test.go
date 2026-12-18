@@ -5,7 +5,10 @@
 package notifygate_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 
@@ -59,3 +62,43 @@ func toInt(value any) int {
 		return -1
 	}
 }
+
+var _ = ginkgo.Describe("ReadPanes", func() {
+	ginkgo.It("reads the pane listing from the claude-wrapper pane route", func() {
+		requested := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requested <- r.Method + " " + r.URL.Path
+			_, _ = w.Write([]byte(`{"panes":[{"window_id":2,"pane_id":83,"title":"hold"}]}`))
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		panes, ok := notifygate.ReadPanes(context.Background())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(panes).To(gomega.HaveLen(1))
+		gomega.Expect(panes[0].WindowID).To(gomega.Equal(2))
+		gomega.Expect(panes[0].PaneID).To(gomega.Equal(83))
+		gomega.Expect(<-requested).To(gomega.Equal("GET /api/1.0/panes"))
+	})
+
+	ginkgo.It("reports a failed route read as ok=false, never an empty list", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "mux wedged", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		panes, ok := notifygate.ReadPanes(context.Background())
+		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(panes).To(gomega.BeNil())
+	})
+
+	ginkgo.It("treats an absent wrapper daemon as no panes", func() {
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:1")
+
+		panes, ok := notifygate.ReadPanes(context.Background())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(panes).NotTo(gomega.BeNil())
+		gomega.Expect(panes).To(gomega.BeEmpty())
+	})
+})

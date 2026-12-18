@@ -28,13 +28,14 @@ var _ = Describe("PaneClient", func() {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			Expect(r.Method).To(Equal(http.MethodGet))
 			Expect(r.URL.Path).To(Equal("/api/1.0/panes"))
-			_, _ = w.Write([]byte(`{"panes":[{"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]}`))
+			_, _ = w.Write([]byte(`{"panes":[{"window_id":2,"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]}`))
 		}))
 		defer srv.Close()
 
 		panes, err := paneclient.New(srv.URL).List(context.Background())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(panes).To(HaveLen(1))
+		Expect(panes[0].WindowID).To(Equal(2))
 		Expect(panes[0].PaneID).To(Equal(11))
 		Expect(panes[0].Title).To(Equal("t"))
 		Expect(panes[0].TTYName).To(Equal("/dev/ttys008"))
@@ -72,6 +73,43 @@ var _ = Describe("PaneClient", func() {
 		defer srv.Close()
 
 		Expect(paneclient.New(srv.URL).Activate(context.Background(), 5)).To(Succeed())
+	})
+
+	It("kills a pane through the kill route", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(r.Method).To(Equal(http.MethodPost))
+			Expect(r.URL.Path).To(Equal("/api/1.0/panes/83/kill"))
+			_, _ = w.Write([]byte(`{"status":"killed"}`))
+		}))
+		defer srv.Close()
+
+		Expect(paneclient.New(srv.URL).Kill(context.Background(), 83)).To(Succeed())
+	})
+
+	It("maps a 404 kill to ErrPaneNotFound", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "pane 9 is not a live pane", http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		err := paneclient.New(srv.URL).Kill(context.Background(), 9)
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(paneclient.ErrPaneNotFound))
+	})
+
+	It("reports a non-2xx kill as an error", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "kill wezterm pane failed", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		Expect(paneclient.New(srv.URL).Kill(context.Background(), 9)).NotTo(Succeed())
+	})
+
+	It("reports a refused connection as ErrPaneTransportAbsent", func() {
+		_, err := paneclient.New("http://127.0.0.1:1").List(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(paneclient.ErrPaneTransportAbsent))
 	})
 
 	It("reports malformed listing JSON as an error", func() {
