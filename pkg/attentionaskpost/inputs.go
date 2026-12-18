@@ -3,7 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Package attentionaskpost ports the dependency-free input and validation half of
-// `scripts/attention-ask.py`'s `post` verb (slice 1 of six).
+// `scripts/attention-ask`'s `post` verb (slice 1 of six).
 package attentionaskpost
 
 import (

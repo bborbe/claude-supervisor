@@ -16,16 +16,16 @@ $(CHECK_BIN): $(CHECK_SRCS)
 check-versions: $(CHECK_BIN)
 	@$(CHECK_BIN) versions
 
-check-changelog:
-	@python3 scripts/check-changelog.py
+check-changelog: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog
 
 # CHANGELOG.md grows a section per release and is never pruned, so it eventually crosses
 # the release watcher's 1 MiB read cap — and the watcher then drops the whole repo from
 # every poll cycle, so no release can be cut at all (measured 2026-10-13: 1 056 367 bytes,
 # `repo dropped from cycle … too large` on every cycle). This fails while there is still
 # runway, naming the remedy, so the cap can never be crossed silently again.
-check-changelog-size:
-	@python3 scripts/changelog-archive.py --check
+check-changelog-size: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog-archive --check
 
 # The cask's post-install guard. A quarantined, non-notarised binary is refused by
 # Gatekeeper BEFORE `main`, so the daemon holds a pid, never binds :18090, and the
@@ -58,9 +58,9 @@ check-changelog-unreleased-fold:
 	  bash "$${FOLD_GUARD:-$$HOME/.claude/plugins/marketplaces/coding/scripts/check-changelog-unreleased-fold.sh}"
 
 # Rotate the oldest released sections into CHANGELOG-archive.md. Idempotent — a second run
-# reports `nothing to archive`. Both byte limits live in scripts/changelog-archive.py.
-changelog-archive:
-	@python3 scripts/changelog-archive.py
+# reports `nothing to archive`. Both byte limits live in pkg/check/changelog_archive.go.
+changelog-archive: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog-archive
 
 check-spawn-mode: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-mode
@@ -87,8 +87,8 @@ check-bucket-clause: $(CHECK_BIN)
 
 TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
 
-check-content-key-formula: $(TEST_WRAPPER_BIN)
-	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 scripts/check-content-key-formula.py
+check-content-key-formula: $(CHECK_BIN) $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" $(CHECK_BIN) content-key-formula
 
 check-subject-write-scope:
 	@python3 scripts/check-subject-write-scope.py
@@ -125,8 +125,8 @@ check-round-split: $(CHECK_BIN)
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
 
-check-checkbox-regex-drift:
-	@python3 scripts/check-checkbox-regex-drift.py
+check-checkbox-regex-drift: $(CHECK_BIN)
+	@$(CHECK_BIN) checkbox-regex-drift
 
 check-handback-keys: $(CHECK_BIN)
 	@$(CHECK_BIN) handback-keys

@@ -341,7 +341,7 @@ func DenyReason(sessionName string, verbs []string) string {
 func RoundAskReason(sessionName, label string) string {
 	return fmt.Sprintf(
 		"DENIED: '%s' is a manager session inside an unattended round (started by `%s`), and a round never asks the operator through a modal — nobody is at this pane, so the question would park here unseen.\n"+
-			"Post it as a board card instead: python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/attention-ask.py\" post --dedup-key <stable-key> --payload '<question>' --context '<what is blocked>' --option '<a>' --option '<b>' --recommend '<a>', then end the round; the answer arrives as an `Operator answer, via attention board:` line.\n"+
+			"Post it as a board card instead: attention-ask post --dedup-key <stable-key> --payload '<question>' --context '<what is blocked>' --option '<a>' --option '<b>' --recommend '<a>', then end the round; the answer arrives as an `Operator answer, via attention board:` line.\n"+
 			"Rule: commands/steps/goal-gates.md § One batch per round; docs/attention-and-delegation.md § 5.\n"+
 			"An operator-typed prompt (`/ask`, a typed question) keeps its modal.\n"+
 			"Kill switch: %s=off\n",
