@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **the `handler` and `managerfleet` test packages read fixture vault pages through local test-only fixture sources instead of `pkg/sweepgatetest`.** Each fixture source decodes a page the way vault-api serves it (YAML decode feeding `sweepgate.TaskFromPage`) and builds `sweepgate.PageDocument` from the decoded frontmatter and `## Goals` section; `pkg/sweepgatetest` stays for the remaining caller. Change set: `pkg/handler/fixture_sources_test.go`, `pkg/handler/managers_test.go`, `pkg/handler/sweep_test.go`, `pkg/managerfleet/fixture_sources_test.go`, `pkg/managerfleet/census_test.go`, `CHANGELOG.md`. Task: 0cef19c7-5ad7-4bce-9c8f-13dad5e0b003
+
 ## v0.548.0
 
 - feat: **`scripts/topic-sweep-budget.py` is ported to the Go check subcommand's `topic-sweep-budget --value` mode and deleted.** `pkg/check/topic_sweep_budget_value.go` carries the CONTINUE / TERMINAL / REFUSED answers (exit 0/3/2), the reservation check (`elapsed + dispatch-seconds >= budget`), the `--remaining` count check, the 600 s default, naive stamps read as local time and the rootless invocation exemption; `runTopicSweepBudget` routes `--value` to the tool and keeps the bare static assertion; callers repointed (`agents/topic-drive-act.md`, `docs/topic-sweep-budget.md`, `docs/fleet-sweep-budget.md`); `scripts/topic-sweep-budget.py` and `scripts/tests/test_topic_sweep_budget.py` deleted; parity specs in `pkg/check/topic_sweep_budget_test.go`. Change set: `pkg/check/check.go`, `pkg/check/topic_sweep_budget.go`, `pkg/check/topic_sweep_budget_test.go`, `pkg/check/topic_sweep_budget_value.go`, `agents/topic-drive-act.md`, `docs/topic-sweep-budget.md`, `docs/fleet-sweep-budget.md`, `scripts/topic-sweep-budget.py`, `scripts/tests/test_topic_sweep_budget.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
