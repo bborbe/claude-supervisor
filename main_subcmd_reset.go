@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/golang/glog"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/openitems"
 	"github.com/bborbe/claude-supervisor/pkg/reset"
 )
@@ -142,19 +145,60 @@ func resetDeps() reset.MainDeps {
 		Tracked: func(subject, branch, page string, cfg reset.VaultConfig) ([]string, error) {
 			return reset.TrackedSet(subject, branch, page, cfg, reset.TrackedDeps{
 				MembersOf: reset.MembersOf,
-				TaskFiles: func(dir string) []string {
-					entries, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-					return entries
-				},
-				ReadFile: func(path string) (string, error) {
-					raw, err := os.ReadFile(path)
-					return string(raw), err
+				TaskRows: func() ([]reset.TaskRow, error) {
+					return resetTaskRows(cfg)
 				},
 			})
 		},
 		StateDir: stateDir,
 		Now:      now,
 	}
+}
+
+// resetTaskRows reads the vault's task rows from the vault-api list projection:
+// each row's task name and its declared `goals:`. One audit log line per list
+// call (success or failure); an error is returned, never read as "no tasks".
+func resetTaskRows(cfg reset.VaultConfig) ([]reset.TaskRow, error) {
+	ctx := context.Background()
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	fields := []string{"vault", "path", "title", "goals"}
+	start := time.Now()
+	rows, err := client.ListFields(ctx, "task", fields)
+	if err != nil {
+		glog.Warningf(
+			"vault-api list task rows fields=%s rows=0 elapsed_ms=%d err=%v",
+			strings.Join(fields, ","), time.Since(start).Milliseconds(), err,
+		)
+		return nil, err
+	}
+	glog.Infof(
+		"vault-api list task rows fields=%s rows=%d elapsed_ms=%d",
+		strings.Join(fields, ","), len(rows), time.Since(start).Milliseconds(),
+	)
+	vaultName := strings.TrimSpace(cfg.Name)
+	wantDir := strings.Trim(filepath.ToSlash(filepath.Clean(cfg.TasksDir)), "/")
+	if wantDir == "." {
+		wantDir = ""
+	}
+	out := make([]reset.TaskRow, 0, len(rows))
+	for _, row := range rows {
+		if vaultName != "" && row.Vault != "" && row.Vault != vaultName {
+			continue
+		}
+		dir := strings.Trim(filepath.ToSlash(filepath.Dir(filepath.FromSlash(row.Path))), "/")
+		if dir == "." {
+			dir = ""
+		}
+		if dir != wantDir {
+			continue
+		}
+		name := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+		if name == "" {
+			continue
+		}
+		out = append(out, reset.TaskRow{Name: name, Goals: row.Goals})
+	}
+	return out, nil
 }
 
 // equalFold is a case-insensitive compare without the strings import churn.
