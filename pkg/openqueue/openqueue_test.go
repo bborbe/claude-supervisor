@@ -91,6 +91,8 @@ func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 		},
 		Rows: func(_ context.Context, vault string) (openqueue.VaultRows, error) {
 			root := filepath.Dir(tasksDir)
+			// The vault-api key is the resolved vault name, never `--vault`'s display
+			// label — any other key means the reader was handed the wrong vault name.
 			if vault != filepath.Base(root) {
 				return openqueue.VaultRows{}, stderrors.New("unexpected vault key " + vault)
 			}
