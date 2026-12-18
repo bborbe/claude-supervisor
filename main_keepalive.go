@@ -812,26 +812,12 @@ func newWorkerDecisions(
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
 func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
-			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
-			// resolves against the daemon's cwd, not the vault, which reproduces the
-			// silent no-op this leg exists to fix. `folderFor` runs resolve-folders.py,
-			// which joins the folder onto the vault root and prints the absolute path
-			// (the convention vault_coverage.go and unclaimable_tasks.go follow).
-			// Calling it unconditionally also stops a resolve failure being swallowed.
-			tasksDir, resolveErr := folderFor(ctx, vault)
-			if resolveErr != nil {
-				log.Printf("decision-park: resolve tasks_dir for %s failed: %v", vault.Name, resolveErr)
-				continue
-			}
-			if tasksDir == "" {
-				continue
-			}
 			decider := &pkg.DecisionParkDecider{
 				VaultPath: vault.Path,
-				TasksDir:  tasksDir,
+				Vault:     vault.Name,
+				Rows:      pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 				Session:   newTopicKeepaliveSessionProbe(),
 				Now:       func() time.Time { return now.Now().Time() },
 			}

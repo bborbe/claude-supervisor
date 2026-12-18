@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -92,8 +93,10 @@ type DecisionParkDecider struct {
 	// VaultPath is the vault ROOT path — the resume store is keyed on its realpath
 	// basename, exactly as the Python's `resume_path` is.
 	VaultPath string
-	// TasksDir is the directory holding the task pages this leg scans.
-	TasksDir string
+	// Vault is the registered vault name the row lookup asks vault-api for.
+	Vault string
+	// Rows lists the vault's task rows through vault-api. Nil reads as unreadable.
+	Rows VaultScopedTaskLister
 	// ResumesDir overrides the resume store root. Empty means the store default
 	// (`$MANAGER_RESUMES_STATE_DIR` then `~/.claude/state/manager-resumes`).
 	ResumesDir string
@@ -115,29 +118,35 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 		Rows:   []DecisionParkRow{},
 		Unread: []DecisionParkUnread{},
 	}
-	entries, err := os.ReadDir(d.TasksDir)
+	rows, err := d.taskRows(ctx)
 	if err != nil {
 		return DecisionParkReadings{
 			OK:     false,
-			Reason: "tasks dir unreadable: " + err.Error(),
+			Reason: "task rows unreadable: " + err.Error(),
 			Rows:   []DecisionParkRow{},
 			Unread: []DecisionParkUnread{},
 		}
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".md") {
+	byName := make(map[string]VaultAPIRow, len(rows))
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		name := strings.TrimSpace(row.Title)
+		if name == "" {
+			name = strings.TrimSuffix(filepath.Base(row.Path), ".md")
+		}
+		if name == "" {
 			continue
 		}
-		task := strings.TrimSuffix(name, ".md")
-		text, readErr := os.ReadFile(filepath.Join(d.TasksDir, name))
-		if readErr != nil {
-			readings.Unread = append(readings.Unread, DecisionParkUnread{Task: task, Reason: "task file unreadable"})
-			continue
+		if _, seen := byName[name]; !seen {
+			names = append(names, name)
 		}
-		fm := frontmatterBlock(string(text))
-		sid := pageSessionID(fm)
-		if sid == "" || !decisionParkLiveStatus[topicScalar(fm, "status")] {
+		byName[name] = row
+	}
+	sort.Strings(names)
+	for _, task := range names {
+		row := byName[task]
+		sid := decisionParkSessionID(row.SessionID)
+		if sid == "" || !decisionParkLiveStatus[row.Status] {
 			continue
 		}
 		verdict := d.sessionVerdict(ctx, sid)
@@ -151,8 +160,8 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 
 		readings.Candidates++
 		turn, turnOK := d.lastTurn(ctx, sid)
-		approved := decisionParkApprovalCleared(ctx, topicScalar(fm, "approved_at"), topicScalar(fm, "reapproved_at"), turn, turnOK)
-		blocked := d.blockedByCleared(ctx, decisionParkBlockedBy(fm), turn, turnOK)
+		approved := decisionParkApprovalCleared(ctx, row.ApprovedAt, row.ReapprovedAt, turn, turnOK)
+		blocked := d.blockedByCleared(ctx, decisionParkBlockedByRow(row.BlockedBy), byName, turn, turnOK)
 
 		// ⚠️ Per-wait, never all-or-nothing: one unreadable wait must not strand a row
 		// whose other wait DID clear — that turns a partial read into a silent no-op.
@@ -314,11 +323,36 @@ func decisionParkApprovalCleared(ctx context.Context, approved, reapproved strin
 	return &cleared
 }
 
+// taskRows lists the vault's task rows through vault-api.
+func (d *DecisionParkDecider) taskRows(ctx context.Context) ([]VaultAPIRow, error) {
+	if d.Rows == nil {
+		return nil, errors.New(ctx, "no vault-api row source")
+	}
+	return d.Rows.ListVault(ctx, "task", d.Vault)
+}
+
+// decisionParkSessionID reads a row's claude_session_id, mapping every spelling
+// of "no id recorded" to "".
+func decisionParkSessionID(raw string) string {
+	value := strings.TrimSpace(raw)
+	switch strings.ToLower(value) {
+	case "", "[]", "null", "~":
+		return ""
+	}
+	return strings.Trim(value, `"'`)
+}
+
 // blockedByCleared is kind (d). An EMPTY set is not a cleared wait. Completion
 // alone is not the event either — ordering is: the latest dependency
 // `completed_date` must be later than the session's last turn. nil = could not
 // compare.
-func (d *DecisionParkDecider) blockedByCleared(ctx context.Context, names []string, turn time.Time, turnOK bool) *bool {
+func (d *DecisionParkDecider) blockedByCleared(
+	ctx context.Context,
+	names []string,
+	rows map[string]VaultAPIRow,
+	turn time.Time,
+	turnOK bool,
+) *bool {
 	if len(names) == 0 {
 		notCleared := false
 		return &notCleared
@@ -326,16 +360,15 @@ func (d *DecisionParkDecider) blockedByCleared(ctx context.Context, names []stri
 	var latest time.Time
 	haveLatest := false
 	for _, name := range names {
-		text, err := os.ReadFile(filepath.Join(d.TasksDir, name+".md"))
-		if err != nil {
+		row, ok := rows[name]
+		if !ok {
 			return nil
 		}
-		fm := frontmatterBlock(string(text))
-		if !decisionParkDependencyMet[topicScalar(fm, "status")] {
+		if !decisionParkDependencyMet[row.Status] {
 			notCleared := false
 			return &notCleared
 		}
-		stamp, parseErr := decisionParkParseISO(ctx, topicScalar(fm, "completed_date"))
+		stamp, parseErr := decisionParkParseISO(ctx, row.CompletedDate)
 		if parseErr != nil {
 			return nil
 		}
@@ -351,24 +384,26 @@ func (d *DecisionParkDecider) blockedByCleared(ctx context.Context, names []stri
 	return &cleared
 }
 
-// decisionParkBlockedBy parses the `blocked_by` members. `[]` and an empty value
-// are BOTH "no dependencies". Members arrive either as a YAML block (`- [[Name]]`)
-// or inline.
-func decisionParkBlockedBy(fm string) []string {
-	raw := strings.TrimSpace(topicScalar(fm, "blocked_by"))
-	if raw == "" || raw == "[]" {
-		return nil
-	}
+// decisionParkBlockedByRow parses the `blocked_by` members off the typed row.
+// `[]` and an empty value are BOTH "no dependencies". Members arrive either as
+// wikilinks or as bare names.
+func decisionParkBlockedByRow(values []string) []string {
 	names := []string{}
-	for _, chunk := range strings.FieldsFunc(raw, func(r rune) bool {
-		return r == '[' || r == ']' || r == '\n'
-	}) {
-		name := strings.TrimSpace(chunk)
-		name = strings.TrimLeft(name, "-")
-		name = strings.TrimSpace(name)
-		name = strings.Trim(name, `'"`)
-		if name != "" {
-			names = append(names, name)
+	for _, value := range values {
+		raw := strings.TrimSpace(value)
+		if raw == "" || raw == "[]" {
+			continue
+		}
+		for _, chunk := range strings.FieldsFunc(raw, func(r rune) bool {
+			return r == '[' || r == ']' || r == '\n'
+		}) {
+			name := strings.TrimSpace(chunk)
+			name = strings.TrimLeft(name, "-")
+			name = strings.TrimSpace(name)
+			name = strings.Trim(name, `'"`)
+			if name != "" {
+				names = append(names, name)
+			}
 		}
 	}
 	return names

@@ -284,6 +284,13 @@ type VaultAPIRow struct {
 	GoalLoop bool   `json:"goal_loop"`
 	Target   string `json:"target"`
 	Shipping bool   `json:"shipping"`
+	// ApprovedAt, ReapprovedAt and CompletedDate are the task-page timestamps
+	// decision-park reads: the approval must postdate the session's last turn,
+	// reapproved_at is the most recent approval act, and a dependency's
+	// completed_date must postdate it. vault-api serves them typed on TaskItem.
+	ApprovedAt    string `json:"approved_at,omitempty"`
+	ReapprovedAt  string `json:"reapproved_at,omitempty"`
+	CompletedDate string `json:"completed_date,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
