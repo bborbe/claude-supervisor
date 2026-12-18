@@ -11,11 +11,11 @@ import (
 	"strconv"
 )
 
-// Pane is one entry of a `wezterm cli list` reading. Only the two fields the join uses are
-// typed; the rest of the record is ignored.
+// Pane is one entry of a claude-wrapper pane-listing reading. Only the two fields the join
+// uses are typed; the rest of the record is ignored.
 type Pane struct {
-	PaneID   any `json:"pane_id"`
-	WindowID any `json:"window_id"`
+	PaneID   any    `json:"pane_id"`
+	WindowID any    `json:"window_id"`
 	Title    string `json:"title"`
 }
 
