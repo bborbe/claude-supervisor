@@ -5,7 +5,6 @@ package orphancandidates
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -255,8 +254,36 @@ func marshalCandidates(found []Candidate) string {
 	return b.String()
 }
 func jsonString(value string) string {
-	raw, _ := json.Marshal(value)
-	return string(raw)
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else if r > 0xFFFF {
+				r1 := 0xD800 + ((r - 0x10000) >> 10)
+				r2 := 0xDC00 + ((r - 0x10000) & 0x3FF)
+				fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
+			} else if r > 0x7f {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 //nolint:funlen // the CLI body mirrors the Python main's flow.

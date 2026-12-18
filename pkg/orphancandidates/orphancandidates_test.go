@@ -88,7 +88,9 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		tasks := filepath.Join(dir, "tasks")
 		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
 		held := "aaaaaaaa-1111-2222-3333-444444444444"
+		free := "bbbbbbbb-1111-2222-3333-444444444444"
 		gomega.Expect(os.WriteFile(filepath.Join(tasks, "held.md"), []byte("---\nstatus: in_progress\nclaude_session_id: "+held+"\n---\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(tasks, "free.md"), []byte("---\nstatus: in_progress\nclaude_session_id: "+free+"\n---\n"), 0o600)).To(gomega.Succeed())
 		d := deps("deadbeef 1m ago\n")
 		d.RoleMapPath = roleMap
 		d.RegistryNames = func() map[string]string { return map[string]string{"⚙ held": held} }
@@ -97,7 +99,20 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		}
 		exit, out, _ := runOrphan(d, "--tasks-dir", tasks, "--fleet-sessions", "/dev/null")
 		gomega.Expect(exit).To(gomega.Equal(0))
-		gomega.Expect(out).To(gomega.BeEmpty())
+		gomega.Expect(out).To(gomega.ContainSubstring("free"))
+		gomega.Expect(out).NotTo(gomega.ContainSubstring("held"))
+	})
+	ginkgo.It("escapes JSON strings like Python and honours max-age-days 0", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		tasks := filepath.Join(dir, "tasks")
+		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
+		name := "A & <B> é.md"
+		gomega.Expect(os.WriteFile(filepath.Join(tasks, name), []byte("---\nstatus: in_progress\nclaude_session_id: cafebabe-1\n---\n"), 0o600)).To(gomega.Succeed())
+		d := deps("deadbeef 1m ago\n")
+		d.Now = func() time.Time { return time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC) }
+		exit, out, _ := runOrphan(d, "--tasks-dir", tasks, "--fleet-sessions", "/dev/null", "--json", "--max-age-days", "0")
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(out).To(gomega.ContainSubstring(`"task": "A & <B> \u00e9"`))
 	})
 	ginkgo.It("fails closed when the tasks directory cannot be read", func() {
 		notDir := filepath.Join(ginkgo.GinkgoT().TempDir(), "file.md")

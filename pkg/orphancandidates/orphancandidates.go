@@ -334,7 +334,7 @@ func Candidates(
 			continue
 		}
 		ageHours := now.Sub(info.ModTime()).Hours()
-		if ageHours > float64(maxAgeDays)*24 {
+		if maxAgeDays > 0 && ageHours > float64(maxAgeDays)*24 {
 			continue
 		}
 		sessionID := Field(block, "claude_session_id")
