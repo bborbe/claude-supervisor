@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -51,12 +52,22 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		}
 		return pkg.CloserFromTranscript(path)
 	}
+	// The vault-api task projection the closer lookup matches against, read ONCE
+	// per DefaultSources call and shared by every record. A read error yields nil
+	// rows, so every link answers "" and the gate stays open (fail-closed).
+	vaultAPI := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	var taskRowsOnce sync.Once
+	var taskRows []pkg.VaultAPIRow
+	loadTaskRows := func() []pkg.VaultAPIRow {
+		taskRowsOnce.Do(func() { taskRows = TaskStatusRows(ctx, vaultAPI) })
+		return taskRows
+	}
 	taskStatus := func(rec FeedRecord) string {
 		path, ok := ages.TranscriptPath(rec.SessionID)
 		if !ok {
 			return ""
 		}
-		return TaskStatusFromCloser(rec, func(FeedRecord) string { return pkg.LastCloser(path) }, vaultRoots())
+		return TaskStatusFromCloser(rec, func(FeedRecord) string { return pkg.LastCloser(path) }, loadTaskRows())
 	}
 
 	return Sources{
