@@ -300,32 +300,31 @@ func AddedEntries(before, after []string) []string {
 	return entries
 }
 
-// FrontmatterGoals returns the wikilinks in a page's frontmatter.
-func FrontmatterGoals(text string) []string {
-	lines := splitLines(text)
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return nil
-	}
-	var goals []string
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		if strings.Contains(line, "[[") {
-			for _, match := range goalLinkPattern.FindAllStringSubmatch(line, -1) {
-				goals = append(goals, strings.TrimSpace(match[1]))
+// GoalNamesFromRow turns the vault-api task row's `goals` entries into goal names:
+// each entry may be a `[[Name]]` wikilink (the page's own spelling) or a bare name.
+func GoalNamesFromRow(goals []string) []string {
+	names := make([]string, 0, len(goals))
+	for _, entry := range goals {
+		matches := goalLinkPattern.FindAllStringSubmatch(entry, -1)
+		if len(matches) == 0 {
+			if trimmed := strings.TrimSpace(entry); trimmed != "" {
+				names = append(names, trimmed)
 			}
+			continue
+		}
+		for _, match := range matches {
+			names = append(names, strings.TrimSpace(match[1]))
 		}
 	}
-	return goals
+	return names
 }
 
 // GoalLinks returns `Goal <box>` for every goal whose `# Tasks` line names this task
 // `— closes <box>`.
-func GoalLinks(vault, taskName, text string) []string {
+func GoalLinks(vault, taskName string, goals []string) []string {
 	var found []string
 	seen := map[string]bool{}
-	for _, goal := range FrontmatterGoals(text) {
+	for _, goal := range goals {
 		matches, _ := filepath.Glob(filepath.Join(vault, "*", globEscape(goal)+".md"))
 		for _, path := range matches {
 			for _, box := range goalBoxes(path, taskName) {

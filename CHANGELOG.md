@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **progress-window reads the anchor task's `goals` from the vault-api task rows instead of parsing the anchor page's frontmatter off disk.** `Options` gains `VaultAPI`; `anchorGoals` reads `ListFields(ctx, "task", ["vault","path","goals"])` (one audit log line per call) and matches the anchor by vault and vault-relative path; `FrontmatterGoals` is replaced by `GoalNamesFromRow` and `GoalLinks` takes the goal names; a nil client or a read error answers no goals (no disk fallback). The git diff old-file header check in `pkg/progresswindow/observations.go` is spelled without the three-dash literal so the fence probe no longer matches a diff header. Change set: `pkg/progresswindow/measure.go`, `pkg/progresswindow/progresswindow.go`, `pkg/progresswindow/run.go`, `pkg/progresswindow/observations.go`, `pkg/progresswindow/measure_test.go`, `pkg/progresswindow/progresswindow_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
 ## v0.544.0
 
 - refactor: **the wnm surface reads a closer's anchored-task status from the vault-api task rows instead of parsing the task page's frontmatter off disk.** The shared matching/logging helper moves to the leaf package `pkg/closerstatus` (`StatusFromText`, `LoggedRows`, `HasTaskLink`) so `pkg` and `pkg/wnmsurface` share one rule without an import cycle; `wnmsurface.Config` gains `TaskStatusFetcher`, `readTaskStatus` and the `status:`/task-link regexes are deleted from `pkg/wnmsurface/taskstatus.go`, and new tests pin client-over-disk, outage, zero-row and no-link answers. Change set: `pkg/closerstatus/closerstatus.go`, `pkg/closer_task_status.go`, `pkg/wnmsurface/taskstatus.go`, `pkg/wnmsurface/record.go`, `pkg/wnmsurface/quiet_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3

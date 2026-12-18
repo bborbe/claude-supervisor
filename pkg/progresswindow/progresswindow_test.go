@@ -99,15 +99,15 @@ var _ = ginkgo.Describe("progress-window helpers", func() {
 			"- new one\n  continuation", "- second entry"}))
 	})
 
-	ginkgo.It("reads frontmatter goals and goal links", func() {
+	ginkgo.It("reads row goals and goal links", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		goalDir := filepath.Join(vault, "24 Goals")
 		gomega.Expect(os.MkdirAll(goalDir, 0o755)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(filepath.Join(goalDir, "The Goal.md"),
 			[]byte("# Tasks\n\n- [ ] [[T]] — closes SC2: worker tier\n"), 0o644)).To(gomega.Succeed())
-		text := anchorText(nil, nil, nil, nil, nil)
-		gomega.Expect(progresswindow.FrontmatterGoals(text)).To(gomega.Equal([]string{"The Goal"}))
-		gomega.Expect(progresswindow.GoalLinks(vault, "T", text)).To(gomega.Equal([]string{"SC2"}))
+		goals := progresswindow.GoalNamesFromRow([]string{"'[[The Goal]]'"})
+		gomega.Expect(goals).To(gomega.Equal([]string{"The Goal"}))
+		gomega.Expect(progresswindow.GoalLinks(vault, "T", goals)).To(gomega.Equal([]string{"SC2"}))
 	})
 
 	ginkgo.It("reads scope paths and rules out movement under them", func() {
