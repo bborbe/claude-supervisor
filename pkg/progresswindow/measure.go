@@ -5,6 +5,7 @@
 package progresswindow
 
 import (
+	"context"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 	"time"
 
 	libtime "github.com/bborbe/time"
+	"github.com/golang/glog"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 var (
@@ -33,6 +37,9 @@ type Options struct {
 	Now      string
 	JSON     bool
 	Clock    libtime.CurrentDateTimeGetter
+	// VaultAPI answers the anchor task's `goals` list from the vault-api task
+	// projection. nil answers no goals (fail-closed, never a fabricated link).
+	VaultAPI pkg.VaultAPIClient
 }
 
 // Status is the registry status projection.
@@ -250,6 +257,44 @@ func showAt(vault *string, rev *string, rel string) *string {
 		return nil
 	}
 	return Show(*vault, *rev, rel)
+}
+
+// anchorGoals reads the anchor task's declared goals from the vault-api task
+// projection, matched by vault and vault-relative path. A nil client or a read
+// error answers nil — fail-closed, never a fabricated goal link.
+func anchorGoals(client pkg.VaultAPIClient, vaultPath, relPath string) []string {
+	if client == nil || relPath == "" {
+		return nil
+	}
+	ctx := context.Background()
+	start := time.Now()
+	rows, err := client.ListFields(ctx, "task", []string{"vault", "path", "goals"})
+	if err != nil {
+		// One audit line per boundary call — the failure branch.
+		glog.Warningf(
+			"vault-api list task rows fields=vault,path,goals rows=0 elapsed_ms=%d err=%v",
+			time.Since(start).Milliseconds(),
+			err,
+		)
+		return nil
+	}
+	glog.Infof(
+		"vault-api list task rows fields=vault,path,goals rows=%d elapsed_ms=%d",
+		len(rows),
+		time.Since(start).Milliseconds(),
+	)
+	wantVault := filepath.Base(vaultPath)
+	wantRel := filepath.ToSlash(relPath)
+	for _, row := range rows {
+		if filepath.ToSlash(row.Path) != wantRel {
+			continue
+		}
+		if row.Vault != "" && wantVault != "" && row.Vault != wantVault {
+			continue
+		}
+		return GoalNamesFromRow(row.Goals)
+	}
+	return nil
 }
 
 func endTextAt(vault, rel string, until time.Time, fresh bool, working string) *string {
@@ -652,7 +697,7 @@ func Measure(args Options) (*Report, error) {
 		ProgressLines(deref(anchor.startText)))
 	base := filepath.Base(report.Anchor)
 	taskName := strings.TrimSuffix(base, filepath.Ext(base))
-	toward := computeToward(moved, GoalLinks(anchor.vault, taskName, derefOr(anchor.endText, anchor.working)))
+	toward := computeToward(moved, GoalLinks(anchor.vault, taskName, anchorGoals(args.VaultAPI, anchor.vault, anchor.rel)))
 	var subtypePtr *string
 	if subtype != "" {
 		subtypePtr = &subtype
