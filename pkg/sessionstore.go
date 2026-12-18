@@ -52,6 +52,12 @@ type SessionRecord struct {
 	// the seibert root instead of the primary's. Empty on a record written before
 	// the field existed; such a record is found where it already lies.
 	Vault string `json:"vault,omitempty"`
+	// WrapperURL is the resolved wrapper base URL the session was launched with:
+	// the per-spawn env override, else the daemon's SUPERVISOR_WRAPPER_URL, else
+	// the daemon's own base URL (the one its MCP config hands the child). Empty on
+	// a record written before the field existed — a reader reports it as unknown
+	// rather than guessing.
+	WrapperURL string `json:"wrapper_url,omitempty"`
 	// ChildStartedAt is the child process's own start time, captured at spawn and
 	// preserved across adoption. A pid alone cannot identify a process — the
 	// kernel reuses it — so a successor compares this against the pid's current
@@ -80,6 +86,10 @@ type SessionRecord struct {
 	// already been answered: a successor that forgot it would leave the item
 	// unwritten with nothing to say it ever existed.
 	Inbox []InboxItem `json:"inbox,omitempty"`
+	// Multiplexer names the wrapper-owned PTY multiplexer this session runs
+	// under, with its socket and server pid. Nil for a headless stream-json
+	// child. When set, ChildPID is the multiplexer server pid.
+	Multiplexer *MultiplexerRecord `json:"multiplexer,omitempty"`
 	// RecordToken is the token this child's session-record writer authenticates
 	// with, persisted so a SUCCESSOR can post the child's final record.
 	//

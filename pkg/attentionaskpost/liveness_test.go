@@ -84,6 +84,7 @@ var _ = ginkgo.Describe("ListPayload", func() {
 		gomega.Expect(byID["s2"]["source"]).To(gomega.Equal("none"))
 		gomega.Expect(byID["s9"]["source"]).To(gomega.Equal("cluster"))
 		gomega.Expect(byID["s9"]["pid"]).To(gomega.BeNil())
+		gomega.Expect(byID["s1"]["formerNames"]).To(gomega.Equal([]any{}))
 	})
 
 	ginkgo.It("handles an empty identity and no live rows", func() {

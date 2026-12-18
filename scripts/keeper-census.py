@@ -13,7 +13,7 @@ before changing a rule here.
 ⚠️ The fleet round's own liveness is not re-read: the census is *run by* the round, so a
 stopped round runs no census.
 ⚠️ A page whose session is not live is `not-live`, never red — that is
-`worker-keepalive.py`'s population.
+the worker keep-alive's population.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -52,7 +53,19 @@ OWNER = _load("owner", "owner.py")
 GOALS = _load("goals_declaration", "goals-declaration.py")
 
 SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
-ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
+
+
+def _attention_ask_bin():
+    """The attention-ask client: $ATTENTION_ASK_BIN, PATH, then ~/.local/bin."""
+    override = os.environ.get("ATTENTION_ASK_BIN", "").strip()
+    if override:
+        return override
+    return shutil.which("attention-ask") or os.path.expanduser(
+        "~/.local/bin/attention-ask"
+    )
+
+
+ATTENTION_ASK = _attention_ask_bin()
 
 #: Where a keeper leg is declared: every `commands/steps/keepalive*.md`. Globbing is the point —
 #: a leg added in a new step file is picked up without editing this list. The round's keep-alive
@@ -61,11 +74,17 @@ ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 LEG_FILES = sorted(glob.glob(os.path.join(REPO, "commands", "steps", "keepalive*.md")))
 
 #: The branch token may be bare (`--branch topic`) or quoted (`"--branch", "topic"`).
+#: ⚠️ The WORKER leg is deliberately absent: it is compiled into the daemon
+#: (`pkg/worker_keepalive_decider.go`, wired in `main_keepalive.go`), so it cannot
+#: be missing from a leg file the way a script invocation can. It is reported
+#: True unconditionally below.
 LEG_PATTERNS = {
     "topic": re.compile(r"--branch[\"',\s]{0,12}topic"),
     "goal": re.compile(r"--branch[\"',\s]{0,12}goal"),
-    "worker": re.compile(r"worker-keepalive\.py"),
 }
+
+#: Every leg the census reports on, including the compiled one.
+LEG_NAMES = ("topic", "goal", "worker")
 
 #: Newest naming first; the satellite vaults still carry the pre-2026-09-13 layer names.
 TOPIC_DIRS = ("23 Topics", "22 Topics")
@@ -79,7 +98,7 @@ STATE_DIR = os.path.expanduser(
 )
 EPISODES = os.path.join(STATE_DIR, "episodes.json")
 
-#: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask.py`
+#: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask`
 #: REFUSES the post (the trap `fleet-keeper` documents).
 PRODUCER_ID = "keeper-census"
 
@@ -286,9 +305,11 @@ def legs(leg_file=None):
     """
     paths = [leg_file] if leg_file else LEG_FILES
     if not paths:
-        return {name: True for name in LEG_PATTERNS}
+        return {name: True for name in LEG_NAMES}
     text = "\n".join(_read(path) for path in paths)
-    return {name: bool(pattern.search(text)) for name, pattern in LEG_PATTERNS.items()}
+    state = {name: bool(pattern.search(text)) for name, pattern in LEG_PATTERNS.items()}
+    state["worker"] = True
+    return state
 
 
 def fleet_session():
@@ -303,8 +324,13 @@ def fleet_session():
 
 def notify(dedup_key, payload, options, context=""):
     """Post one attention card. Returns its item id, or `None` when the post failed."""
-    argv = [sys.executable, ATTENTION_ASK, "post",
-            "--producer-id", PRODUCER_ID, "--producer-kind", "manager",
+    # ⚠️ This is a cron script, not a manager session: `--producer-kind cron` is
+    # what makes attention-controller derive the card's delivery as
+    # `not_deliverable` instead of `failed` (the target `keeper-census` is not a
+    # session id) and keeps the answer from being held open waiting for a
+    # delivery arm that can never run.
+    argv = [ATTENTION_ASK, "post",
+            "--producer-id", PRODUCER_ID, "--producer-kind", "cron",
             "--dedup-key", dedup_key, "--payload", payload]
     if context:
         argv += ["--context", context]
@@ -479,7 +505,7 @@ def keepers_of(page, world):
             if verdict["owns"]:
                 claimants.append(f"goal mgr: {goal}")
             elif verdict["live"]:
-                # `worker-keepalive.py` defers whenever the goal manager's session is merely
+                # the worker keep-alive defers whenever the goal manager's session is merely
                 # LIVE, loop unread — so the fleet leg does not pick this worker up either.
                 # `docs/session-tiers.md` § Keep-alive names that as the standing gap.
                 deferred.append(f"{goal} [{verdict['cadence']}]")
@@ -549,7 +575,7 @@ def goal_rung_cannot(world):
     per-row state from `keepers_of()`, which for a goal page reads the DECLARING TOPICS (never
     the goal's own rung) and for a task page reads each declared goal's rung. A goal page whose
     own manager is SLEEPING or undecidable is invisible there — which is why this count exists:
-    it is the number `worker-keepalive.py` used to leave unowned with no line naming it.
+    it is the number the worker keep-alive used to leave unowned with no line naming it.
     """
     return sum(1 for (kind, name), page in world["by_name"].items()
                if kind == "goal" and page.get("status") == "in_progress"
@@ -606,7 +632,7 @@ def census(world):
             mismatches.append(f"session {sid} is recorded by pages of {len(kinds)} kinds: {named}")
 
     # A page recording a session the registry no longer holds is the population
-    # `worker-keepalive.py` resumes, and a real vault carries a hundred of them — printing
+    # the worker keep-alive resumes, and a real vault carries a hundred of them — printing
     # one line each would bury the red rows. The fixture that proves the join names its
     # session; a real vault gets the count and the first few.
     if len(stale) <= STALE_LIST_LIMIT:
@@ -656,7 +682,7 @@ def render(rows, mismatches, live_count, leg_state, vault, card=None, goal_canno
                    f"{', '.join(row['keepers']) or '—'}{detail}")
     if dead_hidden:
         out.append(f"      … and {dead_hidden} more page(s) whose session is not live "
-                   "(worker-keepalive.py's population — never counted red)")
+                   "(the worker keep-alive's population — never counted red)")
     for line in mismatches:
         out.append(f"MISMATCH {line}")
     if card:

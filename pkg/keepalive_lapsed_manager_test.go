@@ -228,6 +228,51 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 		gomega.Expect(records[0].SessionID).To(gomega.Equal("s1"))
 	})
 
+	// ⚠️ SC1: the whole defer → drain → restart chain in one test. Tick 1 hits a
+	// busy composer and defers (record written); tick 2 drains the record and logs
+	// `action=drain-pending result=restarted id=<uuid>`. Removing the defer branch
+	// fails at tick 1; removing the drain fails at tick 2.
+	ginkgo.It("drives a busy composer from deferred through drain to restarted", func() {
+		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
+		now := libtime.NewCurrentDateTime()
+		procedure := &LapsedManagerProcedure{
+			Decide: func(context.Context) (LapsedManagerDecision, error) {
+				return LapsedManagerDecision{Verdict: "restart", SessionID: "s1", Vault: "v", Name: "n", Branch: "topic"}, nil
+			},
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
+			Act: func(context.Context, string, LapsedManagerDecision) error {
+				return &ComposerBusyError{Detail: "pane 9 showed no empty composer within 8s"}
+			},
+			Pending: store,
+			Now:     now,
+		}
+
+		// Tick 1: busy composer → deferred + restart-deferral record written.
+		effect, err := procedure.Run(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultDeferred))
+		gomega.Expect(effect.Reason).To(gomega.Equal("composer-busy"))
+		records, listErr := store.List(ctx)
+		gomega.Expect(listErr).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(records[0].Kind).To(gomega.Equal(PendingKindRestartDeferral))
+
+		// Tick 2: the drain re-attempts the restart, logs drain-pending, removes the record.
+		var lines []string
+		restarted, drainErr := DrainRestartDeferrals(ctx, store,
+			func(context.Context, PendingRecord) error { return nil },
+			DefaultPendingRecordMaxAge, now, func(line string) { lines = append(lines, line) })
+		gomega.Expect(drainErr).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(restarted).To(gomega.Equal(1))
+		joined := strings.Join(lines, "\n")
+		gomega.Expect(joined).To(gomega.ContainSubstring("action=drain-pending"))
+		gomega.Expect(joined).To(gomega.ContainSubstring("result=restarted"))
+		gomega.Expect(joined).To(gomega.ContainSubstring("id=s1"))
+		records, listErr = store.List(ctx)
+		gomega.Expect(listErr).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(records).To(gomega.BeEmpty())
+	})
+
 	// The drain half: a re-attempted restart that succeeds logs the store-path line
 	// SC2 reads and removes the record; a still-busy composer keeps it, refreshed.
 	ginkgo.It("drains a restart deferral, logging drain-pending and removing the record", func() {

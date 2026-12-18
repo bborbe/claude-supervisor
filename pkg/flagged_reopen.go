@@ -46,7 +46,7 @@ type FlaggedReopenSupervisor interface {
 //
 // ⚠️ This is the case liveness cannot resolve. A finished turn files a terminal
 // ledger row, the heartbeat poster then stops stamping the session (by design),
-// and the registry still shows the pid alive — so `session-liveness.py` answers
+// and the registry still shows the pid alive — so `liveness-oracle.py` answers
 // UNKNOWN, never ABSENT, and `decision` skips the row as `not-absent` until a
 // restart kills the child. Only this process can tell that child is idle, because
 // it reads the child's own event stream.
@@ -390,8 +390,7 @@ const readinessBelowBarStrict = "- score < 7: post the card, then STOP. Do NOT r
 	"requires.\n\n" +
 	"Post the card with exactly this command, substituting the row's slug and the score " +
 	"and gaps the probe named:\n" +
-	"  python3 ~/.claude/plugins/marketplaces/claude-supervisor/scripts/attention-ask.py " +
-	"post --dedup-key readiness-<row-slug> --payload '<score>/10 — <gaps>'\n\n"
+	"  attention-ask post --dedup-key readiness-<row-slug> --payload '<score>/10 — <gaps>'\n\n"
 
 // readinessBelowBarFlagged is the below-the-bar arm for an OPERATOR-FLAGGED row:
 // carry the gaps as the first step and run the command.

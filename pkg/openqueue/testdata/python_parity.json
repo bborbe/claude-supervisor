@@ -1,0 +1,770 @@
+{
+  "now": "2026-10-30T12:00:00+00:00",
+  "collect": {
+    "rows": [
+      {
+        "name": "Flag Yes Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 380,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Wait Moved On",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 360,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Wait Expired",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 350,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Wait Session Bound",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 340,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Wait Answered",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 330,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Defer Bare",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 290,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Defer Past",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 270,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Blocked Empty",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 240,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Blocked Met",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 220,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Topic Stopped Flagged",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 170,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Goal Stopped Flagged",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 150,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Reflagged Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 130,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Todo Flagged",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 110,
+        "manager": null,
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "High Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 100,
+        "manager": "Goal Alpha Goal Manager",
+        "flagged": true,
+        "priority": 1
+      },
+      {
+        "name": "Quoted Flag Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 75,
+        "manager": null,
+        "flagged": false,
+        "priority": 1
+      },
+      {
+        "name": "Bare Flag Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 70,
+        "manager": null,
+        "flagged": false,
+        "priority": 1
+      },
+      {
+        "name": "Agent Flag Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 60,
+        "manager": null,
+        "flagged": false,
+        "priority": 1
+      },
+      {
+        "name": "Unflagged Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 50,
+        "manager": null,
+        "flagged": false,
+        "priority": 1
+      },
+      {
+        "name": "Mid Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 200,
+        "manager": null,
+        "flagged": true,
+        "priority": 2
+      },
+      {
+        "name": "Low Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 300,
+        "manager": null,
+        "flagged": true,
+        "priority": 3
+      },
+      {
+        "name": "Quoted Name's Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 410,
+        "manager": null,
+        "flagged": true,
+        "priority": 4
+      },
+      {
+        "name": "Odd Name $ Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 400,
+        "manager": null,
+        "flagged": true,
+        "priority": 4
+      },
+      {
+        "name": "No Priority Row",
+        "approved_at": "2026-10-01T09:00:00+00:00",
+        "age_seconds": 900,
+        "manager": null,
+        "flagged": true,
+        "priority": null
+      }
+    ],
+    "skipped": [
+      {
+        "name": "Todo Unflagged",
+        "reason": "waiting approval"
+      },
+      {
+        "name": "Stopped Row",
+        "reason": "stopped"
+      },
+      {
+        "name": "Stopped After Flag Row",
+        "reason": "stopped"
+      },
+      {
+        "name": "Goal Stopped Plain",
+        "reason": "subject stood down"
+      },
+      {
+        "name": "Topic Stopped Plain",
+        "reason": "subject stood down"
+      },
+      {
+        "name": "Topic Direct Plain",
+        "reason": "subject stood down"
+      },
+      {
+        "name": "Managed By Stopped",
+        "reason": "subject stood down"
+      },
+      {
+        "name": "Under Collision",
+        "reason": "subject stood down"
+      },
+      {
+        "name": "Blocked Unmet",
+        "reason": "blocked"
+      },
+      {
+        "name": "Blocked Aborted",
+        "reason": "blocked"
+      },
+      {
+        "name": "Blocked Block List",
+        "reason": "blocked"
+      },
+      {
+        "name": "Defer Future",
+        "reason": "deferred"
+      },
+      {
+        "name": "Defer Invalid",
+        "reason": "deferred"
+      },
+      {
+        "name": "Wait External",
+        "reason": "waiting-external"
+      },
+      {
+        "name": "Wait Operator",
+        "reason": "waiting-operator"
+      },
+      {
+        "name": "Wait Metrics Only",
+        "reason": "waiting-external"
+      },
+      {
+        "name": "Missing Row",
+        "reason": "unreadable task file"
+      }
+    ],
+    "stderr": "open-queue: defer_date 'not-a-date' is not an ISO date or datetime \u2014 treating as deferred\n"
+  },
+  "selections": [
+    {
+      "label": "cap-3",
+      "live": 0,
+      "target": 3,
+      "opened": [
+        {
+          "name": "Flag Yes Row",
+          "approved_at": "2026-10-01T09:00:00+00:00",
+          "age_seconds": 380,
+          "manager": null,
+          "flagged": true,
+          "priority": 1
+        },
+        {
+          "name": "Wait Moved On",
+          "approved_at": "2026-10-01T09:00:00+00:00",
+          "age_seconds": 360,
+          "manager": null,
+          "flagged": true,
+          "priority": 1
+        },
+        {
+          "name": "Wait Expired",
+          "approved_at": "2026-10-01T09:00:00+00:00",
+          "age_seconds": 350,
+          "manager": null,
+          "flagged": true,
+          "priority": 1
+        }
+      ],
+      "skipped": [
+        {
+          "name": "Wait Session Bound",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Answered",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Bare",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Past",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Empty",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Met",
+          "reason": "capacity"
+        },
+        {
+          "name": "Topic Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Goal Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Reflagged Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Todo Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "High Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Mid Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Low Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Name's Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Odd Name $ Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "No Priority Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Bare Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Agent Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Unflagged Row",
+          "reason": "not flagged"
+        }
+      ],
+      "render": "open-queue: selected 3 (workers 0/3)\n  1. Flag Yes Row \u2014 flagged \u00b7 priority 1\n  2. Wait Moved On \u2014 flagged \u00b7 priority 1\n  3. Wait Expired \u2014 flagged \u00b7 priority 1\n  skipped: 20 \u2014 16 capacity \u00b7 4 not flagged"
+    },
+    {
+      "label": "cap-full",
+      "live": 30,
+      "target": 30,
+      "opened": [],
+      "skipped": [
+        {
+          "name": "Flag Yes Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Moved On",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Expired",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Session Bound",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Answered",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Bare",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Past",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Empty",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Met",
+          "reason": "capacity"
+        },
+        {
+          "name": "Topic Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Goal Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Reflagged Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Todo Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "High Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Mid Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Low Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Name's Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Odd Name $ Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "No Priority Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Bare Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Agent Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Unflagged Row",
+          "reason": "not flagged"
+        }
+      ],
+      "render": "open-queue: no free slots \u2014 selected 0 (workers 30/30)"
+    },
+    {
+      "label": "unlimited",
+      "live": 99,
+      "target": null,
+      "opened": [],
+      "skipped": [
+        {
+          "name": "Flag Yes Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Moved On",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Expired",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Session Bound",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Answered",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Bare",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Past",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Empty",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Met",
+          "reason": "capacity"
+        },
+        {
+          "name": "Topic Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Goal Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Reflagged Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Todo Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "High Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Mid Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Low Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Name's Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Odd Name $ Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "No Priority Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Bare Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Agent Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Unflagged Row",
+          "reason": "not flagged"
+        }
+      ],
+      "render": "open-queue: target unlimited \u2014 selected 0 (workers unlimited)"
+    },
+    {
+      "label": "one-free",
+      "live": 29,
+      "target": 30,
+      "opened": [
+        {
+          "name": "Flag Yes Row",
+          "approved_at": "2026-10-01T09:00:00+00:00",
+          "age_seconds": 380,
+          "manager": null,
+          "flagged": true,
+          "priority": 1
+        }
+      ],
+      "skipped": [
+        {
+          "name": "Wait Moved On",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Expired",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Session Bound",
+          "reason": "capacity"
+        },
+        {
+          "name": "Wait Answered",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Bare",
+          "reason": "capacity"
+        },
+        {
+          "name": "Defer Past",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Empty",
+          "reason": "capacity"
+        },
+        {
+          "name": "Blocked Met",
+          "reason": "capacity"
+        },
+        {
+          "name": "Topic Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Goal Stopped Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "Reflagged Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Todo Flagged",
+          "reason": "capacity"
+        },
+        {
+          "name": "High Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Mid Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Low Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Name's Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Odd Name $ Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "No Priority Row",
+          "reason": "capacity"
+        },
+        {
+          "name": "Quoted Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Bare Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Agent Flag Row",
+          "reason": "not flagged"
+        },
+        {
+          "name": "Unflagged Row",
+          "reason": "not flagged"
+        }
+      ],
+      "render": "open-queue: selected 1 (workers 29/30)\n  1. Flag Yes Row \u2014 flagged \u00b7 priority 1\n  skipped: 22 \u2014 18 capacity \u00b7 4 not flagged"
+    }
+  ],
+  "main": [
+    {
+      "args": [
+        "--tasks-dir",
+        "testdata/vault/25 Tasks",
+        "--now",
+        "2026-10-30T12:00:00+00:00",
+        "--json",
+        "--vault",
+        "private-personal"
+      ],
+      "live": "0",
+      "target": "3",
+      "stdout": "{\n  \"selected\": [\n    {\n      \"name\": \"Flag Yes Row\",\n      \"action\": \"/supervisor:open 'Flag Yes Row' --task --vault private-personal\"\n    },\n    {\n      \"name\": \"Wait Moved On\",\n      \"action\": \"/supervisor:open 'Wait Moved On' --task --vault private-personal\"\n    },\n    {\n      \"name\": \"Wait Expired\",\n      \"action\": \"/supervisor:open 'Wait Expired' --task --vault private-personal\"\n    }\n  ],\n  \"skipped\": [\n    {\n      \"name\": \"Todo Unflagged\",\n      \"reason\": \"waiting approval\"\n    },\n    {\n      \"name\": \"Stopped Row\",\n      \"reason\": \"stopped\"\n    },\n    {\n      \"name\": \"Stopped After Flag Row\",\n      \"reason\": \"stopped\"\n    },\n    {\n      \"name\": \"Goal Stopped Plain\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Topic Stopped Plain\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Topic Direct Plain\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Managed By Stopped\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Under Collision\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Blocked Unmet\",\n      \"reason\": \"blocked\"\n    },\n    {\n      \"name\": \"Blocked Aborted\",\n      \"reason\": \"blocked\"\n    },\n    {\n      \"name\": \"Blocked Block List\",\n      \"reason\": \"blocked\"\n    },\n    {\n      \"name\": \"Defer Future\",\n      \"reason\": \"deferred\"\n    },\n    {\n      \"name\": \"Defer Invalid\",\n      \"reason\": \"deferred\"\n    },\n    {\n      \"name\": \"Wait External\",\n      \"reason\": \"waiting-external\"\n    },\n    {\n      \"name\": \"Wait Operator\",\n      \"reason\": \"waiting-operator\"\n    },\n    {\n      \"name\": \"Wait Metrics Only\",\n      \"reason\": \"waiting-external\"\n    },\n    {\n      \"name\": \"Missing Row\",\n      \"reason\": \"unreadable task file\"\n    },\n    {\n      \"name\": \"Wait Session Bound\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Wait Answered\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Defer Bare\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Defer Past\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Blocked Empty\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Blocked Met\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Topic Stopped Flagged\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Goal Stopped Flagged\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Reflagged Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Todo Flagged\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"High Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Mid Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Low Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Quoted Name's Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Odd Name $ Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"No Priority Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Quoted Flag Row\",\n      \"reason\": \"not flagged\"\n    },\n    {\n      \"name\": \"Bare Flag Row\",\n      \"reason\": \"not flagged\"\n    },\n    {\n      \"name\": \"Agent Flag Row\",\n      \"reason\": \"not flagged\"\n    },\n    {\n      \"name\": \"Unflagged Row\",\n      \"reason\": \"not flagged\"\n    }\n  ],\n  \"live\": 0,\n  \"target\": 3,\n  \"render\": \"open-queue: selected 3 (workers 0/3)\\n  1. Flag Yes Row \\u2014 flagged \\u00b7 priority 1\\n  2. Wait Moved On \\u2014 flagged \\u00b7 priority 1\\n  3. Wait Expired \\u2014 flagged \\u00b7 priority 1\\n  skipped: 37 \\u2014 3 blocked \\u00b7 16 capacity \\u00b7 2 deferred \\u00b7 4 not flagged \\u00b7 2 stopped \\u00b7 5 subject stood down \\u00b7 1 unreadable task file \\u00b7 1 waiting approval \\u00b7 2 waiting-external \\u00b7 1 waiting-operator\"\n}\n",
+      "stderr": "open-queue: defer_date 'not-a-date' is not an ISO date or datetime \u2014 treating as deferred\n",
+      "exit": 0
+    },
+    {
+      "args": [
+        "--tasks-dir",
+        "testdata/vault/25 Tasks",
+        "--now",
+        "2026-10-30T12:00:00+00:00"
+      ],
+      "live": "0",
+      "target": "3",
+      "stdout": "open-queue: selected 3 (workers 0/3)\n  1. Flag Yes Row \u2014 flagged \u00b7 priority 1\n  2. Wait Moved On \u2014 flagged \u00b7 priority 1\n  3. Wait Expired \u2014 flagged \u00b7 priority 1\n  skipped: 37 \u2014 3 blocked \u00b7 16 capacity \u00b7 2 deferred \u00b7 4 not flagged \u00b7 2 stopped \u00b7 5 subject stood down \u00b7 1 unreadable task file \u00b7 1 waiting approval \u00b7 2 waiting-external \u00b7 1 waiting-operator\n",
+      "stderr": "open-queue: defer_date 'not-a-date' is not an ISO date or datetime \u2014 treating as deferred\n",
+      "exit": 0
+    },
+    {
+      "args": [
+        "--tasks-dir",
+        "testdata/vault/25 Tasks",
+        "--now",
+        "2026-10-30T12:00:00+00:00"
+      ],
+      "live": "30",
+      "target": "30",
+      "stdout": "open-queue: no free slots \u2014 selected 0 (workers 30/30)\n",
+      "stderr": "open-queue: defer_date 'not-a-date' is not an ISO date or datetime \u2014 treating as deferred\n",
+      "exit": 0
+    },
+    {
+      "args": [
+        "--tasks-dir",
+        "testdata/vault/25 Tasks",
+        "--now",
+        "2026-10-30T12:00:00+00:00"
+      ],
+      "live": "5",
+      "target": "unlimited",
+      "stdout": "open-queue: target unlimited \u2014 selected 0 (workers unlimited)\n",
+      "stderr": "open-queue: defer_date 'not-a-date' is not an ISO date or datetime \u2014 treating as deferred\n",
+      "exit": 0
+    },
+    {
+      "args": [
+        "--tasks-dir",
+        "testdata/vault/25 Tasks",
+        "--now",
+        "2026-10-30T12:00:00+00:00",
+        "--json",
+        "--vault",
+        "my vault"
+      ],
+      "live": "0",
+      "target": "1",
+      "stdout": "{\n  \"selected\": [\n    {\n      \"name\": \"Flag Yes Row\",\n      \"action\": \"/supervisor:open 'Flag Yes Row' --task --vault 'my vault'\"\n    }\n  ],\n  \"skipped\": [\n    {\n      \"name\": \"Todo Unflagged\",\n      \"reason\": \"waiting approval\"\n    },\n    {\n      \"name\": \"Stopped Row\",\n      \"reason\": \"stopped\"\n    },\n    {\n      \"name\": \"Stopped After Flag Row\",\n      \"reason\": \"stopped\"\n    },\n    {\n      \"name\": \"Goal Stopped Plain\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Topic Stopped Plain\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Topic Direct Plain\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Managed By Stopped\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Under Collision\",\n      \"reason\": \"subject stood down\"\n    },\n    {\n      \"name\": \"Blocked Unmet\",\n      \"reason\": \"blocked\"\n    },\n    {\n      \"name\": \"Blocked Aborted\",\n      \"reason\": \"blocked\"\n    },\n    {\n      \"name\": \"Blocked Block List\",\n      \"reason\": \"blocked\"\n    },\n    {\n      \"name\": \"Defer Future\",\n      \"reason\": \"deferred\"\n    },\n    {\n      \"name\": \"Defer Invalid\",\n      \"reason\": \"deferred\"\n    },\n    {\n      \"name\": \"Wait External\",\n      \"reason\": \"waiting-external\"\n    },\n    {\n      \"name\": \"Wait Operator\",\n      \"reason\": \"waiting-operator\"\n    },\n    {\n      \"name\": \"Wait Metrics Only\",\n      \"reason\": \"waiting-external\"\n    },\n    {\n      \"name\": \"Missing Row\",\n      \"reason\": \"unreadable task file\"\n    },\n    {\n      \"name\": \"Wait Moved On\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Wait Expired\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Wait Session Bound\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Wait Answered\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Defer Bare\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Defer Past\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Blocked Empty\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Blocked Met\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Topic Stopped Flagged\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Goal Stopped Flagged\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Reflagged Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Todo Flagged\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"High Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Mid Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Low Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Quoted Name's Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Odd Name $ Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"No Priority Row\",\n      \"reason\": \"capacity\"\n    },\n    {\n      \"name\": \"Quoted Flag Row\",\n      \"reason\": \"not flagged\"\n    },\n    {\n      \"name\": \"Bare Flag Row\",\n      \"reason\": \"not flagged\"\n    },\n    {\n      \"name\": \"Agent Flag Row\",\n      \"reason\": \"not flagged\"\n    },\n    {\n      \"name\": \"Unflagged Row\",\n      \"reason\": \"not flagged\"\n    }\n  ],\n  \"live\": 0,\n  \"target\": 1,\n  \"render\": \"open-queue: selected 1 (workers 0/1)\\n  1. Flag Yes Row \\u2014 flagged \\u00b7 priority 1\\n  skipped: 39 \\u2014 3 blocked \\u00b7 18 capacity \\u00b7 2 deferred \\u00b7 4 not flagged \\u00b7 2 stopped \\u00b7 5 subject stood down \\u00b7 1 unreadable task file \\u00b7 1 waiting approval \\u00b7 2 waiting-external \\u00b7 1 waiting-operator\"\n}\n",
+      "stderr": "open-queue: defer_date 'not-a-date' is not an ISO date or datetime \u2014 treating as deferred\n",
+      "exit": 0
+    },
+    {
+      "args": [
+        "--tasks-dir",
+        "testdata/vault/25 Tasks/nonexistent"
+      ],
+      "live": "0",
+      "target": "3",
+      "stdout": "open-queue: unknown\n",
+      "stderr": "\u274c tasks dir not found: testdata/vault/25 Tasks/nonexistent\n",
+      "exit": 2
+    }
+  ]
+}

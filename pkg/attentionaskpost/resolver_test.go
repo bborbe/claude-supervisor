@@ -82,4 +82,39 @@ var _ = ginkgo.Describe("ResolveForSession", func() {
 		result := attentionaskpost.ResolveForSession("sess-1", root)
 		gomega.Expect(result.Status).To(gomega.Equal(attentionaskpost.StatusAccepted))
 	})
+
+	ginkgo.It("returns scan-failed when a task directory is unreadable", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		write(filepath.Join(dir, "My Task.md"), "---\nclaude_session_id: sess-1\nstatus: in_progress\n---\nbody\n")
+		gomega.Expect(os.Chmod(dir, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(dir, 0o755) }()
+		result := attentionaskpost.ResolveForSession("sess-1", root)
+		gomega.Expect(result.Status).To(gomega.Equal(attentionaskpost.StatusScanFailed))
+	})
+
+	ginkgo.It("returns unresolvable when a decision directory is unreadable", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		write(filepath.Join(root, "private-personal", "25 Tasks", "My Task.md"),
+			"---\nclaude_session_id: sess-1\nstatus: in_progress\n---\nbody\n")
+		dir := filepath.Join(root, "private-personal", "40 Decisions")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(dir, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(dir, 0o755) }()
+		result := attentionaskpost.Resolve(filepath.Join(root, "private-personal", "25 Tasks", "My Task.md"), root)
+		gomega.Expect(result.Status).To(gomega.Equal(attentionaskpost.StatusUnresolvable))
+	})
+
+	ginkgo.It("defaults to the vault root under HOME when root is empty", func() {
+		home := ginkgo.GinkgoT().TempDir()
+		write(filepath.Join(home, "Documents", "Obsidian", "private-personal", "25 Tasks", "My Task.md"),
+			"---\nclaude_session_id: sess-1\nstatus: in_progress\n---\nbody\n")
+		gomega.Expect(os.Setenv("HOME", home)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("HOME") }()
+		path, err := attentionaskpost.FindTaskBySession("sess-1", "")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(path).To(gomega.ContainSubstring("My Task.md"))
+		result := attentionaskpost.Resolve(filepath.Join(home, "Documents", "Obsidian", "private-personal", "25 Tasks", "My Task.md"), "")
+		gomega.Expect(result.Status).To(gomega.Equal(attentionaskpost.StatusNone))
+	})
 })

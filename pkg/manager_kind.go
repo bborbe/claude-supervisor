@@ -55,7 +55,7 @@ var ManagerKinds = []string{
 const FleetManagerLabel = "Fleet Manager"
 
 // The subject directories, in the order the classifier reads them. They mirror
-// `TOPIC_SUBDIRS` / `GOAL_SUBDIRS` in the node's `scripts/fleet-board.py`; the
+// `TOPIC_SUBDIRS` / `GOAL_SUBDIRS` in the node's Python board script; the
 // two are a hand-kept pair.
 var (
 	topicDirs = []string{"23 Topics"}

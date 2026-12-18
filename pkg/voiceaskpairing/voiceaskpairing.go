@@ -6,7 +6,7 @@
 // board.
 //
 // Every question spoken to the operator through `mcp__tts__say` must also be an
-// attention-board card (`attention-ask.py post`). A voice-only ask is lost the
+// attention-board card (`attention-ask post`). A voice-only ask is lost the
 // moment the operator is away from audio; the board is the durable inbox.
 //
 // The rule, in one place:
@@ -18,7 +18,7 @@
 //     No verb list: verbs ("approve", "pick") appear in statements as often as in
 //     questions, so they add false positives without catching anything `?` misses.
 //   - **Paired** means the same transcript holds a Bash `tool_use` running
-//     `attention-ask.py post` (or `post-batch`) within PairWindow seconds of the
+//     `attention-ask post` (or `post-batch`) within PairWindow seconds of the
 //     say, before or after — posting first and voicing second is just as good.
 //
 // It reports, it never enforces: nothing here blocks a `say`.
@@ -88,7 +88,7 @@ func IsQuestion(text string) bool {
 // IsPost reports whether a Bash command is an attention-card posting. `post-batch`
 // counts; `poll` does not.
 func IsPost(command string) bool {
-	return strings.Contains(command, "attention-ask.py") && strings.Contains(command, " post")
+	return strings.Contains(command, "attention-ask") && strings.Contains(command, " post")
 }
 
 // Scan returns the questions and the unpaired questions of one transcript.
@@ -130,7 +130,7 @@ func scanRecords(path string) (says []Say, posts []*float64) {
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		// The Python prefilters on the substring, so a line carrying neither marker is
 		// never parsed. Keeping the filter keeps the port's cost identical.
-		if strings.Contains(line, "mcp__tts__say") || strings.Contains(line, "attention-ask.py") {
+		if strings.Contains(line, "mcp__tts__say") || strings.Contains(line, "attention-ask") {
 			rowSays, rowPosts := parseRecord(line)
 			says = append(says, rowSays...)
 			posts = append(posts, rowPosts...)

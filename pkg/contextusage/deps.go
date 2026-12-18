@@ -26,7 +26,7 @@ func LiveSessions(registryDir string) map[string]bool {
 
 // LivePanes adapts `wnmsurface.WeztermPanes` to the report's contract.
 //
-// ⚠️ **`nil` on a failed query, not an empty set** — the same distinction: a `wezterm cli
+// ⚠️ **`nil` on a failed query, not an empty set** — the same distinction: a failed pane
 // list` that errored cannot prove a pane is gone, so the report renders `?` rather than
 // `—` with `phantom`.
 func LivePanes(ctx context.Context) map[string]bool {

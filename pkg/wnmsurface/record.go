@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package wnmsurface ports the functions `scripts/fleet-board.py` calls directly
+// Package wnmsurface ports the functions the Python board script calls directly
 // from `scripts/who-needs-me.py`.
 //
 // This is a different dependency from the eight `_load(...)` reader modules those
@@ -11,12 +11,14 @@
 // counterpart and is proved against goldens captured from that counterpart, never
 // from Go output. The capture harness itself (`testdata/wnmsurface/capture.py`)
 // lands with the `WeztermPanes` chunk, because it reads that chunk's committed
-// `wezterm cli list` listing.
+// pane list listing.
 package wnmsurface
 
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/bborbe/claude-supervisor/pkg/closerstatus"
 )
 
 // Record is one attention row, in the shape who-needs-me classifies.
@@ -118,9 +120,13 @@ type Config struct {
 	ProjectsDir string
 	// ObsidianRoot holds one directory per vault.
 	ObsidianRoot string
+	// TaskStatusFetcher reads the vault-api task projection the closer lookup
+	// matches against. nil (or a read error) resolves every link to "not found",
+	// which keeps the record an open gate rather than suppressing it.
+	TaskStatusFetcher closerstatus.Fetcher
 }
 
-// Pane is one entry of `wezterm cli list --format json`.
+// Pane is one entry of the pane list.
 type Pane struct {
 	PaneID int    `json:"pane_id"`
 	TabID  int    `json:"tab_id"`

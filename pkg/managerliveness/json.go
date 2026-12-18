@@ -75,17 +75,14 @@ func (r *Runner) jsonState(ctx context.Context, opts *options, now float64) int 
 		view.Subject = subject
 		view.Branch = branch
 		deferEpoch, _ := subjectDeferDate(subject, opts.vault, branch)
-		st, detail := r.classify(ctx, slugValue, now, deferEpoch)
+		view.Stopped = branch != "fleet" && subjectPageRunningFalse(subject, opts.vault, branch)
+		st, detail := r.classify(ctx, slugValue, now, deferEpoch, view.Stopped)
 		view.State, view.Detail = st, detail
 	} else {
-		st, detail := r.classify(ctx, slugValue, now, nil)
+		st, detail := r.classify(ctx, slugValue, now, nil, false)
 		view.State, view.Detail = st, detail
 	}
 	view.Slug = slugValue
-	if marker, _ := r.resolve(slugValue, "stopped"); exists(marker) {
-		view.Stopped = true
-		view.Marker = marker
-	}
 	if period, ok := r.observedPeriod(ctx, slugValue); ok {
 		view.Period = period
 		view.PeriodOK = true

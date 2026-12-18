@@ -26,7 +26,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
   boundary violation the split forbids.
 - **Never widen the declared membership.** A goal the caller did not pass you is not yours
   to add, however much it looks like it belongs.
-- **Never probe liveness.** `session-liveness.py` is the caller's read, and the verdicts
+- **Never probe liveness.** `liveness-oracle.py` is the caller's read, and the verdicts
   arrive as an input. A subagent inherits the caller's ancestor chain, so a probe here would
   read a false empty for the caller's own session.
 - **Never act.** No spawning, no resuming, no messaging, no TTS, no nudging.
@@ -50,15 +50,15 @@ file reaches you, it is a caller bug — say so and render no row for it.
    4. **`timestamp`** — the wall-clock string for a tick marker, supplied by the caller.
       **You must not read the clock yourself.**
    5. **The manager verdicts**, as `<topic> → LIVE | ABSENT | UNKNOWN`, from the caller's
-      `session-liveness.py --check` over the **topic page's** `claude_session_id`.
+      `liveness-oracle.py --check` over the **topic page's** `claude_session_id`.
       ⚠️ **Goal managers exist and are an ownership source (2026-11-28), but this slot carries
       only the TOPIC manager's verdict.** A goal's own manager is resolved per goal by
-      `takeover-leg.py` at the act leg, never by a blanket probe here — so a goal page's
+      `claude-wrapper takeover-leg` at the act leg, never by a blanket probe here — so a goal page's
       `claude_session_id` is not probed in this step.
    6. **The cadence verdicts**, as `<topic> → OK | WORKING | LAPSED | IDLE | STALE | STOPPED | SLEEPING | UNARMED | INVALID | WRONG-BRANCH`, from the
       caller's `manager-liveness --state --subject <topic> --branch topic --vault <vault-root>`.
       ⚠️ **This slot carries the TOPIC manager's cadence only.** A goal manager's cadence is
-      its own, read by the takeover gate per goal (`takeover-leg.py`) at the act leg — not by
+      its own, read by the takeover gate per goal (`claude-wrapper takeover-leg`) at the act leg — not by
       this loop reading.
       ⚠️ **The record carries a WORK SIGNAL alongside round cadence, and `IDLE` is its verdict.**
       `--state`'s detail carries `work=<seconds>s` — the age of the manager's own transcript,
@@ -121,7 +121,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
 
 4. **Count the goals.** The topic tier has no per-goal slot and no N cap: the topic manager
    drives every goal it declares, so print `<n> goals` and, once, whether the topic manager is
-   live. A goal's own manager is resolved per goal by `takeover-leg.py` at the act leg.
+   live. A goal's own manager is resolved per goal by `claude-wrapper takeover-leg` at the act leg.
    ⚠️ **The old N = 3 per-goal slot cap is retired** — do not print it.
 
 5. **Render the table** with `claude-wrapper box-table`, whose stdin contract is
@@ -129,7 +129,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
    frame, columns, widths and icons.** Never hand-draw the box.
 
    **Manager cell** — the **topic manager**, the same on every row (this slot carries the topic
-   tier's manager only; a goal's own manager is resolved per goal by `takeover-leg.py`). The
+   tier's manager only; a goal's own manager is resolved per goal by `claude-wrapper takeover-leg`). The
    delimiter is the liveness verdict: `[<sid8>]` live, `(<sid8>)` not live, `—`
    no id recorded, `UNVERIFIED` when the probe could not decide. The word after it is the
    topic's cadence (`OK` / `WORKING` / `LAPSED` / `IDLE` / `STALE` / `STOPPED` / `SLEEPING` /

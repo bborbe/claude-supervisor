@@ -105,6 +105,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -166,7 +167,7 @@ CARD_HANDLE_RE = re.compile(
 # store mints lowercase hex, and a run with no a–f letter is overwhelmingly a count.
 _HEX_LETTER_RE = re.compile(r"[a-f]", re.IGNORECASE)
 
-# `attention-ask.py` `STORE_ITEM_ID_LEN`: `poll` refuses any other length. ⚠️ The
+# `attention-ask` `STORE_ITEM_ID_LEN`: `poll` refuses any other length. ⚠️ The
 # predicate is "not pollable", never "not resolvable" — an 8-char prefix DOES resolve
 # through `attention-card-lookup.py`, so a resolvability test would pass the very input
 # this exists to refuse.
@@ -266,7 +267,7 @@ GATE_OR_HANDLE_RE = re.compile(r"^(?:approve|review|you run|pick)\b", re.IGNOREC
 # in its own turn, naming the offending option. It does NOT change the guard's decision.
 #
 # ⚠️ The VERB classification is NOT reimplemented here — it is LOADED from
-# `manager-menu-guard.py`'s `names_manager_owned_action`, the same predicate
+# `manager-menu-guard`'s `names_manager_owned_action`, the same predicate
 # `attention-log.py` loads, so the lint and the guard cannot drift. Only the `pick` option
 # PARSING is local: the closer line is the sole carrier of the menu, and the patterns mirror
 # `attention-log.py`'s `pick_options`.
@@ -276,32 +277,52 @@ _PICK_ITEM = re.compile(r"^(\d+)\.\s+(.+)$")
 _PICK_SEP = "·"
 _PICK_REC = re.compile(r"^(.*?)\s*\(recommended(?:\s*[—–-]\s*(.*?))?\)\s*$", re.I | re.S)
 
-# The guard module sits beside this script — a same-repo sibling, not a cache path.
-_MANAGER_GUARD_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "manager-menu-guard.py")
+#: The Go `manager-menu-guard` subcommand owns the predicate. An absolute default so a
+#: launchd job's minimal PATH resolves it; CLAUDE_WRAPPER_BIN overrides in tests.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 _guard_module = None
 _guard_loaded = False
 
 
-def _manager_guard():
-    """The canonical guard module, or `None` when it is not installed.
+def _manager_guard_query(args, payload=None):
+    proc = subprocess.run(
+        [CLAUDE_WRAPPER, "manager-menu-guard", *args],
+        input=None if payload is None else json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or "").strip() or "manager-menu-guard refused")
+    return json.loads(proc.stdout)
 
-    Import-safe: the guard's own side effects sit behind its `if __name__ == "__main__"`
-    block. Cached so a Stop hook pays the import once per process. Fail-OPEN by
-    construction — `None` makes the manager-owned check a no-op, so a missing module can
-    never block a turn.
+
+class _GoManagerGuard:
+    def __init__(self, verbs):
+        self.MANAGER_VERBS = verbs
+
+    def names_manager_owned_action(self, label, page_titles=()):
+        args = ["--check-labels"]
+        if page_titles:
+            args.append("--page-titles")
+        return _manager_guard_query(args, [label])[0]
+
+
+def _manager_guard():
+    """The canonical predicate, or `None` when the Go binary is not installed.
+
+    Cached so a Stop hook pays the query once per process. Fail-OPEN by construction —
+    `None` makes the manager-owned check a no-op, so a missing binary can never block a
+    turn.
     """
     global _guard_module, _guard_loaded
     if not _guard_loaded:
         _guard_loaded = True
         try:
-            spec = importlib.util.spec_from_file_location(
-                "manager_menu_guard", _MANAGER_GUARD_PATH)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                if hasattr(mod, "names_manager_owned_action"):
-                    _guard_module = mod
+            verbs = _manager_guard_query(["--manager-verbs"])
+            _guard_module = _GoManagerGuard(verbs)
         except Exception:
             _guard_module = None
     return _guard_module
@@ -350,8 +371,11 @@ def manager_owned_pick_option(body):
         label = rec.group(1).strip()
         if not label:
             return None
-        if guard.names_manager_owned_action(label):
-            return label
+        try:
+            if guard.names_manager_owned_action(label):
+                return label
+        except Exception:
+            return None
         if single:
             # The first marker is operator-only; a later marker is stripped by
             # `answer_options` and never reaches the guard.
@@ -563,8 +587,11 @@ DURABLE = (
     # The liveness arm needs BOTH halves — the probe name and a full uuid. An 8-char
     # prefix is not re-probeable (`commands/open.md` refuses one as `❌ TRUNCATED ID`),
     # and a uuid with no probe names nothing to re-run.
+    # ⚠️ `liveness-oracle.py` is the name the emitted re-check command uses since PR
+    # #1465 repointed `reap-line.py` / `closeline`; both names must match or a closer
+    # pairing a watcher with the emitted command reads as session-bound.
     ("liveness-probe", re.compile(
-        r"\bsession-liveness\.py\b[^\n]*?"
+        r"\b(?:session-liveness|liveness-oracle)\.py\b[^\n]*?"
         r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.IGNORECASE)),
     # The task-field arm is keyed to a KNOWN field name, never to "any trailing token":
     # `task get "<title>" prints execution` is a statement, not a field read, and a
@@ -1176,7 +1203,7 @@ def _absent_card_message(handles):
     return (
         f"closer-gate-lint: the closer names card {named}, which the attention store does "
         "not hold. An operator answering that id has nothing to answer, so the gate never "
-        "reaches anyone. Post the ask with `attention-ask.py post`, name the `ITEM_ID:` it "
+        "reaches anyone. Post the ask with `attention-ask post`, name the `ITEM_ID:` it "
         "prints, then end the turn.\n"
     )
 
@@ -1200,7 +1227,7 @@ def _handle_message(handles):
     named = ", ".join(f"`{h}`" for h in handles)
     return (
         f"closer-gate-lint: the closer names card handle {named}, which is not a full "
-        f"{STORE_ITEM_ID_LEN}-hex store item id — `attention-ask.py poll` refuses it, so "
+        f"{STORE_ITEM_ID_LEN}-hex store item id — `attention-ask poll` refuses it, so "
         "nobody can answer this gate through the store. Replace it with the full id from "
         "the post's `ITEM_ID:` line, then end the turn.\n"
     )

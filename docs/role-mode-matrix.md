@@ -54,14 +54,14 @@ A missing or empty `phase` is not decided here: it takes the existing entry path
 ## Rule 4 — how a `role: human` row opens
 
 - Always opened, into the **Direct** window, as the operator's own session — never skipped, never as a worker.
-- **On the same launcher chain as a worker**: the task's own `launcher:`, else the vault's `worker_launcher`, else `claude_script` (typically `cc-*-deepseek`). A human row is NOT special-cased (operator ruling 2026-11-20, reversing 2026-11-06): only an explicit `launcher:` moves it off the worker default, and the `-claude` sibling and `manager_launcher` are never consulted. Live code: `pkg/open_tab.go` `humanLauncher` in `bborbe/claude-wrapper` (create/open-tab path) and `restart-worker.py` `resolve_launcher` in this repo, reached through `scripts/resolve-launcher.py` (resume path).
+- **On the same launcher chain as a worker**: the task's own `launcher:`, else the vault's `worker_launcher`, else `claude_script` (typically `cc-*-deepseek`). A human row is NOT special-cased (operator ruling 2026-11-20, reversing 2026-11-06): only an explicit `launcher:` moves it off the worker default, and the `-claude` sibling and `manager_launcher` are never consulted. Live code: `pkg/open_tab.go` `humanLauncher` in `bborbe/claude-wrapper` (create/open-tab path) and `restart-worker.py` `resolve_launcher` in this repo, also exposed as `claude-wrapper resolve-launcher` (Go port; the open endpoint applies the rule in code).
 - A previous run's "leave them closed" answer never carries to the next run.
 
 ## Rule 5 — operator work found inside an agent row
 
 When a manager finds work only the operator can do inside a `role: agent` row it drives, it applies one test: **does the operator finish it with one answer (about 2 minutes), and does it leave no artifact a row would later have to cite?**
 
-- **Yes → an attention card** (`scripts/attention-ask.py post`). The agent row cites the answered card.
+- **Yes → an attention card** (`attention-ask post`). The agent row cites the answered card.
 - **No → its own `role: human` row**, split out of the agent row. Bookkeeping: the new row's Success Criteria name its artifact; it goes into the agent row's `blocked_by`; the inline step becomes a pointer line; the split is a dated `# Progress` entry on the agent row.
 
 The line is the size of the operator's effort, not the topic. Operator examples, 2026-12-08 — **card:** a yes/no, a pick between named options. **Its own row:** exporting files from an external tool (the bank's CSV export), reviewing a batch of generated images, play-testing a game level and giving a verdict — *"real work … more than a few seconds"*.

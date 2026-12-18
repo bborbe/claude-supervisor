@@ -157,8 +157,8 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(string(after)).To(gomega.Equal(body))
 	})
 
-	ginkgo.It("reads STOPPED, not STALE, when the cadence is stale and the page says stopped", func() {
-		writePage(vault, "Probe Goal", "---\nstopped: true\n---\n")
+	ginkgo.It("reads STOPPED, not STALE, when the cadence is stale and the page says running: false", func() {
+		writePage(vault, "Probe Goal", "---\nrunning: false\n---\n")
 		cadence := filepath.Join(state, "goal--probe-goal.cadence")
 		gomega.Expect(os.WriteFile(cadence, []byte("900"), 0o644)).To(gomega.Succeed())
 		old := time.Unix(baseNow-100000, 0)
@@ -168,7 +168,7 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		})
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
-		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says running: false"))
 	})
 
 	ginkgo.It("writes no page field on a plain --arm", func() {
@@ -224,17 +224,17 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		gomega.Expect(marker).ToNot(gomega.BeAnExistingFile())
 	})
 
-	ginkgo.It("reads STOPPED, not OK, when the page says stopped and the marker is gone", func() {
+	ginkgo.It("does not read STOPPED from a legacy stopped field with a fresh cadence", func() {
+		// The legacy page fields are no longer a stand-down signal: only `running`
+		// is read, so a fresh cadence reads OK.
 		writePage(vault, "Probe Goal", "---\nstopped: true\nstop_date: 2026-12-13T18:57:24+01:00\n---\n")
-		// A fresh cadence is what a pre-fix re-arm leaves: classify would answer OK.
 		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.cadence"), []byte("900"), 0o644)).
 			To(gomega.Succeed())
 		code := runner.Run(ctx, []string{
 			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
 		})
 		gomega.Expect(code).To(gomega.Equal(0))
-		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
-		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("OK\tgoal--probe-goal\t"))
 	})
 
 	ginkgo.It("reads STOPPED when the page says running: false and the marker is gone", func() {
@@ -247,14 +247,38 @@ var _ = ginkgo.Describe("the page clear on resume and clear-standdown", func() {
 		})
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(stdout.String()).To(gomega.HavePrefix("STOPPED\tgoal--probe-goal\t"))
-		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says stopped (no marker)"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("page says running: false"))
 	})
 
-	ginkgo.It("leaves --state unchanged when the marker and the page agree", func() {
-		body := "---\nstopped: true\n---\n"
-		page := writePage(vault, "Probe Goal", body)
+	ginkgo.It("does not read STOPPED from a marker when the page says running: true", func() {
+		writePage(vault, "Probe Goal", "---\nrunning: true\n---\n")
+		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.cadence"), []byte("900"), 0o644)).
+			To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.stopped"), []byte("x"), 0o644)).
 			To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("OK\tgoal--probe-goal\t"))
+	})
+
+	ginkgo.It("does not read STOPPED from a marker when the page has no running field", func() {
+		writePage(vault, "Probe Goal", "---\nstatus: next\n---\n")
+		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.cadence"), []byte("900"), 0o644)).
+			To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(state, "goal--probe-goal.stopped"), []byte("x"), 0o644)).
+			To(gomega.Succeed())
+		code := runner.Run(ctx, []string{
+			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
+		})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.HavePrefix("OK\tgoal--probe-goal\t"))
+	})
+
+	ginkgo.It("leaves --state unchanged when the page says running: false", func() {
+		body := "---\nrunning: false\n---\n"
+		page := writePage(vault, "Probe Goal", body)
 		code := runner.Run(ctx, []string{
 			"--state", "--subject", "Probe Goal", "--branch", "goal", "--vault", vault,
 		})

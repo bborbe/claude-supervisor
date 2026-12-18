@@ -172,13 +172,13 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			ginkgo.DeferCleanup(func() { leafHandedOff = previous })
 		})
 
-		ginkgo.It("--dry-run prints the marker path and writes nothing", func() {
+		ginkgo.It("--dry-run prints the reset-epoch path and writes nothing", func() {
 			out, code := run(runTaskStanddown, "--subject", "a probe subject", "--dry-run", "--json")
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out).To(gomega.ContainSubstring(`"dry_run":true`))
-			gomega.Expect(out).To(gomega.ContainSubstring("task--a-probe-subject.stopped"))
+			gomega.Expect(out).To(gomega.ContainSubstring("task--a-probe-subject.reset"))
 			gomega.Expect(out).To(gomega.Not(gomega.ContainSubstring(`"slug"`)),
-				"nothing was written, so there is no marker to name")
+				"nothing was written, so there is no slug to name")
 		})
 
 		ginkgo.It("--session answers `no-task` for a session no page claims", func() {
@@ -193,7 +193,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			// and passed `--json` to manager-liveness as the subject.
 			out, code := run(runTaskStanddown, "--subject", "a probe subject", "--dry-run")
 			gomega.Expect(code).To(gomega.Equal(0))
-			gomega.Expect(out).To(gomega.ContainSubstring("task--a-probe-subject.stopped"))
+			gomega.Expect(out).To(gomega.ContainSubstring("task--a-probe-subject.reset"))
 		})
 
 		// `--clear` is `task-standdown.py --clear`, which `commands/stop.md` still documents.
@@ -211,13 +211,9 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).To(gomega.Equal("no-task\t\n"))
 		})
 
-		ginkgo.It("--session stamps `running: false` FIRST, then `stopped`, then the date", func() {
-			// The Python's order, and the Python's reason: `running` is the key every
-			// current reader PREFERS with `stopped` as the legacy fallback, so a
-			// `stopped: true` written before a failed `running` write would sit beside a
-			// stale `running: true` that wins — a stop reporting success and reading as
-			// running. The Go port wrote only `stopped`/`stop_date`, leaving the preferred
-			// signal dead on write.
+		ginkgo.It("--session clears `running` and writes no `stopped`/`stop_date` field", func() {
+			// A stop writes only `running: false` — the key every current reader prefers.
+			// No `stopped`/`stop_date` field is written.
 			previousIndex := leafTaskIndex
 			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
 				return map[string]fleetsessions.TaskMeta{
@@ -239,10 +235,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			out, code := run(runTaskStanddown, "--session", "sess-1")
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out).To(gomega.Equal("stopped Alpha\n"))
-			gomega.Expect(writes).To(gomega.HaveLen(3))
-			gomega.Expect(writes[0]).To(gomega.Equal("running=false"))
-			gomega.Expect(writes[1]).To(gomega.Equal("stopped=true"))
-			gomega.Expect(writes[2]).To(gomega.HavePrefix("stop_date="))
+			gomega.Expect(writes).To(gomega.Equal([]string{"running=false"}))
 		})
 
 		ginkgo.It("--session leaves nothing behind when the `running` write fails", func() {
@@ -271,9 +264,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 				"the operative key goes first, so a failure leaves nothing behind")
 		})
 
-		ginkgo.It("--session keeps the stop when only the date write fails", func() {
-			// The date is informational: `stopped` and `running` are what every reader
-			// gates on, so losing the date must not undo the stop.
+		ginkgo.It("--session never writes `stopped` or `stop_date`", func() {
 			previousIndex := leafTaskIndex
 			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
 				return map[string]fleetsessions.TaskMeta{
@@ -282,21 +273,20 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			}
 			ginkgo.DeferCleanup(func() { leafTaskIndex = previousIndex })
 
+			var writes []string
 			previousWriter := leafFieldWriter
 			leafFieldWriter = func(
 				_ context.Context, vault, title, key, value string, clear bool,
 			) (string, error) {
-				if key == "stop_date" {
-					return "vault-cli: boom", stderrors.New("write failed")
-				}
+				writes = append(writes, key)
 				return "", nil
 			}
 			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
 
 			out, code := run(runTaskStanddown, "--session", "sess-1")
-			gomega.Expect(code).To(gomega.Equal(0), "a lost date does not undo the stop")
+			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out).To(gomega.ContainSubstring("stopped"))
-			gomega.Expect(out).NotTo(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(writes).To(gomega.Equal([]string{"running"}))
 		})
 
 		ginkgo.It("--clear removes the state marker as well as the page fields", func() {
@@ -426,11 +416,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).NotTo(gomega.ContainSubstring("no-task"))
 		})
 
-		ginkgo.It("--subject stamps the page as well as the marker — both are consumers", func() {
-			// `commands/stop.md`: `open-queue.py` and `worker-keepalive.py` gate on the PAGE
-			// field while the keep-alive's stand-down read keys on the MARKER, so a task
-			// stopped by name needs both. The Go port wrote only the marker, which is how a
-			// task stopped by name was still reopened and resumed.
+		ginkgo.It("--subject records the stop and clears the page's `running`", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.Succeed())
 			gomega.Expect(os.WriteFile(
@@ -464,17 +450,14 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			out, code := run(runTaskStanddown, "--subject", "Alpha")
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(marked).To(gomega.Equal([]string{"Alpha/task"}))
-			gomega.Expect(keys).To(gomega.HaveLen(3))
-			gomega.Expect(keys[0]).To(gomega.Equal("running=false"),
-				"the operative key goes first, so a failure leaves nothing behind")
-			gomega.Expect(keys[1]).To(gomega.Equal("stopped=true"))
-			gomega.Expect(keys[2]).To(gomega.HavePrefix("stop_date="))
+			gomega.Expect(keys).To(gomega.Equal([]string{"running=false"}),
+				"a stop clears `running` and writes no `stopped`/`stop_date` field")
 			gomega.Expect(out).To(gomega.ContainSubstring("stopped\t"))
 		})
 
-		ginkgo.It("--subject answers `no-task` for an unknown name and keeps the marker", func() {
-			// `commands/stop.md`: when the page stamp refuses, the state marker still stands
-			// — it is only the task tier that could not be stamped.
+		ginkgo.It("--subject answers `no-task` for an unknown name and keeps the stop record", func() {
+			// `commands/stop.md`: when the page clear refuses, the stop record still stands
+			// — it is only the task tier that could not clear the page.
 			previousRefs := leafVaultRefs
 			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
 				return []pkg.VaultRef{{Path: ginkgo.GinkgoT().TempDir(), TasksDir: "25 Tasks"}}, nil
@@ -582,7 +565,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 
 			_, code = run(runTaskStanddown, "--session", "s", "--vault", "given-vault")
 			gomega.Expect(code).To(gomega.Equal(0))
-			gomega.Expect(vaults).To(gomega.Equal([]string{"given-vault", "given-vault", "given-vault"}))
+			gomega.Expect(vaults).To(gomega.Equal([]string{"given-vault"}))
 		})
 
 		ginkgo.It("--session answers `handed-off` when the task moved to another session", func() {

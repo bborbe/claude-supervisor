@@ -11,20 +11,6 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// NewKeepaliveScriptRunner builds a KeepaliveScriptRunner that execs the named
-// script (resolved under SupervisorScriptsDir by the caller) with PythonBin.
-//
-// The adapters (NewKeepaliveClaim, NewKeepaliveHold, the record-resume pair) all
-// take a KeepaliveScriptRunner; this is the one exported constructor main.go uses
-// to build them, since the underlying `runScript` is unexported.
-func NewKeepaliveScriptRunner(scriptPath string) KeepaliveScriptRunner {
-	return func(ctx context.Context, args ...string) (string, int, error) {
-		allArgs := append([]string{expandedDir(scriptPath)}, args...)
-		out, _, code, err := runScript(ctx, PythonBin, allArgs...)
-		return out, code, err
-	}
-}
-
 // NewKeepaliveFolderFor builds the lister's folder resolver over
 // `claude-wrapper resolve-folders --vault <root path> --require topics_dir|tasks_dir`.
 //

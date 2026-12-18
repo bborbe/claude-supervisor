@@ -119,7 +119,7 @@ func (r FleetPusherResult) Line() string {
 // FleetPusher wakes idle tab sessions, in-process.
 //
 // It replaces `fleet-pusher-tick.sh` + `pane-wake.py` + `pane-wake-guard.py` +
-// `plugin-version-census.py` + `session-liveness.py`. The live-session read is the
+// `plugin-version-census` + `liveness-oracle.py`. The live-session read is the
 // wrapper's own registry, the pid → pane join is PaneJoiner, the guard is
 // PaneGuardVerdict, and the send half is the existing SendWhenReady.
 type FleetPusher struct {

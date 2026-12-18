@@ -3,7 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Package attentionaskpost ports the dependency-free input and validation half of
-// `scripts/attention-ask.py`'s `post` verb (slice 1 of six).
+// `scripts/attention-ask`'s `post` verb (slice 1 of six).
 package attentionaskpost
 
 import (
@@ -97,7 +97,7 @@ func ExpiresAtOrDefault(raw string, now time.Time) (string, error) {
 		return "", err
 	}
 	deadline := now.Add(time.Duration(ttl * float64(time.Hour)))
-// ⚠️ Python's isoformat() omits the fraction at zero microseconds; Go's ".999999" diverges.
+	// ⚠️ Python's isoformat() omits the fraction at zero microseconds; Go's ".999999" diverges.
 	if deadline.Nanosecond()/1000 == 0 {
 		return deadline.Format("2006-01-02T15:04:05-07:00"), nil
 	}

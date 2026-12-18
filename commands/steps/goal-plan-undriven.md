@@ -42,7 +42,7 @@ PAYLOAD
 
     A box the operator already turned down stays turned down — that is how a skip is never re-asked across rounds.
 - **`pending[]`** — every tracked task at `phase: todo` with its `task`, `planned_by`, `door` and `phase` frontmatter, plus `operator_flagged: true` when `flag: true` carries `flag_set_by` `operator`/`legacy` (such a row is already approved — ruling 2026-11-15 — and is never re-approved).
-- **`cap`** — `{"mode": "<the mode a manager-opened row spawns in>", "live": <claude-wrapper worker-sessions --count>, "soft": <worker-target.py>}` — the same pair row 9 compares. ⚠️ **The per-mode axes (headless, interactive) are enforced by the wrapper at spawn**, not here: a row approved below this target can still be refused at the spawn, and row 6 reports that refusal as held. The limits hold either way.
+- **`cap`** — `{"mode": "<the mode a manager-opened row spawns in>", "live": <claude-wrapper worker-sessions --count>, "soft": <claude-wrapper worker-target>}` — the same pair row 9 compares. ⚠️ **The per-mode axes (headless, interactive) are enforced by the wrapper at spawn**, not here: a row approved below this target can still be refused at the spawn, and row 6 reports that refusal as held. The limits hold either way.
 - **`card`** — `{"open": <the round's waiting-approval card is still unanswered>}`. `claude-wrapper waiting-approval-state read --topic "<subject>"` yields only the recorded `card_item_id`, not a state, so `open` is the **poll** verdict:
 
   ```bash
@@ -51,7 +51,7 @@ PAYLOAD
   SUBJECT
   )"
   ITEM="$(claude-wrapper waiting-approval-state read --topic "$SUBJECT" | sed -n 's/^card_item_id: //p')"
-  python3 ${CLAUDE_PLUGIN_ROOT}/scripts/attention-ask.py poll "$ITEM"
+  attention-ask poll "$ITEM"
   ```
 
   `open` is true when that prints anything other than `ANSWERED:` / `DECLINED:` / `HIDDEN:` — i.e. while the card is still unanswered. ⚠️ **All three of those mean "this card will not be answered again"**, so all three set `open: false`; only an unanswered card blocks a second post. ⚠️ A box the operator already turned down needs no separate skip list: it is closed by `dup_of` above, because the filed task quotes the box and the next tick's search finds it.

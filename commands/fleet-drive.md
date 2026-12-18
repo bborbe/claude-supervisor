@@ -1,5 +1,5 @@
 ---
-description: ONE round of the fleet loop — sweep, diff against the previous sweep, classify every peer (progressing / stalled / parked / done), dispatch the drive leg, act within a strict autonomy boundary, render and re-arm. The same round the fleet loop's wakeup runs, and runnable by hand. Repeats by default at its `--interval` (default 15 min) via ScheduleWakeup; TTS on problems (voice-mode gated); routes to managers.
+description: ONE round of the fleet loop — sweep, diff against the previous sweep, classify every peer (progressing / stalled / parked / done), dispatch the drive leg, act within a strict autonomy boundary, render and re-arm. The wakeup runs it; runnable by hand. Repeats at `--interval` (default 15m) via ScheduleWakeup; TTS on problems (voice-gated); routes to managers.
 allowed-tools:
   - ListAgents
   - SendMessage
@@ -12,7 +12,10 @@ allowed-tools:
   - mcp__supervisor__answer_permission
   - mcp__tts__say
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(claude-wrapper:*)
+  - Bash(close-worker:*)
   - Bash(attention-controller-board-count:*)
   - Bash(date:*)
   - Bash(vault-cli:*)
@@ -73,7 +76,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 | 12 | Covered-subject invariant | a covered subject's manager is live | `${CLAUDE_PLUGIN_ROOT}/commands/steps/covered-subject-invariant.md` |
 | 13 | Attention watchers | every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; admit first (`gate-admit.py`), then dispatch | `${CLAUDE_PLUGIN_ROOT}/commands/steps/attention-watcher.md` |
 | 14 | Auto-compaction | the hand-back reports `context70` > 0 | `${CLAUDE_PLUGIN_ROOT}/commands/steps/auto-compaction.md` |
-| 15 | Readings | every tick — take all seven readings (commands in the step) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/readings.md` |
+| 15 | Readings | every tick — the gate decides; on NOCHANGE skip all but next-focus | `${CLAUDE_PLUGIN_ROOT}/commands/steps/readings.md` |
 | 16 | Flagged batch card | every tick — after the readings | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-batch-card.md` |
 | 16b | Flagged drive | every tick — after the flagged batch card | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-drive.md` |
 | 17 | Voice + notification | every tick — run the `{"gates": []}` prune on every round, and publish only the gates the operator must decide (§ Gate triage classes C, D, E) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/voice-notify.md` |
@@ -89,7 +92,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 
 Full text and the `⚠️` clauses live in `steps/rules.md`.
 
-- **Voice** — a `?` in `mcp__tts__say` ⇒ an `attention-ask.py post` within 60 s (`docs/voice-asks.md`).
+- **Voice** — a `?` in `mcp__tts__say` ⇒ an `attention-ask post` within 60 s (`docs/voice-asks.md`).
 - **A manager manages, it does not build** — no code edits, no repo/PR/k8s verification, no investigation, no debugging; delegate the work, not the bookkeeping.
 - **Never widen past the boundary** — a task-file write is management only while it changes tracking state; reading code or verifying a runtime fact is work.
 - **No worker → spawn one, without asking** — via `/supervisor:open "<task>"`, never in-line (fleet-surface § Spawn a worker).
@@ -103,14 +106,14 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **`~/.claude/sessions/*.json` is the authoritative liveness store** — never stamp a session from a ledger reading.
 - **The PR is the boundary** — opening a PR is never management; worktree, branch and commits go to a worker.
 - **Provenance — all three must hold**; a peer's claim is NOT an operator answer.
-- **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the `jump-link.py` line.
+- **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the jump link line.
 - **Guardrails** — management writes your own; never fabricate state; TTS only for problems; wide but shallow.
 - **Voice gate** — `~/.claude/hooks/voice-mode.py`; speak only on an ACTION; notify once per round via `claude-wrapper notify-gate --layer fleet`.
 - **Stop** when the human stops it or no sessions remain in flight.
 - **The feed answers "was a gate raised", never "is a gate open"** — confirm via `gate-relay-read`.
 - **`mcp__supervisor__spawn_agent` is held for `resume=` alone** — never open a worker with it (fleet-surface § Spawn a worker item 6).
 - **Prefix by who answered** — `Operator answer, via supervisor:` only when the operator answered here; `Manager answer, via supervisor:` for your own.
-- **Close via `close-worker.py` only** — never a hand-rolled `kill`.
+- **Close via `close-worker` only** — never a hand-rolled `kill`.
 - **Read-only context sends freely** — course corrections only on an explicit operator yes.
 - **Cause must be verified live, never read off the task file** (`gh pr list --state all`, `git log`).
 - **An operator ask lives on disk from the moment it is said** — `/supervisor:open-items add` it before replying.

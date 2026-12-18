@@ -102,12 +102,16 @@ func ListPayload(identity map[string]map[string]any, liveRows []map[string]any) 
 		if state == "" {
 			state = "unstamped"
 		}
+		formerNames := ident["formerNames"]
+		if formerNames == nil {
+			formerNames = []any{}
+		}
 		payload = append(payload, map[string]any{
 			"sessionId":   sid,
 			"pid":         ident["pid"],
 			"status":      defaultString(ident["status"], ""),
 			"name":        defaultString(ident["name"], ""),
-			"formerNames": ident["formerNames"],
+			"formerNames": formerNames,
 			"cwd":         defaultString(ident["cwd"], ""),
 			"nameSource":  defaultString(ident["nameSource"], ""),
 			"alive":       true,

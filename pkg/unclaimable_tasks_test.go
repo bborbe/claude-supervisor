@@ -25,7 +25,7 @@ func (f *unclaimableLister) ListVault(
 	return f.rows[vault], nil
 }
 
-func (f *unclaimableLister) Page(context.Context, string, string) (VaultAPIPage, error) {
+func (f *unclaimableLister) Page(context.Context, string, string, string) (VaultAPIPage, error) {
 	return VaultAPIPage{}, nil
 }
 

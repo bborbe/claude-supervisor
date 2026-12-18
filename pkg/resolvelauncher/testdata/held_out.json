@@ -1,0 +1,9 @@
+[
+  {
+    "argv": ["s9", "--cwd", "<TESTDATA>/vault"],
+    "env": {},
+    "exit": 0,
+    "stdout": "<TESTDATA>/scripts/cc-private-deepseek\tworker-default\tagent\tpink\n",
+    "stderr": ""
+  }
+]

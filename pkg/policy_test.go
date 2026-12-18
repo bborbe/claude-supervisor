@@ -100,7 +100,7 @@ var _ = ginkgo.Describe("policy", func() {
 				gomega.Expect(decide(template)).To(gomega.Equal(ActionAllow))
 			},
 			ginkgo.Entry("git -C grep",
-				"git -C %s grep -n actionable_signature origin/master -- scripts/manager-predispatch.py"),
+				"git -C %s grep -n actionable_signature origin/master -- claude-wrapper manager-predispatch"),
 			ginkgo.Entry("git -C ls-tree piped to grep and echo",
 				"git -C %s ls-tree -d --name-only origin/master:pkg | grep -i liveness; echo observed"),
 			ginkgo.Entry("a segment of bare variable assignments",

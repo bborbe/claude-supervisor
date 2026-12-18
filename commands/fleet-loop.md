@@ -12,6 +12,8 @@ allowed-tools:
   - mcp__supervisor__answer_permission
   - mcp__tts__say
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(date:*)
   - Bash(vault-cli:*)
   - Bash(ls:*)
@@ -25,14 +27,13 @@ allowed-tools:
   - Bash(kubectl*:*)
   - Bash(gh:*)
   - Bash(git log:*)
-  - Bash(wezterm cli list:*)
   - Task
   - Read
   - Write
   - Edit
 argument-hint: "[--interval <N>m] (interval defaults to 15m; the round repeats by default)"
 ---
-⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask.py post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
+⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
 
 Answer one question: **does anything in the fleet need attention right now?**
 

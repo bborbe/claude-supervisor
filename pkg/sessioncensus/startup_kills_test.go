@@ -122,6 +122,138 @@ var _ = ginkgo.Describe("sessioncensus: StartupKills edge cases", func() {
 	})
 })
 
+var _ = ginkgo.Describe("sessioncensus: StartupKillReader reads only appended bytes", func() {
+	var now time.Time
+
+	ginkgo.BeforeEach(func() {
+		now = time.Date(2026, 12, 10, 10, 0, 0, 0, time.Local)
+	})
+
+	ginkgo.It("counts the same as the full scan and reads only the appended bytes", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "wrapper.log")
+		first := writeStartupKillLines(path, 200, 10)
+		expectedFirst := first
+
+		reader := &StartupKillReader{Path: path}
+		count := reader.Count(now)
+		gomega.Expect(count).NotTo(gomega.BeNil())
+		gomega.Expect(*count).To(gomega.Equal(expectedFirst))
+		gomega.Expect(*count).To(gomega.Equal(*StartupKills(path, now)))
+		readFirst := reader.readBytes
+
+		// Append 20 lines, two of them markers, and count again.
+		appended := writeStartupKillAppend(path, 20, 10)
+		count = reader.Count(now)
+		gomega.Expect(count).NotTo(gomega.BeNil())
+		gomega.Expect(*count).To(gomega.Equal(expectedFirst + 2))
+		gomega.Expect(*count).To(gomega.Equal(*StartupKills(path, now)))
+		gomega.Expect(reader.readBytes-readFirst).To(gomega.Equal(int64(appended)),
+			"the second tick must read only the appended bytes, not the whole log")
+	})
+
+	ginkgo.It("restarts the count when the log is truncated or replaced", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "wrapper.log")
+		writeStartupKillLines(path, 100, 20)
+
+		reader := &StartupKillReader{Path: path}
+		gomega.Expect(*reader.Count(now)).To(gomega.Equal(5))
+
+		// Same path, smaller file: the size is below the offset, so the count
+		// restarts from the beginning.
+		gomega.Expect(os.WriteFile(path, []byte(
+			`2026/12/10 09:00:00 spawn rested in "starting"`+"\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(*reader.Count(now)).To(gomega.Equal(1))
+
+		// A replacement file (new inode) restarts the count even when it is larger.
+		replacement := filepath.Join(ginkgo.GinkgoT().TempDir(), "replacement.log")
+		writeStartupKillLines(replacement, 300, 50)
+		gomega.Expect(os.Rename(replacement, path)).To(gomega.Succeed())
+		gomega.Expect(*reader.Count(now)).To(gomega.Equal(6))
+	})
+
+	ginkgo.It("restarts the count at a new local day without re-reading the file", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "wrapper.log")
+		writeStartupKillLines(path, 100, 20)
+
+		reader := &StartupKillReader{Path: path}
+		gomega.Expect(*reader.Count(now)).To(gomega.Equal(5))
+		readBefore := reader.readBytes
+
+		// A marker stamped after the next midnight arrives.
+		nextDay := now.AddDate(0, 0, 1)
+		appended := `2026/12/11 00:00:01 spawn rested in "starting"` + "\n"
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = file.WriteString(appended)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+
+		gomega.Expect(*reader.Count(nextDay)).To(gomega.Equal(1))
+		gomega.Expect(reader.readBytes - readBefore).To(gomega.Equal(int64(len(appended))))
+	})
+
+	ginkgo.It("does not count a trailing partial line until it is complete", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "wrapper.log")
+		line := `2026/12/10 09:00:00 spawn rested in "starting"`
+		gomega.Expect(os.WriteFile(path, []byte(line), 0o600)).To(gomega.Succeed())
+
+		reader := &StartupKillReader{Path: path}
+		gomega.Expect(*reader.Count(now)).To(gomega.Equal(0))
+
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = file.WriteString("\n")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+
+		gomega.Expect(*reader.Count(now)).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("returns nil when the log cannot be read, never zero", func() {
+		missing := filepath.Join(ginkgo.GinkgoT().TempDir(), "absent.log")
+		reader := &StartupKillReader{Path: missing}
+		gomega.Expect(reader.Count(now)).To(gomega.BeNil())
+	})
+})
+
+// writeStartupKillLines writes lines lines to path, one in markerEvery being a
+// startup-kill marker, and returns the marker count.
+func writeStartupKillLines(path string, lines, markerEvery int) int {
+	body := make([]string, 0, lines)
+	markers := 0
+	for i := 0; i < lines; i++ {
+		if markerEvery > 0 && i%markerEvery == 0 {
+			body = append(body, `2026/12/10 09:00:00 spawn rested in "starting"`)
+			markers++
+			continue
+		}
+		body = append(body, fmt.Sprintf("2026/12/10 09:00:00 ordinary line %06d", i))
+	}
+	gomega.Expect(os.WriteFile(path, []byte(strings.Join(body, "\n")+"\n"), 0o600)).
+		To(gomega.Succeed())
+	return markers
+}
+
+// writeStartupKillAppend appends lines lines to path, one in markerEvery being
+// a startup-kill marker, and returns the number of bytes appended.
+func writeStartupKillAppend(path string, lines, markerEvery int) int {
+	body := make([]string, 0, lines)
+	for i := 0; i < lines; i++ {
+		if markerEvery > 0 && i%markerEvery == 0 {
+			body = append(body, `2026/12/10 09:30:00 spawn rested in "starting"`)
+			continue
+		}
+		body = append(body, fmt.Sprintf("2026/12/10 09:30:00 ordinary appended line %06d", i))
+	}
+	appended := strings.Join(body, "\n") + "\n"
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	_, err = file.WriteString(appended)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(file.Close()).To(gomega.Succeed())
+	return len(appended)
+}
+
 // writeStartupKillFixture writes a deterministic log of fixtureBytes and
 // returns the number of marker lines it placed, all stamped after midnight.
 func writeStartupKillFixture(path string) int {

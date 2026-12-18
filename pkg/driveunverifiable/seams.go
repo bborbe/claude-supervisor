@@ -5,8 +5,12 @@
 package driveunverifiable
 
 import (
+	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // Runner runs one external command and returns its streams and exit code.
@@ -31,7 +35,7 @@ type Runner func(name string, args []string) (stdout, stderr string, code int, e
 func ReadLedger(run Runner, script string) (map[string]any, string) {
 	name, args := "claude-wrapper", []string{"drive-ledger", "read"}
 	if script != "" {
-		name, args = "python3", []string{script, "read"}
+		name, args = script, []string{"read"}
 	}
 	stdout, stderr, code, err := run(name, args)
 	if err != nil || code != 0 {
@@ -48,36 +52,26 @@ func ReadLedger(run Runner, script string) (map[string]any, string) {
 	return ledger, ""
 }
 
-// PaneText is the pane's visible screen, or nil when it cannot be read.
+// PaneText is the pane's visible screen read through the claude-wrapper pane text
+// route, or nil when it cannot be read.
 //
 // ⚠️ **nil is not an empty screen.** An unreadable pane and a pane rendering no closer are
 // different states — the first says the read failed, the second says the session showed nothing —
 // and folding them together lets a broken read render as a session with nothing to say.
-func PaneText(run Runner, pane string) *string {
-	stdout, _, code, err := run("wezterm", []string{"cli", "get-text", "--pane-id", pane})
-	if err != nil || code != 0 {
+//
+// The caller owns the context and its deadline: the read goes through the wrapper
+// route, not a subprocess.
+func PaneText(ctx context.Context, pane string) *string {
+	id, err := strconv.Atoi(pane)
+	if err != nil {
 		return nil
 	}
-	return &stdout
+	out, err := paneclient.FromEnv().ReadText(ctx, id, false)
+	if err != nil {
+		return nil
+	}
+	return &out
 }
 
-// RenderLink is the clickable jump target for a pane, or "" when none can be rendered.
-//
-// ⚠️ **"" here means the pane id itself was empty, not that the link server is down** — every
-// failure path inside `jump-link.py` already degrades to the `/supervisor:jump <N>` fallback.
-func RenderLink(run Runner, script, pane string) string {
-	if pane == "" {
-		return ""
-	}
-	stdout, _, code, err := run("python3", []string{script, pane})
-	if err != nil || code != 0 {
-		return ""
-	}
-	last := ""
-	for _, line := range strings.Split(stdout, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			last = trimmed
-		}
-	}
-	return last
-}
+// RenderLink is gone: the jump target is rendered in-process by `pkg/jumplink`
+// (the port of `scripts/jump-link.py`), wired at the command layer.
