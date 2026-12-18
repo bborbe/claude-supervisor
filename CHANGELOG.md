@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.548.0
 
 - refactor: **the session census reads its fleet rows in-process from the Go flagged-rows source instead of exec'ing `scripts/flagged-rows.py`.** `pkg/sessioncensus` `FleetReader` takes a `FleetRowsSource` (`Rows(ctx) ([]pkg.FlaggedRow, error)`) and maps `pkg.FlaggedRow` into the coverage family; the Python-path resolution, argv runner and classifier-env helpers are deleted, and `Read` bounds the read with `DefaultFleetRowsTimeout` (45 s). `main_jobs.go` wires `pkg.VaultAPIFlaggedRowsSource` with the declared-wait park signal (`declaredwait.DeclaredWaitIDs`, read bounded by the census context) so a parked row classifies `parked` as before, and skips rows carrying `RowError` (unreadable pages the Python classifier dropped). New wiring test `main_census_fleet_rows_test.go`. Change set: `pkg/sessioncensus/fleet.go`, `pkg/sessioncensus/fleet_test.go`, `pkg/sessioncensus/census.go`, `main_jobs.go`, `main.go`, `main_session_census_test.go`, `main_census_fleet_rows_test.go`, `pkg/declaredwait/declaredwait.go`, `docs/session-census.md`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
