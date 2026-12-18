@@ -1,0 +1,94 @@
+[
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--now",
+      "2026-10-30T12:00:00Z"
+    ],
+    "exit": 0,
+    "stdout": "approved, not started: 6 \u00b7 oldest 7h00m (Managed By Approved Task)\n  never started: 5 \u2192 open \u00b7 orphaned: 1 \u2192 reopen\n  over one tick (30m):\n    \u00b7 Managed By Approved Task \u2014 7h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Claimed Approved Task \u2014 6h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Deferred Approved Task \u2014 5h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Orphaned Approved Task \u2014 3h00m \u2014 orphaned \u2014 manager Sample Topic Manager\n    \u00b7 Approved Never Started Task \u2014 2h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Flag Approved Task \u2014 1h00m \u2014 never started \u2014 manager Sample Topic Manager\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--now",
+      "2026-10-30T12:00:00Z",
+      "--json"
+    ],
+    "exit": 0,
+    "stdout": "{\n  \"rows\": [\n    {\n      \"name\": \"Managed By Approved Task\",\n      \"approved_at\": \"2026-10-30T05:00:00+00:00\",\n      \"age_seconds\": 25200.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": \"bborbe\",\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Claimed Approved Task\",\n      \"approved_at\": \"2026-10-30T06:00:00+00:00\",\n      \"age_seconds\": 21600.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": \"bborbe\",\n      \"role\": null,\n      \"task_identifier\": \"11111111-1111-1111-1111-111111111111\",\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": {\n        \"claimed_at\": \"2026-10-30T06:05:00Z\",\n        \"manager\": \"Sample Topic Manager\",\n        \"task\": \"Claimed Approved Task\",\n        \"vault\": \"vault\",\n        \"worker_session_id\": \"\"\n      }\n    },\n    {\n      \"name\": \"Deferred Approved Task\",\n      \"approved_at\": \"2026-10-30T07:00:00+00:00\",\n      \"age_seconds\": 18000.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": null,\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Orphaned Approved Task\",\n      \"approved_at\": \"2026-10-30T09:00:00+00:00\",\n      \"age_seconds\": 10800.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"orphaned\",\n      \"assignee\": null,\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Approved Never Started Task\",\n      \"approved_at\": \"2026-10-30T10:00:00+00:00\",\n      \"age_seconds\": 7200.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": \"bborbe\",\n      \"role\": null,\n      \"task_identifier\": \"22222222-2222-2222-2222-222222222222\",\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    },\n    {\n      \"name\": \"Flag Approved Task\",\n      \"approved_at\": \"2026-10-30T11:00:00+00:00\",\n      \"age_seconds\": 3600.0,\n      \"manager\": \"Sample Topic Manager\",\n      \"class\": \"never_started\",\n      \"assignee\": null,\n      \"role\": null,\n      \"task_identifier\": null,\n      \"goals\": [\n        \"[[Sample Goal]]\"\n      ],\n      \"manager_at_approval\": null,\n      \"claim\": null\n    }\n  ],\n  \"tick_minutes\": 30,\n  \"count\": 6,\n  \"never_started\": 5,\n  \"orphaned\": 1,\n  \"claimed\": 1\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--now",
+      "2026-10-30T12:00:00Z",
+      "--tick-minutes",
+      "60"
+    ],
+    "exit": 0,
+    "stdout": "approved, not started: 6 \u00b7 oldest 7h00m (Managed By Approved Task)\n  never started: 5 \u2192 open \u00b7 orphaned: 1 \u2192 reopen\n  over one tick (60m):\n    \u00b7 Managed By Approved Task \u2014 7h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Claimed Approved Task \u2014 6h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Deferred Approved Task \u2014 5h00m \u2014 never started \u2014 manager Sample Topic Manager\n    \u00b7 Orphaned Approved Task \u2014 3h00m \u2014 orphaned \u2014 manager Sample Topic Manager\n    \u00b7 Approved Never Started Task \u2014 2h00m \u2014 never started \u2014 manager Sample Topic Manager\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--now",
+      "2026-10-30T12:00:00Z",
+      "--cohort",
+      "<TESTDATA>/cohort.json"
+    ],
+    "exit": 0,
+    "stdout": "{\n  \"cohort\": 3,\n  \"malformed\": 1,\n  \"remaining\": 1,\n  \"moved\": 0,\n  \"claimed_not_started\": 1,\n  \"unclaimed_moved\": 1\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/nope",
+      "--registry-dir",
+      "<TESTDATA>/sessions"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "\u274c tasks dir not found: <TESTDATA>/nope\n"
+  },
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/missing"
+    ],
+    "exit": 2,
+    "stdout": "approved, not started: unknown\n  never started: unknown \u2192 open \u00b7 orphaned: unknown \u2192 reopen\n",
+    "stderr": "\u26a0\ufe0f session registry unreadable \u2014 cannot tell started from unstarted; this is not a count of 0\n"
+  },
+  {
+    "argv": [
+      "--tasks-dir",
+      "<TESTDATA>/vault/25 Tasks",
+      "--registry-dir",
+      "<TESTDATA>/sessions",
+      "--now",
+      "not-a-date"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "\u274c --now is not an ISO-8601 timestamp: not-a-date\n"
+  }
+]

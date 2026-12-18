@@ -23,7 +23,7 @@ import (
 // decision: is this subject's manager running, and may we resume it?
 //
 // The ACTION LADDER is what lives here; the two probes stay where they are. A
-// session's liveness is `session-liveness.py --check`'s answer and a loop's state
+// session's liveness is `liveness-oracle.py --check`'s answer and a loop's state
 // is the Go `manager-liveness --state`'s (in-process), both reached through
 // the seams below. Re-deriving either would put two implementations of one
 // judgement in the fleet, and they would disagree — the same reason the keep-alive
@@ -35,7 +35,7 @@ import (
 // `restart` verdict on the topic round's receipt when `--receipt <topic>` is
 // passed. The wrapper never passes it (the round owns its own receipt), so the
 // port has no caller for that path; adding it would be an untested branch with
-// no consumer. `manager-receipt.py` keeps its own contract for the round.
+// no consumer. `manager-receipt` keeps its own contract for the round.
 
 // topicKeepaliveDirs are the default subject directories, per tier. A vault may
 // rename them; the caller passes Dir when it knows better.
@@ -44,7 +44,7 @@ var topicKeepaliveDirs = map[string]string{
 	"topic": "23 Topics",
 }
 
-// SessionLivenessProbe answers `session-liveness.py --check <id>`'s verdict:
+// SessionLivenessProbe answers `liveness-oracle.py --check <id>`'s verdict:
 // LIVE / ABSENT / UNKNOWN / AMBIGUOUS / MALFORMED. An error means the probe could
 // not answer, which the decider reads as UNKNOWN — never death.
 type SessionLivenessProbe func(ctx context.Context, sessionID string) (string, error)
@@ -57,7 +57,7 @@ type LoopStateProbe func(
 	subject, branch, vault string,
 ) (state, detail string, err error)
 
-// LiveSessionNamesProbe answers `session-liveness.py --list --json` with the names
+// LiveSessionNamesProbe answers `liveness-oracle.py --list --json` with the names
 // LIVE sessions carry.
 //
 // ⚠️ **`readable` is not `len(names) > 0`, and the difference decides whether a

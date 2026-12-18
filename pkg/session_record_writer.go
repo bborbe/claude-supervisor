@@ -309,6 +309,18 @@ func (c *child) runRecordPoster() {
 	if c.recordQueue == nil || c.ctx == nil || c.recordWriter == nil {
 		return
 	}
+	// ⚠️ The controller refuses a session-record write (403, `no token matched
+	// session`) until the child token is registered. Registration starts off the
+	// spawn path, so the poster waits for it here — otherwise the first post
+	// races the registration and is refused (measured: the first post lands
+	// ~19 ms after spawn, before the binding is persisted).
+	if c.tokenRegistered != nil {
+		select {
+		case <-c.tokenRegistered:
+		case <-c.ctx.Done():
+			return
+		}
+	}
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -368,9 +380,37 @@ func (s *supervisor) persistRecordToken(ctx context.Context, id string, token st
 // its last write is whatever it was doing when it died — a `busy` that never ends
 // reads as a stuck session rather than a finished one. The token persisted at
 // spawn is the only thing that authorises this write.
+//
+// ⚠️ **The token is an authorisation, and a resume REPLACES it.** `Register`
+// overwrites the session's binding, so the previous token stops verifying the
+// moment a re-spawn mints a new one. Writing with a superseded token is answered
+// 403 by the store, and that refusal is indistinguishable from a broken writer —
+// which is what made this look like a store defect rather than an ownership
+// question. Re-read the record instead of trusting the copy the caller listed: a
+// spawn may have persisted a newer token between that list and this write, and a
+// superseded writer must not write at all.
 func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord) {
 	if s.recordWriter == nil || record.RecordToken == "" {
 		return
+	}
+	if s.store != nil {
+		current, err := s.store.Load(ctx, record.ID)
+		if err != nil {
+			log.Printf(
+				"WARNING: session %s exited record not posted: record reload failed: %v",
+				record.ID, err,
+			)
+			return
+		}
+		if current != nil && current.RecordToken != record.RecordToken {
+			// Expected, not a failure: the session was resumed and a newer writer
+			// holds the binding now. Logged at stdlib log like the other operational
+			// lines, so the transition is visible without reading as an error.
+			log.Printf(
+				"exited record superseded: session %s holds a newer token", record.ID,
+			)
+			return
+		}
 	}
 	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
 		SessionID:   record.ID,

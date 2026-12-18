@@ -3,9 +3,10 @@ module github.com/bborbe/claude-supervisor
 go 1.27.4
 
 require (
-	github.com/bborbe/attention-controller v0.122.0
+	github.com/bborbe/attention-controller v0.139.0
 	github.com/bborbe/collection v1.21.7
 	github.com/bborbe/errors v1.7.0
+	github.com/bborbe/run v1.12.0
 	github.com/bborbe/time v1.27.28
 	github.com/bborbe/validation v1.5.10
 	github.com/golang/glog v1.2.5
@@ -21,7 +22,6 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/bborbe/math v1.4.20 // indirect
 	github.com/bborbe/parse v1.12.7 // indirect
-	github.com/bborbe/run v1.12.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/getsentry/sentry-go v0.50.0 // indirect
@@ -37,7 +37,7 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect

@@ -46,7 +46,7 @@ type FlaggedReopenSupervisor interface {
 //
 // ⚠️ This is the case liveness cannot resolve. A finished turn files a terminal
 // ledger row, the heartbeat poster then stops stamping the session (by design),
-// and the registry still shows the pid alive — so `session-liveness.py` answers
+// and the registry still shows the pid alive — so `liveness-oracle.py` answers
 // UNKNOWN, never ABSENT, and `decision` skips the row as `not-absent` until a
 // restart kills the child. Only this process can tell that child is idle, because
 // it reads the child's own event stream.
@@ -192,16 +192,24 @@ func (r *flaggedReopener) reopenHeadless(
 	}
 	mode, _ := headlessPermissionMode(false)
 	resume := r.resumableSessionID(row, target.Cwd)
-	session, err := r.Supervisor.Spawn(ctx, SpawnOptions{
+	options := SpawnOptions{
 		Cwd:            target.Cwd,
-		Model:          LauncherModel(target.Launcher),
 		PermissionMode: mode,
 		Label:          row.Name,
 		Role:           row.Role,
 		Vault:          row.Vault,
 		Resume:         resume,
-		MCPConfigs:     launcherMCPConfigs(target.Launcher),
-	})
+	}
+	// Exec'd through the launcher when it resolves, so the child carries the
+	// script's model exports and effort; otherwise the bare-`claude` options it
+	// always had.
+	if launcher := ExecLauncherPath(target.Launcher); launcher != "" {
+		options.Launcher = launcher
+	} else {
+		options.Model = LauncherModel(target.Launcher)
+		options.MCPConfigs = launcherMCPConfigs(target.Launcher)
+	}
+	session, err := r.Supervisor.Spawn(ctx, options)
 	if err != nil {
 		return errors.Wrap(ctx, err, "spawn headless")
 	}

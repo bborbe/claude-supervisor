@@ -75,19 +75,41 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(self.verdict(None), attribution.NOTHING)
 
     # ⚠️ The reopen: the store reopens a card whose answer failed to deliver and
-    # KEEPS answered_by/answered_at, so the attributed rules read it as a settled
-    # gate. Measured 2026-12-13 — `poll` printed
-    # `ANSWERED: (no answer content recorded; item is open)` for a card whose
-    # worker was still parked. `state` decides, not the stale answer fields.
+    # marks it `answer_delivery: failed_returned` (answered_at cleared by
+    # reopenItem), so it is a live gate again. Measured 2026-12-13 — `poll`
+    # printed `ANSWERED: (no answer content recorded; item is open)` for a card
+    # whose worker was still parked. The marker, not the stale answer fields,
+    # decides.
     def test_a_reopened_card_is_open_not_answered(self):
         reopened = {
             "state": "open",
+            "answer_delivery": "failed_returned",
             "answered_by": "supervisor:gate-answerer",
             "answered_at": "2026-12-13T23:00:37Z",
             "decision": "allow",
             "resolved_by": "invocation:abc",
         }
         self.assertEqual(self.verdict(reopened), attribution.NOTHING)
+
+    def test_a_reopened_card_without_answered_at_is_open_not_answered(self):
+        reopened = {
+            "state": "open",
+            "answer_delivery": "failed_returned",
+        }
+        self.assertEqual(self.verdict(reopened), attribution.NOTHING)
+
+    # ⚠️ The HELD card: the operator's answer is recorded (state open +
+    # answered_at, no failed_returned marker) and only delivery is pending —
+    # the polling producer must read ANSWERED, not OPEN.
+    def test_a_held_card_is_answered(self):
+        held = {
+            "state": "open",
+            "answered_at": "2026-12-17T18:43:11Z",
+            "answered_by": "operator",
+            "answered_client": {"user_agent": "Mozilla/5.0", "remote_addr": "127.0.0.1:1", "automation": False},
+            "answer": {"kind": "option", "value": "run it"},
+        }
+        self.assertEqual(self.verdict(held), attribution.ATTRIBUTED)
 
     # --- the attributed cases, both paths ------------------------------------
 

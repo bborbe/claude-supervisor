@@ -10,11 +10,13 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -31,6 +33,92 @@ import (
 // flagged. Callers must test this with errors.Is and serve the last good set (or
 // skip the tick) rather than acting on an empty slice.
 var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
+
+// ErrVaultAPIFilterUnsupported reports that vault-api refused a list filter it
+// does not implement (`400 unknown_filter`).
+//
+// It is the ONLY condition that may trigger a full-list fallback. A timeout, a
+// 5xx or a transport error is a fault, not a missing feature: falling back on
+// those turns a transient blip into a second full download — measured
+// 2026-12-14, the filtered read's 5 s timeout plus the fallback's 5 s timeout
+// read as one 10 s ceiling and cost 54.6 MB. The caller retries on the next
+// tick instead.
+var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
+
+// ErrVaultAPIUnknownField reports that vault-api refused a projection field it
+// does not serve (`400 unknown_field`).
+//
+// It is distinct from ErrVaultAPIFilterUnsupported: a filter refusal falls back
+// to the unfiltered list, while an unknown projection field means the build
+// predates a typed field and the caller must decide its own fallback. Retrying
+// on any other error (a timeout, a 5xx, a transport failure) is wrong — those
+// are faults, and a second read doubles their cost.
+var ErrVaultAPIUnknownField = stderrors.New("vault-api unknown field")
+
+// ErrVaultAPITimeout reports that a vault-api request did not answer within the
+// client's timeout. It is deliberately NOT ErrVaultAPIUnavailable: a timeout
+// says the service is up and slow, while "unavailable" says it could not be
+// reached — and collapsing the two sent a goal manager hunting the wrong
+// endpoint while vault-api was answering in milliseconds.
+var ErrVaultAPITimeout = stderrors.New("vault-api timed out")
+
+// ErrVaultAPIConnectionRefused reports that the vault-api socket actively
+// refused the connection — the process is not listening.
+var ErrVaultAPIConnectionRefused = stderrors.New("vault-api connection refused")
+
+// ErrVaultAPIUnreachable reports that the vault-api host could not be resolved
+// or reached at all (a DNS failure or another transport error).
+var ErrVaultAPIUnreachable = stderrors.New("vault-api unreachable")
+
+// isVaultAPIOutage reports whether err means "the index could not be trusted",
+// across every class this client emits for that condition. Callers that used to
+// test ErrVaultAPIUnavailable alone keep their behaviour through this helper.
+func isVaultAPIOutage(err error) bool {
+	return stderrors.Is(err, ErrVaultAPIUnavailable) ||
+		stderrors.Is(err, ErrVaultAPITimeout) ||
+		stderrors.Is(err, ErrVaultAPIConnectionRefused) ||
+		stderrors.Is(err, ErrVaultAPIUnreachable) ||
+		stderrors.Is(err, ErrVaultAPIFilterUnsupported)
+}
+
+// vaultAPITransportError classifies a failed HTTP round trip into one of the
+// three transport classes so a reader can tell a slow service from a dead one.
+//
+// The timeout message names the configured bound and the request path, so the
+// text a manager reads carries both without needing to open the source.
+func vaultAPITransportError(
+	ctx context.Context,
+	path string,
+	timeout time.Duration,
+	err error,
+) error {
+	var netErr net.Error
+	if stderrors.Is(err, context.DeadlineExceeded) ||
+		(stderrors.As(err, &netErr) && netErr.Timeout()) {
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPITimeout,
+			"vault-api timed out after %s for %s",
+			timeout,
+			path,
+		)
+	}
+	if stderrors.Is(err, syscall.ECONNREFUSED) {
+		return errors.Wrapf(
+			ctx,
+			ErrVaultAPIConnectionRefused,
+			"vault-api connection refused for %s",
+			path,
+		)
+	}
+	return errors.Wrapf(
+		ctx,
+		ErrVaultAPIUnreachable,
+		"vault-api unreachable for %s: %v",
+		path,
+		err,
+	)
+}
 
 // VaultAPIRow is one row as the list endpoints report it.
 //
@@ -64,6 +152,12 @@ type VaultAPIRow struct {
 	Mode      string   `json:"mode"`
 	DeferDate string   `json:"defer_date"`
 	BlockedBy []string `json:"blocked_by"`
+	// Cwd and ManagedBy are the two task-page fields the flagged tick reads and
+	// vault-api serves on the TaskItem projection. Served on the same terms as
+	// Role/Mode: projected from the same parsed page, so a consumer reads them off
+	// the row instead of the record endpoint's untyped frontmatter map.
+	Cwd       string `json:"cwd"`
+	ManagedBy string `json:"managed_by"`
 	// DeclaredWait is the page's `declared_wait:` — a wait the row has DECLARED,
 	// as opposed to one a session was observed to be in. The sweep's gate reads
 	// it to tell a deliberate park from a stall, so a consumer that lost it would
@@ -119,6 +213,17 @@ type VaultAPIRow struct {
 	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
 	// fallback after the task path dropped one.
 	RunningSet bool `json:"running_set"`
+	// QuietCheckExempt is the page's `quiet_check_exempt` reason — present when a
+	// goal or topic is exempt from the quiet stand-down check, empty when the page
+	// carries no marker. vault-api serves it typed on GoalItem and TopicItem, so
+	// managerquiet reads the reason off the row instead of the page frontmatter
+	// map.
+	QuietCheckExempt string `json:"quiet_check_exempt,omitempty"`
+	// CardID is the page's `card_id` — the attention card id recorded on the
+	// page — empty when none. vault-api serves it typed on TaskItem, GoalItem and
+	// TopicItem, so the close path's uncarded-gate check reads it off the row
+	// instead of the page frontmatter map.
+	CardID string `json:"card_id,omitempty"`
 	// UpdatedAt is the page's last-modified time, which vault-api serves from the
 	// file's mtime (vault-cli's `FileMetadata.ModifiedDate`). It is a pointer
 	// because a page the storage layer reported no mtime for must be
@@ -144,6 +249,12 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
+	// Topics is the page's `topics:` list, served by vault-api on the GoalItem
+	// projection since v0.82.0 (`TopicItem` carries no `Topics` field). A
+	// `[[wikilink]]` entry keeps its brackets, like Goals. Before it existed the
+	// defer-teardown path read the page's frontmatter map for `topics:` — the
+	// last untyped read on that path.
+	Topics []string `json:"topics"`
 	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
 	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
 	// since v0.73.0. CreatedDate/JobStartedAt are pointers because the page may
@@ -157,6 +268,22 @@ type VaultAPIRow struct {
 	// TaskType is the page's `task_type:` — the marker that says a record was
 	// agent-minted, which the unclaimable scan requires before it counts a row.
 	TaskType string `json:"task_type"`
+	// TaskIdentifier, RequiredDecision and WideReachDecision are the three task
+	// fields the decision resolver reads, typed on vault-api's `TaskItem` since
+	// v0.79.0. TaskIdentifier is the raw frontmatter value (empty when the page
+	// never recorded one), never the slug ID falls back to.
+	TaskIdentifier    string `json:"task_identifier"`
+	RequiredDecision  string `json:"required_decision"`
+	WideReachDecision string `json:"wide_reach_decision"`
+	// GoalLoop, Target and Shipping are the three task-page fields the open
+	// decision reads, typed on vault-api's `TaskItem` since v0.83.0. Before they
+	// were served, `pkg/open_page.go` read them from the task record endpoint's
+	// untyped frontmatter map. `RunningSet` (above) is now served on `TaskItem`
+	// too, so a task's explicit `running: false` stays distinguishable from a page
+	// that never carried the key.
+	GoalLoop bool   `json:"goal_loop"`
+	Target   string `json:"target"`
+	Shipping bool   `json:"shipping"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -176,6 +303,25 @@ type VaultAPIPage struct {
 	// body: the list projection's `goals` field is populated for 1 of 37 topics,
 	// while every topic declares its membership in the body.
 	Members []string `json:"members"`
+	// CardID and Running are the record endpoint's typed view of two page
+	// frontmatter fields, decoded from the same `frontmatter` object vault-api
+	// serves. They exist for the close path's legacy fallback: a vault-api that
+	// does not serve `card_id` (or `running_set` on tasks) on the row projection
+	// still answers the record endpoint, and these typed fields let the fallback
+	// read the same signal the untyped map carries without a caller touching the
+	// map. Running is nil when the page carries no parseable `running`.
+	CardID  string `json:"-"`
+	Running *bool  `json:"-"`
+}
+
+// VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
+// serves it: the two record fields the decision resolver joins on plus the
+// byte-exact body the ack binds to.
+type VaultAPIDecision struct {
+	Name          string `json:"name"`
+	RelatedTask   string `json:"related_task"`
+	AckedRevision string `json:"acked_revision"`
+	Body          string `json:"body"`
 }
 
 // VaultAPIClient answers the flagged tick's two questions: which rows are
@@ -198,8 +344,9 @@ type VaultAPIClient interface {
 	// ListRunning returns every row of one kind carrying `running: true`, in full.
 	// Whole rows because the union hands them to rowForItem.
 	ListRunning(ctx context.Context, kind string) ([]VaultAPIRow, error)
-	// Page returns one record's frontmatter and body.
-	Page(ctx context.Context, kind, id string) (VaultAPIPage, error)
+	// Page returns one record's frontmatter and body. vault scopes the read to
+	// one vault (empty leaves the qualifier off).
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
 }
 
 // vaultAPIKindPath maps a row kind to its endpoint segment.
@@ -374,11 +521,14 @@ func (c HTTPVaultAPIClient) ListFields(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?fields="+strings.Join(fields, ","), &payload); err != nil {
-		// A vault-api that predates the projection answers 400 unknown_filter.
-		// Falling back keeps the tick reading while the two services roll out
-		// independently — the cost is exactly the whole-row decode this change
-		// exists to remove, which is the right trade against a dead tick. A genuine
-		// outage fails the fallback too, so its error still reaches the caller.
+		// Fall back ONLY when vault-api says the projection is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api projection unsupported for %s, falling back to the full list: %v",
 			kind,
@@ -410,8 +560,14 @@ func (c HTTPVaultAPIClient) ListRunning(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
-		// Same rollout guard as ListFields: an older vault-api refuses the
-		// parameter, so filter the full list here instead of losing the union.
+		// Fall back ONLY when vault-api says the filter is not implemented. A
+		// timeout, a 5xx or a transport error is a fault: falling back there
+		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
+		// ceiling instead of two 5 s failures. Return the failure and let the
+		// next tick retry.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
 		glog.V(2).Infof(
 			"vault-api running filter unsupported for %s, falling back to a full scan: %v",
 			kind,
@@ -514,6 +670,80 @@ func (c HTTPVaultAPIClient) ListVault(
 	return payload.Items, nil
 }
 
+// ListVaultFields returns every row of one kind for a SINGLE vault, narrowed to
+// the named JSON fields — the vault-scoped sibling of ListFields.
+//
+// ListVault answers with the whole row: measured 2026-12-14, private-personal's
+// task list is 13.98 MB of JSON, and a caller that reads six fields pays the
+// decode of all of them. vault-api accepts `vault` and `fields` together on the
+// tasks route (measured 2026-12-14: the same list projected to
+// `id,title,status,vault,claude_session_id,launcher` is 3.55 MB).
+//
+// `/topics` and `/goals` serve neither a `vault` filter nor a projection — their
+// goalTopicQuery refuses any parameter other than `flag` and `status` — so for
+// those two kinds this falls back to ListVault, which reads the unfiltered list
+// and scopes it in Go. The row set is identical either way.
+//
+// An empty field list falls back to ListVault rather than asking for nothing.
+// A vault-api that predates the projection answers 400 unknown_filter, which
+// falls back to ListVault for the same rollout reason ListFields falls back to
+// ListAll: the cost is the whole-row decode, never a dead read. That 400 is the
+// ONLY condition that may fall back — a timeout, a 5xx or a transport error is
+// a fault and is returned as the error, never turned into a second full download
+// (see ErrVaultAPIFilterUnsupported).
+func (c HTTPVaultAPIClient) ListVaultFields(
+	ctx context.Context,
+	kind string,
+	vault string,
+	fields []string,
+) ([]VaultAPIRow, error) {
+	if len(fields) == 0 {
+		return c.ListVault(ctx, kind, vault)
+	}
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	// An empty vault would send `?vault=`, which the server reads as "the
+	// default vault" rather than "no vault" — the same refusal ListVault makes.
+	if vault == "" {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "vault name is empty")
+	}
+	if kind == "topic" || kind == "goal" {
+		return c.ListVault(ctx, kind, vault)
+	}
+	if c.listVaultCalls != nil {
+		c.listVaultCalls.Add(1)
+	}
+	var payload struct {
+		Items []VaultAPIRow `json:"items"`
+	}
+	escapedFields := make([]string, len(fields))
+	for i, field := range fields {
+		escapedFields[i] = url.QueryEscape(field)
+	}
+	path := segment + "?vault=" + url.QueryEscape(vault) +
+		"&fields=" + strings.Join(escapedFields, ",")
+	if err := c.get(ctx, path, &payload); err != nil {
+		// Only `400 unknown_filter` may fall back: a timeout, a 5xx or a
+		// transport error is a fault, and falling back there doubles the read's
+		// cost (5 s + 5 s, 54.6 MB) and hides the real failure.
+		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
+		glog.V(2).Infof(
+			"vault-api vault projection unsupported for %s, falling back to the full vault list: %v",
+			kind,
+			err,
+		)
+		return c.ListVault(ctx, kind, vault)
+	}
+	if payload.Items == nil {
+		return []VaultAPIRow{}, nil
+	}
+	return payload.Items, nil
+}
+
 // List returns the eligible rows of one kind.
 //
 // For a goal or topic the eligibility filter is `status=in_progress`, not
@@ -576,9 +806,14 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 // `{frontmatter, body}` shape. A goal or a topic is served by its `/content`
 // route, which serves the same two fields plus `members` for a topic; the record
 // endpoint answers the list projection, which has neither.
+//
+// vault adds `?vault=<name>` to the request, so a goal or topic id held by more
+// than one vault is resolved to the vault the caller asked for instead of the
+// 409 an unqualified colliding read answers. An empty vault leaves the qualifier
+// off, which is what every task caller that does not know its vault passes.
 func (c HTTPVaultAPIClient) Page(
 	ctx context.Context,
-	kind, id string,
+	kind, id, vault string,
 ) (VaultAPIPage, error) {
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
@@ -588,11 +823,129 @@ func (c HTTPVaultAPIClient) Page(
 	if kind != "task" {
 		path += "/content"
 	}
-	var page VaultAPIPage
-	if err := c.get(ctx, path, &page); err != nil {
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	var raw json.RawMessage
+	if err := c.get(ctx, path, &raw); err != nil {
 		return VaultAPIPage{}, err
 	}
-	return page, nil
+	var payload struct {
+		Fm      map[string]any `json:"frontmatter"`
+		Body    string         `json:"body"`
+		Members []string       `json:"members"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page body")
+	}
+	var typed struct {
+		Fm struct {
+			CardID  string          `json:"card_id"`
+			Running json.RawMessage `json:"running"`
+		} `json:"frontmatter"`
+	}
+	if err := json.Unmarshal(raw, &typed); err != nil {
+		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page frontmatter")
+	}
+	return VaultAPIPage{
+		Frontmatter: payload.Fm,
+		Body:        payload.Body,
+		Members:     payload.Members,
+		CardID:      typed.Fm.CardID,
+		Running:     decodePageRunning(typed.Fm.Running),
+	}, nil
+}
+
+// decodePageRunning reads the record's `running` value tolerantly, the way the
+// deleted frontmatter reader did: a page may spell a boolean as bool, number,
+// or string ("true"/"yes"/"1"/"false"/"no"/"0"), and a strict *bool decode
+// would fail the whole page for every caller. nil means absent or unparseable
+// — never a stand-down.
+func decodePageRunning(raw json.RawMessage) *bool {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return nil
+	}
+	var flag bool
+	if err := json.Unmarshal(raw, &flag); err == nil {
+		return &flag
+	}
+	var number float64
+	if err := json.Unmarshal(raw, &number); err == nil {
+		value := number != 0
+		return &value
+	}
+	var word string
+	if err := json.Unmarshal(raw, &word); err == nil {
+		switch strings.ToLower(strings.TrimSpace(word)) {
+		case "true", "yes", "1":
+			value := true
+			return &value
+		case "false", "no", "0":
+			value := false
+			return &value
+		}
+	}
+	return nil
+}
+
+// Row returns one goal or topic row as the record endpoint projects it.
+//
+// A goal's or a topic's record endpoint (the route without `/content`) answers
+// the same typed row the list endpoints serve — `status`, `running` and
+// `running_set` included — where `/content` answers the page's frontmatter map
+// and body. A consumer that needs both reads the row for the typed fields and
+// `/content` for the body, instead of parsing the frontmatter map.
+//
+// A task has no such row route: its record endpoint serves `{frontmatter, body}`
+// (see Page), so a task kind is refused here rather than decoded into a zero row.
+func (c HTTPVaultAPIClient) Row(
+	ctx context.Context,
+	kind, id, vault string,
+) (VaultAPIRow, error) {
+	if kind != "goal" && kind != "topic" {
+		return VaultAPIRow{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "no typed row route for kind %q", kind)
+	}
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return VaultAPIRow{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	path := segment + "/" + url.PathEscape(id)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	var row VaultAPIRow
+	if err := c.get(ctx, path, &row); err != nil {
+		return VaultAPIRow{}, err
+	}
+	return row, nil
+}
+
+// Decision returns one `40 Decisions` record by its filename stem in vault.
+//
+// found is false for a 404: the record does not exist in that vault, or the vault
+// is not one the decisions route serves (the route serves only vault-api's primary
+// vault, so a record in another vault answers 404 here). Every other failure —
+// transport, 5xx, an undecodable body — remains an outage (isVaultAPIOutage:
+// ErrVaultAPIUnavailable, ErrVaultAPITimeout, ErrVaultAPIConnectionRefused or
+// ErrVaultAPIUnreachable) so a broken index cannot read as "no such record".
+func (c HTTPVaultAPIClient) Decision(
+	ctx context.Context,
+	name, vault string,
+) (VaultAPIDecision, bool, error) {
+	path := "decisions/" + url.PathEscape(name)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	var decision VaultAPIDecision
+	ok, err := c.getOptional(ctx, path, &decision)
+	if err != nil {
+		return VaultAPIDecision{}, false, err
+	}
+	if !ok {
+		return VaultAPIDecision{}, false, nil
+	}
+	return decision, true, nil
 }
 
 // get performs one GET and decodes the JSON body into out.
@@ -607,12 +960,12 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if base == "" {
 		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
 	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = DefaultVaultAPITimeout
+	}
 	client := c.HTTPClient
 	if client == nil {
-		timeout := c.Timeout
-		if timeout == 0 {
-			timeout = DefaultVaultAPITimeout
-		}
 		client = &http.Client{Timeout: timeout}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
@@ -624,18 +977,57 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	if c.GatewaySecret != "" {
 		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
 	}
+	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
-		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+		// The transport classifier names the bound and the path, so a reader
+		// sees each leg's own failure rather than one inferred 10 s ceiling.
+		return vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
+		// Carry the body: vault-api's 503s put a stable discriminator there
+		// ({"status":"starting"}, {"error":"index_not_fresh"},
+		// {"error":"vault_list_unavailable"}), and without it every failure
+		// reads as an opaque "answered 503" that cannot be traced to a source.
+		// Read ONCE: the 400 branch shares this body, and a second read would
+		// find the stream drained and lose the detail for a non-unknown_filter
+		// 400.
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		text := strings.TrimSpace(string(detail))
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_filter") {
+			// The only status that means "this filter is not implemented". A 400
+			// without that token is some other refusal and stays an outage.
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIFilterUnsupported,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				text,
+			)
+		}
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_field") {
+			// A projection field this vault-api build does not serve. Callers
+			// that can fall back to a smaller projection check for this sentinel;
+			// every other caller still sees a refusal.
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIUnknownField,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				text,
+			)
+		}
 		return errors.Wrapf(
 			ctx,
 			ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s",
+			"vault-api answered %d for %s after %s: %s",
 			response.StatusCode,
 			path,
+			time.Since(started).Round(time.Millisecond),
+			text,
 		)
 	}
 	body, err := io.ReadAll(response.Body)
@@ -712,12 +1104,12 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 	if base == "" {
 		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
 	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = DefaultVaultAPITimeout
+	}
 	client := c.HTTPClient
 	if client == nil {
-		timeout := c.Timeout
-		if timeout == 0 {
-			timeout = DefaultVaultAPITimeout
-		}
 		client = &http.Client{Timeout: timeout}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
@@ -729,15 +1121,17 @@ func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out an
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+		return false, vaultAPITransportError(ctx, path, timeout, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
 		return false, nil
 	}
 	if response.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return false, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
-			"vault-api answered %d for %s", response.StatusCode, path)
+			"vault-api answered %d for %s: %s",
+			response.StatusCode, path, strings.TrimSpace(string(detail)))
 	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {

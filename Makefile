@@ -85,8 +85,10 @@ check-recording-step: $(CHECK_BIN)
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
 
-check-content-key-formula:
-	@python3 scripts/check-content-key-formula.py
+TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
+
+check-content-key-formula: $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 scripts/check-content-key-formula.py
 
 check-subject-write-scope:
 	@python3 scripts/check-subject-write-scope.py
@@ -149,11 +151,21 @@ check-drive-ledger-writes: $(CHECK_BIN)
 check-drive-audit-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-audit-budget
 
+check-fleet-sweep-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) fleet-sweep-budget
+
 check-topic-sweep-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-sweep-budget
 
 check-topic-act-predicate-gate: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-act-predicate-gate
+
+# Both act legs lost the pre-dispatch save's SAVED line and exit code behind `2>&1 | tail -1`
+# (measured 2026-12-13 on sessions d8c941d1 and 1057c1cf), so a failed save was indistinguishable
+# from a successful one in every round's transcript. The four save call sites must run unpiped,
+# echo SAVE_EXIT=$?, and keep the warning that forbids the discard.
+check-save-output: $(CHECK_BIN)
+	@$(CHECK_BIN) save-output
 
 check-drive-unverifiable-paste: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-unverifiable-paste
@@ -207,7 +219,7 @@ check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing
 
 check: check-manager-allowlist check-topic-goal-row-legend
-	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
+	@for f in server/*.mjs scripts/*.mjs; do [ -e "$$f" ] || continue; case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
 	@python3 -c "import json;[json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','server/package.json','server/policy.json','server/manager-allowlist.json']]" && echo "  manifests parse"
 	@test ! -e .mcp.json && test -f README.md && echo "  plugin files present"
 
@@ -224,8 +236,8 @@ check-windows:
 # Two artifacts, one policy: `server/manager-allowlist.json` is what the server matches against,
 # `docs/permission-allowlist.md` is what a human reads. Without this check they drift silently and
 # in the worst direction — the doc is the half a reader trusts, the JSON is the half that decides.
-check-manager-allowlist:
-	@node scripts/check-manager-allowlist.mjs
+check-manager-allowlist: $(CHECK_BIN)
+	@$(CHECK_BIN) manager-allowlist
 
 # ⚠️ The guard the suite's own failure cannot give you, and the reason it is a target rather
 # than another paragraph of the note below. With `server/node_modules` absent, `node --test`
@@ -258,10 +270,19 @@ $(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/
 	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
 	go build -o "$(TEST_WRAPPER_BIN)" .
 
-test: check check-server-deps $(TEST_WRAPPER_BIN)
+# `fleet-board` is the Go binary the manager-cap count spawns. Same seam as `CLAUDE_WRAPPER_BIN`:
+# CI has no installed `fleet-board`, so the suite runs against a binary built from this tree and
+# `FLEET_BOARD_BIN` points the server at it.
+TEST_FLEET_BOARD_BIN ?= $(CURDIR)/.test-bin/fleet-board
+
+$(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_FLEET_BOARD_BIN))"
+	go build -o "$(TEST_FLEET_BOARD_BIN)" ./cmd/fleet-board
+
+test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
@@ -281,9 +302,9 @@ test: check check-server-deps $(TEST_WRAPPER_BIN)
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-topic-act-predicate-gate check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
+.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #
@@ -324,11 +345,25 @@ format:
 lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
 
-go-test:
-	go test -mod=mod -count=1 ./...
+# The Go parity specs run the Python reference, and the Python now reaches the ported
+# leaf verbs through `claude-wrapper`. Without a built binary those readers resolve a
+# stale installed wrapper — or none at all — and the parity comparison grades the
+# Python against a binary that is not this tree. Same prerequisite and env as `test`.
+go-test: $(TEST_WRAPPER_BIN)
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" go test -mod=mod -count=1 ./...
 
 build:
 	go build -o "$(INSTALL_BIN).new" .
+
+# A built binary must answer --version. This is a regression net, NOT the
+# quarantine fix: a CI artifact is never quarantined, so it stays green on a
+# binary that blocks before `main` on a user's machine — that guard lives in
+# .goreleaser.yaml and runs at install time. This one catches a build that
+# hangs on its own, which is what a startup deadlock looks like.
+VERSION_SMOKE_BIN ?= /tmp/claude-wrapper-version-smoke
+version-smoke:
+	go build -o "$(VERSION_SMOKE_BIN)" .
+	bash scripts/check-version-answers.sh "$(VERSION_SMOKE_BIN)"
 
 # The binary is signed before it is moved into place, so a rebuild never leaves
 # an ad-hoc-signed file that TCC treats as a different app on the next start.
@@ -367,6 +402,22 @@ install-close-worker:
 	codesign --verify --strict "$(CLOSE_WORKER_BIN).new"
 	mv -f "$(CLOSE_WORKER_BIN).new" "$(CLOSE_WORKER_BIN)"
 
+# install-fleet-board builds cmd/fleet-board — the Go replacement for
+# scripts/fleet-board.py — into ~/.local/bin/fleet-board, signed like the daemon.
+# The plugin ships scripts, not binaries, so a plugin update never installs this; a
+# re-pointed caller would run the OLD binary until this ran. That is why the callers
+# move in a separate change: this target is what gives them something to call.
+FLEET_BOARD_BIN ?= $(HOME)/.local/bin/fleet-board
+
+.PHONY: install-fleet-board
+install-fleet-board:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(FLEET_BOARD_BIN))"
+	go build -o "$(FLEET_BOARD_BIN).new" ./cmd/fleet-board
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.fleet-board "$(FLEET_BOARD_BIN).new"
+	codesign --verify --strict "$(FLEET_BOARD_BIN).new"
+	mv -f "$(FLEET_BOARD_BIN).new" "$(FLEET_BOARD_BIN)"
 # install-park-event builds cmd/park-event — the Go replacement for
 # scripts/park-event.py — into ~/.local/bin/park-event, signed like the daemon.
 # The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call

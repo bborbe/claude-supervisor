@@ -211,6 +211,27 @@ func (r *Runner) arm(
 	beat, vault string,
 ) (int, error) {
 	s := slug(subject, branch)
+	// ⚠️ A refused resume must not write arm state or consume `.reset`: the subject
+	// would then read armed (fresh cadence, reset gone) while the exit says UNARMED.
+	// Do the page clear FIRST, before any write, and return on refusal. The clear runs
+	// only when the page actually reads as stood down (value check): an active page
+	// carrying `running: true` must never have `running` cleared off it.
+	if resume {
+		stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch)
+		if readErr != nil {
+			// An unreadable page is NOT a missing one: fail closed and keep the marker.
+			fmt.Fprintf(r.Err, "refused: page not cleared (page unreadable: %s) — the subject would still read stopped\n",
+				readErr.Error())
+			return 1, nil
+		}
+		if ok && stopped {
+			if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+				fmt.Fprintf(r.Err, "refused: page not cleared (%s) — the subject would still read stopped\n",
+					strings.Join(reasons, "; "))
+				return 1, nil
+			}
+		}
+	}
 	if err := r.writeAtomic(ctx, r.path(s, "cadence"), fmt.Sprintf("%d\n", interval)); err != nil {
 		return 0, err
 	}
@@ -281,6 +302,7 @@ func (r *Runner) arm(
 		_ = os.Remove(resetPath)
 	}
 	if resume {
+		// The page was cleared above (page first); the marker goes after the arm state.
 		stopPath, _ := r.resolve(s, "stopped")
 		if err := os.Remove(stopPath); err != nil && !os.IsNotExist(err) {
 			return 0, errors.Wrapf(ctx, err, "remove %s failed", stopPath)
@@ -319,28 +341,13 @@ func baseName(path string) string {
 	return trimmed
 }
 
-// writeStanddownMarker writes the deliberate-end marker (`.stopped` + `.reset`)
-// and returns the slug. The WRITER half of stop, without the caller-liveness
-// guard; both callers share this one write so the path and shape cannot drift.
-func (r *Runner) writeStanddownMarker(ctx context.Context, subject, branch string) (string, error) {
-	s := slug(subject, branch)
-	local := r.Now.Now().Time().In(time.Local)
-	if err := r.writeAtomic(ctx, r.path(s, "stopped"),
-		local.Format("2006-01-02T15:04:05-0700")+"\n"); err != nil {
-		return "", err
-	}
-	// The epoch an arm consumes to start a fresh cadence sample — separate from the
-	// marker because the marker now OUTLIVES the arm.
-	if err := r.writeAtomic(ctx, r.path(s, "reset"), fmt.Sprintf("%.0f\n", r.epoch())); err != nil {
-		return "", err
-	}
-	r.migrateLegacy(subject, s)
-	return s, nil
-}
-
 // stop refuses to stand a manager down while it still has live spawned workers:
 // their permission prompts park with it, and only it can release them. A caller
 // with no session id (a script or a test) skips the guard.
+//
+// A stop writes no `.stopped` marker: it clears the page's `running` field
+// (callers do that) and records the `.reset` epoch the next arm consumes to
+// start a fresh cadence sample.
 func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) {
 	caller := r.Getenv("CLAUDE_CODE_SESSION_ID")
 	if caller == "" {
@@ -359,16 +366,17 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 			return 1, nil
 		}
 		if !known {
-			// Liveness unknown: the marker is LOAD-BEARING, so write it and warn
+			// Liveness unknown: the stop still records the reset epoch, so warn
 			// rather than skip it.
 			fmt.Fprintf(r.Err, "warning: liveness-unknown — %s's live workers could not be counted; "+
-				"writing the stand-down marker unverified\n", caller)
+				"recording the stop's reset epoch unverified\n", caller)
 		}
 	}
-	s, err := r.writeStanddownMarker(ctx, subject, branch)
-	if err != nil {
+	s := slug(subject, branch)
+	if err := r.writeAtomic(ctx, r.path(s, "reset"), fmt.Sprintf("%.0f\n", r.epoch())); err != nil {
 		return 0, err
 	}
+	r.migrateLegacy(subject, s)
 	fmt.Fprintf(r.Out, "stopped %s\n", s)
 	return 0, nil
 }
@@ -376,8 +384,31 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 // clearStanddown clears a stand-down marker WITHOUT arming anything: no cadence,
 // no arms, no session, no reset epoch. Every twin goes — the prefixed record and
 // its pre-split twin — and a subject with no marker is a success.
-func (r *Runner) clearStanddown(ctx context.Context, subject, branch string) (int, error) {
+//
+// It also clears the page's stand-down fields. A marker-only clear leaves the page
+// saying stopped, which every running-preferring reader honours — the same defect
+// the resume path fixes — so both verbs clear both halves.
+func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault string) (int, error) {
 	s := slug(subject, branch)
+	// ⚠️ The PAGE goes first. Removing the marker before a failed page clear would
+	// leave the subject stopped with its marker already gone — a reopen that reports
+	// failure and cannot be retried from the same state. The clear runs only when the
+	// page actually reads as stood down (value check): an active page carrying
+	// `running: true` must never have `running` cleared off it.
+	stopped, _, ok, readErr := subjectPageStopped(subject, vault, branch)
+	if readErr != nil {
+		// An unreadable page is NOT a missing one: fail closed and keep the marker.
+		fmt.Fprintf(r.Err, "page not cleared (page unreadable: %s) — the subject still reads stopped\n",
+			readErr.Error())
+		return 1, nil
+	}
+	if ok && stopped {
+		if reasons := r.pageClearer().ClearStanddownFields(ctx, branch, vault, subject); len(reasons) > 0 {
+			fmt.Fprintf(r.Err, "page not cleared (%s) — the subject still reads stopped\n",
+				strings.Join(reasons, "; "))
+			return 1, nil
+		}
+	}
 	candidates := []string{r.path(s, "stopped")}
 	if base := legacyBase(s); base != "" {
 		candidates = append(candidates, r.path(base, "stopped"))
@@ -533,7 +564,7 @@ func (r *Runner) check(ctx context.Context, now float64) (int, error) {
 	turnedStale := false
 	still := map[string]bool{}
 	for _, s := range names {
-		state, detail := r.classify(ctx, s, now, nil)
+		state, detail := r.classify(ctx, s, now, nil, false)
 		switch {
 		case state == "STALE" || state == "INVALID":
 			still[s] = true

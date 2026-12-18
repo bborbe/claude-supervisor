@@ -18,13 +18,13 @@ import (
 // reference by design — see docs/sweep-gate.md § Divergences. The reference
 // (`testdata/sweepgate/reference/sweep-gate.py`) is retained unedited as the
 // record of what was ported; this port is classification-keyed, mirroring
-// `scripts/manager-predispatch.py`'s `digest_of` (changed 2026-12-09) so the two
+// `claude-wrapper manager-predispatch`'s `digest_of` (changed 2026-12-09) so the two
 // gates in this system agree on what "unchanged" means.
 //
 // Per task, sorted by name:
 //
 //	<name>|<status>|<phase>|<session>|<defer_date>|<blocked_by>|<met>|
-//	<operator_flagged 0|1>|<liveness_dead 0|1>|<stuck 0|1>|<declared_wait>\n
+//	<operator_flagged 0|1>|<stuck 0|1>|<declared_wait>\n
 //
 // then the literal line `--members--\n`, then each name sorted followed by `\n`.
 //
@@ -43,10 +43,13 @@ import (
 //     returned identical decision sets at ~150k subagent tokens each, because the
 //     fleet's normal state is churn.
 //
-// ⚠️ **Death must survive the collapse, and that is what the gate is graded on.**
-// `liveness_dead` is 1 when the row has no live owner, so `LIVE -> ABSENT` still
-// moves the digest while `live <-> parked` does not. Deleting the term instead of
-// collapsing it would satisfy the churn half and regress this one.
+// ⚠️ **Measurement probe (task a867ceb9-76c3-403b-aada-44108dddc246): the
+// `liveness_dead` term is REMOVED from the digest, not merely collapsed.**
+// `liveness` is not hashed at all here, so `LIVE -> ABSENT` no longer moves the
+// digest while `live <-> parked` still does not. This is the controlled probe of
+// the suspect that session deaths drive the gate in a 66-session fleet; if the
+// measured `VERDICT change` share does not fall, the suspect is eliminated and
+// this term must be restored (or the next suspect tested).
 //
 // ⚠️ **`Stuck` is NOT the Progress clock.** It is `busy_since`-derived and stays a
 // separate input, so dropping `progress_hash` does not blind the stuck verdict: a
@@ -84,28 +87,16 @@ func Digest(tasks []Task) string {
 		if task.OperatorFlagged {
 			flagged = 1
 		}
-		fmt.Fprintf(hash, "%s|%s|%s|%s|%s|%s|%s|%d|%d|%d|%s\n",
+		fmt.Fprintf(hash, "%s|%s|%s|%s|%s|%s|%s|%d|%d|%s\n",
 			task.Name, task.Status, task.Phase, task.Session,
 			task.DeferDate, blockedByKey(task.BlockedBy), task.Met,
-			flagged, livenessDeadTerm(task.Liveness), stuck, task.DeclaredWait)
+			flagged, stuck, task.DeclaredWait)
 	}
 	hash.Write([]byte("--members--\n"))
 	for _, task := range sorted {
 		hash.Write([]byte(task.Name + "\n"))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
-}
-
-// livenessDeadTerm is the digest's liveness contribution: DEATH only, never churn.
-//
-// `live` and `parked` both hash 0 because both mean the row has a live owner; only
-// `none` hashes 1. An empty value is treated as `none`, matching the digest's
-// default for a caller that has not enriched the row (a fixture).
-func livenessDeadTerm(liveness string) int {
-	if liveness == "" || liveness == LivenessNone {
-		return 1
-	}
-	return 0
 }
 
 // blockedByKey renders the declared blocker list order-insensitively, so a

@@ -21,7 +21,7 @@ import (
 // the tree for a call only this resolver makes.
 type VaultScopedTaskLister interface {
 	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
-	Page(ctx context.Context, kind string, id string) (VaultAPIPage, error)
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
 }
 
 // NewVaultAPIAnchoredTaskResolver resolves the anchored task through vault-api
@@ -79,10 +79,10 @@ func (r *vaultAPIAnchoredTaskResolver) Resolve(
 // Measured 2026-12-12 on v0.465.0 (pid 172, cumulative `alloc_space`),
 // `HTTPVaultAPIClient.get` was 41.71 % of the daemon's allocation and the
 // reaper's `ListVault` was 45.36 % of that chain — the single largest caller of
-// it, and unowned by any other row. The directory resolver this replaced carried
-// a `FrontmatterCache` for exactly this reason ("Resolve runs once per live
-// session per reaper tick … the defect this field exists to remove"); the
-// vault-api conversion lost it.
+// it, and unowned by any other row. The directory resolver this replaced parsed
+// every page again on each call for exactly this reason ("Resolve runs once per
+// live session per reaper tick"); the vault-api conversion answers every session
+// from one download instead.
 //
 // The rows are identical to what per-session Resolve would have read: same
 // vaults, same order, same page reads. Only the number of downloads changes.
@@ -157,7 +157,7 @@ func (r *vaultAPIAnchoredTaskResolver) resolveFrom(
 			result.Status = row.Status
 			result.DeferDate = row.DeferDate
 			result.Progress = ""
-			page, pageErr := r.client.Page(ctx, "task", row.ID)
+			page, pageErr := r.client.Page(ctx, "task", row.ID, read.vault)
 			if pageErr != nil {
 				continue
 			}

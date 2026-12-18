@@ -1,0 +1,26 @@
+[
+  {
+    "cwd": "",
+    "expected": "—"
+  },
+  {
+    "cwd": "/Volumes/disk/Documents/workspaces/x",
+    "expected": "workspaces/x"
+  },
+  {
+    "cwd": "/srv/alice/x",
+    "expected": "alice/x"
+  },
+  {
+    "cwd": "/a/b/c/d",
+    "expected": "c/d"
+  },
+  {
+    "cwd": "/",
+    "expected": "—"
+  },
+  {
+    "cwd": "alice",
+    "expected": "alice"
+  }
+]

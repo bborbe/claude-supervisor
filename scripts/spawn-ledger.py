@@ -2,12 +2,12 @@
 """The supervisor's spawn ledger — who it opened, in what mode, from which manager.
 
 One reader, so the two consumers that need it cannot drift: `worker-sessions.py` (the
-fleet-wide worker counter, whose *identity* half this is) and `session-liveness.py`
+fleet-wide worker counter, whose *identity* half this is) and `liveness-oracle.py`
 (whose `unstamped()` guard needs the set of sessions that **should** be stamping).
 
 ⚠️ **Why this is its own module rather than a function in either consumer.** The guard
-in `session-liveness.py` needs the ledger, and `worker-sessions.py` — which held the
-only copy of this reader — imports `session-liveness.py` through `_load` to reach
+in `liveness-oracle.py` needs the ledger, and `worker-sessions.py` — which held the
+only copy of this reader — imports `liveness-oracle.py` through `_load` to reach
 `read_endpoint()`. Loading `worker-sessions.py` back from inside `unstamped()` closes a
 cycle the `_load` idiom does not expect. Extracting the reader is the same move this
 codebase already made for the session registry (`session-identity.py`), and it leaves
@@ -41,6 +41,7 @@ its 1075 entries read `running` against 26 live registry sessions. It is the dur
 half — who started this, in what mode, from which manager — never the live one.
 """
 import errno
+import importlib.util
 import json
 import os
 import socket
@@ -49,21 +50,34 @@ import time
 import urllib.error
 import urllib.request
 
-#: The endpoint's path for the ledger. Named once so the reader and `session-liveness.py`
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
+#: The endpoint's path for the ledger. Named once so the reader and `liveness-oracle.py`
 #: cannot drift on a path that, resolved differently, reports an empty fleet — and the
 #: empty answer is the dangerous direction.
 LEDGER_PATH = "/api/1.0/session-ledger"
 
-#: The attention store's default base, the same one `session-liveness.py`,
+#: The attention store's default base, the same one `liveness-oracle.py`,
 #: `attention-ask.py` and `attention-board.py` use.
 ENDPOINT_DEFAULT = "http://localhost:18080"
 
-# Kept EQUAL to `session-liveness.py`'s `_HTTP_TIMEOUT` — the two halves of one count must give up
+# Kept EQUAL to `liveness-oracle.py`'s `_HTTP_TIMEOUT` — the two halves of one count must give up
 # at the same point, or the refusal names a channel for a reason that is only about timing.
 _HTTP_TIMEOUT = 15
 
 # One retry, ~250 ms apart, before a read declares failure — the same rule and the same reason as
-# `session-liveness.py`'s pair: the failure this covers is intermittent, and two failed attempts
+# `liveness-oracle.py`'s pair: the failure this covers is intermittent, and two failed attempts
 # still answer `None`.
 _READ_ATTEMPTS = 2
 _READ_RETRY_DELAY_S = 0.25
@@ -72,7 +86,7 @@ _READ_RETRY_DELAY_S = 0.25
 def _describe_read_failure(error):
     """The cause of a failed ledger read, in the operator's terms.
 
-    ⚠️ **Duplicated from `session-liveness.py` for the same reason `_get_json` is** — this module
+    ⚠️ **Duplicated from `liveness-oracle.py` for the same reason `_get_json` is** — this module
     is loaded BY that one, so importing its helpers back would close the cycle the extraction
     exists to break. Kept in the same vocabulary (`timeout`, `ECONNREFUSED`, `unparseable body`)
     so one failure reads the same whichever reader reported it.
@@ -137,7 +151,7 @@ def endpoint_base(override=None):
 def _get_json(url, timeout=_HTTP_TIMEOUT):
     """`(status, payload)` for one GET — the HTTP status whatever it is, `None` on no answer.
 
-    ⚠️ **Duplicated from `session-liveness.py` on purpose, and the duplication is the
+    ⚠️ **Duplicated from `liveness-oracle.py` on purpose, and the duplication is the
     cheaper of the two costs.** That file's `_spawn_ledger()` loads THIS module, so
     importing its helpers back would close the very cycle this module was extracted to
     break, and the cycle is what makes the guard refuse. A shared `attention-endpoint.py`
@@ -150,7 +164,9 @@ def _get_json(url, timeout=_HTTP_TIMEOUT):
     """
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(
+            req, timeout=timeout, context=store_tls._ssl_context()
+        ) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw.strip() else None)
     except urllib.error.HTTPError as exc:
@@ -171,7 +187,7 @@ def read_ledger(endpoint=None, timeout=_HTTP_TIMEOUT, on_failure=None):
     is recorded" — a machine that has never spawned a worker — while None is "could not
     read it": an unreachable socket, a timeout, a non-200, or a body that is not a JSON
     array. Collapsing them turns a failure into a confident empty fleet, and for
-    `session-liveness.py`'s guard it would turn a failed read into a **passing**
+    `liveness-oracle.py`'s guard it would turn a failed read into a **passing**
     precondition, which is the resume-authorising direction.
 
     ⚠️ **An empty store is `{}`, not None.** The endpoint answers `200 []` on a machine

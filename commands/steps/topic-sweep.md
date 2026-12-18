@@ -14,13 +14,13 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 
 1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **Goal
    managers exist and are an ownership source (2026-11-28)** — whether this tier or a goal's
-   own manager acts is decided per goal by `takeover-leg.py` at the act leg, not by a blanket
+   own manager acts is decided per goal by `claude-wrapper takeover-leg` at the act leg, not by a blanket
    probe here, so a goal page's `claude_session_id` is **not** probed in this step. Read each
    declared goal's `status`, `phase` and `# Success Criteria` tally from its page, and probe
    **the topic manager's own session** from the topic page:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/session-liveness.py --check <the topic page's claude_session_id>
+   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/liveness-oracle.py --check <the topic page's claude_session_id>
    ```
 
    Record `<topic> → LIVE | ABSENT | UNKNOWN` — the reader's Manager cell and classification
@@ -52,15 +52,15 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    confidence as a fresh one, so it silently disables the check it feeds. **When a read has
    not completed, leave the slot unstated.**
 
-⚠️ **Before delegating, evaluate the frozen-tree predicate.** `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py --vault "<vault root>" --subject "<subject>" --predicate`. **Exit 0 = frozen:** all four conjuncts hold — no tracked file's mtime has moved for ≥2 cadence intervals, the tick's content has already left the machine, the stored sweep's live inputs (liveness death, stuck, hold, parked, membership) are unchanged, **and** the stored render postdates every tracked write. ⚠️ **No settle is needed:** the predicate is keyed on the action-relevant digest, so a FROZEN verdict already means the stored digest equals the live one; a stale digest is NOT-FROZEN (one sweep, self-healed by `--save`). Record `manager-receipt.py --gate --topic "<subject>" --tier topic --step sweep`, dispatch **no** reader this tick, and **still print the table**: `manager-receipt.py --render-cached --topic "<subject>" --tier topic`, which replays the cached `~/.claude/state/manager-receipts/<slug>.sweep` payload under a **fresh timestamped marker for this tick** — the operator's 2026-09-15 (*"I like this table every time"*) and 2026-09-20 (*"moves to a FILE, not to stdout"*) rulings are about the render, and this gate touches the leg, never the render. The cached payload's own first line is stale and must be rewritten or suppressed; a tick whose header claims a time it did not run makes a dead loop and a gated one look identical. **Exit 1 = not frozen:** delegate as written. ⚠️ **Never gate on the mtime half alone** — the second conjunct is what stops the gate hiding an unpublished `asked-of-you`. The predicate's home is `scripts/manager-predispatch.py --predicate`; this step cites it and does not restate its logic.
+⚠️ **Before delegating, evaluate the frozen-tree predicate.** `claude-wrapper manager-predispatch --vault "<vault root>" --subject "<subject>" --predicate`. **Exit 0 = frozen:** all four conjuncts hold — no tracked file's mtime has moved for ≥2 cadence intervals, the tick's content has already left the machine, the stored sweep's live inputs (liveness death, stuck, hold, parked, membership) are unchanged, **and** the stored render postdates every tracked write. ⚠️ **No settle is needed:** the predicate is keyed on the action-relevant digest, so a FROZEN verdict already means the stored digest equals the live one; a stale digest is NOT-FROZEN (one sweep, self-healed by `--save`). Record `manager-receipt --gate --topic "<subject>" --tier topic --step sweep`, dispatch **no** reader this tick, and **still print the table**: `manager-receipt --render-cached --topic "<subject>" --tier topic`, which replays the cached `~/.claude/state/manager-receipts/<slug>.sweep` payload under a **fresh timestamped marker for this tick** — the operator's 2026-09-15 (*"I like this table every time"*) and 2026-09-20 (*"moves to a FILE, not to stdout"*) rulings are about the render, and this gate touches the leg, never the render. The cached payload's own first line is stale and must be rewritten or suppressed; a tick whose header claims a time it did not run makes a dead loop and a gated one look identical. **Exit 1 = not frozen:** delegate as written. ⚠️ **Never gate on the mtime half alone** — the second conjunct is what stops the gate hiding an unpublished `asked-of-you`. The predicate's home is `claude-wrapper manager-predispatch --predicate`; this step cites it and does not restate its logic.
 
-⚠️ **Snapshot the sweep payload before the leg rewrites it.** `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py --snapshot --topic "<subject>" --tier topic`. This copies `~/.claude/state/manager-receipts/<slug>.sweep` to `<payload>.prev`; the head's `--count` (`commands/steps/round-readings.md` step 1b) diffs the new payload against that copy. ⚠️ **The order is load-bearing: snapshot → sweep → diff.** A snapshot taken after the sweep copies the new payload onto itself and makes the denominator `0` forever, so the criterion could never fail. On a gated tick the sweep rewrites nothing, so the diff is `0` — correct, because a gated tick moved nothing.
+⚠️ **Snapshot the sweep payload before the leg rewrites it.** `claude-wrapper manager-receipt --snapshot --topic "<subject>" --tier topic`. This copies `~/.claude/state/manager-receipts/<slug>.sweep` to `<payload>.prev`; the head's `--count` (`commands/steps/round-readings.md` step 1b) diffs the new payload against that copy. ⚠️ **The order is load-bearing: snapshot → sweep → diff.** A snapshot taken after the sweep copies the new payload onto itself and makes the denominator `0` forever, so the criterion could never fail. On a gated tick the sweep rewrites nothing, so the diff is `0` — correct, because a gated tick moved nothing.
 
 3. **Delegate the computation to `supervisor:topic-sweep-reader`.**
 
    `Task(subagent_type: "supervisor:topic-sweep-reader", prompt: <topic page path + the declared goal names + vault + mode: tick + timestamp + the liveness verdicts + the cadence verdicts + today + payload path>)`
 
-   ⚠️ **Pass the payload path — the reader is required to write the rendered table and has nowhere to put it otherwise.** Its constraint says *"Your one write is the rendered payload, at the path the caller's gate reads"*, but this step passed no path, so the write had no destination and the leg's only artifact could not exist. Name `~/.claude/state/manager-receipts/<slug>.sweep`, where `<slug>` is the receipt's own slug (`scripts/manager-receipt.py`), so the file sits beside the receipt it belongs to.
+   ⚠️ **Pass the payload path — the reader is required to write the rendered table and has nowhere to put it otherwise.** Its constraint says *"Your one write is the rendered payload, at the path the caller's gate reads"*, but this step passed no path, so the write had no destination and the leg's only artifact could not exist. Name `~/.claude/state/manager-receipts/<slug>.sweep`, where `<slug>` is the receipt's own slug (`claude-wrapper manager-receipt`), so the file sits beside the receipt it belongs to.
 
    ⚠️ **Read `today` at dispatch, never at round start, and guard the midnight crossing.** A round that starts before local midnight and finishes after it classifies every bare-date `defer_date` for that day as still-future (measured 2026-12-04T23:58 → 2026-12-05T00:02). Compute `today` (`date +%F`) immediately before this dispatch; after the reader returns, re-read `date +%F` and, if it differs from the value passed, re-dispatch the reader once with the fresh date before you act on its classification.
 
@@ -87,7 +87,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 6. **Record the sweep on the round's receipt — the leg's own payload, not a copy you wrote.**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-receipt.py \
+   claude-wrapper manager-receipt \
      --record --topic "<subject>" --step sweep --path ~/.claude/state/manager-receipts/<slug>.sweep
    ```
 
@@ -96,9 +96,12 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 7. **Persist the record — it is what makes the next tick free.** The topic tier renders into `~/.claude/state/manager-receipts/<slug>.sweep`, which is **not** the gate's own `<slug>.table`, so `--save` must be told where the payload is:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py \
+   claude-wrapper manager-predispatch \
      --vault "<vault root>" --subject "<subject>" --save \
      --payload ~/.claude/state/manager-receipts/<slug>.sweep < /dev/null
+   echo "SAVE_EXIT=$?"
    ```
+
+   ⚠️ **Never pipe this call through `tail`/`head` (no `| tail -1`) — print its full output and exit code in the round's transcript.** `SAVED digest differs` is the line a successful changed save prints and it is **not** the last line (the provenance lines follow it), so `| tail -1` drops it; the pipe also replaces the script's exit code with `tail`'s 0, so a failed save reads as a silent success. Run the block as written and keep `SAVE_EXIT=$?`: `SAVED digest differs` at exit **10** is a successful save, `SAVED no-change …` at exit **0** is a no-change tick, and any other exit (2/3) is a failed save to report.
 
    ⚠️ **Without this call the topic tier has no record at all**, and the frozen-tree gate cannot ever fire: `load_state` returns `{}`, the predicate's deferred diff runs against an absent list, and every tick answers NOT-FROZEN naming every future-dated row as movement. Measured 2026-12-12 on the topic "Trading Strategy Factory" — 11 rows, rounds 29–31 each ~210–350 k subagent tokens with zero acts. ⚠️ **`--save` exits 10 on a changed save and 0 on `SAVED no-change` — both are success**, so do not retry on either. ⚠️ **A failed delegation leaves no payload: skip this step**, the same rule step 6 applies to the receipt — `--save` would read nothing and exit on the empty-table refusal, which reads as a failure when the real cause is the missing render. ⚠️ **Never hand it a table on stdin and never leave its stdin open** — a non-empty stdin is refused (exit 2) and an open one is abandoned after 5 s (exit 3); run it with `< /dev/null`. ⚠️ **Order: after step 5's render, before the next tick's `--snapshot` copies the payload to `.prev`** — `recorded_at` is the payload's own mtime, so saving a payload a later snapshot has replaced records a stale render. ⚠️ **A gated tick saves nothing, and that is correct** — `recorded_at` marks the last tree *change*, not the last gate run.

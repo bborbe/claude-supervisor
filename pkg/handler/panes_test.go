@@ -23,11 +23,13 @@ type stubPaneDriver struct {
 	panes    []pkg.PaneRecord
 	listErr  error
 	activate error
+	kill     error
 	typeText error
 	readText string
 	readErr  error
 
 	activatedID int
+	killedID    int
 	typedID     int
 	typedText   string
 	readEscapes bool
@@ -40,6 +42,11 @@ func (s *stubPaneDriver) List(context.Context) ([]pkg.PaneRecord, error) {
 func (s *stubPaneDriver) Activate(_ context.Context, paneID int) error {
 	s.activatedID = paneID
 	return s.activate
+}
+
+func (s *stubPaneDriver) Kill(_ context.Context, paneID int) error {
+	s.killedID = paneID
+	return s.kill
 }
 
 func (s *stubPaneDriver) TypeText(_ context.Context, paneID int, text string) error {
@@ -76,11 +83,12 @@ func servePane(driver pkg.PaneDriver, method, target string, body string) *httpt
 var _ = Describe("Panes", func() {
 	It("lists the panes", func() {
 		driver := &stubPaneDriver{panes: []pkg.PaneRecord{
-			{PaneID: 11, Title: "t", TTYName: "/dev/ttys008"},
+			{WindowID: 3, PaneID: 11, Title: "t", TTYName: "/dev/ttys008"},
 		}}
 		rec := servePanes(driver, http.MethodGet, "/api/1.0/panes", "")
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(ContainSubstring(`"pane_id":11`))
+		Expect(rec.Body.String()).To(ContainSubstring(`"window_id":3`))
 	})
 
 	It("returns an empty list, not null, when there are no panes", func() {
@@ -115,6 +123,26 @@ var _ = Describe("Pane", func() {
 			context.Background(), pkg.ErrPaneNotFound, "pane 9 is not live")}
 		rec := servePane(driver, http.MethodPost, "/api/1.0/panes/9/activate", "")
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("kills the named pane", func() {
+		driver := &stubPaneDriver{}
+		rec := servePane(driver, http.MethodPost, "/api/1.0/panes/5/kill", "")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(driver.killedID).To(Equal(5))
+		Expect(rec.Body.String()).To(ContainSubstring(`"status":"killed"`))
+	})
+
+	It("maps a kill of a stale pane id to 404", func() {
+		driver := &stubPaneDriver{kill: errors.Wrapf(
+			context.Background(), pkg.ErrPaneNotFound, "pane 9 is not live")}
+		rec := servePane(driver, http.MethodPost, "/api/1.0/panes/9/kill", "")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("refuses a non-POST on kill", func() {
+		rec := servePane(&stubPaneDriver{}, http.MethodGet, "/api/1.0/panes/5/kill", "")
+		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
 	})
 
 	It("reads pane text and forwards the escapes flag", func() {

@@ -1,5 +1,5 @@
 ---
-description: Jump to a Claude Code session's WezTerm tab. Bare = newest session needing attention; or by tab id, tab:<N>, pane:<N>, or a title substring. The executor for the `/supervisor:jump <pane-id>` lines that the fleet-status, fleet-loop, goal-status and goal-loop commands print but never run — those commands are read-only by contract and must never mutate. **Managers always hand over `/supervisor:jump <pane-id>`, never a raw `wezterm cli activate-tab` line.**
+description: Jump to a Claude Code session's WezTerm tab. Bare = newest session needing attention; or by tab id, tab:<N>, pane:<N>, or a title substring. The executor for the `/supervisor:jump <pane-id>` lines that the fleet-status, fleet-loop, goal-status and goal-loop commands print but never run — those commands are read-only by contract and must never mutate. **Managers always hand over `/supervisor:jump <pane-id>`, never a raw `activate-tab` line.**
 allowed-tools:
   - Bash(python3:*)
 argument-hint: "[<tab-id> | tab:<N> | pane:<N> | <title substring>] [--list] [--dry-run]"

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/managerfor"
 	"github.com/bborbe/claude-supervisor/pkg/taskclaim"
 )
 
@@ -45,52 +46,42 @@ func runTaskClaim(argv []string, out, errOut *os.File) int {
 	return taskclaim.Run(argv, out, errOut, os.Getenv(taskclaim.LedgerEnv), deps)
 }
 
-// taskClaimManagerFor asks `manager-for.py` which live manager owns a goal.
+// taskClaimManagerFor asks `claude-wrapper manager-for` which live manager owns
+// a goal, in process.
 //
-// ⚠️ **Exec'd, not re-derived.** `manager-for.py` is the one ownership rule
-// (`manager_for_goal` via `session-liveness.py`), and a second definition here would
-// disagree with the approval gate's. A non-zero exit is UNKNOWN, never "no manager".
+// ⚠️ **Not re-derived.** `pkg/managerfor` is the one ownership rule
+// (`fleetboard.ManagerForGoal`), and a second definition here would disagree with
+// the approval gate's. A non-zero exit is UNKNOWN, never "no manager".
 func taskClaimManagerFor(goal, vault string) (string, bool, string) {
-	script := expandHome(pkg.SupervisorScriptsDir + "/manager-for.py")
-	command := exec.Command(pkg.PythonBin, script, "--goal", goal, "--vault", vault, "--json") //nolint:gosec // fixed interpreter and script
+	ctx, cancel := context.WithTimeout(context.Background(), taskClaimProbeTimeout)
+	defer cancel()
 	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	if err := command.Start(); err != nil {
-		return "", false, "manager-for.py did not run: " + err.Error()
+	deps := managerfor.DefaultDeps()
+	deps.Stdout = &stdout
+	deps.Stderr = &stderr
+	deps.Context = ctx
+	code := managerfor.Main([]string{"--goal", goal, "--vault", vault, "--json"}, deps)
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", false, "manager-for did not answer in 30s (fleet UNKNOWN)"
 	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			detail := stderr.String()
-			if detail == "" {
-				detail = stdout.String()
-			}
-			// ⚠️ The CODE, not "non-zero": the Python prints `exited %d`, the fixture
-			// records it, and a caller reading the refusal needs to tell an unreadable
-			// fleet (2) from a crashed probe (127).
-			code := 127
-			var exitErr *exec.ExitError
-			if asExitError(err, &exitErr) {
-				code = exitErr.ExitCode()
-			}
-			return "", false, fmt.Sprintf("manager-for.py exited %d (fleet UNKNOWN): %s",
-				code, strings.TrimSpace(detail))
+	if code != 0 {
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = strings.TrimSpace(stdout.String())
 		}
-	case <-time.After(taskClaimProbeTimeout):
-		_ = command.Process.Kill()
-		<-done
-		return "", false, "manager-for.py did not answer in 30s (fleet UNKNOWN)"
+		return "", false, fmt.Sprintf("manager-for exited %d (fleet UNKNOWN): %s", code, detail)
 	}
 	var answer struct {
-		Manager string `json:"manager"`
+		Manager *string `json:"manager"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &answer); err != nil {
-		return "", false, "manager-for.py emitted unparseable output"
+		return "", false, "manager-for emitted unparseable output"
 	}
-	return answer.Manager, true, ""
+	manager := ""
+	if answer.Manager != nil {
+		manager = *answer.Manager
+	}
+	return manager, true, ""
 }
 
 // taskClaimSetAssignee runs the vault write the claim rolls back on.

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -63,6 +64,104 @@ func StartupKills(path string, now time.Time) *int {
 			return nil
 		}
 	}
+}
+
+// StartupKillReader counts spawns killed at the startup deadline since local
+// midnight, reading only the bytes appended to the log since the previous call.
+//
+// The wrapper log is append-only and unbounded — 2.3 GB on 2026-12-15 — so
+// re-scanning it in full on every 60 s tick cost 19.53 % of a 60 s CPU profile
+// (profile 003, 2026-12-14). The reader remembers the file identity and the
+// byte offset of the last complete line, and resumes there. It re-reads from
+// byte 0 when the file is replaced or truncated, and restarts the count when
+// the local day rolls over (the offset stays: the timestamp check already
+// excludes the previous day's lines).
+//
+// Only complete lines are counted. A trailing line with no newline yet stays
+// unread at the offset, so a line still being written is never counted twice
+// and a marker split across the read boundary is never missed.
+type StartupKillReader struct {
+	Path string
+
+	mu       sync.Mutex
+	file     os.FileInfo
+	offset   int64
+	midnight time.Time
+	count    int
+	// readBytes is the number of bytes consumed since the reader was created.
+	// It lets a test prove a tick reads only the appended bytes.
+	readBytes int64
+}
+
+// Count returns the startup-kill count since the local midnight of now, or nil
+// when the log cannot be read (never zero — a missing log is not a clean day).
+func (r *StartupKillReader) Count(now time.Time) *int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	file, err := os.Open(r.Path)
+	if err != nil {
+		r.reset()
+		return nil
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		r.reset()
+		return nil
+	}
+
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if r.file == nil || !os.SameFile(r.file, info) || info.Size() < r.offset {
+		// A replaced or truncated log restarts the count from the beginning.
+		r.offset = 0
+		r.count = 0
+	}
+	if !r.midnight.Equal(midnight) {
+		// A new local day restarts the count; the offset stays.
+		r.count = 0
+	}
+	r.file = info
+	r.midnight = midnight
+
+	if _, err := file.Seek(r.offset, io.SeekStart); err != nil {
+		r.reset()
+		return nil
+	}
+
+	reader := bufio.NewReaderSize(file, startupKillsBufferSize)
+	for {
+		line, readErr := reader.ReadSlice('\n')
+		if readErr == bufio.ErrBufferFull {
+			line, readErr = readLongLine(reader, line)
+		}
+		if readErr == nil {
+			if countsAsStartupKill(line, midnight, now.Location()) {
+				r.count++
+			}
+			r.offset += int64(len(line))
+			r.readBytes += int64(len(line))
+			continue
+		}
+		if readErr == io.EOF {
+			// A trailing partial line is left at the offset for the next call.
+			count := r.count
+			return &count
+		}
+		r.reset()
+		return nil
+	}
+}
+
+// reset forgets the file identity, offset and count after a read failure, so
+// the next successful call starts a fresh scan instead of resuming a partial
+// state.
+func (r *StartupKillReader) reset() {
+	r.file = nil
+	r.offset = 0
+	r.count = 0
+	r.midnight = time.Time{}
 }
 
 // readLongLine reassembles a line that overflowed the reader's buffer. The

@@ -13,14 +13,14 @@ disk, refused them, and spawned nothing; applied, the auto-resume gate would hav
 HOLDING and two resumes would have landed on two live conversations.
 
 ⚠️ **This module is the ONE reader of that directory, and it is not the liveness authority.**
-The verdict "is this session id live?" moved to `session-liveness.py`, which reads the
+The verdict "is this session id live?" moved to `liveness-oracle.py`, which reads the
 attention store's `session-heartbeat` endpoint — a session that holds a socket and one that
 holds none (a headless worker, a cluster pod) answer through the same channel there — and
 falls back to **this registry** and the headless heartbeat store when that endpoint is
 unreadable, so a single local process restarting no longer blanks the fleet.
 What stays here is the question the registry is actually good at: **identity** — the name a
 session holds, the names it used to hold, the `cwd` to resume it into, and the pid its socket
-sits on. `session-liveness.py --list --json` imports these functions to join that identity
+sits on. `liveness-oracle.py --list --json` imports these functions to join that identity
 onto the endpoint's live rows, and `restart-worker.py` reads the raw list shape to refuse a
 resume onto the wrong claimant of two.
 
@@ -77,7 +77,7 @@ def _record_start_epoch(proc_start):
 # both far cheaper and bounded.
 #
 # ⚠️ **The cache is PERSISTENT — a file, not a per-process dict — and that is what makes it
-# work.** Every caller is a short-lived process (`session-liveness.py --check` from a manager
+# work.** Every caller is a short-lived process (`liveness-oracle.py --check` from a manager
 # loop, `who-needs-me.py`, `fleet-board.py`), so an in-process dict starts empty on every
 # call and saves nothing at all. Measured 2026-10-04 before this change: ~3 probe processes
 # per second, each making one `ps` that lived ~45 s under load, held **~134 concurrent `ps`
@@ -102,7 +102,7 @@ def _env_float(name, default, minimum=0.0):
     """A tunable read from the environment, parsed tolerantly.
 
     ⚠️ **Tolerant because this module is imported by seven other scripts** —
-    `approved-not-started.py`, `who-needs-me.py`, `manager-predispatch.py`, `fleet-board.py`,
+    `approved-not-started.py`, `who-needs-me.py`, `manager-predispatch`, `fleet-board.py`,
     `cluster-heartbeat.py`, `worker-sessions.py` and `restart-worker.py` — so a `ValueError`
     raised here at import does not disable the probe, it disables every one of them. A bare
     `float(os.environ.get(...) or default)` turns a typo'd `SUPERVISOR_PS_TIMEOUT=5s` into a
@@ -210,7 +210,7 @@ def _save_start_cache(cache):
     once per process and never re-read, so a caller that outlives a few seconds writes back the
     world as it looked when it started, clobbering whatever another process learned meanwhile.
     That is acceptable only because every importer of this module is a single-shot script
-    (`approved-not-started.py`, `who-needs-me.py`, `manager-predispatch.py`, `fleet-board.py`,
+    (`approved-not-started.py`, `who-needs-me.py`, `manager-predispatch`, `fleet-board.py`,
     `cluster-heartbeat.py`, `worker-sessions.py`, `restart-worker.py`) — checked, not assumed.
     A long-lived importer would need the memo re-read before the merge.
     """
@@ -222,7 +222,7 @@ def _save_start_cache(cache):
         if parent:
             os.makedirs(parent, exist_ok=True)
         # ⚠️ **`os.open` with an explicit `0o600`, not a bare `open()`.** The repo's other
-        # `~/.claude/state/` writers do the same (`manager-predispatch.py`), for the reason its
+        # `~/.claude/state/` writers do the same (`manager-predispatch`), for the reason its
         # comment gives: the file is never world-readable, *not even for the instant between
         # the write and a later chmod*. A bare `open()` lands at the umask — typically 0644 —
         # and this file is read as an identity assertion, so a writable-by-others store is a

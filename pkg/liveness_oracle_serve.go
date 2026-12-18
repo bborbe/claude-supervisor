@@ -5,6 +5,8 @@
 package pkg
 
 import (
+	"context"
+	"log"
 	"sort"
 	"time"
 )
@@ -47,8 +49,9 @@ func OracleVerdicts(req OracleRequest) []OracleVerdictResult {
 	out := make([]OracleVerdictResult, 0, len(ids))
 	for _, sid := range ids {
 		holder := OracleHolderNone
+		holderDetail := ""
 		if req.Holder != nil {
-			holder, _ = req.Holder(sid)
+			holder, holderDetail = req.Holder(sid)
 		}
 		var idle *time.Duration
 		if req.Transcript != nil {
@@ -62,6 +65,7 @@ func OracleVerdicts(req OracleRequest) []OracleVerdictResult {
 			StoreLiveIDs:     req.StoreLiveIDs,
 			StoreReadable:    req.StoreReadable,
 			Holder:           holder,
+			HolderDetail:     holderDetail,
 			ClusterReachable: req.ClusterReachable,
 			TranscriptIdle:   idle,
 		})
@@ -92,4 +96,90 @@ func dedupeSorted(ids []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// NewOracleRequest gathers the sources an oracle verdict needs, once per call,
+// and returns the request plus the session ids the sources named. The handler
+// calls this gather; the CLI's local fallback shares the verdict logic
+// (`InProcessOracleVerdict`) rather than this gather.
+//
+// Ported from the gather inside `pkg/handler/liveness_oracle.go`'s HTTP closure;
+// that caller applies its own `?session=` filter to the returned ids.
+func NewOracleRequest(
+	ctx context.Context,
+	registry SessionRegistry,
+	supervisor Supervisor,
+	heartbeats HeartbeatReader,
+	psReader PsReader,
+	cluster OracleClusterSource,
+	transcript OracleTranscriptSource,
+) (OracleRequest, []string, error) {
+	children, err := supervisor.List(ctx)
+	if err != nil {
+		return OracleRequest{}, nil, err
+	}
+	live, err := registry.Live(ctx)
+	if err != nil {
+		return OracleRequest{}, nil, err
+	}
+	rowsReadable := true
+	storeRows, err := heartbeats.Rows(ctx)
+	if err != nil {
+		log.Printf("WARNING: liveness oracle — the heartbeat store could not be "+
+			"read, answering from the other sources: %v", err)
+		rowsReadable = false
+		storeRows = nil
+	}
+	rows := OracleRows(storeRows)
+	oracleRegistry := OracleRegistry{Readable: true, Entries: make(map[string]OracleEntry, len(live))}
+	var ids []string
+	for _, entry := range live {
+		alive := true
+		pid := entry.PID
+		oracleRegistry.Entries[entry.SessionID] = OracleEntry{Alive: &alive, PID: &pid}
+		ids = append(ids, entry.SessionID)
+	}
+	var storeLiveIDs []string
+	for _, row := range rows {
+		ids = append(ids, row.SessionID)
+		if row.Live != nil && *row.Live {
+			storeLiveIDs = append(storeLiveIDs, row.SessionID)
+		}
+	}
+	for _, child := range children {
+		ids = append(ids, child.ID)
+	}
+	var reachable *bool
+	if cluster != nil {
+		reachable = cluster.Reachable(ctx)
+	}
+	var table PsTable
+	if psReader != nil {
+		read, err := psReader.Table(ctx)
+		if err != nil {
+			log.Printf("WARNING: liveness oracle — the process table could not be "+
+				"read, so no live holder can be proven: %v", err)
+		} else {
+			table = read
+		}
+	}
+	index := NewHolderIndex(table)
+	holder := func(sid string) (OracleHolderState, string) {
+		return index.Lookup(table, sid)
+	}
+	var transcriptIdle func(string) *time.Duration
+	if transcript != nil {
+		transcriptIdle = transcript.Snapshot(ctx).Idle
+	}
+	return OracleRequest{
+		SessionIDs:       ids,
+		Rows:             rows,
+		RowsReadable:     rowsReadable,
+		Registry:         oracleRegistry,
+		StoreLiveIDs:     storeLiveIDs,
+		StoreReadable:    rowsReadable,
+		ClusterReachable: reachable,
+		Holder:           holder,
+		Transcript:       transcriptIdle,
+	}, ids, nil
 }

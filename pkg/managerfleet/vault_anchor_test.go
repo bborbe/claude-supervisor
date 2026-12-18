@@ -7,6 +7,7 @@ package managerfleet_test
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -18,9 +19,19 @@ import (
 
 // fakeVault is a VaultAPIClient over fixed rows and pages.
 type fakeVault struct {
-	rows  map[string][]pkg.VaultAPIRow
-	pages map[string]pkg.VaultAPIPage
-	err   error
+	rows        map[string][]pkg.VaultAPIRow
+	pages       map[string]pkg.VaultAPIPage
+	err         error
+	pageErr     error
+	requests    *[]fieldRequest
+	unsupported map[string]bool
+	respectCtx  bool
+}
+
+// fieldRequest records one ListFields call's kind and projected fields.
+type fieldRequest struct {
+	kind   string
+	fields []string
 }
 
 func (f fakeVault) List(context.Context, string) ([]pkg.VaultAPIRow, error) {
@@ -34,8 +45,58 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 	return f.rows[kind], nil
 }
 
-func (f fakeVault) ListFields(_ context.Context, kind string, _ []string) ([]pkg.VaultAPIRow, error) {
-	return f.ListAll(context.Background(), kind)
+// ListFields serves the projection the way the server does — blanking every
+// field the request did not name. The anchor reads only a few fields of a row;
+// a field dropped from its projection list must fail here rather than arrive
+// empty in production and answer a terminal status, a stop or a defer wrongly.
+func (f fakeVault) ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error) {
+	if f.respectCtx && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if f.requests != nil {
+		*f.requests = append(*f.requests, fieldRequest{kind: kind, fields: fields})
+	}
+	for _, field := range fields {
+		if f.unsupported[field] || f.unsupported[kind+"/"+field] {
+			return nil, fmt.Errorf(
+				"%w: vault-api: 400 unknown_field field=%s", pkg.ErrVaultAPIUnknownField, field,
+			)
+		}
+	}
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := wanted["id"]; !ok {
+			row.ID = ""
+		}
+		if _, ok := wanted["status"]; !ok {
+			row.Status = ""
+		}
+		if _, ok := wanted["claude_session_id"]; !ok {
+			row.SessionID = ""
+		}
+		if _, ok := wanted["defer_date"]; !ok {
+			row.DeferDate = ""
+		}
+		if _, ok := wanted["running"]; !ok {
+			row.Running = false
+		}
+		if _, ok := wanted["running_set"]; !ok {
+			row.RunningSet = false
+		}
+		if _, ok := wanted["card_id"]; !ok {
+			row.CardID = ""
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
@@ -52,7 +113,10 @@ func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRo
 	return out, nil
 }
 
-func (f fakeVault) Page(_ context.Context, _, id string) (pkg.VaultAPIPage, error) {
+func (f fakeVault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	if f.pageErr != nil {
+		return pkg.VaultAPIPage{}, f.pageErr
+	}
 	return f.pages[id], nil
 }
 
@@ -107,21 +171,159 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		ginkgo.Entry("a topic next refuses", "topic", "next", true),
 	)
 
-	// The operator stand-down is `task_terminal()`'s fourth arm. A page carrying
-	// `stopped: true` permits the close even while its status is still open — the
-	// branch an implementation of the status arm alone would miss.
-	ginkgo.It("permits a close on an operator stand-down", func() {
+	// The operator stand-down is `task_terminal()`'s fourth arm: the page's
+	// `running: false` permits the close even while its status is still open.
+	ginkgo.It("permits a close on a task whose page says running: false", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("permits a close on a goal whose page says running: false", func() {
 		anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
-			"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", Stopped: true}},
+			"goal": {{ID: "g1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
 		}}}
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
 	})
 
-	ginkgo.It("permits a close on a goal the operator stopped", func() {
-		anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
-			"goal": {{ID: "g1", SessionID: "sid-1", Status: "in_progress", Stopped: true}},
-		}}}
+	// The typed row wins over a disagreeing page frontmatter: the row says
+	// running: false (stand-down) while the page map says running: true.
+	ginkgo.It("takes the task's running state from the typed row, not the page frontmatter", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {Frontmatter: map[string]any{"running": true}},
+			},
+		}}
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses the close when the task rows cannot be read", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			err: stderrors.New("vault-api down"),
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not refuse a close when running is absent", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not refuse a task page carrying legacy stopped: true alongside running: true", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", Running: true, RunningSet: true}},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("falls back to the legacy projection when vault-api refuses a newer field", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			unsupported: map[string]bool{"card_id": true, "task/running_set": true},
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
+				"goal": {{ID: "g1", SessionID: "sid-2", Status: "in_progress"}},
+			},
+		}}
+		carried, complete := anchor.Sessions(ctx)
+		gomega.Expect(complete).To(gomega.BeTrue())
+		gomega.Expect(carried).To(gomega.HaveKey("sid-1"))
+		gomega.Expect(carried).To(gomega.HaveKey("sid-2"))
+		// On the legacy task projection running_set is not requested, so the row
+		// reads with no presence and the task stays open.
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not let a cancelled first caller poison the cached load", func() {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			respectCtx: true,
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+		}}
+		carried, complete := anchor.Sessions(cancelled)
+		gomega.Expect(complete).To(gomega.BeTrue())
+		gomega.Expect(carried).To(gomega.HaveKey("sid-1"))
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("does not retry the legacy projection on an error that is not unknown_field", func() {
+		var requests []fieldRequest
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			requests: &requests,
+			err:      stderrors.New("vault-api down"),
+		}}
+		_, complete := anchor.Sessions(ctx)
+		gomega.Expect(complete).To(gomega.BeFalse())
+		gomega.Expect(requests).To(gomega.HaveLen(3))
+		for _, request := range requests {
+			gomega.Expect(request.fields).To(gomega.ContainElement("running_set"))
+			gomega.Expect(request.fields).To(gomega.ContainElement("card_id"))
+		}
+	})
+
+	ginkgo.It("reads a legacy task's running state from the record endpoint's typed Running", func() {
+		stopped := false
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			unsupported: map[string]bool{"card_id": true, "task/running_set": true},
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress", RunningSet: true}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {Running: &stopped},
+			},
+		}}
+		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reads a legacy row's card_id from the record endpoint's typed CardID", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			unsupported: map[string]bool{"card_id": true, "task/running_set": true},
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {
+					CardID: "0123456789abcdef0123456789abcdef",
+					Body:   "# Tasks\n\n- [ ] ⚠️ production-touching — restart the daemon\n",
+				},
+			},
+		}}
+		gomega.Expect(anchor.GateUncarded(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("requests running_set and card_id for every kind, including task", func() {
+		var requests []fieldRequest
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			requests: &requests,
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+			},
+		}}
+		anchor.Open(ctx, "sid-1")
+
+		byKind := map[string][]string{}
+		for _, request := range requests {
+			byKind[request.kind] = request.fields
+		}
+		for _, kind := range []string{"task", "goal", "topic"} {
+			gomega.Expect(byKind[kind]).To(gomega.ContainElement("running"))
+			gomega.Expect(byKind[kind]).To(gomega.ContainElement("running_set"))
+			gomega.Expect(byKind[kind]).To(gomega.ContainElement("card_id"))
+		}
 	})
 
 	// A future `defer_date` is `task_terminal()`'s third arm; a past one is a dead
@@ -156,11 +358,33 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 	ginkgo.It("does not report uncarded when the page records a card", func() {
 		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
 			rows: map[string][]pkg.VaultAPIRow{
-				"task": {{ID: "t1", SessionID: "sid-1", Status: "in_progress"}},
+				"task": {{
+					ID: "t1", SessionID: "sid-1", Status: "in_progress",
+					CardID: "0123456789abcdef0123456789abcdef",
+				}},
 			},
 			pages: map[string]pkg.VaultAPIPage{
 				"t1": {
-					Frontmatter: map[string]any{"card_id": "0123456789abcdef0123456789abcdef"},
+					Body: "# Tasks\n\n- [ ] ⚠️ production-touching — restart the daemon\n",
+				},
+			},
+		}}
+		gomega.Expect(anchor.GateUncarded(ctx, "sid-1")).To(gomega.BeFalse())
+	})
+
+	// The typed row wins over a disagreeing page frontmatter: the row carries
+	// card_id (card recorded) while the page map carries none.
+	ginkgo.It("takes card_id from the typed row, not the page frontmatter", func() {
+		anchor := &managerfleet.VaultAnchor{Client: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{
+					ID: "t1", SessionID: "sid-1", Status: "in_progress",
+					CardID: "0123456789abcdef0123456789abcdef",
+				}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {
+					Frontmatter: map[string]any{},
 					Body:        "# Tasks\n\n- [ ] ⚠️ production-touching — restart the daemon\n",
 				},
 			},

@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
@@ -59,13 +61,86 @@ func (s *Store) State() (string, string) {
 	return StoreReadable, ""
 }
 
-// Path is the watch file for one event key.
+// normaliseKey trims and collapses whitespace the way Slugify does, so a key
+// and the same event text with different spacing name the same watch.
+func normaliseKey(key string) string {
+	return strings.Join(strings.Fields(key), " ")
+}
+
+// slugTokenPattern matches the shape Slugify produces: lowercase alphanumerics
+// and hyphens only. A key is statted directly only when it matches, so a key
+// carrying path separators or `..` can never reach a file outside the store.
+var slugTokenPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// Path is the watch file for one key: a stored slug resolves to its own file by
+// a single stat; an event text resolves to the record that carries it (its
+// stored slug); anything else falls back to the file Slugify(key) would create.
+//
+// ⚠️ A re-parked watch keeps its original slug while its Event text changes, so
+// the event text alone no longer derives the filename. Looking the record up by
+// its stored slug (or by its current event text) is what keeps the record
+// reachable after a re-park; a pure Slugify(event) would miss the file, mint a
+// duplicate on a second re-park, and break release.
+//
+// ⚠️ The direct-stat branch is gated on slugTokenPattern: without that gate a
+// key like "../../settings" would join out of the store directory and Write
+// could overwrite an arbitrary JSON file on disk.
 func (s *Store) Path(key string) (string, error) {
+	normalised := normaliseKey(key)
+	if normalised == "" {
+		return "", ErrEmptyEventKey
+	}
+	if slugTokenPattern.MatchString(normalised) {
+		direct := filepath.Join(s.Dir, normalised+".json")
+		if _, statErr := os.Stat(direct); statErr == nil {
+			return direct, nil
+		}
+	}
+	records, _ := s.All()
+	for _, record := range records {
+		// ⚠️ Validate the stored slug before joining it: a corrupted or crafted
+		// record whose slug carries path separators must not reach a file outside
+		// the store directory.
+		if !slugTokenPattern.MatchString(record.Slug) {
+			continue
+		}
+		if normaliseKey(record.Event) == normalised {
+			return filepath.Join(s.Dir, record.Slug+".json"), nil
+		}
+	}
 	slug, err := Slugify(key)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(s.Dir, slug+".json"), nil
+}
+
+// Find returns the stored watch a key names — by its stored slug or by its
+// event text — or nil when none does. The slug match is checked first, matching
+// Path and Resolve.
+//
+// A caller that resolves an existing record should use the record's stored Slug
+// as its key: the event text is rewritten on every re-park, the slug never is.
+func (s *Store) Find(key string) *Watch {
+	normalised := normaliseKey(key)
+	if normalised == "" {
+		return nil
+	}
+	records, _ := s.All()
+	for _, record := range records {
+		if record.Slug == normalised && slugTokenPattern.MatchString(record.Slug) {
+			return record
+		}
+	}
+	for _, record := range records {
+		if !slugTokenPattern.MatchString(record.Slug) {
+			continue
+		}
+		if normaliseKey(record.Event) == normalised {
+			return record
+		}
+	}
+	return nil
 }
 
 // Read returns one watch, or WatchMissingError naming the keys that DO exist.
@@ -173,6 +248,39 @@ func (s *Store) Remove(ctx context.Context, key string) error {
 	return nil
 }
 
+// FindBySubject returns the most recently rechecked watch carrying the given
+// subject — due or not — or nil.
+//
+// ONE WATCH PER SUBJECT. The event text is not a usable identity across a
+// re-park: it embeds the defer instant, so the new text slugs to a different
+// file and the old watch is left behind as a second record. Matching by subject
+// regardless of the recheck state is what makes a re-defer while the watch is
+// still future, and a second concurrent re-park that starts after the first has
+// moved the recheck forward, reuse the same record instead of minting another.
+func (s *Store) FindBySubject(subject string) *Watch {
+	if strings.TrimSpace(subject) == "" {
+		return nil
+	}
+	records, _ := s.All()
+	var found *Watch
+	var foundAt time.Time
+	for _, record := range records {
+		if record.Subject != subject || !slugTokenPattern.MatchString(record.Slug) {
+			continue
+		}
+		when, err := ParseInstant(record.RecheckAt, "recheck_at")
+		// An unparseable recheck_at is treated as DUE here, matching
+		// registerLocked's heldInstant nil-means-due rule, so a malformed record
+		// is reused rather than left behind as a second watch.
+		if err == nil && when.After(foundAt) {
+			found, foundAt = record, when
+		} else if err != nil && found == nil {
+			found = record
+		}
+	}
+	return found
+}
+
 // Resolve maps an event key given as a description or as its slug back to the
 // stored description.
 //
@@ -188,17 +296,19 @@ func (s *Store) Remove(ctx context.Context, key string) error {
 // An unknown key is returned unchanged, because `register` legitimately creates
 // one; `release` refuses it at `Read`.
 func (s *Store) Resolve(key string) (string, error) {
-	normalised := strings.Join(strings.Fields(key), " ")
-	path, err := s.Path(normalised)
-	if err == nil {
-		if _, statErr := os.Stat(path); statErr == nil {
-			return normalised, nil
-		}
-	}
+	normalised := normaliseKey(key)
 	records, _ := s.All()
+	// A slug names the record directly; return its stored event text. Checked
+	// first because a re-parked record's event text no longer slugifies to its
+	// filename, so the file check below cannot find it.
 	for _, record := range records {
 		if record.Slug == normalised && record.Event != "" {
 			return record.Event, nil
+		}
+	}
+	for _, record := range records {
+		if normaliseKey(record.Event) == normalised {
+			return normalised, nil
 		}
 	}
 	return normalised, nil
@@ -211,14 +321,39 @@ func (s *Store) Resolve(key string) (string, error) {
 // here, not an exotic one, so an unlocked cycle loses a membership and the second
 // session is silently dropped from the watch it just joined.
 func (s *Store) WithLock(ctx context.Context, key string, fn func() error) error {
-	slug, err := Slugify(key)
+	path, err := s.Path(key)
 	if err != nil {
 		return err
 	}
+	return s.withLockFile(ctx, strings.TrimSuffix(path, ".json")+".lock", fn)
+}
+
+// WithSubjectLock serialises the resolve-then-lock window for one subject.
+//
+// The watch key is chosen before the watch lock can be taken (it may be a new
+// event text that has no file yet), so two registers of one subject could both
+// miss the existing watch and mint two records. This outer, subject-scoped lock
+// closes that window; it is always taken before the watch lock, never after, so
+// the two locks cannot deadlock.
+func (s *Store) WithSubjectLock(ctx context.Context, subject string, fn func() error) error {
+	normalised := normaliseKey(subject)
+	if normalised == "" {
+		return fn()
+	}
+	slug, err := Slugify("subject:" + normalised)
+	if err != nil {
+		return err
+	}
+	// The leading underscore keeps this filename structurally outside the watch
+	// lock namespace (`<slug>.lock`, whose slug is [a-z0-9-] only), so a subject
+	// lock can never collide with a watch lock and self-deadlock flock.
+	return s.withLockFile(ctx, filepath.Join(s.Dir, "_"+slug+".lock"), fn)
+}
+
+func (s *Store) withLockFile(ctx context.Context, lockPath string, fn func() error) error {
 	if mkErr := os.MkdirAll(s.Dir, 0o750); mkErr != nil {
 		return errors.Wrap(ctx, mkErr, "create state dir "+s.Dir)
 	}
-	lockPath := filepath.Join(s.Dir, slug+".lock")
 	handle, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if openErr != nil {
 		return errors.Wrap(ctx, openErr, "open lock "+lockPath)

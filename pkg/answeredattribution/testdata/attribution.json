@@ -1,0 +1,679 @@
+{
+  "constants": {
+    "OPEN": "open",
+    "ANSWERED": "answered",
+    "CLOSED": "closed",
+    "ATTRIBUTED": "attributed",
+    "UNATTRIBUTED": "unattributed",
+    "AUTOMATED": "automated",
+    "NOTHING": "nothing",
+    "DECLINED": "declined",
+    "HIDDEN": "hidden"
+  },
+  "items": [
+    {
+      "label": "empty",
+      "item": {},
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": false
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "no answer recorded (state unreadable)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "open-live-gate",
+      "item": {
+        "state": "open",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answered_by": "arm"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "answered-attributed",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "allow"
+        },
+        "answered_client": {
+          "session_id": "sid-1"
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": {
+          "session_id": "sid-1"
+        }
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "allow"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "attributed",
+          "answered by a client reporting no positive automation flag, so the answer stands (a board answer is trusted until the agents move off this machine)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "label": "answered-automated",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "allow"
+        },
+        "answered_client": {
+          "automation": true
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": {
+          "automation": true
+        }
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "allow"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "automated",
+          "the answering client reported automation: true, so a scripted browser drove this"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "answered-no-client",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "allow"
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "allow"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "answered-skip",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "skip"
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "skip"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "declined",
+          "the operator dismissed the card \u2014 a decline, not an acceptance, so the gate is not released"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "answered-hidden",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "hidden"
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "hidden"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "hidden",
+          "the card was closed as handled elsewhere \u2014 the operator answered in the asking session's own pane, so there is no answer here to release a gate with"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "multi-skip",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answers": [
+          {
+            "kind": "skip"
+          },
+          {
+            "kind": "skip"
+          }
+        ]
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "skip"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "declined",
+          "the operator dismissed the card \u2014 a decline, not an acceptance, so the gate is not released"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "multi-mixed",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answers": [
+          {
+            "kind": "skip"
+          },
+          {
+            "kind": "allow"
+          }
+        ]
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "closed-no-answer",
+      "item": {
+        "state": "closed"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": false
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "no answer recorded (state closed)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "closed-answered-at",
+      "item": {
+        "state": "closed",
+        "answered_at": "2026-12-14T10:00:00Z"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "closed-answered-by",
+      "item": {
+        "state": "closed",
+        "answered_by": "x"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the item was closed without an answer \u2014 a close is a clear, not an answer, so the asking session is still frozen and the gate is not released"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "reaped",
+      "item": {
+        "state": "closed",
+        "answered_at": null,
+        "answered_by": null
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": false
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "no answer recorded (state closed)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "unknown-state",
+      "item": {
+        "state": "weird"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": false
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "no answer recorded (state weird)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "no-state",
+      "item": {
+        "answered_at": "2026-12-14T10:00:00Z"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "malformed-client",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "allow"
+        },
+        "answered_client": "nope"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "allow"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "values",
+      "item": {
+        "state": "answered",
+        "answered_at": "2026-12-14T10:00:00Z",
+        "answer": {
+          "kind": "allow",
+          "values": [
+            "a"
+          ]
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "allow"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "held-card",
+      "item": {
+        "state": "open",
+        "answered_at": "2026-12-17T18:43:11Z",
+        "answered_by": "operator",
+        "answered_client": {
+          "user_agent": "Mozilla/5.0",
+          "remote_addr": "127.0.0.1:1",
+          "automation": false
+        },
+        "answer": {
+          "kind": "option",
+          "value": "run it"
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": {
+          "user_agent": "Mozilla/5.0",
+          "remote_addr": "127.0.0.1:1",
+          "automation": false
+        }
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "option"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "attributed",
+          "answered by a client reporting no positive automation flag, so the answer stands (a board answer is trusted until the agents move off this machine)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "label": "reopened-failed-returned",
+      "item": {
+        "state": "open",
+        "answer_delivery": "failed_returned",
+        "answered_at": "2026-12-17T18:43:11Z",
+        "answered_by": "operator",
+        "decision": "allow"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "the card was reopened after its answer failed to deliver (state open), so the asking session is still parked"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "reopened-no-answered-at",
+      "item": {
+        "state": "open",
+        "answer_delivery": "failed_returned"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": false
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "the card was reopened after its answer failed to deliver (state open), so the asking session is still parked"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    }
+  ]
+}

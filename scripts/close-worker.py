@@ -304,8 +304,9 @@ def load_sibling(filename):
     return mod
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py`.
-defer_date = load_sibling("defer-date.py")
+#: `defer_date` is an instant, not a date, and the stand-down ordering rule is shared.
+#: Both live in Go now; this reaches them through `claude-wrapper`.
+leaf_port = load_sibling("leaf-port.py")
 
 # `owner.py` and `manager-liveness` are loaded LAZILY, inside the marker write below.
 # `manager-liveness` loads THIS file at module level (it reuses `read_live_spawned_workers`
@@ -343,46 +344,75 @@ def _stopped(subject, branch):
 
 
 def _stop(subject, branch):
-    """Write the stand-down marker via the Go `--stop`; return the slug, or None."""
+    """Record the stop via the Go `--stop` (the `.reset` epoch); return `(ok, slug)`.
+
+    No `.stopped` marker is written — the page's `running: false` is the stop signal. `ok` is
+    False only when the verb failed or refused; a failed `--json` read-back leaves `slug` empty
+    but does not hide a stop that landed (the page clear still runs).
+    """
     try:
         proc = subprocess.run(
             [CLAUDE_WRAPPER, "manager-liveness", "--stop",
              "--subject", subject, "--branch", branch],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
-        return None
+        return False, ""
     if proc.returncode != 0:
+        return False, ""
+    slug = ""
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "stopped":
+            slug = parts[1]
+            break
+    if not slug:
+        view = _liveness_json("--subject", subject, "--branch", branch)
+        slug = (view.get("slug") or "") if view else ""
+    return True, slug
+
+
+def _clear_running(kind, vault, subject):
+    """Clear the page's `running` field — the stop signal (no `.stopped` marker).
+
+    Returns `None` on success (or when the branch has no page), a reason string on failure.
+    The close already happened; a failed clear is reported and never undoes it.
+    """
+    if kind not in ("task", "goal", "topic") or not subject:
         return None
-    view = _liveness_json("--subject", subject, "--branch", branch)
-    return view.get("slug") if view else None
+    if not vault:
+        return "registration names no vault"
+    try:
+        proc = subprocess.run(
+            ["vault-cli", "--vault", vault, kind, "set", "--", subject, "running", "false"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"vault-cli could not run ({error})"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return detail[-1] if detail else f"exit {proc.returncode}"
+    return None
 
 
-_STANDDOWN_ORDER = None
-
-
-def _standdown_order():
-    global _STANDDOWN_ORDER
-    if _STANDDOWN_ORDER is None:
-        _STANDDOWN_ORDER = load_sibling("standdown-order.py")
-    return _STANDDOWN_ORDER
+# The ordering rule is `claude-wrapper standdown-order`'s now; `leaf_port` carries
+# `TRUTHY` and `parse_instant`, so there is no module to load lazily.
 
 
 def page_stopped(fm):
     """Does the page's own `stopped: true` stand-down still hold?
 
     A stop is the operator's own "end this", so it is a closable end state like a future
-    `defer_date`. The ordering rule is `standdown-order.py`'s: an operator re-flag strictly
+    `defer_date`. The ordering rule is `claude-wrapper standdown-order`'s: an operator re-flag strictly
     newer than the stop reopens the row, so it no longer counts as stopped. That module's
     `is_stopped()` reads a raw frontmatter block through `flag-provenance`, not the flat
     dict this script holds, so the same rule is applied here on the dict.
     """
-    order = _standdown_order()
-    if (fm.get("stopped") or "").strip().lower() not in order.TRUTHY:
+    truthy = leaf_port.standdown_truthy()
+    if (fm.get("stopped") or "").strip().lower() not in truthy:
         return False
-    stopped_at = order.parse_instant(fm.get("stop_date"))
-    flag_on = (fm.get("flag") or "").strip().lower() in order.TRUTHY
+    stopped_at = leaf_port.parse_instant(fm.get("stop_date"))
+    flag_on = (fm.get("flag") or "").strip().lower() in truthy
     by_operator = (fm.get("flag_set_by") or "").strip() in ("operator", "legacy")
-    flagged_at = order.parse_instant(fm.get("flag_set_at"))
+    flagged_at = leaf_port.parse_instant(fm.get("flag_set_at"))
     if stopped_at is None or not (flag_on and by_operator) or flagged_at is None:
         return True
     return stopped_at > flagged_at
@@ -397,39 +427,50 @@ def subject_stopped(kind, path, fm):
 
 
 def write_deliberate_end_marker(sid):
-    """Record that `sid` was closed ON PURPOSE — the `.stopped` stand-down marker.
+    """Record that `sid` was closed ON PURPOSE — the page's `running: false` (no `.stopped` marker).
 
-    A closed manager and a crashed one both end as an `ABSENT` session with no marker, so every
-    keeper and crash detector reads them the same: the fleet can reopen what the operator
-    deliberately ended and burn a start slot against the cap. The readers are already in place —
-    `owner.py` maps `STOPPED` to `not-owner/loop-stopped`, the crashed-managers card treats `STOPPED`
-    as a stand-down and never a crash, and `open-queue.py` / `adopt-orphans.py` consult
-    `is_subject_stopped()`. What was missing is the WRITER on the close path.
+    A closed manager and a crashed one both end as an `ABSENT` session, so without a stop record
+    every keeper and crash detector reads them the same: the fleet can reopen what the operator
+    deliberately ended and burn a start slot against the cap. The stop path writes no `.stopped`
+    marker — `manager-liveness --stop` records only the `.reset` epoch — so the stop signal is
+    the subject page's `running: false` (the field every current reader prefers), cleared here
+    with `vault-cli` through the vault the registration names.
 
-    The subject and branch come from the manager's own registration — the same source
-    `owner.py`'s `of_session()` resolves a session's loop from — so the marker is keyed exactly
-    as the resolver reads it, never re-derived from a page name.
+    The subject, branch and vault come from the manager's own registration — the same source
+    `owner.py`'s `of_session()` resolves a session's loop from — so the page cleared is the one
+    the resolver reads, never re-derived from a page name.
 
-    Returns the marker slug written, or `None` when the session has no manager registration (a
-    worker) or the registration is unreadable. A worker's close writes nothing: it owns no loop to
-    stand down, and a fabricated marker would suppress a legitimate restart of the task it was
-    working. `None` is also the fail-open answer SC4 requires — no marker is "no deliberate end
-    recorded", so the crashed case stays recoverable.
+    Returns the slug recorded, or `None` when the session has no manager registration (a
+    worker) or the registration is unreadable. A worker's close writes nothing: it owns no loop
+    to stand down, and a fabricated stop would suppress a legitimate restart of the task it was
+    working. `None` is also the fail-open answer SC4 requires — no stop record is "no deliberate
+    end recorded", so the crashed case stays recoverable.
     """
     try:
         subject, branch, _why = _owner().registration(sid)
     except Exception as error:  # noqa: BLE001 — a failed lookup must not fail a close that ran
-        print(f"   ⚠️ deliberate-end marker skipped: registration lookup failed ({error})",
+        print(f"   ⚠️ deliberate-end stop skipped: registration lookup failed ({error})",
               file=sys.stderr)
         return None
     if not subject or not branch:
         return None
     try:
-        return _stop(subject, branch)
+        ok, slug = _stop(subject, branch)
     except Exception as error:  # noqa: BLE001 — the close already happened; never undo it
-        print(f"   ⚠️ deliberate-end marker write failed for {subject!r} ({branch}): {error}",
+        print(f"   ⚠️ deliberate-end stop failed for {subject!r} ({branch}): {error}",
               file=sys.stderr)
         return None
+    if ok:
+        vault = ""
+        try:
+            vault = _owner().registration_vault(sid)
+        except Exception:  # noqa: BLE001 — a vault lookup must not fail a close that ran
+            vault = ""
+        reason = _clear_running(branch, vault, subject)
+        if reason:
+            print(f"   ⚠️ running not cleared for {subject!r} ({branch}): {reason}",
+                  file=sys.stderr)
+    return slug or None
 
 
 def frontmatter(path):
@@ -955,9 +996,9 @@ def find_tasks(session_id, cwd, vault_root=None):
 
     The collect-all sibling of `find_task`, and **close-only**. `find_task` and
     `find_task_checked` keep their first-candidate contract: `restart-worker.py`,
-    `reap-idle-headless.py`, `close-idle-tab.py`, `park-nudge.py` and `task-standdown.py`
-    import them, so changing `_grep_task`'s return semantics in place would move the
-    resume guard and the reap decision with it.
+    `reap-idle-headless.py`, `close-idle-tab.py` and `task-standdown.py` import them
+    (the deleted `park-nudge.py` did too), so changing `_grep_task`'s return semantics
+    in place would move the resume guard and the reap decision with it.
 
     ⚠️ **`task_dirs_for` for the configured set, PLUS `TASK_PROBE_DIRS` root-wide — never
     `fleet_task_dirs`.** The fleet set adds the goal directories (`24 Goals`, `23 Goals`),
@@ -1014,18 +1055,18 @@ def is_future(value, today):
     """True when `value` names an instant after `today`.
 
     `vault-cli` writes `2026-05-26`, the RFC3339 form an unquoted date scalar is
-    normalised to, and a full timestamp with a time of day; `defer-date.py` reads all
+    normalised to, and a full timestamp with a time of day; `claude-wrapper defer-date` reads all
     three, so a defer later TODAY counts as future and permits the close. An
     unparseable value is *not* a deferral — it is a value this script cannot vouch for,
     so the task is judged on its status alone and the reason goes to stderr.
     """
-    parsed, reason = defer_date.parse_defer_date(value)
+    parsed, reason = leaf_port.parse_defer_date(value)
     if reason:
         print(f"close-worker: {reason} — not counted as a future defer", file=sys.stderr)
         return False
     if parsed is None:
         return False
-    return parsed > defer_date.as_now(today)
+    return parsed > leaf_port.as_now(today)
 
 
 def _defer_expired(value, today):
@@ -1040,8 +1081,8 @@ def _defer_expired(value, today):
     Silent on an unparseable value on purpose: `is_future` has already reported it to
     stderr on the call immediately above, and a second report reads as two defects.
     """
-    parsed, _ = defer_date.parse_defer_date(value)
-    return parsed is not None and parsed < defer_date.as_now(today)
+    parsed, _ = leaf_port.parse_defer_date(value)
+    return parsed is not None and parsed < leaf_port.as_now(today)
 
 
 def _body_without_frontmatter(path):
@@ -1510,7 +1551,7 @@ def main():
         # Every held task must pass. A session can be bound to a finished task and a live
         # one at once, so a first-candidate verdict closes on whichever sorts first — the
         # defect this gate exists to remove.
-        bad = held_task_gate(held_tasks, defer_date.as_now())
+        bad = held_task_gate(held_tasks, leaf_port.as_now())
     else:
         # No held task. A task matched only through `metrics_sessions` (handed off) is
         # weaker evidence than a page the session still holds, so the pages are read in
@@ -1525,7 +1566,7 @@ def main():
             )
         else:
             for candidate in held:
-                bad = page_verdict(candidate, defer_date.as_now())
+                bad = page_verdict(candidate, leaf_port.as_now())
                 if bad is not None:
                     break
             if bad is None:
@@ -1545,7 +1586,7 @@ def main():
                     )
                 else:
                     if task is not None:
-                        bad = task_verdict(task, defer_date.as_now())
+                        bad = task_verdict(task, leaf_port.as_now())
                     else:
                         # No task, no held page, no handed page, and the search did not
                         # fail. `unanchored_verdict` decides whether that absence is
@@ -1636,7 +1677,7 @@ def main():
         if self_close:
             marker = write_deliberate_end_marker(sid)
             if marker:
-                print(f"   🛑 deliberate-end marker: {marker}")
+                print(f"   🛑 stop reset epoch: {marker}")
         if precheck.pid_is_alive(pid):
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -1657,7 +1698,7 @@ def main():
         if self_close:
             marker = write_deliberate_end_marker(sid)
             if marker:
-                print(f"   🛑 deliberate-end marker: {marker}")
+                print(f"   🛑 stop reset epoch: {marker}")
         rc = tab_kill(jump, sid, pane)
         if rc != 0:
             return rc
@@ -1688,7 +1729,7 @@ def main():
     if not alive and not entry_present:
         marker = write_deliberate_end_marker(sid)
         if marker:
-            print(f"   🛑 deliberate-end marker: {marker}")
+            print(f"   🛑 stop reset epoch: {marker}")
 
     if self_close:
         print("self-close")

@@ -54,12 +54,12 @@ For a worker whose prompts you intend to answer yourself rather than letting its
 | `/supervisor:jump` `/supervisor:who-needs-me` | find the sessions blocked on you, and jump to their pane |
 | `/supervisor:who-needs-my-help` | the full sweep in one pass — what every live session is parked on and why, the operator-bound gates handed over with jump links and recommended answers, and the blockers that keep recurring root-caused. Report-only: it answers no gate and drives no modal |
 | `/supervisor:attention-next` | what's next on the attention stack — answer an item in chat, delivered to the session that asked |
-| `/supervisor:inbox` | the operator's approval queue — every live task at `phase: todo` across every vault, plus the three verbs that move one (approve / reject / later). The command never picks a row; each verb resolves its vault through `scripts/inbox.py --resolve`, which refuses on ambiguity |
-| `scripts/jump-link.py` | render a pane's jump target as a clickable link (falls back to `/supervisor:jump <N>` when the local fleet-jump server is not configured) |
+| `/supervisor:inbox` | the operator's approval queue — every live task at `phase: todo` across every vault, plus the three verbs that move one (approve / reject / later). The command never picks a row; each verb resolves its vault through `claude-wrapper inbox --resolve`, which refuses on ambiguity |
+| `claude-wrapper jump-link` | render a pane's jump target as a clickable link (falls back to `/supervisor:jump <N>` when the local fleet-jump server is not configured) |
 | `scripts/restart-worker.py` | restart ONE stale idle session — **worker or manager** — under a narrow allow rule: seven registry-guarded refusals, never a broad `kill` |
 | `scripts/manager-launcher.py` | print the launcher a **manager** session opens on and which rule chose it (`subject` / `claude-sibling` / `vault`) — rule in `docs/fleet-surface.md` § Which launcher a manager opens on |
-| `scripts/drive-ledger.py` | the fleet-drive ledger's **one writer** — `read` normalises the file's two shapes (flat `sid` rows and an `entries` list) to one canonical shape, and `merge` takes **only this round's entries**, so a round cannot shrink the ledger by omission. A corrupt ledger is refused rather than read as empty, and `.bak` is the pre-merge copy |
-| `scripts/manager-predispatch.py` | the **pre-dispatch gate** `/supervisor:goal-drive` and `/supervisor:goal-status` run first — when the tracked tree has not moved it replays the stored table and dispatches **no agent**; a worker dying counts as movement, because session liveness is in the digest |
+| `claude-wrapper drive-ledger` | the fleet-drive ledger's **one writer** — `read` normalises the file's two shapes (flat `sid` rows and an `entries` list) to one canonical shape, and `merge` takes **only this round's entries**, so a round cannot shrink the ledger by omission. A corrupt ledger is refused rather than read as empty, and `.bak` is the pre-merge copy |
+| `claude-wrapper manager-predispatch` | the **pre-dispatch gate** `/supervisor:goal-drive` and `/supervisor:goal-status` run first — when the tracked tree has not moved it replays the stored table and dispatches **no agent**; a worker dying counts as movement, because session liveness is in the digest. It is the Go subcommand `claude-wrapper manager-predispatch` (`pkg/managerpredispatch`): `--content-keys`, `--write-tracked`, `--write-buckets`, `--write-verdicts`, `--write-payload`, `--compare-tracked`, `--blocked-verdicts`, `--staged-divergence`, `--check`, `--print`, `--save` and `--predicate` |
 | `claude-wrapper rebase-agent` | rebase every open PR whose branch is behind master onto `origin/master` in a **detached scratch worktree**, gate the result, and hand the operator one push line per PR. It never merges and never pushes — a failing gate produces a failure report instead of a line. Rule: `docs/rebase-agent.md` |
 | `claude-wrapper resolve-folders` | resolve the three folders a subject command reads — `topics_dir`, `goals_dir`, `tasks_dir` — from `vault-cli config list`, matching the session's cwd **or its nearest ancestor**. Prints `TOPICS_DIR\|GOALS_DIR\|TASKS_DIR\|VAULT_NAME` — absolute paths plus the **registered** vault name, never the directory basename — or `UNKNOWN <reason>`; a missing key is reported, never defaulted |
 | `/supervisor:fleet-loop` `/supervisor:fleet-status` | watch every session on the machine; one stateful loop (the **arm**, invoked once), one read-only snapshot |
@@ -182,6 +182,37 @@ A manager that raises an ACTION gate can only speak to an operator in the room. 
 `type` is optional and defaults to `pending-approval` — the type the notification core routes to the phone.
 
 ⚠️ **An absent or incomplete `notify` block exits non-zero the moment a gate is due**, carrying the fix in its message. It deliberately does not fall back to silence: a gate that never reached the phone and a clean sweep look identical from the manager's side, and only one of them is fine.
+
+### The A2A gate answer allowlist
+
+`gateAnswerAllowlist` is a top-level `[]string` in the same `config.json`. It decides which tools the daemon answers **without the operator** when a k8s A2A worker parks a permission gate — the poll in `pkg/a2a_gate_poll.go` posts the verdict back to the worker.
+
+**Empty is the default, and it denies everything.** An item whose tool is not on the list is answered `allow: false` with *not on the claude-wrapper gate allowlist*, so an unlisted tool's gate fails closed instead of waiting out its 900 s bound. That is the safe default, not an oversight.
+
+**The list matches by tool NAME, and the tier guard runs first.** Before the list is consulted, `permission-tier.py` classifies the call; anything it returns as `operator` is left pending for a human. So an entry admits a tool's *benign* forms and never its dangerous ones — listing a tool does not grant its secret, settings or prod forms.
+
+The installed list is `["NotebookEdit", "MultiEdit"]`, chosen 2026-12-12:
+
+| Tool | Benign form | Operator form | Why it is listed |
+|---|---|---|---|
+| `NotebookEdit` | `/tmp/probe.ipynb` → `manager` | `~/.ssh/id_rsa` → `operator` | The only tool observed to gate on a k8s worker — every `gate-answered` line in the daemon log names it. The guard refuses its secret, settings and prod paths, so the entry adds no unconditional allow. |
+| `MultiEdit` | `/tmp/x.txt` → `manager` | `~/.ssh/id_rsa` → `operator` | The same operator form as `Edit`, which workers already hold through `ALLOWED_TOOLS`; listing it only makes the two equivalent and removes a stall class. |
+
+Everything else a worker can reach is **excluded on purpose**:
+
+| Tool | Why it is excluded |
+|---|---|
+| `Bash` | Already in the worker's `ALLOWED_TOOLS`, so it never reaches the gate — an entry would be inert. It would also be unsafe if that pre-approval ever narrowed: the guard returns `manager` for `git push`, `kubectl delete` and `ssh`, so a name-level entry would auto-approve them. A **per-command** filter is what would make a `Bash` entry safe, and that is out of scope for this list. |
+| `Skill` | Only `nuke-deploy` / `make-buca` on `prod` and `github-release` carry an operator form; every other skill would become unconditionally allowed. A worker that needs a skill belongs in `ALLOWED_TOOLS`. |
+| `AskUserQuestion` | Auto-allowing the *permission* lets a headless pod ask a question with nobody to answer it — that moves the stall rather than resolving it. |
+| `Agent`, `Task` | No operator form at all, and an entry would escape the one-task-one-session contract. |
+| `SlashCommand` | No operator form at all, so an entry is an unconditional allow of **every** slash command, lifecycle verbs included. |
+| `TodoWrite`, `BashOutput`, `KillShell` | No operator form at all, and no value to the worker's job. |
+| `mcp__*` (any MCP tool) | Not expressible as one entry — this list holds literal tool names — and the guard's operator form varies per MCP tool: live-trade verbs on `trading-prod`, any `send` / `post` / `publish` / `merge` / `delete` verb, or an input touching a settings or secret path. Admitting one would need its own named entry with its own tier evidence; none is on the list. |
+
+**The operator owns this list.** Adding, removing or narrowing an entry is the operator's decision, taken on an attention card: a worker proposes with the tier-guard evidence for each entry and never writes it itself.
+
+⚠️ **The file is read once, at daemon start.** There is no watcher and no SIGHUP handler, so an edit here does nothing until `com.github.bborbe.claude-wrapper` restarts. `launchctl print gui/$UID/com.github.bborbe.claude-wrapper` reports the pid; compare its start time against the file's mtime to know whether the running process holds the edit.
 
 ## The approval policy
 
@@ -355,6 +386,7 @@ Every call between claude-supervisor and attention-controller is an HTTP route w
 | GET | /api/1.0/sweep/verdict | attention-controller → claude-supervisor | Read a gate verdict |
 | GET | /api/1.0/panes | attention-controller → claude-supervisor | List panes |
 | POST | /api/1.0/panes/{paneID}/activate | attention-controller → claude-supervisor | Activate a pane |
+| POST | /api/1.0/panes/{paneID}/kill | attention-controller → claude-supervisor | Kill a pane |
 | GET | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Read a pane's text |
 | POST | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Type into a pane |
 <!-- interaction-table:end -->

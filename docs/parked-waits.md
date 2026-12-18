@@ -153,8 +153,8 @@ successful-but-stale case only.
 ## Where the vocabulary comes from
 
 The four class names are `claude-supervisor`'s `parked-wait` vocabulary refined
-for this one decision, not replaced. `scripts/closer-verdict.py`,
-`scripts/who-needs-me.py` and `scripts/declared-wait.py` remain the owners of
+for this one decision, not replaced. `claude-wrapper closer-verdict`,
+`scripts/who-needs-me.py` and `claude-wrapper declared-wait` remain the owners of
 that vocabulary, and they are read-only references from this repo. This page
 describes what `claude-wrapper` does with the vocabulary and nothing more; it
 does not restate their rules, and a change to them is a change in

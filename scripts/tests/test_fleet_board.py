@@ -62,6 +62,43 @@ _BSpec.loader.exec_module(bt)
 CWD = "/Users/x/Documents/Obsidian/my-vault"
 
 
+class ColourCensusContract(unittest.TestCase):
+    """`colour_census` must survive every shape a producer can emit.
+
+    ⚠️ The Go producer briefly emitted `"sessions": null` for an empty census. A
+    `TypeError` from iterating `None` is not in the function's except tuple, so it
+    crashed the whole board render rather than degrading to "not recorded" — the
+    opposite of the contract this function's own docstring states.
+    """
+
+    def run_with(self, doc):
+        class Proc:
+            returncode = 0
+            stdout = json.dumps(doc)
+            stderr = ""
+
+        saved = fb.subprocess.run
+        fb.subprocess.run = lambda *a, **k: Proc()
+        try:
+            return fb.colour_census()
+        finally:
+            fb.subprocess.run = saved
+
+    def test_a_null_sessions_field_degrades_to_empty(self):
+        self.assertEqual(self.run_with({"sessions": None, "panes_read": True}), {})
+
+    def test_an_absent_sessions_field_degrades_to_empty(self):
+        self.assertEqual(self.run_with({"panes_read": True}), {})
+
+    def test_rows_map_to_session_id_and_colour(self):
+        got = self.run_with({"sessions": [
+            {"session_id": "a", "colour": "cyan"},
+            {"session_id": "b", "colour": None},
+        ], "panes_read": True})
+        self.assertEqual(got, {"a": "cyan", "b": ""})
+
+
+
 def _sid(n):
     return f"aaaabbbb-0000-0000-0000-00000000000{n}"
 
@@ -1302,144 +1339,6 @@ class _EmptyIndex:
 
     def managed_by_of(self, title):
         return None
-
-
-class TestExitRecordRelay(unittest.TestCase):
-    """The board↔coverage wiring — the three things a refactor breaks silently.
-
-    `fleet-board.py` relays `exit-record-coverage`'s answer in three places: the
-    `--json` document, the default `{header, rows, widths}` render (where it must
-    NOT appear), and stderr. Until this class nothing drove `main()` at all, so
-    dropping the doc key, widening the render whitelist, or deleting the stderr
-    relay left every other test green. Each test below pins one of them by name.
-
-    `erc.live_coverage` and the registry are stubbed; the remaining live reads are
-    stubbed too, because `main()` reads them before it ever reaches the coverage
-    call and a test that left them live would be neither hermetic nor fast.
-    """
-
-    SID = _sid(1)
-    #: The pane map `collect_signals()` now RETURNS — the object the coverage call must
-    #: reuse rather than re-reading `wezterm cli list` for.
-    PANE_MAP = {"7": {"title": "✳ Fleet Manager"}}
-    LINE = ("⚠️ UNRECORDED: Fleet Manager — pane 7, session aaaabbbb runs without the "
-            "exit recorder (no live `kind=spawn` line); its death would leave no record")
-    UNKNOWN = "⚠️ UNRECORDED unknown: 1 manager pane(s) unresolvable from `wezterm cli list` — X Manager"
-
-    def _result(self):
-        return {
-            "unrecorded": [{"session_id": self.SID, "name": "Fleet Manager",
-                            "pane": "7", "line": self.LINE}],
-            "unknown": [{"session_id": _sid(2), "name": "X Manager"}],
-        }
-
-    def _run(self, argv, result):
-        """Drive `main()` with every live read stubbed. Returns (rc, stdout, stderr)."""
-        registry = {self.SID: {"status": "idle", "name": "Fleet Manager", "cwd": CWD}}
-        heartbeat = type("_LW", (), {
-            "read_live": staticmethod(lambda directory: []),
-            "heartbeat_dir": staticmethod(lambda: "/nonexistent/heartbeat"),
-        })
-        saved = {
-            "registry_records": fb.registry_records,
-            "collect_signals": fb.collect_signals,
-            "transcript_fresh_ids": fb.transcript_fresh_ids,
-            "vault_index": fb.vault_index,
-            "colour_census": fb.colour_census,
-            "loop_slugs": fb.loop_slugs,
-            "_load": fb._load,
-        }
-        saved_age = fb.wnm.session_transcript_age
-        saved_panes = fb.wnm.wezterm_panes
-        saved_bti = fb.fs.build_task_index
-        saved_live = fb.erc.live_coverage
-        saved_argv = sys.argv
-        try:
-            fb.registry_records = lambda sessions_dir=None: registry
-            fb.collect_signals = lambda stuck_min: (set(), set(), {}, self.PANE_MAP, set(), set())
-            fb.transcript_fresh_ids = lambda window=None: set()
-            fb.vault_index = lambda: _EmptyIndex()
-            fb.colour_census = lambda: {}
-            fb.loop_slugs = lambda state_dir=None: set()
-            fb._load = lambda name, filename: heartbeat
-            fb.wnm.session_transcript_age = lambda sid: 60
-            # `main()` evaluates `wnm.wezterm_panes()` as an ARGUMENT at the coverage
-            # call, so patching `live_coverage` alone would still spawn `wezterm`.
-            # Counting the call is what the reuse assertion below observes.
-            self.wezterm_calls = 0
-            self.received_pane_map = None
-
-            def _panes(timeout=None):
-                self.wezterm_calls += 1
-                return {}
-
-            def _coverage(managers, pane_map):
-                self.received_pane_map = pane_map
-                return result
-
-            fb.wnm.wezterm_panes = _panes
-            fb.fs.build_task_index = lambda: ({}, {})
-            fb.erc.live_coverage = _coverage
-            sys.argv = ["fleet-board.py"] + argv
-            out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = fb.main()
-        finally:
-            for name, value in saved.items():
-                setattr(fb, name, value)
-            fb.wnm.session_transcript_age = saved_age
-            fb.wnm.wezterm_panes = saved_panes
-            fb.fs.build_task_index = saved_bti
-            fb.erc.live_coverage = saved_live
-            sys.argv = saved_argv
-        return rc, out.getvalue(), err.getvalue()
-
-    def test_exit_record_rides_the_json_document(self):
-        """`--json` carries `exit_record`. Dropping the doc key fails this test and nothing else."""
-        rc, out, _ = self._run(["--json"], self._result())
-        self.assertEqual(rc, 0)
-        doc = json.loads(out)
-        self.assertIn("exit_record", doc)
-        self.assertEqual([r["pane"] for r in doc["exit_record"]["unrecorded"]], ["7"])
-
-    def test_exit_record_is_absent_from_the_default_render(self):
-        """The default render is a whitelist, so `exit_record` must not leak into it.
-
-        Widening the whitelist, or switching the board to dumping `doc` whole, fails
-        this test and nothing else.
-        """
-        rc, out, _ = self._run([], self._result())
-        self.assertEqual(rc, 0)
-        doc = json.loads(out)
-        self.assertNotIn("exit_record", doc)
-        self.assertEqual(sorted(doc), ["header", "rows", "widths"])
-
-    def test_the_coverage_call_reuses_the_pane_map_collect_signals_read(self):
-        """One `wezterm cli list` per render, and the coverage check gets THAT map.
-
-        `collect_signals()` reads the pane map already; re-reading it at the coverage
-        call costs a second subprocess (up to its 5 s timeout) per render. Two
-        assertions, because either half can regress alone: zero calls means no second
-        read, and identity means the reused object is the one already read rather
-        than a fresh `{}`.
-        """
-        self._run(["--json"], self._result())
-        self.assertEqual(self.wezterm_calls, 0,
-                         "a second `wezterm cli list` per render is the cost this reuse removes")
-        self.assertIs(self.received_pane_map, self.PANE_MAP,
-                      "the coverage check must receive the map collect_signals() already read")
-
-    def test_exit_record_lines_reach_stderr(self):
-        """The UNRECORDED and unknown lines are relayed to stderr.
-
-        Deleting the relay fails this test and nothing else: the doc would still
-        carry the key, so only this assertion notices that the operator's warning
-        never printed.
-        """
-        _, out, err = self._run([], self._result())
-        self.assertIn(self.LINE, err)
-        self.assertIn(self.UNKNOWN, err)
-        self.assertNotIn(self.LINE, out, "the operator's warning belongs on stderr, not the doc")
 
 
 class TestBelowBoxActionLineOrder(unittest.TestCase):

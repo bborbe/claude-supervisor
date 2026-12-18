@@ -34,7 +34,7 @@ var _ = ginkgo.Describe("close-line", func() {
 		gomega.Expect(line).To(gomega.ContainSubstring(
 			"run /vault-cli:sync-progress + /vault-cli:session-close"))
 		gomega.Expect(line).To(gomega.ContainSubstring("--check " + sid))
-		gomega.Expect(line).To(gomega.ContainSubstring(root + "/scripts/session-liveness.py"))
+		gomega.Expect(line).To(gomega.ContainSubstring(root + "/scripts/liveness-oracle.py"))
 	})
 
 	ginkgo.It("treats parked liveness as runnable", func() {

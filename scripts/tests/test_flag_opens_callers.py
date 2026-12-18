@@ -39,14 +39,24 @@ def _load(name, filename):
     return module
 
 
+#: The attributes that count as holding the shared predicate. A path still loading the
+#: Python module holds `flag_provenance`; a path repointed at the Go port holds
+#: `leaf_flag_admits`. Either satisfies the guard — the point is that the path does not
+#: carry its own copy of the rule, not which side of the port it calls.
+CALLER_PREDICATES = ("flag_provenance", "leaf_flag_admits", "leaf_port")
+
 #: Every importable open path, and the attribute that must point at the shared module.
 CALLERS = (
     ("flagged_rows", "flagged-rows.py"),
-    ("open_queue", "open-queue.py"),
-    ("topic_keepalive", "topic-keepalive.py"),
     # `topic-spawn.py` left this table on 2026-12-10: the ceiling is in-process
     # (`pkg/open_tab.go` `runTopicCeiling`) and reads the flag through
     # `pkg/flagprovenance.go`, so there is no Python path left to agree with.
+    # `topic-keepalive.py` left on 2026-12-16 with the file: the topic keepalive is the
+    # wrapper's tick (`pkg/topic_keepalive.go:153`), which reads the flag through
+    # `pkg/flagged_refused.go` `FlagAdmits`.
+    # `open-queue.py` left on 2026-12-16 with the file: the open queue is the wrapper's
+    # subcommand (`pkg/openqueue`, `main_subcmd_open_queue.go`), which reads the task
+    # admission through `pkg/flagged_refused.go` `FlagAdmits`.
 )
 
 #: The pages a path is asked about. `task` is strict, `goal`/`topic` tolerant, so each
@@ -72,19 +82,17 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
             with self.subTest(caller=filename):
                 module = _load(name, filename)
                 self.assertTrue(
-                    hasattr(module, "flag_provenance"),
+                    any(hasattr(module, attribute) for attribute in CALLER_PREDICATES),
                     "%s does not hold the shared predicate — it restates the rule" % filename)
 
     def test_the_shared_module_is_the_only_definition(self):
-        shared = _load("flag_provenance", "flag_provenance.py")
-        self.assertEqual(shared.OPENING_ACTORS, ("operator", "legacy"))
+        shared = _load("leaf_port", "leaf-port.py")
+        self.assertEqual(shared.opening_actors(), ("operator", "legacy"))
 
     def test_every_path_agrees_on_the_verdict(self):
         """The behavioural half, over all three kinds, through each module's own entry."""
         rows = _load("flagged_rows", "flagged-rows.py")
-        queue = _load("open_queue", "open-queue.py")
-        keepalive = _load("topic_keepalive", "topic-keepalive.py")
-        shared = _load("flag_provenance", "flag_provenance.py")
+        shared = _load("leaf_port", "leaf-port.py")
 
         for kind in ("task", "goal", "topic"):
             with self.subTest(kind=kind):
@@ -92,18 +100,11 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
                     want = shared.flag_admits(block, kind)
                     self.assertEqual(rows.flag_admits(block, kind), want,
                                      "flagged-rows disagreed on %r" % block)
-                    if kind == "task":
-                        # `open-queue.is_flagged()` is the round's task admission.
-                        self.assertEqual(queue.is_flagged(block), want,
-                                         "open-queue disagreed on %r" % block)
-                    if kind in ("goal", "topic"):
-                        self.assertEqual(keepalive.flagged(block, kind), want,
-                                         "topic-keepalive disagreed on %r" % block)
 
     def test_the_control_rows_are_not_vacuous(self):
         """Guard against a table where every row refuses — that would pass the loop above
         while proving nothing."""
-        shared = _load("flag_provenance", "flag_provenance.py")
+        shared = _load("leaf_port", "leaf-port.py")
         admitted = {k: shared.flag_admits(v, k) for k, v in ADMITTED.items()}
         refused = {k: shared.flag_admits(v, k) for k, v in REFUSED.items()}
         absent = {k: shared.flag_admits(v, k) for k, v in ABSENT.items()}
@@ -117,7 +118,7 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
         A build admitting `operator` alone passes every other criterion in this file while
         all of them stop opening, so the third actor needs its own assertion at every tier.
         """
-        shared = _load("flag_provenance", "flag_provenance.py")
+        shared = _load("leaf_port", "leaf-port.py")
         for kind, body in (("task", "flag: true"), ("goal", "flag: 'true'"), ("topic", "flag: on")):
             with self.subTest(kind=kind):
                 self.assertTrue(shared.flag_admits(body + "\nflag_set_by: legacy\n", kind))
@@ -130,7 +131,7 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
         Nothing else exercises this, so a later "tidy" of either tuple would silently widen
         or narrow the three tiers without a red test.
         """
-        shared = _load("flag_provenance", "flag_provenance.py")
+        shared = _load("leaf_port", "leaf-port.py")
         page = "flag: 1\nflag_set_by: operator\n"
         self.assertTrue(shared.flag_admits(page, "goal"))
         self.assertTrue(shared.flag_admits(page, "topic"))
@@ -142,14 +143,14 @@ class EveryPathReachesTheOnePredicate(unittest.TestCase):
         Parsed rather than imported: the command file's `OPENING_ACTORS=` literal is what
         an agent actually runs, so that literal is the thing that must agree.
         """
-        shared = _load("flag_provenance", "flag_provenance.py")
+        shared = _load("leaf_port", "leaf-port.py")
         path = os.path.join(os.path.dirname(_SCRIPTS), "commands", "open.md")
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
         match = re.search(r"^OPENING_ACTORS=\((.*)\)$", text, re.MULTILINE)
         self.assertIsNotNone(match, "commands/open.md carries no OPENING_ACTORS= selector")
         parsed = tuple(part.strip().strip("'\"") for part in match.group(1).split(","))
-        self.assertEqual(parsed, shared.OPENING_ACTORS)
+        self.assertEqual(parsed, shared.opening_actors())
 
 
 if __name__ == "__main__":

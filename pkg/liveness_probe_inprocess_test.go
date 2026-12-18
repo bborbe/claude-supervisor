@@ -22,6 +22,90 @@ func (f fakeIdentityRegistry) Read() (map[string]sessionidentity.Entry, bool) {
 	return f.entries, f.ok
 }
 
+// fakeHeartbeatReader answers the list route and the per-id route, counting the
+// per-id reads so a spec can assert the second look runs only on a list miss.
+type fakeHeartbeatReader struct {
+	rows     []HeartbeatRow
+	row      HeartbeatRow
+	found    bool
+	rowErr   error
+	rowCalls int
+}
+
+func (f *fakeHeartbeatReader) Rows(context.Context) ([]HeartbeatRow, error) {
+	return f.rows, nil
+}
+
+func (f *fakeHeartbeatReader) Row(_ context.Context, _ string) (HeartbeatRow, bool, error) {
+	f.rowCalls++
+	return f.row, f.found, f.rowErr
+}
+
+// A live process holds an id the heartbeat list has no row for: the per-id route
+// answers 404, and the holder scan must licence LIVE rather than the oracle
+// falling to its default UNKNOWN ("the per-id route did not answer").
+// Regression for the readings leg recording live workers UNKNOWN.
+func TestInProcessSessionLivenessProbeLiveHolderWithNoListRow(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	heartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{{"17105", "claude --resume " + sid}}},
+	})
+	got, err := probe(ctx, sid)
+	if err != nil {
+		t.Fatalf("probe errored: %v", err)
+	}
+	if got != SessionVerdictLive {
+		t.Fatalf("probe-live id with no heartbeat row: verdict = %q, want %q", got, SessionVerdictLive)
+	}
+	if heartbeats.rowCalls != 1 {
+		t.Fatalf("per-id route calls = %d, want 1", heartbeats.rowCalls)
+	}
+}
+
+// A live process holding the id outranks an unreadable registry record: the
+// Python fallback checks the holder first, so the Go port must too.
+func TestInProcessSessionLivenessProbeHolderOutranksUnreadableRegistry(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: false},
+		Heartbeats: &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false},
+		PS:         fakePsReader{table: PsTable{{"17105", "claude --resume " + sid}}},
+	})
+	got, err := probe(ctx, sid)
+	if err != nil {
+		t.Fatalf("probe errored: %v", err)
+	}
+	if got != SessionVerdictLive {
+		t.Fatalf("holder with unreadable registry: verdict = %q, want %q", got, SessionVerdictLive)
+	}
+}
+
+// A list row already answers the question: the per-id route must not be called.
+func TestInProcessSessionLivenessProbeSkipsPerIDWhenListMatches(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	heartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{
+		{SessionID: sid, Live: true, Source: "mcp-timer"},
+	}}
+	probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{}},
+	})
+	got, _ := probe(ctx, sid)
+	if got != SessionVerdictLive {
+		t.Fatalf("list-row live verdict = %q, want %q", got, SessionVerdictLive)
+	}
+	if heartbeats.rowCalls != 0 {
+		t.Fatalf("per-id route calls = %d, want 0", heartbeats.rowCalls)
+	}
+}
+
 func TestInProcessLivenessWordByStateCoversEveryState(t *testing.T) {
 	for _, state := range AllLivenessStates {
 		if word := livenessWordByState[state]; word == "" {

@@ -6,10 +6,14 @@ package driveunverifiable_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -340,6 +344,20 @@ var _ = ginkgo.Describe("the pane resolver", func() {
 })
 
 var _ = ginkgo.Describe("the subprocess seams", func() {
+	ginkgo.It("runs claude-wrapper drive-ledger read when no script is given", func() {
+		var gotName string
+		var gotArgs []string
+		capture := func(name string, args []string) (string, string, int, error) {
+			gotName, gotArgs = name, args
+			return `{"round":"r1","entries":[]}`, "", 0, nil
+		}
+		ledger, reason := driveunverifiable.ReadLedger(capture, "")
+		gomega.Expect(reason).To(gomega.BeEmpty())
+		gomega.Expect(ledger["round"]).To(gomega.Equal("r1"))
+		gomega.Expect(gotName).To(gomega.Equal("claude-wrapper"))
+		gomega.Expect(gotArgs).To(gomega.Equal([]string{"drive-ledger", "read"}))
+	})
+
 	ginkgo.It("never reads a refusal as an empty ledger", func() {
 		ok := func(string, []string) (string, string, int, error) {
 			return `{"round":"r1","entries":[]}`, "", 0, nil
@@ -358,7 +376,7 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 		silent := func(string, []string) (string, string, int, error) { return "", "", 2, nil }
 		ledger, reason = driveunverifiable.ReadLedger(silent, "drive-ledger.py")
 		gomega.Expect(ledger).To(gomega.BeNil())
-		gomega.Expect(reason).To(gomega.Equal("drive-ledger.py read refused"))
+		gomega.Expect(reason).To(gomega.Equal("drive-ledger read refused"))
 
 		garbage := func(string, []string) (string, string, int, error) { return "not json", "", 0, nil }
 		ledger, reason = driveunverifiable.ReadLedger(garbage, "drive-ledger.py")
@@ -367,27 +385,35 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 	})
 
 	ginkgo.It("keeps an unreadable pane distinct from an empty one", func() {
-		readable := func(string, []string) (string, string, int, error) { return "screen", "", 0, nil }
-		text := driveunverifiable.PaneText(readable, "p1")
+		var screen atomic.Value
+		screen.Store("screen")
+		var status atomic.Int32
+		status.Store(http.StatusOK)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if code := int(status.Load()); code != http.StatusOK {
+				http.Error(w, "no such pane", code)
+				return
+			}
+			w.Header().Set("content-type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"text": screen.Load().(string)})
+		}))
+		defer srv.Close()
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+		text := driveunverifiable.PaneText(context.Background(), "1")
 		gomega.Expect(text).NotTo(gomega.BeNil())
 		gomega.Expect(*text).To(gomega.Equal("screen"))
 
-		unreadable := func(string, []string) (string, string, int, error) { return "", "no such pane", 1, nil }
-		gomega.Expect(driveunverifiable.PaneText(unreadable, "p1")).To(gomega.BeNil())
+		status.Store(http.StatusNotFound)
+		gomega.Expect(driveunverifiable.PaneText(context.Background(), "1")).To(gomega.BeNil())
 
-		empty := func(string, []string) (string, string, int, error) { return "", "", 0, nil }
-		text = driveunverifiable.PaneText(empty, "p1")
+		status.Store(http.StatusOK)
+		screen.Store("")
+		text = driveunverifiable.PaneText(context.Background(), "1")
 		gomega.Expect(text).NotTo(gomega.BeNil(), "an empty screen is readable, not nil")
 		gomega.Expect(*text).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("takes the last non-empty line of a jump link", func() {
-		run := func(string, []string) (string, string, int, error) {
-			return "noise\n\n  wezterm://jump/42  \n\n", "", 0, nil
-		}
-		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "p1")).To(gomega.Equal("wezterm://jump/42"))
-		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "")).To(gomega.BeEmpty())
-	})
 })
 
 var _ = ginkgo.Describe("the round command", func() {

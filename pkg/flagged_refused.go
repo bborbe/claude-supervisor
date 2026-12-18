@@ -105,6 +105,13 @@ var yamlTrue = []string{"true", "True", "TRUE", "yes", "Yes", "YES", "on", "On",
 // those pages are hand-edited by several writers and historically accepted `1`.
 var flagTruthy = []string{"true", "yes", "on", "1"}
 
+// FlagTruthyValues is `FLAG_TRUTHY`: the spellings a set flag may use for a goal or
+// topic. Exported so a caller that needs the SET rather than a verdict reads it from
+// here — a caller carrying its own copy is the drift this set exists to prevent.
+func FlagTruthyValues() []string {
+	return append([]string(nil), flagTruthy...)
+}
+
 var (
 	// `(?m)` is what makes `^` mean start-of-line in a whole-frontmatter block.
 	flagLine      = regexp.MustCompile(`(?m)^flag:[ \t]*(.*)$`)
