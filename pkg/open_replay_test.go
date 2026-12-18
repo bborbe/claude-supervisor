@@ -28,7 +28,7 @@ var _ = ginkgo.Describe("OpenExecutor replay", func() {
 			Name:            "v1",
 			Path:            dir,
 			ClaudeScript:    claudeScript,
-			ManagerLauncher: "/scripts/mgr",
+			ManagerLauncher: testManagerLauncher(),
 		}
 
 		// 13 agent rows: 5 stored interactive, 8 stored headless, all recorded.

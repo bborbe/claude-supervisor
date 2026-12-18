@@ -459,7 +459,7 @@ const truncationMinPrefix = 20
 // normalizeSessionName is a casefolded, decoration-stripped session label.
 //
 // A registry label carries the `⚙ ` status marker a page title does not, so a raw
-// equality test never matches. This mirrors `fleet-board.py`'s helper of the same
+// equality test never matches. This mirrors the Python board's helper of the same
 // name, so every name fallback agrees about what a name IS.
 func normalizeSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))
