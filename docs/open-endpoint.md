@@ -132,7 +132,7 @@ A request that outlives the budget returns **one `in-progress` verdict per row**
 in-progress`, `path: none`, the row echoed, `message` naming the budget) and writes a failure
 record for each row to `~/.claude/state/claude-wrapper/open-timeouts.jsonl` (override:
 `OpenSurface.TimeoutRecordPath`) — one JSON line carrying `at`, `budget_ms`, `task`,
-`task_identifier` (the vault-api row id, when the page is readable), `vault`, `kind`, `key`
+`task_identifier` (the vault-api row id, resolved once per kind/vault under a bounded 2 s `OpenTimeoutLookupBudget` lookup — empty when that lookup fails or expires), `vault`, `kind`, `key`
 (`<vault>/<kind>/<name>`) and `caller_session_id`. The daemon logs one `open timeout: row=<key> ...`
 line per row. The executor keeps opening the rows on a detached context after the early answer, so
 the row is neither dropped nor left unowned; a caller that re-runs `open_rows` reads its live state.

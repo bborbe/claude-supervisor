@@ -54,6 +54,29 @@ func (e *immediateOpenExecutor) OpenTick(_ context.Context, _ []OpenRow) []OpenV
 	return nil
 }
 
+// slowOpenPages blocks in ListVault until its context expires, so a spec can
+// prove the timeout path's identifier lookup is bounded.
+type slowOpenPages struct{}
+
+func (slowOpenPages) ListVault(
+	ctx context.Context,
+	_, _ string,
+) ([]VaultAPIRow, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(5 * time.Second):
+		return nil, nil
+	}
+}
+
+func (slowOpenPages) Page(
+	_ context.Context,
+	_, _, _ string,
+) (VaultAPIPage, error) {
+	return VaultAPIPage{}, nil
+}
+
 var _ = ginkgo.Describe("OpenSurface request budget", func() {
 	var ctx context.Context
 
@@ -130,6 +153,56 @@ var _ = ginkgo.Describe("OpenSurface request budget", func() {
 				return false
 			}
 		}).Should(gomega.BeTrue())
+	})
+
+	ginkgo.It("keeps the timeout answer bounded when the task-identifier lookup is slow", func() {
+		previous := OpenRequestBudget
+		previousLookup := OpenTimeoutLookupBudget
+		OpenRequestBudget = 20 * time.Millisecond
+		OpenTimeoutLookupBudget = 50 * time.Millisecond
+		ginkgo.DeferCleanup(func() {
+			OpenRequestBudget = previous
+			OpenTimeoutLookupBudget = previousLookup
+		})
+
+		dir := ginkgo.GinkgoT().TempDir()
+		recordPath := filepath.Join(dir, "open-timeouts.jsonl")
+		executor := &blockingOpenExecutor{
+			started: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		ginkgo.DeferCleanup(func() { close(executor.release) })
+		surface := &OpenSurface{
+			Executor: executor,
+			Vaults: &fakeVaultLister{vaults: []Vault{
+				{Name: "v1", Path: "/tmp/v1"},
+			}},
+			Pages:             slowOpenPages{},
+			TimeoutRecordPath: recordPath,
+		}
+		body, err := json.Marshal(OpenRequestBody{
+			Rows: []OpenRow{{Kind: OpenKindTask, Vault: "v1", Name: "Slow Task"}},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		start := time.Now()
+		out, err := surface.Serve(ctx, body, "caller-9")
+		elapsed := time.Since(start)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 2*time.Second))
+
+		var resp OpenResponseBody
+		gomega.Expect(json.Unmarshal(out, &resp)).To(gomega.Succeed())
+		gomega.Expect(resp.Verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(resp.Verdicts[0].Branch).To(gomega.Equal(OpenBranchInProgress))
+
+		raw, readErr := os.ReadFile(recordPath)
+		gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
+		var record OpenTimeoutRecord
+		gomega.Expect(json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &record)).To(gomega.Succeed())
+		gomega.Expect(record.Task).To(gomega.Equal("Slow Task"))
+		gomega.Expect(record.TaskIdentifier).To(gomega.BeEmpty())
+		gomega.Expect(record.Key).To(gomega.Equal("v1/task/Slow Task"))
 	})
 
 	ginkgo.It("returns the executor's verdicts unchanged when the open finishes in budget", func() {

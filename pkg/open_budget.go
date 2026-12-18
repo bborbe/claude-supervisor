@@ -33,6 +33,13 @@ import (
 // background.
 var OpenRequestBudget = 45 * time.Second
 
+// OpenTimeoutLookupBudget bounds the best-effort task-identifier lookup the
+// timeout path performs before it writes the failure records. The timeout path
+// must still answer the caller inside its tool-call timeout, so a slow or large
+// vault-api read may cost this bounded lookup only — the record still names the
+// task by its key and title without it.
+var OpenTimeoutLookupBudget = 2 * time.Second
+
 // OpenTimeoutRecord is one failure record written when an open request outlives
 // OpenRequestBudget. It names the task so a reader can find the row it was
 // opening.
@@ -102,12 +109,14 @@ func (s *OpenSurface) openTimeoutVerdicts(
 	verdicts := make([]OpenVerdict, 0, len(rows))
 	now := time.Now().UTC().Format(time.RFC3339)
 	path := s.openTimeoutRecordPath()
+	// Resolve identifiers once per (kind, vault) inside one bounded lookup, never
+	// per row: the timeout path must not let a slow or large vault-api read blow
+	// the caller's tool-call timeout it just escaped.
+	identifiers := s.timeoutTaskIdentifiers(ctx, rows)
 	for _, row := range rows {
 		identifier := ""
-		if s.Pages != nil {
-			if pageRow, found, err := RowByTitle(ctx, s.Pages, row.Kind, row.Vault, row.Name); err == nil && found {
-				identifier = strings.TrimSpace(pageRow.ID)
-			}
+		if byTitle, ok := identifiers[openRowLookupKey{kind: row.Kind, vault: row.Vault}]; ok {
+			identifier = byTitle[strings.TrimSpace(row.Name)]
 		}
 		record := OpenTimeoutRecord{
 			At:              now,
@@ -132,6 +141,47 @@ func (s *OpenSurface) openTimeoutVerdicts(
 		verdicts = append(verdicts, openTimeoutVerdict(row))
 	}
 	return verdicts
+}
+
+// openRowLookupKey names one (kind, vault) page list the timeout path reads.
+type openRowLookupKey struct {
+	kind  string
+	vault string
+}
+
+// timeoutTaskIdentifiers resolves title → task id per (kind, vault), listing
+// each pair once under a single OpenTimeoutLookupBudget deadline. Any error or
+// expiry leaves that pair's identifiers empty rather than blocking the answer.
+func (s *OpenSurface) timeoutTaskIdentifiers(
+	ctx context.Context,
+	rows []OpenRow,
+) map[openRowLookupKey]map[string]string {
+	identifiers := map[openRowLookupKey]map[string]string{}
+	if s.Pages == nil || OpenTimeoutLookupBudget <= 0 {
+		return identifiers
+	}
+	lookupCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx), OpenTimeoutLookupBudget,
+	)
+	defer cancel()
+	seen := map[openRowLookupKey]struct{}{}
+	for _, row := range rows {
+		key := openRowLookupKey{kind: row.Kind, vault: row.Vault}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		list, err := s.Pages.ListVault(lookupCtx, row.Kind, row.Vault)
+		if err != nil {
+			continue
+		}
+		byTitle := make(map[string]string, len(list))
+		for _, pageRow := range list {
+			byTitle[strings.TrimSpace(pageRow.Title)] = strings.TrimSpace(pageRow.ID)
+		}
+		identifiers[key] = byTitle
+	}
+	return identifiers
 }
 
 // openTimeoutRecordPath resolves the failure record path, honouring an
