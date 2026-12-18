@@ -35,7 +35,7 @@ allowed-tools:
   - mcp__supervisor__answer_permission
 argument-hint: "[topic] [--interval <N>m] (topic detected when omitted)"
 ---
-⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask.py post` within 60 s. [`docs/voice-asks.md`](../docs/voice-asks.md).
+⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. [`docs/voice-asks.md`](../docs/voice-asks.md).
 
 Topic-drive — **the topic tier's round**. The wakeup names THIS command; the arm
 (`/supervisor:topic-loop`) is invoked **once** and is **never** re-invoked from a wakeup.

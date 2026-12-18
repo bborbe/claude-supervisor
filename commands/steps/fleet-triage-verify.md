@@ -54,8 +54,8 @@ The two counters beyond `stuck` are the ones this command previously could not s
 - **`uncarded` (`u`)** — OPERATOR rows with **no open card** at the end of the run. Check each
   row by listing its card files and polling the **`item_id` each record carries** —
   `ls ~/.claude/state/attention/<session-id>*.open.json`, then read `item_id` from each match
-  and `attention-ask.py poll <item_id>`. ⚠️ **Poll the `item_id`, never the dedup key** —
-  `poll` takes an item id only (`scripts/attention-ask.py:1276-1277`), and a dedup key passed in
+  and `attention-ask poll <item_id>`. ⚠️ **Poll the `item_id`, never the dedup key** —
+  `poll` takes an item id only, and a dedup key passed in
   its place resolves to nothing, which reads as "no card" for a row that is carded. Anything not
   `OPEN`/`ANSWERED` is uncarded. A non-zero `u` means the operator is waiting on questions they
   cannot see.

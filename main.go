@@ -100,11 +100,11 @@ func init() {
 var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
 	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
 
-// attentionAskScriptFlag is the claude-supervisor script the manager park runs,
-// resolved like the open endpoint's: a flag whose default is the deployed
-// marketplace clone, tilde-expanded at wiring.
-var attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
-	"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
+// attentionAskBinFlag is the attention-ask binary the manager park runs,
+// resolved like the open endpoint's: a flag whose default is the installed
+// attention-controller binary, tilde-expanded at wiring.
+var attentionAskBinFlag = flag.String("attention-ask-bin", pkg.DefaultAttentionAskBin,
+	"path to the attention-ask binary, which posts the manager park's repeated-park card")
 
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.
@@ -507,9 +507,11 @@ func main() {
 	sequencer := pkg.NewSequencer(
 		supervisor, libtime.NewCurrentDateTime(), locks, 30*time.Minute)
 
+	registry := pkg.NewSessionRegistry("")
+	heartbeats := pkg.NewHeartbeatClient(*f.attentionURL, nil)
 	mux := newMux(
 		supervisor, sequencer, locks,
-		pkg.NewSessionRegistry(""), pkg.NewHeartbeatClient(*f.attentionURL, nil),
+		registry, heartbeats,
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
 		libtime.NewCurrentDateTime(),
@@ -524,7 +526,7 @@ func main() {
 		*f.listen,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
+	startDaemonJobs(ctx, supervisor, registry, heartbeats, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
@@ -687,6 +689,14 @@ func newSupervisor(
 			pkg.NewSessionRegistry(""),
 			pkg.NewHeartbeatClient(attentionURL, nil),
 		)),
+		// The durable hand-resume mark: the cc-* launcher writes a session-holds
+		// entry before exec, so a resume of a held id is refused even after the
+		// interactive process has exited — the window a process scan cannot see.
+		pkg.WithResumeHold(pkg.NewResumeHold(sessionholds.DefaultDeps())),
+		// The liveness union cannot see a process that holds the id only in the
+		// process table — a hand-resumed tab (`claude --resume <uuid>`) — so the
+		// resume guard also reads the process table for a live holder.
+		pkg.WithPsReader(pkg.NewPsReader(pkg.OraclePsTimeout)),
 		// A spawned child has no CLAUDE_CODE_SESSION_ID to answer with, so it is
 		// issued a token at spawn and the binding registered with the controller.
 		// Empty disables it and the child runs unchanged.
@@ -1117,10 +1127,12 @@ func newMux(
 	mux.Handle("/api/1.0/activity", handler.ActivityBatch(sessionExtras))
 	// The pane surface: the daemon owns WezTerm, so attention-controller reaches
 	// every pane read and write here instead of shelling out to `wezterm cli`.
-	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|kill|text} acts.
+	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|kill|text} acts;
+	// POST /api/1.0/tabs/{id}/activate activates a tab.
 	paneDriver := pkg.NewWeztermPaneDriver("")
 	mux.Handle("/api/1.0/panes", handler.Panes(paneDriver))
 	mux.Handle("/api/1.0/panes/", handler.Pane(paneDriver))
+	mux.Handle("/api/1.0/tabs/", handler.Tab(paneDriver))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.

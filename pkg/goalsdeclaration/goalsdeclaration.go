@@ -104,6 +104,29 @@ func GoalNames(frontmatter string) []string {
 	return out
 }
 
+// GoalNamesFromEntries normalises a task row's raw `goals:` entries — the list
+// vault-api's typed projection carries — to goal names, through the same strip
+// rule and de-duplication GoalNames applies to frontmatter text.
+//
+// Each entry is one value already decoded from YAML, so a wikilink keeps its
+// brackets and may carry an alias or heading (`[[Page|alias]]`, `[[Page#Heading]]`)
+// that names `Page`; the alias/heading split and the quote/list-marker stripping
+// stay in strip so the row reader and the frontmatter reader cannot disagree.
+func GoalNamesFromEntries(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := strings.ReplaceAll(strip(entry), "''", "'")
+		if name == "" || emptySpellings[strings.ToLower(name)] || contains(out, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // strip reduces one declaration item to the bare page name, repeating until
 // stable.
 //

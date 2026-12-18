@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
@@ -105,19 +106,6 @@ func currentPane() any {
 	return pane
 }
 
-// attentionAskScript resolves the sibling poster.
-func attentionAskScript() string {
-	if root := strings.TrimSpace(os.Getenv("CLAUDE_PLUGIN_ROOT")); root != "" {
-		return filepath.Join(root, "scripts", "attention-ask.py")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join("scripts", "attention-ask.py")
-	}
-	return filepath.Join(home, ".claude", "plugins", "marketplaces", "claude-supervisor",
-		"scripts", "attention-ask.py")
-}
-
 // askTimeout is OPEN_ITEMS_ASK_TIMEOUT, default 30 seconds.
 func askTimeout() time.Duration {
 	raw := os.Getenv("OPEN_ITEMS_ASK_TIMEOUT")
@@ -139,7 +127,7 @@ func postCard(ctx context.Context, item *ordered, sid string, errOut io.Writer) 
 	}
 	itemID := strOf(item.Get("id"))
 	args := []string{
-		attentionAskScript(), "post",
+		"post",
 		"--producer-id", sid,
 		"--producer-kind", "manager",
 		"--dedup-key", cardDedupPrefix + itemID,
@@ -156,7 +144,7 @@ func postCard(ctx context.Context, item *ordered, sid string, errOut io.Writer) 
 	}
 	runCtx, cancel := context.WithTimeout(ctx, askTimeout())
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "python3", args...)
+	cmd := exec.CommandContext(runCtx, attentionaskbin.Bin(), args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

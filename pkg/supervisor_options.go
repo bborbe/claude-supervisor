@@ -24,6 +24,30 @@ func WithLiveness(liveness Liveness) SupervisorOption {
 	}
 }
 
+// WithResumeHold gives the supervisor the session-holds check, so a resume of a
+// session the operator holds — the durable mark a hand-resume writes before exec
+// — is refused instead of spawning a competing headless child on the same
+// conversation.
+//
+// Omitted, the hold check in reserve is skipped.
+func WithResumeHold(hold ResumeHold) SupervisorOption {
+	return func(s *supervisor) {
+		s.hold = hold
+	}
+}
+
+// WithPsReader gives the supervisor a process-table reader, so a resume of a
+// session held by a live process outside this daemon — a hand-resumed tab that
+// neither the session registry nor the heartbeat store knows about — is refused
+// instead of spawning a competing headless child on one conversation.
+//
+// Omitted, the process-holder check in reserve is skipped.
+func WithPsReader(ps PsReader) SupervisorOption {
+	return func(s *supervisor) {
+		s.ps = ps
+	}
+}
+
 // WithTranscripts gives the supervisor the reader a restored park is reconciled
 // against, so an adopt drops a park whose call already carries a result instead
 // of listing it until its original deadline.

@@ -530,7 +530,7 @@ state restarts it at one. The record is written after a successful close, atomic
 
 The **third** consecutive park posts one card to the operator's attention board
 (`card_requested: true`): the manager was reopened twice and found the same wait, so the wait
-is the operator's to look at. It is posted with claude-supervisor's `attention-ask.py`
+is the operator's to look at. It is posted with claude-supervisor's `attention-ask`
 (`--attention-ask-script`) as an `ack` — it reports and asks nothing, so it needs no session
 alive to answer to — and names the subject, the count, the wake and each open task's wait. The
 card is posted on the third park only; the fourth and later post none. A ledger or card that

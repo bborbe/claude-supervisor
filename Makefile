@@ -87,11 +87,11 @@ check-bucket-clause: $(CHECK_BIN)
 
 TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
 
-check-content-key-formula: $(TEST_WRAPPER_BIN)
-	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 scripts/check-content-key-formula.py
+check-content-key-formula: $(CHECK_BIN) $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" $(CHECK_BIN) content-key-formula
 
-check-subject-write-scope:
-	@python3 scripts/check-subject-write-scope.py
+check-subject-write-scope: $(CHECK_BIN)
+	@$(CHECK_BIN) subject-write-scope
 
 check-provenance-sentence: $(CHECK_BIN)
 	@$(CHECK_BIN) provenance-sentence
@@ -125,8 +125,8 @@ check-round-split: $(CHECK_BIN)
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
 
-check-checkbox-regex-drift:
-	@python3 scripts/check-checkbox-regex-drift.py
+check-checkbox-regex-drift: $(CHECK_BIN)
+	@$(CHECK_BIN) checkbox-regex-drift
 
 check-handback-keys: $(CHECK_BIN)
 	@$(CHECK_BIN) handback-keys
@@ -184,8 +184,8 @@ check-drive-nudges-sent: $(CHECK_BIN)
 # zero times in that transcript, so no refusal token exists either. Static half only here
 # (the round supplies --drive at runtime); it fails when the step stops naming its line or
 # this check, or when output-shape stops mandating the line.
-check-freeable-tabs-acted:
-	@python3 scripts/check-freeable-tabs-acted.py
+check-freeable-tabs-acted: $(CHECK_BIN)
+	@$(CHECK_BIN) freeable-tabs-acted
 
 # A finished headless (`sdk-cli`) worker cannot self-close: vault-cli's session-self-exit.py
 # proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
