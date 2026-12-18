@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.544.0
 
 - chore: **`scripts/fleet-board.py`, `scripts/tests/test_fleet_board.py`, `scripts/escalation-manager.py` and `scripts/tests/test_escalation_manager.py` are deleted — `cmd/fleet-board` / `pkg/fleetboard` and `claude-wrapper escalation-manager` are their Go homes.** Five Go comments that named the Python file (`pkg/manager_kind.go`, `pkg/open_tab.go`, `pkg/spawn_limits.go`, `pkg/topic_keepalive.go`, `pkg/wnmsurface/record.go`) are reworded to "the Python board script"; the port row's `Ported from …` comments and other prose mentions stay. `pkg/proposemanagers/instruments.go` no longer spawns `python3 fleet-board.py` (re-pointed in #1914, v0.535.2), and `scripts/escalation-manager.py` — the last `fleet-board.py` reference (`:47-48`) — is deleted here per the goal manager's 2026-12-18 scope answer. Change set: `scripts/fleet-board.py`, `scripts/tests/test_fleet_board.py`, `scripts/escalation-manager.py`, `scripts/tests/test_escalation_manager.py`, `pkg/manager_kind.go`, `pkg/open_tab.go`, `pkg/spawn_limits.go`, `pkg/topic_keepalive.go`, `pkg/wnmsurface/record.go`, `CHANGELOG.md`. Task: 7635d84e-c830-4576-b950-bfab733aad90
 
