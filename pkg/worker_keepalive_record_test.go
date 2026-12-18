@@ -76,6 +76,20 @@ var _ = ginkgo.Describe("worker keep-alive record-resume", func() {
 
 	// The deleted adapter refused to arm the cap for a session the liveness
 	// instrument does not read LIVE — a refusal means the resume did not take.
+	ginkgo.It("surfaces a page-probe outage instead of recording the resume with no progress signal", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTask(vault, "25 Tasks", "My Task", "---\nstatus: in_progress\n---\n\n- [ ] one open box\n")
+		pageErr := WorkerKeepalivePageProbe(func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
+		})
+
+		err := RecordWorkerResume(ctx, vault, "My Task", "s1", liveProbe, pageErr, now)
+		gomega.Expect(err).To(gomega.HaveOccurred(),
+			"a vault-api outage must fail the record, not read as 'no page'")
+		_, statErr := os.Stat(workerResumePath(vault, "My Task"))
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("refuses to arm the cap for a session that does not read LIVE", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		taskBody := "---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n"
