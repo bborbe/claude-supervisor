@@ -535,7 +535,7 @@ func newPendingDrain(
 				ctx, pending.Vault, pending.Task, pending.SessionID,
 				newTopicKeepaliveSessionProbe(),
 				pkg.NewWorkerKeepaliveVaultAPIPageProbe(
-					client, pkg.NewVaultAPILister(client), pending.Vault, pending.Task,
+					client, pkg.NewVaultAPILister(client), pending.Vault, pending.Dir, pending.Task,
 				),
 				now.Now().Time(),
 			)
@@ -712,11 +712,9 @@ var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
 // newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
 // a fixture can substitute the decision without a vault on disk.
 //
-// `dir` is the subject folder the caller RESOLVED for this vault (an absolute path
-// from `resolve-folders.py`). Without it the decider falls back to
-// `topicKeepaliveDirs[branch]` — `24 Goals` / `23 Topics` — which is wrong in every
-// vault that numbers its folders differently, and answers `cannot-tell` for a page
-// that exists.
+// The resolved `dir` argument is unused: the row probe lists the whole vault for
+// the branch's kind and matches the subject by title, so a page in any folder is
+// found without a directory hint.
 var newTopicKeepaliveDecide = func(vaultPath, subject, branch, _ string) *pkg.TopicKeepaliveDecider {
 	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	decider := pkg.NewTopicKeepaliveDecider(
@@ -734,14 +732,14 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, _ string) *pkg.To
 // newWorkerDecide builds the decider for one task page. A package var so a
 // fixture can substitute or inspect the decider without a vault on disk.
 var newWorkerDecide = func(
-	vaultPath, task string,
+	vaultPath, task, dir string,
 	session pkg.SessionLivenessProbe,
 	owner pkg.OwnerContext,
 ) *pkg.WorkerKeepaliveDecider {
 	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	decider := pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
 	decider.Page = pkg.NewWorkerKeepaliveVaultAPIPageProbe(
-		client, pkg.NewVaultAPILister(client), vaultPath, task,
+		client, pkg.NewVaultAPILister(client), vaultPath, dir, task,
 	)
 	return decider
 }
@@ -779,19 +777,20 @@ func newWorkerDecisions(
 			return dir
 		}
 		// One task-row list per vault per tick — the decider reads the row and the
-		// record body, never a second whole-vault download per task.
+		// record body, never a second whole-vault download per task. A list error is
+		// kept and surfaced through the probe: an outage must read as an outage
+		// (cannot-tell with the error), not as an empty vault.
 		workerRowCache := make(map[string][]pkg.VaultAPIRow, len(vaults))
-		workerRowsFor := func(vault string) []pkg.VaultAPIRow {
+		workerRowErr := make(map[string]error, len(vaults))
+		workerRowsFor := func(vault string) ([]pkg.VaultAPIRow, error) {
 			if rows, ok := workerRowCache[vault]; ok {
-				return rows
+				return rows, workerRowErr[vault]
 			}
 			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 			rows, listErr := client.ListVault(ctx, "task", vault)
-			if listErr != nil {
-				rows = nil
-			}
 			workerRowCache[vault] = rows
-			return rows
+			workerRowErr[vault] = listErr
+			return rows, listErr
 		}
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
@@ -803,13 +802,14 @@ func newWorkerDecisions(
 			tasksDir := tasksDirFor(ref.Vault)
 			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
 			decider := newWorkerDecide(
-				vaultPath, ref.Name, probe,
+				vaultPath, ref.Name, tasksDir, probe,
 				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
 			)
 			if decider.Page != nil {
+				rows, rowsErr := workerRowsFor(ref.Vault)
 				decider.Page = pkg.NewWorkerKeepaliveVaultAPIPageProbeFromRows(
 					pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
-					ref.Vault, ref.Name, workerRowsFor(ref.Vault),
+					ref.Vault, tasksDir, ref.Name, rows, rowsErr,
 				)
 			}
 			decision, decideErr := decider.Decide(ctx)
