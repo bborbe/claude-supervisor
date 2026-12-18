@@ -41,7 +41,7 @@ wrapper executes those rules. It does not re-decide them.
 | `mode` | `headless` · `interactive` — the mode actually used |
 | `mode_note` | empty, `normalised interactive->headless`, or `override -> <mode>` |
 | `mode_source` | `row` · `override` — what decided `mode`. This is the **open verdict's own field**; it is not the spawn ledger's `mode_source` (`argument`/`env`/`config`/`default`) and not the restart verdict's (`carried`/`override`). |
-| `branch` | `jump` · `live` · `resume` · `create` · `yours` · `refused` |
+| `branch` | `jump` · `live` · `resume` · `create` · `yours` · `refused` · `in-progress` |
 | `path` | `headless` · `tab` · `none` |
 | `window_key`, `window_id` | role-map key and id; set only when `path` is `tab` |
 | `session_id`, `pane_id` | set when known |
@@ -117,6 +117,25 @@ on `open_rows`, with nothing opened.
 verdict with `reason: daemon-unreadable`, whatever the row count. Reporting it per row is what made
 a single broken daemon read as N broken pages; the message names the vault and the OS error, and the
 log gets one line rather than one per row.
+
+## Request budget
+
+The open path blocks synchronously on work that can outlast the caller's MCP tool-call timeout
+(60 s): `spawnCaps.ReserveStart` sleeps the start-rate delay inline (up to `MaxStartDelay`, 5 m), a
+tab open waits up to `openStartWait` (60 s) for its composer, a headless resume waits up to
+`resumeOpeningTurnBound` (60 s) for the child's first turn, and a batch opens its rows one at a
+time. Observed 2026-12-18: a goal manager's `open_rows` call returned `The operation timed out.`
+after 60.4 s with no verdict and no record.
+
+`OpenSurface.Serve` therefore waits at most `OpenRequestBudget` (45 s) for `OpenExecutor.OpenRequest`.
+A request that outlives the budget returns **one `in-progress` verdict per row** (`branch:
+in-progress`, `path: none`, the row echoed, `message` naming the budget) and writes a failure
+record for each row to `~/.claude/state/claude-wrapper/open-timeouts.jsonl` (override:
+`OpenSurface.TimeoutRecordPath`) — one JSON line carrying `at`, `budget_ms`, `task`,
+`task_identifier` (the vault-api row id, when the page is readable), `vault`, `kind`, `key`
+(`<vault>/<kind>/<name>`) and `caller_session_id`. The daemon logs one `open timeout: row=<key> ...`
+line per row. The executor keeps opening the rows on a detached context after the early answer, so
+the row is neither dropped nor left unowned; a caller that re-runs `open_rows` reads its live state.
 
 ## Decision order
 

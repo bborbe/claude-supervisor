@@ -46,6 +46,13 @@ type OpenResponseBody struct {
 type OpenSurface struct {
 	Executor OpenExecutor
 	Vaults   VaultLister
+	// TimeoutRecordPath overrides where a request that outlives
+	// OpenRequestBudget writes its failure record. Empty means the daemon's
+	// default state path (OpenTimeoutRecordPath).
+	TimeoutRecordPath string
+	// Pages resolves a timed-out row's task identifier for the failure record.
+	// Nil leaves the record's task_identifier empty; the row key still names it.
+	Pages VaultScopedTaskLister
 }
 
 // Serve decodes body, validates every row, opens them in request mode and
@@ -75,8 +82,10 @@ func (s *OpenSurface) Serve(
 	if err := ValidateOpenRows(ctx, request.Rows, vaults); err != nil {
 		return nil, err
 	}
-	// Only ever OpenRequest: neither surface can select tick mode.
-	verdicts := s.Executor.OpenRequest(ctx, request.Rows, callerSessionID)
+	// Only ever OpenRequest: neither surface can select tick mode. The wait is
+	// bounded by OpenRequestBudget so the caller always gets a verdict inside its
+	// own tool-call timeout; see open_budget.go.
+	verdicts := s.openWithBudget(ctx, request.Rows, callerSessionID)
 	encoded, err := json.Marshal(OpenResponseBody{Verdicts: verdicts})
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "marshal open verdicts failed")

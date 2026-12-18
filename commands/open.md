@@ -284,6 +284,7 @@ the contract does not have.
 | `create` | `🆕 created <session_id-prefix> — <vault>/<kind> "<name>" · path <headless\|tab>` |
 | `yours` | `👤 YOURS — <name> · role: manager, nothing opened` |
 | `refused` | `⛔ REFUSED — <name> · <reason> · <message> · <remedy>` |
+| `in-progress` | `⏳ IN PROGRESS — <vault>/<kind> "<name>" · the open outlived the 45 s request budget; the daemon keeps opening it in the background and wrote a failure record — re-run to read its live state` |
 
 Also print, per row: `role` with `role_source` when it is not `on-disk`, `mode`, and
 `mode_note` when set (a stored `interactive` on an agent row comes back
