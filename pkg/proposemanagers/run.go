@@ -8,9 +8,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const usageLine = "usage: propose-managers [-h] [--tasks-dir TASKS_DIR] [--post] [--compare] " +
@@ -149,7 +152,10 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	if parsed.stateDir != "" {
 		env.stateDir = parsed.stateDir
 	}
-	r := &runner{ctx: ctx, env: env, out: out, errOut: errOut, now: parsed.now}
+	r := &runner{
+		ctx: ctx, env: env, out: out, errOut: errOut, now: parsed.now,
+		rows: pkg.VaultAPIClientFromEnv(proposemanagersVaultAPIURL()),
+	}
 	return r.run(parsed)
 }
 
@@ -249,8 +255,13 @@ func (r *runner) gather(parsed parsedArgs) (*gathered, bool) {
 			}
 		}
 	}
+	vaultRows, rowsErr := ReadVaultRows(r.ctx, r.rows, roots)
+	if rowsErr != nil {
+		fmt.Fprintf(r.errOut, "UNKNOWN — the vault-api rows could not be read: %s\n", rowsErr)
+		return nil, false
+	}
 	liveOK := func(subject, branch string) bool { return r.livenessOK(subject, branch) }
-	candidates := qualify(scan(roots), labels, topics, parsed.threshold, registrations, liveOK)
+	candidates := qualify(scan(roots, vaultRows), vaultRows, labels, topics, parsed.threshold, registrations, liveOK)
 	if !r.reportCollisions(candidates) {
 		return nil, false
 	}
@@ -261,6 +272,15 @@ func (r *runner) gather(parsed parsedArgs) (*gathered, bool) {
 		count:      count,
 		free:       free,
 	}, true
+}
+
+// proposemanagersVaultAPIURL is the vault-api root the row reads target:
+// VAULT_API_URL when set, else the local default.
+func proposemanagersVaultAPIURL() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return pkg.DefaultVaultAPIURL
 }
 
 // reportCollisions prints any shared dedup key and reports whether there were none.

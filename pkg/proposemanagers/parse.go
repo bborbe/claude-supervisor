@@ -5,13 +5,14 @@
 package proposemanagers
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
 
@@ -168,38 +169,97 @@ func classify(phase *string) string {
 	return Unstartable
 }
 
-// goalPriority returns the goal page's priority, or nil when it has none.
-func goalPriority(goalsDir, name string) *int {
+// VaultRowReader is the typed vault-api projection the scan reads: the vault's
+// task and goal rows, narrowed to the fields the scan consumes.
+type VaultRowReader interface {
+	ListVaultFields(
+		ctx context.Context, kind, vault string, fields []string,
+	) ([]pkg.VaultAPIRow, error)
+}
+
+// VaultRows is the vault-api projection one root contributes to the scan.
+type VaultRows struct {
+	// Tasks are the vault's task rows under its tasks dir.
+	Tasks []pkg.VaultAPIRow
+	// Goals maps a goal's lowered title to its row.
+	Goals map[string]pkg.VaultAPIRow
+}
+
+// ReadVaultRows reads each root's task and goal rows from vault-api. An error is
+// an index outage and is returned, never read as "no rows": an empty scan would
+// propose no managers for a vault that holds approved work.
+func ReadVaultRows(
+	ctx context.Context, reader VaultRowReader, roots []root,
+) (map[string]VaultRows, error) {
+	out := make(map[string]VaultRows, len(roots))
+	for _, vault := range roots {
+		taskRows, err := reader.ListVaultFields(
+			ctx, "task", vault.Name,
+			[]string{"vault", "path", "title", "status", "phase", "phase_raw", "phase_set", "approved_at", "goals"},
+		)
+		if err != nil {
+			return nil, err
+		}
+		goalRows, err := reader.ListVaultFields(
+			ctx, "goal", vault.Name, []string{"vault", "title", "phase", "phase_set", "priority"},
+		)
+		if err != nil {
+			return nil, err
+		}
+		rows := VaultRows{Goals: map[string]pkg.VaultAPIRow{}}
+		for _, row := range taskRows {
+			if rowInDir(row.Path, vault.TasksDir) {
+				rows.Tasks = append(rows.Tasks, row)
+			}
+		}
+		for _, row := range goalRows {
+			rows.Goals[strings.ToLower(strings.TrimSpace(row.Title))] = row
+		}
+		out[vault.Name] = rows
+	}
+	return out, nil
+}
+
+// rowInDir reports whether a vault-relative path sits under dir (matched by the
+// directory's base name, which is all the vault-relative path carries).
+func rowInDir(relPath, dir string) bool {
+	if relPath == "" {
+		return true
+	}
+	parent := filepath.Base(filepath.Dir(filepath.FromSlash(relPath)))
+	return parent == filepath.Base(dir)
+}
+
+// goalRow looks a goal's row up by title (case-insensitive), or ok=false.
+func goalRow(rows VaultRows, name string) (pkg.VaultAPIRow, bool) {
+	row, ok := rows.Goals[strings.ToLower(strings.TrimSpace(name))]
+	return row, ok
+}
+
+// goalPriority returns the goal row's priority, or nil when it carries none.
+func goalPriority(rows VaultRows, goalsDir, name string) *int {
 	if goalsDir == "" {
 		return nil
 	}
-	body, err := os.ReadFile(filepath.Join(goalsDir, name+".md"))
-	if err != nil {
+	row, ok := goalRow(rows, name)
+	if !ok || row.Priority == 0 {
 		return nil
 	}
-	block := fleetboard.Frontmatter(string(body))
-	raw := field(block, "priority")
-	if raw == nil {
-		return nil
-	}
-	value, err := strconv.Atoi(*raw)
-	if err != nil {
-		return nil
-	}
+	value := row.Priority
 	return &value
 }
 
-// goalPhase returns the goal page's phase, or nil when it has none.
-func goalPhase(goalsDir, name string) *string {
+// goalPhase returns the goal row's phase, or nil when it has none.
+func goalPhase(rows VaultRows, goalsDir, name string) *string {
 	if goalsDir == "" {
 		return nil
 	}
-	body, err := os.ReadFile(filepath.Join(goalsDir, name+".md"))
-	if err != nil {
+	row, ok := goalRow(rows, name)
+	if !ok || (row.Phase == "" && !row.PhaseSet) {
 		return nil
 	}
-	block := fleetboard.Frontmatter(string(body))
-	return field(block, "phase")
+	value := row.Phase
+	return &value
 }
 
 // topicsByGoal maps each goal title to the topic titles whose `## Goals` list it.
@@ -244,33 +304,26 @@ func topicsByGoal(vault root) map[string]map[string]bool {
 	return out
 }
 
-// scan returns every approved, non-terminal task row across the roots.
-func scan(roots []root) []row {
+// scan returns every approved, non-terminal task row across the roots, read
+// from the vault-api task rows.
+func scan(roots []root, vaultRows map[string]VaultRows) []row {
 	rows := []row{}
 	for _, vault := range roots {
-		entries, err := os.ReadDir(vault.TasksDir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			filename := entry.Name()
-			if !strings.HasSuffix(filename, ".md") {
+		for _, taskRow := range vaultRows[vault.Name].Tasks {
+			if strings.TrimSpace(taskRow.ApprovedAt) == "" {
 				continue
 			}
-			body, err := os.ReadFile(filepath.Join(vault.TasksDir, filename))
-			if err != nil {
+			if !liveStatuses[strings.ToLower(strings.TrimSpace(taskRow.Status))] {
 				continue
 			}
-			block := fleetboard.Frontmatter(string(body))
-			if block == "" || fieldString(block, "approved_at") == "" {
-				continue
+			title := strings.TrimSpace(taskRow.Title)
+			if taskRow.Path != "" {
+				title = strings.TrimSuffix(
+					filepath.Base(filepath.FromSlash(taskRow.Path)), ".md",
+				)
 			}
-			if !liveStatuses[strings.ToLower(strings.TrimSpace(fieldString(block, "status")))] {
-				continue
-			}
-			title := filename[:len(filename)-3]
-			phase := field(block, "phase")
-			for _, link := range listField(block, "goals") {
+			phase := taskPhaseOf(taskRow)
+			for _, link := range taskRow.Goals {
 				rows = append(rows, row{
 					Goal:         goalName(link),
 					Vault:        vault,
@@ -282,6 +335,20 @@ func scan(roots []root) []row {
 		}
 	}
 	return rows
+}
+
+// taskPhaseOf returns the row's raw phase value as a pointer, or nil when the
+// page carried no phase. PhaseRaw carries a legacy value the index could not
+// normalise; the scan classifies the value the page actually said.
+func taskPhaseOf(taskRow pkg.VaultAPIRow) *string {
+	value := taskRow.Phase
+	if strings.TrimSpace(taskRow.PhaseRaw) != "" {
+		value = taskRow.PhaseRaw
+	}
+	if value == "" && !taskRow.PhaseSet {
+		return nil
+	}
+	return &value
 }
 
 // managed reports whether a live manager names any of the titles.
@@ -357,6 +424,7 @@ func groupRows(rows []row) []*goalGroup {
 // qualify returns the qualifying goals, ranked.
 func qualify(
 	rows []row,
+	vaultRows map[string]VaultRows,
 	labels []string,
 	topics map[string]map[string]bool,
 	threshold int,
@@ -365,7 +433,7 @@ func qualify(
 ) []candidate {
 	candidates := []candidate{}
 	for _, item := range groupRows(rows) {
-		if built, ok := qualifyGroup(item, labels, topics, threshold, registrations, liveOK); ok {
+		if built, ok := qualifyGroup(item, vaultRows, labels, topics, threshold, registrations, liveOK); ok {
 			candidates = append(candidates, built)
 		}
 	}
@@ -392,6 +460,7 @@ func qualify(
 // qualifyGroup answers whether one group qualifies and builds its candidate.
 func qualifyGroup(
 	item *goalGroup,
+	vaultRows map[string]VaultRows,
 	labels []string,
 	topics map[string]map[string]bool,
 	threshold int,
@@ -435,8 +504,8 @@ func qualifyGroup(
 		Rows:             allRows,
 		Startability:     startability,
 		StartabilityKeys: append([]string{}, item.rowOrder...),
-		Priority:         goalPriority(item.vault.GoalsDir, item.goal),
-		Phase:            goalPhase(item.vault.GoalsDir, item.goal),
+		Priority:         goalPriority(vaultRows[item.vault.Name], item.vault.GoalsDir, item.goal),
+		Phase:            goalPhase(vaultRows[item.vault.Name], item.vault.GoalsDir, item.goal),
 	}, true
 }
 
