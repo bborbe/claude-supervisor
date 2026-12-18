@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
 
 		originalWorkerDecide := newWorkerDecide
-		newWorkerDecide = func(vaultPath, task string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
+		newWorkerDecide = func(vaultPath, task, _ string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
 			return pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
 		}
 		ginkgo.DeferCleanup(func() { newWorkerDecide = originalWorkerDecide })

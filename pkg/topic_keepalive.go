@@ -34,13 +34,6 @@ import (
 // port has no caller for that path; adding it would be an untested branch with
 // no consumer. `manager-receipt` keeps its own contract for the round.
 
-// topicKeepaliveDirs are the default subject directories, per tier. A vault may
-// rename them; the caller passes Dir when it knows better.
-var topicKeepaliveDirs = map[string]string{
-	"goal":  "24 Goals",
-	"topic": "23 Topics",
-}
-
 // SessionLivenessProbe answers `liveness-oracle.py --check <id>`'s verdict:
 // LIVE / ABSENT / UNKNOWN / AMBIGUOUS / MALFORMED. An error means the probe could
 // not answer, which the decider reads as UNKNOWN — never death.

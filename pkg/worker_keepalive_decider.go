@@ -119,10 +119,15 @@ type WorkerKeepalivePageProbe func(ctx context.Context) (WorkerKeepalivePage, bo
 // NewWorkerKeepaliveVaultAPIPageProbe builds the page probe over the vault-api
 // list and record routes: the row comes from the vault's task list, and the body
 // from the task record endpoint.
+//
+// `dir` is the vault's tasks folder (absolute, as `resolve-folders.py` returns
+// it, or vault-relative); empty falls back to `25 Tasks`. Only a row directly
+// inside that folder matches, so a same-named page in another folder can never
+// be mistaken for the task.
 func NewWorkerKeepaliveVaultAPIPageProbe(
 	client VaultScopedTaskLister,
 	lister VaultLister,
-	vaultPath, task string,
+	vaultPath, dir, task string,
 ) WorkerKeepalivePageProbe {
 	return func(ctx context.Context) (WorkerKeepalivePage, bool, error) {
 		if client == nil || lister == nil {
@@ -140,7 +145,7 @@ func NewWorkerKeepaliveVaultAPIPageProbe(
 		if err != nil {
 			return WorkerKeepalivePage{}, false, err
 		}
-		return workerPageFromRows(ctx, client, vaultName, task, rows)
+		return workerPageFromRows(ctx, client, vaultName, workerDirRelative(vaultPath, dir), task, rows, nil)
 	}
 }
 
@@ -152,34 +157,61 @@ type WorkerPageReader interface {
 
 // NewWorkerKeepaliveVaultAPIPageProbeFromRows builds the page probe from rows
 // the caller already listed for the vault — one ListVault per vault per tick
-// rather than one per task the tick decides.
+// rather than one per task the tick decides. `rowsErr` is the list's own error,
+// surfaced rather than read as an empty vault.
 func NewWorkerKeepaliveVaultAPIPageProbeFromRows(
 	client WorkerPageReader,
-	vaultName, task string,
+	vaultName, dir, task string,
 	rows []VaultAPIRow,
+	rowsErr error,
 ) WorkerKeepalivePageProbe {
 	return func(ctx context.Context) (WorkerKeepalivePage, bool, error) {
 		if client == nil {
 			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
 		}
-		return workerPageFromRows(ctx, client, vaultName, task, rows)
+		return workerPageFromRows(ctx, client, vaultName, workerDirRelative("", dir), task, rows, rowsErr)
 	}
 }
 
-// workerPageFromRows finds the task row by name and reads its body.
+// workerDirRelative renders a tasks folder as the vault-relative slash path a
+// row carries, converting an absolute folder under vaultPath. Empty falls back
+// to `25 Tasks`, the decider's default subject directory.
+func workerDirRelative(vaultPath, dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return "25 Tasks"
+	}
+	if filepath.IsAbs(dir) && vaultPath != "" {
+		if rel, err := filepath.Rel(vaultPath, dir); err == nil {
+			dir = rel
+		}
+	}
+	return strings.Trim(filepath.ToSlash(dir), "/")
+}
+
+// workerPageFromRows finds the task row in `dir` and reads its body. A row
+// outside `dir` is skipped even when its basename matches.
 func workerPageFromRows(
 	ctx context.Context,
 	client WorkerPageReader,
-	vaultName, task string,
+	vaultName, dir, task string,
 	rows []VaultAPIRow,
+	rowsErr error,
 ) (WorkerKeepalivePage, bool, error) {
-	want := strings.TrimSpace(task)
+	if rowsErr != nil {
+		return WorkerKeepalivePage{}, false, rowsErr
+	}
+	want := strings.TrimSpace(task) + ".md"
+	wantDir := strings.Trim(filepath.ToSlash(strings.TrimSpace(dir)), "/")
 	for _, row := range rows {
-		name := strings.TrimSpace(row.Title)
-		if row.Path != "" {
-			name = strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+		path := strings.Trim(filepath.ToSlash(strings.TrimSpace(row.Path)), "/")
+		if path == "" {
+			continue
 		}
-		if !strings.EqualFold(name, want) {
+		if wantDir != "" && filepath.Dir(path) != wantDir {
+			continue
+		}
+		if !strings.EqualFold(filepath.Base(path), want) {
 			continue
 		}
 		page, pageErr := client.Page(ctx, "task", row.ID, vaultName)
@@ -259,7 +291,16 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 			"task is parked (status %s, phase %s); a park is not a death", status, phase,
 		), ""), nil
 	}
-	deferValue := row.DeferDate
+	// ⚠️ Read the RAW scalar, not the parsed `defer_date`: vault-api's parsed
+	// field is nil for a value it could not parse (fail-open: an unreadable defer
+	// would read as absent and license a resume) and renders a date-only defer as
+	// an instant, losing this decider's date-only-is-local-midnight grammar.
+	deferValue := row.DeferDateRaw
+	if row.DeferDateInvalid {
+		return workerDecision("jump",
+			"the defer_date could not be read — a defer this decider cannot read is not an invitation to resume",
+			""), nil
+	}
 	deferState, _, deferErr := DeferState(ctx, deferValue, d.now())
 	if deferErr != nil || deferState == DeferInvalid {
 		return workerDecision("jump",

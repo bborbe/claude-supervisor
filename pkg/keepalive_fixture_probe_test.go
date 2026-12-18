@@ -44,8 +44,20 @@ func fixtureKeepaliveRow(text string) (VaultAPIRow, string) {
 			row.Status = value
 		case "phase":
 			row.Phase = value
+			row.PhaseRaw = value
+			row.PhaseSet = true
 		case "defer_date":
-			row.DeferDate = value
+			// Mirror vault-api's TaskItem projection: the written scalar lands in
+			// DeferDateRaw, an unparseable non-empty value sets DeferDateInvalid, and
+			// the parsed field is the RFC3339 rendering (empty when unparseable).
+			row.DeferDateRaw = value
+			if value != "" && value != "null" && value != "~" {
+				if parsed, ok, err := ParseDeferDate(context.Background(), value); err == nil && ok {
+					row.DeferDate = parsed.Format(time.RFC3339)
+				} else {
+					row.DeferDateInvalid = true
+				}
+			}
 		case "claude_session_id":
 			if value != "" && value != "null" && value != "~" && value != "[]" {
 				row.SessionID = value
