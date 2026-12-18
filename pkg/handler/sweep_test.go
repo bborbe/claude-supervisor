@@ -18,7 +18,6 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
-	"github.com/bborbe/claude-supervisor/pkg/sweepgatetest"
 )
 
 // serveSweep runs one request through the handler and returns the recorder.
@@ -337,7 +336,7 @@ var _ = Describe("SweepSubjects", func() {
 		// The list must name what a pass covers: an armed goal that no flag
 		// configures is ticked, so a consumer has to be able to ask about it.
 		dir := GinkgoT().TempDir()
-		cfg := sweepgatetest.WithDiskSources(sweepgate.Config{
+		cfg := withFixtureSources(sweepgate.Config{
 			Vault:            "../../testdata/sweepgate/vault",
 			Subjects:         []string{"Parity Topic"},
 			Armed:            true,
