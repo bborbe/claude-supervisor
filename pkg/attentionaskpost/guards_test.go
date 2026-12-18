@@ -6,8 +6,10 @@ package attentionaskpost_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -102,5 +104,25 @@ var _ = ginkgo.Describe("PaneAskRefusal", func() {
 
 	ginkgo.It("returns nil for an ordinary payload", func() {
 		gomega.Expect(attentionaskpost.PaneAskRefusal("please review", "context")).To(gomega.BeNil())
+	})
+})
+
+var _ = ginkgo.Describe("guard parity fixtures", func() {
+	ginkgo.It("carries the four captured refusal cases", func() {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "attentionaskpost", "guards", "fixtures.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []struct {
+			Name   string            `json:"name"`
+			Exit   int               `json:"exit"`
+			Stdout string            `json:"stdout"`
+			Items  map[string]string `json:"items"`
+		}
+		gomega.Expect(json.Unmarshal(raw, &cases)).To(gomega.Succeed())
+		gomega.Expect(cases).To(gomega.HaveLen(4))
+		for _, c := range cases {
+			gomega.Expect(c.Exit).To(gomega.Equal(2), c.Name)
+			gomega.Expect(strings.HasPrefix(c.Stdout, "REFUSED")).To(gomega.BeTrue(), c.Name)
+			gomega.Expect(c.Items).To(gomega.BeEmpty(), c.Name)
+		}
 	})
 })
