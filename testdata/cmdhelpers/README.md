@@ -222,3 +222,8 @@ deliberately — never to make a failing Go test pass.
   responses, pane lookup/delivery result, argv, stdout, stderr and exit code. The Go parity
   test injects the same stubs; stdout is asserted byte-for-byte including Python's
   `json.dumps` spacing and key order.
+- **`round-detectors` (`capture_batch40.py`, `round_detectors.json`) — 17 cases, exits
+  {0, 2}, one held out (index 8, the `⏰ Ends:` owner).** Each case pins the transcript
+  files, stdin session map, operator-ask-card stub answer, manager-chain result or error,
+  argv, stdout, stderr and exit code. The Go parity test injects the same chain and runs
+  the same ask-card stub binary.
