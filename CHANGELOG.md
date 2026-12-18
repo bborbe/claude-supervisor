@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.546.0
+## Unreleased
 
 - refactor: **reset's tracked set reads each task's `goals` from the vault-api task rows instead of parsing task pages off disk.** `TrackedDeps` takes `TaskRows()` returning the vault's `TaskRow{Name, Goals}` rows; `GoalNames` normalises the row's raw entries through the shared `goalsdeclaration.GoalNamesFromEntries` (wikilink brackets, alias/heading splits, quote/list-marker stripping, YAML escapes and de-duplication stay in the one normaliser); the disk frontmatter slice (`GoalsOf`) is deleted and `main_subcmd_reset.go` lists the vault's task rows via `ListFields(ctx, "task", ["vault","path","title","goals"])` (one audit log line per call) filtered by vault and tasks dir; a failed read returns an error, never an empty tracked set; the parity fixture pins the shared goals normaliser with a test-side frontmatter slice. New tests pin row-over-disk (both directions), the body-quote rule, the outage error, the empty-row answer, the row-goal normalisation shapes and the vault/tasks-dir filtering. Change set: `pkg/reset/pure.go`, `pkg/reset/pure_test.go`, `pkg/reset/parity_manager_predispatch_test.go`, `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `main_subcmd_reset.go`, `main_subcmd_reset_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
+## v0.546.0
+
 - refactor: **resolve-launcher reads page claims, role, launcher and manager_launcher from the vault-api row projection instead of parsing goal, topic and task pages off disk.** `Deps` gains `VaultAPI` (default `VaultAPIClientFromEnv`), `VaultAPIRow` gains `manager_launcher`, rows are listed once per kind with one audit log line per call, a vault-api outage refuses the resolution instead of answering as though no page claimed the session, and new tests pin client-over-disk (role and manager_launcher), metrics_sessions claims, outage, and the empty-row answer. Change set: `pkg/resolvelauncher/resolvelauncher.go`, `pkg/resolvelauncher/resolvelauncher_test.go`, `pkg/vaultapi_client.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.545.0
