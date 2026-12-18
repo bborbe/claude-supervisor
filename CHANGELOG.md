@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.541.1
+## Unreleased
 
 - refactor: **the subject-page reader and managerquiet read typed row fields instead of a page frontmatter map.** `sweepgate.PageDocument` carries typed `running`/`running_set`/`quiet_check_exempt` filled by `VaultAPISubjectSource.Page` from the record endpoint's typed row (vault-api PR #189 serves `quiet_check_exempt` on `GoalItem`/`TopicItem`), so `managerquiet`'s exemption check and `sweepgate`'s stand-down check no longer read a frontmatter map; `pkg/subject_reader.go` builds a task's open-page fields from the list row (`openPageFieldsFromTaskRow`) instead of fetching the record's frontmatter, and the now-unused frontmatter-map helpers are deleted. Change set: `pkg/vaultapi_client.go`, `pkg/sweepgate/subject_source.go`, `pkg/subject_source_vaultapi.go`, `pkg/subject_source_vaultapi_test.go`, `pkg/managerquiet/managerquiet.go`, `pkg/managerquiet/exemption_test.go`, `pkg/sweepgate/armed.go`, `pkg/sweepgate/stooddown_test.go`, `pkg/sweepgate/pages_disk.go`, `pkg/subject_reader.go`, `pkg/open_page.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
+## v0.541.1
+
 - refactor: **the sweep task source's `TaskByID` builds its task from the typed list row and reads the record endpoint for the body alone.** `VaultAPITaskSource.TaskByID` keeps every typed field of the shallow row the list projection served and computes `ProgressHash` and `Met` from `page.Body`; it no longer reads the record endpoint's untyped `frontmatter` map (`sweepgate.TaskFromPage` stays for the test oracle only), so `pkg/task_source_vaultapi.go` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/task_source_vaultapi.go`, `pkg/task_source_vaultapi_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.541.0
