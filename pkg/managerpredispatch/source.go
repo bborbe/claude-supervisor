@@ -194,7 +194,7 @@ func resolveSubjectFromRows(
 }
 
 // blockedEntriesFromRow extracts the wikilink targets of a row's blocked_by
-// entries, the typed twin of fmWikilinks(fm, "blocked_by").
+// entries, the typed twin of the raw-text reader's blocked_by list parse.
 func blockedEntriesFromRow(row pkg.VaultAPIRow) []string {
 	out := []string{}
 	for _, entry := range row.BlockedBy {
