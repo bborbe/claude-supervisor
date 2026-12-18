@@ -205,8 +205,9 @@ func DeclaredWait(cfg Config, sid string) bool {
 // a per-session call would re-open the directory for each.
 //
 // ⚠️ The cost is O(total log bytes), and unbounded over a session's lifetime — the
-// logs are append-only and never truncated, so a long-lived store only grows. Both
-// production consumers call this once per process or render.
+// logs are append-only and never truncated, so a long-lived store only grows. The
+// production consumers call this once per process, render, or session-census tick
+// (the census bounds that read with its fleet-rows timeout).
 func DeclaredWaitIDs(cfg Config) []string {
 	base := StateDir(cfg.StateDir)
 	paths, err := filepath.Glob(filepath.Join(base, "*.events.jsonl"))
