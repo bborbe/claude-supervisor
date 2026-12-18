@@ -375,7 +375,7 @@ func firstLauncherField(stdout string) string {
 //
 //   - The manager ceiling is enforced by enforceCaps, which runs immediately
 //     after this call against the same `maxManagersSoft` config. It counts from
-//     the spawn ledger rather than `fleet-board.py --manager-count`, so the two
+//     the spawn ledger rather than the Python board's `--manager-count`, so the two
 //     counts CAN disagree — the divergence is recorded on
 //     TestTopicCeilingCountsCanDisagree. Only the Go count decides now.
 //   - The flag gate was already dead on this path: the wrapper always passed
