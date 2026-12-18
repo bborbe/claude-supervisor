@@ -55,6 +55,14 @@ func parseISO(value *string) *time.Time {
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02",
+		// vault-api renders a timestamp it decoded as a YAML date through Go's
+		// time.Time.String(): `approved_at` arrives as
+		// "2026-12-04 18:39:41.913507 +0100 +0100" and `created_date` as
+		// "2026-11-24 00:00:00 +0000 UTC". The raw page carries RFC3339, so the
+		// row-served spelling must parse to the same instant or every approved row
+		// is dropped by the caller's unparseable-timestamp rule.
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05.999999999 -0700 -0700",
 	}
 	for _, layout := range layouts {
 		if parsed, err := time.Parse(layout, text); err == nil {

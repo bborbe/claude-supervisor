@@ -251,6 +251,45 @@ var _ = Describe("approved-not-started", func() {
 		replayCases("held_out.json")
 	})
 
+	It("parses the timestamp spellings vault-api serves for a decoded YAML date", func() {
+		// vault-api renders a timestamp it decoded as a YAML date through Go's
+		// time.Time.String(): `approved_at` arrives as
+		// "2026-12-04 18:39:41.913507 +0100 +0100" and `created_date` as
+		// "2026-11-24 00:00:00 +0000 UTC". The raw page carries RFC3339; the
+		// row-served spelling must parse to the same instant or every approved row
+		// is dropped by the unparseable-timestamp rule.
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		deps.ListTasks = func(context.Context, string) ([]pkg.VaultAPIRow, error) {
+			return []pkg.VaultAPIRow{
+				{
+					Title:      "Vault API Timestamp Task",
+					Path:       "25 Tasks/Vault API Timestamp Task.md",
+					Status:     "next",
+					ApprovedAt: "2026-12-04 18:39:41.913507 +0100 +0100",
+				},
+			}, nil
+		}
+		code := approvednotstarted.Main([]string{
+			"--tasks-dir", filepath.Join(testdataPath(), "vault", "25 Tasks"),
+			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
+			"--json",
+		}, deps)
+		Expect(code).To(Equal(0), "stderr=%s", stderr.String())
+		var payload struct {
+			Rows []struct {
+				Name       string `json:"name"`
+				ApprovedAt string `json:"approved_at"`
+			} `json:"rows"`
+		}
+		Expect(json.Unmarshal(stdout.Bytes(), &payload)).To(Succeed())
+		Expect(payload.Rows).To(HaveLen(1))
+		Expect(payload.Rows[0].Name).To(Equal("Vault API Timestamp Task"))
+		Expect(payload.Rows[0].ApprovedAt).To(Equal("2026-12-04T18:39:41.913507+01:00"))
+	})
+
 	It("refuses a missing --tasks-dir flag with exit 2", func() {
 		var stdout, stderr bytes.Buffer
 		deps := fixtureDeps()
