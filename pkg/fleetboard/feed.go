@@ -10,17 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"time"
 
 	"github.com/golang/glog"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 const (
-	// PaneListTimeout is the budget for one `wezterm cli list`. The distribution is
+	// PaneListTimeout is the budget for one pane-list read. The distribution is
 	// bimodal — a quiet mux answers in well under a second, a contended one in tens
 	// of seconds (observed max 88.78 s) — so a short budget reads a healthy mux as
 	// dead.
@@ -29,7 +30,7 @@ const (
 	PaneListRetryTimeout = 30 * time.Second
 )
 
-// PaneFailure is why a `wezterm cli list` read failed. The empty value means the
+// PaneFailure is why a pane-list read failed. The empty value means the
 // read succeeded.
 type PaneFailure string
 
@@ -258,15 +259,15 @@ func WeztermPanes(ctx context.Context) (map[string]string, PaneFailure) {
 	return nil, failure
 }
 
-// weztermPanesOnce makes one `wezterm cli list` attempt inside budget.
+// weztermPanesOnce makes one pane-list attempt through the claude-wrapper pane
+// route inside budget.
 //
-// ⚠️ **The timeout test is the CONTEXT, not the error.** `exec.CommandContext`
-// kills the child on its deadline and `Output()` then reports `*exec.ExitError`
-// ("signal: killed"), never `context.DeadlineExceeded` — so testing the error made
-// this branch unreachable, sent a slow mux down the deterministic `unreadable`
-// path, and skipped the 30 s retry. That was a parity break with the Python
-// (`subprocess.TimeoutExpired`) and with `pkg/sweepgate/panefor.go`, which reads
-// `runCtx.Err()` for exactly this reason. Chunked review, 2026-12-13, chunk 5.
+// ⚠️ **The timeout test is the CONTEXT, not the error.** A request cut off by
+// its own deadline reports a transport error, never `context.DeadlineExceeded`
+// — so testing the error made this branch unreachable, sent a slow mux down the
+// deterministic `unreadable` path, and skipped the 30 s retry. That was a parity
+// break with the Python (`subprocess.TimeoutExpired`) and with
+// `pkg/sweepgate/panefor.go`, which reads `runCtx.Err()` for exactly this reason.
 //
 // The check runs BEFORE the deferred cancel, so our own deadline is still the
 // context's cause; a cancelled parent is not the mux being slow, and reporting it
@@ -278,48 +279,32 @@ func weztermPanesOnce(ctx context.Context, budget time.Duration) (map[string]str
 	// go-logging/external-call-logs-response. glog writes to its own sink, not
 	// stderr, so this adds nothing to the board's byte-identical stderr.
 	start := clock()
-	out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
+	list, err := paneclient.FromEnv().List(cctx)
 	if err != nil {
-		glog.V(2).Infof("exec wezterm cli list elapsed_ms=%d err=%v", time.Since(start).Milliseconds(), err)
+		glog.V(2).Infof("read wrapper panes elapsed_ms=%d err=%v", time.Since(start).Milliseconds(), err)
+		if cctx.Err() == nil && errors.Is(err, paneclient.ErrPaneReadTimeout) {
+			return nil, PaneFailTimeout
+		}
 		return nil, paneFailureFor(cctx.Err())
 	}
-	glog.V(2).Infof("exec wezterm cli list bytes=%d elapsed_ms=%d", len(out), time.Since(start).Milliseconds())
-	panes, ok := parsePaneList(out)
-	if !ok {
-		return nil, PaneFailUnreadable
+	glog.V(2).Infof("read wrapper panes count=%d elapsed_ms=%d", len(list), time.Since(start).Milliseconds())
+	panes := make(map[string]string, len(list))
+	for _, pane := range list {
+		panes[strconv.Itoa(pane.PaneID)] = pane.Title
 	}
 	return panes, ""
 }
 
 // paneFailureFor classifies one attempt from the CONTEXT's error.
 //
-// Passing the exec error here is the defect this function exists to prevent:
-// `exec.CommandContext` kills the child on its deadline, so `Output()` reports
-// `*exec.ExitError` and the timeout branch never fires. Only our own deadline is a
-// timeout; everything else — a missing binary, a permission error, a cancelled
-// parent — is deterministic.
+// Passing the transport error here is the defect this function exists to
+// prevent: a request cut off by its deadline reports a transport error, so the
+// timeout branch would never fire. Only our own deadline is a timeout; everything
+// else — a missing binary, a permission error, a cancelled parent — is
+// deterministic.
 func paneFailureFor(ctxErr error) PaneFailure {
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
 		return PaneFailTimeout
 	}
 	return PaneFailUnreadable
-}
-
-// parsePaneList reads pane id -> title.
-func parsePaneList(out []byte) (map[string]string, bool) {
-	var recs []struct {
-		PaneID *int   `json:"pane_id"`
-		Title  string `json:"title"`
-	}
-	if err := json.Unmarshal(out, &recs); err != nil {
-		return nil, false
-	}
-	panes := make(map[string]string, len(recs))
-	for _, r := range recs {
-		if r.PaneID == nil {
-			return nil, false
-		}
-		panes[strconv.Itoa(*r.PaneID)] = r.Title
-	}
-	return panes, true
 }

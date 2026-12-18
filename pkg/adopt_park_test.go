@@ -160,4 +160,28 @@ var _ = ginkgo.Describe("restoreAdoptedQuestion", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(stored.Question).NotTo(gomega.BeNil())
 	})
+
+	// The question id is the harness's tool-use id, so the park restored after a
+	// daemon restart carries the same id the pre-restart record did.
+	ginkgo.It("keeps the question id across a restart", func() {
+		fake.answered = false
+
+		before := buildObservedRecord(Session{
+			ID:       "s1",
+			State:    StateGenerating,
+			Controls: Controls{ControlAnswer},
+			Question: record.Question,
+		}, "", "")
+		gomega.Expect(before.Question).NotTo(gomega.BeNil())
+
+		got := s.restoreAdoptedQuestion(ctx, record, c)
+		gomega.Expect(got).NotTo(gomega.BeNil())
+		gomega.Expect(c.session.Question).NotTo(gomega.BeNil())
+		gomega.Expect(c.session.Question.ToolUseID).To(gomega.Equal("tool-1"))
+
+		after := buildObservedRecord(c.session, "", "")
+		gomega.Expect(after.Question).NotTo(gomega.BeNil())
+		gomega.Expect(after.Question.ID).To(gomega.Equal(before.Question.ID))
+		gomega.Expect(after.Question.ID).To(gomega.Equal("tool-1"))
+	})
 })

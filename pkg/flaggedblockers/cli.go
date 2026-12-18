@@ -6,12 +6,12 @@ package flaggedblockers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
 // Default endpoints.
@@ -37,8 +38,14 @@ type MainDeps struct {
 	Now        func() time.Time
 	FetchJSON  func(url string) (any, error)
 	RunCommand func(argv []string, timeout time.Duration) (string, int, error)
+	// PollCard runs the in-process attention-ask poll for one item and returns its
+	// stdout; nil means pkg/attentionaskpoll against the configured store.
+	PollCard   func(ctx context.Context, itemID string) string
 	ScriptsDir string
 	WrapperBin string
+	// ManagerFor resolves the live manager for a goal; main wires the in-process
+	// manager-for subcommand here.
+	ManagerFor func(goal, vault string) (string, error)
 }
 
 // DefaultMainDeps wires the real system.
@@ -190,32 +197,6 @@ func (i *Index) Get(vault, title string) map[string]any {
 	return page
 }
 
-// Frontmatter fetches the full frontmatter of one task.
-func (i *Index) Frontmatter(page map[string]any) map[string]any {
-	id := strOf(page["id"])
-	if id == "" {
-		return map[string]any{}
-	}
-	data, err := i.fetch(i.base + "/api/v1/tasks/" + url.PathEscape(id))
-	if err != nil {
-		if i.err == nil {
-			i.err = err
-		}
-		return map[string]any{}
-	}
-	root, ok := data.(map[string]any)
-	if !ok {
-		if i.err == nil {
-			i.err = fmt.Errorf("task response is not a JSON object")
-		}
-		return map[string]any{}
-	}
-	if fm, ok := root["frontmatter"].(map[string]any); ok {
-		return fm
-	}
-	return map[string]any{}
-}
-
 // LiveSessions returns the live session ids from liveness rows.
 func LiveSessions(rows any) map[string]bool {
 	out := map[string]bool{}
@@ -262,7 +243,6 @@ func vaultPaths(run func([]string, time.Duration) (string, int, error)) (map[str
 func managerResolver(deps MainDeps, paths map[string]string) func(string, string) (string, error) {
 	resolvedPaths := paths
 	cache := map[string]string{}
-	script := filepath.Join(deps.ScriptsDir, "manager-for.py")
 	return func(vault, subject string) (string, error) {
 		if resolvedPaths == nil {
 			var err error
@@ -279,19 +259,13 @@ func managerResolver(deps MainDeps, paths map[string]string) func(string, string
 		if value, ok := cache[key]; ok {
 			return value, nil
 		}
-		stdout, code, err := deps.RunCommand([]string{"python3", script, "--goal", subject, "--vault", path, "--json"}, 30*time.Second)
-		if code != 0 {
-			message := ""
-			if err != nil {
-				message = err.Error()
-			}
-			return "", fmt.Errorf("manager-for.py exited %d for %s: %s", code, pyRepr(subject), strings.TrimSpace(message))
+		if deps.ManagerFor == nil {
+			return "", errors.New("manager-for is not configured")
 		}
-		var payload map[string]any
-		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
-			return "", fmt.Errorf("manager-for.py printed unparseable JSON: %v", err)
+		manager, err := deps.ManagerFor(subject, path)
+		if err != nil {
+			return "", err
 		}
-		manager := strOf(payload["manager"])
 		cache[key] = manager
 		return manager, nil
 	}
@@ -321,12 +295,14 @@ func ReadSlot(deps MainDeps) *Slot {
 	if value, ok := countValue.(int); ok {
 		count = &value
 	}
-	target := one([]string{"python3", filepath.Join(deps.ScriptsDir, "worker-target.py")})
+	target := one([]string{deps.WrapperBin, "worker-target"})
 	return &Slot{Count: count, Target: target}
 }
 
-// ActState acts on stored cards with answers.
-func Act(stateDir, attentionAsk string, deps MainDeps, readRow func(string, string) (map[string]any, error), liveOf func() map[string]bool) int {
+// Act acts on stored cards with answers. The poll runs in-process through
+// pkg/attentionaskpoll (or deps.PollCard in tests); the `--attention-ask` script path
+// the CLI still accepts is no longer executed.
+func Act(stateDir string, deps MainDeps, readRow func(string, string) (map[string]any, error), liveOf func() map[string]bool) int {
 	if readRow == nil {
 		if deps.FetchJSON == nil {
 			deps.FetchJSON = DefaultMainDeps().FetchJSON
@@ -367,7 +343,7 @@ func Act(stateDir, attentionAsk string, deps MainDeps, readRow func(string, stri
 		if len(short) > 8 {
 			short = short[:8]
 		}
-		stdout, _, _ := deps.RunCommand([]string{"python3", attentionAsk, "poll", itemID}, 30*time.Second)
+		stdout := pollAttentionAskCard(context.Background(), deps, itemID)
 		state, answer := ParsePoll(stdout)
 		if state == "declined" || state == "gone" {
 			_ = os.WriteFile(stem+".acted", []byte(state+"\n"), 0o600)
@@ -696,6 +672,19 @@ func runAct(argv []string, deps MainDeps) int {
 		fmt.Fprintln(deps.Stderr, "flagged-blockers: the following arguments are required: --state-dir, --attention-ask")
 		return 2
 	}
-	Act(flags["state-dir"], flags["attention-ask"], deps, nil, nil)
+	Act(flags["state-dir"], deps, nil, nil)
 	return 0
+}
+
+// pollAttentionAskCard returns the attention-ask poll stdout for one item, in-process
+// unless deps supplies a test seam.
+func pollAttentionAskCard(ctx context.Context, deps MainDeps, itemID string) string {
+	if deps.PollCard != nil {
+		return deps.PollCard(ctx, itemID)
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &stdout, &stderr)
+	return stdout.String()
 }

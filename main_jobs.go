@@ -23,6 +23,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
@@ -354,9 +355,9 @@ func splitSessions(value string) []string {
 // per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
 // tick|invariant`) admit exactly the managers the daemon admits. A manual check
 // that answered differently from the running gate would be worse than no check.
-// newWakeFunc builds the sweep gate's wake from the ported decision. The guard stays
-// an exec: `pane-wake-guard.py` is its own port, the same class as the three probes the
-// keeper still runs.
+// newWakeFunc builds the sweep gate's wake from the ported decision. The guard runs
+// in-process (`runWakeGuard` in `pkg/liveness_wake_wiring.go`), the same as the wake
+// decision itself — `pane-wake-guard.py` is deleted.
 func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) string {
 	home, _ := os.UserHomeDir()
 	return pkg.NewWakeFunc(pkg.WakeWiring{
@@ -366,9 +367,8 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 			pkg.DefaultSessionMarkerDir, home),
 		SessionsDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionsRegistryDirEnv,
 			pkg.DefaultSessionsRegistryDir, home),
-		Vault:       *flags.vault,
-		WeztermBin:  pkg.DefaultWeztermBin,
-		GuardScript: pkg.SupervisorScriptsDir + "/pane-wake-guard.py",
+		Vault:      *flags.vault,
+		WeztermBin: pkg.DefaultWeztermBin,
 	})
 }
 
@@ -464,7 +464,9 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(),
+		registry,
+		newVaultAPILister(),
+		vaultAPI,
 		sweepgate.Config{
 			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
 			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
@@ -528,6 +530,10 @@ func mountManagerDrive(
 	// OperatorStopCloser is the permissive closer: a stop ends a live session on a
 	// page that stays live, so it skips the task gate the plain closer applies.
 	// Contract: docs/stop-endpoint.md.
+	// The registry terminator is shared by the terminate route and the stop's
+	// force path: the second press on Force Close SIGTERMs a non-child session
+	// through it, with the same identity check a take-over gets.
+	terminator := sessionterminate.New(sessionterminate.ProcessSignaler{})
 	stopper := &managerfleet.Stopper{
 		Driver:             driver,
 		VaultCLI:           pkg.ExecCommandRunner{},
@@ -536,6 +542,7 @@ func mountManagerDrive(
 		Children:           children,
 		Registry:           registry,
 		LiveWorkers:        liveWorkers,
+		Terminator:         terminator,
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
@@ -544,9 +551,7 @@ func mountManagerDrive(
 	// deliberately NOT the stop route above — a stop clears a page's `running` and
 	// its close refuses a mid-turn or gate-held child, while a take-over exists to
 	// reach exactly those. Contract: docs/terminate-endpoint.md.
-	mux.Handle("/api/1.0/terminate", handler.Terminate(
-		sessionterminate.New(sessionterminate.ProcessSignaler{}),
-	))
+	mux.Handle("/api/1.0/terminate", handler.Terminate(terminator))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `fleet-keeper` can reach the guards and the ledger write without
@@ -621,6 +626,7 @@ func startBoardDelivery(
 	decider *pkg.PermissionDecider,
 	attentionURL string,
 	sessions pkg.SessionStore,
+	taskIndexCache *fleetsessions.TaskIndexCache,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
@@ -639,10 +645,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: pkg.ExecAnswerTierResolver{
-			Scripts: pkg.ExecScriptRunner{},
-			Script:  expandHome(pkg.DefaultAnswerTierScript),
-		},
+		AnswerTier: answerTierResolver{cache: taskIndexCache},
 	}
 	go func() {
 		defer stopDelivery()
@@ -825,7 +828,8 @@ func startAdoptTick(
 		Claims:   pkg.NewFileClaimStore("", now),
 		Subjects: pkg.NewFileSubjectReader(
 			expandHome("~/.claude/state/worker-manager"),
-			expandHome("~/.claude/state/sweep-gate"),
+			newVaultAPILister(),
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		),
 		Self: adoptSelf,
 	}
@@ -1036,11 +1040,8 @@ func newSessionCensusDailyTickWith(
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Activity: sessioncensus.ActivityReader{
-			Script: expandHome("~/.local/bin/session-activity.py"),
-			Runner: sessioncensus.ExecCommandRunner{},
-		},
-		Closer: sessioncensus.CloserReader{},
+		Activity: sessioncensus.ActivityReader{},
+		Closer:   sessioncensus.CloserReader{},
 		Writer: sessioncensus.DailyWriter{
 			Path:    expandHome(*flags.goal),
 			TempDir: expandHome("~/.claude/state/idle-census"),

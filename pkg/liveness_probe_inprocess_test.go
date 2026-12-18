@@ -66,6 +66,25 @@ func TestInProcessSessionLivenessProbeLiveHolderWithNoListRow(t *testing.T) {
 	}
 }
 
+// A live process holding the id outranks an unreadable registry record: the
+// Python fallback checks the holder first, so the Go port must too.
+func TestInProcessSessionLivenessProbeHolderOutranksUnreadableRegistry(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: false},
+		Heartbeats: &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false},
+		PS:         fakePsReader{table: PsTable{{"17105", "claude --resume " + sid}}},
+	})
+	got, err := probe(ctx, sid)
+	if err != nil {
+		t.Fatalf("probe errored: %v", err)
+	}
+	if got != SessionVerdictLive {
+		t.Fatalf("holder with unreadable registry: verdict = %q, want %q", got, SessionVerdictLive)
+	}
+}
+
 // A list row already answers the question: the per-id route must not be called.
 func TestInProcessSessionLivenessProbeSkipsPerIDWhenListMatches(t *testing.T) {
 	ctx := context.Background()

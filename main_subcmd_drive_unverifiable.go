@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/driveunverifiable"
+	"github.com/bborbe/claude-supervisor/pkg/jumplink"
 )
 
 // `claude-wrapper drive-unverifiable handle --entries <payload>` — advances every session's
@@ -40,7 +41,6 @@ func driveUnverifiableMain(argv []string) int {
 
 // driveUnverifiableDeps wires the round to the live system.
 func driveUnverifiableDeps() driveunverifiable.Deps {
-	scripts := pluginScriptsDir()
 	return driveunverifiable.Deps{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
@@ -49,10 +49,12 @@ func driveUnverifiableDeps() driveunverifiable.Deps {
 			return driveUnverifiableResolvePane(sid)
 		},
 		PaneText: func(pane string) *string {
-			return driveunverifiable.PaneText(execRunner, pane)
+			ctx, cancel := signalContext()
+			defer cancel()
+			return driveunverifiable.PaneText(ctx, pane)
 		},
 		RenderLink: func(pane string) string {
-			return driveunverifiable.RenderLink(execRunner, filepath.Join(scripts, "jump-link.py"), pane)
+			return jumplink.Render(jumplink.DefaultDeps(), pane, false)
 		},
 		ReadFile:  driveunverifiable.ReadFileDefault,
 		WriteFile: driveunverifiable.WriteFileDefault,

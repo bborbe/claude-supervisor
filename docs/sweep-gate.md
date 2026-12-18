@@ -214,7 +214,7 @@ every read at a temporary tree.
     hashed, so on the reference a checkbox tick, a defer coming due, a blocker being
     declared or an operator flag landing woke nobody. This is the half that keeps
     the dropped inputs from buying a missed change.
-  - **The two gates now agree.** `scripts/manager-predispatch.py`'s `digest_of` made
+  - **The two gates now agree.** `claude-wrapper manager-predispatch`'s `digest_of` made
     the same move on 2026-12-09; the sweep gate was the outlier. The first tick after
     the upgrade reports one spurious `CHANGE` per subject (the stored record carries
     no version), which is fail-open and self-heals on that pass's `--save`.

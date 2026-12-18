@@ -341,28 +341,13 @@ func baseName(path string) string {
 	return trimmed
 }
 
-// writeStanddownMarker writes the deliberate-end marker (`.stopped` + `.reset`)
-// and returns the slug. The WRITER half of stop, without the caller-liveness
-// guard; both callers share this one write so the path and shape cannot drift.
-func (r *Runner) writeStanddownMarker(ctx context.Context, subject, branch string) (string, error) {
-	s := slug(subject, branch)
-	local := r.Now.Now().Time().In(time.Local)
-	if err := r.writeAtomic(ctx, StanddownMarkerPath(r.Config.StateDir, subject, branch),
-		local.Format("2006-01-02T15:04:05-0700")+"\n"); err != nil {
-		return "", err
-	}
-	// The epoch an arm consumes to start a fresh cadence sample — separate from the
-	// marker because the marker now OUTLIVES the arm.
-	if err := r.writeAtomic(ctx, r.path(s, "reset"), fmt.Sprintf("%.0f\n", r.epoch())); err != nil {
-		return "", err
-	}
-	r.migrateLegacy(subject, s)
-	return s, nil
-}
-
 // stop refuses to stand a manager down while it still has live spawned workers:
 // their permission prompts park with it, and only it can release them. A caller
 // with no session id (a script or a test) skips the guard.
+//
+// A stop writes no `.stopped` marker: it clears the page's `running` field
+// (callers do that) and records the `.reset` epoch the next arm consumes to
+// start a fresh cadence sample.
 func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) {
 	caller := r.Getenv("CLAUDE_CODE_SESSION_ID")
 	if caller == "" {
@@ -381,16 +366,17 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 			return 1, nil
 		}
 		if !known {
-			// Liveness unknown: the marker is LOAD-BEARING, so write it and warn
+			// Liveness unknown: the stop still records the reset epoch, so warn
 			// rather than skip it.
 			fmt.Fprintf(r.Err, "warning: liveness-unknown — %s's live workers could not be counted; "+
-				"writing the stand-down marker unverified\n", caller)
+				"recording the stop's reset epoch unverified\n", caller)
 		}
 	}
-	s, err := r.writeStanddownMarker(ctx, subject, branch)
-	if err != nil {
+	s := slug(subject, branch)
+	if err := r.writeAtomic(ctx, r.path(s, "reset"), fmt.Sprintf("%.0f\n", r.epoch())); err != nil {
 		return 0, err
 	}
+	r.migrateLegacy(subject, s)
 	fmt.Fprintf(r.Out, "stopped %s\n", s)
 	return 0, nil
 }
@@ -578,7 +564,7 @@ func (r *Runner) check(ctx context.Context, now float64) (int, error) {
 	turnedStale := false
 	still := map[string]bool{}
 	for _, s := range names {
-		state, detail := r.classify(ctx, s, now, nil)
+		state, detail := r.classify(ctx, s, now, nil, false)
 		switch {
 		case state == "STALE" || state == "INVALID":
 			still[s] = true

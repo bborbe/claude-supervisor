@@ -14,21 +14,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
-// `claude-wrapper task-standdown` — `task-standdown.py`'s marker write behind a
-// verb, so `commands/stop.md` and the Python callers reach it without a `python3`
-// invocation.
+// `claude-wrapper task-standdown` — the task tier's stand-down behind a verb, so
+// `commands/stop.md` and the Python callers reach it without a `python3`
+// invocation. It clears the page's `running` field; it writes no `.stopped`
+// marker and no `stopped`/`stop_date` page field.
 //
 // `--dry-run` exists because the SC that covers this verb needs a probe a stub
 // cannot satisfy: the dry run must PRINT the path the real write would touch,
 // and a non-dry run must actually create it. The path comes from
-// `StanddownMarkerPath`, the same derivation the write uses, so the two cannot
+// `ResetEpochPath`, the same derivation the write uses, so the two cannot
 // drift.
 func init() {
 	registerSubcommand("task-standdown", func(argv []string) int {
@@ -51,10 +51,10 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	subject := fs.String("subject", "", "subject to stand down")
 	branch := fs.String("branch", "task", "branch the marker is written under")
-	dryRun := fs.Bool("dry-run", false, "print the marker path; write nothing")
+	dryRun := fs.Bool("dry-run", false, "print the reset-epoch path; write nothing")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
 	session := fs.String("session", "",
-		"stand the page this session stamped down (writes `stopped`/`stop_date` on it)")
+		"stand the page this session stamped down (clears `running` on it)")
 	vaultFlag := fs.String("vault", "",
 		"vault name; must agree with the resolved page's own vault")
 	clear := fs.Bool("clear", false,
@@ -80,7 +80,7 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 
 	config := managerliveness.ConfigFromEnv(os.LookupEnv)
 	result := taskStanddownResult{
-		Path:   managerliveness.StanddownMarkerPath(config.StateDir, *subject, *branch),
+		Path:   managerliveness.ResetEpochPath(config.StateDir, *subject, *branch),
 		DryRun: *dryRun,
 	}
 
@@ -93,15 +93,9 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 		result.Slug = slug
 	}
 
-	// The page is the SECOND artifact, and it is stamped only for the task branch.
-	// `commands/stop.md` names both consumers: `open-queue.py` and `worker-keepalive.py`
-	// gate on the page field, while the keep-alive's stand-down read keys on the marker —
-	// so a task stopped by name needs both, and a task stopped by name without the page
-	// field is still reopened and resumed.
-	//
-	// ⚠️ The MARKER is written first, deliberately: `commands/stop.md` says that when the
-	// page stamp answers `no-task`/`ambiguous`/`cannot-tell`, the state marker still
-	// stands — it is only the task tier that could not be stamped.
+	// The page clear is the stop's page write: it clears `running` (no
+	// `stopped`/`stop_date` field, no `.stopped` marker) and is done for the task
+	// branch only. The flagged tick and the by-name open read `running`.
 	if !*dryRun && *branch == "task" {
 		// The page verdict is a plain-text line; a `--json` caller must still receive
 		// exactly one JSON object on stdout, so the line goes nowhere in that mode.
@@ -126,9 +120,9 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	return 0
 }
 
-// stampPageByName writes `running: false`, `stopped: true` and `stop_date` on the page a
-// name resolves to, returning the Python's verdict vocabulary: 0 stamped, 1 for
-// `cannot-tell` / `ambiguous` / `no-task`.
+// stampPageByName writes `running: false` on the page a name resolves to — and no
+// `stopped`/`stop_date` field — returning the Python's verdict vocabulary: 0 stamped,
+// 1 for `cannot-tell` / `ambiguous` / `no-task`.
 //
 // ⚠️ `cannot-tell` is a FAILURE verdict, not a success: it covers an unreadable vault
 // config, a `--vault` that disagrees with the page's own vault, and a failed write, so
@@ -182,24 +176,13 @@ func stampPageByName(
 	}
 	title := strings.TrimSuffix(filepath.Base(path), ".md")
 
-	// ⚠️ `running: false` FIRST — the key every current reader prefers. A `stopped: true`
-	// written before a FAILED `running` write would sit beside a stale `running: true`
-	// that wins, so the stop would report success and read as running.
-	for _, pair := range [][2]string{{"running", "false"}, {"stopped", "true"}} {
-		output, err := leafFieldWriter(ctx, vault, title, pair[0], pair[1], false)
-		if err != nil {
-			fmt.Fprintln(out, "cannot-tell")
-			fmt.Fprintf(errOut, "task-standdown: %s on %q: %v: %s\n",
-				pair[0], title, err, strings.TrimSpace(output))
-			return 1
-		}
-	}
-	// The date is informational: a lost `stop_date` is reported and does not undo the stop.
-	if output, err := leafFieldWriter(ctx, vault, title, "stop_date",
-		time.Now().Format(time.RFC3339), false); err != nil {
-		fmt.Fprintf(errOut,
-			"⚠️ stop_date was not written (%v: %s); stopped stands and is what the readers honour\n",
-			err, strings.TrimSpace(output))
+	// The stop clears `running` — the key every current reader prefers. No
+	// `stopped`/`stop_date` field is written.
+	if output, err := leafFieldWriter(ctx, vault, title, "running", "false", false); err != nil {
+		fmt.Fprintln(out, "cannot-tell")
+		fmt.Fprintf(errOut, "task-standdown: running on %q: %v: %s\n",
+			title, err, strings.TrimSpace(output))
+		return 1
 	}
 	fmt.Fprintf(out, "stopped\t%s\n", path)
 	return 0
@@ -226,14 +209,15 @@ var leafFieldWriter = func(
 }
 
 // runTaskStanddownSession is `task-standdown.py --session`: resolve the page this
-// session stamped, then write `stopped: true` + `stop_date` on it.
+// session stamped, then clear `running` on it.
 //
 // The verdict vocabulary is the Python's — `stopped`, or `no-task` when no page claims
 // the session. `no-task` is NOT a failure: it means the caller is not a worker, which is
 // the discriminator `/supervisor:stop` branches on.
-// leafMarkerWriter writes the `task--<slug>.stopped` state marker and returns its slug.
-// A package variable for the same reason as the clearer: the real writer creates a file
-// in the live sweep-gate state dir, which a spec must not touch.
+// leafMarkerWriter runs the stop path (`manager-liveness --stop`), which records the
+// `.reset` epoch the next arm consumes and returns the slug. It writes no `.stopped`
+// marker. A package variable for the same reason as the clearer: the real writer touches
+// the live sweep-gate state dir, which a spec must not do.
 var leafMarkerWriter = func(ctx context.Context, subject, branch string) (string, error) {
 	return pkg.NewStanddownMarkerWriter().WriteStanddown(ctx, subject, branch)
 }
@@ -311,32 +295,13 @@ func runTaskStanddownSession(
 			meta.Path)
 		return 1
 	}
-	now := time.Now().Format(time.RFC3339)
-
-	// ⚠️ `running: false` is written FIRST, and it is written at all — both are the
-	// Python's, and both are load-bearing. `running` is the key every current reader
-	// PREFERS, with `stopped` as the legacy fallback; a `stopped: true` written before a
-	// FAILED `running` write would sit beside a stale `running: true` that wins, so the
-	// stop would report success and read as running. Writing the operative key first
-	// makes a failure leave nothing behind.
-	for _, pair := range [][2]string{{"running", "false"}, {"stopped", "true"}} {
-		output, err := leafFieldWriter(ctx, vault, meta.Title, pair[0], pair[1], false)
-		if err != nil {
-			fmt.Fprintf(out, "cannot-tell\t%s\n", meta.Path)
-			fmt.Fprintf(errOut, "task-standdown: %s on %q: %v: %s\n",
-				pair[0], meta.Title, err, strings.TrimSpace(output))
-			return 1
-		}
-	}
-
-	// The date is informational, so a failure here is REPORTED and does not undo the
-	// stop: `stopped` and `running` are the operative keys and every reader gates on them.
-	if output, err := leafFieldWriter(ctx, vault, meta.Title, "stop_date", now, false); err != nil {
-		fmt.Fprintf(out, "stopped\t%s\n", meta.Path)
-		fmt.Fprintf(errOut,
-			"⚠️ stop_date was not written (%v: %s); stopped stands and is what the readers honour\n",
-			err, strings.TrimSpace(output))
-		return 0
+	// The stop clears `running` — the key every current reader prefers. No
+	// `stopped`/`stop_date` field is written.
+	if output, err := leafFieldWriter(ctx, vault, meta.Title, "running", "false", false); err != nil {
+		fmt.Fprintf(out, "cannot-tell\t%s\n", meta.Path)
+		fmt.Fprintf(errOut, "task-standdown: running on %q: %v: %s\n",
+			meta.Title, err, strings.TrimSpace(output))
+		return 1
 	}
 	fmt.Fprintf(out, "stopped %s\n", meta.Title)
 	return 0

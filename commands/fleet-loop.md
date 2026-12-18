@@ -12,6 +12,8 @@ allowed-tools:
   - mcp__supervisor__answer_permission
   - mcp__tts__say
   - Bash(python3:*)
+  - Bash(curl:*)
+  - Bash(jq:*)
   - Bash(date:*)
   - Bash(vault-cli:*)
   - Bash(ls:*)
@@ -25,7 +27,6 @@ allowed-tools:
   - Bash(kubectl*:*)
   - Bash(gh:*)
   - Bash(git log:*)
-  - Bash(wezterm cli list:*)
   - Task
   - Read
   - Write

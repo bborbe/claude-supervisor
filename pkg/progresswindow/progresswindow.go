@@ -8,6 +8,7 @@
 package progresswindow
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -69,19 +70,42 @@ func ParseTS(value any) (*time.Time, error) {
 	case nil:
 		return nil, nil
 	case float64:
-		stamp := time.UnixMilli(int64(v)).UTC()
-		return &stamp, nil
+		return parseTSFloat(v), nil
 	case int:
 		stamp := time.UnixMilli(int64(v)).UTC()
 		return &stamp, nil
 	case int64:
 		stamp := time.UnixMilli(v).UTC()
 		return &stamp, nil
+	case json.Number:
+		return parseTSNumber(v.String())
 	case string:
 		return parseTSString(v)
 	default:
 		return parseTSString(fmt.Sprint(v))
 	}
+}
+
+func parseTSFloat(millis float64) *time.Time {
+	micros := int64(math.Round(millis * 1000))
+	stamp := time.Unix(0, micros*1000).UTC()
+	return &stamp
+}
+
+// parseTSNumber handles DecodeJSON's json.Number shape: integers as epoch milliseconds,
+// fractions/exponents as Python's float seconds (`value / 1000.0`).
+func parseTSNumber(raw string) (*time.Time, error) {
+	if !strings.ContainsAny(raw, ".eE") {
+		if millis, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			stamp := time.UnixMilli(millis).UTC()
+			return &stamp, nil
+		}
+	}
+	millis, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return nil, &UnknownError{Message: "invalid timestamp " + raw}
+	}
+	return parseTSFloat(millis), nil
 }
 
 func parseTSString(value string) (*time.Time, error) {
@@ -123,9 +147,13 @@ func EnvDir(name string, def ...string) string {
 // ResolveAnchor resolves --anchor to an absolute path, falling back to a unique basename
 // match under the Obsidian root when a relative anchor does not exist from the cwd.
 func ResolveAnchor(raw string) string {
-	direct, err := filepath.EvalSymlinks(raw)
+	abs, err := filepath.Abs(raw)
 	if err != nil {
-		direct, _ = filepath.Abs(raw)
+		abs = raw
+	}
+	direct, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		direct = abs
 	}
 	if filepath.IsAbs(raw) {
 		return direct
@@ -272,32 +300,31 @@ func AddedEntries(before, after []string) []string {
 	return entries
 }
 
-// FrontmatterGoals returns the wikilinks in a page's frontmatter.
-func FrontmatterGoals(text string) []string {
-	lines := splitLines(text)
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return nil
-	}
-	var goals []string
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		if strings.Contains(line, "[[") {
-			for _, match := range goalLinkPattern.FindAllStringSubmatch(line, -1) {
-				goals = append(goals, strings.TrimSpace(match[1]))
+// GoalNamesFromRow turns the vault-api task row's `goals` entries into goal names:
+// each entry may be a `[[Name]]` wikilink (the page's own spelling) or a bare name.
+func GoalNamesFromRow(goals []string) []string {
+	names := make([]string, 0, len(goals))
+	for _, entry := range goals {
+		matches := goalLinkPattern.FindAllStringSubmatch(entry, -1)
+		if len(matches) == 0 {
+			if trimmed := strings.TrimSpace(entry); trimmed != "" {
+				names = append(names, trimmed)
 			}
+			continue
+		}
+		for _, match := range matches {
+			names = append(names, strings.TrimSpace(match[1]))
 		}
 	}
-	return goals
+	return names
 }
 
 // GoalLinks returns `Goal <box>` for every goal whose `# Tasks` line names this task
 // `— closes <box>`.
-func GoalLinks(vault, taskName, text string) []string {
+func GoalLinks(vault, taskName string, goals []string) []string {
 	var found []string
 	seen := map[string]bool{}
-	for _, goal := range FrontmatterGoals(text) {
+	for _, goal := range goals {
 		matches, _ := filepath.Glob(filepath.Join(vault, "*", globEscape(goal)+".md"))
 		for _, path := range matches {
 			for _, box := range goalBoxes(path, taskName) {
@@ -392,8 +419,8 @@ func RuledOut(paths, ruled []string) bool {
 
 // Blocked is the anchor's own operator-gate marker.
 type Blocked struct {
-	Class  string
-	Reason string
+	Class  string `json:"class"`
+	Reason string `json:"reason"`
 }
 
 // BlockedState reads the anchor's own operator-gate markers, or nil.

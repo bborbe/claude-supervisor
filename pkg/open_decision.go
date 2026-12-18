@@ -25,6 +25,10 @@ const (
 	OpenBranchCreate  = "create"
 	OpenBranchYours   = "yours"
 	OpenBranchRefused = "refused"
+	// OpenBranchInProgress is the verdict the request faces return when the row
+	// is still being opened after OpenRequestBudget: the work continues in the
+	// daemon, so the row is neither opened nor refused yet.
+	OpenBranchInProgress = "in-progress"
 )
 
 // Open paths.

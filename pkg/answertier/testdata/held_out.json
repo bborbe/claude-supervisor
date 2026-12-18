@@ -1,0 +1,26 @@
+[
+ {
+  "worker": "w-five",
+  "answerer": "fleet",
+  "code": 0,
+  "verdict": {
+   "allowed": true,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "fleet",
+   "reason": "no goal or topic manager keeps 'Task Five'"
+  }
+ },
+ {
+  "worker": "w-five",
+  "answerer": "goal2-mgr",
+  "code": 1,
+  "verdict": {
+   "allowed": false,
+   "expected": "fleet",
+   "tier": "fleet",
+   "answerer": "goal2-mgr",
+   "reason": "no goal or topic manager keeps 'Task Five'"
+  }
+ }
+]

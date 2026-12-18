@@ -6,6 +6,7 @@ package nextfocus_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,8 +16,77 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/nextfocus"
 )
+
+// fixtureState reads the fixture vault's page status/phase off disk, standing in
+// for the vault-api row projection in these tests.
+func fixtureState(vaultPath, relPath string) (string, string) {
+	raw, err := os.ReadFile(filepath.Join(vaultPath, filepath.FromSlash(relPath)))
+	if err != nil {
+		return "", ""
+	}
+	text := string(raw)
+	if !strings.HasPrefix(text, "---") {
+		return "", ""
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return "", ""
+	}
+	status, phase := "", ""
+	for _, line := range strings.Split(text[3:3+end], "\n") {
+		if strings.HasPrefix(line, "status:") {
+			status = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "status:")), `"'`)
+		}
+		if strings.HasPrefix(line, "phase:") {
+			phase = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "phase:")), `"'`)
+		}
+	}
+	return status, phase
+}
+
+// fakeNextFocusVaultAPI answers the task projection the state lookup reads.
+type fakeNextFocusVaultAPI struct {
+	rows []pkg.VaultAPIRow
+	err  error
+}
+
+func (f *fakeNextFocusVaultAPI) List(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeNextFocusVaultAPI) ListAll(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeNextFocusVaultAPI) ListFields(
+	_ context.Context,
+	kind string,
+	_ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if kind != "task" {
+		return nil, nil
+	}
+	return f.rows, nil
+}
+
+func (f *fakeNextFocusVaultAPI) ListRunning(context.Context, string) ([]pkg.VaultAPIRow, error) {
+	return nil, nil
+}
+
+func (f *fakeNextFocusVaultAPI) Page(
+	context.Context,
+	string,
+	string,
+	string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
 
 var _ = Describe("next-focus-answer consume", func() {
 	var root, vault, tasks, dismissed, consumed string
@@ -64,7 +134,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"My Task — why — 25 Tasks/My Task.md:1"),
 		}
 		results, notes, pending, err := nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Action).To(Equal("added"))
@@ -79,7 +149,7 @@ var _ = Describe("next-focus-answer consume", func() {
 		Expect(text).To(ContainSubstring("## ✅ Picked (2)"))
 
 		results, notes, pending, err = nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(BeEmpty())
 		Expect(pending).To(Equal(0))
@@ -103,7 +173,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"answered", "2026-11-09T11:00:00Z", "add it to the plan",
 				"My — Task — why — 25 Tasks/My — Task.md:1"),
 		}
-		results, _, _, err := nextfocus.ConsumeItems(items, vault, "25 Tasks", dismissed, consumed, now)
+		results, _, _, err := nextfocus.ConsumeItems(items, vault, "25 Tasks", dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Name).To(Equal("My — Task"))
@@ -116,7 +186,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"Other Task — why — 25 Tasks/Other Task.md:1"),
 		}
 		results, _, pending, err := nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Action).To(Equal("dismissed"))
@@ -137,7 +207,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"My Task — why — 25 Tasks/My Task.md:1"),
 		}
 		results, notes, pending, err := nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(BeEmpty())
 		Expect(pending).To(Equal(1))
@@ -152,7 +222,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"High CPU — alert firing — prometheus-alerts.sh:3"),
 		}
 		results, notes, _, err := nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Action).To(Equal("added"))
@@ -173,7 +243,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"Missing — why — 25 Tasks/Missing.md:1"),
 		}
 		results, notes, pending, err := nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(BeEmpty())
 		Expect(pending).To(Equal(0))
@@ -192,7 +262,7 @@ var _ = Describe("next-focus-answer consume", func() {
 				"My Task — why — 25 Tasks/My Task.md:1"),
 		}
 		results, notes, pending, err := nextfocus.ConsumeItems(items, vault, "25 Tasks",
-			dismissed, consumed, now)
+			dismissed, consumed, now, fixtureState)
 		Expect(err).To(BeNil())
 		Expect(results).To(BeEmpty())
 		Expect(pending).To(Equal(1))
@@ -246,5 +316,71 @@ var _ = Describe("next-focus-answer consume", func() {
 		Expect(out.String()).To(ContainSubstring(`"consumed": []`))
 		Expect(out.String()).To(ContainSubstring(`"open": 0`))
 		Expect(out.String()).To(ContainSubstring(`"pending": 0`))
+	})
+
+	It("takes the page state from the vault-api rows over a disagreeing page on disk", func() {
+		items := []nextfocus.HistoryItem{
+			card("next-focus:testvault:task:my-task-abcdef12", strings.Repeat("a", 32),
+				"answered", "2026-11-09T11:00:00Z", "add it to the plan",
+				"My Task — why — 25 Tasks/My Task.md:1"),
+		}
+		var out, errOut bytes.Buffer
+		deps := nextfocus.MainDeps{
+			Stdout: &out, Stderr: &errOut,
+			IsDir: func(path string) bool { info, err := os.Stat(path); return err == nil && info.IsDir() },
+			FetchHistory: func(string, float64, int) ([]nextfocus.HistoryItem, error) {
+				return items, nil
+			},
+			VaultAPI: &fakeNextFocusVaultAPI{rows: []pkg.VaultAPIRow{
+				{Vault: "vault", Path: "25 Tasks/My Task.md", Status: "completed", Phase: "done"},
+			}},
+		}
+		Expect(nextfocus.Main([]string{"--vault", vault, "--consume", "--now", "2026-11-09T12:00:00Z",
+			"--dismissed-dir", dismissed, "--consumed-dir", consumed}, deps)).To(Equal(0))
+		Expect(weekly()).To(ContainSubstring("`completed / done`"))
+	})
+
+	It("omits the page state on a vault-api outage instead of falling back to disk", func() {
+		items := []nextfocus.HistoryItem{
+			card("next-focus:testvault:task:my-task-abcdef12", strings.Repeat("a", 32),
+				"answered", "2026-11-09T11:00:00Z", "add it to the plan",
+				"My Task — why — 25 Tasks/My Task.md:1"),
+		}
+		var out, errOut bytes.Buffer
+		deps := nextfocus.MainDeps{
+			Stdout: &out, Stderr: &errOut,
+			IsDir: func(path string) bool { info, err := os.Stat(path); return err == nil && info.IsDir() },
+			FetchHistory: func(string, float64, int) ([]nextfocus.HistoryItem, error) {
+				return items, nil
+			},
+			VaultAPI: &fakeNextFocusVaultAPI{err: pkg.ErrVaultAPIUnavailable},
+		}
+		Expect(nextfocus.Main([]string{"--vault", vault, "--consume", "--now", "2026-11-09T12:00:00Z",
+			"--dismissed-dir", dismissed, "--consumed-dir", consumed}, deps)).To(Equal(0))
+		text := weekly()
+		Expect(text).To(ContainSubstring("Added 2026-11-09 on the operator's answer — why."))
+		Expect(text).NotTo(ContainSubstring("`next / planning`"))
+	})
+
+	It("omits the page state when no row matches", func() {
+		items := []nextfocus.HistoryItem{
+			card("next-focus:testvault:task:my-task-abcdef12", strings.Repeat("a", 32),
+				"answered", "2026-11-09T11:00:00Z", "add it to the plan",
+				"My Task — why — 25 Tasks/My Task.md:1"),
+		}
+		var out, errOut bytes.Buffer
+		deps := nextfocus.MainDeps{
+			Stdout: &out, Stderr: &errOut,
+			IsDir: func(path string) bool { info, err := os.Stat(path); return err == nil && info.IsDir() },
+			FetchHistory: func(string, float64, int) ([]nextfocus.HistoryItem, error) {
+				return items, nil
+			},
+			VaultAPI: &fakeNextFocusVaultAPI{},
+		}
+		Expect(nextfocus.Main([]string{"--vault", vault, "--consume", "--now", "2026-11-09T12:00:00Z",
+			"--dismissed-dir", dismissed, "--consumed-dir", consumed}, deps)).To(Equal(0))
+		text := weekly()
+		Expect(text).To(ContainSubstring("Added 2026-11-09 on the operator's answer — why."))
+		Expect(text).NotTo(ContainSubstring("`next / planning`"))
 	})
 })

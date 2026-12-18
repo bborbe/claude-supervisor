@@ -208,7 +208,9 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// Already running headless, so a carried restart changes nothing — the
+				// refusal is for the unchanged mode, not for an unknown entrypoint.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
@@ -266,14 +268,16 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalOverrideNotPermitted))
 	})
 
-	ginkgo.It("skips stale-load-path for a mode override", func() {
+	ginkgo.It("skips stale-load-path when the resolved mode differs from the running entrypoint", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		old := filepath.Join(dir, "old")
 		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// A tab (entrypoint cli) whose recorded ledger mode already says headless:
+				// the mismatched-mode population the conversion targets.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
@@ -284,13 +288,13 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
 			KillProcess:        func(int) error { return nil },
 		}
-		// A mode override changes what the session is, so "nothing would load
-		// differently" is false: the restart must get past stale-load-path. It may
+		// Converting the tab to headless changes what the session is, so "nothing would
+		// load differently" is false: the restart must get past stale-load-path. It may
 		// still fail later in the resume (this fake wires no spawner), but never as
 		// stale-load-path.
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",
-			"mode":       RestartModeInteractive,
+			"mode":       RestartModeHeadless,
 			"prompt":     "continue",
 		}), "caller")
 		if err != nil {
@@ -298,14 +302,15 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		}
 	})
 
-	ginkgo.It("still refuses stale-load-path when the override names the recorded mode", func() {
+	ginkgo.It("still refuses stale-load-path when the resolved mode matches the running entrypoint", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		old := filepath.Join(dir, "old")
 		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+				// Already headless (sdk-cli), so an explicit headless is a no-op.
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
@@ -316,7 +321,7 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
 			KillProcess:        func(int) error { return nil },
 		}
-		// An explicit headless on a session already recorded headless changes nothing,
+		// An explicit headless on a session already running headless changes nothing,
 		// so the stale-load-path guard must still refuse it.
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",

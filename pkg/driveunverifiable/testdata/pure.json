@@ -81,7 +81,7 @@
     "closer": "",
     "link": "",
     "pane": "",
-    "pane_line": "wezterm cli get-text --pane-id \u2192 no pane resolved",
+    "pane_line": "GET /api/1.0/panes/{pane}/text \u2192 no pane resolved",
     "text": "",
     "why": "no pane resolves for the session"
    },
@@ -101,7 +101,7 @@
     "closer": "\ud83d\udc64 You: nothing",
     "link": "L:pane-1",
     "pane": "pane-1",
-    "pane_line": "wezterm cli get-text --pane-id pane-1 \u2192 read",
+    "pane_line": "GET /api/1.0/panes/pane-1/text \u2192 read",
     "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
     "why": ""
    },
@@ -118,7 +118,7 @@
     "closer": "",
     "link": "L:pane-2",
     "pane": "pane-2",
-    "pane_line": "wezterm cli get-text --pane-id pane-2 \u2192 read, no closer line",
+    "pane_line": "GET /api/1.0/panes/pane-2/text \u2192 read, no closer line",
     "text": "Unverifiable for 2 consecutive rounds: Task C [s3] \u2014 pane pane-2 renders no closer line. Task: no task file. Probe: no probe recorded. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look.",
     "why": "the pane renders no closer line"
    },
@@ -135,7 +135,7 @@
     "closer": "",
     "link": "L:pane-3",
     "pane": "pane-3",
-    "pane_line": "wezterm cli get-text --pane-id pane-3 \u2192 unreadable",
+    "pane_line": "GET /api/1.0/panes/pane-3/text \u2192 unreadable",
     "text": "Unverifiable for 2 consecutive rounds: Task D [s4] \u2014 pane pane-3 unreadable. Task: no task file. Probe: no probe recorded. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look.",
     "why": "the pane exists but could not be read"
    },
@@ -336,7 +336,7 @@
       "closer": "\ud83d\udc64 You: nothing",
       "link": "L:p1",
       "pane": "p1",
-      "pane_line": "wezterm cli get-text --pane-id p1 \u2192 read",
+      "pane_line": "GET /api/1.0/panes/p1/text \u2192 read",
       "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
       "why": ""
      }
@@ -391,7 +391,7 @@
       "closer": "",
       "link": "",
       "pane": "",
-      "pane_line": "wezterm cli get-text --pane-id \u2192 no pane resolved",
+      "pane_line": "GET /api/1.0/panes/{pane}/text \u2192 no pane resolved",
       "text": "",
       "why": "no pane resolves for the session"
      }
@@ -411,7 +411,7 @@
       "closer": "\ud83d\udc64 You: nothing",
       "link": "L:p1",
       "pane": "p1",
-      "pane_line": "wezterm cli get-text --pane-id p1 \u2192 read",
+      "pane_line": "GET /api/1.0/panes/p1/text \u2192 read",
       "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
       "why": ""
      }
@@ -431,7 +431,7 @@
       "closer": "\ud83d\udc64 You: nothing",
       "link": "L:p3",
       "pane": "p3",
-      "pane_line": "wezterm cli get-text --pane-id p3 \u2192 read",
+      "pane_line": "GET /api/1.0/panes/p3/text \u2192 read",
       "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
       "why": ""
      }

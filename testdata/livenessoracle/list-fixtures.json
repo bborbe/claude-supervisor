@@ -1,0 +1,168 @@
+[
+  {
+    "args": [
+      "--list"
+    ],
+    "exit": 0,
+    "heartbeat": [
+      {
+        "age_seconds": 3,
+        "live": true,
+        "session_id": "11111111-0000-0000-0000-000000000001",
+        "source": "heartbeat",
+        "state": "idle"
+      },
+      {
+        "age_seconds": 12,
+        "live": true,
+        "session_id": "44444444-0000-0000-0000-000000000004",
+        "source": "cluster",
+        "state": "busy"
+      },
+      {
+        "age_seconds": 4000,
+        "live": false,
+        "session_id": "33333333-0000-0000-0000-000000000003",
+        "source": "heartbeat",
+        "state": "idle"
+      }
+    ],
+    "ledger": [],
+    "name": "list",
+    "registry": [
+      {
+        "cwd": "/tmp/live",
+        "formerNames": [],
+        "name": "worker-live",
+        "nameSource": "peer",
+        "pid": 1,
+        "sessionId": "11111111-0000-0000-0000-000000000001",
+        "status": "busy"
+      },
+      {
+        "cwd": "/tmp/stale",
+        "formerNames": [
+          "old-name"
+        ],
+        "name": "worker-stale",
+        "nameSource": "peer",
+        "pid": 1,
+        "sessionId": "22222222-0000-0000-0000-000000000002",
+        "status": "idle"
+      },
+      {
+        "cwd": "/tmp/dead",
+        "formerNames": [],
+        "name": "worker-dead",
+        "nameSource": "peer",
+        "pid": 999999,
+        "sessionId": "33333333-0000-0000-0000-000000000003",
+        "status": "idle"
+      }
+    ],
+    "stderr": "rows=3 registry_live=2 degraded=1\n",
+    "stdout": "11111111-0000-0000-0000-000000000001  pid 1  worker-live  [heartbeat]\n22222222-0000-0000-0000-000000000002  pid 1  worker-stale  [none]  DEGRADED (no live heartbeat row)\n44444444-0000-0000-0000-000000000004  age 12s  (no name)  [cluster]\n"
+  },
+  {
+    "args": [
+      "--list",
+      "--json"
+    ],
+    "exit": 0,
+    "heartbeat": [
+      {
+        "age_seconds": 3,
+        "live": true,
+        "session_id": "11111111-0000-0000-0000-000000000001",
+        "source": "heartbeat",
+        "state": "idle"
+      },
+      {
+        "age_seconds": 12,
+        "live": true,
+        "session_id": "44444444-0000-0000-0000-000000000004",
+        "source": "cluster",
+        "state": "busy"
+      },
+      {
+        "age_seconds": 4000,
+        "live": false,
+        "session_id": "33333333-0000-0000-0000-000000000003",
+        "source": "heartbeat",
+        "state": "idle"
+      }
+    ],
+    "ledger": [],
+    "name": "list-json",
+    "registry": [
+      {
+        "cwd": "/tmp/live",
+        "formerNames": [],
+        "name": "worker-live",
+        "nameSource": "peer",
+        "pid": 1,
+        "sessionId": "11111111-0000-0000-0000-000000000001",
+        "status": "busy"
+      },
+      {
+        "cwd": "/tmp/stale",
+        "formerNames": [
+          "old-name"
+        ],
+        "name": "worker-stale",
+        "nameSource": "peer",
+        "pid": 1,
+        "sessionId": "22222222-0000-0000-0000-000000000002",
+        "status": "idle"
+      },
+      {
+        "cwd": "/tmp/dead",
+        "formerNames": [],
+        "name": "worker-dead",
+        "nameSource": "peer",
+        "pid": 999999,
+        "sessionId": "33333333-0000-0000-0000-000000000003",
+        "status": "idle"
+      }
+    ],
+    "stderr": "rows=3 registry_live=2 degraded=1\n",
+    "stdout": "[\n  {\n    \"sessionId\": \"11111111-0000-0000-0000-000000000001\",\n    \"pid\": 1,\n    \"status\": \"busy\",\n    \"name\": \"worker-live\",\n    \"formerNames\": [],\n    \"cwd\": \"/tmp/live\",\n    \"nameSource\": \"peer\",\n    \"alive\": true,\n    \"source\": \"heartbeat\",\n    \"state\": \"idle\",\n    \"age_seconds\": 3,\n    \"degraded\": false\n  },\n  {\n    \"sessionId\": \"22222222-0000-0000-0000-000000000002\",\n    \"pid\": 1,\n    \"status\": \"idle\",\n    \"name\": \"worker-stale\",\n    \"formerNames\": [\n      \"old-name\"\n    ],\n    \"cwd\": \"/tmp/stale\",\n    \"nameSource\": \"peer\",\n    \"alive\": true,\n    \"source\": \"none\",\n    \"state\": \"unstamped\",\n    \"age_seconds\": null,\n    \"degraded\": true\n  },\n  {\n    \"sessionId\": \"44444444-0000-0000-0000-000000000004\",\n    \"pid\": null,\n    \"status\": \"\",\n    \"name\": \"\",\n    \"formerNames\": [],\n    \"cwd\": \"\",\n    \"nameSource\": \"\",\n    \"alive\": true,\n    \"source\": \"cluster\",\n    \"state\": \"busy\",\n    \"age_seconds\": 12,\n    \"degraded\": false\n  }\n]\n"
+  },
+  {
+    "args": [
+      "--list"
+    ],
+    "exit": 0,
+    "heartbeat": [],
+    "ledger": [],
+    "name": "list-empty",
+    "registry": [],
+    "stderr": "rows=0 registry_live=0 degraded=0\n",
+    "stdout": "no live sessions on the session-heartbeat endpoint\n"
+  },
+  {
+    "args": [
+      "--list",
+      "--json"
+    ],
+    "exit": 0,
+    "heartbeat": [],
+    "ledger": [],
+    "name": "list-json-empty",
+    "registry": [],
+    "stderr": "rows=0 registry_live=0 degraded=0\n",
+    "stdout": "[]\n"
+  },
+  {
+    "args": [
+      "--list"
+    ],
+    "exit": 2,
+    "heartbeat": [],
+    "ledger": [],
+    "name": "list-refusal-missing-registry",
+    "registry": null,
+    "stderr": "UNKNOWN \u2014 the stamp-coverage measurement could not be taken (UNKNOWN \u2014 cannot read the identity registry (default path)), so this list cannot be presented as the whole live fleet\n",
+    "stdout": ""
+  }
+]

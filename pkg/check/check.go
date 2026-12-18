@@ -40,12 +40,14 @@ var registry = map[string]Func{
 	"handback-size":            runHandbackSize,
 	"headless-reap-close":      runHeadlessReapClose,
 	"inflight-limb":            runInflightLimb,
+	"manager-allowlist":        runManagerAllowlist,
 	"manager-proposal-row":     runManagerProposalRow,
 	"necessity-templates":      runNecessityTemplates,
 	"open-hand-run":            runOpenHandRun,
 	"own-parks-routing":        runOwnParksRouting,
 	"provenance-sentence":      runProvenanceSentence,
 	"recording-step":           runRecordingStep,
+	"spawn-keys":               runSpawnKeys,
 	"spawn-mode":               runSpawnMode,
 	"spawn-target":             runSpawnTarget,
 	"round-gate-exit-code":     runRoundGateExitCode,
@@ -77,10 +79,31 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	root, err := RepoRoot()
 	if err != nil {
-		fmt.Fprintf(stderr, "check %s: %v\n", args[0], err)
-		return 2
+		if !rootlessInvocation(args) {
+			fmt.Fprintf(stderr, "check %s: %v\n", args[0], err)
+			return 2
+		}
+		// A rootless tool mode reads no repository tree, so it must run where the caller
+		// stands -- the drive leg invokes it from a vault cwd, which has no go.mod above it.
+		root = ""
 	}
 	return fn(root, args[1:], stdout, stderr)
+}
+
+// rootlessInvocation reports whether this invocation reads no repository tree. The
+// drive-audit-budget tool mode is invoked from a vault cwd, where no go.mod exists above;
+// the Python tool it replaces read nothing from the working directory, so requiring a
+// repository root here would refuse every real call.
+func rootlessInvocation(args []string) bool {
+	if len(args) < 2 || args[0] != "drive-audit-budget" {
+		return false
+	}
+	for _, arg := range args[1:] {
+		if arg == driveAuditBudgetValueFlag {
+			return true
+		}
+	}
+	return false
 }
 
 // names returns the registered check names, sorted for a stable usage line.

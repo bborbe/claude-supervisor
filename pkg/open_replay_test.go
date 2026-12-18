@@ -71,6 +71,7 @@ var _ = ginkgo.Describe("OpenExecutor replay", func() {
 		headless := &fakeHeadlessOpener{}
 		executor := NewOpenExecutor(OpenExecutorDeps{
 			Vaults:          &fakeVaults{vaults: []Vault{vault}},
+			Pages:           &executorFakePages{dir: vault.Path},
 			Registry:        registry,
 			Panes:           &fakeJoiner{panes: map[int]string{}},
 			RoleMap:         roleMap,

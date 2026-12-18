@@ -1,7 +1,7 @@
 ---
 description: Sweep every live session, say what is blocking each one, hand the operator-bound gates over with jump links, and root-cause the blockers that keep recurring. Report-only on gates — the only outward action is one message per live manager.
 allowed-tools:
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - SendMessage
 # No `argument-hint`: the sweep takes no tunable. `--stuck-min` is accepted by the
 # script for parity with the sibling and ignored by it, so advertising it in the UI
@@ -13,12 +13,12 @@ Two steps. Do both, in order, and add nothing else.
 **1. Sweep.** Run exactly:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-my-help.py $ARGUMENTS
+claude-wrapper who-needs-my-help $ARGUMENTS
 ```
 
 Print its output verbatim. Do not add analysis, do not answer a gate, do not drive a modal, do not type into any pane.
 
-**2. Ask the managers.** The sweep ends with a `Managers to query` block naming each live manager session and the question to put to it. Send **exactly one** `SendMessage` to each name listed, carrying that question. Never `wezterm cli send-text` / `send-keys` — typing into another session's pane is forbidden, and it is what would turn a question into a menu selection. If the block is absent, send nothing.
+**2. Ask the managers.** The sweep ends with a `Managers to query` block naming each live manager session and the question to put to it. Send **exactly one** `SendMessage` to each name listed, carrying that question. Never a pane text POST / `send-keys` — typing into another session's pane is forbidden, and it is what would turn a question into a menu selection. If the block is absent, send nothing.
 
 ## The four sections
 
@@ -29,4 +29,4 @@ Print its output verbatim. Do not add analysis, do not answer a gate, do not dri
 
 ⚠️ **What this command does not do.** It answers no gate, drives no modal, relays no approval, and types into no pane. Its single outward action is the `SendMessage` step above.
 
-⚠️ **A `wezterm cli get-text` read detects modals, not gates.** A pane parked on `approve:` / `pick —` / `you run:` renders that line as ordinary text with no footer, so the pane cannot answer the question for that shape. The instruments for a closer-line gate are the attention store's open items and the closer's own verb — never the modal scan alone.
+⚠️ **A pane text read detects modals, not gates.** A pane parked on `approve:` / `pick —` / `you run:` renders that line as ordinary text with no footer, so the pane cannot answer the question for that shape. The instruments for a closer-line gate are the attention store's open items and the closer's own verb — never the modal scan alone.

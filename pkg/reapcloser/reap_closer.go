@@ -100,6 +100,8 @@ type Tail struct {
 //
 // ⚠️ The FIRST chunk is clamped to the remaining budget: reading a full window
 // regardless would make maxBytes a no-op on the first iteration.
+//
+//nolint:gocognit // mirrors reap-closer.py's backward scan loop.
 func TailLines(path string, maxBytes int64) (Tail, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -219,6 +221,8 @@ func Classify(sessionID, projectsDir string) (string, string) {
 // ⚠️ A partial final line is the turn's OWN message, not a line to skip past.
 // Falling back to an older message here is the stale-closer defect: the caller
 // then decides on a closer the operator never saw.
+//
+//nolint:gocognit // mirrors reap-closer.py's last-closer scan.
 func last(path string, maxBytes int64) (string, string, error, bool) {
 	tail, err := TailLines(path, maxBytes)
 	if err != nil {

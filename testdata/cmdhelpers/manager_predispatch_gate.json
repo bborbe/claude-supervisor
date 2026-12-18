@@ -1,0 +1,1532 @@
+{
+  "cases": [
+    {
+      "name": "check first run reports CHANGE",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE first run — no state file\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {}
+    },
+    {
+      "name": "check after a save reports NOCHANGE",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:35+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOCHANGE\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "check actionable set moved reports CHANGE",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:35+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE actionable set differs\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "check reports a stored ready-to-start row",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [], \"ready-to-start\": [\"Alpha Task\"], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n  \"bucket_sets\": {\n    \"progressing\": [],\n    \"stuck\": [],\n    \"waiting-on-human\": [],\n    \"waiting-approval\": [],\n    \"parked-on-unregistered-gate\": [],\n    \"done\": [],\n    \"ready-to-start\": [\n      \"Alpha Task\"\n    ],\n    \"blocked-upstream\": [],\n    \"close-me\": [],\n    \"orphaned\": [],\n    \"hold\": [],\n    \"backlog\": [],\n    \"\\ud83d\\udc64 YOURS\": []\n  }\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE 1 actionable row(s) waiting: Alpha Task\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [], \"ready-to-start\": [\"Alpha Task\"], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\",\n  \"bucket_sets\": {\n    \"progressing\": [],\n    \"stuck\": [],\n    \"waiting-on-human\": [],\n    \"waiting-approval\": [],\n    \"parked-on-unregistered-gate\": [],\n    \"done\": [],\n    \"ready-to-start\": [\n      \"Alpha Task\"\n    ],\n    \"blocked-upstream\": [],\n    \"close-me\": [],\n    \"orphaned\": [],\n    \"hold\": [],\n    \"backlog\": [],\n    \"\\ud83d\\udc64 YOURS\": []\n  }\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "check ignores a digest-only move",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:35+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOCHANGE\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "check reports a parked set move",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\nclaude_session_id: 'sid-parked'\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "heartbeat/sid-parked.json": "{}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"dc49e604d5018997b3457359b106766a4e29b49ae6992ebda78d73d7a3147df8\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"ba81101cf0dc748b6b25905ce07e194c36ce82aae3e3a0d6f52638d8c5698f4d\",\n  \"parked\": [\n    \"Alpha Task\"\n  ],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"0\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:35+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"sid-parked\",\n   \"liveness\": \"parked\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {
+        "heartbeat/sid-parked.json": 4102444800.0
+      },
+      "stdout": "CHANGE a row's owner moved live <-> parked since the stored table\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"dc49e604d5018997b3457359b106766a4e29b49ae6992ebda78d73d7a3147df8\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"ba81101cf0dc748b6b25905ce07e194c36ce82aae3e3a0d6f52638d8c5698f4d\",\n  \"parked\": [\n    \"Alpha Task\"\n  ],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"0\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"sid-parked\",\n   \"liveness\": \"parked\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "check reports a defer that came due",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ndefer_date: \"2000-01-01\"\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"b73303c74359a043787db8c429a8cfb04d1fb6db8b25b1b1f9d7853aa9cb3c87\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"41fbbd7c50f69127e77c8d559df7e7bcd3ebe7a0859c899042752b8ac3f19005\",\n  \"parked\": [],\n  \"deferred\": [\n    \"Beta Task\"\n  ],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:35+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:35+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE a row's defer came due or was set since the stored table\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"b73303c74359a043787db8c429a8cfb04d1fb6db8b25b1b1f9d7853aa9cb3c87\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"41fbbd7c50f69127e77c8d559df7e7bcd3ebe7a0859c899042752b8ac3f19005\",\n  \"parked\": [],\n  \"deferred\": [\n    \"Beta Task\"\n  ],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "check fails open on an unresolvable subject",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Missing Subject",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE fail-open: subject unresolvable (no subject page for 'Missing Subject' in 24 Goals/ or 23 Topics/)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {}
+    },
+    {
+      "name": "check fails open when the tracked set is unreadable",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--check"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE fail-open: tracked set unreadable ([Errno 2] No such file or directory: '<ROOT>/vault/25 Tasks')\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {}
+    },
+    {
+      "name": "print on first run reports CHANGE",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--print"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "CHANGE first run — no state file\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {}
+    },
+    {
+      "name": "print replays the stored table on no change",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--print"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n│ Beta Task │ done │ — │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\\u2502 Beta Task \\u2502 done \\u2502 \\u2014 \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:36+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:36+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "⏸ NO-CHANGE since <ISO> — prior sweep replayed, 0 agents dispatched\n│ Alpha Task │ next │ planning │\n│ Beta Task │ done │ — │\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\\u2502 Beta Task \\u2502 done \\u2502 \\u2014 \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n│ Beta Task │ done │ — │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "print names the last sweep when recorded_at is absent",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--print"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ]\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:36+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "⏸ NO-CHANGE since the last sweep — prior sweep replayed, 0 agents dispatched\n│ Alpha Task │ next │ planning │\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ]\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save records a first run and writes the snapshot",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED first run — no state file\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, no bucket sets staged this tick)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save persists explicitly named bucket sets",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save",
+        "--buckets",
+        "<ROOT>/buckets.json"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [], \"ready-to-start\": [\"Alpha Task\"], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED first run — no state file\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, bucket_sets)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\",\n  \"bucket_sets\": {\n    \"progressing\": [],\n    \"stuck\": [],\n    \"waiting-on-human\": [],\n    \"waiting-approval\": [],\n    \"parked-on-unregistered-gate\": [],\n    \"done\": [],\n    \"ready-to-start\": [\n      \"Alpha Task\"\n    ],\n    \"blocked-upstream\": [],\n    \"close-me\": [],\n    \"orphaned\": [],\n    \"hold\": [],\n    \"backlog\": [],\n    \"\\ud83d\\udc64 YOURS\": []\n  }\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save folds in the default staged bucket file",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Beta Task\"], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED first run — no state file\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, bucket_sets)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Beta Task\"], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\",\n  \"bucket_sets\": {\n    \"progressing\": [],\n    \"stuck\": [],\n    \"waiting-on-human\": [],\n    \"waiting-approval\": [],\n    \"parked-on-unregistered-gate\": [],\n    \"done\": [\n      \"Beta Task\"\n    ],\n    \"ready-to-start\": [],\n    \"blocked-upstream\": [],\n    \"close-me\": [],\n    \"orphaned\": [],\n    \"hold\": [],\n    \"backlog\": [],\n    \"\\ud83d\\udc64 YOURS\": []\n  }\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save reports no-change without rewriting the snapshot",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:36+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:36+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED no-change (actionable set equal)\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, no bucket sets staged this tick)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save heals a stale digest and reports digest differs",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:37+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:37+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED digest differs\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, no bucket sets staged this tick)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"b30e4e19b2d76c30b356f1e719a2fbe7fa5eb14a45015fc433f9b68617be15ef\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save reports bucket sets differ",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:37+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:37+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}",
+        "state/goal-one.buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Beta Task\"], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED bucket sets differ\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, bucket_sets)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.buckets.json": "{\"progressing\": [], \"stuck\": [], \"waiting-on-human\": [], \"waiting-approval\": [], \"parked-on-unregistered-gate\": [], \"done\": [\"Beta Task\"], \"ready-to-start\": [], \"blocked-upstream\": [], \"close-me\": [], \"orphaned\": [], \"hold\": [], \"backlog\": [], \"\\ud83d\\udc64 YOURS\": []}",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\",\n  \"bucket_sets\": {\n    \"progressing\": [],\n    \"stuck\": [],\n    \"waiting-on-human\": [],\n    \"waiting-approval\": [],\n    \"parked-on-unregistered-gate\": [],\n    \"done\": [\n      \"Beta Task\"\n    ],\n    \"ready-to-start\": [],\n    \"blocked-upstream\": [],\n    \"close-me\": [],\n    \"orphaned\": [],\n    \"hold\": [],\n    \"backlog\": [],\n    \"\\ud83d\\udc64 YOURS\": []\n  }\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save refuses an empty table with CHANGE",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": ""
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "refusing to save an empty table: the snapshot is left unchanged, and this run reports CHANGE so the next one re-sweeps rather than replaying nothing.\n",
+      "exit": 10,
+      "after": {
+        "state/goal-one.table": ""
+      }
+    },
+    {
+      "name": "save refuses a table on stdin",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "│ Alpha Task │ next │ planning │\n",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "refusing a table on stdin: `--save` reads the payload the render wrote (<ROOT>/state/goal-one.table) so the record is dated from its mtime, not from save time. Write the table to that path with `--write-payload` — when the render wrote somewhere else, name that file with `--payload` — then re-run `--save` with no stdin.\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      }
+    },
+    {
+      "name": "save exits 3 when stdin never EOFs",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": true,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "refusing to wait on stdin: no EOF within 5 s. `--save` reads the payload the render wrote (<ROOT>/state/goal-one.table), so it does not need a table on stdin — re-run it with `< /dev/null`, or with no redirect at all.\n",
+      "exit": 3,
+      "after": {
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      }
+    },
+    {
+      "name": "save refuses a wrong-subject payload",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Other Task │ next │\n",
+        "state/goal-one.tracked.txt": "Alpha Task\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "⛔ PAYLOAD wrong-subject — the payload at <ROOT>/state/goal-one.table shares no name with the staged tracked set for 'Goal One'; refusing to save a record whose table belongs to another subject. The snapshot is left unchanged.\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.table": "│ Other Task │ next │\n",
+        "state/goal-one.tracked.txt": "Alpha Task\n"
+      }
+    },
+    {
+      "name": "save refuses unreadable bucket sets",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save",
+        "--buckets",
+        "<ROOT>/missing.json"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "could not read bucket sets from '<ROOT>/missing.json': [Errno 2] No such file or directory: '<ROOT>/missing.json'\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      }
+    },
+    {
+      "name": "save refuses bucket sets that cannot gate",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save",
+        "--buckets",
+        "<ROOT>/buckets.json"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "buckets.json": "{\"ready-to-start\": [\"Alpha Task\"]}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "bucket sets at '<ROOT>/buckets.json' cannot gate: bucket set omits buckets the runbook declares: 'backlog', 'blocked-upstream', 'close-me', 'done', 'hold', 'orphaned', 'parked-on-unregistered-gate', 'progressing', 'stuck', 'waiting-approval', 'waiting-on-human', '👤 YOURS' — every declared bucket must appear, mapped to its names or to an empty list\n",
+      "exit": 2,
+      "after": {
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n"
+      }
+    },
+    {
+      "name": "save reads a payload named with --payload",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save",
+        "--payload",
+        "<ROOT>/payloads/custom.table"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "payloads/custom.table": "│ Alpha Task │ next │ planning │\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED first run — no state file\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, no bucket sets staged this tick)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 10,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save rewrites a missing loop snapshot even on no change",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:42+00:00\"\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "SAVED no-change (actionable set equal)\n  store:    <ROOT>/state/goal-one.json  (recorded_at source, no bucket sets staged this tick)\n  snapshot: <ROOT>/state/sweep-gate-loop/vault/goal-one.snapshot.json  (row source)\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "save with no payload file reports CHANGE",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--save"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "",
+      "stderr": "refusing to save an empty table: the snapshot is left unchanged, and this run reports CHANGE so the next one re-sweeps rather than replaying nothing.\n",
+      "exit": 10,
+      "after": {}
+    },
+    {
+      "name": "predicate with no stored record is NOT-FROZEN",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOT-FROZEN — no stored record at <ROOT>/state/goal-one.json — nothing to diff against (first run for this subject, or its tier never saves)\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {}
+    },
+    {
+      "name": "predicate with a corrupt record names it unreadable",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.json": "{bad"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOT-FROZEN — the stored record at <ROOT>/state/goal-one.json is unreadable (corrupt or not JSON) — nothing to diff against\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {
+        "state/goal-one.json": "{bad"
+      }
+    },
+    {
+      "name": "predicate is FROZEN after a matching save",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:43+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:43+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "FROZEN — actionable set unchanged, 0 open asked-of-you, 2 tracked\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "predicate is NOT-FROZEN when the actionable set moved",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:43+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:43+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOT-FROZEN — actionable set differs (a row entered or left the live-work set — next or in_progress and not future-deferred — or changed status within it)\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "predicate is NOT-FROZEN with an open asked-of-you",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json",
+        "CLAUDE_CODE_SESSION_ID": "sid-self"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:43+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:43+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}",
+        "open-items/sid-self.json": "{\"items\": [{\"kind\": \"asked-of-you\", \"state\": \"open\", \"text\": \"answer me\"}]}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOT-FROZEN — 1 open asked-of-you\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "predicate is NOT-FROZEN when liveness death moved",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\nclaude_session_id: 'sid-live'\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"7c82cd8d39904e0e857f059cd9f817052bff6a8bdb145770cde1be5b61db4395\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:43+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:43+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"sid-live\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}",
+        "heartbeat/sid-live.json": "{}"
+      },
+      "dirs": [],
+      "mtimes": {
+        "heartbeat/sid-live.json": 4102444800.0
+      },
+      "stdout": "NOT-FROZEN — actionable set differs (a row entered or left the live-work set — next or in_progress and not future-deferred — or changed status within it); the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership)\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"7c82cd8d39904e0e857f059cd9f817052bff6a8bdb145770cde1be5b61db4395\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"sid-live\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "predicate names a row whose defer moved",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ndefer_date: \"2000-01-01\"\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"b73303c74359a043787db8c429a8cfb04d1fb6db8b25b1b1f9d7853aa9cb3c87\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"41fbbd7c50f69127e77c8d559df7e7bcd3ebe7a0859c899042752b8ac3f19005\",\n  \"parked\": [],\n  \"deferred\": [\n    \"Beta Task\"\n  ],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:44+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:44+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOT-FROZEN — the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership); defer moved for 'Beta Task' (defer_date '\"2000-01-01\"', now <ISO>)\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"b73303c74359a043787db8c429a8cfb04d1fb6db8b25b1b1f9d7853aa9cb3c87\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"41fbbd7c50f69127e77c8d559df7e7bcd3ebe7a0859c899042752b8ac3f19005\",\n  \"parked\": [],\n  \"deferred\": [\n    \"Beta Task\"\n  ],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "predicate reports a record with no deferred set",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "vault/25 Tasks/Alpha Task.md": "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "vault/25 Tasks/Beta Task.md": "---\nstatus: completed\nphase: execution\ngoals:\n    - '[[Goal One]]'\n---\n\n# Tasks\n\n- [ ] one\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"2026-12-17T04:59:44+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:44+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      },
+      "dirs": [],
+      "mtimes": {},
+      "stdout": "NOT-FROZEN — the stored record carries no deferred set (written before that field) — cannot say which defers moved\n",
+      "stderr": "",
+      "exit": 1,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"f11dbc8ae93a63f262485562d3d26889b2b3a63923e9f44b63d0c7c674545c67\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 2,\n  \"busy_since\": {},\n  \"live_digest\": \"fc9ca75df24b3c1408fc46b2fbcfe1b613b91c74fe106b4a1daf03fba9b60037\",\n  \"parked\": [],\n  \"actionable\": [\n    [\n      \"Alpha Task\",\n      \"next\",\n      \"\",\n      \"\",\n      \"\",\n      \"\",\n      \"1\",\n      \"0\",\n      \"0\"\n    ]\n  ],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {\n  \"Alpha Task\": {\n   \"status\": \"next\",\n   \"phase\": \"planning\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  },\n  \"Beta Task\": {\n   \"status\": \"completed\",\n   \"phase\": \"execution\",\n   \"session\": \"\",\n   \"liveness\": \"none\",\n   \"stuck\": false,\n   \"progress_hash\": \"e3b0c44298fc1c14\",\n   \"met\": \"0/1\"\n  }\n }\n}"
+      }
+    },
+    {
+      "name": "predicate is FROZEN with zero tracked rows",
+      "argv": [
+        "--vault",
+        "<ROOT>/vault",
+        "--subject",
+        "Goal One",
+        "--predicate"
+      ],
+      "env": {
+        "HOME": "<ROOT>",
+        "TZ": "UTC",
+        "MANAGER_PREDISPATCH_STATE_DIR": "<ROOT>/state",
+        "SWEEP_GATE_BASE": "<ROOT>/state/sweep-gate-loop",
+        "PATH": "<ROOT>/bin",
+        "ATTENTION_STATE_DIR": "<ROOT>/attention",
+        "SUPERVISOR_HEARTBEAT_DIR": "<ROOT>/heartbeat",
+        "SUPERVISOR_OPEN_ITEMS_DIR": "<ROOT>/open-items",
+        "SUPERVISOR_SESSION_HOLDS": "<ROOT>/session-holds.json",
+        "SUPERVISOR_ROLE_MAP": "<ROOT>/wezterm-role-map.json"
+      },
+      "stdin": "",
+      "stdin_block": false,
+      "files": {
+        "vault/24 Goals/Goal One.md": "---\npage_type: goal\n---\n\n## Tasks\n\n- [[Alpha Task]]\n",
+        "vault/23 Topics/Topic One.md": "---\npage_type: topic\n---\nTags: [[Topic]]\n\n---\n\n## Goals\n\n- [[Goal One]]\n",
+        "vault/65 Runbooks/Manager Session.md": "---\npage_type: runbook\n---\n\n# Manager Session\n\n**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / done / **ready-to-start** / **blocked-upstream** / **close-me** / **orphaned**):\n\n⚠️ The `problem` cell was renamed `stuck` on 2026-09-20, and `orphan` was renamed `orphaned`; both old spellings survive in this file's history and must not be read back as members.\n\n- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are **not** among the ten and are **not** escape hatches into one of them. A `hold` task renders `⏸️ blocked/hold`.\n",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"041b22d210662f3843e83b7288e5f10d404545a6f561c64461e8047db29bddb2\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 0,\n  \"busy_since\": {},\n  \"live_digest\": \"041b22d210662f3843e83b7288e5f10d404545a6f561c64461e8047db29bddb2\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [],\n  \"recorded_at\": \"2026-12-17T04:59:44+00:00\"\n}",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"2026-12-17T04:59:44+00:00\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {}\n}"
+      },
+      "dirs": [
+        "vault/25 Tasks"
+      ],
+      "mtimes": {},
+      "stdout": "FROZEN — actionable set unchanged, 0 open asked-of-you, 0 tracked\n",
+      "stderr": "",
+      "exit": 0,
+      "after": {
+        "state/goal-one.json": "{\n  \"subject\": \"Goal One\",\n  \"branch\": \"goal\",\n  \"digest\": \"041b22d210662f3843e83b7288e5f10d404545a6f561c64461e8047db29bddb2\",\n  \"table\": \"\\u2502 Alpha Task \\u2502 next \\u2502 planning \\u2502\\n\",\n  \"members\": 0,\n  \"busy_since\": {},\n  \"live_digest\": \"041b22d210662f3843e83b7288e5f10d404545a6f561c64461e8047db29bddb2\",\n  \"parked\": [],\n  \"deferred\": [],\n  \"actionable\": [],\n  \"recorded_at\": \"<ISO>\"\n}",
+        "state/goal-one.table": "│ Alpha Task │ next │ planning │\n",
+        "state/sweep-gate-loop/vault/goal-one.snapshot.json": "{\n \"recorded_at\": \"<ISO>\",\n \"writer\": \"manager-predispatch\",\n \"fail_open\": null,\n \"events\": [],\n \"tasks\": {}\n}"
+      }
+    }
+  ]
+}

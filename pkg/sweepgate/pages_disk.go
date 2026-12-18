@@ -27,10 +27,15 @@ func ReadDiskPage(vault, relPath string) (PageDocument, bool, error) {
 		return PageDocument{}, false, err
 	}
 	text := string(raw)
+	frontmatter := diskFrontmatter(text)
+	runningRaw, runningSet := frontmatter["running"]
 	return PageDocument{
-		Frontmatter: diskFrontmatter(text),
-		Body:        bodyAfterFence(text),
-		Members:     membersOfBody(text),
+		Status:           scalarString(frontmatter["status"]),
+		Running:          strings.EqualFold(strings.TrimSpace(scalarString(runningRaw)), "true"),
+		RunningSet:       runningSet,
+		QuietCheckExempt: scalarString(frontmatter["quiet_check_exempt"]),
+		Body:             bodyAfterFence(text),
+		Members:          membersOfBody(text),
 	}, true, nil
 }
 

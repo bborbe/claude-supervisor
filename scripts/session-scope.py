@@ -260,7 +260,7 @@ def _goals_declaration():
     a plain scalar and a nested list-of-list all returned `[]`, so a foreign page named no
     owner (`owner-unknown` instead of `foreign-goal:<goal>`) and a manager whose own task
     declared its goal that way never widened its scope — its own workers' gates left the
-    feed it exists to see. `manager-predispatch.py`, `reset.py` and `topic-spawn.py` read
+    feed it exists to see. `manager-predispatch`, `reset.py` and `topic-spawn.py` read
     through the same shared module for the same reason.
     """
     global _GOALS_DECLARATION

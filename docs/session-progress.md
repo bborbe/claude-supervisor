@@ -21,7 +21,7 @@ Three parts, kept separate so each can change without the others:
 
 | Part | Owner | Writes |
 |---|---|---|
-| **Collect** — read the window's artifacts | `scripts/progress-window.py` (deterministic) | nothing |
+| **Collect** — read the window's artifacts | `claude-wrapper progress-window` (deterministic) | nothing |
 | **Classify** — evidence → verdict | the same script | nothing |
 | **Drive** — verdict → the cheapest lever | the tier's drive command | its own ledger |
 
@@ -125,7 +125,7 @@ the session:
 ```
 ⏱ Window 12:41–12:58 (since last drive, measured): PROGRESSING
   Moved:     A  SC2 ticked — coverage measured (commit 3f2a1c9)
-             B  scripts/progress-window.py +212 −0 (persists to window end)
+             B  pkg/progresswindow/measure.go +212 −0 (persists to window end)
   Toward:    Task SC2 → Goal SC2
   Activity:  41 tool calls · 6 wrote · 3 identical repeats (`gh pr checks 412`)
   Claim:     {box: SC2, kind: tick, ref: 3f2a1c9} — backed
@@ -203,7 +203,7 @@ Every blocker gets an **owner** and a **lever**; "the fleet" or "CI" is not an o
 | Group | Blocker | Detected by | Owner | Cheapest lever |
 |---|---|---|---|---|
 | **Operator decision** | pick, approval, scope call — in the **fleet** round a class-C `AskUserQuestion` the manager owns is answered by step 7 instead (`commands/steps/own-parks.md` § Is the class-C question the manager's?); the goal tier still hands it over | gate class **C** | operator | one card, recommendation marked |
-| | production-touching / irreversible | gate class **D** | operator, in the pane | `jump-link.py` line; never relayed |
+| | production-touching / irreversible | gate class **D** | operator, in the pane | `claude-wrapper jump-link` line; never relayed |
 | | live trade / TDR | gate class **E** | operator, via the ack flow | point at `vault-cli decision ack` |
 | **Operator action** | login, credential, OAuth click, reload, mode switch | auth errors in tool results; a `you run:` closer | operator | one card per credential, deduplicated by root-cause key |
 | **Machine-bound** | CI, review bot, deploy, release watcher | `statusCheckRollup` pending; review requested, none landed | the system | named watcher + ETA; force-trigger only on an artifact this session owns |

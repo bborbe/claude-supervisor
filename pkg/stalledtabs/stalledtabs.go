@@ -16,8 +16,8 @@
 //
 // So this leg does two things and never a third:
 //
-//  1. REPORTS the refusal — it invokes `restart-worker.py --dry-run` and prints
-//     the token that invocation actually returned. `--dry-run` is load-bearing
+//  1. REPORTS the refusal — it runs the in-process `restart-worker` dry-run guard
+//     (`dryRunRefusal`) and prints the token it returned. `--dry-run` is load-bearing
 //     rather than cautious: without `--allow-busy-lapse` the leg still acts on a
 //     row that flipped to `idle` between the sweep and the call, so a live
 //     invocation would reintroduce the unattended restart the ruling forbids,
@@ -56,6 +56,8 @@ import (
 
 	"github.com/bborbe/errors"
 	"golang.org/x/sys/unix"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
 // The six verdicts, spelled exactly as the Python's are.
@@ -110,8 +112,9 @@ const ActionName = "stalled-tabs"
 type Deps struct {
 	// StateDir is the per-task state root (`SUPERVISOR_STALLED_TAB_STATE`).
 	StateDir string
-	// RestartPath is `restart-worker.py`, used for the unattended dry-run probe.
-	RestartPath string
+	// DryRunRefusal runs the unattended dry-run guard for one session and returns its
+	// stdout and exit code; nil means the in-process port (`dryRunRefusal`).
+	DryRunRefusal func(ctx context.Context, sessionID string) (stdout string, exit int)
 	// AskPath is `attention-ask.py`, the card store's CLI.
 	AskPath string
 	// Wrapper is the absolute `claude-wrapper` binary that performs the real restart.
@@ -126,6 +129,9 @@ type Deps struct {
 	Now func() time.Time
 	// Run executes one child process. nil means the real exec.
 	Run func(ctx context.Context, name string, args ...string) (stdout, stderr string, code int, err error)
+	// PollCard runs the in-process attention-ask poll for one item and returns its
+	// stdout; nil means pkg/attentionaskpoll against the configured store.
+	PollCard func(ctx context.Context, itemID string) string
 }
 
 // DefaultDeps resolves every path from the environment and the home directory,
@@ -154,7 +160,6 @@ func DefaultDeps() Deps {
 	}
 	return Deps{
 		StateDir:     state,
-		RestartPath:  filepath.Join(scripts, "restart-worker.py"),
 		AskPath:      filepath.Join(scripts, "attention-ask.py"),
 		Wrapper:      wrapper,
 		HoldsCmd:     []string{wrapper, "session-holds"},
@@ -178,9 +183,6 @@ func (d Deps) resolved() Deps {
 	defaults := DefaultDeps()
 	if d.StateDir == "" {
 		d.StateDir = defaults.StateDir
-	}
-	if d.RestartPath == "" {
-		d.RestartPath = defaults.RestartPath
 	}
 	if d.AskPath == "" {
 		d.AskPath = defaults.AskPath
@@ -578,6 +580,15 @@ const (
 	CardTimeout = 60 * time.Second
 )
 
+// pollAttentionCard runs the in-process attention-ask poll for one item under CardTimeout.
+func pollAttentionCard(ctx context.Context, itemID string) string {
+	runCtx, cancel := context.WithTimeout(ctx, CardTimeout)
+	defer cancel()
+	var out, errOut strings.Builder
+	attentionaskpoll.Run(runCtx, attentionaskpoll.ConfigFromEnv(), []string{itemID}, &out, &errOut)
+	return out.String()
+}
+
 // runChild executes one child process under the Python's own timeout.
 func runChild(
 	ctx context.Context, deps Deps, timeout time.Duration, name string, args ...string,
@@ -632,10 +643,15 @@ func refusal(
 	var exit int
 	var err error
 	if dryRun {
-		// ⚠️ The DRY RUN still goes to the guard library, which keeps a `--dry-run`
-		// entry point for exactly this: it reports the token and signals nothing.
-		stdout, stderr, exit, err = runChild(ctx, deps, RefusalTimeout, deps.PythonBin,
-			deps.RestartPath, sessionID, "--reason", "lapse", "--dry-run")
+		// ⚠️ The DRY RUN runs the in-process guard (the port of restart-worker.py's
+		// `--dry-run` entry point): it reports the token and signals nothing.
+		runCtx, cancel := context.WithTimeout(ctx, RefusalTimeout)
+		defer cancel()
+		if deps.DryRunRefusal != nil {
+			stdout, exit = deps.DryRunRefusal(runCtx, sessionID)
+		} else {
+			stdout, exit = dryRunRefusal(runCtx, sessionID)
+		}
 	} else {
 		args := []string{"--restart-session", sessionID, "--restart-reason", "lapse"}
 		if lift {
@@ -756,12 +772,14 @@ func postCard(
 // ⚠️ **`ANSWERED` alone is not permission to kill.** The caller compares
 // `content`.
 func pollCard(ctx context.Context, deps Deps, itemID string) (string, string) {
-	if itemID == "" || !fileExists(deps.AskPath) {
+	if itemID == "" {
 		return VerdictCannotTell, ""
 	}
-	stdout, _, _, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "poll", itemID)
-	if err != nil {
-		return VerdictCannotTell, ""
+	var stdout string
+	if deps.PollCard != nil {
+		stdout = deps.PollCard(ctx, itemID)
+	} else {
+		stdout = pollAttentionCard(ctx, itemID)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	head := ""

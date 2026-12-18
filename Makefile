@@ -65,8 +65,8 @@ changelog-archive:
 check-spawn-mode: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-mode
 
-check-spawn-keys:
-	@python3 scripts/check-spawn-keys.py
+check-spawn-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-keys
 
 check-spawn-target: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-target
@@ -85,8 +85,10 @@ check-recording-step: $(CHECK_BIN)
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
 
-check-content-key-formula:
-	@python3 scripts/check-content-key-formula.py
+TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
+
+check-content-key-formula: $(TEST_WRAPPER_BIN)
+	@CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 scripts/check-content-key-formula.py
 
 check-subject-write-scope:
 	@python3 scripts/check-subject-write-scope.py
@@ -217,7 +219,7 @@ check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing
 
 check: check-manager-allowlist check-topic-goal-row-legend
-	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
+	@for f in server/*.mjs scripts/*.mjs; do [ -e "$$f" ] || continue; case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
 	@python3 -c "import json;[json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','server/package.json','server/policy.json','server/manager-allowlist.json']]" && echo "  manifests parse"
 	@test ! -e .mcp.json && test -f README.md && echo "  plugin files present"
 
@@ -234,8 +236,8 @@ check-windows:
 # Two artifacts, one policy: `server/manager-allowlist.json` is what the server matches against,
 # `docs/permission-allowlist.md` is what a human reads. Without this check they drift silently and
 # in the worst direction — the doc is the half a reader trusts, the JSON is the half that decides.
-check-manager-allowlist:
-	@node scripts/check-manager-allowlist.mjs
+check-manager-allowlist: $(CHECK_BIN)
+	@$(CHECK_BIN) manager-allowlist
 
 # ⚠️ The guard the suite's own failure cannot give you, and the reason it is a target rather
 # than another paragraph of the note below. With `server/node_modules` absent, `node --test`

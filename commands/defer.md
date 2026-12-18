@@ -8,6 +8,7 @@ allowed-tools:
   - Skill
   - Bash(vault-cli:*)
   - Bash(park-event:*)
+  - Bash(close-worker:*)
   - Bash(python3:*)
   - Bash(find:*)
   - Bash(grep:*)
@@ -28,7 +29,7 @@ Give it a task, a goal or a topic; it detects which, defers that item and every 
 
 Why the stand-down half matters: a deferred subject with a ticking loop burns model turns on a tree that cannot change, and a worker parked on it holds a slot for the whole wait. And a session that parks its own subject without a registered park watch is refused by `session-self-exit` (`SELF-EXIT: stay — … parked until … but no registered park watch names session …`).
 
-**Then it stands the tree down.** After the defer it closes every live session under the subject bottom-up — workers, then goal managers, then the subject's manager — through `close-worker.py`, clears a `gate-held` refusal through the session itself, and finally closes the caller. Two forms, one instruction:
+**Then it stands the tree down.** After the defer it closes every live session under the subject bottom-up — workers, then goal managers, then the subject's manager — through `close-worker`, clears a `gate-held` refusal through the session itself, and finally closes the caller. Two forms, one instruction:
 
 ```
 /supervisor:defer 18:00                     # the calling session's own subject
@@ -51,9 +52,9 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 - **A defer is always date-gated, so the marker is a SLEEP, never a STOP.** Every run writes a future `defer_date`, so `manager-liveness --sleep --until` is the stand-down: it writes `.sleeping`, `--state` reads SLEEPING, and the subject returns on its own. `--stop` writes `.stopped`, which reads STOPPED and needs a human to reopen — the wrong record for a subject that has a date. Never `/supervisor:stop` here.
 - **Never stamp a deferred task `stopped: true`.** `claude-wrapper task-standdown`'s marker outranks `defer_date` in the worker keep-alive (`pkg/worker_keepalive_decider.go`) and `open-queue.py`, so a task stamped that way never resurfaces on its date. The task tier's `defer_date` is the park; `claude-wrapper task-standdown` is the exhausted-case stamp this command never takes.
 - **Idempotent.** Re-running writes the same dates and reports the same counts.
-- **`--dry-run` writes nothing and closes nothing** — no page, no `.sleeping` marker, no park watch, no session closed (every close runs `close-worker.py --dry-run`). Every target page's mtime is unchanged after it.
+- **`--dry-run` writes nothing and closes nothing** — no page, no `.sleeping` marker, no park watch, no session closed (every close runs `close-worker --dry-run`). Every target page's mtime is unchanged after it.
 - **A bare `HH:MM` means today, and a past one refuses.** `claude-wrapper defer-teardown time` turns it into a full ISO instant with offset (`18:00` → `2026-12-03T18:00:00+01:00`); a time already passed stops the run before any write — it never rolls to tomorrow silently.
-- **Close through `close-worker.py` only — never force.** No `--force`, no `wezterm cli kill-pane`, no `/exit`, no `/supervisor:stop`. A session that still refuses after its one owner-path retry is reported with its jump link and its parent stays up: a tier that will not close blocks the tier above it.
+- **Close through `close-worker` only — never force.** No `--force`, no `wezterm cli kill-pane`, no `/exit`, no `/supervisor:stop`. A session that still refuses after its one owner-path retry is reported with its jump link and its parent stays up: a tier that will not close blocks the tier above it.
 </rules>
 
 <process>
@@ -171,10 +172,11 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    ```bash
    park-event register \
-     --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" [--task "<name>"]
+     --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" \
+     --subject "<branch>:<name>" [--task "<name>"]
    ```
 
-   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
+   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ **Always pass `--subject "<branch>:<name>"`** — it is the stable identity of the deferred subject (`topic:AI Character Studio`, `goal:…`, `task:…`). The event text embeds the new defer instant, so a re-park of the same subject would otherwise slug to a new file and leave the old due watch behind as a second record; with the subject, a register for the same subject reuses that watch in place (same slug and `created_at`, new `recheck_at` and event text) — one watch per subject, whether the old one is due or still future. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written (the subject then defaults to `task:<name>`); a goal or topic park needs none. Report it as `✓ park watch — <event>`.
 
    It is a Go binary, named bare and resolved from `PATH` (`~/.local/bin/park-event`): no interpreter, no load path to resolve. It is installed by `make install-park-event` in `bborbe/claude-supervisor`.
 
@@ -204,16 +206,16 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
       [--keep "<page>"]... [--dry-run]
     ```
 
-    It reads the subject's tree (the same `## Goals` / `# Tasks` sections as step 4, **plus** the frontmatter `topics:` goals), keeps the rows whose `claude_session_id` reads `LIVE`, drops the caller, and runs `close-worker.py <sid>` on each — workers, then goal managers, then the subject's manager. A goal manager whose worker stayed up is reported `blocked-below` and not closed; so is the topic manager while anything beneath it stayed up. Print its table verbatim: `session · tier · page · result · detail`. `close-worker.py` writes the SLEEPING marker for a closed manager whose page carries the future `defer_date` — no per-session `--sleep`.
+    It reads the subject's tree (the same `## Goals` / `# Tasks` sections as step 4, **plus** the frontmatter `topics:` goals), keeps the rows whose `claude_session_id` reads `LIVE`, drops the caller, and runs `close-worker <sid>` on each — workers, then goal managers, then the subject's manager. A goal manager whose worker stayed up is reported `blocked-below` and not closed; so is the topic manager while anything beneath it stayed up. Print its table verbatim: `session · tier · page · result · detail`. `close-worker` writes the SLEEPING marker for a closed manager whose page carries the future `defer_date` — no per-session `--sleep`.
 
     ⚠️ **Pass every kept row as `--keep "<page>"`, once per row.** Step 5 kept it because another parent is still active, so closing it here would stop that other subject's work. The teardown reports it `kept` and does **not** treat it as blocking, so the tiers above it still close. Omitting the flag is the whole defect this pair of changes exists to remove: the defer would keep a shared row and the teardown would close it a second later.
 
 12. **Clear `gate-held` and `busy-target` through the session — once each.** Skip under `--dry-run`. For every row whose result is `gate-held`:
 
     - `SendMessage` the session (`to:` the name `ListAgents` prints for that session id): *"Parked by /supervisor:defer until `<instant>`. End this turn on a park closer — `🟡 WAITING` · `👤 You: nothing` · `⏰ Ends: defer_date <instant>` — and nothing else."* with `notify_when_idle: true`.
-    - Wait for its idle notice, **at most 600 s**. Then re-run `close-worker.py <sid>` once.
+    - Wait for its idle notice, **at most 600 s**. Then re-run `close-worker <sid>` once.
 
-    For `busy-target`: wait for the idle notice (same 600 s bound), retry once. Any other refusal is not retried. After the retries, re-run step 11 so the tiers above a now-closed row get their turn. A row still refusing is reported with its jump link (`/supervisor:jump <pane>` from the `jump-link.py` output) as **blocking** — never forced.
+    For `busy-target`: wait for the idle notice (same 600 s bound), retry once. Any other refusal is not retried. After the retries, re-run step 11 so the tiers above a now-closed row get their turn. A row still refusing is reported with its jump link (`/supervisor:jump <pane>` from the `claude-wrapper jump-link` output) as **blocking** — never forced.
 
 13. **Close the caller last.** Skip under `--dry-run`. When the caller is the subject's own manager (or the subject is its own task) **and** step 11's final run reports `all closed`, end with `Skill: vault-cli:session-close` — the park watch from step 9 is registered, so `session-self-exit` does not refuse. When any row is still blocking, the caller stays open, names the blocking session, and closes on `🔴 BLOCKED` with that jump link.
 </process>

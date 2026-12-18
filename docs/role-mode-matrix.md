@@ -54,7 +54,7 @@ A missing or empty `phase` is not decided here: it takes the existing entry path
 ## Rule 4 — how a `role: human` row opens
 
 - Always opened, into the **Direct** window, as the operator's own session — never skipped, never as a worker.
-- **On the same launcher chain as a worker**: the task's own `launcher:`, else the vault's `worker_launcher`, else `claude_script` (typically `cc-*-deepseek`). A human row is NOT special-cased (operator ruling 2026-11-20, reversing 2026-11-06): only an explicit `launcher:` moves it off the worker default, and the `-claude` sibling and `manager_launcher` are never consulted. Live code: `pkg/open_tab.go` `humanLauncher` in `bborbe/claude-wrapper` (create/open-tab path) and `restart-worker.py` `resolve_launcher` in this repo, reached through `scripts/resolve-launcher.py` (resume path).
+- **On the same launcher chain as a worker**: the task's own `launcher:`, else the vault's `worker_launcher`, else `claude_script` (typically `cc-*-deepseek`). A human row is NOT special-cased (operator ruling 2026-11-20, reversing 2026-11-06): only an explicit `launcher:` moves it off the worker default, and the `-claude` sibling and `manager_launcher` are never consulted. Live code: `pkg/open_tab.go` `humanLauncher` in `bborbe/claude-wrapper` (create/open-tab path) and `restart-worker.py` `resolve_launcher` in this repo, also exposed as `claude-wrapper resolve-launcher` (Go port; the open endpoint applies the rule in code).
 - A previous run's "leave them closed" answer never carries to the next run.
 
 ## Rule 5 — operator work found inside an agent row
