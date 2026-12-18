@@ -22,14 +22,10 @@ import (
 
 type fakeIndex struct {
 	pages map[string]map[string]any
-	fm    map[string]map[string]any
 }
 
 func (f *fakeIndex) Get(vault, title string) map[string]any {
 	return f.pages[vault+"\x00"+title]
-}
-func (f *fakeIndex) Frontmatter(page map[string]any) map[string]any {
-	return f.fm[strings.Join([]string{asString(page["vault"]), asString(page["title"])}, "\x00")]
 }
 func asString(value any) string { text, _ := value.(string); return text }
 
