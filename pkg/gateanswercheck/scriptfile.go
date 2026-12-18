@@ -129,7 +129,8 @@ func dangerousEnvAssignment(token string) bool {
 		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME":
 		return true
 	}
-	if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+	upper := strings.ToUpper(key)
+	if strings.HasPrefix(upper, "GIT_") || strings.HasPrefix(upper, "BASH_FUNC_") {
 		return true
 	}
 	return false
@@ -242,6 +243,13 @@ func rawSegmentArgv(segment string) ([]string, bool) {
 				tokens = tokens[1:]
 				continue
 			}
+			if head == "env" && isEnvAssignment(token) {
+				if dangerousEnvAssignment(token) {
+					return nil, true
+				}
+				tokens = tokens[1:]
+				continue
+			}
 			break
 		}
 	}
@@ -343,6 +351,14 @@ func isRedirectToken(token string) bool {
 		idx++
 	}
 	return idx > 0 && idx < len(token) && (token[idx] == '>' || token[idx] == '<')
+}
+
+func isEnvAssignment(token string) bool {
+	if strings.HasPrefix(token, "-") {
+		return false
+	}
+	idx := strings.Index(token, "=")
+	return idx > 0
 }
 
 func envExportsDangerous(tokens []string) bool {
@@ -477,61 +493,106 @@ func wrapperOperandOption(head, option string) bool {
 
 func dangerousGitConfigKey(lowerKey string) bool {
 	return strings.HasPrefix(lowerKey, "alias.") || strings.HasPrefix(lowerKey, "filter.") ||
+		strings.HasPrefix(lowerKey, "pager.") ||
 		lowerKey == "core.pager" || lowerKey == "core.fsmonitor" || lowerKey == "core.editor" ||
-		lowerKey == "core.hookspath" || lowerKey == "core.sshcommand" || lowerKey == "sequence.editor" ||
-		lowerKey == "gpg.program" || lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
-		strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd")
+		lowerKey == "core.hookspath" || lowerKey == "core.sshcommand" || lowerKey == "core.gitproxy" ||
+		lowerKey == "sequence.editor" || lowerKey == "gpg.program" || lowerKey == "gpg.ssh.program" ||
+		lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
+		strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd") ||
+		strings.HasSuffix(lowerKey, ".driver") || strings.HasSuffix(lowerKey, ".uploadpack") ||
+		strings.HasSuffix(lowerKey, ".helper")
 }
 
-func gitConfigWritesExecutable(args []string) bool {
-	sub := ""
-	var rest []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "-C" || arg == "-c" || arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace" || arg == "--file" || arg == "-f" {
-			i++
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		sub = arg
-		rest = args[i+1:]
-		break
-	}
-	if sub != "config" {
-		return false
-	}
-	for _, arg := range rest {
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		lower := strings.ToLower(arg)
-		key, _, _ := strings.Cut(lower, "=")
-		if dangerousGitConfigKey(key) || strings.Contains(arg, "!") ||
-			tokensMentionScript(splitShellWords(arg)) {
-			return true
-		}
-	}
-	return false
+func gitConfigValueExecutable(value string) bool {
+	return strings.ContainsAny(value, "!$`") || tokensMentionScript(splitShellWords(value))
 }
 
-func gitExecSubcommand(args []string) bool {
-	sub := ""
-	var rest []string
+func parseGitGlobal(args []string) (string, []string, []string, bool) {
+	var configs []string
+	longValue := []string{"--git-dir", "--work-tree", "--namespace", "--super-prefix", "--attr-source", "--config-env"}
+	longBool := []string{"--bare", "--no-pager", "--paginate", "--no-replace-objects", "--literal-pathspecs",
+		"--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--version",
+		"--help", "--html-path", "--man-path", "--info-path", "--no-advice"}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "-C" || arg == "-c" || arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace" {
+		if arg == "-" {
+			return "", nil, nil, true
+		}
+		if !strings.HasPrefix(arg, "-") {
+			return arg, args[i+1:], configs, false
+		}
+		if arg == "--" {
+			return "", nil, nil, true
+		}
+		if strings.HasPrefix(arg, "--") {
+			name := arg
+			hasEq := false
+			if idx := strings.Index(name, "="); idx >= 0 {
+				name = name[:idx]
+				hasEq = true
+			}
+			if name == "--exec-path" || (len(name) >= 3 && strings.HasPrefix("--exec-path", name)) {
+				return "", nil, nil, true
+			}
+			if name == "--config-env" || (len(name) >= 3 && strings.HasPrefix("--config-env", name)) {
+				return "", nil, nil, true
+			}
+			matchedValue := false
+			for _, full := range longValue {
+				if full == name || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+					matchedValue = true
+					break
+				}
+			}
+			if matchedValue {
+				if !hasEq {
+					if i+1 >= len(args) {
+						return "", nil, nil, true
+					}
+					i++
+				}
+				continue
+			}
+			matchedBool := false
+			for _, full := range longBool {
+				if full == name || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+					matchedBool = true
+					break
+				}
+			}
+			if matchedBool {
+				continue
+			}
+			return "", nil, nil, true
+		}
+		switch {
+		case arg == "-C" || arg == "-c":
+			if i+1 >= len(args) {
+				return "", nil, nil, true
+			}
+			if arg == "-c" {
+				configs = append(configs, args[i+1])
+			}
 			i++
+		case strings.HasPrefix(arg, "-C") && len(arg) > 2:
 			continue
-		}
-		if strings.HasPrefix(arg, "-") {
+		case strings.HasPrefix(arg, "-c") && len(arg) > 2:
+			configs = append(configs, arg[2:])
+		case arg == "-p" || arg == "-P" || arg == "-h" || arg == "-v":
 			continue
+		default:
+			return "", nil, nil, true
 		}
-		sub = arg
-		rest = args[i+1:]
-		break
 	}
+	return "", nil, nil, true
+}
+
+func gitConfigExecutable(value string) bool {
+	key, setting, _ := strings.Cut(value, "=")
+	return dangerousGitConfigKey(strings.ToLower(key)) || gitConfigValueExecutable(setting)
+}
+
+func gitSubcommandRunsScript(sub string, rest []string) bool {
 	switch sub {
 	case "rebase":
 		for _, arg := range rest {
@@ -577,6 +638,18 @@ func gitExecSubcommand(args []string) bool {
 				return true
 			}
 		}
+	case "config":
+		for _, arg := range rest {
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+			lower := strings.ToLower(arg)
+			key, setting, hasEq := strings.Cut(lower, "=")
+			if dangerousGitConfigKey(key) || strings.Contains(arg, "!") || gitConfigValueExecutable(setting) ||
+				(!hasEq && gitConfigValueExecutable(arg)) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -613,7 +686,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return false
 	}
 	word := argv[0]
-	if strings.Contains(word, "<") || strings.Contains(word, "$") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") {
+	if strings.ContainsAny(word, "<$`") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") {
 		return true
 	}
 	if isPathQualifiedNonSystem(word) {
@@ -646,35 +719,16 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return true
 	}
 	if base == "git" {
-		args := argv[1:]
-		if gitExecSubcommand(args) || gitConfigWritesExecutable(args) {
+		sub, rest, configs, failClosed := parseGitGlobal(argv[1:])
+		if failClosed {
 			return true
 		}
-		for i, arg := range args {
-			if arg == "--config-env" || strings.HasPrefix(arg, "--config-env=") {
-				return true
-			}
-			if arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") ||
-				(strings.HasPrefix(arg, "--") && len(arg) >= 3 && strings.HasPrefix("--exec-path", arg)) {
-				return true
-			}
-			value := ""
-			if arg == "-c" && i+1 < len(args) {
-				value = args[i+1]
-			} else if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
-				value = arg[2:]
-			}
-			if value == "" {
-				continue
-			}
-			key, setting, _ := strings.Cut(value, "=")
-			lowerKey := strings.ToLower(key)
-			if dangerousGitConfigKey(lowerKey) || strings.Contains(setting, "!") ||
-				tokensMentionScript(splitShellWords(setting)) {
+		for _, value := range configs {
+			if gitConfigExecutable(value) {
 				return true
 			}
 		}
-		return false
+		return gitSubcommandRunsScript(sub, rest)
 	}
 	if interpreterWords[base] {
 		letters := "c"
@@ -798,7 +852,10 @@ func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bo
 				break
 			}
 			if strings.ContainsRune(letters, rune(ch)) {
-				return true
+				if j < len(body)-1 {
+					return true
+				}
+				continue
 			}
 		}
 	}
