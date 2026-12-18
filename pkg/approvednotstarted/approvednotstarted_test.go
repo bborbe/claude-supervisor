@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/approvednotstarted"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
@@ -89,7 +91,116 @@ func fixtureDeps() approvednotstarted.Deps {
 	}
 	deps.Colours = func(context.Context) map[string]string { return map[string]string{} }
 	deps.LoopSlugs = func() map[string]bool { return map[string]bool{} }
+	deps.ListTasks = func(context.Context, string) ([]pkg.VaultAPIRow, error) {
+		return fixtureRows(), nil
+	}
 	return deps
+}
+
+// fixtureRows builds the typed vault-api rows the fixture vault would serve:
+// the fixture pages are the only source, read here in test code.
+func fixtureRows() []pkg.VaultAPIRow {
+	dir := filepath.Join(testdataPath(), "vault", "25 Tasks")
+	entries, err := os.ReadDir(dir)
+	Expect(err).NotTo(HaveOccurred())
+	rows := make([]pkg.VaultAPIRow, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		raw, err := os.ReadFile(path)
+		Expect(err).NotTo(HaveOccurred())
+		block := fixtureBlock(string(raw))
+		info, err := os.Stat(path)
+		Expect(err).NotTo(HaveOccurred())
+		mtime := info.ModTime()
+		row := pkg.VaultAPIRow{
+			Title:             strings.TrimSuffix(entry.Name(), ".md"),
+			Path:              "25 Tasks/" + entry.Name(),
+			Status:            fixtureScalar(block, "status"),
+			ApprovedAt:        fixtureScalar(block, "approved_at"),
+			Flag:              fixtureFlag(block),
+			FlagSetBy:         fixtureScalar(block, "flag_set_by"),
+			SessionID:         fixtureScalar(block, "claude_session_id"),
+			Goals:             fixtureList(block, "goals"),
+			ManagedBy:         fixtureScalar(block, "managed_by"),
+			Assignee:          fixtureScalar(block, "assignee"),
+			Role:              fixtureScalar(block, "role"),
+			TaskIdentifier:    fixtureScalar(block, "task_identifier"),
+			ManagerAtApproval: fixtureScalar(block, "manager_at_approval"),
+			CreatedDate:       fixtureScalarPtr(block, "created_date"),
+			UpdatedAt:         &mtime,
+		}
+		if value := fixtureScalarPtr(block, "flag_set_at"); value != nil {
+			if parsed, parseErr := time.Parse(time.RFC3339, *value); parseErr == nil {
+				row.FlagSetAt = &parsed
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func fixtureBlock(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	match := regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`).FindStringSubmatch(text)
+	if match == nil {
+		return ""
+	}
+	return match[1]
+}
+
+func fixtureScalar(block, key string) string {
+	if value := fixtureScalarPtr(block, key); value != nil {
+		return *value
+	}
+	return ""
+}
+
+func fixtureScalarPtr(block, key string) *string {
+	match := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`).FindStringSubmatch(block)
+	if match == nil {
+		return nil
+	}
+	value := strings.TrimSpace(match[1])
+	value = strings.Trim(value, `"`)
+	value = strings.Trim(value, `'`)
+	return &value
+}
+
+func fixtureFlag(block string) bool {
+	switch fixtureScalar(block, "flag") {
+	case "true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON", "y", "Y":
+		return true
+	}
+	return false
+}
+
+func fixtureList(block, key string) []string {
+	out := []string{}
+	collecting := false
+	heading := regexp.MustCompile(`^` + regexp.QuoteMeta(key) + `:\s*$`)
+	item := regexp.MustCompile(`^\s+-\s+(.*)$`)
+	for _, line := range strings.Split(block, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if heading.MatchString(line) {
+			collecting = true
+			continue
+		}
+		if collecting {
+			if match := item.FindStringSubmatch(line); match != nil {
+				value := strings.TrimSpace(match[1])
+				value = strings.Trim(value, `"`)
+				value = strings.Trim(value, `'`)
+				out = append(out, value)
+			} else if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, " ") {
+				break
+			}
+		}
+	}
+	return out
 }
 
 var _ = Describe("approved-not-started", func() {
@@ -138,6 +249,45 @@ var _ = Describe("approved-not-started", func() {
 
 	It("matches the held-out Python golden", func() {
 		replayCases("held_out.json")
+	})
+
+	It("parses the timestamp spellings vault-api serves for a decoded YAML date", func() {
+		// vault-api renders a timestamp it decoded as a YAML date through Go's
+		// time.Time.String(): `approved_at` arrives as
+		// "2026-12-04 18:39:41.913507 +0100 +0100" and `created_date` as
+		// "2026-11-24 00:00:00 +0000 UTC". The raw page carries RFC3339; the
+		// row-served spelling must parse to the same instant or every approved row
+		// is dropped by the unparseable-timestamp rule.
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		deps.ListTasks = func(context.Context, string) ([]pkg.VaultAPIRow, error) {
+			return []pkg.VaultAPIRow{
+				{
+					Title:      "Vault API Timestamp Task",
+					Path:       "25 Tasks/Vault API Timestamp Task.md",
+					Status:     "next",
+					ApprovedAt: "2026-12-04 18:39:41.913507 +0100 +0100",
+				},
+			}, nil
+		}
+		code := approvednotstarted.Main([]string{
+			"--tasks-dir", filepath.Join(testdataPath(), "vault", "25 Tasks"),
+			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
+			"--json",
+		}, deps)
+		Expect(code).To(Equal(0), "stderr=%s", stderr.String())
+		var payload struct {
+			Rows []struct {
+				Name       string `json:"name"`
+				ApprovedAt string `json:"approved_at"`
+			} `json:"rows"`
+		}
+		Expect(json.Unmarshal(stdout.Bytes(), &payload)).To(Succeed())
+		Expect(payload.Rows).To(HaveLen(1))
+		Expect(payload.Rows[0].Name).To(Equal("Vault API Timestamp Task"))
+		Expect(payload.Rows[0].ApprovedAt).To(Equal("2026-12-04T18:39:41.913507+01:00"))
 	})
 
 	It("refuses a missing --tasks-dir flag with exit 2", func() {

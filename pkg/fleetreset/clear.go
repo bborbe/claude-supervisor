@@ -8,9 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
-	"strings"
 )
 
 // ClearJSONDir empties a directory of `*.json` files and returns `(before, after)`.
@@ -43,22 +40,38 @@ func ClearFile(path string, before int, dryRun bool) (int, int) {
 	return before, FileCount(path)
 }
 
-// TaskDirs is the `--task-dir` values, else every configured vault's task directory.
+// TaskVaults is the `--task-dir` values, else every configured vault.
+//
+// Each ref carries the vault's configured NAME, which is what vault-api scopes
+// its list by and what vault-cli takes as `--vault`. An explicit `--task-dir`
+// resolves its name from the configured vaults by matching the task directory;
+// an unmatched dir keeps an empty Name and the strip refuses it at the write.
 //
 // ⚠️ **Every failure arm returns an empty list, never a partial one.** A `vault-cli` that
 // failed halfway cannot prove which vaults exist, and a reset that strips only the vaults
 // it managed to read would leave the rest silently untouched.
-func TaskDirs(explicit []string, deps TaskDirDeps) []string {
-	if len(explicit) > 0 {
-		out := make([]string, 0, len(explicit))
-		for _, path := range explicit {
-			if trimSpace(path) == "" {
-				continue
-			}
-			out = append(out, expandHome(path))
-		}
-		return out
+func TaskVaults(explicit []string, deps TaskDirDeps) []VaultRef {
+	configured := configuredVaults(deps)
+	if len(explicit) == 0 {
+		return configured
 	}
+	byDir := make(map[string]string, len(configured))
+	for _, vault := range configured {
+		byDir[vault.Dir] = vault.Name
+	}
+	out := make([]VaultRef, 0, len(explicit))
+	for _, path := range explicit {
+		dir := expandHome(trimSpace(path))
+		if dir == "" {
+			continue
+		}
+		out = append(out, VaultRef{Name: byDir[dir], Dir: dir})
+	}
+	return out
+}
+
+// configuredVaults reads the configured vaults from `vault-cli config list`.
+func configuredVaults(deps TaskDirDeps) []VaultRef {
 	var raw []byte
 	if deps.Override != "" {
 		content, err := os.ReadFile(expandHome(deps.Override))
@@ -80,7 +93,7 @@ func TaskDirs(explicit []string, deps TaskDirDeps) []string {
 	if json.Unmarshal(raw, &vaults) != nil {
 		return nil
 	}
-	dirs := make([]string, 0, len(vaults))
+	refs := make([]VaultRef, 0, len(vaults))
 	for _, entry := range vaults {
 		vault, ok := entry.(map[string]any)
 		if !ok {
@@ -88,14 +101,18 @@ func TaskDirs(explicit []string, deps TaskDirDeps) []string {
 		}
 		root := strValue(vault["path"])
 		tasks := strValue(vault["tasks_dir"])
-		if root != "" && tasks != "" {
-			dirs = append(dirs, expandHome(filepath.Join(root, tasks)))
+		name := strValue(vault["name"])
+		if root != "" && tasks != "" && name != "" {
+			refs = append(refs, VaultRef{
+				Name: name,
+				Dir:  expandHome(filepath.Join(root, tasks)),
+			})
 		}
 	}
-	return dirs
+	return refs
 }
 
-// TaskDirDeps are `task_dirs`' seams.
+// TaskDirDeps are `task_vaults`' seams.
 type TaskDirDeps struct {
 	// Override is SUPERVISOR_VAULT_CONFIG, or "".
 	Override string
@@ -120,67 +137,3 @@ func trimSpace(value string) string {
 	}
 	return value[start:end]
 }
-
-// WriteAtomic writes a file via a temp sibling and a rename, so a crash mid-write leaves
-// the previous file intact rather than a truncated one.
-func WriteAtomic(path, text string) error {
-	tmp := path + ".fleet-reset.tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-// TaskRow is one task file the strip can touch.
-type TaskRow struct {
-	Path        string
-	Status      string
-	Frontmatter string
-	Rest        string
-}
-
-// ScanTasks returns every task file under the dirs, in a stable order.
-//
-// ⚠️ **A page with no frontmatter is skipped, not returned with an empty block.** The strip
-// rewrites what it is given, and a page it cannot parse is one it must not touch.
-func ScanTasks(dirs []string) []TaskRow {
-	rows := make([]TaskRow, 0, len(dirs))
-	for _, dir := range dirs {
-		paths := globVisible(filepath.Join(dir, "*.md"))
-		sort.Strings(paths)
-		for _, path := range paths {
-			raw, readErr := os.ReadFile(path)
-			if readErr != nil {
-				continue
-			}
-			frontmatter, rest := SplitFrontmatter(string(raw))
-			if frontmatter == nil {
-				continue
-			}
-			rows = append(rows, TaskRow{
-				Path:        path,
-				Status:      FrontmatterStatus(*frontmatter),
-				Frontmatter: *frontmatter,
-				Rest:        rest,
-			})
-		}
-	}
-	return rows
-}
-
-// SessionIDOf is the task's `claude_session_id`, or "" when it carries none.
-func SessionIDOf(frontmatter string) string {
-	match := sessionIDPattern.FindStringSubmatch(frontmatter)
-	if match == nil {
-		return ""
-	}
-	return trimSpace(strings.Trim(match[1], `'"`))
-}
-
-// sessionIDPattern matches a top-level `claude_session_id:` value.
-// ⚠️ Horizontal whitespace only: `\s*` can cross a newline and capture the next line's token.
-var sessionIDPattern = regexp.MustCompile(`(?m)^claude_session_id:[ \t]*(\S+)`)
