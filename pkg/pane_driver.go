@@ -212,9 +212,13 @@ func (d *weztermPaneDriver) ActivateTab(ctx context.Context, tabID int) error {
 	}
 	var target *PaneRecord
 	for i := range panes {
-		if panes[i].TabID == tabID {
+		if panes[i].TabID != tabID {
+			continue
+		}
+		// A split-pane tab has several panes: raise the tab's ACTIVE pane, never
+		// just the first match in listing order.
+		if target == nil || (panes[i].IsActive && !target.IsActive) {
 			target = &panes[i]
-			break
 		}
 	}
 	if target == nil {

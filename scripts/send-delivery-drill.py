@@ -49,7 +49,14 @@ WRAPPER_TIMEOUT = 20
 def _wrapper_base():
     raw = (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).strip()
     parsed = urllib.parse.urlparse(raw)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or host not in ("localhost", "127.0.0.1", "::1")
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         return WRAPPER_DEFAULT_BASE
     return f"{parsed.scheme}://{parsed.netloc}"
 

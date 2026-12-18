@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -110,6 +111,23 @@ var _ = ginkgo.Describe("WeztermPaneDriver", func() {
 
 	ginkgo.It("activates a live tab", func() {
 		gomega.Expect(driver.ActivateTab(context.Background(), 7)).To(gomega.Succeed())
+	})
+
+	ginkgo.It("raises the tab's active pane in a split-pane tab", func() {
+		tty := filepath.Join(os.TempDir(), fmt.Sprintf("fake-tty-%d", os.Getpid()))
+		gomega.Expect(os.WriteFile(tty, nil, 0o600)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Remove(tty) })
+		script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+  *list*) echo '[{"window_id":3,"tab_id":7,"is_active":false,"pane_id":11,"title":"t","tty_name":"/nonexistent/ttys008"},{"window_id":3,"tab_id":7,"is_active":true,"pane_id":12,"title":"t","tty_name":%q}]' ;;
+  *) exit 0 ;;
+esac
+`, tty)
+		split := NewWeztermPaneDriver(writeFakeBinary(script))
+		gomega.Expect(split.ActivateTab(context.Background(), 7)).To(gomega.Succeed())
+		raw, err := os.ReadFile(tty)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(raw)).To(gomega.ContainSubstring("SetUserVar=raise"))
 	})
 
 	ginkgo.It("refuses a tab id that is not in the live listing", func() {

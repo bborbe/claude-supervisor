@@ -235,4 +235,9 @@ var _ = Describe("Tab", func() {
 		rec := serveTab(&stubPaneDriver{}, http.MethodPost, "/api/1.0/tabs/7/explode")
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
 	})
+
+	It("404s a trailing path after the action", func() {
+		rec := serveTab(&stubPaneDriver{}, http.MethodPost, "/api/1.0/tabs/7/activate/extra")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
 })

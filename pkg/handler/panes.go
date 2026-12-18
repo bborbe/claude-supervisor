@@ -130,6 +130,11 @@ func Tab(driver pkg.PaneDriver) http.Handler {
 		if len(parts) > 1 {
 			action = parts[1]
 		}
+		if len(parts) > 2 {
+			writeError(resp, http.StatusNotFound,
+				errors.Errorf(ctx, "unknown tab action %q", strings.Join(parts[1:], "/")))
+			return
+		}
 		switch action {
 		case "activate":
 			handleTabActivate(ctx, resp, req, driver, tabID)
