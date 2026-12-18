@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -91,6 +92,9 @@ func fixtureDeps() approvednotstarted.Deps {
 	}
 	deps.Colours = func(context.Context) map[string]string { return map[string]string{} }
 	deps.LoopSlugs = func() map[string]bool { return map[string]bool{} }
+	deps.VaultName = func(_ context.Context, tasksDir string) (string, error) {
+		return filepath.Base(filepath.Dir(tasksDir)), nil
+	}
 	deps.ListTasks = func(context.Context, string) ([]pkg.VaultAPIRow, error) {
 		return fixtureRows(), nil
 	}
@@ -288,6 +292,48 @@ var _ = Describe("approved-not-started", func() {
 		Expect(payload.Rows).To(HaveLen(1))
 		Expect(payload.Rows[0].Name).To(Equal("Vault API Timestamp Task"))
 		Expect(payload.Rows[0].ApprovedAt).To(Equal("2026-12-04T18:39:41.913507+01:00"))
+	})
+
+	It("asks vault-api for the registered vault name, not the directory basename", func() {
+		// A vault's on-disk directory name can differ from its registered name
+		// (`Personal` vs `private-personal`); vault-api filters by the registered
+		// name, so a basename lookup would return zero rows.
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		deps.VaultName = func(context.Context, string) (string, error) {
+			return "private-personal", nil
+		}
+		var asked string
+		deps.ListTasks = func(_ context.Context, vault string) ([]pkg.VaultAPIRow, error) {
+			asked = vault
+			return []pkg.VaultAPIRow{}, nil
+		}
+		code := approvednotstarted.Main([]string{
+			"--tasks-dir", filepath.Join(testdataPath(), "vault", "25 Tasks"),
+			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
+			"--json",
+		}, deps)
+		Expect(code).To(Equal(0), "stderr=%s", stderr.String())
+		Expect(asked).To(Equal("private-personal"))
+	})
+
+	It("fails when the registered vault name cannot be resolved", func() {
+		var stdout, stderr bytes.Buffer
+		deps := fixtureDeps()
+		deps.Stdout = &stdout
+		deps.Stderr = &stderr
+		deps.VaultName = func(context.Context, string) (string, error) {
+			return "", fmt.Errorf("no configured vault has that tasks dir")
+		}
+		code := approvednotstarted.Main([]string{
+			"--tasks-dir", filepath.Join(testdataPath(), "vault", "25 Tasks"),
+			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
+			"--json",
+		}, deps)
+		Expect(code).To(Equal(1))
+		Expect(stderr.String()).To(ContainSubstring("cannot resolve vault"))
 	})
 
 	It("refuses a missing --tasks-dir flag with exit 2", func() {

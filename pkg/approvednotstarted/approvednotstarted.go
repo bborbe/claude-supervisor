@@ -62,6 +62,13 @@ type Deps struct {
 	LiveRegistry func(ctx context.Context, registryDir, heartbeatDir string, now time.Time) (fleetboard.Registry, bool)
 	// LoadClaims returns the claim ledger for tasksDir, or ok=false when unreadable.
 	LoadClaims func(tasksDir string) (map[string]any, bool)
+	// VaultName resolves the REGISTERED vault name for the tasks directory.
+	//
+	// The name is not the directory basename: a vault's on-disk directory name
+	// routinely differs from its registered name (`Personal` on disk,
+	// `private-personal` in config), and vault-api filters rows by the registered
+	// name — a basename lookup silently returns zero rows or errors.
+	VaultName func(ctx context.Context, tasksDir string) (string, error)
 	// ListTasks returns the vault's task rows from vault-api. An outage is an
 	// error, never an empty slice.
 	ListTasks func(ctx context.Context, vault string) ([]pkg.VaultAPIRow, error)
@@ -82,6 +89,13 @@ func DefaultDeps() Deps {
 		Stderr:       os.Stderr,
 		LiveRegistry: ReadLiveRegistry,
 		LoadClaims:   loadClaims,
+		VaultName: func(ctx context.Context, tasksDir string) (string, error) {
+			return pkg.StampCheckVaultForTasksDir(
+				ctx,
+				pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)),
+				tasksDir,
+			)
+		},
 		ListTasks: func(ctx context.Context, vault string) ([]pkg.VaultAPIRow, error) {
 			return pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL).ListVault(ctx, "task", vault)
 		},
@@ -158,7 +172,11 @@ func Main(argv []string, deps Deps) int {
 		fmt.Fprintln(stderr, "❌ vault index could not be built")
 		return 1
 	}
-	vault := filepath.Base(filepath.Dir(absTasks))
+	vault, vaultErr := deps.VaultName(ctx, opts.tasksDir)
+	if vaultErr != nil {
+		fmt.Fprintf(stderr, "❌ cannot resolve vault for tasks dir %s: %v\n", opts.tasksDir, vaultErr)
+		return 1
+	}
 	apiRows, listErr := deps.ListTasks(ctx, vault)
 	if listErr != nil {
 		fmt.Fprintf(stderr, "❌ cannot read tasks: %v\n", listErr)
