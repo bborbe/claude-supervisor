@@ -93,6 +93,7 @@ var _ = ginkgo.Describe("VaultAPITaskSource", func() {
 			_, found, err := source.TaskByID(ctx, "/vaults/private-personal", sweepgate.Task{ID: "t1"})
 
 			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 			gomega.Expect(found).To(gomega.BeFalse())
 		})
 
@@ -133,6 +134,28 @@ var _ = ginkgo.Describe("VaultAPITaskSource", func() {
 			gomega.Expect(tasks).To(gomega.BeEmpty())
 		})
 
+		ginkgo.It("reads a row whose fields are absent as zero values", func() {
+			payload = `{"items":[{"id":"t1","title":"Alpha"}]}`
+
+			tasks, err := source.ListTasks(ctx, "/vaults/private-personal")
+
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(tasks).To(gomega.HaveLen(1))
+			gomega.Expect(tasks[0].Name).To(gomega.Equal("Alpha"))
+			gomega.Expect(tasks[0].Status).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].Phase).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].Role).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].Session).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].Goals).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].BlockedBy).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].DeferDate).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].DeclaredWait).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].ProgressHash).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].Met).To(gomega.BeEmpty())
+			gomega.Expect(tasks[0].OperatorFlagged).To(gomega.BeFalse())
+			gomega.Expect(tasks[0].BodyDerived).To(gomega.BeFalse())
+		})
+
 		ginkgo.It("reports an outage as an error, never as no rows", func() {
 			status = http.StatusInternalServerError
 			payload = `{"error":"boom"}`
@@ -140,6 +163,7 @@ var _ = ginkgo.Describe("VaultAPITaskSource", func() {
 			tasks, err := source.ListTasks(ctx, "/vaults/private-personal")
 
 			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 			gomega.Expect(tasks).To(gomega.BeNil())
 		})
 	})
