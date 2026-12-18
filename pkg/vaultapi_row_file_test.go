@@ -22,13 +22,15 @@ func (l rowFileVaultLister) List(context.Context) ([]Vault, error) {
 }
 
 type fakeVaultRowFileLister struct {
-	rows []VaultAPIRow
-	err  error
+	rows   []VaultAPIRow
+	err    error
+	fields []string
 }
 
-func (l fakeVaultRowFileLister) ListVaultFields(
-	context.Context, string, string, []string,
+func (l *fakeVaultRowFileLister) ListVaultFields(
+	_ context.Context, _, _ string, fields []string,
 ) ([]VaultAPIRow, error) {
+	l.fields = fields
 	return l.rows, l.err
 }
 
@@ -38,7 +40,7 @@ var _ = ginkgo.Describe("VaultRowByFile", func() {
 	ginkgo.It("resolves the row whose vault-relative path matches the file", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
-		rows := fakeVaultRowFileLister{rows: []VaultAPIRow{
+		rows := &fakeVaultRowFileLister{rows: []VaultAPIRow{
 			{Title: "Other", Path: "25 Tasks/Other.md", Flag: true},
 			{Title: "My Task", Path: "25 Tasks/My Task.md", Flag: true, FlagSetBy: "operator"},
 		}}
@@ -51,12 +53,15 @@ var _ = ginkgo.Describe("VaultRowByFile", func() {
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(row.Title).To(gomega.Equal("My Task"))
 		gomega.Expect(FlagAdmitsRow(row)).To(gomega.BeTrue())
+		gomega.Expect(rows.fields).To(gomega.Equal(vaultRowFileFields),
+			"the task projection asks for the predicate fields, not the whole 14 MB list")
+		gomega.Expect(rows.fields).To(gomega.ContainElements("stopped", "stop_date", "flag_set_at"))
 	})
 
 	ginkgo.It("falls back to the title when the row carries no path", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
-		rows := fakeVaultRowFileLister{rows: []VaultAPIRow{{Title: "My Task", Flag: true}}}
+		rows := &fakeVaultRowFileLister{rows: []VaultAPIRow{{Title: "My Task", Flag: true}}}
 
 		row, found, err := VaultRowByFile(
 			ctx, rows, lister, "task", filepath.Join(vault, "25 Tasks", "My Task.md"),
@@ -67,12 +72,46 @@ var _ = ginkgo.Describe("VaultRowByFile", func() {
 		gomega.Expect(row.Title).To(gomega.Equal("My Task"))
 	})
 
+	ginkgo.It("keeps the first matching row on duplicate titles", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
+		rows := &fakeVaultRowFileLister{rows: []VaultAPIRow{
+			{Title: "My Task", Flag: true, FlagSetBy: "operator"},
+			{Title: "My Task", Flag: false},
+		}}
+
+		row, found, err := VaultRowByFile(
+			ctx, rows, lister, "task", filepath.Join(vault, "25 Tasks", "My Task.md"),
+		)
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(row.Flag).To(gomega.BeTrue(), "the first match wins")
+	})
+
+	ginkgo.It("cleans a dot-segment or trailing-slash path before matching", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
+		rows := &fakeVaultRowFileLister{rows: []VaultAPIRow{
+			{Title: "My Task", Path: "25 Tasks/My Task.md", Flag: true},
+		}}
+
+		row, found, err := VaultRowByFile(
+			ctx, rows, lister, "task",
+			filepath.Join(vault, "25 Tasks", "..", "25 Tasks", "My Task.md")+string(filepath.Separator),
+		)
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(row.Path).To(gomega.Equal("25 Tasks/My Task.md"))
+	})
+
 	ginkgo.It("reports zero rows as not found, never an error", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
 
 		_, found, err := VaultRowByFile(
-			ctx, fakeVaultRowFileLister{}, lister, "task",
+			ctx, &fakeVaultRowFileLister{}, lister, "task",
 			filepath.Join(vault, "25 Tasks", "Missing.md"),
 		)
 
@@ -85,7 +124,7 @@ var _ = ginkgo.Describe("VaultRowByFile", func() {
 		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
 
 		_, found, err := VaultRowByFile(
-			ctx, fakeVaultRowFileLister{err: ErrVaultAPIUnavailable}, lister, "task",
+			ctx, &fakeVaultRowFileLister{err: ErrVaultAPIUnavailable}, lister, "task",
 			filepath.Join(vault, "25 Tasks", "My Task.md"),
 		)
 
@@ -94,13 +133,25 @@ var _ = ginkgo.Describe("VaultRowByFile", func() {
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("vault-api unavailable")))
 	})
 
+	ginkgo.It("refuses a nil client or a nil lister", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
+		path := filepath.Join(vault, "25 Tasks", "My Task.md")
+
+		_, _, nilClientErr := VaultRowByFile(ctx, nil, lister, "task", path)
+		gomega.Expect(nilClientErr).To(gomega.HaveOccurred())
+
+		_, _, nilListerErr := VaultRowByFile(ctx, &fakeVaultRowFileLister{}, nil, "task", path)
+		gomega.Expect(nilListerErr).To(gomega.HaveOccurred())
+	})
+
 	ginkgo.It("refuses a path no configured vault owns", func() {
 		vault := ginkgo.GinkgoT().TempDir()
 		other := ginkgo.GinkgoT().TempDir()
 		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
 
 		_, _, err := VaultRowByFile(
-			ctx, fakeVaultRowFileLister{}, lister, "task",
+			ctx, &fakeVaultRowFileLister{}, lister, "task",
 			filepath.Join(other, "25 Tasks", "My Task.md"),
 		)
 
