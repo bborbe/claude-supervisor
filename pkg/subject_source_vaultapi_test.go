@@ -26,6 +26,7 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		source     *VaultAPISubjectSource
 		rowStatus  int
 		rowPayload string
+		content    string
 	)
 
 	ginkgo.BeforeEach(func() {
@@ -33,11 +34,12 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		requests = nil
 		rowStatus = http.StatusOK
 		rowPayload = `{"status":"next"}`
+		content = `{"frontmatter":{"status":"in_progress"},"body":"## Goals\n","members":[]}`
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
 			if strings.HasSuffix(r.URL.Path, "/content") {
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"frontmatter":{"status":"in_progress"},"body":"## Goals\n","members":[]}`))
+				_, _ = w.Write([]byte(content))
 				return
 			}
 			w.WriteHeader(rowStatus)
@@ -90,6 +92,26 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(doc.Status).To(gomega.Equal("next"))
 		gomega.Expect(doc.Body).To(gomega.Equal("## Goals\n"))
+	})
+
+	ginkgo.It("carries running state and the exemption reason from the typed row, not the content frontmatter", func() {
+		rowPayload = `{"status":"next","running":false,"running_set":true,"quiet_check_exempt":"wake-counted"}`
+		// The content route's frontmatter disagrees on every typed field; the row
+		// must win because the content map is never read.
+		content = `{"frontmatter":{"status":"in_progress","running":true,"quiet_check_exempt":"from-content"},"body":"## Goals\n","members":[]}`
+
+		doc, found, err := source.Page(
+			ctx,
+			"/vaults/private-personal",
+			"24 Goals/Colliding Goal.md",
+		)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(doc.Status).To(gomega.Equal("next"))
+		gomega.Expect(doc.Running).To(gomega.BeFalse())
+		gomega.Expect(doc.RunningSet).To(gomega.BeTrue())
+		gomega.Expect(doc.QuietCheckExempt).To(gomega.Equal("wake-counted"))
 	})
 
 	ginkgo.It("returns the row read's error rather than an empty document", func() {

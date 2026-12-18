@@ -29,8 +29,8 @@
 // function it called already has a Go implementation:
 //
 //   - `defer-date.py` -> pkg.ParseDeferDate / pkg.DeferState / pkg.Display / pkg.AsNow
-//   - `manager-predispatch` -> sweepgate.SplitFrontmatter / FMScalar /
-//     ResolveSubject / ResolveTracked / BlockerStatuses / ApplyBlockedUpstream.
+//   - `manager-predispatch` -> sweepgate.ResolveSubject / ResolveTracked /
+//     BlockerStatuses / ApplyBlockedUpstream.
 //     Its `vault_root_error` had no Go home and is VaultRootError here.
 //   - `close-worker.py` -> pkg.NewLiveSpawnedWorkers, injected as LiveWorkerReader.
 //
@@ -478,12 +478,7 @@ func exemptionReason(
 		if err != nil || !found {
 			continue
 		}
-		value, ok := doc.Frontmatter[ExemptKey]
-		if !ok {
-			continue
-		}
-		reason := strings.Trim(strings.TrimSpace(fmt.Sprintf("%v", value)), `'"`)
-		if reason != "" {
+		if reason := strings.TrimSpace(doc.QuietCheckExempt); reason != "" {
 			return reason
 		}
 	}
