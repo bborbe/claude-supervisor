@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,6 +115,23 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		gomega.Expect(doc.QuietCheckExempt).To(gomega.Equal("wake-counted"))
 	})
 
+	ginkgo.It("reads a row whose fields are absent as zero values", func() {
+		rowPayload = `{}`
+
+		doc, found, err := source.Page(
+			ctx,
+			"/vaults/private-personal",
+			"24 Goals/Colliding Goal.md",
+		)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(doc.Status).To(gomega.BeEmpty())
+		gomega.Expect(doc.Running).To(gomega.BeFalse())
+		gomega.Expect(doc.RunningSet).To(gomega.BeFalse())
+		gomega.Expect(doc.QuietCheckExempt).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("returns the row read's error rather than an empty document", func() {
 		rowStatus = http.StatusInternalServerError
 		rowPayload = `{"error":"boom"}`
@@ -125,6 +143,7 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		)
 
 		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 		gomega.Expect(found).To(gomega.BeFalse())
 	})
 
