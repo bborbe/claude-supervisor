@@ -1609,7 +1609,12 @@ func mountOpenSurface(
 		AnswerPathCheck: pkg.AnswerPathCheck,
 		Stall:           stalls,
 	})
-	surface := &pkg.OpenSurface{Executor: executor, Vaults: vaults}
+	surface := &pkg.OpenSurface{
+		Executor: executor,
+		Vaults:   vaults,
+		Pages:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		Now:      now,
+	}
 	rosterServer.Open = surface
 	// The REST half of the one open operation; contract: docs/open-endpoint.md.
 	mux.Handle("/api/1.0/open", handler.Open(surface))
