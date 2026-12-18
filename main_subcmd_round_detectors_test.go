@@ -42,6 +42,25 @@ var _ = ginkgo.Describe("round-detectors parity", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		var cases []roundDetectorsCase
 		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+		envKeys := []string{"PROJECTS_DIR", "OPERATOR_ASK_CARD_BIN", "ASK_STUB_MAP", "ASK_SESSION", "ASK_VERDICT"}
+		savedEnv := map[string]*string{}
+		for _, key := range envKeys {
+			if value, ok := os.LookupEnv(key); ok {
+				v := value
+				savedEnv[key] = &v
+			} else {
+				savedEnv[key] = nil
+			}
+		}
+		defer func() {
+			for _, key := range envKeys {
+				if savedEnv[key] == nil {
+					_ = os.Unsetenv(key)
+				} else {
+					_ = os.Setenv(key, *savedEnv[key])
+				}
+			}
+		}()
 		heldOut := 0
 		for _, test := range cases {
 			if test.HeldOut {
@@ -54,16 +73,18 @@ var _ = ginkgo.Describe("round-detectors parity", func() {
 				gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(gomega.Succeed())
 				gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
 			}
-			askPath := filepath.Join(root, "ask.json")
-			askJSON, _ := json.Marshal(test.Ask)
-			gomega.Expect(os.WriteFile(askPath, askJSON, 0o600)).To(gomega.Succeed())
-			stub := filepath.Join(root, "ask_stub.py")
-			stubText := "#!/usr/bin/env python3\nimport json,os,sys\nm=json.load(open(os.environ['ASK_STUB_MAP']))\ns=sys.argv[sys.argv.index('--session')+1]\nv=m.get(s)\nif not v or v=='FAIL': sys.exit(1)\nprint(v)\n"
+			askSession, askVerdict := "", ""
+			for sid, verdict := range test.Ask {
+				askSession, askVerdict = sid, verdict
+			}
+			stub := filepath.Join(root, "ask_stub.sh")
+			stubText := "#!/bin/sh\nsid=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in --session) sid=\"$2\"; shift 2;; *) shift;; esac; done\nif [ -n \"$ASK_SESSION\" ] && [ \"$sid\" != \"$ASK_SESSION\" ]; then exit 1; fi\nif [ -z \"$ASK_VERDICT\" ] || [ \"$ASK_VERDICT\" = FAIL ]; then exit 1; fi\nprintf '%s\\n' \"$ASK_VERDICT\"\n"
 			gomega.Expect(os.WriteFile(stub, []byte(stubText), 0o700)).To(gomega.Succeed())
 			projects := filepath.Join(root, "projects")
 			gomega.Expect(os.Setenv("PROJECTS_DIR", projects)).To(gomega.Succeed())
 			gomega.Expect(os.Setenv("OPERATOR_ASK_CARD_BIN", stub)).To(gomega.Succeed())
-			gomega.Expect(os.Setenv("ASK_STUB_MAP", askPath)).To(gomega.Succeed())
+			gomega.Expect(os.Setenv("ASK_SESSION", askSession)).To(gomega.Succeed())
+			gomega.Expect(os.Setenv("ASK_VERDICT", askVerdict)).To(gomega.Succeed())
 			deps := rounddetectors.DefaultDeps()
 			deps.ResolveMany = func(_ context.Context, titles []string) (map[string]rounddetectors.ManagerResult, error) {
 				if test.ResolveError != nil {

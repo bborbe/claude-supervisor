@@ -29,10 +29,10 @@ func CloserBody(line string) string {
 // LastCloserScan ports closer-gate-lint's single transcript scan. It returns
 // the timestamp, the last `👤 You:` line, the message text, whether a message
 // exists (false for a partial-line salvage), and whether a closer was found.
-func LastCloserScan(path string) (timestamp, youLine, message string, hasMessage, found bool) {
+func LastCloserScan(path string) (timestamp, youLine, message string, hasMessage, found bool, err error) {
 	scan, err := reapcloser.Scan(path, reapcloser.ScanBytes)
 	if err != nil || !scan.Found {
-		return "", "", "", false, false
+		return "", "", "", false, false, err
 	}
-	return scan.Timestamp, scan.YouLine, scan.Message, scan.HasMessage, true
+	return scan.Timestamp, scan.YouLine, scan.Message, scan.HasMessage, true, nil
 }

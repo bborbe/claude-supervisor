@@ -20,6 +20,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg/blockedrowrouting"
 	"github.com/bborbe/claude-supervisor/pkg/closergatelint"
@@ -41,6 +44,7 @@ const helpText = usageLine + "\n" +
 	"  --store STORE        attention store base URL\n" +
 	"  --fixture FIXTURE    read store items from a JSON file\n"
 
+// Ask-card verdicts.
 const (
 	NoCard  = "NO-CARD"
 	Card    = "CARD"
@@ -50,7 +54,6 @@ const (
 var (
 	waitingVerbRE  = regexp.MustCompile(`(?i)^(?:pick\b|review:|approve:|you\s+run:)`)
 	closerPrefixRE = regexp.MustCompile(`(?i)^\s*(?:\*\*)?\s*👤\s*You:\s*(?:\*\*)?`)
-	leadingNoiseRE = regexp.MustCompile(`^[^\w]+`)
 )
 
 // ManagerResult is one title's routing resolution.
@@ -153,7 +156,12 @@ type Row struct {
 func normalizeCloser(text string) string {
 	s := html.UnescapeString(text)
 	s = closerPrefixRE.ReplaceAllString(s, "")
-	return leadingNoiseRE.ReplaceAllString(s, "")
+	runes := []rune(s)
+	i := 0
+	for i < len(runes) && !unicode.IsLetter(runes[i]) && !unicode.IsDigit(runes[i]) && runes[i] != '_' {
+		i++
+	}
+	return string(runes[i:])
 }
 
 func isWaitingAsk(closer string) bool {
@@ -214,7 +222,12 @@ func sessionClosers(document map[string]any, deps Deps) []Row {
 			out = append(out, row)
 			continue
 		}
-		_, youLine, message, hasMessage, found := closergatelint.LastCloserScan(path)
+		_, youLine, message, hasMessage, found, scanErr := closergatelint.LastCloserScan(path)
+		if scanErr != nil {
+			row.Unreadable = "transcript unreadable: " + scanErr.Error()
+			out = append(out, row)
+			continue
+		}
 		if !found {
 			continue
 		}
@@ -319,7 +332,7 @@ func classify(ctx context.Context, rows []Row, managers map[string]ManagerResult
 		resolver := func(ctx context.Context, title string) (escalationmanager.Result, error) {
 			result, ok := managers[title]
 			if !ok {
-				return escalationmanager.Result{}, fmt.Errorf("'%s'", title)
+				return escalationmanager.Result{}, errors.Errorf(ctx, "'%s'", title)
 			}
 			return escalationmanager.Result{Manager: result.Manager, Source: escalationmanager.Source(result.Source)}, nil
 		}
