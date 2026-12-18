@@ -1613,6 +1613,7 @@ func mountOpenSurface(
 		Executor: executor,
 		Vaults:   vaults,
 		Pages:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		Now:      now,
 	}
 	rosterServer.Open = surface
 	// The REST half of the one open operation; contract: docs/open-endpoint.md.

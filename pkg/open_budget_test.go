@@ -17,23 +17,51 @@ import (
 )
 
 // blockingOpenExecutor blocks in OpenRequest until released, so a spec can
-// force the open request past OpenRequestBudget.
+// force the open request past OpenRequestBudget. When ctxErr is non-nil it
+// receives the context's error after release, so a spec can prove whether the
+// background work context survived a caller cancellation.
 type blockingOpenExecutor struct {
 	started chan struct{}
 	release chan struct{}
+	ctxErr  chan error
 }
 
 func (e *blockingOpenExecutor) OpenRequest(
-	_ context.Context,
+	ctx context.Context,
 	_ []OpenRow,
 	_ string,
 ) []OpenVerdict {
 	close(e.started)
 	<-e.release
+	if e.ctxErr != nil {
+		e.ctxErr <- ctx.Err()
+	}
 	return []OpenVerdict{{Branch: OpenBranchCreate, Path: OpenPathHeadless}}
 }
 
 func (e *blockingOpenExecutor) OpenTick(_ context.Context, _ []OpenRow) []OpenVerdict {
+	return nil
+}
+
+// cancelAwareOpenExecutor blocks in OpenRequest until its context is cancelled,
+// so a spec can prove a caller cancellation reaches the executor's context.
+type cancelAwareOpenExecutor struct {
+	started   chan struct{}
+	cancelled chan struct{}
+}
+
+func (e *cancelAwareOpenExecutor) OpenRequest(
+	ctx context.Context,
+	_ []OpenRow,
+	_ string,
+) []OpenVerdict {
+	close(e.started)
+	<-ctx.Done()
+	close(e.cancelled)
+	return []OpenVerdict{}
+}
+
+func (e *cancelAwareOpenExecutor) OpenTick(_ context.Context, _ []OpenRow) []OpenVerdict {
 	return nil
 }
 
@@ -94,6 +122,7 @@ var _ = ginkgo.Describe("OpenSurface request budget", func() {
 		executor := &blockingOpenExecutor{
 			started: make(chan struct{}),
 			release: make(chan struct{}),
+			ctxErr:  make(chan error, 1),
 		}
 		surface := &OpenSurface{
 			Executor: executor,
@@ -117,8 +146,10 @@ var _ = ginkgo.Describe("OpenSurface request budget", func() {
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
+		callerCtx, cancelCaller := context.WithCancel(ctx)
+		defer cancelCaller()
 		start := time.Now()
-		out, err := surface.Serve(ctx, body, "caller-9")
+		out, err := surface.Serve(callerCtx, body, "caller-9")
 		elapsed := time.Since(start)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 2*time.Second))
@@ -143,7 +174,9 @@ var _ = ginkgo.Describe("OpenSurface request budget", func() {
 		gomega.Expect(record.CallerSessionID).To(gomega.Equal("caller-9"))
 		gomega.Expect(record.BudgetMs).To(gomega.Equal(int64(20)))
 
-		// The executor keeps running in the background after the early answer.
+		// The executor keeps running in the background after the early answer,
+		// and a caller that disconnects after the timeout answer does not cancel it.
+		cancelCaller()
 		close(executor.release)
 		gomega.Eventually(func() bool {
 			select {
@@ -153,6 +186,61 @@ var _ = ginkgo.Describe("OpenSurface request budget", func() {
 				return false
 			}
 		}).Should(gomega.BeTrue())
+		var workCtxErr error
+		gomega.Eventually(func() bool {
+			select {
+			case workCtxErr = <-executor.ctxErr:
+				return true
+			default:
+				return false
+			}
+		}).Should(gomega.BeTrue())
+		gomega.Expect(workCtxErr).NotTo(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("stops waiting promptly when the caller cancels before the budget", func() {
+		previous := OpenRequestBudget
+		OpenRequestBudget = 5 * time.Second
+		ginkgo.DeferCleanup(func() { OpenRequestBudget = previous })
+
+		dir := ginkgo.GinkgoT().TempDir()
+		recordPath := filepath.Join(dir, "open-timeouts.jsonl")
+		executor := &cancelAwareOpenExecutor{
+			started:   make(chan struct{}),
+			cancelled: make(chan struct{}),
+		}
+		surface := &OpenSurface{
+			Executor: executor,
+			Vaults: &fakeVaultLister{vaults: []Vault{
+				{Name: "v1", Path: "/tmp/v1"},
+			}},
+			TimeoutRecordPath: recordPath,
+		}
+		body, err := json.Marshal(OpenRequestBody{
+			Rows: []OpenRow{{Kind: OpenKindTask, Vault: "v1", Name: "Slow Task"}},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		callerCtx, cancelCaller := context.WithCancel(context.Background())
+		ginkgo.DeferCleanup(cancelCaller)
+		time.AfterFunc(50*time.Millisecond, cancelCaller)
+
+		start := time.Now()
+		out, err := surface.Serve(callerCtx, body, "caller-9")
+		elapsed := time.Since(start)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 2*time.Second))
+
+		var resp OpenResponseBody
+		gomega.Expect(json.Unmarshal(out, &resp)).To(gomega.Succeed())
+		gomega.Expect(resp.Verdicts).To(gomega.BeEmpty())
+
+		// The executor's context follows the caller's cancellation, so the batch
+		// stops before its next row instead of opening every row.
+		gomega.Eventually(executor.cancelled).Should(gomega.BeClosed())
+		// A cancellation is not a timeout: no failure record is written.
+		_, statErr := os.Stat(recordPath)
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("keeps the timeout answer bounded when the task-identifier lookup is slow", func() {

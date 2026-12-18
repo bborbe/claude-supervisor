@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
+	libtime "github.com/bborbe/time"
 )
 
 // OpenRequestBudget bounds how long the open request faces (open_rows and
@@ -74,6 +76,12 @@ func OpenTimeoutRecordPath(stateDir string) string {
 // per row, writes a failure record naming each task, and lets the executor keep
 // opening the rows on a detached context — the caller receives a verdict inside
 // its own tool-call timeout instead of "The operation timed out.".
+//
+// A caller that cancels before the budget stops the wait at once: the work
+// context follows the caller's cancellation until the budget fires (the
+// executor's disconnect contract stops the batch before its next row), and
+// once the budget expires the caller-cancel hook is disarmed so the background
+// open keeps running.
 func (s *OpenSurface) openWithBudget(
 	ctx context.Context,
 	rows []OpenRow,
@@ -82,20 +90,35 @@ func (s *OpenSurface) openWithBudget(
 	if OpenRequestBudget <= 0 {
 		return s.Executor.OpenRequest(ctx, rows, callerSessionID)
 	}
-	// The executor runs on a detached context so the rows still open in the
-	// daemon after the caller has been answered with the in-progress verdict.
-	workCtx := context.WithoutCancel(ctx)
-	done := make(chan []OpenVerdict, 1)
-	go func() {
-		done <- s.Executor.OpenRequest(workCtx, rows, callerSessionID)
-	}()
-	timer := time.NewTimer(OpenRequestBudget)
-	defer timer.Stop()
-	select {
-	case verdicts := <-done:
-		return verdicts
-	case <-timer.C:
+	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	disarmCallerCancel := context.AfterFunc(ctx, cancelWork)
+	verdicts := make(chan []OpenVerdict, 1)
+	work := run.Func(func(_ context.Context) error {
+		defer cancelWork()
+		verdicts <- s.Executor.OpenRequest(workCtx, rows, callerSessionID)
+		return nil
+	})
+	budget := run.Func(func(runCtx context.Context) error {
+		timer := time.NewTimer(OpenRequestBudget)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			return errOpenRequestBudgetExpired
+		case <-runCtx.Done():
+			return runCtx.Err()
+		}
+	})
+	err := run.CancelOnFirstFinish(ctx, work, budget)
+	switch {
+	case err == nil:
+		return <-verdicts
+	case errors.Is(err, errOpenRequestBudgetExpired):
+		disarmCallerCancel()
 		return s.openTimeoutVerdicts(ctx, rows, callerSessionID)
+	default:
+		// The caller disconnected before the budget: the batch stops before its
+		// next row, and there is no caller left to answer.
+		return []OpenVerdict{}
 	}
 }
 
@@ -107,7 +130,7 @@ func (s *OpenSurface) openTimeoutVerdicts(
 	callerSessionID string,
 ) []OpenVerdict {
 	verdicts := make([]OpenVerdict, 0, len(rows))
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.nowGetter().Now().Time().UTC().Format(time.RFC3339)
 	path := s.openTimeoutRecordPath()
 	// Resolve identifiers once per (kind, vault) inside one bounded lookup, never
 	// per row: the timeout path must not let a slow or large vault-api read blow
@@ -182,6 +205,14 @@ func (s *OpenSurface) timeoutTaskIdentifiers(
 		identifiers[key] = byTitle
 	}
 	return identifiers
+}
+
+// nowGetter returns the injected clock, or a real one when none was supplied.
+func (s *OpenSurface) nowGetter() libtime.CurrentDateTimeGetter {
+	if s.Now == nil {
+		return libtime.NewCurrentDateTime()
+	}
+	return s.Now
 }
 
 // openTimeoutRecordPath resolves the failure record path, honouring an

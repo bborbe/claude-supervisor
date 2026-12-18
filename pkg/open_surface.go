@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 )
 
 // Default script paths: the deployed marketplace clone the running fleet
@@ -53,6 +54,9 @@ type OpenSurface struct {
 	// Pages resolves a timed-out row's task identifier for the failure record.
 	// Nil leaves the record's task_identifier empty; the row key still names it.
 	Pages VaultScopedTaskLister
+	// Now supplies the timestamp written into timeout failure records. Nil
+	// falls back to the wall clock.
+	Now libtime.CurrentDateTimeGetter
 }
 
 // Serve decodes body, validates every row, opens them in request mode and
