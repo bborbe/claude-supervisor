@@ -2,7 +2,7 @@
 """The pod-side half of the operator channel: ask a question or raise a gate, then read the answer back.
 
 A `claude-interactive` pod has no WezTerm pane and no spawning supervisor server, so
-neither existing carrier reaches it. `attention-ask.py` posts questions but cannot post a
+neither existing carrier reaches it. `attention-ask` posts questions but cannot post a
 gate (it refuses the permission class by design — a manager must not post a gate it cannot
 legally answer), and both its delivery routes assume something a pod does not have: a
 `message` answer routes by `SendMessage` to a name resolved from the local
@@ -15,7 +15,7 @@ So this arm does both halves itself: it posts the card, and it polls its own ite
   gate  POST a `permission` card, then BLOCK until a verdict, or the deadline
   poll  GET an item, print one of the three terminals
 
-**Three poll terminals, not two** — inherited from `attention-ask.py` rather than
+**Three poll terminals, not two** — inherited from `attention-ask` rather than
 re-derived, so the two arms cannot drift on what counts as an answer:
 
   OPEN                     still unanswered
@@ -137,7 +137,7 @@ PRODUCER_KIND = "session"
 # the session registry — a never-registered owner and an exited one produce the same
 # signal, so reading either as gone prunes a gate the operator can still answer. Every card
 # this arm posts is answered by the OPERATOR, so the operator's liveness is the honest
-# subject and the pod's is not. `attention-ask.py` reached the same conclusion first and
+# subject and the pod's is not. `attention-ask` reached the same conclusion first and
 # moved its own default to `owner:` (`_producer_or_refuse`); this arm follows it.
 #
 # ⚠️ **`owner:` probes NOTHING, so the card MUST be bounded — hence
@@ -152,7 +152,7 @@ DEFAULT_GATE_TIMEOUT = 900.0
 DEFAULT_GATE_INTERVAL = 2.0
 
 # How long an `owner:`-liveness card stays on the board when the caller sets no
-# `--expires-at`. `attention-ask.py`'s `DEFAULT_ASK_TTL_HOURS` is the precedent: a question
+# `--expires-at`. `attention-ask`'s `DEFAULT_ASK_TTL_HOURS` is the precedent: a question
 # the operator answers after the poster has gone. The `gate` arm does NOT use this — it
 # bounds its own card by its wait window, the deadline it actually observes.
 DEFAULT_ASK_TTL_HOURS = 24.0
@@ -221,7 +221,7 @@ def build_options(labels, recommended):
 def _validated_expires_at(raw):
     """The caller's `--expires-at`, refused when it cannot be a usable deadline.
 
-    ⚠️ Mirrors `attention-ask.py`'s validator rather than re-deriving the rule, so the two
+    ⚠️ Mirrors `attention-ask`'s validator rather than re-deriving the rule, so the two
     arms cannot drift on what counts as a deadline. The already-past case is the one that
     matters: the store removes an expired item on its first read, so a past deadline
     recreates this change's own defect — a card accepted with a 201 and gone before
@@ -414,7 +414,7 @@ def render_poll(item, out):
     described = describe_answer(item)
     # `classify` returns (verdict, reason) — unpack it, never compare the tuple.
     classified, _reason = attribution.classify(item)
-    # ⚠️ **Keyed on `state`, the same guard `attention-ask.py`'s `cmd_poll` took on
+    # ⚠️ **Keyed on `state`, the same guard `attention-ask`'s `cmd_poll` took on
     # 2026-10-28.** `OPEN` is the one terminal that means "still unanswered", and
     # this is the only branch where the pod arm can print it for a non-permission
     # card — so printing it for a record that has left `open` makes a reap read
@@ -428,7 +428,7 @@ def render_poll(item, out):
     # below.
     #
     # ⚠️ **That does NOT restore a reap/acknowledgement distinction in this arm,
-    # and this comment must not claim one.** `attention-ask.py` separates the two
+    # and this comment must not claim one.** `attention-ask` separates the two
     # with its `ANSWERED_BY:` line; `render_poll` prints no such line, so an
     # acknowledgement (`closed` + `answered_by`, no `answered_at`) classifies
     # `UNATTRIBUTED` and renders byte-identically to a reap here — measured
@@ -591,7 +591,7 @@ def main(argv=None):
     #
     # ⚠️ **This default is a REVERSAL, and the reasoning it replaces is kept here because
     # it was plausible and wrong.** It read: "`session:` is kept HERE while
-    # `attention-ask.py` moved its default to `owner:` — a pod's `gate` blocks on its own
+    # `attention-ask` moved its default to `owner:` — a pod's `gate` blocks on its own
     # item, so the pod is alive for as long as the gate matters and its exit makes the gate
     # moot: that is exactly what `session:` expresses." Every clause of that is true about
     # the pod and false about the store: the store never observes the pod, so it can never

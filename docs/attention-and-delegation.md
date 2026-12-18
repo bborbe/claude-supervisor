@@ -30,7 +30,7 @@ The test the **manager** applies when it finds operator work inside a row it dri
 
 | Shape | When | Created by | Example |
 |---|---|---|---|
-| **Attention card** | one answer, ~2 min, no artifact to cite later | `scripts/attention-ask.py post` | approve a merge window; pick between two named options |
+| **Attention card** | one answer, ~2 min, no artifact to cite later | `attention-ask post` | approve a merge window; pick between two named options |
 | **`role: human` row** | more than one answer, longer than ~2 min, **or** leaves an artifact (account, credential, registration, document) | a new task with `role: human`, listed in the agent row's `blocked_by` | Billomat re-registration; creating the Discord app |
 | **`role: agent` row** | the remainder an agent finishes with commands | already exists — the row the manager drives | the invoice routing; the TeamVault wiring |
 | **`phase: human_review`** on the row itself | the row's own work is finished and only the operator's verdict on the result is left | the worker's `/vault-cli:complete-task` (see below) — never a card, never a new row | a finished PR the operator decides to merge or send back |
@@ -82,7 +82,7 @@ The review task lands at `phase: todo` like any new task. That is correct: the o
 
 | Channel | Use when | Never use for |
 |---|---|---|
-| **Board card** (`attention-ask.py post`) | an attention-sized question (§ 4) the operator must answer; a permission or plan gate | work longer than one answer, or that leaves an artifact — that is a row |
+| **Board card** (`attention-ask post`) | an attention-sized question (§ 4) the operator must answer; a permission or plan gate | work longer than one answer, or that leaves an artifact — that is a row |
 | **Human task row** (`role: human`) | operator work that fails the size test | a yes/no the operator could click in seconds — it would sit in the task list for a week |
 | **Jump link** (`/supervisor:jump <pane>`) | taking the operator to a live pane holding a modal or wizard only they can drive | deciding anything — it only moves focus |
 | **Voice** (`mcp__tts__say`) | announcing a card the operator must act on now | asking anything by itself — every voiced ask is also a card ([`voice-asks.md`](voice-asks.md)) |
@@ -95,7 +95,7 @@ Each shape closes on evidence a **named** producer creates; no shape closes on a
 
 | Shape | Who produces the closing evidence | What it cites |
 |---|---|---|
-| Attention card | the operator's answer | the card's item id and answered option (`attention-ask.py poll` → `ANSWERED`) |
+| Attention card | the operator's answer | the card's item id and answered option (`attention-ask poll` → `ANSWERED`) |
 | `role: human` row | the operator, in their own session | the artifact its Success Criteria name (account id, TeamVault entry name, document path) |
 | `role: agent` row | the agent | its own probes, plus the `completed` status of any human row split out of it |
 

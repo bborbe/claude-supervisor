@@ -390,8 +390,7 @@ const readinessBelowBarStrict = "- score < 7: post the card, then STOP. Do NOT r
 	"requires.\n\n" +
 	"Post the card with exactly this command, substituting the row's slug and the score " +
 	"and gaps the probe named:\n" +
-	"  python3 ~/.claude/plugins/marketplaces/claude-supervisor/scripts/attention-ask.py " +
-	"post --dedup-key readiness-<row-slug> --payload '<score>/10 — <gaps>'\n\n"
+	"  attention-ask post --dedup-key readiness-<row-slug> --payload '<score>/10 — <gaps>'\n\n"
 
 // readinessBelowBarFlagged is the below-the-bar arm for an OPERATOR-FLAGGED row:
 // carry the gaps as the first step and run the command.

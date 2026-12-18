@@ -100,7 +100,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
    ```bash
    STATE_DIR="${XDG_STATE_HOME:-$HOME/.claude/state}/flagged-drive"
    mkdir -p "$STATE_DIR"
-   claude-wrapper flagged-blockers act --state-dir "$STATE_DIR" --attention-ask "$P/attention-ask.py"
+   claude-wrapper flagged-blockers act --state-dir "$STATE_DIR" --attention-ask "$P/attention-ask"
    ```
 
    Every card this step posted is stored as `<stem>.item` beside the plan it was posted from
@@ -208,7 +208,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
        [ -n "$name" ] || continue
        MARK="$STATE_DIR/check-$(printf '%s|%s' "$vault" "$name" | shasum -a 256 | cut -c1-16).seen"
        if [ -f "$MARK" ]; then
-         OUT=$(python3 "$P/attention-ask.py" post --producer-kind manager \
+         OUT=$(attention-ask post --producer-kind manager \
            --dedup-key "flagged-check-row:$(printf '%s|%s' "$vault" "$name" | shasum -a 256 | cut -c1-16)" \
            --payload "$name — check: $why. This row has been unresolved for two rounds; read it by hand and resolve it." \
            --risk routine)
@@ -260,7 +260,7 @@ fields = [r["dedup_key"], r["liveness_ref"], r["recommend"], r["payload"],
 sys.stdout.write("\0".join(fields) + "\0")')
      STEM="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16)"
      [ -f "$STEM.acted" ] && continue
-     OUT=$(python3 "$P/attention-ask.py" post \
+     OUT=$(attention-ask post \
        --producer-kind manager \
        --dedup-key "$KEY" \
        --payload "$PAY" \

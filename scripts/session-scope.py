@@ -150,7 +150,7 @@ FLEET_BRANCH = "fleet"
 def _worker_manager_dir():
     """The registration store `fleet-register.py` writes — the fleet tier's only identity.
 
-    ⚠️ **The same two overrides its writer reads** — `attention-ask.py`'s
+    ⚠️ **The same two overrides its writer reads** — `attention-ask`'s
     `_worker_manager_dir()` carries the same warning: a writer pointed at one
     directory while a reader reads another is a silent no-op, and the scripted E2E
     drives this path through `SUPERVISOR_WORKER_MANAGER_DIR`.
@@ -164,7 +164,7 @@ def _worker_manager_dir():
 def fleet_manager_sid():
     """The registered Fleet Manager session id, or `""`.
 
-    ⚠️ **The latest `resolved_at` wins**, exactly as `attention-ask.py`'s
+    ⚠️ **The latest `resolved_at` wins**, exactly as `attention-ask`'s
     `_fleet_manager_sid()` reads the same store — so exactly one session is the
     fleet manager at a time and a stale registration never inherits its scope.
     A different rule here would give every session that has ever been registered

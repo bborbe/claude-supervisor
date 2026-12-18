@@ -90,7 +90,7 @@ an older daemon.
    mkdir -p "$STATE_DIR"
    ITEM_FILE="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16).item"
    if [ -f "$ITEM_FILE" ] && \
-      python3 "$P/attention-ask.py" poll "$(cat "$ITEM_FILE")" 2>/dev/null | grep -q '^ANSWERED:'; then
+      attention-ask poll "$(cat "$ITEM_FILE")" 2>/dev/null | grep -q '^ANSWERED:'; then
      printf 'flagged card: set already answered (%s)\n' "$(cat "$ITEM_FILE")"
      exit 0
    fi
@@ -100,7 +100,7 @@ an older daemon.
    `ANSWERED_AT:` lines under an accepted answer, so a bare `^ANSWERED` also matches them — but
    more importantly the loose form reads a `DECLINED` / `HIDDEN` / `NOT_OPERATOR_ANSWERED:` result
    as an answer and silently never re-asks. Only the `ANSWERED:` terminal releases the gate
-   (`scripts/attention-ask.py` lines 17–26); every other terminal leaves it un-released.
+   (the attention-ask terminal tokens); every other terminal leaves it un-released.
 
    ⚠️ **The key is the SET, so an approval that opens a row shrinks the set and mints a new key**
    — the next round cards whatever is left. A dismissed or declined batch keeps its key and
@@ -115,7 +115,7 @@ an older daemon.
      TASK_ARGS+=(--task "$title")
    done < <(cut -d'|' -f3 /tmp/flagged-approval-rows.txt)
 
-   OUT=$(python3 "$P/attention-ask.py" post-batch \
+   OUT=$(attention-ask post-batch \
      --producer-kind manager \
      --dedup-key "$KEY" \
      "${TASK_ARGS[@]}" \
@@ -130,7 +130,7 @@ an older daemon.
 
    ⚠️ **One `--task` per row — it is `action="append"`, not a list argument.** Passing the rows
    joined by newlines as a single `--task` builds one entry containing every name, which breaks
-   `post-batch`'s count and numbering; the loop above is the contract (`attention-ask.py:1531`).
+   `post-batch`'s count and numbering; the loop above is the contract.
    ⚠️ **Name every row in its own words** — `cut -f3` keeps the page title; never summarise a
    name away. ⚠️ **`--producer-kind manager`, and no `--liveness-ref` override** — the batch is the
    fleet's own ask, not a relay of a worker's question, so the default `owner:<this session>` is
