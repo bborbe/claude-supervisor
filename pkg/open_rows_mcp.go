@@ -39,7 +39,9 @@ func openToolDefinitions() []any {
 				"headless, a human opens in the Direct window, and a goal or topic manager "+
 				"opens in the Managers window. Returns one verdict per row in request order, "+
 				"identical to `POST /api/1.0/open`, and runs the answer-path probe for this "+
-				"session before any headless spawn.",
+				"session before any headless spawn. Answers within the request budget (45 s) "+
+				"with an `in-progress` verdict per row instead of letting the tool call time out; "+
+				"the daemon keeps opening those rows in the background and writes a failure record.",
 			map[string]any{
 				"rows": map[string]any{
 					"type":        "array",
