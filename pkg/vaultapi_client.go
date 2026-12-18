@@ -287,11 +287,11 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
-	// Topics is the page's `topics:` list, served by vault-api on the GoalItem
-	// projection since v0.82.0 (`TopicItem` carries no `Topics` field). A
-	// `[[wikilink]]` entry keeps its brackets, like Goals. Before it existed the
-	// defer-teardown path read the page's frontmatter map for `topics:` — the
-	// last untyped read on that path.
+	// Topics is the page's `topics:` list, served by vault-api on the TaskItem
+	// projection since v0.86.0 and the GoalItem projection since v0.82.0
+	// (`TopicItem` carries no `Topics` field). A `[[wikilink]]` entry keeps its
+	// brackets, like Goals. Before it existed the defer-teardown path read the
+	// page's frontmatter map for `topics:` — the last untyped read on that path.
 	Topics []string `json:"topics"`
 	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
 	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
