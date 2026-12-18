@@ -29,11 +29,24 @@ func openQueueDeps() openqueue.MainDeps {
 		Inputs: openqueue.Inputs{
 			Approved:     openQueueApproved,
 			Rows:         openQueueRows,
+			VaultName:    openQueueVaultName,
 			Capacity:     openQueueCapacity,
 			Stopped:      openQueueStopped,
 			DeclaredWait: openQueueDeclaredWait,
 		},
 	}
+}
+
+// openQueueVaultName resolves the configured vault whose root owns vaultRoot, so
+// the rows read is keyed by the vault's configured name, never the directory
+// basename.
+func openQueueVaultName(ctx context.Context, vaultRoot string) (string, error) {
+	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	vault, err := pkg.VaultForPath(ctx, pkg.NewVaultAPILister(client), vaultRoot)
+	if err != nil {
+		return "", err
+	}
+	return vault.Name, nil
 }
 
 // openQueueRows reads one vault's typed vault-api rows for the collect: the task
@@ -45,8 +58,8 @@ func openQueueRows(ctx context.Context, vault string) (openqueue.VaultRows, erro
 		"vault", "path", "title", "status", "phase", "phase_raw", "phase_set",
 		"flag", "flag_set_by", "flag_set_at", "stopped", "stop_date",
 		"approved_at", "defer_date", "defer_date_raw", "defer_date_invalid",
-		"blocked_by", "blocked_by_scalar", "goals", "managed_by",
-		"claude_session_id", "metrics_sessions", "priority",
+		"blocked_by", "blocked_by_scalar", "blocked_by_raw", "goals", "managed_by",
+		"claude_session_id", "metrics_sessions", "priority", "priority_set",
 	})
 	if err != nil {
 		return rows, err

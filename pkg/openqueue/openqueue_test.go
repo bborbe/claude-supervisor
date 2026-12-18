@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,8 +89,15 @@ func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 		Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
 			return payload, nil
 		},
-		Rows: func(context.Context, string) (openqueue.VaultRows, error) {
-			return fixtureVaultRows(filepath.Dir(tasksDir)), nil
+		Rows: func(_ context.Context, vault string) (openqueue.VaultRows, error) {
+			root := filepath.Dir(tasksDir)
+			if vault != filepath.Base(root) {
+				return openqueue.VaultRows{}, stderrors.New("unexpected vault key " + vault)
+			}
+			return fixtureVaultRows(root), nil
+		},
+		VaultName: func(_ context.Context, vaultRoot string) (string, error) {
+			return filepath.Base(vaultRoot), nil
 		},
 		Capacity: func(context.Context) (int, *int, bool) {
 			target := 3
@@ -119,7 +127,6 @@ func collectFixture(payload openqueue.ApprovedPayload) ([]openqueue.Row, []openq
 	inputs := fixtureInputs(payload)
 	rows, skipped, err := openqueue.Collect(context.Background(), tasksDir, openqueue.CollectDeps{
 		Today:  fixtureNow(),
-		Rows:   inputs.Rows,
 		Stderr: &stderr,
 		Inputs: inputs,
 	})
@@ -348,6 +355,44 @@ var _ = ginkgo.Describe("open-queue pure helpers", func() {
 			pkg.VaultAPIRow{BlockedByScalar: true}, statuses)
 		gomega.Expect(unparsed.Blocked).To(gomega.BeTrue())
 		gomega.Expect(unparsed.Unmet).To(gomega.Equal([]string{"<unparsed blocked_by entry>"}))
+
+		// A legacy scalar carrying a wikilink resolves its blocker like the list
+		// shape: a completed blocker meets it, an open one does not.
+		scalarMet := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedByScalar: true, BlockedByRaw: "[[Done Blocker]]"}, statuses)
+		gomega.Expect(scalarMet.Blocked).To(gomega.BeFalse())
+		gomega.Expect(scalarMet.Entries).To(gomega.Equal([]string{"Done Blocker"}))
+		scalarUnmet := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedByScalar: true, BlockedByRaw: "[[Open Blocker]]"}, statuses)
+		gomega.Expect(scalarUnmet.Blocked).To(gomega.BeTrue())
+		gomega.Expect(scalarUnmet.Unmet).To(gomega.Equal([]string{"Open Blocker"}))
+	})
+
+	ginkgo.It("reads an explicit priority: 0 as a priority, not as absent", func() {
+		rows, skipped, err := openqueue.Collect(context.Background(), tasksDir, openqueue.CollectDeps{
+			Today: fixtureNow(),
+			Inputs: openqueue.Inputs{
+				Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
+					return openqueue.ApprovedPayload{Rows: []openqueue.ApprovedEntry{
+						{Name: "Zero Priority", AgeSeconds: 60},
+					}}, nil
+				},
+				Rows: func(context.Context, string) (openqueue.VaultRows, error) {
+					return openqueue.VaultRows{Tasks: []pkg.VaultAPIRow{{
+						Title: "Zero Priority", Path: "25 Tasks/Zero Priority.md",
+						Status: "in_progress", Flag: true, FlagSetBy: "operator",
+						Priority: 0, PrioritySet: true,
+					}}}, nil
+				},
+				VaultName: func(context.Context, string) (string, error) { return "vault", nil },
+			},
+		})
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(skipped).To(gomega.BeEmpty())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Priority).NotTo(gomega.BeNil(), "priority: 0 is a value")
+		gomega.Expect(*rows[0].Priority).To(gomega.Equal(0))
 	})
 
 	ginkgo.It("reports blocked from the declaration alone when no statuses are given", func() {
@@ -441,13 +486,16 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 			Rows: func(_ context.Context, vault string) (openqueue.VaultRows, error) {
 				return fixtureVaultRows(filepath.Join(root, vault)), nil
 			},
+			VaultName: func(_ context.Context, vaultRoot string) (string, error) {
+				return filepath.Base(vaultRoot), nil
+			},
 			Stopped: func(vault, subject, branch string) bool {
 				return managerliveness.SubjectStopped(vault, subject, branch)
 			},
 			AttentionDir: attention,
 		}
 		rowsA, skippedA, err := openqueue.Collect(context.Background(), filepath.Join(vaultA, "25 Tasks"),
-			openqueue.CollectDeps{Today: fixtureNow(), Rows: inputs.Rows, Inputs: inputs})
+			openqueue.CollectDeps{Today: fixtureNow(), Inputs: inputs})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(rowsA).To(gomega.BeEmpty())
 		gomega.Expect(skippedA).To(gomega.Equal([]openqueue.Skipped{
@@ -455,7 +503,7 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 		}))
 
 		rowsB, skippedB, err := openqueue.Collect(context.Background(), filepath.Join(vaultB, "25 Tasks"),
-			openqueue.CollectDeps{Today: fixtureNow(), Rows: inputs.Rows, Inputs: inputs})
+			openqueue.CollectDeps{Today: fixtureNow(), Inputs: inputs})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(rowsB).To(gomega.HaveLen(1))
 		gomega.Expect(rowsB[0].Name).To(gomega.Equal("Shared Title"))
@@ -527,8 +575,11 @@ func fixtureRow(rel, text string) pkg.VaultAPIRow {
 			row.Phase = value
 			row.PhaseSet = true
 		case "priority":
-			if n, err := strconv.Atoi(value); err == nil {
-				row.Priority = n
+			if rawValue != "" && rawValue != "null" && rawValue != "~" {
+				row.PrioritySet = true
+				if n, err := strconv.Atoi(value); err == nil {
+					row.Priority = n
+				}
 			}
 		case "flag":
 			row.Flag = value == "true" || value == "yes"
@@ -568,6 +619,7 @@ func fixtureRow(rel, text string) pkg.VaultAPIRow {
 				row.BlockedBy = fixtureListValue(lines, i, rawValue)
 			} else {
 				row.BlockedByScalar = true
+				row.BlockedByRaw = value
 			}
 		case "metrics_sessions":
 			for _, next := range lines[i+1:] {
