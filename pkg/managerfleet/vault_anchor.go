@@ -6,6 +6,7 @@ package managerfleet
 
 import (
 	"context"
+	stderrors "errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -60,17 +61,40 @@ type anchorRow struct {
 	running    bool
 	runningSet bool
 	deferDate  string
+	cardID     string
+	// legacy reports that the row came from the fallback projection, which does
+	// not serve `card_id` (any kind) and `running_set` (task). Open and
+	// GateUncarded then read those two signals from the record endpoint's typed
+	// fields so the close path answers as it did before the row projection
+	// carried them.
+	legacy bool
 }
 
 // anchorFieldsByKind is the projection load() asks vault-api for, per kind.
 // Every field the anchor reads must be named here — a projected row carries only
 // the fields requested, and a missing field arrives empty with no error.
 //
-// ⚠️ `running_set` is served on the goal and topic projections only: vault-api's
-// TaskItem carries `running` and no `running_set`, so requesting it for the task
-// kind would 400 `unknown_field` and load() would drop every task row. A task's
-// absent-vs-false distinction comes from the page frontmatter instead (see Open).
+// `running_set` is served on all three projections since vault-api v0.84.0 and
+// `card_id` since PR #189. A vault-api older than that answers 400
+// `unknown_field` for a field it does not serve, so load() retries with
+// anchorFieldsLegacyByKind and keeps working until the build is upgraded. Only
+// that refusal retries: any other error is a fault and stays a failed read.
 var anchorFieldsByKind = map[string][]string{
+	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+}
+
+// anchorFieldsLegacyByKind is the fallback projection for a vault-api that
+// answers 400 unknown_field for a newer field. It drops `running_set` for task
+// (served since v0.84.0) and `card_id` for every kind (served since PR #189);
+// goal/topic keep `running_set`, which predates both. Rows read through this
+// projection are marked legacy: Open reads a task's running state from the
+// record endpoint's typed `Running`, and GateUncarded reads `card_id` from its
+// typed `CardID`, so the close path keeps the answers it gave before the row
+// projection carried those fields instead of refusing closes it previously
+// allowed.
+var anchorFieldsLegacyByKind = map[string][]string{
 	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
 	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
 	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
@@ -95,8 +119,8 @@ type VaultAnchor struct {
 //
 // `complete` false means a read failed: the search proved nothing, which is NOT
 // the same as "nothing anchors it" and must read as `task-unresolved`.
-func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
-	a.load()
+func (a *VaultAnchor) Sessions(ctx context.Context) (map[string]bool, bool) {
+	a.load(ctx)
 	carried := make(map[string]bool, len(a.rows))
 	for sessionID := range a.rows {
 		carried[sessionID] = true
@@ -114,14 +138,16 @@ func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
 // refuse a goal the operator parked on `hold` — whose session must not keep a slot.
 //
 // The page's `running` field is the only stand-down signal: an absent `running`
-// is never a stand-down. A goal or topic row carries the absent-vs-false
-// distinction in its `running_set` projection; a task row does not, so its page
-// frontmatter is read here.
+// is never a stand-down. Every kind's row carries the absent-vs-false distinction
+// in its `running_set` projection.
 func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
-	a.load()
+	a.load(ctx)
 	row, ok := a.rows[sessionID]
 	if !ok {
-		return false
+		// A load that could not read every kind cannot prove the session is
+		// unanchored: fail CLOSED and refuse the close rather than read an
+		// unreadable index as terminal.
+		return !a.complete
 	}
 	terminal := taskTerminal
 	if row.kind != "task" {
@@ -130,16 +156,23 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	if terminal[strings.ToLower(strings.TrimSpace(row.status))] {
 		return false
 	}
-	if row.kind == "task" {
+	running, runningSet := row.running, row.runningSet
+	if row.kind == "task" && row.legacy {
+		// The legacy task projection does not serve running_set, so the
+		// absent-vs-false distinction comes from the record endpoint's typed
+		// Running, as it did before the row projection carried running_set.
 		page, err := a.Client.Page(ctx, row.kind, row.id, row.vault)
 		if err != nil {
 			// Cannot tell whether the task is non-terminal: fail CLOSED and refuse
 			// the close rather than read an unreadable page as terminal.
 			return true
 		}
-		row.running, row.runningSet = frontmatterRunning(page.Frontmatter)
+		running, runningSet = false, false
+		if page.Running != nil {
+			running, runningSet = *page.Running, true
+		}
 	}
-	if row.runningSet && !row.running {
+	if runningSet && !running {
 		// The operator's own stand-down.
 		return false
 	}
@@ -148,34 +181,6 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 		return false
 	}
 	return true
-}
-
-// frontmatterRunning reads a page's `running` value, reporting whether the page
-// carries a parseable one at all. An absent or unparseable `running` is never a
-// stand-down.
-func frontmatterRunning(frontmatter map[string]any) (bool, bool) {
-	raw, ok := frontmatter["running"]
-	if !ok {
-		return false, false
-	}
-	switch typed := raw.(type) {
-	case bool:
-		return typed, true
-	case int:
-		return typed != 0, true
-	case int64:
-		return typed != 0, true
-	case float64:
-		return typed != 0, true
-	case string:
-		switch strings.ToLower(strings.TrimSpace(typed)) {
-		case "true", "yes", "1":
-			return true, true
-		case "false", "no", "0":
-			return false, true
-		}
-	}
-	return false, false
 }
 
 // now is the clock the defer comparison uses.
@@ -192,7 +197,7 @@ func (a *VaultAnchor) now() time.Time {
 // through to the generic `task-not-terminal` refusal. That still refuses; it is
 // only less specific, and inventing a gate would refuse a task that has none.
 func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
-	a.load()
+	a.load(ctx)
 	row, ok := a.rows[sessionID]
 	if !ok || row.kind == "" {
 		return false
@@ -204,25 +209,45 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	if !GateDeclared(page.Body) {
 		return false
 	}
-	return !CardRecorded(page.Frontmatter, page.Body)
+	cardID := row.cardID
+	if row.legacy && cardID == "" {
+		// The legacy projection does not serve card_id; the record endpoint's
+		// typed CardID is the same page frontmatter the row would have carried.
+		cardID = page.CardID
+	}
+	return !CardRecorded(cardID, page.Body)
 }
 
 // load reads the row index once.
-func (a *VaultAnchor) load() {
+func (a *VaultAnchor) load(ctx context.Context) {
 	a.once.Do(func() {
 		a.rows = map[string]anchorRow{}
 		if a.Client == nil {
 			return
 		}
 		complete := true
+		// The row index is cached for the anchor's lifetime, so the read must
+		// not inherit the first caller's cancellation: one cancelled request
+		// would poison the cache for every later close. WithoutCancel keeps the
+		// caller's values and drops only its cancellation.
+		loadCtx := context.WithoutCancel(ctx)
 		for _, kind := range anchorKinds {
-			// A background context is deliberate: load() is called from the three
-			// interface methods, which do not all carry one, and the reads are
-			// bounded by the client's own timeout.
-			rows, err := a.Client.ListFields(context.Background(), kind, anchorFieldsByKind[kind])
+			rows, err := a.Client.ListFields(loadCtx, kind, anchorFieldsByKind[kind])
+			legacy := false
 			if err != nil {
-				complete = false
-				continue
+				// Only an older vault-api refusing a newer projection field
+				// (400 unknown_field) retries with the legacy projection; any
+				// other failure is a fault and must stay a failed read.
+				if !stderrors.Is(err, pkg.ErrVaultAPIUnknownField) {
+					complete = false
+					continue
+				}
+				rows, err = a.Client.ListFields(loadCtx, kind, anchorFieldsLegacyByKind[kind])
+				if err != nil {
+					complete = false
+					continue
+				}
+				legacy = true
 			}
 			for _, row := range rows {
 				if row.SessionID == "" {
@@ -236,6 +261,8 @@ func (a *VaultAnchor) load() {
 					running:    row.Running,
 					runningSet: row.RunningSet,
 					deferDate:  row.DeferDate,
+					cardID:     row.CardID,
+					legacy:     legacy,
 				}
 			}
 		}
@@ -306,9 +333,9 @@ func GateDeclared(body string) bool {
 }
 
 // CardRecorded is `card_recorded()`: a card id by either convention — the
-// frontmatter key, or a 32-hex token in the body's last progress line.
-func CardRecorded(frontmatter map[string]any, body string) bool {
-	if id, ok := frontmatter["card_id"].(string); ok && strings.TrimSpace(id) != "" {
+// typed `card_id` field, or a 32-hex token in the body's last progress line.
+func CardRecorded(cardID, body string) bool {
+	if strings.TrimSpace(cardID) != "" {
 		return true
 	}
 	tail := LastProgressLine(body)

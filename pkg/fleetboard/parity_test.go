@@ -158,8 +158,8 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
 		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
 		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
-		// An empty PATH makes the wezterm exec fail deterministically.
-		t.Setenv("PATH", "/nonexistent-fleetboard")
+		// An unreachable wrapper makes the pane-list read fail deterministically.
+		t.Setenv("SUPERVISOR_WRAPPER_URL", "http://127.0.0.1:1")
 
 		var out, errBuf bytes.Buffer
 		ctx := context.Background()
@@ -170,7 +170,7 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 			&out, &errBuf,
 		)).To(gomega.Succeed())
 
-		gomega.Expect(errBuf.String()).To(gomega.ContainSubstring("`wezterm cli list` unreadable"))
+		gomega.Expect(errBuf.String()).To(gomega.ContainSubstring("`pane list` unreadable"))
 
 		var got map[string]any
 		gomega.Expect(json.Unmarshal(out.Bytes(), &got)).To(gomega.Succeed())

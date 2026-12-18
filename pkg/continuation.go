@@ -8,11 +8,8 @@ import (
 	"bufio"
 	"context"
 	"log"
-	"os"
 	"regexp"
 	"strings"
-
-	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // continuationLimit is how many consecutive continuations a session may take with
@@ -226,33 +223,4 @@ func (c *child) rowProgress(ctx context.Context) string {
 		return ""
 	}
 	return task.Progress
-}
-
-// progressReadingFor returns the page's progress fingerprint — the same pair the
-// stall clock and the resume cap key on, so all three agree about what "progress"
-// means.
-func progressReadingFor(path string) string {
-	body, err := readPageBody(path)
-	if err != nil {
-		return ""
-	}
-	return sweepgate.ProgressHash(body) + "|" + sweepgate.CheckboxCount(body, "")
-}
-
-// readPageBody returns the file's text after its frontmatter block.
-func readPageBody(path string) (string, error) {
-	content, err := os.ReadFile(path) // #nosec G304 -- path comes from the task resolver
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(string(content), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return string(content), nil
-	}
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			return strings.Join(lines[i+1:], "\n"), nil
-		}
-	}
-	return string(content), nil
 }

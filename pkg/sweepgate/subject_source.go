@@ -49,11 +49,12 @@ type SubjectSource interface {
 	// Page returns one goal or topic page as the typed document the index serves.
 	// found is false when the vault has no such page.
 	//
-	// It carries `frontmatter`, `body` and — for a topic — the `members` its
-	// `## Goals` section declares, parsed by the index. That is a parse removed as
-	// well as a disk read removed: the caller no longer splits the fence, and the
-	// three shapes the vault writes (a wikilink bullet, a plain scalar, a nested
-	// item that declares a task directly) are normalised in one place rather than
+	// It carries the typed `status` the index projects, the `body` and — for a
+	// topic — the `members` its `## Goals` section declares, parsed by the index.
+	// That is a parse removed as well as a disk read removed: the caller no longer
+	// splits the fence or reads a frontmatter map for the status, and the three
+	// shapes the vault writes (a wikilink bullet, a plain scalar, a nested item
+	// that declares a task directly) are normalised in one place rather than
 	// re-parsed here.
 	//
 	// ⚠️ A page that does not exist is found=false, NOT an error. A missing page is
@@ -65,8 +66,21 @@ type SubjectSource interface {
 
 // PageDocument is one goal or topic page as the index serves it.
 type PageDocument struct {
-	// Frontmatter is the page's own parsed keys.
-	Frontmatter map[string]any
+	// Status is the page's `status:` scalar, typed by the index.
+	//
+	// It is a field of its own rather than a frontmatter-map lookup so a goal row
+	// renders its status without this package parsing the page's keys.
+	Status string
+	// Running is the page's `running:` value, typed by the index.
+	Running bool
+	// RunningSet reports whether the page carries a `running` key at all, so an
+	// explicit `running: false` — a deliberate stand-down — stays distinguishable
+	// from a page that never carried the key.
+	RunningSet bool
+	// QuietCheckExempt is the page's `quiet_check_exempt` reason — present when
+	// managerquiet exempts the subject from the quiet stand-down check, empty when
+	// the page carries no marker.
+	QuietCheckExempt string
 	// Body is the markdown after the closing `---` fence, starting at the page's
 	// first non-frontmatter line — the shape `taskBody` gives a task.
 	Body string

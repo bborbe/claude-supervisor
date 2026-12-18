@@ -36,7 +36,7 @@ Usage:
 A task reap is decided from three disk facts on the task file; a manager reap is decided
 from a page that carries no task file at all, and its line names the subject's status, the
 recorded `manager_session_id` and the liveness verdict — the three reads it was decided
-from (`scripts/subject-reap.py` is the caller that produces them). Sharing the file keeps
+from (`claude-wrapper subject-reap` is the caller that produces them). Sharing the file keeps
 the deliverable/moot vocabulary and the non-authorising evidence rule in ONE place; a
 second script would be a second copy of the rule that decides whether a message may be sent.
 

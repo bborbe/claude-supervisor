@@ -245,6 +245,13 @@ func rebaseAgentProcessDeps(
 			if err != nil {
 				return "CHANGELOG.md unreadable"
 			}
+			maintainer, err := os.ReadFile(filepath.Join(cfg.Path, ".maintainer.yaml"))
+			if err != nil {
+				return rebaseagent.GateSingleUnreleased(string(raw))
+			}
+			if rebaseagent.FromCommits(string(maintainer)) {
+				return ""
+			}
 			return rebaseagent.GateSingleUnreleased(string(raw))
 		},
 		GateNoop: func() string {

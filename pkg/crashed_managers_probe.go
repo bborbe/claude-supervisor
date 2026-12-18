@@ -31,7 +31,6 @@ const (
 	// crashedPostTimeout bounds the card post. The source's own POST_TIMEOUT is 60.
 	crashedPostTimeout = 60 * time.Second
 
-	crashedSessionLivenessScript   = SupervisorScriptsDir + "/liveness-oracle.py"
 	crashedAttentionAskScript      = SupervisorScriptsDir + "/attention-ask.py"
 	crashedStateDirEnv             = "MANAGER_LIVENESS_STATE_DIR"
 	crashedAttentionPostRefusedFmt = "attention-ask.py refused: %s"
@@ -99,15 +98,20 @@ func crashedCadenceState(
 	return state, detail
 }
 
-// crashedSessionState answers `liveness-oracle.py --check` for one session id.
+// crashedSessionState answers this binary's `liveness-oracle --check` subcommand for
+// one session id.
 //
 // An unrunnable or hung probe is UNKNOWN, never ABSENT — a probe failure is a fact
 // about the probe, and ABSENT is the one verdict that could authorize a resume.
 func crashedSessionState(ctx context.Context, sessionID string) string {
 	probeCtx, cancel := context.WithTimeout(ctx, crashedProbeTimeout)
 	defer cancel()
-	_, _, code, err := runScript(
-		probeCtx, PythonBin, expandedDir(crashedSessionLivenessScript), "--check", sessionID,
+	wrapper, err := os.Executable()
+	if err != nil {
+		return "UNKNOWN"
+	}
+	_, _, code, err := crashedRunEnv(
+		probeCtx, os.Environ(), wrapper, "liveness-oracle", "--check", sessionID,
 	)
 	if err != nil {
 		return "UNKNOWN"

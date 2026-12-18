@@ -69,10 +69,12 @@ type PaneDriver interface {
 const (
 	// paneListTimeout bounds one `wezterm cli list` subprocess. Without it the
 	// call inherits a caller context that is routinely deadline-free, and a wedged
-	// mux parks the request indefinitely.
-	paneListTimeout = 3 * time.Second
-	// paneCallTimeout bounds one `get-text` / `send-text` call.
-	paneCallTimeout = 2 * time.Second
+	// mux parks the request indefinitely. 120 s clears the measured slow-mux tail
+	// (up to 88.78 s) that the pane-list callers' own budgets were sized against.
+	paneListTimeout = 120 * time.Second
+	// paneCallTimeout bounds one `get-text` / `send-text` call — the same 30 s
+	// retry budget the pane-text callers document.
+	paneCallTimeout = 30 * time.Second
 	// paneActivateTimeout bounds a whole activation, so no single jump outlives the
 	// request that asked for it.
 	paneActivateTimeout = 5 * time.Second

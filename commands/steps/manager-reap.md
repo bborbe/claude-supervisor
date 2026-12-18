@@ -23,14 +23,13 @@ and hands every reap line to the caller to send. It is one of the round's acting
 with write tools.
 
 ```bash
-P=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts
-python3 "$P/subject-reap.py" --post-cards
+claude-wrapper subject-reap --post-cards
 ```
 
 It scans every configured vault's `goals_dir` and `topics_dir`, keeps the pages whose
 `status` is `completed` or `aborted`, joins each to the manager recorded on it
 (`claude_session_id`, falling back to the retired `manager_session_id`), and probes that id
-with `liveness-oracle.py --check`. The three-read order and the fail-closed split live in
+with `claude-wrapper liveness-oracle --check`. The three-read order and the fail-closed split live in
 that script's header — do not restate them here and do not re-implement the probe.
 
 ⚠️ **One reap line per candidate, and `SUMMARY reap=<n>` is the round's reading.** Paste
@@ -41,8 +40,8 @@ name**.
 ⚠️ **The script resolves the roster name; never compose one.** `SendMessage` takes the
 exact name the live roster reports, and a manager's name is not derivable from its page —
 the page title, the subject title and the session name are three different strings and only
-the last is deliverable. `subject-reap.py` therefore reads `liveness-oracle.py --list
---json` once and puts the name in the line's `SendMessage <name>:` slot. ⚠️ **A line whose
+the last is deliverable. `claude-wrapper subject-reap` therefore reads `liveness-oracle --list --json`
+once and puts the name in the line's `SendMessage <name>:` slot. ⚠️ **A line whose
 slot still holds a session id is UNaddressable** — the roster read failed, so report the
 row as unaddressable and send nothing; a name guessed from the page is a reap that lands
 nowhere while reading as delivered. A summary line is a failure, not a rendering choice.
@@ -50,7 +49,7 @@ nowhere while reading as delivered. A summary line is a failure, not a rendering
 ## 2. The reap is evidence, never an act
 
 ⚠️ **Nothing here kills a process and nothing writes session state.** The session ends
-through its own `/supervisor:close`, or `/exit` when it has no task anchor. `subject-reap.py`
+through its own `/supervisor:close`, or `/exit` when it has no task anchor. `claude-wrapper subject-reap`
 imports no `signal`, holds no `os.kill`, and writes no page — the only write the leg makes
 is the one `--post-cards` attention card per reaped subject, an `ack` that reports the
 condition and asks nothing. A leg that could close the manager itself is a different,

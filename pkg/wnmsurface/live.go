@@ -9,7 +9,7 @@ package wnmsurface
 //
 // Both conditions are necessary, and the pane clause is the subtle one:
 //
-//   - a nil pane map is an UNREADABLE `wezterm cli list`. It cannot prove a pane is
+//   - a nil pane map is an UNREADABLE pane list. It cannot prove a pane is
 //     gone, so the row is kept.
 //   - an empty (non-nil) map is a real "no panes exist" answer and drops every row
 //     that has a pane.

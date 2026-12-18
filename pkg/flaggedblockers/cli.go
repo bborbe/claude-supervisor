@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,32 +195,6 @@ func (i *Index) Get(vault, title string) map[string]any {
 		page = i.pages[key]
 	}
 	return page
-}
-
-// Frontmatter fetches the full frontmatter of one task.
-func (i *Index) Frontmatter(page map[string]any) map[string]any {
-	id := strOf(page["id"])
-	if id == "" {
-		return map[string]any{}
-	}
-	data, err := i.fetch(i.base + "/api/v1/tasks/" + url.PathEscape(id))
-	if err != nil {
-		if i.err == nil {
-			i.err = err
-		}
-		return map[string]any{}
-	}
-	root, ok := data.(map[string]any)
-	if !ok {
-		if i.err == nil {
-			i.err = fmt.Errorf("task response is not a JSON object")
-		}
-		return map[string]any{}
-	}
-	if fm, ok := root["frontmatter"].(map[string]any); ok {
-		return fm
-	}
-	return map[string]any{}
 }
 
 // LiveSessions returns the live session ids from liveness rows.

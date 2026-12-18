@@ -390,6 +390,10 @@ func openTestRowFromPage(title, relativePath, raw string) pkg.VaultAPIRow {
 		Stopped:    fields["stopped"] == true,
 		Role:       openTestString(fields["role"]),
 		Mode:       openTestString(fields["mode"]),
+		SessionID:  openTestString(fields["claude_session_id"]),
+		GoalLoop:   fields["goal_loop"] == true,
+		Target:     openTestString(fields["target"]),
+		Shipping:   fields["shipping"] == true,
 	}
 }
 
@@ -602,7 +606,7 @@ var openTokenSets = map[string][]string{
 	"mode":        {"headless", "interactive"},
 	"mode_note":   {"normalised interactive->headless"},
 	"mode_source": {"row", "override"},
-	"branch":      {"jump", "live", "resume", "create", "yours", "refused"},
+	"branch":      {"jump", "live", "resume", "create", "yours", "refused", "in-progress"},
 	"path":        {"headless", "tab", "none"},
 	"reason": {
 		"missing-row", "row-unreadable", "undecidable-role", "manager-mode-headless",

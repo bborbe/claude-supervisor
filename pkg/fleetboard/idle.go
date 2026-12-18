@@ -5,18 +5,10 @@
 package fleetboard
 
 import (
-	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
+	"context"
 	"strings"
-)
 
-var (
-	// taskLink captures the vault-relative task path from a closer's `📌 Task:` link.
-	taskLink = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
-	// statusLine captures the `status:` scalar from a page's frontmatter.
-	statusLine = regexp.MustCompile(`(?m)^status:\s*(\S+)`)
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // ReclassifyIdle re-derives an `idle` record from the transcript, because the Stop
@@ -55,66 +47,26 @@ func ReclassifyIdle(rec FeedRecord, fromTranscript func(FeedRecord) string, post
 	return out
 }
 
-// TaskStatusFromCloser reads the `status:` of the vault task this session anchored,
-// from the closer's own `📌 Task:` link — so no vault scan is needed.
+// TaskStatusRows reads the vault-api task rows the closer lookup matches against.
 //
-// Returns "" when there is no anchor or the file is not on disk, which keeps the
-// record an open gate rather than suppressing it.
-func TaskStatusFromCloser(rec FeedRecord, lastText func(FeedRecord) string, vaultDirs []string) string {
+// A read error answers nil rows: every link then resolves to "", which keeps the
+// record an open gate rather than suppressing it — the same fail-closed answer a
+// missing page gave before the conversion. Callers read it ONCE per pass and hand
+// the rows to TaskStatusFromCloser for every record.
+func TaskStatusRows(ctx context.Context, client pkg.VaultAPIClient) []pkg.VaultAPIRow {
+	return pkg.TaskStatusRows(ctx, client)
+}
+
+// TaskStatusFromCloser reads the `status:` of the vault task this session anchored,
+// from the closer's own `📌 Task:` link, off the vault-api task rows.
+//
+// rows is the task projection the caller read once (TaskStatusRows). Returns ""
+// when there is no anchor or no row matches — an empty row set is a valid
+// "unresolvable" answer, which keeps the record an open gate rather than
+// suppressing it.
+func TaskStatusFromCloser(rec FeedRecord, lastText func(FeedRecord) string, rows []pkg.VaultAPIRow) string {
 	if lastText == nil {
 		return ""
 	}
-	m := taskLink.FindStringSubmatch(lastText(rec))
-	if m == nil {
-		return ""
-	}
-	// PathUnescape, not QueryUnescape: the value is a URL PATH inside the obsidian
-	// link, and QueryUnescape turns a literal `+` into a space where Python's
-	// urllib.parse.unquote leaves it alone — a task title with a `+` would resolve to
-	// a different file. The repo's other path decoders use PathUnescape for the same
-	// reason (chunked review, 2026-12-14, chunk 9).
-	rel, err := url.PathUnescape(m[1])
-	if err != nil {
-		rel = m[1]
-	}
-	// The link is transcript data — any session can write it — so a `..` segment must
-	// never walk out of the vault it is joined under. The Python joins the same value
-	// unguarded; this is a deliberate divergence, and it costs nothing because a real
-	// `📌 Task:` link is always vault-relative.
-	rel = filepath.Clean("/" + rel)
-	if strings.HasPrefix(rel, "/..") {
-		return ""
-	}
-	rel = strings.TrimPrefix(rel, "/")
-	for _, vault := range sortedCopy(vaultDirs) {
-		if status, ok := readStatus(filepath.Join(vault, rel+".md")); ok {
-			return status
-		}
-	}
-	return ""
-}
-
-// readStatus returns the `status:` scalar from a page's frontmatter, or ok=false.
-func readStatus(path string) (string, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-
-	buf := make([]byte, 4000)
-	n, _ := f.Read(buf)
-	head := string(buf[:n])
-	if !strings.HasPrefix(head, "---") {
-		return "", false
-	}
-	parts := strings.SplitN(head, "---", 3)
-	if len(parts) < 3 {
-		return "", false
-	}
-	m := statusLine.FindStringSubmatch(parts[1])
-	if m == nil {
-		return "", false
-	}
-	return strings.Trim(strings.TrimSpace(m[1]), `"'`), true
+	return pkg.TaskStatusFromCloserText(lastText(rec), rows)
 }

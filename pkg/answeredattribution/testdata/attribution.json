@@ -60,8 +60,8 @@
       "classify": {
         "ok": true,
         "value": [
-          "nothing",
-          "the card was reopened after its answer failed to deliver (state open), so the asking session is still parked"
+          "unattributed",
+          "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
         ]
       },
       "operator_answered": {
@@ -561,6 +561,113 @@
         "value": [
           "unattributed",
           "the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "held-card",
+      "item": {
+        "state": "open",
+        "answered_at": "2026-12-17T18:43:11Z",
+        "answered_by": "operator",
+        "answered_client": {
+          "user_agent": "Mozilla/5.0",
+          "remote_addr": "127.0.0.1:1",
+          "automation": false
+        },
+        "answer": {
+          "kind": "option",
+          "value": "run it"
+        }
+      },
+      "answered_client": {
+        "ok": true,
+        "value": {
+          "user_agent": "Mozilla/5.0",
+          "remote_addr": "127.0.0.1:1",
+          "automation": false
+        }
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": "option"
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "attributed",
+          "answered by a client reporting no positive automation flag, so the answer stands (a board answer is trusted until the agents move off this machine)"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "label": "reopened-failed-returned",
+      "item": {
+        "state": "open",
+        "answer_delivery": "failed_returned",
+        "answered_at": "2026-12-17T18:43:11Z",
+        "answered_by": "operator",
+        "decision": "allow"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": true
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "the card was reopened after its answer failed to deliver (state open), so the asking session is still parked"
+        ]
+      },
+      "operator_answered": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "label": "reopened-no-answered-at",
+      "item": {
+        "state": "open",
+        "answer_delivery": "failed_returned"
+      },
+      "answered_client": {
+        "ok": true,
+        "value": null
+      },
+      "was_acted_on": {
+        "ok": true,
+        "value": false
+      },
+      "answer_kind": {
+        "ok": true,
+        "value": ""
+      },
+      "classify": {
+        "ok": true,
+        "value": [
+          "nothing",
+          "the card was reopened after its answer failed to deliver (state open), so the asking session is still parked"
         ]
       },
       "operator_answered": {

@@ -13,6 +13,11 @@ import stderrors "errors"
 // take a context from. Call sites wrap them with libborbe's errors.Wrapf and
 // the real ctx, which is where the context belongs.
 var (
+	// errOpenRequestBudgetExpired is the internal signal the open request budget
+	// waiter returns when OpenRequestBudget elapses before the executor finished.
+	// It never reaches a caller: openWithBudget maps it to the in-progress
+	// verdicts and lets the executor keep opening the rows in the daemon.
+	errOpenRequestBudgetExpired = stderrors.New("open request budget expired")
 	// ErrSessionNotFound is returned for an id the supervisor does not hold.
 	ErrSessionNotFound = stderrors.New("session not found")
 	// ErrLedgerRowAbsent is returned when a ledger patch names a session the

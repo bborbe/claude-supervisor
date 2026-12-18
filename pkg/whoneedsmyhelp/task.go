@@ -5,6 +5,7 @@
 package whoneedsmyhelp
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,13 +13,12 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // taskLinkRe matches the anchored-task line a closer renders.
 var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
-
-// statusLineRe matches a vault task's frontmatter `status:` value.
-var statusLineRe = regexp.MustCompile(`(?m)^status:\s*(\S+)`)
 
 // prodMarkerRe matches the vault's production-touching marker.
 var prodMarkerRe = regexp.MustCompile(`(?i)production-touching`)
@@ -61,19 +61,28 @@ func (e *engine) taskPathOf(rec Record) string {
 }
 
 // taskStatusFromCloser returns the status of the anchored task, or nil.
-func (e *engine) taskStatusFromCloser(rec Record) *string {
-	match := taskLinkRe.FindStringSubmatch(e.lastAssistantText(rec))
-	if match == nil {
+//
+// The status is read from the vault-api task rows (pkg.TaskStatusFromCloserText),
+// cached once per engine; an unreadable index yields no rows and answers nil, which
+// keeps the record an open gate rather than suppressing it.
+func (e *engine) taskStatusFromCloser(ctx context.Context, rec Record) *string {
+	text := e.lastAssistantText(rec)
+	if taskLinkRe.FindStringSubmatch(text) == nil {
 		return nil
 	}
-	rel := percentDecode(match[1])
-	for _, vault := range globEntries(e.cfg.ObsidianRoot) {
-		path := joinVaultPath(vault, rel+".md")
-		if _, err := os.Stat(path); err == nil {
-			return readStatus(path)
-		}
+	status := pkg.TaskStatusFromCloserText(text, e.taskRowsFor(ctx))
+	if status == "" {
+		return nil
 	}
-	return nil
+	return &status
+}
+
+// taskRowsFor reads the vault-api task projection once per engine.
+func (e *engine) taskRowsFor(ctx context.Context) []pkg.VaultAPIRow {
+	e.taskRowsOnce.Do(func() {
+		e.taskRows = pkg.TaskStatusRows(ctx, e.cfg.VaultAPI)
+	})
+	return e.taskRows
 }
 
 // joinVaultPath mirrors os.path.join for a vault root and relative path.
@@ -91,33 +100,6 @@ func percentDecode(text string) string {
 		return text
 	}
 	return decoded
-}
-
-// readStatus returns the frontmatter status value, or nil.
-func readStatus(path string) *string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	head := string(data)
-	runes := []rune(head)
-	if len(runes) > 4000 {
-		head = string(runes[:4000])
-	}
-	if !strings.HasPrefix(head, "---") {
-		return nil
-	}
-	parts := strings.SplitN(head, "---", 3)
-	if len(parts) < 3 {
-		return nil
-	}
-	match := statusLineRe.FindStringSubmatch(parts[1])
-	if match == nil {
-		return nil
-	}
-	value := strings.TrimSpace(match[1])
-	value = strings.Trim(value, "\"'")
-	return &value
 }
 
 // isProd reports whether the item's own task file carries the prod marker.

@@ -38,7 +38,7 @@ The band edges are exact and were measured, not read off the code: `0.409.2` acc
 
 `REFUSED` means that session measures **nothing at all** — every entry in the file goes unguarded while it runs the guard step, so a stale session is worse than no guard. 0.411.0 introduced `match` together with the exactly-one-of rule, which is why the dual shape is rejected there and not by ≤0.410.x, which simply ignores the unknown key.
 
-**So do not switch the live config to a `match` or dual entry until the fleet has moved past the band that refuses it.** Check before writing: `python3 $P/plugin-version-census.py --no-panes`, and count the sessions in `0.411.0`–`0.415.0` (for a dual entry) or `≤0.410.x` (for a `match`-only entry). Measured 2026-12-08 on 44 live sessions: 8 on ≤0.409.2, 36 on 0.411.0–0.414.1 — a dual entry would have been refused by 36 of 44.
+**So do not switch the live config to a `match` or dual entry until the fleet has moved past the band that refuses it.** Check before writing: `claude-wrapper plugin-version-census --no-panes`, and count the sessions in `0.411.0`–`0.415.0` (for a dual entry) or `≤0.410.x` (for a `match`-only entry). Measured 2026-12-08 on 44 live sessions: 8 on ≤0.409.2, 36 on 0.411.0–0.414.1 — a dual entry would have been refused by 36 of 44.
 
 The dual shape is still the target: it is the only one under which an ancient straggler reads one entry `UNKNOWN` instead of refusing everything. `label`-only is the only shape every band accepts, and it guards no pattern.
 

@@ -6,6 +6,12 @@ Run before the Python is ported. This script has **two live `_load` sites** —
 functions, never a subcommand. The fixture therefore records function returns, and the Go
 parity test compares against those, not against stdout.
 
+It is **not package-only**: `main(argv=None)` is a real CLI arm (argparse, stderr + exit 2
+on refusals), so the `cli` group captures it too — a success case for both the human
+report and `--json`, and the `--reload --no-panes` refusal. Its inputs (`installed`,
+`sessions`, `markers`) are recorded beside each case so the Go parity test can replay
+them without the live fleet.
+
 ⚠️ **What is deliberately not captured, and why it is safe to omit:** `wezterm_panes()`,
 `_pid_ttys()`, `live_sessions()` and `panes_for_pids()` shell out to `wezterm`, `ps` and
 `liveness-oracle.py`. A capture cannot assume any of them answers, and stubbing them
@@ -30,6 +36,7 @@ Usage:
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -87,6 +94,29 @@ INSTALLED_CASES = [
     ("no-entry", {"plugins": {"other@market": [{"installPath": "/c/other/1.0.0"}]}}),
     ("empty-plugins", {"plugins": {}}),
     ("empty-install-path", {"plugins": {"supervisor@claude-supervisor": [{"installPath": ""}]}}),
+]
+
+
+#: CLI-arm inputs: installed_plugins.json body, sessions list, and (version, pid, mtime)
+#: markers under `<cache>/claude-supervisor/supervisor/<version>/.in_use/<pid>`.
+CLI_INSTALLED = {
+    "plugins": {"supervisor@claude-supervisor": [{"installPath": "/c/supervisor/0.500.0"}]}
+}
+CLI_SESSIONS = [
+    {"sessionId": "aaaaaaaa-0000-0000-0000-000000000001", "name": "worker-a", "pid": 1001},
+    {"sessionId": "bbbbbbbb-0000-0000-0000-000000000002", "name": "worker-b", "pid": 1002},
+    {"sessionId": "cccccccc-0000-0000-0000-000000000003", "name": "worker-c", "pid": 1003},
+]
+CLI_MARKERS = [
+    ("0.500.0", 1001, 2000),
+    ("0.490.0", 1002, 2000),
+]
+
+#: (name, flags, installed, sessions, markers) — the refusal case reads no inputs.
+CLI_CASES = [
+    ("cli-report", ["--no-panes"], CLI_INSTALLED, CLI_SESSIONS, CLI_MARKERS),
+    ("cli-json", ["--json", "--no-panes"], CLI_INSTALLED, CLI_SESSIONS, CLI_MARKERS),
+    ("cli-refusal-reload-no-panes", ["--reload", "--no-panes"], None, None, None),
 ]
 
 
@@ -217,6 +247,62 @@ def marker_cases(module):
     return out
 
 
+def cli_cases():
+    """The CLI arm (`main()`): a human report, the JSON report, and the refusal."""
+    out = []
+    with tempfile.TemporaryDirectory() as root:
+        installed_path = os.path.join(root, "installed.json")
+        sessions_path = os.path.join(root, "sessions.json")
+        cache_dir = os.path.join(root, "cache")
+        for name, flags, installed, sessions, markers in CLI_CASES:
+            argv = [sys.executable, SCRIPT]
+            if installed is not None:
+                with open(installed_path, "w", encoding="utf-8") as fh:
+                    json.dump(installed, fh)
+                with open(sessions_path, "w", encoding="utf-8") as fh:
+                    json.dump(sessions, fh)
+                for version, pid, mtime in markers:
+                    d = os.path.join(
+                        cache_dir, "claude-supervisor", "supervisor", version, ".in_use"
+                    )
+                    os.makedirs(d, exist_ok=True)
+                    path = os.path.join(d, str(pid))
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write("")
+                    os.utime(path, (mtime, mtime))
+                argv += [
+                    "--installed-json",
+                    installed_path,
+                    "--sessions-json",
+                    sessions_path,
+                    "--cache-dir",
+                    cache_dir,
+                ]
+            argv += flags
+            proc = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                env=dict(os.environ, HOME=root, PYTHONHASHSEED="0"),
+            )
+            out.append(
+                {
+                    "name": name,
+                    "args": list(flags),
+                    "installed": installed,
+                    "sessions": sessions,
+                    "markers": [
+                        {"version": version, "pid": pid, "mtime": mtime}
+                        for version, pid, mtime in (markers or [])
+                    ],
+                    "stdout": proc.stdout,
+                    "stderr": proc.stderr,
+                    "exit": proc.returncode,
+                }
+            )
+    return out
+
+
 def main():
     module = load_script()
     fixtures = {
@@ -225,6 +311,7 @@ def main():
         "panes": pane_cases(module),
         "installed": installed_cases(module),
         "markers": marker_cases(module),
+        "cli": cli_cases(),
     }
     out = os.path.join(HERE, "fixtures.json")
     with open(out, "w", encoding="utf-8") as fh:

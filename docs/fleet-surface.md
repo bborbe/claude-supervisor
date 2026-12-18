@@ -147,7 +147,7 @@ addressable session: no live record in `scripts/liveness-oracle.py --list --json
 for an addressable session spends the operator's attention on a route the manager could have
 taken itself.
 
-**The fleet reading is `scripts/plugin-version-census.py` — the probe above answers "am I
+**The fleet reading is `claude-wrapper plugin-version-census` — the probe above answers "am I
 stale", this answers "who is".** It takes the live sessions from `liveness-oracle.py --list
 --json` (never from the cache — see the trap below), resolves each pid's **newest** `.in_use`
 marker, and prints one header plus one line per stale session, each carrying the jump target
@@ -970,9 +970,9 @@ commands join it to `ListAgents` on the session id and re-render. The roster is 
 project, with no scope to pass.
 
 ⚠️ **The Go subcommand is the caller's entry point; `scripts/fleet-sessions.py` stays in the
-tree until its last library loader moves.** Five Python scripts import it as a module
+tree until its last library loader moves.** Four Python scripts import it as a module
 (`escalation-manager.py`, `fleet-board.py`, `gate-answer-check.py`,
-`who-needs-me.py`, `orphan-candidates.py`), so the file cannot be deleted while they remain —
+`who-needs-me.py`), so the file cannot be deleted while they remain —
 but no caller should invoke it. The port is parity-asserted against
 `testdata/cmdhelpers/fleet_sessions.json`, captured from the Python before any deletion.
 

@@ -6,7 +6,6 @@ package pkg
 
 import (
 	"context"
-	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,13 +39,12 @@ func ReadOpenPage(
 // the endpoint, which is a stricter disambiguation than the folder order this
 // replaces: a task lookup can only ever match a task.
 //
-// ⚠️ **A task's fields come from the record endpoint and a goal's or topic's from
-// the list projection**, and the difference is not cosmetic. `GET /tasks/{id}`
-// serves the full frontmatter map, which is what `goal_loop`, `target` and
-// `shipping` need; `GET /goals/{id}` and `/topics/{id}` serve the projection only,
-// so a goal's or topic's fields are the ones that projection carries. Reading a
-// task's fields off the projection would silently drop those three keys and the
-// open decision would stop refusing them.
+// ⚠️ **Every kind's fields come from the list projection**, so this reader no
+// longer calls the task record endpoint: vault-api serves `goal_loop`, `target`
+// and `shipping` on `TaskItem` since v0.83.0, and `running_set` on it too, so a
+// task's explicit `running: false` stays distinguishable from a page that never
+// carried the key. Reading a task's fields off the projection before those fields
+// existed would have silently dropped them.
 //
 // The surfaces validate a name before it reaches here; the guard is kept because
 // a blank or path-bearing name must never become a lookup key.
@@ -76,63 +74,10 @@ func readOpenPage(
 	if kind != OpenKindTask {
 		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(row)}
 	}
-	page, err := pages.Page(ctx, "task", row.ID, vault.Name)
-	if err != nil {
-		return OpenPage{Found: true, Path: pagePath, ReadErr: err}
-	}
-	return OpenPage{
-		Found:  true,
-		Path:   pagePath,
-		Fields: openPageFieldsFromFrontmatter(page.Frontmatter),
-	}
+	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(row)}
 }
 
-// openPageFieldsFromFrontmatter renders a record's typed frontmatter as the
-// scalar map the open decision reads.
-//
-// Only scalars survive, deliberately: every key the decision consults (`role`,
-// `mode`, `goal_loop`, `target`, `shipping`, `claude_session_id`, `flag`,
-// `flag_set_by`, `running`, `stopped`) is a scalar. A list or a map has no meaning
-// to a `== "true"` test, and inventing a rendering for one would let a malformed
-// page satisfy a check instead of failing it.
-func openPageFieldsFromFrontmatter(frontmatter map[string]any) map[string]string {
-	fields := make(map[string]string, len(frontmatter))
-	for key, value := range frontmatter {
-		if scalar, ok := frontmatterScalar(value); ok {
-			fields[key] = scalar
-		}
-	}
-	return fields
-}
-
-// frontmatterScalar renders one decoded YAML value as the string the previous
-// line-based reader would have produced, reporting false for a non-scalar.
-func frontmatterScalar(value any) (string, bool) {
-	switch typed := value.(type) {
-	case string:
-		return typed, true
-	case bool:
-		return strconv.FormatBool(typed), true
-	case float64:
-		// JSON numbers decode as float64. An integral value must render without a
-		// decimal point: `priority: 2` reads as "2", and "2.000000" would break every
-		// exact comparison a caller makes on it.
-		if typed == math.Trunc(typed) && math.Abs(typed) < 1e15 {
-			return strconv.FormatInt(int64(typed), 10), true
-		}
-		return strconv.FormatFloat(typed, 'f', -1, 64), true
-	case int:
-		return strconv.Itoa(typed), true
-	case int64:
-		return strconv.FormatInt(typed, 10), true
-	case nil:
-		return "", false
-	default:
-		return "", false
-	}
-}
-
-// openPageFieldsFromRow renders a goal's or topic's list projection as the same
+// openPageFieldsFromRow renders a goal's or topic's list projection as the
 // scalar map, so a caller cannot tell which route its fields arrived by.
 //
 // ⚠️ **`running` is set only when the page carries the key at all.** An absent
@@ -154,6 +99,28 @@ func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
 	if row.Stopped {
 		fields["stopped"] = "true"
 	}
+	return fields
+}
+
+// openPageFieldsFromTaskRow renders a task's list projection as the same scalar
+// map a goal's or topic's row produces, plus the four task-only values the open
+// decision and the park reader consult: `status`, `goal_loop`, `target` and
+// `shipping`.
+//
+// The booleans are written only when true because every reader compares them to
+// the string "true": an absent key and "false" are the same answer, and leaving
+// the key out keeps the map the shape the frontmatter reader produced for a page
+// that never declared the field.
+func openPageFieldsFromTaskRow(row VaultAPIRow) map[string]string {
+	fields := openPageFieldsFromRow(row)
+	setFieldIfPresent(fields, "status", row.Status)
+	if row.GoalLoop {
+		fields["goal_loop"] = "true"
+	}
+	if row.Shipping {
+		fields["shipping"] = "true"
+	}
+	setFieldIfPresent(fields, "target", row.Target)
 	return fields
 }
 

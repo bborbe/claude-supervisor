@@ -49,7 +49,9 @@ func driveUnverifiableDeps() driveunverifiable.Deps {
 			return driveUnverifiableResolvePane(sid)
 		},
 		PaneText: func(pane string) *string {
-			return driveunverifiable.PaneText(execRunner, pane)
+			ctx, cancel := signalContext()
+			defer cancel()
+			return driveunverifiable.PaneText(ctx, pane)
 		},
 		RenderLink: func(pane string) string {
 			return jumplink.Render(jumplink.DefaultDeps(), pane, false)
