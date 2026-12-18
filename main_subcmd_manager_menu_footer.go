@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/managerrule"
 	"github.com/bborbe/claude-supervisor/pkg/menufooter"
@@ -51,8 +50,8 @@ func managerMenuFooterDeps() menufooter.MainDeps {
 			}
 			return managerMenuFooterLines(out), true
 		},
-		Index: func() *fleetboard.VaultIndex {
-			return fleetboard.VaultIndexFromVaultAPI(context.Background(), pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)), nil)
+		Index: func(ctx context.Context) *fleetboard.VaultIndex {
+			return fleetboard.VaultIndexFromLiveVaultAPI(ctx, nil)
 		},
 		SessionsDir: managerrule.SessionsDir,
 		ManagerArm:  managerrule.ManagerArm,

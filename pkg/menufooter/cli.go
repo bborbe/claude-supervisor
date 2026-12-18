@@ -6,6 +6,7 @@ package menufooter
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,9 +24,10 @@ import (
 type MainDeps struct {
 	Stdout      io.Writer
 	Stderr      io.Writer
+	Context     context.Context
 	PaneList    func() (map[string]string, string)
 	ReadPane    func(string) ([]string, bool)
-	Index       func() *fleetboard.VaultIndex
+	Index       func(ctx context.Context) *fleetboard.VaultIndex
 	SessionsDir func() string
 	ManagerArm  func(map[string]any, *fleetboard.VaultIndex) managerrule.Arm
 }
@@ -97,7 +99,7 @@ func Main(argv []string, deps MainDeps) int {
 		}
 		return 0
 	}
-	rows, unreadable, ok, failure := sweep(deps)
+	rows, unreadable, ok, failure := sweep(ctxOf(deps), deps)
 	if !ok {
 		fmt.Fprintln(deps.Stderr, paneReadRefusal(failure))
 		return 1
@@ -152,12 +154,20 @@ func Main(argv []string, deps MainDeps) int {
 	return 0
 }
 
-func sweep(deps MainDeps) ([]SweepRow, int, bool, string) {
+// ctxOf returns the deps' context, or context.Background() at the CLI boundary.
+func ctxOf(deps MainDeps) context.Context {
+	if deps.Context != nil {
+		return deps.Context
+	}
+	return context.Background()
+}
+
+func sweep(ctx context.Context, deps MainDeps) ([]SweepRow, int, bool, string) {
 	panes, failure := deps.PaneList()
 	if failure != "" || panes == nil {
 		return nil, 0, false, failure
 	}
-	index := deps.Index()
+	index := deps.Index(ctx)
 	byTitle := map[string]string{}
 	keys := make([]string, 0, len(panes))
 	for paneID := range panes {

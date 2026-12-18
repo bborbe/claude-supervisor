@@ -16,9 +16,6 @@ var (
 	nonAlnum          = regexp.MustCompile(`[^a-z0-9]+`)
 	managerSuffix     = regexp.MustCompile(`(?i)\s+manager$`)
 	tierManagerSuffix = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
-	// wikilink captures the target of `[[Target]]`, stopping at `|` or `#`.
-	wikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
-	listItem = regexp.MustCompile(`^\s*-\s`)
 	// leadingDecoration strips a registry label's leading glyphs (`⚙ `) down to the
 	// first word character or `(`.
 	leadingDecoration = regexp.MustCompile(`^[^\w(]+`)

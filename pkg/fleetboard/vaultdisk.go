@@ -25,38 +25,44 @@ type VaultIndexReader interface {
 // and the topic→goal/task links from each topic's declared members.
 //
 // `roots` scopes the read to the configured vaults whose path is one of them;
-// nil keeps the fleet-wide behaviour. A read error degrades to an empty index
-// (the same degradation a missing Obsidian root gave before the conversion): a
-// flat board beats no board.
+// nil keeps the fleet-wide behaviour. A read error or a cancelled ctx returns
+// nil — the contract the deleted VaultIndexFromDiskContext had, so a caller can
+// tell "unreadable" from "the vaults hold no rows" (an empty index). A caller
+// that wants a flat board on an outage substitutes an empty index itself.
 func VaultIndexFromVaultAPI(
 	ctx context.Context,
 	reader VaultIndexReader,
 	lister pkg.VaultLister,
 	roots []string,
 ) *VaultIndex {
-	empty := NewVaultIndex(VaultIndexInput{})
 	if reader == nil || lister == nil {
-		return empty
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	vaults, err := lister.List(ctx)
 	if err != nil {
-		return empty
+		return nil
 	}
 	wanted := wantedVaults(vaults, roots)
 	if len(wanted) == 0 {
-		return empty
+		return NewVaultIndex(VaultIndexInput{})
 	}
 	topicRows, err := reader.ListAll(ctx, "topic")
 	if err != nil {
-		return empty
+		return nil
 	}
 	goalRows, err := reader.ListAll(ctx, "goal")
 	if err != nil {
-		return empty
+		return nil
 	}
 	taskRows, err := reader.ListAll(ctx, "task")
 	if err != nil {
-		return empty
+		return nil
 	}
 
 	var topics, goals, taskTitles []string
@@ -107,6 +113,9 @@ func VaultIndexFromVaultAPI(
 	goalTopics := map[string][]string{}
 	taskTopics := map[string][]string{}
 	for _, ref := range topicRefs {
+		if ctx.Err() != nil {
+			return nil
+		}
 		page, pageErr := reader.Page(ctx, "topic", ref.id, ref.vault)
 		if pageErr != nil {
 			continue
@@ -133,7 +142,8 @@ func VaultIndexFromVaultAPI(
 }
 
 // VaultIndexFromLiveVaultAPI builds the index from the local vault-api — the
-// default URL, or VAULT_API_URL when set.
+// default URL, or VAULT_API_URL when set. Returns nil on a read error or a
+// cancelled ctx, on the same terms as VaultIndexFromVaultAPI.
 func VaultIndexFromLiveVaultAPI(ctx context.Context, roots []string) *VaultIndex {
 	client := pkg.VaultAPIClientFromEnv(vaultAPIURL())
 	return VaultIndexFromVaultAPI(ctx, client, pkg.NewVaultAPILister(client), roots)
