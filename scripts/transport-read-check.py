@@ -148,10 +148,10 @@ SITE_LIST = {
     # its only reader was this list, which enumerated it as a script rather than calling it.
     # A script nothing invokes has no observable behaviour to enumerate, so the entries are
     # retired with it. There is no Go replacement to point at — the deletion is the fix.
-    # added 2026-11-08 — the fleet-triage pane wake's two viewport reads (#692). `None` on a
-    # failed `get-text`: the guard maps it to `error:unreadable` and the wake skips the pane,
-    # so a failed read can never read as an empty, wakeable composer.
-    ("pane-wake-guard.py", "read_pane"),
+    # removed 2026-12-18 — `pane-wake-guard.py` is deleted: its pane verdict is the Go port
+    # (`pkg.PaneGuardVerdictWithReason`, `claude-wrapper pane-wake-guard`), and the wake
+    # path calls it in-process (`pkg/liveness_wake_wiring.go` `runWakeGuard`), so there is
+    # no Python read left to enumerate.
     # removed 2026-12-17 — `pane-wake.py` is deleted: its wake decision, join, guard
     # call and pane read are the Go port (`claude-wrapper pane-wake`, `pkg/panewake`),
     # so there is no Python read left to enumerate.
@@ -252,7 +252,6 @@ POPULATED = {
     ("sp", "gate_processes"): "101 00:01 sweep-gate",
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
-    ("pwg", "read_pane"): "\u276f\u00a0",
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
@@ -346,7 +345,6 @@ def main():
                     ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("rih", "reap-idle-headless.py"),
-            ("pwg", "pane-wake-guard.py"),
         )
     }
 
@@ -384,8 +382,9 @@ def main():
         # merely listed, for the reason the pair above states: an enumeration entry
         # nothing reaches is a false green for exactly the read it claims to protect.
         ("rw", "parent_pid", (1,)),
-        # added 2026-11-08 — the pane wake's viewport reads, driven like `sg.pane_text`.
-        ("pwg", "read_pane", (1,)),
+        # removed 2026-12-18 — the pane wake's viewport read moved to Go with the guard
+        # (`pkg.PaneGuardVerdictWithReason`); its three-state contract is pinned by that
+        # package's specs, so there is no Python accessor left to drive here.
     ]
     if args.capture:
         print(f"== three-state captures — {os.path.abspath(args.tree)}")
