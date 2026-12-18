@@ -28,54 +28,13 @@ import (
 const WhyWidth = 96
 
 var (
-	fmRe       = regexp.MustCompile(`(?s)\A---\n(.*?)\n---`)
-	keyRe      = regexp.MustCompile(`^([a-z_]+):\s*(.*)$`)
-	listItemRe = regexp.MustCompile(`^\s+-\s*(.*)$`)
-	wikiRe     = regexp.MustCompile(`\[\[([^\]|]+)`)
-	cadenceRe  = regexp.MustCompile(`\d{4}W\d{2}`)
-	topicRe    = regexp.MustCompile(`(?m)^Topic:\s*\[\[([^\]|]+)`)
+	wikiRe    = regexp.MustCompile(`\[\[([^\]|]+)`)
+	cadenceRe = regexp.MustCompile(`\d{4}W\d{2}`)
+	topicRe   = regexp.MustCompile(`(?m)^Topic:\s*\[\[([^\]|]+)`)
 	// ⚠️ Two patterns rather than one with a lookahead: RE2 has none.
 	impactHeading = regexp.MustCompile(`(?m)^# Impact\s*$`)
 	nextHeading   = regexp.MustCompile(`(?m)^# `)
 )
-
-// Parse splits a page into its frontmatter and body, values kept as RAW strings.
-//
-// ⚠️ **A YAML block list (`topics:` then `  - '[[X]]'`) is folded into the same
-// comma-joined string an inline list yields**, so readers see ONE shape. Two shapes for the
-// same declaration is how a reader silently handles one and drops the other.
-func Parse(text string) (map[string]string, string) {
-	match := fmRe.FindStringSubmatch(text)
-	if match == nil {
-		return map[string]string{}, text
-	}
-	fm := map[string]string{}
-	// ⚠️ `_approved` is an INTERNAL key, never a frontmatter field: `FlagAdmits` over the
-	// RAW block (quotes intact). **An operator flag IS the approval (ruling 2026-11-15)**,
-	// and a quoted `flag: "true"` does not count. It is the FLAG predicate, not
-	// `IsApproved`: a `todo` row with only `approved_at` is an anomaly `work-on` refuses,
-	// so it stays visible here.
-	fm["_approved"] = boolText(pkg.FlagAdmits(match[1], "task"))
-	key := ""
-	for _, line := range strings.Split(match[1], "\n") {
-		if km := keyRe.FindStringSubmatch(line); km != nil {
-			key = km[1]
-			fm[key] = strings.Trim(strings.TrimSpace(km[2]), "'\"")
-			continue
-		}
-		// ⚠️ A block list item is folded into the key's existing value, so an inline
-		// list and a block list produce the same string.
-		if li := listItemRe.FindStringSubmatch(line); li != nil && key != "" {
-			item := strings.Trim(strings.TrimSpace(li[1]), "'\"")
-			if fm[key] == "" {
-				fm[key] = item
-			} else {
-				fm[key] = fm[key] + ", " + item
-			}
-		}
-	}
-	return fm, text[len(match[0]):]
-}
 
 // Names are wikilink targets (or bare items) from a raw frontmatter list value.
 func Names(raw string) []string {
@@ -99,9 +58,21 @@ func Names(raw string) []string {
 	return out
 }
 
-// IsRecurring reports whether the page declares a cadence.
-func IsRecurring(fm map[string]string, title string) bool {
-	if _, ok := fm["recurring"]; ok {
+// NamesFromRow normalises a vault-api row's raw list entries (a `goals:` or
+// `blocked_by:` entry as the page wrote it — a `[[wikilink]]` keeps its
+// brackets) to names. Each entry goes through Names, so a wikilink target and a
+// bare item yield the same shape the raw-string reader produced.
+func NamesFromRow(entries []string) []string {
+	out := []string{}
+	for _, entry := range entries {
+		out = append(out, Names(entry)...)
+	}
+	return out
+}
+
+// IsRecurring reports whether the row declares a cadence.
+func IsRecurring(row pkg.VaultAPIRow, title string) bool {
+	if row.Recurring != "" {
 		return true
 	}
 	return cadenceRe.MatchString(title)
@@ -133,13 +104,15 @@ func WhyItMatters(body string) string {
 	return ""
 }
 
-// TopicOf is the row's group: a topic when the vault has one, else "".
-func TopicOf(fm map[string]string, body string, vaultHasTopics bool) string {
+// TopicOf is the row's group: a topic when the vault has one, else "". The
+// topic comes from the row's typed `topics` list first, and the legacy `Topic:`
+// body line is the fallback.
+func TopicOf(topics []string, body string, vaultHasTopics bool) string {
 	if !vaultHasTopics {
 		return ""
 	}
-	if topics := Names(fm["topics"]); len(topics) > 0 {
-		return topics[0]
+	if names := NamesFromRow(topics); len(names) > 0 {
+		return names[0]
 	}
 	if match := topicRe.FindStringSubmatch(body); match != nil {
 		return strings.TrimSpace(match[1])
@@ -291,14 +264,15 @@ var NotLive = map[string]bool{
 
 // ScanDeps are the reads a scan needs.
 type ScanDeps struct {
-	// ListDir lists a directory's entries, or reports why it could not.
-	ListDir func(path string) ([]string, error)
-	// ReadFile reads a page.
-	ReadFile func(path string) (string, error)
+	// Rows lists the vault's task rows from the vault-api projection. A read
+	// error is reported as a skipped vault, never read as an empty vault.
+	Rows func(vault Vault) ([]pkg.VaultAPIRow, error)
+	// Body reads one task row's page body — the `# Impact` paragraph and the
+	// legacy `Topic:` line live in the body. Called only for a row the scan
+	// keeps; nil answers "".
+	Body func(vault Vault, row pkg.VaultAPIRow) (string, error)
 	// IsDir reports whether a path is a directory.
 	IsDir func(path string) bool
-	// Approved is the operator-flag predicate over the RAW frontmatter block.
-	Approved func(rawFrontmatter string) bool
 }
 
 // ScannedRow is one row the caller asked for.
@@ -311,15 +285,6 @@ type ScannedRow struct {
 	BlockedBy []string `json:"blocked_by"`
 }
 
-// frontmatterBlock returns the RAW frontmatter block (quotes intact), or "".
-func frontmatterBlock(text string) string {
-	match := fmRe.FindStringSubmatch(text)
-	if match == nil {
-		return ""
-	}
-	return match[1]
-}
-
 // Scan is every row the caller asked for, plus the skipped reasons.
 //
 // ⚠️ **`inboxOnly` keeps only `phase: todo` rows — the inbox population. `--locate` passes
@@ -330,6 +295,10 @@ func frontmatterBlock(text string) string {
 //
 // ⚠️ **A skipped vault or page is REPORTED, never silently dropped.** An unreadable
 // directory that vanishes from the report makes a partial scan read as a complete one.
+//
+// ⚠️ **The body is read only for the rows the scan keeps.** `--locate` keeps every
+// row in a vault (tens of thousands) and renders no impact line, so reading every
+// body there would be one HTTP round trip per task for a field nobody prints.
 func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]ScannedRow, []string) {
 	var rows []ScannedRow
 	var skipped []string
@@ -338,53 +307,67 @@ func Scan(vaults []Vault, only string, inboxOnly bool, deps ScanDeps) ([]Scanned
 			continue
 		}
 		dir := filepath.Join(vault.Path, vault.TasksDir)
-		if !deps.IsDir(dir) {
+		if deps.IsDir != nil && !deps.IsDir(dir) {
 			skipped = append(skipped, vault.Name+" (no "+vault.TasksDir+"/)")
 			continue
 		}
-		entries, err := deps.ListDir(dir)
+		if deps.Rows == nil {
+			skipped = append(skipped, vault.Name+" (no row reader)")
+			continue
+		}
+		vaultRows, err := deps.Rows(vault)
 		if err != nil {
 			skipped = append(skipped, vault.Name+" ("+err.Error()+")")
 			continue
 		}
-		sort.Strings(entries)
-		for _, entry := range entries {
-			if !strings.HasSuffix(entry, ".md") {
+		sort.SliceStable(vaultRows, func(a, b int) bool {
+			return vaultRows[a].Path < vaultRows[b].Path
+		})
+		for _, row := range vaultRows {
+			title := rowTitle(row)
+			if title == "" {
 				continue
 			}
-			text, err := deps.ReadFile(filepath.Join(dir, entry))
-			if err != nil {
-				skipped = append(skipped, vault.Name+"/"+entry+" ("+err.Error()+")")
-				continue
-			}
-			fm, body := Parse(text)
 			// An operator-flagged `todo` row is approved, so it is not inbox work.
-			if inboxOnly && (fm["phase"] != "todo" || NotLive[fm["status"]] ||
-				(deps.Approved != nil && deps.Approved(frontmatterBlock(text)))) {
+			if inboxOnly && (row.Phase != "todo" || NotLive[row.Status] || pkg.FlagAdmitsRow(row)) {
 				continue
 			}
-			title := strings.TrimSuffix(entry, ".md")
-			if inboxOnly && IsRecurring(fm, title) {
+			if inboxOnly && IsRecurring(row, title) {
 				continue
 			}
-			group := TopicOf(fm, body, vault.HasTopics)
+			body := ""
+			if inboxOnly && deps.Body != nil {
+				text, bodyErr := deps.Body(vault, row)
+				if bodyErr != nil {
+					skipped = append(skipped, vault.Name+"/"+title+" ("+bodyErr.Error()+")")
+					continue
+				}
+				body = text
+			}
+			group := TopicOf(row.Topics, body, vault.HasTopics)
 			if group == "" {
 				group = vault.Name
 			}
 			rows = append(rows, ScannedRow{
 				Group: group, Title: title, Vault: vault.Name,
 				Why:       WhyItMatters(body),
-				Goals:     Names(fm["goals"]),
-				BlockedBy: Names(fm["blocked_by"]),
+				Goals:     NamesFromRow(row.Goals),
+				BlockedBy: NamesFromRow(row.BlockedBy),
 			})
 		}
 	}
 	return rows, skipped
 }
 
-// boolText renders a bool the way the Python's `_approved` key holds it.
-func boolText(value bool) string {
-	return strconv.FormatBool(value)
+// rowTitle is the task page name: the file's stem, falling back to the row's
+// title when the path carries none.
+func rowTitle(row pkg.VaultAPIRow) string {
+	if row.Path != "" {
+		if stem := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md"); stem != "" {
+			return stem
+		}
+	}
+	return strings.TrimSpace(row.Title)
 }
 
 // MainDeps are the entry point's seams.

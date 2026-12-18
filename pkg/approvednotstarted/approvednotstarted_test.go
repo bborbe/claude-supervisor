@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/approvednotstarted"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
@@ -88,6 +90,12 @@ func fixtureDeps() approvednotstarted.Deps {
 		return liveRegistryFor(registryDir)
 	}
 	deps.Colours = func(context.Context) map[string]string { return map[string]string{} }
+	deps.VaultIndex = func(ctx context.Context, roots []string) *fleetboard.VaultIndex {
+		return fleetboard.VaultIndexFromVaultAPI(
+			ctx, newFixtureVaultIndexReader(filepath.Join(testdataPath(), "vault")),
+			fixtureVaultLister{path: filepath.Join(testdataPath(), "vault")}, roots,
+		)
+	}
 	deps.LoopSlugs = func() map[string]bool { return map[string]bool{} }
 	return deps
 }
@@ -207,3 +215,132 @@ var _ = Describe("ReadLiveRegistry", func() {
 		Expect(registry).To(BeNil())
 	})
 })
+
+// fixtureVaultLister answers the one configured vault the fixture stands for.
+type fixtureVaultLister struct{ path string }
+
+func (l fixtureVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return []pkg.Vault{{Name: "vault", Path: l.path}}, nil
+}
+
+// fixtureVaultIndexReader serves a fixture vault's pages as the vault-api rows
+// the index build reads (test-only frontmatter parse: production reads vault-api).
+type fixtureVaultIndexReader struct {
+	rows    map[string][]pkg.VaultAPIRow
+	members map[string][]string
+}
+
+func newFixtureVaultIndexReader(root string) fixtureVaultIndexReader {
+	out := fixtureVaultIndexReader{
+		rows:    map[string][]pkg.VaultAPIRow{},
+		members: map[string][]string{},
+	}
+	read := func(dir string, each func(name, text string)) {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			raw, readErr := os.ReadFile(filepath.Join(root, dir, entry.Name()))
+			if readErr != nil {
+				continue
+			}
+			each(strings.TrimSuffix(entry.Name(), ".md"), string(raw))
+		}
+	}
+	read("25 Tasks", func(name, text string) {
+		row := pkg.VaultAPIRow{Vault: "vault", Title: name, Path: "25 Tasks/" + name + ".md"}
+		row.Goals = fixtureListField(text, "goals")
+		row.ManagedBy = fixtureFirstField(text, "managed_by")
+		out.rows["task"] = append(out.rows["task"], row)
+	})
+	read("24 Goals", func(name, _ string) {
+		out.rows["goal"] = append(out.rows["goal"], pkg.VaultAPIRow{
+			Vault: "vault", Title: name, Path: "24 Goals/" + name + ".md",
+		})
+	})
+	read("23 Topics", func(name, text string) {
+		out.rows["topic"] = append(out.rows["topic"], pkg.VaultAPIRow{
+			Vault: "vault", Title: name, Path: "23 Topics/" + name + ".md", ID: name,
+		})
+		out.members[name] = fixtureGoalsSectionMembers(text)
+	})
+	return out
+}
+
+func (r fixtureVaultIndexReader) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return r.rows[kind], nil
+}
+
+func (r fixtureVaultIndexReader) Page(_ context.Context, kind, id, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{Members: r.members[id]}, nil
+}
+
+// fixtureFirstField reads one frontmatter key's scalar value, or the first entry
+// of its one-item list shape.
+func fixtureFirstField(text, key string) string {
+	if values := fixtureListField(text, key); len(values) > 0 {
+		return values[0]
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`)
+		}
+	}
+	return ""
+}
+
+// fixtureListField reads a block or inline list frontmatter key.
+func fixtureListField(text, key string) []string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, key+":") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, key+":"))
+		if rest != "" {
+			var out []string
+			for _, part := range strings.Split(strings.Trim(rest, "[]"), ",") {
+				if item := strings.Trim(strings.TrimSpace(part), `"'`); item != "" {
+					out = append(out, item)
+				}
+			}
+			return out
+		}
+		var out []string
+		for _, next := range lines[i+1:] {
+			if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+				break
+			}
+			item := strings.TrimSpace(next)
+			if strings.HasPrefix(item, "- ") {
+				out = append(out, strings.Trim(strings.TrimSpace(strings.TrimPrefix(item, "- ")), `"'`))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// fixtureGoalsSectionMembers reads a topic page's `## Goals` wikilink members.
+func fixtureGoalsSectionMembers(text string) []string {
+	var out []string
+	inside := false
+	re := regexp.MustCompile(`\[\[([^\]|#]+)`)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "#") {
+			inside = strings.TrimSpace(strings.TrimLeft(strings.ToLower(line), "#")) == "goals"
+			continue
+		}
+		if !inside {
+			continue
+		}
+		if match := re.FindStringSubmatch(line); match != nil {
+			out = append(out, match[1])
+		}
+	}
+	return out
+}
