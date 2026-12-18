@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -1195,29 +1196,75 @@ type censusFleetRows struct {
 	Heartbeats pkg.HeartbeatReader
 	Registry   pkg.SessionRegistry
 	Now        libtime.CurrentDateTimeGetter
+	// Waits reads the declared-wait session-id set once per read. nil uses
+	// declaredWaits; a test injects a fake here.
+	Waits func(ctx context.Context) (map[string]bool, error)
 }
 
 // Rows reads the eligible flagged rows with the declared-wait park signal
 // wired, so a parked row classifies `parked` exactly as the Python classifier
 // did with --no-pane. The wait set is read once per call: DeclaredWaitIDs is
 // the whole-store form, and a per-row call would re-open the store for each.
+//
+// A row carrying RowError — its own page could not be read — is skipped: the
+// source leaves its Branch empty, and the census classifier would reject the
+// empty branch as outside its state map, blanking the whole fleet family. The
+// Python classifier dropped unreadable pages too.
 func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
-	cfg := declaredwait.Config{}
-	if c.Now != nil {
-		cfg.Now = c.Now.Now().Time()
+	waits := c.Waits
+	if waits == nil {
+		waits = func(ctx context.Context) (map[string]bool, error) {
+			return declaredWaits(ctx, c.Now)
+		}
 	}
-	waits := map[string]bool{}
-	for _, sid := range declaredwait.DeclaredWaitIDs(cfg) {
-		waits[sid] = true
+	parked, err := waits(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return pkg.VaultAPIFlaggedRowsSource{
+	rows, err := pkg.VaultAPIFlaggedRowsSource{
 		Client:     c.Client,
 		Supervisor: c.Supervisor,
 		Heartbeats: c.Heartbeats,
 		Registry:   c.Registry,
 		Now:        c.Now,
-		Parked:     func(sessionID string) bool { return waits[sessionID] },
+		Parked:     func(sessionID string) bool { return parked[sessionID] },
 	}.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]pkg.FlaggedRow, 0, len(rows))
+	for _, row := range rows {
+		if row.RowError != "" {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept, nil
+}
+
+// declaredWaits reads the declared-wait session-id set bounded by ctx. The
+// store read takes no context and its cost grows with the attention log, so it
+// runs in its own goroutine and the caller's deadline is honoured by the
+// select: a slow store cannot hold the census tick past its read bound.
+func declaredWaits(ctx context.Context, now libtime.CurrentDateTimeGetter) (map[string]bool, error) {
+	cfg := declaredwait.Config{}
+	if now != nil {
+		cfg.Now = now.Now().Time()
+	}
+	ids := make(chan []string, 1)
+	go func() {
+		ids <- declaredwait.DeclaredWaitIDs(cfg)
+	}()
+	select {
+	case list := <-ids:
+		waits := make(map[string]bool, len(list))
+		for _, sid := range list {
+			waits[sid] = true
+		}
+		return waits, nil
+	case <-ctx.Done():
+		return nil, errors.Wrap(ctx, ctx.Err(), "read declared waits")
+	}
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.
