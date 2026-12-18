@@ -127,8 +127,7 @@ func saveWorkerState(path string, state workerState) error {
 
 // workerRepoHead is HEAD of the task's `repo:` checkout, or "" when it names none
 // or cannot be read. The commit signal requires a local checkout path.
-func workerRepoHead(block string) string {
-	repo := topicScalar(block, "repo")
+func workerRepoHead(repo string) string {
 	if repo == "" {
 		return ""
 	}
@@ -162,12 +161,14 @@ func workerMadeProgress(prev map[string]interface{}, openBoxes int, progressHash
 // appending when there was none.
 //
 // `vaultPath` is the vault ROOT path (the script resolves it as a directory).
-// `dir` is the resolved task folder (`resolve-folders.py`'s absolute path); empty
-// falls back to `25 Tasks`. `probe` answers whether `sessionID` reads LIVE.
+// `probe` answers whether `sessionID` reads LIVE. `page` reads the task page's
+// typed vault-api row and body — the same probe the decider reads; nil reads as
+// "no page to measure progress against".
 func RecordWorkerResume(
 	ctx context.Context,
-	vaultPath, task, dir, sessionID string,
+	vaultPath, task, sessionID string,
 	probe SessionLivenessProbe,
+	page WorkerKeepalivePageProbe,
 	now time.Time,
 ) error {
 	if probe == nil {
@@ -191,7 +192,14 @@ func RecordWorkerResume(
 	state := loadWorkerState(path)
 	stamp := float64(now.UnixNano()) / float64(time.Second)
 
-	text, block, found := readWorkerTaskPage(vaultPath, task, dir)
+	var text, repo string
+	found := false
+	if page != nil {
+		got, ok, pageErr := page(ctx)
+		if pageErr == nil && ok {
+			text, repo, found = got.Body, got.Row.Repo, true
+		}
+	}
 	if !found {
 		// No page to measure progress against: count the resume, no progress signal.
 		state.Resumes = append(state.Resumes, stamp)
@@ -202,7 +210,7 @@ func RecordWorkerResume(
 	}
 
 	openBoxes, progressHash := workerProgressSignature(text)
-	head := workerRepoHead(block)
+	head := workerRepoHead(repo)
 	if workerMadeProgress(state.Progress, openBoxes, progressHash, head) {
 		state.Resumes = []float64{stamp}
 	} else {
@@ -218,15 +226,4 @@ func RecordWorkerResume(
 		return errors.Wrapf(ctx, err, "save worker ledger %s failed", path)
 	}
 	return nil
-}
-
-// readWorkerTaskPage returns the task page text, its frontmatter block, and
-// whether it was found. The lookup is case-insensitive, like the script's
-// `read_task`, and the directory defaults to `25 Tasks`; an absolute `dir`
-// (the tick's resolved tasks folder) is used as-is, like the decider's.
-func readWorkerTaskPage(vaultPath, task, dir string) (text, block string, found bool) {
-	if dir == "" {
-		dir = "25 Tasks"
-	}
-	return readWorkerTaskPageIn(workerTaskDirectory(vaultPath, dir), task)
 }
