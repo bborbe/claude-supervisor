@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const tasksDirname = "25 Tasks"
@@ -22,7 +24,6 @@ const unparsedBlocker = "<unparsed blocked_by entry>"
 var (
 	frontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
 	wikilinkRe    = regexp.MustCompile(`\[\[(.+?)\]\]`)
-	goalsListRe   = regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`)
 )
 
 func splitFrontmatter(text string) (string, bool) {
@@ -156,22 +157,26 @@ type blockedVerdict struct {
 	Blocked bool
 }
 
-func blockedByVerdict(ctx context.Context, fm, tasksDir string, index map[string]string) blockedVerdict {
+func blockedByVerdict(ctx context.Context, fm, tasksDir string) blockedVerdict {
 	entries := fmWikilinks(fm, "blocked_by")
 	if len(entries) == 0 && fmListBody(fm, "blocked_by") != nil {
 		return blockedVerdict{Entries: []string{}, Unmet: []string{unparsedBlocker}, Blocked: true}
 	}
+	vaultName := vaultNameOf(filepath.Dir(filepath.Clean(tasksDir)))
+	rows, err := vaultAPIClient().ListVault(ctx, "task", vaultName)
+	byName := map[string]pkg.VaultAPIRow{}
+	if err == nil {
+		byName = taskRowsByName(rows)
+	}
 	unmet := []string{}
 	for _, name := range entries {
-		path := resolveTaskFile(tasksDir, name, index)
-		data, err := os.ReadFile(path)
-		blockerFM := ""
-		if err == nil {
-			if fm, ok := splitFrontmatter(string(data)); ok {
-				blockerFM = fm
-			}
+		status := ""
+		if blocker, ok := byName[strings.ToLower(name+".md")]; ok {
+			status = blocker.Status
+		} else if blocker, ok := byName[strings.ToLower(name)]; ok {
+			status = blocker.Status
 		}
-		if fmScalar(blockerFM, "status") != "completed" {
+		if status != "completed" {
 			unmet = append(unmet, name)
 		}
 	}
@@ -188,64 +193,13 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func pageTypeOf(ctx context.Context, path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	fm, ok := splitFrontmatter(string(data))
-	if !ok {
-		return ""
-	}
-	return fmScalar(fm, "page_type")
-}
-
-func declaredMembers(topicPath string) ([]string, error) {
-	data, err := os.ReadFile(topicPath)
-	if err != nil {
-		return nil, err
-	}
-	re := regexp.MustCompile(`(?ms)^## Goals\s*\n(.*?)(?:\n## |\n# |\z)`)
-	match := re.FindStringSubmatch(string(data))
-	if match == nil {
-		return nil, &subjectError{message: "no `## Goals` section in " + topicPath}
-	}
-	members := []string{}
-	for _, line := range strings.Split(match[1], "\n") {
-		hit := goalsListRe.FindStringSubmatch(line)
-		if hit != nil {
-			members = append(members, strings.TrimSpace(hit[1]))
-		}
-	}
-	return members, nil
-}
-
 // subjectError is the Python ValueError shape resolve_subject raises.
 type subjectError struct{ message string }
 
 func (e *subjectError) Error() string { return e.message }
 
 func resolveSubject(ctx context.Context, vault, subject string) (string, []string, error) {
-	goalPath := filepath.Join(vault, "24 Goals", subject+".md")
-	topicPath := filepath.Join(vault, "23 Topics", subject+".md")
-	isGoal := pathExists(goalPath)
-	isTopic := pathExists(topicPath) && pageTypeOf(ctx, topicPath) == "topic"
-	if isGoal && isTopic {
-		return "", nil, &subjectError{message: "ambiguous subject: both " + goalPath + " and " + topicPath + " resolve"}
-	}
-	if isGoal {
-		return "goal", []string{subject}, nil
-	}
-	if isTopic {
-		members, err := declaredMembers(topicPath)
-		if err != nil {
-			return "", nil, err
-		}
-		return "topic", members, nil
-	}
-	return "", nil, &subjectError{
-		message: "no subject page for " + pyRepr(subject) + " in 24 Goals/ or 23 Topics/",
-	}
+	return resolveSubjectFromRows(ctx, vaultAPIClient(), vault, vaultNameOf(vault), subject)
 }
 
 func vaultRootError(vault string) string {

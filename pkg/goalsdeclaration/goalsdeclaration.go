@@ -104,6 +104,25 @@ func GoalNames(frontmatter string) []string {
 	return out
 }
 
+// GoalNamesFromList reduces a typed `goals:` list — the entries vault-api serves
+// raw, `[[Name]]` brackets kept — to the same names GoalNames returns from the
+// frontmatter text: each entry stripped of quotes, list markers and wikilink
+// wrappers, deduplicated, empty spellings dropped, nil when nothing remains.
+func GoalNamesFromList(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := strings.ReplaceAll(strip(entry), "''", "'")
+		if name == "" || emptySpellings[strings.ToLower(name)] || contains(out, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // strip reduces one declaration item to the bare page name, repeating until
 // stable.
 //

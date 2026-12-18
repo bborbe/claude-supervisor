@@ -303,6 +303,11 @@ type VaultAPIRow struct {
 	Assignee          string     `json:"assignee"`
 	FlagSetAt         *time.Time `json:"flag_set_at,omitempty"`
 	ManagerAtApproval string     `json:"manager_at_approval,omitempty"`
+	// PageType is the page's `page_type:` — "topic" on a topic page — served typed
+	// on vault-api's `TopicItem` since v0.88.0. manager-predispatch's subject
+	// resolution gates a topic on `page_type == "topic"`; before it was served the
+	// reader parsed the page frontmatter.
+	PageType string `json:"page_type,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint

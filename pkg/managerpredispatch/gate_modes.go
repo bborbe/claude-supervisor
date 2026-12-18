@@ -78,7 +78,7 @@ func (e *gateEnv) evaluate(vault, subject string) evalResult {
 	if err != nil {
 		return evalResult{changed: true, reason: "fail-open: subject unresolvable (" + err.Error() + ")"}
 	}
-	tracked, err := resolveTracked(vault, members)
+	tracked, err := resolveTracked(e.ctx, vault, members)
 	if err != nil {
 		return evalResult{changed: true, reason: "fail-open: tracked set unreadable (" + err.Error() + ")"}
 	}
@@ -172,7 +172,7 @@ func (e *gateEnv) gateSnapshot(vault, subject string, now float64) (*gateSnapsho
 	if err != nil {
 		return nil, err
 	}
-	tracked, err := resolveTracked(vault, members)
+	tracked, err := resolveTracked(e.ctx, vault, members)
 	if err != nil {
 		return nil, err
 	}

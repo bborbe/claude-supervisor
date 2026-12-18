@@ -12,7 +12,33 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// staticVaultAPI is the vault-api seam a test wires: rows by kind and pages by id.
+type staticVaultAPI struct {
+	rows  map[string][]pkg.VaultAPIRow
+	pages map[string]pkg.VaultAPIPage
+}
+
+func (f *staticVaultAPI) ListVault(_ context.Context, kind, _ string) ([]pkg.VaultAPIRow, error) {
+	return f.rows[kind], nil
+}
+
+func (f *staticVaultAPI) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	if page, ok := f.pages[id]; ok {
+		return page, nil
+	}
+	return pkg.VaultAPIPage{}, nil
+}
+
+func wireVaultAPI(t *testing.T, api VaultAPI) {
+	t.Helper()
+	previous := VaultAPIClient
+	VaultAPIClient = api
+	t.Cleanup(func() { VaultAPIClient = previous })
+}
 
 func TestSessionIDSetReadsPrimaryAndMetrics(t *testing.T) {
 	fm := "status: in_progress\nclaude_session_id: 'primary-id'\n" +
@@ -26,22 +52,25 @@ func TestSessionIDSetReadsPrimaryAndMetrics(t *testing.T) {
 }
 
 func TestResolveTrackedAdmitsGoalMembersAndDirectTasks(t *testing.T) {
-	vault := t.TempDir()
-	tasksDir := filepath.Join(vault, "25 Tasks")
-	if err := os.MkdirAll(tasksDir, 0o750); err != nil {
-		t.Fatal(err)
+	vault := filepath.Join(t.TempDir(), "vault")
+	fake := &staticVaultAPI{
+		rows: map[string][]pkg.VaultAPIRow{
+			"task": {
+				{ID: "Alpha Task", Title: "Alpha Task", Path: "25 Tasks/Alpha Task.md", Status: "next", Phase: "planning", Goals: []string{"[[Goal One]]"}},
+				{ID: "Beta Task", Title: "Beta Task", Path: "25 Tasks/Beta Task.md", Status: "in_progress", Phase: "execution", Goals: []string{"Goal One"}},
+				{ID: "Gamma Task", Title: "Gamma Task", Path: "25 Tasks/Gamma Task.md", Status: "next", Phase: "planning", Goals: []string{"[[Other Goal]]"}},
+				{ID: "Delta Task", Title: "Delta Task", Path: "25 Tasks/Delta Task.md", Status: "completed", Phase: "execution"},
+			},
+		},
+		pages: map[string]pkg.VaultAPIPage{
+			"Alpha Task": {Body: "# Tasks\n- [ ] one\n"},
+			"Beta Task":  {Body: "# Tasks\n- [x] done\n"},
+			"Delta Task": {Body: "# Tasks\n- [x] done\n"},
+		},
 	}
-	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(tasksDir, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("Alpha Task.md", "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Goal One]]'\n---\n# Tasks\n- [ ] one\n")
-	write("Beta Task.md", "---\nstatus: in_progress\nphase: execution\ngoals:\n    - Goal One\n---\n# Tasks\n- [x] done\n")
-	write("Gamma Task.md", "---\nstatus: next\nphase: planning\ngoals:\n    - '[[Other Goal]]'\n---\n# Tasks\n- [ ] no\n")
-	write("Delta Task.md", "---\nstatus: completed\nphase: execution\n---\n# Tasks\n- [x] done\n")
+	wireVaultAPI(t, fake)
 
-	tracked, matched, err := resolveTrackedByMember(vault, []string{"Goal One", "Delta Task"})
+	tracked, matched, err := resolveTrackedByMember(context.Background(), vault, []string{"Goal One", "Delta Task"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,27 +97,30 @@ func TestResolveTrackedAdmitsGoalMembersAndDirectTasks(t *testing.T) {
 
 func TestBlockedByVerdictResolvesEveryEntry(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Done.md"), []byte("---\nstatus: completed\n---\n"), 0o600); err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	tasksDir := filepath.Join(root, "vault", "25 Tasks")
+	fake := &staticVaultAPI{
+		rows: map[string][]pkg.VaultAPIRow{
+			"task": {
+				{Title: "Done", Path: "25 Tasks/Done.md", Status: "completed"},
+				{Title: "Open", Path: "25 Tasks/Open.md", Status: "in_progress"},
+			},
+		},
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Open.md"), []byte("---\nstatus: in_progress\n---\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	index := taskIndex(dir)
+	wireVaultAPI(t, fake)
 	fm := "blocked_by:\n    - '[[Done]]'\n    - '[[Open]]'\n    - '[[Missing]]'\n"
-	verdict := blockedByVerdict(ctx, fm, dir, index)
+	verdict := blockedByVerdict(ctx, fm, tasksDir)
 	if !verdict.Blocked || len(verdict.Entries) != 3 || len(verdict.Unmet) != 2 {
 		t.Fatalf("verdict = %+v", verdict)
 	}
 	if strings.Join(verdict.Unmet, ",") != "Open,Missing" {
 		t.Fatalf("unmet = %v", verdict.Unmet)
 	}
-	unparsed := blockedByVerdict(ctx, "blocked_by:\n    - Plain Name\n", dir, index)
+	unparsed := blockedByVerdict(ctx, "blocked_by:\n    - Plain Name\n", tasksDir)
 	if !unparsed.Blocked || len(unparsed.Unmet) != 1 || unparsed.Unmet[0] != unparsedBlocker {
 		t.Fatalf("unparsed = %+v", unparsed)
 	}
-	ready := blockedByVerdict(ctx, "blocked_by:\n    - '[[Done]]'\n", dir, index)
+	ready := blockedByVerdict(ctx, "blocked_by:\n    - '[[Done]]'\n", tasksDir)
 	if ready.Blocked || len(ready.Unmet) != 0 {
 		t.Fatalf("ready = %+v", ready)
 	}
