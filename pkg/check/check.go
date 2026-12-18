@@ -29,6 +29,8 @@ var registry = map[string]Func{
 	"acting-legs":              runActingLegs,
 	"bucket-clause":            runBucketClause,
 	"budget":                   runBudget,
+	"changelog":                runChangelog,
+	"changelog-archive":        runChangelogArchive,
 	"drive-audit-budget":       runDriveAuditBudget,
 	"drive-ledger-writes":      runDriveLedgerWrites,
 	"drive-nudges-sent":        runDriveNudgesSent,
