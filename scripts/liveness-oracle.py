@@ -1890,7 +1890,7 @@ def main(argv=None):
         # ⚠️ **Until 2026-10-18 both `--list` paths refused the WHOLE list on `ABSENT`, and that
         # is the defect this change removes.** Measured live: `--list --json` exited 2 with
         # `unstamped=12 ledger_workers=23 registry_live=43`, so a fleet carrying twelve
-        # stale-plugin sessions could not be listed AT ALL — and `plugin-version-census.py`,
+        # stale-plugin sessions could not be listed AT ALL — and `plugin-version-census`,
         # whose entire job is naming those stale sessions, was blocked by the same exit 2 and
         # could not name them. The twelve are interactive sessions running a supervisor older
         # than v0.171.1; they recur at EVERY plugin release, so a guard that fails the whole
