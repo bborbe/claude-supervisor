@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - refactor: **stamp-check reads the vault's task rows through vault-api instead of parsing task pages off disk.** `StampCheckClassify` lists the vault's typed task rows (`claude_session_id`, `status`, `metrics_sessions`) and `StampCheckClassifyRows` classifies them; `StampCheckFrontmatter`, the three regex readers and the disk glob are deleted, so `pkg/stampcheck.go` carries no frontmatter parse and all three frontmatter probes are clean on it. The CLI keeps its arguments and output (`runStampCheck` resolves the client through `stampCheckLister`); the parity fixture test serves the fixture's pages as typed rows. Change set: `pkg/stampcheck.go`, `pkg/stampcheck_test.go`, `main_subcmd_reports.go`, `main_subcommands_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+- docs: document the A2A gate answer allowlist
 
 ## v0.541.2
 
