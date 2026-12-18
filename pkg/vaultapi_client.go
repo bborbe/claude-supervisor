@@ -296,6 +296,15 @@ type VaultAPIRow struct {
 	// vault-api serves it typed on GoalItem and TopicItem; a task row carries no
 	// such field, so callers project it only for those two kinds.
 	ManagerLauncher string `json:"manager_launcher,omitempty"`
+	// Assignee is the task page's `assignee:` — served typed on vault-api's
+	// TaskItem, so manager-predispatch reads it off the row instead of parsing the
+	// page.
+	Assignee string `json:"assignee"`
+	// PageType is the page's `page_type:` — "topic" on a topic page — served typed
+	// on vault-api's `TopicItem` since v0.88.0. manager-predispatch's subject
+	// resolution gates a topic on `page_type == "topic"`; before it was served the
+	// reader parsed the page frontmatter.
+	PageType string `json:"page_type,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
