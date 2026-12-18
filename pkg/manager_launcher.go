@@ -25,6 +25,13 @@ func ManagerLauncherResolve(launcher, page, defaultSource string) (string, strin
 	if page != "" {
 		own = managerLauncherPageField(page, "manager_launcher")
 	}
+	return ManagerLauncherResolveOwn(launcher, own, defaultSource)
+}
+
+// ManagerLauncherResolveOwn is ManagerLauncherResolve with the page's
+// `manager_launcher:` value already read (the typed-row callers pass the
+// projection's ManagerLauncher field instead of a page path).
+func ManagerLauncherResolveOwn(launcher, own, defaultSource string) (string, string) {
 	name, source := "", ""
 	if own != "" {
 		if !safeLauncher.MatchString(own) || hasDotDotSegment(own) {
