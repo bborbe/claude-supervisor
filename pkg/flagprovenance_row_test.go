@@ -40,6 +40,12 @@ var _ = ginkgo.Describe("flag-provenance and stand-down predicates over typed ro
 		legacy := VaultAPIRow{Flag: true, FlagSetBy: "legacy", FlagSetAt: &at}
 		gomega.Expect(*ApprovalInstantRow(legacy)).To(gomega.Equal("2026-10-01T07:00:00Z"))
 
+		precise := time.Date(2026, 11, 24, 18, 36, 58, 408271000, time.FixedZone("CET", 3600))
+		gomega.Expect(*ApprovalInstantRow(VaultAPIRow{
+			Flag: true, FlagSetBy: "operator", FlagSetAt: &precise,
+		})).To(gomega.Equal("2026-11-24T18:36:58.408271+01:00"),
+			"sub-second precision survives the flag_set_at formatting")
+
 		noInstant := VaultAPIRow{Flag: true, FlagSetBy: "operator"}
 		gomega.Expect(*ApprovalInstantRow(noInstant)).To(gomega.Equal(""))
 	})
@@ -67,5 +73,10 @@ var _ = ginkgo.Describe("flag-provenance and stand-down predicates over typed ro
 		gomega.Expect(GoalNamesFromRow([]string{
 			"[[The Fleet''s Jobs]]", "'[[Goal A]]'", "Bare Goal", "[[Goal B|alias]]",
 		})).To(gomega.Equal([]string{"The Fleet's Jobs", "Goal A", "Bare Goal", "Goal B"}))
+		// The shared goalsdeclaration rule: a bare name keeps its #, the empty
+		// spellings are dropped, and duplicates collapse.
+		gomega.Expect(GoalNamesFromRow([]string{
+			"C# Migration", "[]", "null", "~", "Bare Goal", "Bare Goal",
+		})).To(gomega.Equal([]string{"C# Migration", "Bare Goal"}))
 	})
 })
