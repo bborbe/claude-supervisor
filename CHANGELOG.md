@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.539.0
+## Unreleased
 
 - refactor: **the flagged-rows task reader reads its enrichment from the typed list projection instead of the task record endpoint's frontmatter map.** `VaultAPIRow` gains `Cwd` and `ManagedBy` (vault-api `TaskItem` fields); `taskFields` reads role, mode, flag_set_by, cwd, defer_date, blocked_by, managed_by, goals, phase and running_set off the row and calls the record endpoint for the body alone (ProgressHash, Met, ProgressTail); `pageStallFields` drops the phase; `frontmatterString`/`frontmatterStrings` are deleted; all three frontmatter probes are clean on `pkg/flagged_rows_vaultapi.go`. Change set: `pkg/vaultapi_client.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_rows_vaultapi_test.go`, `pkg/progress_stall_test.go`, `pkg/auto_close_test.go`, `pkg/flagged_snapshot_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+
+## v0.539.0
+
 - feat: **`orphan-candidates` is ported to Go (`pkg/orphancandidates` + `claude-wrapper orphan-candidates`) and `scripts/orphan-candidates.py` and its test are deleted.** The port keeps the reverse-index contract: frontmatter-only reads, `status: in_progress` + dead `claude_session_id`, the park union (future `defer_date` via `pkg.DeferState` ∪ `created_by: recurring-task-creator`), the `--max-age-days` upper bound, the hold store and WezTerm Hold-window exclusion, and the loud `⚠️ ORPHAN CHECK FAILED` exit 2 when the liveness probe fails. Parity: `testdata/cmdhelpers/orphan_candidates.json` (14 cases, exits {0,2}, one held out at index 7 — the Hold-window pane exclusion) captured from the Python before deletion by `testdata/cmdhelpers/capture_batch37.py`. Callers repointed: `agents/fleet-sweep-reader.md`, `docs/fleet-surface.md`, `scripts/transport-read-check.py`. Change set: `pkg/orphancandidates/`, `main_subcmd_orphan_candidates.go`, `main_subcmd_orphan_candidates_test.go`, `testdata/cmdhelpers/capture_batch37.py`, `testdata/cmdhelpers/orphan_candidates.json`, `testdata/cmdhelpers/README.md`, `scripts/orphan-candidates.py` (deleted), `scripts/tests/test_orphan_candidates.py` (deleted), `agents/fleet-sweep-reader.md`, `docs/fleet-surface.md`, `scripts/transport-read-check.py`, `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
 
 ## v0.538.1
