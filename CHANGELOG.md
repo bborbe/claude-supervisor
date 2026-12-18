@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.545.0
 
 - feat: port `attention-ask post`'s guard-chain core to Go (slice 2a of 6) — `pkg/attentionaskpost` guard helpers, task-decision resolver, session-liveness parsing and producer-vault resolution
 - refactor: **progress-window reads the anchor task's `goals` from the vault-api task rows instead of parsing the anchor page's frontmatter off disk.** `Options` gains `VaultAPI`; `anchorGoals` reads `ListFields(ctx, "task", ["vault","path","goals"])` (one audit log line per call) and matches the anchor by vault and vault-relative path; `FrontmatterGoals` is replaced by `GoalNamesFromRow` and `GoalLinks` takes the goal names; a nil client or a read error answers no goals (no disk fallback). The git diff old-file header check in `pkg/progresswindow/observations.go` is spelled without the three-dash literal so the fence probe no longer matches a diff header. Change set: `pkg/progresswindow/measure.go`, `pkg/progresswindow/progresswindow.go`, `pkg/progresswindow/run.go`, `pkg/progresswindow/observations.go`, `pkg/progresswindow/measure_test.go`, `pkg/progresswindow/progresswindow_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
