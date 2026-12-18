@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## v0.546.0
 
 - refactor: **resolve-launcher reads page claims, role, launcher and manager_launcher from the vault-api row projection instead of parsing goal, topic and task pages off disk.** `Deps` gains `VaultAPI` (default `VaultAPIClientFromEnv`), `VaultAPIRow` gains `manager_launcher`, rows are listed once per kind with one audit log line per call, a vault-api outage refuses the resolution instead of answering as though no page claimed the session, and new tests pin client-over-disk (role and manager_launcher), metrics_sessions claims, outage, and the empty-row answer. Change set: `pkg/resolvelauncher/resolvelauncher.go`, `pkg/resolvelauncher/resolvelauncher_test.go`, `pkg/vaultapi_client.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
+- refactor: **the open endpoint resolves a manager row's launcher in-process instead of running `manager-launcher.py`.** `pkg/open_tab.go` `managerLauncher` calls `pkg.ManagerLauncherResolve` (the single Go home of the script's `resolve`, also delegated to by `pkg/resolvelauncher`), so the `--manager-launcher-script` Python exec is gone from the open path. `scripts/manager-launcher.py` stays while its Python caller `restart-worker.py:577`/`:580` remains. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.545.0
 
