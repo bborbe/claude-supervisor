@@ -127,6 +127,9 @@ func runChangelogArchive(root string, args []string, stdout, stderr io.Writer) i
 		return 1
 	}
 	text := string(data)
+	// Python's read_text() decodes with universal newlines, so CRLF input arrives as LF.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
 	size := len(text)
 
 	checkMode := false
@@ -203,7 +206,8 @@ func runChangelogArchive(root string, args []string, stdout, stderr io.Writer) i
 	archivePath := filepath.Join(root, changelogArchiveFile)
 	prior := ""
 	if b, err := os.ReadFile(archivePath); err == nil {
-		prior = string(b)
+		prior = strings.ReplaceAll(string(b), "\r\n", "\n")
+		prior = strings.ReplaceAll(prior, "\r", "\n")
 	}
 	// The archive is written FIRST: a crash can duplicate a section, but the freshly cut
 	// ones are never absent from both files.

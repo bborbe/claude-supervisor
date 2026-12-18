@@ -88,6 +88,10 @@ func runChangelog(root string, args []string, stdout, stderr io.Writer) int {
 	}
 	text := string(textBytes)
 
+	// Python's read_text() decodes with universal newlines, so CRLF input arrives as LF.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+
 	if !strings.HasPrefix(text, "# Changelog\n") {
 		fmt.Fprintln(stderr, "CHANGELOG.md must start with the '# Changelog' preamble")
 		return 1

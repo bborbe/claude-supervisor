@@ -147,10 +147,50 @@ var _ = ginkgo.Describe("changelog-archive", func() {
 	})
 
 	ginkgo.It("leaves a small changelog alone", func() {
-		writeFixture(root, "CHANGELOG.md", b9Unreleased+b9Released)
+		writeFixture(root, "CHANGELOG.md",
+			b9Preamble+"## Unreleased\n\n- feat: current\n\n## v1.0.0\n\n- feat: first release\n")
 		stdout, stderr, code := runCheck(runChangelogArchive, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.ContainSubstring("nothing to archive"))
+	})
+
+	ginkgo.It("refuses an unrecognised section heading", func() {
+		writeFixture(root, "CHANGELOG.md", b9Preamble+"## Something Else\n\n- x\n")
+		_, stderr, code := runCheck(runChangelogArchive, root)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("unrecognised section heading"))
+	})
+
+	ginkgo.It("extends the archive on a second rotation instead of replacing it", func() {
+		// First rotation archives the older half of a large changelog.
+		text := b9Preamble + "## Unreleased\n\n- feat: current\n\n" + strings.TrimPrefix(b9Sections(24, 20000), b9Preamble)
+		writeFixture(root, "CHANGELOG.md", text)
+		_, stderr, code := runCheck(runChangelogArchive, root)
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		first, err := readFileString(root + "/CHANGELOG-archive.md")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(first).To(gomega.ContainSubstring("## v0.1.0"))
+
+		// Grow CHANGELOG.md again and rotate a second time: the prior archive's sections
+		// must survive and the new junction must be separated by a blank line.
+		more := strings.TrimPrefix(b9Sections(24, 20000), b9Preamble)
+		kept, err := readFileString(root + "/CHANGELOG.md")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		writeFixture(root, "CHANGELOG.md", kept+"\n"+more)
+		_, stderr2, code2 := runCheck(runChangelogArchive, root)
+		gomega.Expect(code2).To(gomega.Equal(0), stderr2)
+		second, err := readFileString(root + "/CHANGELOG-archive.md")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(second).To(gomega.ContainSubstring("## v0.1.0"))
+		gomega.Expect(second).To(gomega.ContainSubstring("\n\n## v0."))
+	})
+
+	ginkgo.It("normalises CRLF input the way Python's read_text did", func() {
+		crlf := strings.ReplaceAll(b9Unreleased, "\n", "\r\n")
+		writeFixture(root, "CHANGELOG.md", crlf)
+		stdout, stderr, code := runCheck(runChangelog, root)
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		gomega.Expect(stdout).To(gomega.ContainSubstring("changelog ok"))
 	})
 
 	ginkgo.It("archives the older sections and keeps the newest plus Unreleased", func() {

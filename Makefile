@@ -58,9 +58,9 @@ check-changelog-unreleased-fold:
 	  bash "$${FOLD_GUARD:-$$HOME/.claude/plugins/marketplaces/coding/scripts/check-changelog-unreleased-fold.sh}"
 
 # Rotate the oldest released sections into CHANGELOG-archive.md. Idempotent — a second run
-# reports `nothing to archive`. Both byte limits live in scripts/changelog-archive.py.
-changelog-archive:
-	@python3 scripts/changelog-archive.py
+# reports `nothing to archive`. Both byte limits live in pkg/check/changelog_archive.go.
+changelog-archive: $(CHECK_BIN)
+	@$(CHECK_BIN) changelog-archive
 
 check-spawn-mode: $(CHECK_BIN)
 	@$(CHECK_BIN) spawn-mode
