@@ -133,22 +133,3 @@ func firstFlaggedPage(
 	}
 	return "", nil
 }
-
-// frontmatterBlock returns the text between the leading `---` markers, or "" when
-// the file does not open with one.
-//
-// FlagSet matches `^flag:` in a whole-frontmatter block, so the block is what it
-// must be handed — a body line reading `flag:` must never be mistaken for the
-// frontmatter field.
-func frontmatterBlock(text string) string {
-	lines := strings.Split(text, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return ""
-	}
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			return strings.Join(lines[1:i], "\n")
-		}
-	}
-	return ""
-}
