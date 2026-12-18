@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.543.3
 
 - fix: **a HELD attention-card answer (state open + answered_at) is read by `attention-ask.py poll` as ANSWERED, and claude-wrapper records no `park-gone`/`expired` for a live owner that holds no park.** `scripts/answered-attribution.py` `classify()` distinguishes a held card (`answer_delivery` != `failed_returned`) from a card reopened after a failed delivery (still NOTHING → OPEN), so a polling producer receives the operator's answer; `pkg/board.go` `BoardDelivery.deliver()` returns without recording for a live session (`State != StateExited`) that holds no park, leaving the card to the headless arm, and records park-gone only for an exited session. The Go port `pkg/answeredattribution.Classify` carries the same rule (parity fixture `pkg/answeredattribution/testdata/attribution.json` regenerated, new held/reopened cases in `pkg/attentionaskpoll/attentionaskpoll_test.go`). Tests: `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `pkg/board_test.go`, `pkg/answeredattribution/pure_test.go`, `pkg/attentionaskpoll/attentionaskpoll_test.go`. Change set: `pkg/board.go`, `pkg/board_test.go`, `pkg/answeredattribution/pure.go`, `pkg/answeredattribution/testdata/attribution.json`, `pkg/attentionaskpoll/attentionaskpoll_test.go`, `scripts/answered-attribution.py`, `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `CHANGELOG.md`. Task: 39b30525-850f-437a-8c90-c10c5e56866e
 
