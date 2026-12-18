@@ -103,49 +103,6 @@ func errName(err error) string {
 	return text
 }
 
-var (
-	fmLinePattern = regexp.MustCompile(`^([a-z_]+):\s*(.*)$`)
-	fmItemPattern = regexp.MustCompile(`^\s+-\s+(.*)$`)
-)
-
-// Frontmatter reads the leading `---` block only.
-func Frontmatter(text string) map[string]string {
-	out := map[string]string{}
-	if !strings.HasPrefix(text, "---\n") {
-		return out
-	}
-	end := strings.Index(text[4:], "\n---")
-	if end < 0 {
-		return out
-	}
-	block := text[4 : 4+end]
-	pending := ""
-	for _, line := range strings.Split(block, "\n") {
-		if item := fmItemPattern.FindStringSubmatch(line); item != nil && pending != "" {
-			more := strings.Trim(strings.TrimSpace(item[1]), `"'`)
-			if out[pending] != "" {
-				out[pending] = out[pending] + ", " + more
-			} else {
-				out[pending] = more
-			}
-			continue
-		}
-		if match := fmLinePattern.FindStringSubmatch(line); match != nil {
-			key := match[1]
-			value := strings.Trim(strings.TrimSpace(match[2]), `"'`)
-			out[key] = value
-			if value == "" {
-				pending = key
-			} else {
-				pending = ""
-			}
-			continue
-		}
-		pending = ""
-	}
-	return out
-}
-
 // IsoWeek formats day as the ISO week key `YYYY-Www`.
 func IsoWeek(day time.Time) string {
 	year, week := day.ISOWeek()
