@@ -288,7 +288,7 @@ var _ = ginkgo.Describe("worker keep-alive vault-api page probe", func() {
 			{ID: "t-other", Title: "My Task", Path: "50 Notes/My Task.md"},
 			{ID: "t-right", Title: "My Task", Path: "25 Tasks/My Task.md"},
 		}
-		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "vault", "25 Tasks", "My Task", rows, nil)
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "/vault", "vault", "25 Tasks", "My Task", rows, nil)
 
 		page, found, err := probe(ctx)
 
@@ -299,12 +299,29 @@ var _ = ginkgo.Describe("worker keep-alive vault-api page probe", func() {
 		gomega.Expect(reader.ids).To(gomega.Equal([]string{"t-right"}))
 	})
 
+	ginkgo.It("matches the row when the tasks folder is the absolute path resolve-folders returns", func() {
+		reader := &workerPageReaderFake{pages: map[string]string{"t-right": "RIGHT"}}
+		rows := []VaultAPIRow{
+			{ID: "t-right", Title: "My Task", Path: "25 Tasks/My Task.md"},
+		}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+			reader, "/Users/x/vault", "vault", "/Users/x/vault/25 Tasks", "My Task", rows, nil,
+		)
+
+		page, found, err := probe(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(found).To(gomega.BeTrue(),
+			"the absolute tasks folder is made vault-relative before matching a row path")
+		gomega.Expect(page.Row.ID).To(gomega.Equal("t-right"))
+	})
+
 	ginkgo.It("answers not found when only a same-named page outside the tasks folder exists", func() {
 		reader := &workerPageReaderFake{}
 		rows := []VaultAPIRow{
 			{ID: "t-other", Title: "My Task", Path: "50 Notes/My Task.md"},
 		}
-		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "vault", "25 Tasks", "My Task", rows, nil)
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "/vault", "vault", "25 Tasks", "My Task", rows, nil)
 
 		_, found, err := probe(ctx)
 
@@ -316,7 +333,7 @@ var _ = ginkgo.Describe("worker keep-alive vault-api page probe", func() {
 	ginkgo.It("surfaces a row-list error rather than reading it as an empty vault", func() {
 		reader := &workerPageReaderFake{}
 		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(
-			reader, "vault", "25 Tasks", "My Task", nil, ErrVaultAPIUnavailable,
+			reader, "/vault", "vault", "25 Tasks", "My Task", nil, ErrVaultAPIUnavailable,
 		)
 
 		_, found, err := probe(ctx)

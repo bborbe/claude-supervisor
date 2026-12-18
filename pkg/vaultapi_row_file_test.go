@@ -95,15 +95,38 @@ var _ = ginkgo.Describe("VaultRowByFile", func() {
 		rows := &fakeVaultRowFileLister{rows: []VaultAPIRow{
 			{Title: "My Task", Path: "25 Tasks/My Task.md", Flag: true},
 		}}
+		// Built as a literal string: filepath.Join would clean the `..` away and make
+		// this test exercise nothing.
+		sep := string(filepath.Separator)
+		literal := vault + sep + "25 Tasks" + sep + ".." + sep + "25 Tasks" + sep + "My Task.md" + sep
 
-		row, found, err := VaultRowByFile(
-			ctx, rows, lister, "task",
-			filepath.Join(vault, "25 Tasks", "..", "25 Tasks", "My Task.md")+string(filepath.Separator),
-		)
+		row, found, err := VaultRowByFile(ctx, rows, lister, "task", literal)
 
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(row.Path).To(gomega.Equal("25 Tasks/My Task.md"))
+	})
+
+	ginkgo.It("matches the path and the title case-insensitively", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		lister := rowFileVaultLister{vaults: []Vault{{Name: "vault", Path: vault}}}
+		byPath := &fakeVaultRowFileLister{rows: []VaultAPIRow{
+			{Title: "My Task", Path: "25 Tasks/My Task.md", Flag: true},
+		}}
+		row, found, err := VaultRowByFile(
+			ctx, byPath, lister, "task", filepath.Join(vault, "25 Tasks", "my task.md"),
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(row.Path).To(gomega.Equal("25 Tasks/My Task.md"))
+
+		byTitle := &fakeVaultRowFileLister{rows: []VaultAPIRow{{Title: "My Task", Flag: true}}}
+		row, found, err = VaultRowByFile(
+			ctx, byTitle, lister, "task", filepath.Join(vault, "25 Tasks", "MY TASK.md"),
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(row.Title).To(gomega.Equal("My Task"))
 	})
 
 	ginkgo.It("reports zero rows as not found, never an error", func() {

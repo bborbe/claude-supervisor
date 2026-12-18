@@ -159,9 +159,13 @@ type WorkerPageReader interface {
 // the caller already listed for the vault — one ListVault per vault per tick
 // rather than one per task the tick decides. `rowsErr` is the list's own error,
 // surfaced rather than read as an empty vault.
+//
+// `vaultPath` is the vault ROOT and `dir` its tasks folder (absolute, as
+// `resolve-folders.py` returns it, or vault-relative) — the absolute folder is
+// converted to the vault-relative path a row carries before matching.
 func NewWorkerKeepaliveVaultAPIPageProbeFromRows(
 	client WorkerPageReader,
-	vaultName, dir, task string,
+	vaultPath, vaultName, dir, task string,
 	rows []VaultAPIRow,
 	rowsErr error,
 ) WorkerKeepalivePageProbe {
@@ -169,7 +173,9 @@ func NewWorkerKeepaliveVaultAPIPageProbeFromRows(
 		if client == nil {
 			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
 		}
-		return workerPageFromRows(ctx, client, vaultName, workerDirRelative("", dir), task, rows, rowsErr)
+		return workerPageFromRows(
+			ctx, client, vaultName, workerDirRelative(vaultPath, dir), task, rows, rowsErr,
+		)
 	}
 }
 
