@@ -302,10 +302,15 @@ var _ = ginkgo.Describe("GoalNames and TrackedSet", func() {
 			"[[Real Goal]]",
 			"Bare Goal",
 			"'[[Bob''s goal]]'",
+			"[[Aliased Goal|alias]]",
+			"[[Heading Goal#heading]]",
+			"[[Real Goal]]",
 			"[]",
 			"",
 		})
-		gomega.Expect(got).To(gomega.Equal([]string{"Real Goal", "Bare Goal", "Bob's goal"}))
+		gomega.Expect(got).To(gomega.Equal([]string{
+			"Real Goal", "Bare Goal", "Bob's goal", "Aliased Goal", "Heading Goal",
+		}))
 	})
 
 	ginkgo.It("reads only the row's goals, never a goals: quoted in the body", func() {

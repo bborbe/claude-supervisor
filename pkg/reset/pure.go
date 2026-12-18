@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 )
 
 // goalsHeading is the section heading the member list lives under.
@@ -116,39 +118,12 @@ type TaskRow struct {
 	Goals []string
 }
 
-// goalLinkPattern pulls the name out of a `[[Name]]` wikilink entry.
-var goalLinkPattern = regexp.MustCompile(`\[\[(.+?)\]\]`)
-
-// goalEmptySpellings are every spelling of "declares nothing" for one entry.
-var goalEmptySpellings = map[string]bool{"": true, "[]": true, "null": true, "~": true}
-
-// GoalNames normalises a task row's raw `goals:` entries to goal names.
-//
-// vault-api serves the list projection's `goals` entries as the page wrote them —
-// a `[[wikilink]]` keeps its brackets — so the tracked set strips them here and
-// undoes YAML's `”` apostrophe escape, the same normalisation the frontmatter
-// reader applied before the row projection replaced it.
+// GoalNames normalises a task row's raw `goals:` entries to goal names through
+// the shared goalsdeclaration normaliser — wikilink brackets, alias/heading
+// splits, quote/list-marker stripping, YAML escapes and de-duplication stay in
+// one place so the row reader and the frontmatter reader cannot disagree.
 func GoalNames(entries []string) []string {
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		matches := goalLinkPattern.FindAllStringSubmatch(entry, -1)
-		if len(matches) == 0 {
-			name := strings.Trim(strings.TrimSpace(entry), `"'`)
-			if goalEmptySpellings[strings.ToLower(name)] {
-				continue
-			}
-			names = append(names, strings.ReplaceAll(name, "''", "'"))
-			continue
-		}
-		for _, match := range matches {
-			name := strings.ReplaceAll(strings.TrimSpace(match[1]), "''", "'")
-			if goalEmptySpellings[strings.ToLower(name)] {
-				continue
-			}
-			names = append(names, name)
-		}
-	}
-	return names
+	return goalsdeclaration.GoalNamesFromEntries(entries)
 }
 
 // TrackedDeps are the reads the tracked-set computation needs.

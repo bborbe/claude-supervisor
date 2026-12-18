@@ -146,7 +146,7 @@ func resetDeps() reset.MainDeps {
 			return reset.TrackedSet(subject, branch, page, cfg, reset.TrackedDeps{
 				MembersOf: reset.MembersOf,
 				TaskRows: func() ([]reset.TaskRow, error) {
-					return resetTaskRows(cfg)
+					return resetTaskRows(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL), cfg)
 				},
 			})
 		},
@@ -158,9 +158,8 @@ func resetDeps() reset.MainDeps {
 // resetTaskRows reads the vault's task rows from the vault-api list projection:
 // each row's task name and its declared `goals:`. One audit log line per list
 // call (success or failure); an error is returned, never read as "no tasks".
-func resetTaskRows(cfg reset.VaultConfig) ([]reset.TaskRow, error) {
+func resetTaskRows(client pkg.VaultAPIClient, cfg reset.VaultConfig) ([]reset.TaskRow, error) {
 	ctx := context.Background()
-	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	fields := []string{"vault", "path", "title", "goals"}
 	start := time.Now()
 	rows, err := client.ListFields(ctx, "task", fields)
