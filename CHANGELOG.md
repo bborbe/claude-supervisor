@@ -8,13 +8,16 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a HELD attention-card answer (state open + answered_at) is read by `attention-ask.py poll` as ANSWERED, and claude-wrapper records no `park-gone`/`expired` for a live owner that holds no park.** `scripts/answered-attribution.py` `classify()` distinguishes a held card (`answer_delivery` != `failed_returned`) from a card reopened after a failed delivery (still NOTHING → OPEN), so a polling producer receives the operator's answer; `pkg/board.go` `BoardDelivery.deliver()` returns without recording for a live session (`State != StateExited`) that holds no park, leaving the card to the headless arm, and records park-gone only for an exited session. Tests: `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `pkg/board_test.go`. Change set: `pkg/board.go`, `pkg/board_test.go`, `scripts/answered-attribution.py`, `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `CHANGELOG.md`. Task: 39b30525-850f-437a-8c90-c10c5e56866e
+
 ## v0.542.0
 
 - refactor: **flagged-blockers reads the approval record and managed_by from the typed list row instead of fetching the task record's frontmatter map.** `Index.Frontmatter` and the `PageGetter.Frontmatter` method are removed; `ActionFor` and `ApprovalSubjects` read `approved_at`/`approved_by`/`managed_by` off the row the list projection serves (vault-api PR #189 adds `approved_at`/`approved_by` to `TaskItem`), so `pkg/flaggedblockers` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/flaggedblockers/pure.go`, `pkg/flaggedblockers/cli.go`, `pkg/flaggedblockers/cli_test.go`, `pkg/flaggedblockers/parity_test.go`, `pkg/flaggedblockers/typed_approval_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.541.3
 
-- fix: **a HELD attention-card answer (state open + answered_at) is read by `attention-ask.py poll` as ANSWERED, and claude-wrapper records no `park-gone`/`expired` for a live owner that holds no park.** `scripts/answered-attribution.py` `classify()` distinguishes a held card (`answer_delivery` != `failed_returned`) from a card reopened after a failed delivery (still NOTHING → OPEN), so a polling producer receives the operator's answer; `pkg/board.go` `BoardDelivery.deliver()` returns without recording for a live session (`State != StateExited`) that holds no park, leaving the card to the headless arm, and records park-gone only for an exited session. Tests: `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `pkg/board_test.go`. Change set: `pkg/board.go`, `pkg/board_test.go`, `scripts/answered-attribution.py`, `scripts/tests/test_answered_attribution.py`, `scripts/tests/test_attention_ask_poll_unseen.py`, `CHANGELOG.md`. Task: 39b30525-850f-437a-8c90-c10c5e56866e
 - docs: document the A2A gate answer allowlist
 
 ## v0.541.2
