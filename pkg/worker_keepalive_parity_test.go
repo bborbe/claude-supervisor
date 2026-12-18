@@ -291,6 +291,13 @@ sys.stdout.write("OK\tfixture\t\n")
 				func(context.Context, string) (string, error) { return fixture.Session, nil },
 				ownerCtx,
 			)
+			if fixture.Task != "" && fixture.Body != "" {
+				decider.Page = fixtureWorkerPageProbe(fixture.Body)
+			} else {
+				decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+					return WorkerKeepalivePage{}, false, nil
+				}
+			}
 			decision, decideErr := decider.Decide(ctx)
 			gomega.Expect(decideErr).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(decision.Verdict).To(gomega.Equal(fixture.Expect), "fixture=%s", fixture.Name)
