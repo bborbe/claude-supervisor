@@ -14,6 +14,10 @@ Counting commits since the tag is too coarse — a merge commit can land after t
 carrying nothing unreleased, and repairing a released section's text leaves CHANGELOG.md
 itself differing from the tag. So the test is: does any file *other than* CHANGELOG.md
 differ from the newest tag?
+
+A repo opted into `changelog: from-commits` is exempt: its release builds the version
+section from the commit subjects since the last tag, so it has no `## Unreleased` to
+fold and a released tree with code ahead of the tag is the normal state.
 """
 import pathlib
 import re
@@ -21,6 +25,18 @@ import subprocess
 import sys
 
 PREFIXES = ("feat:", "fix:", "refactor:", "test:", "docs:", "chore:", "perf:")
+# The same scalar line the coding plugin greps to skip its `## Unreleased` append.
+FROM_COMMITS = re.compile(r"^[ \t]*changelog:[ \t]*from-commits", re.M)
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def from_commits():
+    """True when `.maintainer.yaml` opts the repo into `changelog: from-commits`.
+    Absent or unreadable is the default mode, never an opt-in."""
+    try:
+        return bool(FROM_COMMITS.search((ROOT / ".maintainer.yaml").read_text()))
+    except OSError:
+        return False
 
 
 def unreleased_files():
@@ -28,18 +44,17 @@ def unreleased_files():
     git cannot answer — no git, no repo, or no tags. An unanswerable check is
     reported as such, never passed silently, because a silent pass is
     indistinguishable from a real one."""
-    root = pathlib.Path(__file__).resolve().parent.parent
     try:
-        tag = subprocess.run(["git", "describe", "--tags", "--abbrev=0"], cwd=root,
+        tag = subprocess.run(["git", "describe", "--tags", "--abbrev=0"], cwd=ROOT,
                              capture_output=True, text=True, check=True).stdout.strip()
-        changed = subprocess.run(["git", "diff", "--name-only", tag, "HEAD"], cwd=root,
+        changed = subprocess.run(["git", "diff", "--name-only", tag, "HEAD"], cwd=ROOT,
                                  capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
     return [f.strip() for f in changed.splitlines() if f.strip() and f.strip() != "CHANGELOG.md"]
 
 
-text = (pathlib.Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text()
+text = (ROOT / "CHANGELOG.md").read_text()
 
 if not text.startswith("# Changelog\n"):
     print("CHANGELOG.md must start with the '# Changelog' preamble", file=sys.stderr)
@@ -51,6 +66,9 @@ if heading is None:
     if not released:
         print("CHANGELOG.md has neither '## Unreleased' nor any '## vX.Y.Z'", file=sys.stderr)
         sys.exit(1)
+    if from_commits():
+        print(f"  changelog ok: from-commits repo, {len(released)} released section(s), no Unreleased")
+        sys.exit(0)
     others = unreleased_files()
     if others:
         shown = ", ".join(others[:3]) + (" …" if len(others) > 3 else "")

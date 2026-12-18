@@ -84,6 +84,30 @@ class CheckChangelogTest(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_from_commits_repo_with_unreleased_code_passes(self):
+        """An opted-in repo builds its section from commits, so a released tree
+        with code ahead of the tag has no `## Unreleased` to fold."""
+        self.write(".maintainer.yaml", "changelog: from-commits\nrelease:\n  autoRelease: true\n")
+        self.write("CHANGELOG.md", RELEASED)
+        self.commit("init")
+        self.git("tag", "v1.0.0")
+        self.write("server/thing.mjs", "export const x = 1;\n")
+        self.commit("code landed with no Unreleased section")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("from-commits repo", result.stdout)
+
+    def test_commented_marker_does_not_opt_in(self):
+        self.write(".maintainer.yaml", "# changelog: from-commits\nrelease:\n  autoRelease: true\n")
+        self.write("CHANGELOG.md", RELEASED)
+        self.commit("init")
+        self.git("tag", "v1.0.0")
+        self.write("server/thing.mjs", "export const x = 1;\n")
+        self.commit("code landed with no Unreleased section")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("differ from the newest tag", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
