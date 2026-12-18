@@ -291,6 +291,11 @@ type VaultAPIRow struct {
 	ApprovedAt    string `json:"approved_at,omitempty"`
 	ReapprovedAt  string `json:"reapproved_at,omitempty"`
 	CompletedDate string `json:"completed_date,omitempty"`
+	// ManagerLauncher is the page's `manager_launcher:` — the per-subject
+	// launcher override resolvelauncher reads for a goal or topic manager.
+	// vault-api serves it typed on GoalItem and TopicItem; a task row carries no
+	// such field, so callers project it only for those two kinds.
+	ManagerLauncher string `json:"manager_launcher,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
