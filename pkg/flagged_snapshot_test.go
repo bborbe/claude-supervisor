@@ -91,14 +91,13 @@ func (c *countingVaultAPI) ListAllCalls() int64 {
 // snapshot reads is exercised and a per-kind count is meaningful.
 func snapshotFixture() fakeVaultAPI {
 	return fakeVaultAPI{
-		eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+		eligible: map[string][]VaultAPIRow{"task": {
+			taskRowWith("t1", "Alpha", map[string]any{"role": "agent", "flag_set_by": "operator"}),
+		}},
 		all: map[string][]VaultAPIRow{
-			"task":  {taskRow("t1", "Alpha")},
+			"task":  {taskRowWith("t1", "Alpha", map[string]any{"role": "agent", "flag_set_by": "operator"})},
 			"goal":  {{ID: "g1", Title: "Goal", Status: "in_progress", Vault: "private-personal"}},
 			"topic": {{ID: "p1", Title: "Topic", Status: "in_progress", Vault: "private-personal"}},
-		},
-		pages: map[string]VaultAPIPage{
-			"t1": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
 		},
 	}
 }

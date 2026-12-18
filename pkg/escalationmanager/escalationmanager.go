@@ -85,7 +85,7 @@ func DefaultInputs(ctx context.Context) Inputs {
 // ⚠️ **This exists because the grouping costs minutes, not milliseconds.** Measured
 // 2026-11-12: one resolution took 387 s (`vault_index` 64 s, `colour_census` 37 s,
 // `build_task_index` 87 s, under load). A caller resolving per row pays that per
-// row, which is the defect `round-detectors.py` batches away. One build, N lookups
+// row, which is the defect `claude-wrapper round-detectors` batches away. One build, N lookups
 // — `ManagerOnChain` itself measured 0.0 s.
 //
 // A repeated title is looked up once. An unreadable registry returns an error

@@ -193,11 +193,9 @@ var _ = ginkgo.Describe("ClosableRows", func() {
 		deferDate := time.Now().Add(time.Hour).Format(time.RFC3339)
 		client := fakeVaultAPI{
 			all: map[string][]VaultAPIRow{"task": {
-				{ID: "t1", Title: "Deferred", Status: "in_progress", Vault: "private-personal", SessionID: "s1"},
+				{ID: "t1", Title: "Deferred", Status: "in_progress", Vault: "private-personal",
+					SessionID: "s1", DeferDate: deferDate},
 			}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"defer_date": deferDate}),
-			},
 		}
 
 		rows, err := source(client, Session{ID: "s1", State: StateIdle}).ClosableRows(ctx)
@@ -211,11 +209,9 @@ var _ = ginkgo.Describe("ClosableRows", func() {
 		deferDate := time.Now().Add(5 * time.Minute).Format(time.RFC3339)
 		client := fakeVaultAPI{
 			all: map[string][]VaultAPIRow{"task": {
-				{ID: "t1", Title: "Soon", Status: "in_progress", Vault: "private-personal", SessionID: "s1"},
+				{ID: "t1", Title: "Soon", Status: "in_progress", Vault: "private-personal",
+					SessionID: "s1", DeferDate: deferDate},
 			}},
-			pages: map[string]VaultAPIPage{
-				"t1": taskPage(map[string]any{"defer_date": deferDate}),
-			},
 		}
 
 		rows, err := source(client, Session{ID: "s1", State: StateIdle}).ClosableRows(ctx)

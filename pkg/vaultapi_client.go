@@ -142,6 +142,12 @@ type VaultAPIRow struct {
 	Mode      string   `json:"mode"`
 	DeferDate string   `json:"defer_date"`
 	BlockedBy []string `json:"blocked_by"`
+	// Cwd and ManagedBy are the two task-page fields the flagged tick reads and
+	// vault-api serves on the TaskItem projection. Served on the same terms as
+	// Role/Mode: projected from the same parsed page, so a consumer reads them off
+	// the row instead of the record endpoint's untyped frontmatter map.
+	Cwd       string `json:"cwd"`
+	ManagedBy string `json:"managed_by"`
 	// DeclaredWait is the page's `declared_wait:` — a wait the row has DECLARED,
 	// as opposed to one a session was observed to be in. The sweep's gate reads
 	// it to tell a deliberate park from a stall, so a consumer that lost it would
