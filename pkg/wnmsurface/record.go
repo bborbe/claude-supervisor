@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package wnmsurface ports the functions `scripts/fleet-board.py` calls directly
+// Package wnmsurface ports the functions the Python board script calls directly
 // from `scripts/who-needs-me.py`.
 //
 // This is a different dependency from the eight `_load(...)` reader modules those

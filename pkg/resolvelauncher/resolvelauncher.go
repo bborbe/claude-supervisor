@@ -423,49 +423,10 @@ func resolveManagerLauncher(
 	return managerLauncherResolve(managerDefault, own, "manager-default")
 }
 
-// managerLauncherResolve ports manager-launcher.py's resolve.
+// managerLauncherResolve delegates to the single Go home of
+// manager-launcher.py's resolve in package pkg.
 func managerLauncherResolve(launcher, own, defaultSource string) (string, string) {
-	name, source := "", ""
-	if own != "" {
-		if !safeLauncher.MatchString(own) || hasDotDot(own) {
-			return "", fmt.Sprintf("manager_launcher %s is not a plain script name or path", pythonRepr(own))
-		}
-		if strings.Contains(own, "/") {
-			name = own
-		} else {
-			name = filepath.Join(filepath.Dir(launcher), own)
-		}
-		source = "subject"
-	} else {
-		if !safeLauncher.MatchString(launcher) || hasDotDot(launcher) {
-			return "", fmt.Sprintf("manager launcher %s is not a plain script name or path", pythonRepr(launcher))
-		}
-		if defaultSource == "manager-default" {
-			name, source = launcher, "manager-default"
-		} else {
-			sibling := expandHome(launcherSibling(launcher))
-			if isFile(sibling) {
-				name, source = sibling, "claude-sibling"
-			} else {
-				name, source = launcher, "vault"
-			}
-		}
-	}
-	name = expandHome(name)
-	if !isFile(name) {
-		return "", fmt.Sprintf("launcher %s (%s) does not exist", name, source)
-	}
-	return name, source
-}
-
-// launcherSibling is manager-launcher.py's sibling() compatibility rung.
-func launcherSibling(vaultLauncher string) string {
-	head, base := filepath.Split(vaultLauncher)
-	base = regexp.MustCompile(`-deepseek$`).ReplaceAllString(base, "")
-	if strings.HasSuffix(base, "-claude") {
-		return vaultLauncher
-	}
-	return filepath.Join(head, base+"-claude")
+	return pkg.ManagerLauncherResolveOwn(launcher, own, defaultSource)
 }
 
 // vaultForCwd returns the configured vault whose path holds cwd (longest wins).
