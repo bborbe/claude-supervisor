@@ -254,6 +254,15 @@ type VaultAPIRow struct {
 	TaskIdentifier    string `json:"task_identifier"`
 	RequiredDecision  string `json:"required_decision"`
 	WideReachDecision string `json:"wide_reach_decision"`
+	// GoalLoop, Target and Shipping are the three task-page fields the open
+	// decision reads, typed on vault-api's `TaskItem` since v0.83.0. Before they
+	// were served, `pkg/open_page.go` read them from the task record endpoint's
+	// untyped frontmatter map. `RunningSet` (above) is now served on `TaskItem`
+	// too, so a task's explicit `running: false` stays distinguishable from a page
+	// that never carried the key.
+	GoalLoop bool   `json:"goal_loop"`
+	Target   string `json:"target"`
+	Shipping bool   `json:"shipping"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint

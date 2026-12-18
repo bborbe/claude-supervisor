@@ -1005,6 +1005,10 @@ func executorRowFromPage(title, raw string) VaultAPIRow {
 		Stopped:    fields["stopped"] == true,
 		Role:       scalarString(fields["role"]),
 		Mode:       scalarString(fields["mode"]),
+		SessionID:  scalarString(fields["claude_session_id"]),
+		GoalLoop:   fields["goal_loop"] == true,
+		Target:     scalarString(fields["target"]),
+		Shipping:   fields["shipping"] == true,
 	}
 }
 
