@@ -8,13 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.542.0
 
 - refactor: **stamp-check reads the vault's task rows through vault-api instead of parsing task pages off disk.** `StampCheckClassify` lists the vault's typed task rows (`claude_session_id`, `status`, `metrics_sessions`) and `StampCheckClassifyRows` classifies them; `StampCheckFrontmatter`, the three regex readers and the disk glob are deleted, so `pkg/stampcheck.go` carries no frontmatter parse and all three frontmatter probes are clean on it. The CLI keeps its arguments and output (`runStampCheck` resolves the client through `stampCheckLister`); the parity fixture test serves the fixture's pages as typed rows; the tasks dir is made absolute and symlink-resolved before the vault name is derived, and duplicate base-name rows count once. Change set: `pkg/stampcheck.go`, `pkg/stampcheck_test.go`, `main_subcmd_reports.go`, `main_subcommands_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 - refactor: **flagged-blockers reads the approval record and managed_by from the typed list row instead of fetching the task record's frontmatter map.** `Index.Frontmatter` and the `PageGetter.Frontmatter` method are removed; `ActionFor` and `ApprovalSubjects` read `approved_at`/`approved_by`/`managed_by` off the row the list projection serves (vault-api PR #189 adds `approved_at`/`approved_by` to `TaskItem`), so `pkg/flaggedblockers` carries no frontmatter parse and all three frontmatter probes are clean on it. Change set: `pkg/flaggedblockers/pure.go`, `pkg/flaggedblockers/cli.go`, `pkg/flaggedblockers/cli_test.go`, `pkg/flaggedblockers/parity_test.go`, `pkg/flaggedblockers/typed_approval_test.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
 ## v0.541.3
 
+- feat: **claude-wrapper's remaining Go call sites ask the Go liveness-oracle home instead of `python3 liveness-oracle.py`.** `fleet-reset`, `defer-teardown`, `pane-wake`, `unarmed-goals` and `incident-ledger` run `pkg/livenessoracle.Run` in-process; a2a liveness, crashed-managers, the topic-keepalive probes and fleet-keeper run this binary's `liveness-oracle` subcommand; `scripts/liveness-oracle.py` stays while its Python callers remain. Change set: `fleet_reset_deps.go`, `main_subcmd_defer_teardown.go`, `main_subcmd_pane_wake.go`, `main_subcmd_unarmed_goals.go`, `pkg/a2a_liveness.go`, `pkg/crashed_managers_probe.go`, `pkg/topic_keepalive_probe.go`, `pkg/fleetkeeper/keeper.go`, `pkg/incidentledger/incidentledger.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 - docs: document the A2A gate answer allowlist
 
 ## v0.541.2
