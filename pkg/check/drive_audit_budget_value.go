@@ -186,21 +186,25 @@ func driveAuditBudgetValue(args []string, stdout, stderr io.Writer) int {
 		return refuse(fmt.Sprintf("--budget-seconds must be positive: %d", budget))
 	}
 
-	elapsed := int64(now.Sub(started).Seconds())
+	// Keep the sub-second precision for the sign test: a start less than one second
+	// ahead truncates to 0 as an integer and would read as CONTINUE, while the Python
+	// tool compared the float and refused it.
+	elapsed := now.Sub(started).Seconds()
 	if elapsed < 0 {
 		fmt.Fprintf(stderr,
 			"drive-audit-budget: REFUSED -- --started-at is %ds in the future (clock skew, "+
-				"or the wrong stamp); an unreadable elapsed time is not a budget verdict\n", -elapsed)
+				"or the wrong stamp); an unreadable elapsed time is not a budget verdict\n",
+			int64(-elapsed))
 		return driveAuditBudgetRefused
 	}
 
-	if elapsed >= int64(budget) {
-		fmt.Fprintln(stdout, driveAuditBudgetRenderTerminal(elapsed, budget, audited, total))
+	if elapsed >= float64(budget) {
+		fmt.Fprintln(stdout, driveAuditBudgetRenderTerminal(int64(elapsed), budget, audited, total))
 		return driveAuditBudgetTerminal
 	}
 
 	fmt.Fprintf(stdout, "CONTINUE elapsed=%ds remaining=%ds audited=%s\n",
-		elapsed, int64(budget)-elapsed, driveAuditBudgetProgress(audited, total))
+		int64(elapsed), int64(float64(budget)-elapsed), driveAuditBudgetProgress(audited, total))
 	return 0
 }
 

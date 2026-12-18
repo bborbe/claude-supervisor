@@ -119,6 +119,62 @@ var _ = ginkgo.Describe("drive-audit-budget --value", func() {
 			gomega.Expect(stderr).To(gomega.ContainSubstring("REFUSED"), "args %v", args)
 		}
 	})
+
+	// A start less than one second ahead is still in the future: the Python compared
+	// the float, so truncating to an integer first turns REFUSED into CONTINUE.
+	ginkgo.It("refuses a start less than one second in the future", func() {
+		stdout, stderr, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T09:59:59.500Z")
+		gomega.Expect(code).To(gomega.Equal(2), stderr)
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+		gomega.Expect(stderr).To(gomega.ContainSubstring("in the future"))
+	})
+
+	ginkgo.It("refuses a non-integer count rather than defaulting it", func() {
+		stdout, stderr, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:05:00Z", "--audited", "three")
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+		gomega.Expect(stderr).To(gomega.ContainSubstring("is not an integer"))
+	})
+
+	ginkgo.It("reads an offset stamp and a naive stamp the way the Python did", func() {
+		offsetOut, _, offsetCode := value("--started-at", "2026-12-10T11:00:00+01:00",
+			"--now", "2026-12-10T10:10:00Z")
+		gomega.Expect(offsetCode).To(gomega.Equal(0))
+		gomega.Expect(offsetOut).To(gomega.Equal("CONTINUE elapsed=600s remaining=300s audited=0/?\n"))
+
+		// A naive stamp is read as local time: both stamps naive, so the difference is
+		// 300s in every host zone.
+		naiveOut, naiveErr, naiveCode := value("--started-at", "2026-12-10T10:00:00",
+			"--now", "2026-12-10T10:05:00")
+		gomega.Expect(naiveCode).To(gomega.Equal(0), naiveErr)
+		gomega.Expect(naiveOut).To(gomega.Equal("CONTINUE elapsed=300s remaining=600s audited=0/?\n"))
+	})
+
+	ginkgo.It("moves the boundary with a custom budget", func() {
+		_, _, atBound := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:01:00Z", "--budget-seconds", "60")
+		gomega.Expect(atBound).To(gomega.Equal(3))
+		_, _, under := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:00:59Z", "--budget-seconds", "60")
+		gomega.Expect(under).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("never reports a negative remainder", func() {
+		stdout, _, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:20:00Z", "--audited", "9", "--total", "4")
+		gomega.Expect(code).To(gomega.Equal(3))
+		gomega.Expect(stdout).To(gomega.ContainSubstring("0 left unaudited"))
+	})
+
+	ginkgo.It("prints the TERMINAL verdict on exactly one line", func() {
+		stdout, _, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:20:00Z")
+		gomega.Expect(code).To(gomega.Equal(3))
+		gomega.Expect(len(stdout) > 0 && stdout[len(stdout)-1] == '\n').To(gomega.BeTrue())
+		gomega.Expect(stdout[:len(stdout)-1]).NotTo(gomega.ContainSubstring("\n"))
+	})
 })
 
 // The tool mode runs from the leg's own working directory -- a vault, with no go.mod above

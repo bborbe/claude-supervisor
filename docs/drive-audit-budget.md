@@ -77,8 +77,8 @@ never acted on — the same rule the `Cap failure` block states for a row the di
 
 ## Single homes
 
-- **The bound's value** is the `DEFAULT_BUDGET_SECONDS` constant in
-  `claude-wrapper check drive-audit-budget`, and nowhere else. A second copy in prose is one a `grep`
+- **The bound's value** is the `driveAuditBudgetDefaultSeconds` constant in
+  `pkg/check/drive_audit_budget_value.go`, and nowhere else. A second copy in prose is one a `grep`
   cannot tell from a real one.
 - **The rule** is `agents/goal-drive.md` clause (1).
 - **This page** is the rationale. `claude-wrapper check drive-audit-budget` keeps the clause wired
