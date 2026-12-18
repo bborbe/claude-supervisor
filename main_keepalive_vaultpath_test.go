@@ -94,7 +94,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
 
 		originalWorkerDecide := newWorkerDecide
-		newWorkerDecide = func(vaultPath, task string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
+		newWorkerDecide = func(vaultPath, task, _ string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
 			decider := pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
 			workerDeciders = append(workerDeciders, decider)
 			return decider

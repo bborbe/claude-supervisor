@@ -235,4 +235,110 @@ var _ = ginkgo.Describe("worker keep-alive vault-api page probe", func() {
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
 	})
+
+	ginkgo.It("reads the defer date from the raw scalar, not the parsed field", func() {
+		row, body := fixtureKeepaliveRow(
+			"---\nstatus: in_progress\ndefer_date: \"2099-01-01\"\nclaude_session_id: s1\n---\n\n- [ ] box\n",
+		)
+		// vault-api renders a date-only defer as an instant in `defer_date`; the
+		// decider's date-only grammar lives on the raw scalar.
+		row.DeferDate = ""
+		decider := NewWorkerKeepaliveDecider(
+			ginkgo.GinkgoT().TempDir(), "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		)
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{Row: row, Body: body}, true, nil
+		}
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("jump"),
+			"a deferred task is a snooze, not a death")
+	})
+
+	ginkgo.It("fails closed when vault-api reports an unparseable defer_date", func() {
+		row, body := fixtureKeepaliveRow(
+			"---\nstatus: in_progress\ndefer_date: \"not-a-date\"\nclaude_session_id: s1\n---\n\n- [ ] box\n",
+		)
+		gomega.Expect(row.DeferDateInvalid).To(gomega.BeTrue())
+		gomega.Expect(row.DeferDate).To(gomega.BeEmpty())
+		decider := NewWorkerKeepaliveDecider(
+			ginkgo.GinkgoT().TempDir(), "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		)
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{Row: row, Body: body}, true, nil
+		}
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("jump"),
+			"an unreadable defer must never read as absent and license a resume")
+		gomega.Expect(decision.Detail).To(gomega.ContainSubstring("could not be read"))
+	})
+
+	ginkgo.It("matches the task row only in the tasks folder, never a same-named page elsewhere", func() {
+		reader := &workerPageReaderFake{pages: map[string]string{"t-other": "OTHER", "t-right": "RIGHT"}}
+		rows := []VaultAPIRow{
+			{ID: "t-other", Title: "My Task", Path: "50 Notes/My Task.md"},
+			{ID: "t-right", Title: "My Task", Path: "25 Tasks/My Task.md"},
+		}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "vault", "25 Tasks", "My Task", rows, nil)
+
+		page, found, err := probe(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(page.Row.ID).To(gomega.Equal("t-right"))
+		gomega.Expect(page.Body).To(gomega.Equal("RIGHT"))
+		gomega.Expect(reader.ids).To(gomega.Equal([]string{"t-right"}))
+	})
+
+	ginkgo.It("answers not found when only a same-named page outside the tasks folder exists", func() {
+		reader := &workerPageReaderFake{}
+		rows := []VaultAPIRow{
+			{ID: "t-other", Title: "My Task", Path: "50 Notes/My Task.md"},
+		}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "vault", "25 Tasks", "My Task", rows, nil)
+
+		_, found, err := probe(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(reader.ids).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("surfaces a row-list error rather than reading it as an empty vault", func() {
+		reader := &workerPageReaderFake{}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+			reader, "vault", "25 Tasks", "My Task", nil, ErrVaultAPIUnavailable,
+		)
+
+		_, found, err := probe(ctx)
+
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("resolves an absolute tasks folder to its vault-relative path", func() {
+		gomega.Expect(workerDirRelative("/vault", "/vault/25 Tasks")).To(gomega.Equal("25 Tasks"))
+		gomega.Expect(workerDirRelative("/vault", "")).To(gomega.Equal("25 Tasks"))
+		gomega.Expect(workerDirRelative("/vault", "Tasks")).To(gomega.Equal("Tasks"))
+	})
 })
+
+// workerPageReaderFake answers the record-endpoint read from a fixed map.
+type workerPageReaderFake struct {
+	pages map[string]string
+	ids   []string
+}
+
+func (f *workerPageReaderFake) Page(_ context.Context, _, id, _ string) (VaultAPIPage, error) {
+	f.ids = append(f.ids, id)
+	return VaultAPIPage{Body: f.pages[id]}, nil
+}
