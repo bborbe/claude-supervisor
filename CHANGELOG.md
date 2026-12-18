@@ -12,6 +12,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - refactor: **decision-park reads its task rows from the typed vault-api projection instead of parsing task pages off disk.** `DecisionParkDecider` takes the vault name and a `VaultScopedTaskLister`, lists the vault's task rows once, and reads `status`, `claude_session_id`, `approved_at`, `reapproved_at`, `blocked_by` and a dependency's `completed_date` off the typed rows (`VaultAPIRow` gains `approved_at`, `reapproved_at`, `completed_date`); `pkg/vault_coverage.go`'s unused `frontmatterBlock` is deleted; the parity fixture test builds rows from the captured cases and new tests pin client-over-disk, outage and empty-vault answers. Change set: `pkg/decision_park.go`, `pkg/decision_park_test.go`, `pkg/vault_coverage.go`, `pkg/vaultapi_client.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: 69fe6916-5314-49a6-b023-9c7fb065a5c3
 
+## v0.543.2
+
+- **fix** — 9673f6a skip rebase-agent's Unreleased gate for a from-commits repo
+- **fix** — 736666b answer open requests within a request budget and record timeouts, efcae87 bound the open timeout path's identifier lookup and raise the open.md budget, 4416886 honor caller cancellation and inject the clock in the open request budget
+
 ## v0.543.1
 
 - fix: **the open request faces answer within a request budget instead of letting the caller's 60 s MCP tool-call timeout expire with no verdict.** `OpenSurface.Serve` waits up to `OpenRequestBudget` (45 s) for `OpenExecutor.OpenRequest`; past it the response carries one `in-progress` verdict per row and a failure record naming the task (row key plus the vault-api task id) is appended to `~/.claude/state/claude-wrapper/open-timeouts.jsonl`, while the executor keeps opening the rows on a detached context. Observed 2026-12-18: a goal manager's `open_rows` call returned `The operation timed out.` after 60.4 s with no verdict and no record, and the row stayed unspawned. Change set: `pkg/open_budget.go`, `pkg/open_budget_test.go`, `pkg/open_surface.go`, `pkg/open_decision.go`, `pkg/open_rows_mcp.go`, `pkg/handler/open_test.go`, `main.go`, `docs/open-endpoint.md`, `commands/open.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: c9859a31-3ac0-4f0b-b99b-7fbdccc9a8bd
