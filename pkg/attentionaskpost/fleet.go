@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/golang/glog"
 )
 
 // The Python's FLEET_SUBJECT / FLEET_BRANCH.
@@ -36,22 +38,26 @@ func FleetStateFromOutput(exitCode int, stdout string) string {
 
 // FleetState runs `claude-wrapper manager-liveness --state` and returns the state, or
 // "" when the command cannot run or fails.
-func FleetState() string {
+func FleetState(ctx context.Context) string {
 	wrapper := os.Getenv("CLAUDE_WRAPPER_BIN")
 	if wrapper == "" {
 		wrapper = "/opt/homebrew/bin/claude-wrapper"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), fleetStateTimeout)
+	runCtx, cancel := context.WithTimeout(ctx, fleetStateTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, wrapper, "manager-liveness", "--state",
+	start := time.Now()
+	out, err := exec.CommandContext(runCtx, wrapper, "manager-liveness", "--state",
 		"--subject", FleetSubject, "--branch", FleetBranch).Output()
+	exitCode := 0
 	if err != nil {
+		exitCode = -1
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			return FleetStateFromOutput(exitErr.ExitCode(), string(out))
+			exitCode = exitErr.ExitCode()
 		}
-		return ""
 	}
-	return FleetStateFromOutput(0, string(out))
+	glog.V(2).Infof("exec %s manager-liveness exit=%d elapsed_ms=%d",
+		wrapper, exitCode, time.Since(start).Milliseconds())
+	return FleetStateFromOutput(exitCode, string(out))
 }
 
 // FleetManagerSID is the registered Fleet Manager session id, or "".
