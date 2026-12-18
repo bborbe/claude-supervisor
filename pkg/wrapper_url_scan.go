@@ -44,17 +44,31 @@ func IsLoopbackWrapperOrigin(raw string) bool {
 	if err != nil || u == nil {
 		return false
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if u.Scheme != "http" {
+		return false
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
 	}
 	if u.Path != "" && u.Path != "/" {
 		return false
 	}
 	host := u.Hostname()
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+	if host != "127.0.0.1" && host != "localhost" {
 		return false
 	}
 	return u.Port() == "18090"
+}
+
+// recordAlive reports whether the record's child is still the process holding
+// its pid: the pid is alive and its start time matches the record's
+// ChildStartedAt (a reused pid belongs to a different process).
+func recordAlive(record SessionRecord) bool {
+	if !processAlive(record.ChildPID) {
+		return false
+	}
+	current, ok := procStartTime(record.ChildPID)
+	return !pidReused(recordedChildStart(record), current, ok)
 }
 
 // ScanWrapperURLs reads every session record under roots and returns one row per
@@ -87,7 +101,7 @@ func ScanWrapperURLs(ctx context.Context, roots []string) ([]WrapperURLRow, erro
 				continue
 			}
 			seen[entry.Name()] = true
-			if !processAlive(record.ChildPID) {
+			if !recordAlive(record) {
 				continue
 			}
 			id := record.ID

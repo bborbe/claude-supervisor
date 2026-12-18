@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -93,6 +94,29 @@ var _ = ginkgo.Describe("ScanWrapperURLs", func() {
 		gomega.Expect(rows[0].SessionID).To(gomega.Equal("prechange"))
 		gomega.Expect(rows[0].WrapperURL).To(gomega.BeEmpty())
 		gomega.Expect(rows[0].Flagged).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("treats a reused pid as dead when ChildStartedAt does not match", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writeRecord(root, "reused", SessionRecord{
+			ID:             "reused",
+			ChildPID:       os.Getpid(),
+			ChildStartedAt: time.Unix(0, 0),
+			Options:        SpawnOptions{Vault: "private-personal"},
+			WrapperURL:     "http://127.0.0.1:18091",
+		})
+		rows, err := ScanWrapperURLs(context.Background(), []string{root})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("rejects https, query and userinfo in IsLoopbackWrapperOrigin", func() {
+		gomega.Expect(IsLoopbackWrapperOrigin("http://127.0.0.1:18090")).To(gomega.BeTrue())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://localhost:18090")).To(gomega.BeTrue())
+		gomega.Expect(IsLoopbackWrapperOrigin("https://127.0.0.1:18090")).To(gomega.BeFalse())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://127.0.0.1:18090?x=1")).To(gomega.BeFalse())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://u:p@127.0.0.1:18090")).To(gomega.BeFalse())
+		gomega.Expect(IsLoopbackWrapperOrigin("http://127.0.0.1:18091")).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("skips a missing root without erroring", func() {
