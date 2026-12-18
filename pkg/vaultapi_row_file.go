@@ -74,14 +74,16 @@ func VaultRowByFile(
 	if err != nil {
 		return VaultAPIRow{}, false, err
 	}
+	// Case-insensitive, like the deleted filename lookup: a page written
+	// `My Task.md` is still the task the operator named `my task`.
 	for _, row := range rows {
-		if strings.TrimPrefix(filepath.ToSlash(row.Path), "/") == relSlash {
+		if strings.EqualFold(strings.TrimPrefix(filepath.ToSlash(row.Path), "/"), relSlash) {
 			return row, true, nil
 		}
 	}
 	stem := strings.TrimSuffix(filepath.Base(relSlash), ".md")
 	for _, row := range rows {
-		if strings.TrimSpace(row.Path) == "" && strings.TrimSpace(row.Title) == stem {
+		if strings.TrimSpace(row.Path) == "" && strings.EqualFold(strings.TrimSpace(row.Title), stem) {
 			return row, true, nil
 		}
 	}

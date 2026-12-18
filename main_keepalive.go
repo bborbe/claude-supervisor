@@ -809,7 +809,7 @@ func newWorkerDecisions(
 				rows, rowsErr := workerRowsFor(ref.Vault)
 				decider.Page = pkg.NewWorkerKeepaliveVaultAPIPageProbeFromRows(
 					pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
-					ref.Vault, tasksDir, ref.Name, rows, rowsErr,
+					vaultPath, ref.Vault, tasksDir, ref.Name, rows, rowsErr,
 				)
 			}
 			decision, decideErr := decider.Decide(ctx)
