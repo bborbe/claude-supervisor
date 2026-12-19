@@ -6,6 +6,7 @@ package fleetreset_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -20,11 +21,11 @@ var _ = Describe("fleet-reset main", func() {
 
 	// deps records whether ANY read happened, so a refusal can be asserted to have read
 	// nothing.
-	deps := func(survivors []fleetreset.Survivor, dirs []string) fleetreset.MainDeps {
+	deps := func(survivors []fleetreset.Survivor, vaults []fleetreset.VaultRef) fleetreset.MainDeps {
 		read = false
 		return fleetreset.MainDeps{
-			Stores:   fleetreset.NewStores,
-			TaskDirs: func([]string) []string { return dirs },
+			Stores:     fleetreset.NewStores,
+			TaskVaults: func([]string) []fleetreset.VaultRef { return vaults },
 			Stop: func(fleetreset.Stores, bool, float64) ([]string, []fleetreset.Survivor, int) {
 				read = true
 				return []string{"   stopped x"}, survivors, 0
@@ -35,8 +36,11 @@ var _ = Describe("fleet-reset main", func() {
 			FileCount:  func(string) int { return 0 },
 			Registry:   func(string) []fleetreset.RegistryEntry { return nil },
 			Snapshot:   func(fleetreset.Stores, []string) *fleetreset.LinkState { return &fleetreset.LinkState{} },
-			Strip:      func([]string, bool, *fleetreset.LinkState) (int, int, int, error) { return 0, 0, 0, nil },
-			Out:        out,
+			Sessions:   func(context.Context, []fleetreset.VaultRef) ([]string, error) { return nil, nil },
+			Strip: func(context.Context, []fleetreset.VaultRef, bool, *fleetreset.LinkState) (int, int, int, error) {
+				return 0, 0, 0, nil
+			},
+			Out: out,
 		}
 	}
 
@@ -89,10 +93,10 @@ var _ = Describe("fleet-reset main", func() {
 	})
 
 	It("reports survivors and runs the strip even when a store failed, then exits 1", func() {
-		d := deps([]fleetreset.Survivor{{Path: "/p", PID: 42, Label: "x"}}, []string{"/tasks"})
+		d := deps([]fleetreset.Survivor{{Path: "/p", PID: 42, Label: "x"}}, []fleetreset.VaultRef{{Name: "v", Dir: "/tasks"}})
 		d.ClearFile = func(string, int, bool) (int, int) { return 1, 1 }
 		stripRan := false
-		d.Strip = func([]string, bool, *fleetreset.LinkState) (int, int, int, error) {
+		d.Strip = func(context.Context, []fleetreset.VaultRef, bool, *fleetreset.LinkState) (int, int, int, error) {
 			stripRan = true
 			return 0, 0, 0, nil
 		}
@@ -105,8 +109,8 @@ var _ = Describe("fleet-reset main", func() {
 	})
 
 	It("exits 1 when the task-link strip fails", func() {
-		d := deps(nil, []string{"/tasks"})
-		d.Strip = func([]string, bool, *fleetreset.LinkState) (int, int, int, error) {
+		d := deps(nil, []fleetreset.VaultRef{{Name: "v", Dir: "/tasks"}})
+		d.Strip = func(context.Context, []fleetreset.VaultRef, bool, *fleetreset.LinkState) (int, int, int, error) {
 			return 1, 0, 0, errors.New("write failed")
 		}
 		code := fleetreset.Main(fleetreset.Args{
