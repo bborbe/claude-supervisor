@@ -169,11 +169,6 @@ func Main(argv []string, cfg Config) int {
 	}
 	vault := resolvePath(expandHome(cfg, a.vault))
 	ctx := context.Background()
-	vaultConfig, vaultErr := pkg.VaultForPath(ctx, cfg.Vaults, vault)
-	if vaultErr != nil {
-		fmt.Fprintf(cfg.Stderr, "regression-sweep: ERROR: %v\n", vaultErr)
-		return 1
-	}
 	var roundStarted *float64
 	if a.roundReceipt != "" {
 		if a.out == "" {
@@ -200,9 +195,17 @@ func Main(argv []string, cfg Config) int {
 		previous = loadSnapshot(history)
 	}
 	now := cfg.Now()
-	reading, flags, order, repairs, sweepErr := sweep(
-		ctx, cfg.VaultAPI, vaultConfig.Name, vault, a.topic, a.since, a.tasksDir, now,
-	)
+	vaultConfig, vaultErr := pkg.VaultForPath(ctx, cfg.Vaults, vault)
+	var reading *Reading
+	var flags map[string]bool
+	var order []string
+	var repairs map[string]string
+	sweepErr := vaultErr
+	if sweepErr == nil {
+		reading, flags, order, repairs, sweepErr = sweep(
+			ctx, cfg.VaultAPI, vaultConfig.Name, vault, a.topic, a.since, a.tasksDir, now,
+		)
+	}
 	if sweepErr != nil {
 		code := 1
 		var sweepErrTyped *SweepError
