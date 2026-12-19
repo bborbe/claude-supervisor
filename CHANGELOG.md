@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.556.2
 
 - perf: **cut steady-state CPU in the adopt ledger tick, keep-alive row reads and decision-park transcript lookup.** `AdoptTick` takes the narrow `LedgerAdoptReader` streaming decode (session id, role, spawner only — skipping the ~90 % `result` payload) and `ledgerSnapshot` serves it from fresh rows or that narrow read. The keep-alive tick shares one vault-api row cache per tick, reset by a pre-step (freshness bound: one tick), and `DecisionParkDecider` lists the transcript tree once per round instead of globbing per candidate (1.01 s of the same profile). Sweepgate was re-profiled: down to 5.6 % after #1992, no change made. Change set: `pkg/ledger_adopt.go`, `pkg/ledger_adopt_test.go`, `pkg/adopt_tick.go`, `pkg/adopt_tick_test.go`, `pkg/decision_park.go`, `pkg/decision_park_test.go`, `main_keepalive.go`, `main_keepalive_rowcache_test.go`, `main_keepalive_vaultpath_test.go`, `main_keepalive_cursor_test.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
 
