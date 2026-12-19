@@ -21,8 +21,8 @@
 // because that is not something this package can check: it cannot tell a
 // throwaway fixture from the operator's own working session.
 //
-// Ported from `scripts/send-delivery-drill.py`; the `.py` stays until
-// `transport-read-check.py`'s SITE_LIST stops naming it.
+// Ported from the former Python delivery-drill script; this package and its
+// `claude-wrapper send-delivery-drill` subcommand are now the only implementation.
 package senddeliverydrill
 
 import (

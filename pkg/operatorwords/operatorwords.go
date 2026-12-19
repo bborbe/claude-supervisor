@@ -19,7 +19,8 @@
 // One table, many readers. Neither instrument may re-type this list: a second
 // copy drifts silently and the two then disagree about the same card.
 //
-// Ported from `scripts/attention_operator_words.py`.
+// Ported from the former Python operator-word helper; this package is now the
+// only copy.
 package operatorwords
 
 import "regexp"
