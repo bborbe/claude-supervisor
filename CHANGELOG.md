@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.559.0
 
 - refactor: **three more of the last eight Go frontmatter readers read the vault through vault-api instead of parsing pages off disk (2/3).** `pkg/goalfinishreport` reads the goal row status and body (`frontmatter`/`statusRE` deleted; `Finished(status, body)`); `pkg/orphancandidates` reads task rows (`Frontmatter`/`Field` deleted; `IsParked(deferDate, createdBy, now)`); `pkg/manager_launcher.go` drops `ManagerLauncherResolve`/`managerLauncherPageField` and `open_tab` reads the row's `manager_launcher` for `ManagerLauncherResolveOwn`. Change set: `pkg/goalfinishreport/goalfinishreport.go`, `pkg/goalfinishreport/run.go`, `pkg/goalfinishreport/goalfinishreport_test.go`, `pkg/orphancandidates/orphancandidates.go`, `pkg/orphancandidates/orphancandidates_test.go`, `pkg/manager_launcher.go`, `pkg/manager_launcher_test.go`, `pkg/open_tab.go`, `main_subcmd_goal_finish_report_test.go`, `main_subcmd_orphan_candidates_test.go`, `main_regression_vaultapi_test.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
 
