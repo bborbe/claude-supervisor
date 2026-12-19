@@ -237,3 +237,11 @@ deliberately — never to make a failing Go test pass.
   files, stdin session map, operator-ask-card stub answer, manager-chain result or error,
   argv, stdout, stderr and exit code. The Go parity test injects the same chain and runs
   the same ask-card stub binary.
+- **`goal-condition` (`capture_goal_condition.py`, `goal_condition.json`) — 14 cases, exits
+  {0, 1, 3, 4}.** Captured from `scripts/goal-condition.py` before its deletion with the
+  clock pinned to `2026-12-19T12:00:00+00:00` and `TZ=UTC`, the task written as `Task.md`
+  in the working directory, so the emitted stamp and the disk-probe path are constants.
+  Pins the `goal_loop: true` fixture in `full` / `compact` / `probe`, the `/goal ` prefix,
+  unnumbered criterion ids, the abbreviation and `?` sentence cuts, the shell-hostile
+  name/vault quoting, and the exit-1 / exit-3 / exit-4 refusals. The Go parity test sets
+  `Emitter.Now` to the same instant and compares stdout, stderr and exit byte for byte.
