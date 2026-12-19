@@ -1,0 +1,172 @@
+{
+  "description": "Captured from the deleted Python ranking script at 40e1f29c40 on the golden fixture; <ROOT> stands for the temp parent of the vault directory named `vault`.",
+  "args": [
+    "--tasks-dir",
+    "25 Tasks",
+    "--now",
+    "2026-10-21",
+    "--live",
+    "3",
+    "--target",
+    "30",
+    "--state-dir",
+    "<ROOT>/state",
+    "--json"
+  ],
+  "result": {
+    "as_of": "2026-10-21",
+    "capacity": {
+      "live": 3,
+      "target": 30,
+      "source": "flags",
+      "below_cap": true
+    },
+    "alerts": "firing",
+    "objective_deficits": [],
+    "deficit_state": "no-stated-shares",
+    "reserved_slot": null,
+    "reserved_row": null,
+    "candidates": [
+      {
+        "kind": "task",
+        "name": "Due Task",
+        "source": {
+          "period": "due-today",
+          "file": "<ROOT>/vault/25 Tasks/Due Task.md",
+          "line": 1
+        },
+        "why": "due today",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Due Task'",
+        "rank": 1
+      },
+      {
+        "kind": "task",
+        "name": "Flagged Task",
+        "source": {
+          "period": "due-today",
+          "file": "<ROOT>/vault/25 Tasks/Flagged Task.md",
+          "line": 1
+        },
+        "why": "operator-flagged",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Flagged Task'",
+        "rank": 2
+      },
+      {
+        "kind": "task",
+        "name": "Overdue Task",
+        "source": {
+          "period": "due-today",
+          "file": "<ROOT>/vault/25 Tasks/Overdue Task.md",
+          "line": 1
+        },
+        "why": "overdue since 2026-10-19",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Overdue Task'",
+        "rank": 3
+      },
+      {
+        "kind": "task",
+        "name": "Weekly Task",
+        "source": {
+          "period": "weekly",
+          "file": "<ROOT>/vault/60 Periodic Notes/Weekly/2026-W43.md",
+          "line": 5
+        },
+        "why": "Weekly first item",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Weekly Task'",
+        "rank": 4
+      },
+      {
+        "kind": "goal",
+        "name": "Monthly Goal",
+        "source": {
+          "period": "monthly",
+          "file": "<ROOT>/vault/60 Periodic Notes/Monthly/2026-10.md",
+          "line": 6
+        },
+        "why": "**Monthly item** — [[Monthly Goal]]",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Monthly Goal'",
+        "rank": 5
+      }
+    ],
+    "overflow": [
+      "Quarterly Objective",
+      "Yearly Topic"
+    ],
+    "proposed": [
+      {
+        "kind": "alert",
+        "name": "KafkaLagHigh - consumer group is 5000 behind",
+        "source": {
+          "period": "unplanned",
+          "file": "prometheus-alerts.sh",
+          "line": 1
+        },
+        "why": "alert firing, in no current plan",
+        "phase": "",
+        "status": "",
+        "needs_approval": false,
+        "action": "add to this week's plan",
+        "card_key": "next-focus:vault:alert:kafkalaghigh-consumer-group-is-5000-behind-eff94ae5",
+        "payload": "'KafkaLagHigh - consumer group is 5000 behind — alert firing, in no current plan — prometheus-alerts.sh:1'"
+      },
+      {
+        "kind": "task",
+        "name": "After The Section",
+        "source": {
+          "period": "unplanned",
+          "file": "<ROOT>/vault/25 Tasks/After The Section.md",
+          "line": 1
+        },
+        "why": "priority: 1, in no current plan",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'After The Section'",
+        "card_key": "next-focus:vault:task:after-the-section-8068f286",
+        "payload": "'After The Section — priority: 1, in no current plan — <ROOT>/vault/25 Tasks/After The Section.md:1'"
+      },
+      {
+        "kind": "task",
+        "name": "Unplanned P1 0",
+        "source": {
+          "period": "unplanned",
+          "file": "<ROOT>/vault/25 Tasks/Unplanned P1 0.md",
+          "line": 1
+        },
+        "why": "priority: 1, in no current plan",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Unplanned P1 0'",
+        "card_key": "next-focus:vault:task:unplanned-p1-0-9f05cd52",
+        "payload": "'Unplanned P1 0 — priority: 1, in no current plan — <ROOT>/vault/25 Tasks/Unplanned P1 0.md:1'"
+      }
+    ],
+    "proposed_overflow": [
+      "Unplanned P1 1",
+      "Unplanned P1 2",
+      "Unplanned P1 3"
+    ],
+    "proposed_withheld": [],
+    "dismissed": [],
+    "notes": [
+      "weekly 2026-W43: # Explicitly Deferred (line 9) — 4 name(s) excluded"
+    ],
+    "render": "Next focus (3/30)\n  1. Due Task — <ROOT>/vault/25 Tasks/Due Task.md — due today\n  2. Flagged Task — <ROOT>/vault/25 Tasks/Flagged Task.md — operator-flagged\n  3. Overdue Task — <ROOT>/vault/25 Tasks/Overdue Task.md — overdue since 2026-10-19\n  4. Weekly Task — <ROOT>/vault/60 Periodic Notes/Weekly/2026-W43.md:5 — Weekly first item\n  5. Monthly Goal — <ROOT>/vault/60 Periodic Notes/Monthly/2026-10.md:6 — **Monthly item** — [[Monthly Goal]]\n  left for the next round (cap 5)\nProposed for this week's plan:\n  - KafkaLagHigh - consumer group is 5000 behind — alert firing, in no current plan\n  - After The Section — priority: 1, in no current plan\n  - Unplanned P1 0 — priority: 1, in no current plan\n  left for the next round (cap 3): Unplanned P1 1, Unplanned P1 2, Unplanned P1 3\n  note: weekly 2026-W43: # Explicitly Deferred (line 9) — 4 name(s) excluded"
+  }
+}
