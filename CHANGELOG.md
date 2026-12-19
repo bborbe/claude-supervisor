@@ -14,6 +14,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - refactor: **propose-managers reads its task and goal scan from the vault-api row projection instead of parsing pages off disk.** `ReadVaultRows` reads each root's task rows (`status`, `phase`, `phase_raw`, `phase_set`, `approved_at`, `goals`) and goal rows (`phase`, `phase_set`, `priority`) once per vault with one error path (an outage refuses the run instead of proposing zero managers), `scan`/`goalPriority`/`goalPhase` take the typed rows, and the parity replay serves the fixture vaults through an httptest vault-api stub. Change set: `pkg/proposemanagers/parse.go`, `pkg/proposemanagers/run.go`, `pkg/proposemanagers/instruments.go`, `pkg/proposemanagers/parity_test.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
+## v0.549.2
+
+- test: **`pkg/managerpredispatch` gains the Go false-skip negatives for the actionable-set gate.** Three specs pin that a `blocked_by` blocker completing, a new `ready-to-start` row appearing, and a `defer_date` crossing into the past each returns `NOT-FROZEN` on `--predicate` and `CHANGE actionable set differs` on `--check` — the blocker-completion class had no Go successor after the Python test suite was deleted. Change set: `pkg/managerpredispatch/actionable_negative_test.go`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
+
 ## v0.549.1
 
 - perf: **`sweepgate.IsOpenGate` short-circuits the answered / non-gate kind checks before converting a feed record to the who-needs-me record shape.** The eager `wnmRecord` conversion ran `wnmDetail`'s closer parsing and whitespace normalisation on every record, including the ~90k idle and answered rows in the event-log fold whose detail no branch reads; the early return mirrors the first check of `wnmsurface.IsOpenGate` and leaves every verdict unchanged. Change set: `pkg/sweepgate/liveness.go`, `pkg/sweepgate/liveness_test.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
