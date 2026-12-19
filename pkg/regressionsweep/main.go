@@ -5,6 +5,7 @@
 package regressionsweep
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,25 +16,33 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// Config injects the clock, home directory and output streams.
+// Config injects the clock, home directory, output streams and the vault-api
+// reader. VaultAPI and Vaults default to the local index when nil.
 type Config struct {
 	Env     func(string) string
 	HomeDir func() (string, error)
 	Now     func() time.Time
 	Stdout  io.Writer
 	Stderr  io.Writer
+	VaultAPI VaultAPI
+	Vaults   pkg.VaultLister
 }
 
 // DefaultConfig reads the real environment and streams.
 func DefaultConfig() Config {
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	return Config{
-		Env:     os.Getenv,
-		HomeDir: os.UserHomeDir,
-		Now:     time.Now,
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
+		Env:      os.Getenv,
+		HomeDir:  os.UserHomeDir,
+		Now:      time.Now,
+		Stdout:   os.Stdout,
+		Stderr:   os.Stderr,
+		VaultAPI: client,
+		Vaults:   pkg.NewVaultAPILister(client),
 	}
 }
 
@@ -144,12 +153,27 @@ func Main(argv []string, cfg Config) int {
 	if cfg.Stderr == nil {
 		cfg.Stderr = os.Stderr
 	}
+	if cfg.VaultAPI == nil || cfg.Vaults == nil {
+		defaults := DefaultConfig()
+		if cfg.VaultAPI == nil {
+			cfg.VaultAPI = defaults.VaultAPI
+		}
+		if cfg.Vaults == nil {
+			cfg.Vaults = defaults.Vaults
+		}
+	}
 	a, parseErr := parseArgs(argv)
 	if parseErr != nil {
 		fmt.Fprintf(cfg.Stderr, "regression-sweep: error: %s\n", parseErr)
 		return 2
 	}
 	vault := resolvePath(expandHome(cfg, a.vault))
+	ctx := context.Background()
+	vaultConfig, vaultErr := pkg.VaultForPath(ctx, cfg.Vaults, vault)
+	if vaultErr != nil {
+		fmt.Fprintf(cfg.Stderr, "regression-sweep: ERROR: %v\n", vaultErr)
+		return 1
+	}
 	var roundStarted *float64
 	if a.roundReceipt != "" {
 		if a.out == "" {
@@ -176,7 +200,9 @@ func Main(argv []string, cfg Config) int {
 		previous = loadSnapshot(history)
 	}
 	now := cfg.Now()
-	reading, flags, order, repairs, sweepErr := sweep(vault, a.topic, a.since, a.tasksDir, now)
+	reading, flags, order, repairs, sweepErr := sweep(
+		ctx, cfg.VaultAPI, vaultConfig.Name, vault, a.topic, a.since, a.tasksDir, now,
+	)
 	if sweepErr != nil {
 		code := 1
 		var sweepErrTyped *SweepError

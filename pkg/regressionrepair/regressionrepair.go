@@ -11,6 +11,7 @@ package regressionrepair
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // TaskDirs are the vault task-folder candidates, in order.
@@ -40,25 +43,41 @@ var (
 // OOSPlaceholders are the placeholder shapes the Out of Scope guide forbids.
 var OOSPlaceholders = []string{"future improvements", "anything else", "tbd", "n/a"}
 
-// Config injects the clock, UUID generator, home directory and output streams.
+// VaultAPI is the vault-api surface the filer reads the subject task through:
+// the task rows and a task's body. HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
+
+// subjectRowFields is the projection the filer reads off the task list.
+var subjectRowFields = []string{"id", "title", "path", "vault"}
+
+// Config injects the clock, UUID generator, home directory, output streams and
+// the vault-api reader. VaultAPI and Vaults default to the local index when nil.
 type Config struct {
-	Env     func(string) string
-	HomeDir func() (string, error)
-	Now     func() time.Time
-	NewUUID func() string
-	Stdout  io.Writer
-	Stderr  io.Writer
+	Env      func(string) string
+	HomeDir  func() (string, error)
+	Now      func() time.Time
+	NewUUID  func() string
+	Stdout   io.Writer
+	Stderr   io.Writer
+	VaultAPI VaultAPI
+	Vaults   pkg.VaultLister
 }
 
 // DefaultConfig reads the real environment and streams.
 func DefaultConfig() Config {
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	return Config{
-		Env:     os.Getenv,
-		HomeDir: os.UserHomeDir,
-		Now:     time.Now,
-		NewUUID: randomUUID,
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
+		Env:      os.Getenv,
+		HomeDir:  os.UserHomeDir,
+		Now:      time.Now,
+		NewUUID:  randomUUID,
+		Stdout:   os.Stdout,
+		Stderr:   os.Stderr,
+		VaultAPI: client,
+		Vaults:   pkg.NewVaultAPILister(client),
 	}
 }
 
@@ -94,40 +113,31 @@ func splitLines(text string) []string {
 	return strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 }
 
-func stemDeferrals(vault, stem string) []string {
-	for _, d := range TaskDirs {
-		path := filepath.Join(vault, d, subjectFileName(stem))
-		if info, err := os.Stat(path); err != nil || info.IsDir() { //#nosec G703 -- path is a fixed task name under the vault
+// stemDeferrals returns the subject page's `# Out of Scope` bullets, read from
+// the body vault-api serves.
+func stemDeferrals(body string) []string {
+	out := []string{}
+	inside := false
+	for _, line := range splitLines(body) {
+		if oosHeadingRE.MatchString(line) {
+			inside = true
 			continue
 		}
-		content, err := os.ReadFile(path) //#nosec G703 -- path is a fixed task name under the vault
-		if err != nil {
-			continue
+		if inside && headingRE.MatchString(line) {
+			break
 		}
-		out := []string{}
-		inside := false
-		for _, line := range splitLines(string(content)) {
-			if oosHeadingRE.MatchString(line) {
-				inside = true
-				continue
-			}
-			if inside && headingRE.MatchString(line) {
-				break
-			}
-			trimmed := strings.TrimSpace(line)
-			if inside && (strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ")) {
-				bullet := strings.TrimSpace(trimmed[2:])
-				if bullet != "" && !isPlaceholder(bullet) {
-					out = append(out, bullet)
-				}
+		trimmed := strings.TrimSpace(line)
+		if inside && (strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ")) {
+			bullet := strings.TrimSpace(trimmed[2:])
+			if bullet != "" && !isPlaceholder(bullet) {
+				out = append(out, bullet)
 			}
 		}
-		if len(out) > 2 {
-			out = out[:2]
-		}
-		return out
 	}
-	return []string{}
+	if len(out) > 2 {
+		out = out[:2]
+	}
+	return out
 }
 
 func isPlaceholder(bullet string) bool {
@@ -140,12 +150,20 @@ func isPlaceholder(bullet string) bool {
 	return false
 }
 
+// isDashRule reports whether a line is a markdown horizontal rule (dashes
+// only). The body vault-api serves starts after the frontmatter fence, so the
+// dash-only line it carries is the separator the vault's page layout puts after
+// the Tags line — never a frontmatter delimiter.
+func isDashRule(s string) bool {
+	return len(s) > 0 && strings.Trim(s, "-") == ""
+}
+
 func paragraphs(lines []string) [][]string {
 	out := [][]string{}
 	cur := []string{}
 	for _, line := range lines {
 		s := strings.TrimSpace(line)
-		if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "Tags:") || s == "---" {
+		if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "Tags:") || isDashRule(s) {
 			if len(cur) > 0 {
 				out = append(out, cur)
 				cur = []string{}
@@ -160,54 +178,29 @@ func paragraphs(lines []string) [][]string {
 	return out
 }
 
-func subjectSymptom(vault, stem string) (string, bool) {
-	if vault == "" {
-		return "", false
-	}
-	for _, d := range TaskDirs {
-		path := filepath.Join(vault, d, subjectFileName(stem))
-		if info, err := os.Stat(path); err != nil || info.IsDir() { //#nosec G703 -- path is a fixed task name under the vault
+// subjectSymptom returns the first sentence of the subject task's body, as
+// vault-api serves it.
+func subjectSymptom(body string) (string, bool) {
+	for _, para := range paragraphs(splitLines(body)) {
+		text := strings.TrimSpace(strings.Join(para, " "))
+		text = strings.TrimSpace(topicMetaRE.ReplaceAllString(text, ""))
+		text = StripWikilinks(text)
+		if text == "" {
 			continue
 		}
-		content, err := os.ReadFile(path) //#nosec G703 -- path is a fixed task name under the vault
-		if err != nil {
+		sentence := text
+		if m := sentenceRE.FindStringSubmatch(text); m != nil {
+			sentence = m[1]
+		}
+		if skipPrefixRE.MatchString(sentence) {
 			continue
 		}
-		lines := splitLines(string(content))
-		if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
-			closeIdx := -1
-			for i := 1; i < len(lines); i++ {
-				if strings.TrimSpace(lines[i]) == "---" {
-					closeIdx = i
-					break
-				}
-			}
-			if closeIdx < 0 {
-				continue
-			}
-			lines = lines[closeIdx+1:]
+		runes := []rune(sentence)
+		if len(runes) <= 220 {
+			return sentence, false
 		}
-		for _, para := range paragraphs(lines) {
-			text := strings.TrimSpace(strings.Join(para, " "))
-			text = strings.TrimSpace(topicMetaRE.ReplaceAllString(text, ""))
-			text = StripWikilinks(text)
-			if text == "" {
-				continue
-			}
-			sentence := text
-			if m := sentenceRE.FindStringSubmatch(text); m != nil {
-				sentence = m[1]
-			}
-			if skipPrefixRE.MatchString(sentence) {
-				continue
-			}
-			runes := []rune(sentence)
-			if len(runes) <= 220 {
-				return sentence, false
-			}
-			cut := strings.TrimRight(lastWord(string(runes[:220])), ",;:")
-			return cut, true
-		}
+		cut := strings.TrimRight(lastWord(string(runes[:220])), ",;:")
+		return cut, true
 	}
 	return "", false
 }
@@ -219,16 +212,14 @@ func lastWord(s string) string {
 	return s
 }
 
-func outOfScopeMd(vault, stem string) string {
+func outOfScopeMd(stem, subjectBody string) string {
 	bullets := []string{
 		fmt.Sprintf("Repairing [[%s]]'s own defect — this task supplies the metric that detects its regression, not the repair itself.", stem),
 		"Every other metric-less row the sweep reports — each gets its own repair task.",
 		"The sweep's `caught`/`uncaught` rule — owned by the topic's sweep tasks, not by this row.",
 	}
-	if vault != "" {
-		for _, item := range stemDeferrals(vault, stem) {
-			bullets = append(bullets, fmt.Sprintf("Deferred by the subject row: %s", StripWikilinks(item)))
-		}
+	for _, item := range stemDeferrals(subjectBody) {
+		bullets = append(bullets, fmt.Sprintf("Deferred by the subject row: %s", StripWikilinks(item)))
 	}
 	lines := make([]string, 0, len(bullets))
 	for _, b := range bullets {
@@ -248,8 +239,9 @@ func findTasksDir(vault string) (string, bool) {
 }
 
 // Build renders one repair task. Every section is load-bearing for task-auditor.
-func Build(stem, goal, topic, today, vault, historyDir, vaultDisplay, countedUnder, uuid string) string {
-	symptom, truncated := subjectSymptom(vault, stem)
+// subjectBody is the subject task's body, as vault-api serves it.
+func Build(stem, goal, topic, today, subjectBody, historyDir, vaultDisplay, countedUnder, uuid string) string {
+	symptom, truncated := subjectSymptom(subjectBody)
 	named := ""
 	if truncated {
 		named = fmt.Sprintf(" «%s»…", symptom)
@@ -321,7 +313,7 @@ claude-wrapper regression-sweep --topic "%s" --vault %s
 - [ ] Take one final sweep reading of the real vault and confirm the row is absent from `+"`without`"+`, with its `+"`goals:`"+` set byte-identical to the pre-write set — compare the two `+"`grep`"+`s, never `+"`git diff`"+`: the vault autocommits, so an empty diff proves nothing — the task file still present, and the topic page still listing the goal that entry names.
 `,
 		today, uuid, goal, topic,
-		stem, stem, stem, named, stem, observed, topic, vaultDisplay, today, countedUnder, stem, outOfScopeMd(vault, stem), stem)
+		stem, stem, stem, named, stem, observed, topic, vaultDisplay, today, countedUnder, stem, outOfScopeMd(stem, subjectBody), stem)
 }
 
 func expandHome(cfg Config, p string) string {
@@ -369,6 +361,15 @@ func Main(argv []string, cfg Config) int {
 	}
 	if cfg.Stderr == nil {
 		cfg.Stderr = os.Stderr
+	}
+	if cfg.VaultAPI == nil || cfg.Vaults == nil {
+		defaults := DefaultConfig()
+		if cfg.VaultAPI == nil {
+			cfg.VaultAPI = defaults.VaultAPI
+		}
+		if cfg.Vaults == nil {
+			cfg.Vaults = defaults.Vaults
+		}
 	}
 	var reading, vaultArg, topic, goal, historyDir string
 	value := func(i *int, inline string, hasEq bool) (string, bool) {
@@ -445,6 +446,11 @@ func run(cfg Config, readingArg, vaultArg, topic, goal, historyDir string) int {
 		fmt.Fprintln(cfg.Stderr, "regression-repair-file: no tasks dir")
 		return 0
 	}
+	bodies, bodyErr := subjectBodies(context.Background(), cfg, vault, uncaught)
+	if bodyErr != nil {
+		fmt.Fprintf(cfg.Stderr, "regression-repair-file: %v\n", bodyErr)
+		return 0
+	}
 	today := cfg.Now().Format("2006-01-02")
 	filed := []string{}
 	for _, stem := range uncaught {
@@ -459,7 +465,7 @@ func run(cfg Config, readingArg, vaultArg, topic, goal, historyDir string) int {
 		if _, ok := without[stem]; ok {
 			countedUnder = "without"
 		}
-		body := Build(stem, goal, topic, today, vault, historyDir, vaultArg, countedUnder, cfg.NewUUID())
+		body := Build(stem, goal, topic, today, bodies[stem], historyDir, vaultArg, countedUnder, cfg.NewUUID())
 		if writeErr := os.WriteFile(path, []byte(body), 0o600); writeErr != nil { //#nosec G306 G703 -- vault task file
 			fmt.Fprintf(cfg.Stderr, "regression-repair-file: OSError: %v\n", writeErr)
 			return 0
@@ -481,6 +487,64 @@ func run(cfg Config, readingArg, vaultArg, topic, goal, historyDir string) int {
 		fmt.Fprintf(cfg.Stdout, "regression-repair-file: filed %d: %s\n", len(filed), strings.Join(filed, ", "))
 	}
 	return 0
+}
+
+// subjectBodies reads each subject task's body through vault-api, keyed by the
+// stem the sweep reported. A stem with no matching row maps to "" (the
+// pre-change missing-file answer); a vault-api read failure is returned so the
+// filer writes nothing on an unreadable index.
+func subjectBodies(
+	ctx context.Context,
+	cfg Config,
+	vaultPath string,
+	stems []string,
+) (map[string]string, error) {
+	if cfg.VaultAPI == nil || cfg.Vaults == nil {
+		return nil, pkg.ErrVaultAPIUnavailable
+	}
+	vaultConfig, err := pkg.VaultForPath(ctx, cfg.Vaults, vaultPath)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := cfg.VaultAPI.ListFields(ctx, "task", subjectRowFields)
+	if err != nil {
+		return nil, err
+	}
+	byStem := map[string]pkg.VaultAPIRow{}
+	for _, row := range rows {
+		if vaultConfig.Name != "" && row.Vault != "" && row.Vault != vaultConfig.Name {
+			continue
+		}
+		stem := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+		if stem == "" {
+			stem = strings.TrimSpace(row.Title)
+		}
+		if stem != "" {
+			if _, exists := byStem[stem]; !exists {
+				byStem[stem] = row
+			}
+		}
+	}
+	out := map[string]string{}
+	for _, stem := range stems {
+		if IsRepairStem(stem) {
+			continue
+		}
+		row, ok := byStem[stem]
+		if !ok {
+			// The old reader looked the page up under its sanitised file name.
+			row, ok = byStem[strings.TrimSuffix(subjectFileName(stem), ".md")]
+		}
+		if !ok {
+			continue
+		}
+		page, pageErr := cfg.VaultAPI.Page(ctx, "task", row.ID, vaultConfig.Name)
+		if pageErr != nil {
+			return nil, pageErr
+		}
+		out[stem] = page.Body
+	}
+	return out, nil
 }
 
 // ordered JSON value tree — preserves key order so a re-dump matches Python's

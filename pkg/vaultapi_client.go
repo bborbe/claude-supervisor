@@ -374,6 +374,13 @@ type VaultAPIPage struct {
 	// map. Running is nil when the page carries no parseable `running`.
 	CardID  string `json:"-"`
 	Running *bool  `json:"-"`
+	// Created is the record's frontmatter `created:` value — the legacy filed
+	// date some task pages carry instead of `created_date:`, which the task list
+	// projection serves only as `created_date`. It is the typed read for the
+	// callers that fall back to `created` (regression-sweep's filed-date rule),
+	// so they do not reach into the untyped Frontmatter map. Empty when the page
+	// carries none.
+	Created string `json:"-"`
 }
 
 // VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
@@ -914,6 +921,7 @@ func (c HTTPVaultAPIClient) Page(
 		Fm struct {
 			CardID  string          `json:"card_id"`
 			Running json.RawMessage `json:"running"`
+			Created json.RawMessage `json:"created"`
 		} `json:"frontmatter"`
 	}
 	if err := json.Unmarshal(raw, &typed); err != nil {
@@ -925,7 +933,24 @@ func (c HTTPVaultAPIClient) Page(
 		Members:     payload.Members,
 		CardID:      typed.Fm.CardID,
 		Running:     decodePageRunning(typed.Fm.Running),
+		Created:     decodePageString(typed.Fm.Created),
 	}, nil
+}
+
+// decodePageString reads one record-frontmatter scalar tolerantly: a JSON string
+// is unquoted, any other non-null value keeps its literal text, and absent or
+// null is "". It exists so a page's `created:` date — written quoted or as a
+// YAML date — never fails the whole page decode.
+func decodePageString(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return ""
+	}
+	var word string
+	if err := json.Unmarshal(raw, &word); err == nil {
+		return word
+	}
+	return text
 }
 
 // decodePageRunning reads the record's `running` value tolerantly, the way the

@@ -15,6 +15,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/regressionrepair"
 	"github.com/bborbe/claude-supervisor/pkg/regressionsweep"
 )
@@ -106,24 +107,39 @@ var _ = ginkgo.Describe("regression-sweep parity", func() {
 				argv = append(argv, substitute(a))
 			}
 			var stdout, stderr bytes.Buffer
+			fixtureRoots := map[string]string{}
+			fixtureVaults := []pkg.Vault{}
+			for _, name := range []string{"vault", "no-goals", "no-tasks"} {
+				dir := filepath.Join(rootResolved, name)
+				if _, statErr := os.Stat(dir); statErr == nil {
+					fixtureRoots[name] = dir
+					fixtureVaults = append(fixtureVaults, pkg.Vault{Name: name, Path: dir})
+				}
+			}
+			fixtureAPI := newRegressionFixtureVaultAPI(fixtureRoots)
+			fixtureLister := regressionFixtureVaultLister{vaults: fixtureVaults}
 			code := 0
 			switch {
 			case strings.Contains(test.Name, "repair file"):
 				code = regressionrepair.Main(argv, regressionrepair.Config{
-					Env:     func(string) string { return "" },
-					HomeDir: func() (string, error) { return rootResolved, nil },
-					Now:     func() time.Time { return now },
-					NewUUID: func() string { return "11111111-2222-4333-8444-555555555555" },
-					Stdout:  &stdout,
-					Stderr:  &stderr,
+					Env:      func(string) string { return "" },
+					HomeDir:  func() (string, error) { return rootResolved, nil },
+					Now:      func() time.Time { return now },
+					NewUUID:  func() string { return "11111111-2222-4333-8444-555555555555" },
+					Stdout:   &stdout,
+					Stderr:   &stderr,
+					VaultAPI: fixtureAPI,
+					Vaults:   fixtureLister,
 				})
 			default:
 				code = regressionsweep.Main(argv, regressionsweep.Config{
-					Env:     func(string) string { return "" },
-					HomeDir: func() (string, error) { return rootResolved, nil },
-					Now:     func() time.Time { return now },
-					Stdout:  &stdout,
-					Stderr:  &stderr,
+					Env:      func(string) string { return "" },
+					HomeDir:  func() (string, error) { return rootResolved, nil },
+					Now:      func() time.Time { return now },
+					Stdout:   &stdout,
+					Stderr:   &stderr,
+					VaultAPI: fixtureAPI,
+					Vaults:   fixtureLister,
 				})
 			}
 			gomega.Expect(code).To(gomega.Equal(test.Exit), test.Name)
