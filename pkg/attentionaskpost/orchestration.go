@@ -109,7 +109,7 @@ func PostQuestion(ctx context.Context, body PostQuestionBody) (map[string]any, e
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		StoreURL()+"/api/1.0/attention", bytes.NewReader(encoded))
 	if err != nil {
-		return nil, err
+		return nil, bberrors.Wrapf(ctx, err, "build post request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for key, value := range Headers(nil) {
@@ -117,12 +117,12 @@ func PostQuestion(ctx context.Context, body PostQuestionBody) (map[string]any, e
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, bberrors.Wrapf(ctx, err, "post question")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	reply, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, bberrors.Wrapf(ctx, err, "read post reply")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, StoreHTTPError{Code: resp.StatusCode, Body: string(reply)}
