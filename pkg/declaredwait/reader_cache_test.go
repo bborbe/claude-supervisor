@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -149,5 +150,55 @@ var _ = ginkgo.Describe("Reader cache", func() {
 		record, ok := NewReader().WaitRecord(config(), "ffff6666")
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(record.Ends).To(gomega.Equal("the pod exits"))
+	})
+
+	ginkgo.It("evicts a pruned log even when StateDir carries a non-canonical override", func() {
+		path := cacheWriteLog(dir, "gggg7777", cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: the pod exits")+"\n")
+		counter := newCountingReader()
+		slash := config()
+		slash.StateDir = dir + string(os.PathSeparator)
+		gomega.Expect(counter.reader.DeclaredWaitIDs(slash)).To(gomega.Equal([]string{"gggg7777"}))
+		gomega.Expect(os.Remove(path)).To(gomega.Succeed())
+		gomega.Expect(counter.reader.DeclaredWaitIDs(slash)).To(gomega.BeEmpty())
+		counter.reader.mu.Lock()
+		_, cached := counter.reader.files[path]
+		counter.reader.mu.Unlock()
+		gomega.Expect(cached).To(gomega.BeFalse(),
+			"a trailing-slash override must still evict the pruned entry")
+	})
+
+	ginkgo.It("works on a zero-value Reader and is safe for concurrent use", func() {
+		cacheWriteLog(dir, "hhhh8888", cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: the pod exits")+"\n")
+		var zero Reader
+		gomega.Expect(zero.DeclaredWaitIDs(config())).To(gomega.Equal([]string{"hhhh8888"}))
+		record, ok := zero.WaitRecord(config(), "hhhh8888")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Ends).To(gomega.Equal("the pod exits"))
+
+		reader := NewReader()
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 20; j++ {
+					gomega.Expect(reader.DeclaredWaitIDs(config())).To(gomega.Equal([]string{"hhhh8888"}))
+					_, ok := reader.WaitRecord(config(), "hhhh8888")
+					gomega.Expect(ok).To(gomega.BeTrue())
+				}
+			}()
+		}
+		wg.Wait()
+	})
+
+	ginkgo.It("tolerates a non-string detail and a null ts on a Stop record", func() {
+		body := `{"event":"Stop","ts":1700000000,"detail":{"not":"a string"}}` + "\n" +
+			`{"event":"Stop","ts":null,"detail":"⏰ Ends: the pod exits"}` + "\n"
+		cacheWriteLog(dir, "iiii9999", body)
+
+		record, ok := NewReader().WaitRecord(config(), "iiii9999")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Ends).To(gomega.Equal("the pod exits"))
+		gomega.Expect(record.TS).To(gomega.BeNil())
 	})
 })

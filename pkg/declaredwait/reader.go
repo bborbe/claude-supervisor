@@ -115,7 +115,10 @@ func (r *Reader) DeclaredWait(cfg Config, sid string) bool {
 // DeclaredWaitIDs is Reader.DeclaredWaitIDs: every session id declaring a live
 // wait, sorted.
 func (r *Reader) DeclaredWaitIDs(cfg Config) []string {
-	base := StateDir(cfg.StateDir)
+	// Clean the base: filepath.Join and filepath.Glob both return cleaned paths,
+	// so an override like "/tmp/state/" or "/tmp/a/../state" would never compare
+	// equal to filepath.Dir(path) and its pruned entries would never be evicted.
+	base := filepath.Clean(StateDir(cfg.StateDir))
 	paths, err := filepath.Glob(filepath.Join(base, "*.events.jsonl"))
 	if err != nil {
 		return nil
