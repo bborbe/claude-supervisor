@@ -12,6 +12,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: port `attention-ask post`'s transport stage to Go (slice 3 of 6) — store item id, keeper tag, headers, CA bundle/TLS fallback, transport-failure reporting, manager delivery in-process via `pkg/delivermessage`, refusal routing, carrier read/write, and the slice-3 parity fixtures
 - feat: port `attention-ask post`'s ledger stage to Go (slice 4 of 6) — `RecordAsked`, `RecordPostedCloser`, `FetchItem`, and the slice-4 parity fixtures
+- feat: port `attention-ask post`'s orchestration stage to Go (slice 5 of 6) — `Keeper`, `ManagerFirstInputs`, `PostQuestion`, `PostAndReport`, `CmdPost`, and the slice-5 parity fixtures
 
 ## v0.556.2
 

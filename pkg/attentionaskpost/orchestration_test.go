@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -95,5 +97,58 @@ var _ = ginkgo.Describe("CmdPost refusals", func() {
 		}, &buf)
 		gomega.Expect(rc).To(gomega.Equal(2))
 		gomega.Expect(buf.String()).To(gomega.ContainSubstring("REFUSED: this card asks the operator to type into pane 42"))
+	})
+})
+
+var _ = ginkgo.Describe("orchestration parity fixtures", func() {
+	ginkgo.It("replays the captured refusal and store-failure exits", func() {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "attentionaskpost", "orchestration", "fixtures.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []struct {
+			Name   string `json:"name"`
+			Exit   int    `json:"exit"`
+			Stdout string `json:"stdout"`
+		}
+		gomega.Expect(json.Unmarshal(raw, &cases)).To(gomega.Succeed())
+		byName := map[string]struct {
+			Exit   int
+			Stdout string
+		}{}
+		for _, c := range cases {
+			byName[c.Name] = struct {
+				Exit   int
+				Stdout string
+			}{c.Exit, c.Stdout}
+		}
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:9")
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
+
+		run := func(name string, args attentionaskpost.PostArgs) string {
+			var buf bytes.Buffer
+			rc := attentionaskpost.CmdPost(context.Background(), args, &buf)
+			gomega.Expect(rc).To(gomega.Equal(byName[name].Exit), name)
+			return buf.String()
+		}
+		base := attentionaskpost.PostArgs{ProducerID: "fx-producer", DedupKey: "fx-k", Payload: "p"}
+		ack := base
+		ack.Mechanism = "ack"
+		ack.Option = []string{"yes"}
+		gomega.Expect(run("ack-with-option", ack)).
+			To(gomega.ContainSubstring("REFUSED: --mechanism ack asks nothing"))
+		empty := base
+		empty.Option = []string{""}
+		gomega.Expect(run("empty-option-label", empty)).
+			To(gomega.ContainSubstring("REFUSED: --option must not be empty"))
+		recommend := base
+		recommend.Option = []string{"a"}
+		recommend.Recommend = "b"
+		gomega.Expect(run("recommend-not-in-options", recommend)).
+			To(gomega.ContainSubstring("REFUSED: --recommend 'b' is not one of the --option labels"))
+		unreachable := base
+		unreachable.Mechanism = "ack"
+		gomega.Expect(run("store-unreachable-ack", unreachable)).
+			To(gomega.ContainSubstring("FAILED: attention store unreachable at http://127.0.0.1:9"))
+		gomega.Expect(byName["store-unreachable-ack"].Stdout).To(gomega.ContainSubstring("FAILED: attention store unreachable"))
 	})
 })
