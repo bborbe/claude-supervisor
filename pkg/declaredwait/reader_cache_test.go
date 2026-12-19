@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package declaredwait
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// countingReader builds a Reader whose filesystem seams count calls, so a test
+// can prove an unchanged log is not re-read.
+type countingReader struct {
+	reader *Reader
+	reads  int
+	stats  int
+}
+
+func newCountingReader() *countingReader {
+	counter := &countingReader{reader: NewReader()}
+	counter.reader.readFile = func(path string) ([]byte, error) {
+		counter.reads++
+		return os.ReadFile(path)
+	}
+	counter.reader.stat = func(path string) (os.FileInfo, error) {
+		counter.stats++
+		return os.Stat(path)
+	}
+	return counter
+}
+
+// cacheStopRecord builds one `Stop` event line.
+func cacheStopRecord(ts float64, detail string) string {
+	return fmt.Sprintf(`{"event":"Stop","ts":%.0f,"detail":%q}`, ts, detail)
+}
+
+func cacheWriteLog(dir, sid, body string) string {
+	path := filepath.Join(dir, sid+".events.jsonl")
+	gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+	return path
+}
+
+var _ = ginkgo.Describe("Reader cache", func() {
+	var (
+		dir string
+		now time.Time
+	)
+	ginkgo.BeforeEach(func() {
+		dir = ginkgo.GinkgoT().TempDir()
+		now = time.Date(2026, time.December, 19, 3, 0, 0, 0, time.UTC)
+	})
+	config := func() Config {
+		return Config{StateDir: dir, MaxAge: time.Hour, Now: now}
+	}
+
+	ginkgo.It("does not re-read an unchanged log", func() {
+		cacheWriteLog(dir, "aaaa1111", cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: the pod exits")+"\n")
+		counter := newCountingReader()
+
+		first := counter.reader.DeclaredWaitIDs(config())
+		second := counter.reader.DeclaredWaitIDs(config())
+
+		gomega.Expect(first).To(gomega.Equal([]string{"aaaa1111"}))
+		gomega.Expect(second).To(gomega.Equal(first))
+		gomega.Expect(counter.reads).To(gomega.Equal(1), "the unchanged log must not be re-read")
+		gomega.Expect(counter.stats).To(gomega.Equal(2), "each call still stats the log")
+	})
+
+	ginkgo.It("re-reads a log that grew and retires a wait its new Stop ends", func() {
+		path := cacheWriteLog(dir, "bbbb2222", cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: the pod exits")+"\n")
+		counter := newCountingReader()
+		gomega.Expect(counter.reader.DeclaredWaitIDs(config())).To(gomega.Equal([]string{"bbbb2222"}))
+
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = file.WriteString(cacheStopRecord(float64(now.Unix())-10, "⚪ DONE") + "\n")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+
+		gomega.Expect(counter.reader.DeclaredWaitIDs(config())).To(gomega.BeEmpty())
+		gomega.Expect(counter.reads).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("re-reads a log rewritten to the same length when its mtime moved", func() {
+		path := cacheWriteLog(dir, "cccc3333", cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: pod A")+"\n")
+		counter := newCountingReader()
+		record, ok := counter.reader.WaitRecord(config(), "cccc3333")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Ends).To(gomega.Equal("pod A"))
+
+		// Same byte length, different content, explicit later mtime.
+		gomega.Expect(os.WriteFile(path,
+			[]byte(cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: pod B")+"\n"), 0o600)).
+			To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(path, now, now.Add(time.Second))).To(gomega.Succeed())
+
+		record, ok = counter.reader.WaitRecord(config(), "cccc3333")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Ends).To(gomega.Equal("pod B"))
+		gomega.Expect(counter.reads).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("recomputes the verdict from the caller's clock without re-reading", func() {
+		cacheWriteLog(dir, "dddd4444", cacheStopRecord(float64(now.Unix())-30*60, "⏰ Ends: the build finishes")+"\n")
+		counter := newCountingReader()
+
+		fresh := config()
+		record, ok := counter.reader.WaitRecord(fresh, "dddd4444")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Verdict).To(gomega.Equal(VerdictDeclared))
+
+		later := config()
+		later.Now = now.Add(2 * time.Hour)
+		record, ok = counter.reader.WaitRecord(later, "dddd4444")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Verdict).To(gomega.Equal(VerdictExpired))
+		gomega.Expect(counter.reads).To(gomega.Equal(1),
+			"expiry is clock-driven and must not force a re-read")
+	})
+
+	ginkgo.It("drops a log that disappeared from the directory", func() {
+		path := cacheWriteLog(dir, "eeee5555", cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: the pod exits")+"\n")
+		counter := newCountingReader()
+		gomega.Expect(counter.reader.DeclaredWaitIDs(config())).To(gomega.Equal([]string{"eeee5555"}))
+		gomega.Expect(os.Remove(path)).To(gomega.Succeed())
+
+		gomega.Expect(counter.reader.DeclaredWaitIDs(config())).To(gomega.BeEmpty())
+		counter.reader.mu.Lock()
+		_, cached := counter.reader.files[path]
+		counter.reader.mu.Unlock()
+		gomega.Expect(cached).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("tolerates null, non-dict and torn lines exactly as the map decode did", func() {
+		body := cacheStopRecord(float64(now.Unix())-60, "⏰ Ends: the pod exits") + "\n" +
+			"null\n" +
+			"\"bare string\"\n" +
+			"[1,2]\n" +
+			"{\"event\":\"Stop\",\"ts\":\n"
+		cacheWriteLog(dir, "ffff6666", body)
+
+		record, ok := NewReader().WaitRecord(config(), "ffff6666")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Ends).To(gomega.Equal("the pod exits"))
+	})
+})
