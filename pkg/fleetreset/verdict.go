@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -187,31 +186,6 @@ func truthyValue(value any) bool {
 	}
 	return true
 }
-
-// SessionIDsOf returns every session id the row carries: `claude_session_id` plus each
-// `metrics_sessions` entry's id.
-//
-// ⚠️ **The `metrics_sessions` match is UNANCHORED on purpose** — its entries are indented
-// (`    - session_id: …`), so a `^session_id:` match collects only the frontmatter id and
-// reproduces the very bug this exists to fix. Measured 2026-10-01: **64 of 124 tasks**
-// carrying a `metrics_sessions` block carry no `claude_session_id` at all.
-func SessionIDsOf(frontmatter string) []string {
-	ids := make([]string, 0, 2)
-	if primary := SessionIDOf(frontmatter); primary != "" {
-		ids = append(ids, primary)
-	}
-	for _, match := range metricsSessionPattern.FindAllStringSubmatch(frontmatter, -1) {
-		sid := trimSpace(strings.Trim(match[1], `'"`))
-		if sid == "" || containsStr(ids, sid) {
-			continue
-		}
-		ids = append(ids, sid)
-	}
-	return ids
-}
-
-// metricsSessionPattern matches a `metrics_sessions` entry's id at any indentation.
-var metricsSessionPattern = regexp.MustCompile(`(?m)^\s*-\s*session_id:\s*(\S+)`)
 
 // containsStr reports whether values holds target.
 func containsStr(values []string, target string) bool {

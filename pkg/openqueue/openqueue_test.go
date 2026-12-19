@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 	"github.com/bborbe/claude-supervisor/pkg/openqueue"
@@ -86,6 +89,18 @@ func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 		Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
 			return payload, nil
 		},
+		Rows: func(_ context.Context, vault string) (openqueue.VaultRows, error) {
+			root := filepath.Dir(tasksDir)
+			// The vault-api key is the resolved vault name, never `--vault`'s display
+			// label — any other key means the reader was handed the wrong vault name.
+			if vault != filepath.Base(root) {
+				return openqueue.VaultRows{}, stderrors.New("unexpected vault key " + vault)
+			}
+			return fixtureVaultRows(root), nil
+		},
+		VaultName: func(_ context.Context, vaultRoot string) (string, error) {
+			return filepath.Base(vaultRoot), nil
+		},
 		Capacity: func(context.Context) (int, *int, bool) {
 			target := 3
 			return 0, &target, true
@@ -111,10 +126,11 @@ func fixtureInputs(payload openqueue.ApprovedPayload) openqueue.Inputs {
 func collectFixture(payload openqueue.ApprovedPayload) ([]openqueue.Row, []openqueue.Skipped, string) {
 	ginkgo.GinkgoHelper()
 	var stderr bytes.Buffer
+	inputs := fixtureInputs(payload)
 	rows, skipped, err := openqueue.Collect(context.Background(), tasksDir, openqueue.CollectDeps{
 		Today:  fixtureNow(),
 		Stderr: &stderr,
-		Inputs: fixtureInputs(payload),
+		Inputs: inputs,
 	})
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	return rows, skipped, stderr.String()
@@ -312,59 +328,105 @@ var _ = ginkgo.Describe("open-queue pure helpers", func() {
 		gomega.Expect(openqueue.ShlexQuote("a/b:c,d.e-f_g")).To(gomega.Equal("a/b:c,d.e-f_g"))
 	})
 
-	ginkgo.It("reads both blocked_by frontmatter shapes", func() {
-		gomega.Expect(openqueue.HasBlockedBy("blocked_by: '[[X]]'")).To(gomega.BeTrue())
-		gomega.Expect(openqueue.HasBlockedBy("blocked_by:\n    - '[[X]]'")).To(gomega.BeTrue())
-		gomega.Expect(openqueue.HasBlockedBy("blocked_by:\n")).To(gomega.BeFalse())
-		gomega.Expect(openqueue.HasBlockedBy("blocked_by: []")).To(gomega.BeFalse())
-		gomega.Expect(openqueue.HasBlockedBy("blocked_by: [ ]")).To(gomega.BeFalse())
-		gomega.Expect(openqueue.HasBlockedBy("status: in_progress")).To(gomega.BeFalse())
+	ginkgo.It("detects blocked_by in either frontmatter shape", func() {
+		gomega.Expect(openqueue.HasBlockedBy(pkg.VaultAPIRow{BlockedByScalar: true})).To(gomega.BeTrue())
+		gomega.Expect(openqueue.HasBlockedBy(pkg.VaultAPIRow{BlockedBy: []string{"[[X]]"}})).To(gomega.BeTrue())
+		gomega.Expect(openqueue.HasBlockedBy(pkg.VaultAPIRow{})).To(gomega.BeFalse())
 	})
 
-	ginkgo.It("computes the blocker verdict against the tasks directory", func() {
-		index := map[string]string{}
-		entries, err := os.ReadDir(tasksDir)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		for _, entry := range entries {
-			index[strings.ToLower(entry.Name())] = entry.Name()
+	ginkgo.It("computes the blocker verdict against the task status index", func() {
+		statuses := map[string]string{
+			"done blocker.md":    "completed",
+			"open blocker.md":    "in_progress",
+			"aborted blocker.md": "aborted",
 		}
 		met := openqueue.BlockedByVerdict(
-			"blocked_by:\n    - '[[Done Blocker]]'", tasksDir, index)
+			pkg.VaultAPIRow{BlockedBy: []string{"[[Done Blocker]]"}}, statuses)
 		gomega.Expect(met.Blocked).To(gomega.BeFalse())
-		unmet := openqueue.BlockedByVerdict("blocked_by: '[[Open Blocker]]'", tasksDir, index)
+		unmet := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedBy: []string{"[[Open Blocker]]"}}, statuses)
 		gomega.Expect(unmet.Blocked).To(gomega.BeTrue())
 		gomega.Expect(unmet.Unmet).To(gomega.Equal([]string{"Open Blocker"}))
-		aborted := openqueue.BlockedByVerdict("blocked_by: '[[Aborted Blocker]]'", tasksDir, index)
+		aborted := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedBy: []string{"[[Aborted Blocker]]"}}, statuses)
 		gomega.Expect(aborted.Blocked).To(gomega.BeTrue())
-		missing := openqueue.BlockedByVerdict("blocked_by: '[[No Such Blocker]]'", tasksDir, index)
+		missing := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedBy: []string{"[[No Such Blocker]]"}}, statuses)
 		gomega.Expect(missing.Blocked).To(gomega.BeTrue())
-		unparsed := openqueue.BlockedByVerdict("blocked_by: 'just a name'", tasksDir, index)
+		unparsed := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedByScalar: true}, statuses)
 		gomega.Expect(unparsed.Blocked).To(gomega.BeTrue())
 		gomega.Expect(unparsed.Unmet).To(gomega.Equal([]string{"<unparsed blocked_by entry>"}))
+
+		// A legacy scalar carrying a wikilink resolves its blocker like the list
+		// shape: a completed blocker meets it, an open one does not.
+		scalarMet := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedByScalar: true, BlockedByRaw: "[[Done Blocker]]"}, statuses)
+		gomega.Expect(scalarMet.Blocked).To(gomega.BeFalse())
+		gomega.Expect(scalarMet.Entries).To(gomega.Equal([]string{"Done Blocker"}))
+		scalarUnmet := openqueue.BlockedByVerdict(
+			pkg.VaultAPIRow{BlockedByScalar: true, BlockedByRaw: "[[Open Blocker]]"}, statuses)
+		gomega.Expect(scalarUnmet.Blocked).To(gomega.BeTrue())
+		gomega.Expect(scalarUnmet.Unmet).To(gomega.Equal([]string{"Open Blocker"}))
 	})
 
-	ginkgo.It("reports blocked from the declaration alone when no tasks dir is given", func() {
-		block := "status: in_progress\nflag: true\nflag_set_by: operator\nblocked_by: '[[Open Blocker]]'"
-		reason, err := openqueue.Guards(context.Background(), &block, openqueue.GuardEnv{
+	ginkgo.It("reads an explicit priority: 0 as a priority, not as absent", func() {
+		rows, skipped, err := openqueue.Collect(context.Background(), tasksDir, openqueue.CollectDeps{
+			Today: fixtureNow(),
+			Inputs: openqueue.Inputs{
+				Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
+					return openqueue.ApprovedPayload{Rows: []openqueue.ApprovedEntry{
+						{Name: "Zero Priority", AgeSeconds: 60},
+					}}, nil
+				},
+				Rows: func(context.Context, string) (openqueue.VaultRows, error) {
+					return openqueue.VaultRows{Tasks: []pkg.VaultAPIRow{{
+						Title: "Zero Priority", Path: "25 Tasks/Zero Priority.md",
+						Status: "in_progress", Flag: true, FlagSetBy: "operator",
+						Priority: 0, PrioritySet: true,
+					}}}, nil
+				},
+				VaultName: func(context.Context, string) (string, error) { return "vault", nil },
+			},
+		})
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(skipped).To(gomega.BeEmpty())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Priority).NotTo(gomega.BeNil(), "priority: 0 is a value")
+		gomega.Expect(*rows[0].Priority).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("reports blocked from the declaration alone when no statuses are given", func() {
+		row := pkg.VaultAPIRow{
+			Status: "in_progress", Flag: true, FlagSetBy: "operator",
+			BlockedBy: []string{"[[Open Blocker]]"},
+		}
+		reason, err := openqueue.Guards(context.Background(), &row, openqueue.GuardEnv{
 			Today: fixtureNow(),
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal("blocked"))
 	})
 
-	ginkgo.It("refuses an unreadable task file", func() {
+	ginkgo.It("refuses an unreadable task row", func() {
 		reason, err := openqueue.Guards(context.Background(), nil, openqueue.GuardEnv{Today: fixtureNow()})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal("unreadable task file"))
 	})
 
 	ginkgo.It("reports stopped only when the stop is newer than the re-flag", func() {
-		stoppedAfterFlag := "status: in_progress\nflag: true\nflag_set_by: operator\n" +
-			"stopped: true\nstop_date: 2026-11-24T18:05:33+01:00\n" +
-			"flag_set_at: 2026-11-24T17:10:00+01:00"
-		flagAfterStop := "status: in_progress\nflag: true\nflag_set_by: operator\n" +
-			"stopped: true\nstop_date: 2026-11-24T18:05:33+01:00\n" +
-			"flag_set_at: 2026-11-24T19:36:58.408271+01:00"
+		stoppedAt := time.Date(2026, 11, 24, 18, 5, 33, 0, time.FixedZone("CET", 3600))
+		flagBefore := time.Date(2026, 11, 24, 17, 10, 0, 0, time.FixedZone("CET", 3600))
+		flagAfter := time.Date(2026, 11, 24, 19, 36, 58, 408271000, time.FixedZone("CET", 3600))
+		stoppedAfterFlag := pkg.VaultAPIRow{
+			Status: "in_progress", Flag: true, FlagSetBy: "operator",
+			Stopped: true, StopDate: &stoppedAt, FlagSetAt: &flagBefore,
+		}
+		flagAfterStop := pkg.VaultAPIRow{
+			Status: "in_progress", Flag: true, FlagSetBy: "operator",
+			Stopped: true, StopDate: &stoppedAt, FlagSetAt: &flagAfter,
+		}
 		reason, err := openqueue.Guards(context.Background(), &stoppedAfterFlag, openqueue.GuardEnv{Today: fixtureNow()})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reason).To(gomega.Equal("stopped"))
@@ -423,6 +485,12 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 			Approved: func(context.Context, string) (openqueue.ApprovedPayload, error) {
 				return payload, nil
 			},
+			Rows: func(_ context.Context, vault string) (openqueue.VaultRows, error) {
+				return fixtureVaultRows(filepath.Join(root, vault)), nil
+			},
+			VaultName: func(_ context.Context, vaultRoot string) (string, error) {
+				return filepath.Base(vaultRoot), nil
+			},
 			Stopped: func(vault, subject, branch string) bool {
 				return managerliveness.SubjectStopped(vault, subject, branch)
 			},
@@ -444,5 +512,202 @@ var _ = ginkgo.Describe("open-queue subject tier", func() {
 		gomega.Expect(skippedB).To(gomega.BeEmpty())
 	})
 })
+
+// fixtureVaultRows builds the typed vault-api rows from a fixture vault's pages.
+// Test-only: production reads the rows from vault-api.
+func fixtureVaultRows(vaultRoot string) openqueue.VaultRows {
+	out := openqueue.VaultRows{}
+	scan := func(subdirs []string, each func(rel, text string)) {
+		for _, sub := range subdirs {
+			entries, err := os.ReadDir(filepath.Join(vaultRoot, sub))
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+					continue
+				}
+				raw, readErr := os.ReadFile(filepath.Join(vaultRoot, sub, entry.Name()))
+				if readErr != nil {
+					continue
+				}
+				each(sub+"/"+entry.Name(), string(raw))
+			}
+		}
+	}
+	scan([]string{"25 Tasks", "24 Tasks", "tasks"}, func(rel, text string) {
+		out.Tasks = append(out.Tasks, fixtureRow(rel, text))
+	})
+	scan([]string{"24 Goals", "23 Goals"}, func(rel, text string) {
+		out.Goals = append(out.Goals, fixtureRow(rel, text))
+	})
+	scan([]string{"23 Topics", "22 Topics"}, func(rel, text string) {
+		out.Topics = append(out.Topics, openqueue.TopicMembers{
+			Title:   strings.TrimSuffix(filepath.Base(rel), ".md"),
+			Members: fixtureGoalsSection(text),
+		})
+	})
+	return out
+}
+
+// fixtureRow parses one fixture page into the typed row the collect reads.
+func fixtureRow(rel, text string) pkg.VaultAPIRow {
+	row := pkg.VaultAPIRow{
+		Path:  rel,
+		Title: strings.TrimSuffix(filepath.Base(rel), ".md"),
+	}
+	block, _ := fixtureFrontmatter(text)
+	lines := strings.Split(block, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		key, rawValue, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		rawValue = strings.TrimSpace(rawValue)
+		value := strings.Trim(rawValue, `"'`)
+		switch key {
+		case "status":
+			row.Status = value
+		case "phase":
+			row.Phase = value
+			row.PhaseSet = true
+		case "priority":
+			if rawValue != "" && rawValue != "null" && rawValue != "~" {
+				row.PrioritySet = true
+				if n, err := strconv.Atoi(value); err == nil {
+					row.Priority = n
+				}
+			}
+		case "flag":
+			row.Flag = value == "true" || value == "yes"
+		case "flag_set_by":
+			row.FlagSetBy = value
+		case "flag_set_at":
+			if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				row.FlagSetAt = &t
+			}
+		case "stopped":
+			row.Stopped = value == "true" || value == "yes"
+		case "stop_date":
+			if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				row.StopDate = &t
+			}
+		case "approved_at":
+			row.ApprovedAt = value
+		case "managed_by":
+			row.ManagedBy = value
+		case "claude_session_id":
+			if value != "" && value != "null" && value != "~" {
+				row.SessionID = value
+			}
+		case "recurring":
+			row.Recurring = value
+		case "defer_date":
+			row.DeferDateRaw = value
+			if value != "" && !fixtureValidDefer(value) {
+				row.DeferDateInvalid = true
+			}
+		case "goals":
+			row.Goals = fixtureListValue(lines, i, rawValue)
+		case "blocked_by":
+			if rawValue == "" {
+				row.BlockedBy = fixtureListValue(lines, i, rawValue)
+			} else if strings.HasPrefix(rawValue, "[") {
+				row.BlockedBy = fixtureListValue(lines, i, rawValue)
+			} else {
+				row.BlockedByScalar = true
+				row.BlockedByRaw = value
+			}
+		case "metrics_sessions":
+			for _, next := range lines[i+1:] {
+				if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+					break
+				}
+				if _, sid, found := strings.Cut(strings.TrimSpace(next), "session_id:"); found {
+					if trimmed := strings.Trim(strings.TrimSpace(sid), `"'`); trimmed != "" {
+						row.MetricsSessions = append(row.MetricsSessions, trimmed)
+					}
+				}
+			}
+		}
+	}
+	return row
+}
+
+// fixtureFrontmatter returns the page's frontmatter block and body.
+func fixtureFrontmatter(text string) (string, string) {
+	if strings.HasPrefix(text, "---\n") {
+		if end := strings.Index(text[4:], "\n---"); end >= 0 {
+			return text[4 : 4+end], text[4+end+4:]
+		}
+	}
+	return "", text
+}
+
+// fixtureListValue reads an inline `[a, b]` list or the indented `- item` block.
+func fixtureListValue(lines []string, at int, inline string) []string {
+	if inline != "" {
+		trimmed := strings.Trim(inline, "[]")
+		var out []string
+		for _, part := range strings.Split(trimmed, ",") {
+			if item := strings.Trim(strings.TrimSpace(part), `"'`); item != "" {
+				out = append(out, item)
+			}
+		}
+		return out
+	}
+	var out []string
+	for _, next := range lines[at+1:] {
+		if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+			break
+		}
+		item := strings.TrimSpace(next)
+		if !strings.HasPrefix(item, "- ") {
+			continue
+		}
+		if value := strings.Trim(strings.TrimSpace(strings.TrimPrefix(item, "- ")), `"'`); value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// fixtureGoalsSection returns the wikilinks under a topic page's `## Goals`.
+func fixtureGoalsSection(text string) []string {
+	_, body := fixtureFrontmatter(text)
+	var out []string
+	inside := false
+	re := regexp.MustCompile(`\[\[([^\]|#]+)`)
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "#") {
+			inside = strings.TrimSpace(strings.TrimLeft(strings.ToLower(line), "#")) == "goals"
+			continue
+		}
+		if !inside {
+			continue
+		}
+		if match := re.FindStringSubmatch(line); match != nil {
+			out = append(out, match[1])
+		}
+	}
+	return out
+}
+
+// fixtureValidDefer reports whether a defer_date value parses as a date/datetime.
+func fixtureValidDefer(value string) bool {
+	for _, layout := range []string{
+		"2006-01-02", time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05",
+	} {
+		if _, err := time.Parse(layout, value); err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 func intPtr(value int) *int { return &value }

@@ -46,6 +46,8 @@ var _ = Describe("gateEnv pane listing", func() {
 
 	It("reads the pane listing from the claude-wrapper pane route", func() {
 		root := setupRoot()
+		restoreVaultAPI := wireDiskVaultAPI(root)
+		defer restoreVaultAPI()
 		requested := make(chan string, 1)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requested <- r.Method + " " + r.URL.Path
@@ -63,6 +65,8 @@ var _ = Describe("gateEnv pane listing", func() {
 
 	It("treats a failed route read as an unreadable pane list, never an empty one", func() {
 		root := setupRoot()
+		restoreVaultAPI := wireDiskVaultAPI(root)
+		defer restoreVaultAPI()
 		requested := make(chan string, 1)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			requested <- r.Method + " " + r.URL.Path

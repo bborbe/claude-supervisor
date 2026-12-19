@@ -145,10 +145,10 @@ type VaultAPIRow struct {
 	// was absent for goals and topics and had to be read as UNKNOWN.
 	FlagSetBy string `json:"flag_set_by"`
 	// FlagSetAt is the page's `flag_set_at`, nil when absent or unparseable.
-	// vault-api serves it on `TaskItem` and `GoalItem`; the topic projection
-	// carries no FlagSetAt field, so a topic row answers nil here. The keepalive
-	// deciders and the standdown-order predicate read it off the row instead of
-	// parsing the page's frontmatter block.
+	// vault-api serves it on `TaskItem`, `GoalItem` and (since v0.91.0)
+	// `TopicItem`, so the keepalive deciders, the standdown-order predicate and
+	// `flag-provenance --kind topic` read it off the row instead of parsing the
+	// page's frontmatter block.
 	FlagSetAt *time.Time `json:"flag_set_at,omitempty"`
 	// Role, Mode, DeferDate, BlockedBy are the per-kind enrichment a consumer
 	// needs and a task's record endpoint already served. Goals and topics carry
@@ -334,6 +334,18 @@ type VaultAPIRow struct {
 	// vault-api serves it typed on GoalItem and TopicItem; a task row carries no
 	// such field, so callers project it only for those two kinds.
 	ManagerLauncher string `json:"manager_launcher,omitempty"`
+	// Assignee is the task page's `assignee:` — served typed on vault-api's
+	// TaskItem, so manager-predispatch and approved-not-started read it off the
+	// row instead of parsing the page.
+	Assignee string `json:"assignee"`
+	// PageType is the page's `page_type:` — "topic" on a topic page — served typed
+	// on vault-api's `TopicItem` since v0.88.0. manager-predispatch's subject
+	// resolution gates a topic on `page_type == "topic"`; before it was served the
+	// reader parsed the page frontmatter.
+	PageType string `json:"page_type,omitempty"`
+	// ManagerAtApproval is the approved-not-started scan's task-page field;
+	// vault-api serves it typed on TaskItem as a string.
+	ManagerAtApproval string `json:"manager_at_approval,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -498,6 +510,16 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 // EMPTY base URL fails every read, which the close path reports as
 // `task-unresolved` for every target.
 const DefaultVaultAPIURL = "http://localhost:9091/api/v1"
+
+// VaultAPIURL is the configured vault-api root: VAULT_API_URL when set, else
+// DefaultVaultAPIURL. Every caller that builds a client for the live index uses
+// it so one read never mixes two vault-api roots.
+func VaultAPIURL() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return DefaultVaultAPIURL
+}
 
 // DefaultVaultAPITimeout bounds one request to the local index.
 //

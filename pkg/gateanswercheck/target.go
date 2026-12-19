@@ -38,17 +38,35 @@ func WriteTargetRefusal(tool string, input map[string]any, cwd string) string {
 	if cwd == "" {
 		return "worker cwd unknown — the write target cannot be confined"
 	}
-	home, _ := os.UserHomeDir()
+	home := mustHomeDir()
+	if home == unavailableHome {
+		return "write target unreadable — home directory unavailable"
+	}
 	target := expandHome(strings.TrimSpace(path), home)
 	if !filepath.IsAbs(target) {
 		target = cwd + string(filepath.Separator) + target
 	}
-	target = filepath.Clean(resolveReal(target))
-	claudeDir := resolveReal(filepath.Join(home, ".claude"))
+	resolvedTarget, ok := resolveRealStrict(target)
+	if !ok {
+		return "write target unresolvable — symlink loop or depth exceeded"
+	}
+	target = filepath.Clean(resolvedTarget)
+	claudeDir, ok := resolveRealStrict(filepath.Join(home, ".claude"))
+	if !ok {
+		return "write target unreadable — home directory unresolvable"
+	}
 	if target == claudeDir || strings.HasPrefix(target, claudeDir+string(os.PathSeparator)) {
 		return "write into ~/.claude is operator-only"
 	}
-	for _, root := range []string{filepath.Clean(resolveReal(cwd)), filepath.Clean(resolveReal("/tmp"))} {
+	roots := []string{}
+	for _, rootPath := range []string{cwd, "/tmp"} {
+		resolvedRoot, ok := resolveRealStrict(rootPath)
+		if !ok {
+			return "write target unreadable — confinement root unresolvable"
+		}
+		roots = append(roots, filepath.Clean(resolvedRoot))
+	}
+	for _, root := range roots {
 		if root == "/" || root == "." {
 			continue
 		}
@@ -106,9 +124,9 @@ func expandHome(path, home string) string {
 	return path
 }
 
-// resolveReal resolves symlinks in every component, like Python's os.path.realpath,
-// including dangling links and `..` after a symlink.
-func resolveReal(path string) string {
+// resolveRealStrict resolves symlinks in every component, like Python's os.path.realpath,
+// including dangling links and `..` after a symlink. It fails closed on cycles and depth.
+func resolveRealStrict(path string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -132,18 +150,22 @@ func resolveReal(path string) string {
 			continue
 		}
 		candidate := string(filepath.Separator) + strings.Join(append(append([]string{}, resolved...), part), string(filepath.Separator))
-		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 && hops < 255 {
-			target, err := os.Readlink(candidate)
-			if err == nil {
-				hops++
-				if filepath.IsAbs(target) {
-					resolved = nil
-				}
-				parts = append(strings.Split(target, string(filepath.Separator)), parts...)
-				continue
+		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if hops >= 255 {
+				return "", false
 			}
+			target, err := os.Readlink(candidate)
+			if err != nil {
+				return "", false
+			}
+			hops++
+			if filepath.IsAbs(target) {
+				resolved = nil
+			}
+			parts = append(strings.Split(target, string(filepath.Separator)), parts...)
+			continue
 		}
 		resolved = append(resolved, part)
 	}
-	return string(filepath.Separator) + strings.Join(resolved, string(filepath.Separator))
+	return string(filepath.Separator) + strings.Join(resolved, string(filepath.Separator)), true
 }

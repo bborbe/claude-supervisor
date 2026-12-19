@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -105,8 +106,11 @@ func (f *fixture) inputs(probes pkg.OwnershipProbes) answertier.Inputs {
 	return answertier.Inputs{
 		TaskIndex: f.taskIndex,
 		Roots:     []string{f.vault},
-		IndexFor: func(vault string) *fleetboard.VaultIndex {
-			return fleetboard.VaultIndexFromDisk([]string{vault})
+		IndexFor: func(ctx context.Context, vault string) *fleetboard.VaultIndex {
+			return fleetboard.VaultIndexFromVaultAPI(
+				ctx, newFixtureVaultIndexReader(f.vault),
+				fixtureVaultLister{path: f.vault}, []string{vault},
+			)
 		},
 		Ledger:   func(context.Context) pkg.SpawnLedger { return nil },
 		Liveness: func(context.Context) map[string]bool { return nil },
@@ -184,6 +188,20 @@ var _ = ginkgo.Describe("Main", func() {
 		)
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(verdict.Allowed).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("answers cannot-tell when the vault index is unreadable", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.IndexFor = func(context.Context, string) *fleetboard.VaultIndex { return nil }
+		code, verdict, _, _ := runMain(
+			[]string{"--worker", "w-task", "--answerer", "goal-mgr"},
+			readable(fleetRegistry()),
+			inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell),
+			"an unreadable index must not fold into the fleet rung")
 	})
 
 	ginkgo.It("exits 1 when the answerer is not the expected tier", func() {
@@ -631,7 +649,10 @@ var _ = ginkgo.Describe("pure helpers", func() {
 	ginkgo.Describe("fixture vault", func() {
 		ginkgo.It("builds the vault index from the committed testdata vault", func() {
 			f := newFixture()
-			index := fleetboard.VaultIndexFromDisk([]string{f.vault})
+			index := fleetboard.VaultIndexFromVaultAPI(
+				context.Background(), newFixtureVaultIndexReader(f.vault),
+				fixtureVaultLister{path: f.vault}, []string{f.vault},
+			)
 			gomega.Expect(index.GoalsOf("Task One")).To(gomega.Equal([]string{"Goal One"}))
 			managedBy, ok := index.ManagedByOf("Task Managed")
 			gomega.Expect(ok).To(gomega.BeTrue())
@@ -640,3 +661,132 @@ var _ = ginkgo.Describe("pure helpers", func() {
 		})
 	})
 })
+
+// fixtureVaultLister answers the one configured vault the fixture stands for.
+type fixtureVaultLister struct{ path string }
+
+func (l fixtureVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return []pkg.Vault{{Name: "vault", Path: l.path}}, nil
+}
+
+// fixtureVaultIndexReader serves a fixture vault's pages as the vault-api rows
+// the index build reads (test-only frontmatter parse: production reads vault-api).
+type fixtureVaultIndexReader struct {
+	rows    map[string][]pkg.VaultAPIRow
+	members map[string][]string
+}
+
+func newFixtureVaultIndexReader(root string) fixtureVaultIndexReader {
+	out := fixtureVaultIndexReader{
+		rows:    map[string][]pkg.VaultAPIRow{},
+		members: map[string][]string{},
+	}
+	read := func(kind, dir string, each func(name, text string)) {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			raw, readErr := os.ReadFile(filepath.Join(root, dir, entry.Name()))
+			if readErr != nil {
+				continue
+			}
+			each(strings.TrimSuffix(entry.Name(), ".md"), string(raw))
+		}
+	}
+	read("task", "25 Tasks", func(name, text string) {
+		row := pkg.VaultAPIRow{Vault: "vault", Title: name, Path: "25 Tasks/" + name + ".md"}
+		row.Goals = fixtureListField(text, "goals")
+		row.ManagedBy = fixtureFirstField(text, "managed_by")
+		out.rows["task"] = append(out.rows["task"], row)
+	})
+	read("goal", "24 Goals", func(name, _ string) {
+		out.rows["goal"] = append(out.rows["goal"], pkg.VaultAPIRow{
+			Vault: "vault", Title: name, Path: "24 Goals/" + name + ".md",
+		})
+	})
+	read("topic", "23 Topics", func(name, text string) {
+		out.rows["topic"] = append(out.rows["topic"], pkg.VaultAPIRow{
+			Vault: "vault", Title: name, Path: "23 Topics/" + name + ".md", ID: name,
+		})
+		out.members[name] = fixtureGoalsSectionMembers(text)
+	})
+	return out
+}
+
+func (r fixtureVaultIndexReader) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return r.rows[kind], nil
+}
+
+func (r fixtureVaultIndexReader) Page(_ context.Context, kind, id, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{Members: r.members[id]}, nil
+}
+
+// fixtureFirstField reads one frontmatter key's scalar value, or the first
+// entry of its one-item list shape (the shape vault-api projects to a string).
+func fixtureFirstField(text, key string) string {
+	if values := fixtureListField(text, key); len(values) > 0 {
+		return values[0]
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`)
+		}
+	}
+	return ""
+}
+
+// fixtureListField reads a block or inline list frontmatter key.
+func fixtureListField(text, key string) []string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, key+":") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, key+":"))
+		if rest != "" {
+			var out []string
+			for _, part := range strings.Split(strings.Trim(rest, "[]"), ",") {
+				if item := strings.Trim(strings.TrimSpace(part), `"'`); item != "" {
+					out = append(out, item)
+				}
+			}
+			return out
+		}
+		var out []string
+		for _, next := range lines[i+1:] {
+			if !strings.HasPrefix(next, " ") && !strings.HasPrefix(next, "\t") {
+				break
+			}
+			item := strings.TrimSpace(next)
+			if strings.HasPrefix(item, "- ") {
+				out = append(out, strings.Trim(strings.TrimSpace(strings.TrimPrefix(item, "- ")), `"'`))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// fixtureGoalsSectionMembers reads a topic page's `## Goals` wikilink members.
+func fixtureGoalsSectionMembers(text string) []string {
+	var out []string
+	inside := false
+	re := regexp.MustCompile(`\[\[([^\]|#]+)`)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "#") {
+			inside = strings.TrimSpace(strings.TrimLeft(strings.ToLower(line), "#")) == "goals"
+			continue
+		}
+		if !inside {
+			continue
+		}
+		if match := re.FindStringSubmatch(line); match != nil {
+			out = append(out, match[1])
+		}
+	}
+	return out
+}

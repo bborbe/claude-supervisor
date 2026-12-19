@@ -21,6 +21,8 @@ type OwnershipInput struct {
 	RoleHuman bool
 	// Holds are the sessions carrying an operator hold.
 	Holds []string
+	// HoldsUnreadable is true when the hold store could not be read.
+	HoldsUnreadable bool
 	// Claims maps a producer to the session that adopted it.
 	Claims map[string]string
 	// SpawnEdge is the spawn-edge probe; nil fails closed.
@@ -34,11 +36,17 @@ type OwnershipInput struct {
 // both refusals regardless of ownership: a manager that owns the session still may not answer
 // for the operator.
 func DecideOwnership(in OwnershipInput) (bool, string) {
+	if in.SelfID == "" {
+		return false, "no --self session id"
+	}
 	if in.Producer == "" {
 		return false, "card names no producing session"
 	}
 	if in.RoleHuman {
 		return false, "role: human — the operator's own workspace, never a manager's"
+	}
+	if in.HoldsUnreadable {
+		return false, "hold store unreadable"
 	}
 	for _, held := range in.Holds {
 		if held == in.Producer {
