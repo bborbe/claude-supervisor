@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 
+	bberrors "github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/delivermessage"
 )
 
@@ -41,7 +43,7 @@ func StoreTimeoutSeconds() (float64, error) {
 	}
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
-		return 0, fmt.Errorf("ATTENTION_STORE_TIMEOUT %q: %w", raw, err)
+		return 0, bberrors.Wrapf(context.Background(), err, "parse ATTENTION_STORE_TIMEOUT %q", raw)
 	}
 	return value, nil
 }
@@ -181,7 +183,7 @@ func DeliverToManagerWith(ctx context.Context, deliver DeliverFunc, managerSID, 
 	}
 	if worker != "" {
 		text += " worker=" + worker + " dedup=" + dedupKey +
-			" — answer with: attention-ask.py decline --worker " + worker +
+			" — answer with: attention-ask decline --worker " + worker +
 			" --dedup-key " + dedupKey + " [--declined] --reason '...'"
 	}
 	code := deliver(ctx, address, text)

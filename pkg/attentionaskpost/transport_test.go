@@ -116,6 +116,7 @@ var _ = ginkgo.Describe("DeliverToManagerWith", func() {
 		gomega.Expect(gotSession).To(gomega.Equal("sid-1"))
 		gomega.Expect(gotText).To(gomega.ContainSubstring("[manager-first] reason: payload (tag)"))
 		gomega.Expect(gotText).To(gomega.ContainSubstring("worker=worker-1 dedup=dedup-1"))
+		gomega.Expect(gotText).To(gomega.ContainSubstring("attention-ask decline --worker worker-1"))
 	})
 
 	ginkgo.It("maps exit 2 to unknown and others to refused", func() {
