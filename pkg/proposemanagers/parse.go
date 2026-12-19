@@ -239,7 +239,7 @@ func rowInDir(relPath, vaultPath, dir string) bool {
 	}
 	relDir := dir
 	if filepath.IsAbs(relDir) && vaultPath != "" {
-		if rel, err := filepath.Rel(vaultPath, relDir); err == nil {
+		if rel, err := filepath.Rel(resolvePath(vaultPath), resolvePath(relDir)); err == nil {
 			relDir = rel
 		}
 	}
@@ -254,6 +254,32 @@ func rowInDir(relPath, vaultPath, dir string) bool {
 	}
 	// Only a direct child of the folder: the old scan listed it non-recursively.
 	return !strings.Contains(rest, "/")
+}
+
+// resolvePath resolves symlinks in the deepest existing ancestor, mirroring
+// pkg.VaultForPath's matching, so a symlinked --tasks-dir still resolves to the
+// same vault-relative folder the row paths carry.
+func resolvePath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	rest := ""
+	current := abs
+	for {
+		if resolved, resolveErr := filepath.EvalSymlinks(current); resolveErr == nil {
+			if rest == "" {
+				return resolved
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }
 
 // goalRowKey is the name the old file lookup resolved a goal page by: the
