@@ -877,7 +877,9 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	// The task's own date wins when both exist: it is the more specific park.
 	deferred := s.rowDeferred(kind, task, item, index)
 	normalisedRole := normaliseRole(task.Role)
-	live := rowLiveness(task.Session, liveByID, verdictErr)
+	live := promoteLiveNamesake(
+		rowLiveness(task.Session, liveByID, verdictErr), item.Title, liveByName, verdictErr,
+	)
 
 	branch, branchRefused := s.resolveBranch(
 		kind, item, task, block, role, normalisedRole, live,
@@ -980,17 +982,25 @@ func (s VaultAPIFlaggedRowsSource) resolveBranch(
 }
 
 // indexVerdicts splits the verdicts into the two indexes the projection reads:
-// by session id, and the set of names a live manager registered under.
+// by session id, and the set of names a live session registered under.
+//
+// The name set is built with `LiveSessionNames` — the port of the Python
+// classifier's `live_session_names(sessions)`, which is what `ctx["managers"]`
+// holds: every live session's name raw, glyph-stripped and in its manager-name
+// forms. Indexing the raw registry label alone missed both the `⚙ ` prefix and
+// the ` Goal Manager` / ` Topic Manager` suffix, so `subjectLive` answered false
+// for every subject whose manager was live and the namesake rule could never
+// fire.
 func indexVerdicts(verdicts []LivenessVerdict) (map[string]LivenessState, map[string]bool) {
 	byID := make(map[string]LivenessState, len(verdicts))
-	byName := make(map[string]bool, len(verdicts))
+	sessions := make(map[string]string, len(verdicts))
 	for _, v := range verdicts {
 		byID[v.SessionID] = v.Liveness
-		if v.Name != "" && v.Liveness == LivenessLive {
-			byName[v.Name] = true
+		if v.SessionID != "" && v.Liveness == LivenessLive {
+			sessions[v.SessionID] = strings.TrimSpace(v.Name)
 		}
 	}
-	return byID, byName
+	return byID, LiveSessionNames(sessions)
 }
 
 // reportable reports whether a parsed page is a row the census should NAME.
@@ -1065,6 +1075,30 @@ func rowLiveness(sessionID string, liveByID map[string]LivenessState, verdictErr
 		return "LIVE"
 	}
 	return "ABSENT"
+}
+
+// promoteLiveNamesake applies the Python classifier's stale-id namesake rule:
+// a row whose own session reads `ABSENT` or `none` is `LIVE` when a live
+// session carries the row's page name (`scripts/flagged-rows.py:1232-1233`:
+// `if live in ("ABSENT", "none") and ctx["managers"] is not None and name in
+// ctx["managers"]: live = "LIVE"`).
+//
+// The `ctx["managers"] is not None` arm is `verdictErr == nil` here: a failed
+// registry read must not promote a row, because an empty name set is a probe
+// that did not run, not the claim "no live session carries this name". `none`
+// is the sessionless row — a page with no `claude_session_id` whose name a live
+// session carries is live.
+func promoteLiveNamesake(live, name string, liveByName map[string]bool, verdictErr error) string {
+	if verdictErr != nil {
+		return live
+	}
+	if live != "ABSENT" && live != "none" {
+		return live
+	}
+	if liveByName[name] {
+		return "LIVE"
+	}
+	return live
 }
 
 // subjectLive answers "is a manager for this subject live?" by registry NAME —

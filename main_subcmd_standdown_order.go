@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -66,7 +67,12 @@ func runStanddownOrder(argv []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	result := standdownOrderResult{Skip: pkg.IsStopped(readFrontmatterBlock(*file))}
+	row, found, rowErr := standdownOrderRow(*file)
+	if rowErr != nil {
+		fmt.Fprintf(errOut, "standdown-order: %v\n", rowErr)
+		return 1
+	}
+	result := standdownOrderResult{Skip: found && pkg.IsStoppedRow(row)}
 
 	if *asJSON {
 		if err := json.NewEncoder(out).Encode(result); err != nil {
@@ -78,6 +84,15 @@ func runStanddownOrder(argv []string, out, errOut io.Writer) int {
 
 	fmt.Fprintf(out, "skip=%t\n", result.Skip)
 	return 0
+}
+
+// standdownOrderRow resolves the task page's typed vault-api row from its
+// filesystem path. found=false is "no such page", which the stand-down predicate
+// reads as not stopped; an error is an index outage and fails closed (exit 1).
+func standdownOrderRow(path string) (pkg.VaultAPIRow, bool, error) {
+	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	lister := pkg.NewVaultAPILister(client)
+	return pkg.VaultRowByFile(context.Background(), client, lister, "task", path)
 }
 
 // standdownOrderRequest is one line of a `--batch` stream.

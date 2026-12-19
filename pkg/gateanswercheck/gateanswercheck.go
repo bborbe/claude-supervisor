@@ -17,6 +17,7 @@
 package gateanswercheck
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,7 +28,9 @@ import (
 	"math/big"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -76,10 +79,21 @@ func LedgerDir() string {
 		return defaultDir
 	}
 	expanded := expandHome(value, home)
-	real := filepath.Clean(resolveReal(expanded))
-	roots := []string{
-		filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))),
-		filepath.Clean(resolveReal(filepath.Join(xdg, "claude-supervisor"))),
+	resolved, ok := resolveRealStrict(expanded)
+	if !ok {
+		return defaultDir
+	}
+	real := filepath.Clean(resolved)
+	roots := []string{}
+	for _, rootPath := range []string{
+		filepath.Join(home, ".claude", "state"),
+		filepath.Join(xdg, "claude-supervisor"),
+	} {
+		resolvedRoot, ok := resolveRealStrict(rootPath)
+		if !ok {
+			return defaultDir
+		}
+		roots = append(roots, filepath.Clean(resolvedRoot))
 	}
 	for _, root := range roots {
 		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
@@ -89,10 +103,20 @@ func LedgerDir() string {
 	return defaultDir
 }
 
-// mustHomeDir is the home directory, or "" when it cannot be read.
+// unavailableHome is the absolute placeholder used when no home directory can be resolved;
+// it is never writable, so ledger operations fail closed instead of landing in the cwd.
+const unavailableHome = "/nonexistent-home"
+
+// mustHomeDir is the home directory, falling back to the passwd entry when $HOME is unset
+// (Python's expanduser behaviour), and an unwritable absolute placeholder when both fail.
 func mustHomeDir() string {
-	home, _ := os.UserHomeDir()
-	return home
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
+	}
+	if current, err := user.Current(); err == nil && current.HomeDir != "" {
+		return current.HomeDir
+	}
+	return unavailableHome
 }
 
 // LedgerPath is one manager's ledger. A session id that is not a UUID is refused, so the
@@ -104,6 +128,9 @@ func LedgerPath(selfID, root string) (string, error) {
 	dir := root
 	if dir == "" {
 		dir = LedgerDir()
+	}
+	if dir == unavailableHome || strings.HasPrefix(dir, unavailableHome+string(filepath.Separator)) {
+		return "", fmt.Errorf("home directory unavailable — refusing a relative ledger path")
 	}
 	return filepath.Join(dir, selfID+".json"), nil
 }
@@ -129,7 +156,8 @@ func ResolveSelf(argSelf string, environ map[string]string) (string, string) {
 }
 
 // QuestionHash is what `--expect` must match: the parked call's request id, tool and full
-// input.
+// input. Decode JSON with [DecodeJSON] (or json.Decoder.UseNumber) so integers stay
+// json.Number rather than becoming float64 and hashing differently from Python.
 func QuestionHash(question map[string]any) string {
 	return sha256Hex(pythonDumps(map[string]any{
 		"request_id": question["request_id"],
@@ -139,13 +167,26 @@ func QuestionHash(question map[string]any) string {
 }
 
 // PickHash is what `--expect` must match for a pick card: the item id, its payload and its
-// options.
+// options. Decode JSON with [DecodeJSON] (or json.Decoder.UseNumber) so integers stay
+// json.Number rather than becoming float64 and hashing differently from Python.
 func PickHash(item map[string]any) string {
 	return sha256Hex(pythonDumps(map[string]any{
 		"item_id": item["item_id"],
 		"payload": item["payload"],
 		"options": item["options"],
 	}))
+}
+
+// DecodeJSON decodes JSON keeping numbers as json.Number, the representation the expect
+// hashes require for parity with Python's json.loads (which preserves integers).
+func DecodeJSON(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
 }
 
 // pythonDumps renders a value the way `json.dumps(value, sort_keys=True)` did, because the
@@ -186,8 +227,61 @@ func pythonDumps(value any) string {
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	default:
-		encoded, _ := json.Marshal(typed)
-		return string(encoded)
+		return pythonDumpsReflect(reflect.ValueOf(typed))
+	}
+}
+
+func pythonDumpsReflect(value reflect.Value) string {
+	if !value.IsValid() {
+		return "null"
+	}
+	switch value.Kind() {
+	case reflect.Interface, reflect.Ptr:
+		if value.IsNil() {
+			return "null"
+		}
+		return pythonDumps(value.Elem().Interface())
+	case reflect.String:
+		return pythonQuote(value.String())
+	case reflect.Bool:
+		if value.Bool() {
+			return "true"
+		}
+		return "false"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(value.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return strconv.FormatUint(value.Uint(), 10)
+	case reflect.Float32, reflect.Float64:
+		return pythonFloat(value.Float())
+	case reflect.Slice, reflect.Array:
+		if value.Kind() == reflect.Slice && value.IsNil() {
+			return "null"
+		}
+		parts := make([]string, 0, value.Len())
+		for i := 0; i < value.Len(); i++ {
+			parts = append(parts, pythonDumpsReflect(value.Index(i)))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case reflect.Map:
+		if value.IsNil() {
+			return "null"
+		}
+		if value.Type().Key().Kind() != reflect.String {
+			return "null"
+		}
+		keys := make([]string, 0, value.Len())
+		for _, key := range value.MapKeys() {
+			keys = append(keys, key.String())
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, key := range keys {
+			parts = append(parts, pythonQuote(key)+": "+pythonDumpsReflect(value.MapIndex(reflect.ValueOf(key))))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	default:
+		return "null"
 	}
 }
 
@@ -559,11 +653,16 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		// `--max-tier` is enforced here as well as inside the verdict's own producer, for the
 		// same reason the Python re-reads the tier on the answer call: a caller that may only
 		// settle the mechanical tier must not be handed a higher one by a stale decision.
-		if tier, ok := verdict["tier"].(string); ok && tier != "" {
+		kind, _ := verdict["kind"].(string)
+		tier, _ := verdict["tier"].(string)
+		if tier != "" {
 			if overrideVerdict, why := TierCeiling(verdict, opts.maxTier); overrideVerdict != "" {
 				verdict["verdict"] = overrideVerdict
 				verdict["why"] = why
 			}
+		} else if verdict["verdict"] == Answerable && (kind == "permission" || kind == "approve") {
+			verdict["verdict"] = Escalate
+			verdict["why"] = "answerable verdict carries no tier — refusing to widen the ceiling"
 		}
 		_, _ = fmt.Fprintln(out, mustJSON(verdict))
 		if opts.answer {
