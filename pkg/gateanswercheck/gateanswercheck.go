@@ -17,6 +17,7 @@
 package gateanswercheck
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -129,7 +131,8 @@ func ResolveSelf(argSelf string, environ map[string]string) (string, string) {
 }
 
 // QuestionHash is what `--expect` must match: the parked call's request id, tool and full
-// input.
+// input. Decode JSON with [DecodeJSON] (or json.Decoder.UseNumber) so integers stay
+// json.Number rather than becoming float64 and hashing differently from Python.
 func QuestionHash(question map[string]any) string {
 	return sha256Hex(pythonDumps(map[string]any{
 		"request_id": question["request_id"],
@@ -139,13 +142,26 @@ func QuestionHash(question map[string]any) string {
 }
 
 // PickHash is what `--expect` must match for a pick card: the item id, its payload and its
-// options.
+// options. Decode JSON with [DecodeJSON] (or json.Decoder.UseNumber) so integers stay
+// json.Number rather than becoming float64 and hashing differently from Python.
 func PickHash(item map[string]any) string {
 	return sha256Hex(pythonDumps(map[string]any{
 		"item_id": item["item_id"],
 		"payload": item["payload"],
 		"options": item["options"],
 	}))
+}
+
+// DecodeJSON decodes JSON keeping numbers as json.Number, the representation the expect
+// hashes require for parity with Python's json.loads (which preserves integers).
+func DecodeJSON(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
 }
 
 // pythonDumps renders a value the way `json.dumps(value, sort_keys=True)` did, because the
@@ -186,8 +202,61 @@ func pythonDumps(value any) string {
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	default:
-		encoded, _ := json.Marshal(typed)
-		return string(encoded)
+		return pythonDumpsReflect(reflect.ValueOf(typed))
+	}
+}
+
+func pythonDumpsReflect(value reflect.Value) string {
+	if !value.IsValid() {
+		return "null"
+	}
+	switch value.Kind() {
+	case reflect.Interface, reflect.Ptr:
+		if value.IsNil() {
+			return "null"
+		}
+		return pythonDumps(value.Elem().Interface())
+	case reflect.String:
+		return pythonQuote(value.String())
+	case reflect.Bool:
+		if value.Bool() {
+			return "true"
+		}
+		return "false"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(value.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return strconv.FormatUint(value.Uint(), 10)
+	case reflect.Float32, reflect.Float64:
+		return pythonFloat(value.Float())
+	case reflect.Slice, reflect.Array:
+		if value.Kind() == reflect.Slice && value.IsNil() {
+			return "null"
+		}
+		parts := make([]string, 0, value.Len())
+		for i := 0; i < value.Len(); i++ {
+			parts = append(parts, pythonDumpsReflect(value.Index(i)))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case reflect.Map:
+		if value.IsNil() {
+			return "null"
+		}
+		if value.Type().Key().Kind() != reflect.String {
+			return "null"
+		}
+		keys := make([]string, 0, value.Len())
+		for _, key := range value.MapKeys() {
+			keys = append(keys, key.String())
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, key := range keys {
+			parts = append(parts, pythonQuote(key)+": "+pythonDumpsReflect(value.MapIndex(reflect.ValueOf(key))))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	default:
+		return "null"
 	}
 }
 

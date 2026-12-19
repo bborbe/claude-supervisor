@@ -46,12 +46,27 @@ func WriteTargetRefusal(tool string, input map[string]any, cwd string) string {
 	if !filepath.IsAbs(target) {
 		target = cwd + string(filepath.Separator) + target
 	}
-	target = filepath.Clean(resolveReal(target))
-	claudeDir := resolveReal(filepath.Join(home, ".claude"))
+	resolvedTarget, ok := resolveRealStrict(target)
+	if !ok {
+		return "write target unresolvable — symlink loop or depth exceeded"
+	}
+	target = filepath.Clean(resolvedTarget)
+	claudeDir, ok := resolveRealStrict(filepath.Join(home, ".claude"))
+	if !ok {
+		return "write target unreadable — home directory unresolvable"
+	}
 	if target == claudeDir || strings.HasPrefix(target, claudeDir+string(os.PathSeparator)) {
 		return "write into ~/.claude is operator-only"
 	}
-	for _, root := range []string{filepath.Clean(resolveReal(cwd)), filepath.Clean(resolveReal("/tmp"))} {
+	roots := []string{}
+	for _, rootPath := range []string{cwd, "/tmp"} {
+		resolvedRoot, ok := resolveRealStrict(rootPath)
+		if !ok {
+			return "write target unreadable — confinement root unresolvable"
+		}
+		roots = append(roots, filepath.Clean(resolvedRoot))
+	}
+	for _, root := range roots {
 		if root == "/" || root == "." {
 			continue
 		}
@@ -112,6 +127,13 @@ func expandHome(path, home string) string {
 // resolveReal resolves symlinks in every component, like Python's os.path.realpath,
 // including dangling links and `..` after a symlink.
 func resolveReal(path string) string {
+	if resolved, ok := resolveRealStrict(path); ok {
+		return resolved
+	}
+	return path
+}
+
+func resolveRealStrict(path string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -121,6 +143,7 @@ func resolveReal(path string) string {
 	}
 	parts := strings.Split(path, string(filepath.Separator))
 	var resolved []string
+	seen := map[string]bool{}
 	hops := 0
 	for len(parts) > 0 {
 		part := parts[0]
@@ -135,18 +158,23 @@ func resolveReal(path string) string {
 			continue
 		}
 		candidate := string(filepath.Separator) + strings.Join(append(append([]string{}, resolved...), part), string(filepath.Separator))
-		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 && hops < 255 {
-			target, err := os.Readlink(candidate)
-			if err == nil {
-				hops++
-				if filepath.IsAbs(target) {
-					resolved = nil
-				}
-				parts = append(strings.Split(target, string(filepath.Separator)), parts...)
-				continue
+		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if seen[candidate] || hops >= 255 {
+				return "", false
 			}
+			seen[candidate] = true
+			target, err := os.Readlink(candidate)
+			if err != nil {
+				return "", false
+			}
+			hops++
+			if filepath.IsAbs(target) {
+				resolved = nil
+			}
+			parts = append(strings.Split(target, string(filepath.Separator)), parts...)
+			continue
 		}
 		resolved = append(resolved, part)
 	}
-	return string(filepath.Separator) + strings.Join(resolved, string(filepath.Separator))
+	return string(filepath.Separator) + strings.Join(resolved, string(filepath.Separator)), true
 }
