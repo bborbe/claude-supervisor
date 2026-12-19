@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.557.0
 
 - chore: **`scripts/closer-gate-lint.py` and `scripts/tests/test_closer_gate_lint.py` are deleted — `claude-wrapper closer-gate-lint` (`pkg/closergatelint`) is the Go home.** The live smoke test passed on 2026-12-19: scratch session `084bdd40-c44f-40d1-bf66-025f4f67649d`'s Stop hook wrote the Go-format compact record to `~/.claude/state/closer-gate-lint/084bdd40-c44f-40d1-bf66-025f4f67649d.jsonl`. `hooks/hooks.json:73` already runs the Go command (`#1991`); `scripts/tests/test_store_tls_wiring.py` drops `closer-gate-lint.py` from `CLIENTS`; `docs/closer-gate-lint-reasons.md`, `docs/closer-classes.md` and `docs/fleet-surface.md` name `claude-wrapper closer-gate-lint`. Change set: `scripts/closer-gate-lint.py` (deleted), `scripts/tests/test_closer_gate_lint.py` (deleted), `scripts/tests/test_store_tls_wiring.py`, `docs/closer-gate-lint-reasons.md`, `docs/closer-classes.md`, `docs/fleet-surface.md`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
