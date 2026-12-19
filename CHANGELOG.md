@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.549.2
 
 - feat: **`gate-answer-check` CLI orchestrator and `claude-wrapper gate-answer-check` are in Go.** Slice 4 of the port: `Main` loads the store, wrapper, holds, spawn ledger, allowlist and vault stamps, runs `Decide` over the four card kinds, expands session tokens, books the dedup ledger and runs the `--answer` arm, with the argparse-compatible usage refusals. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - feat: **`gate-answer-check` script-file classifier is in Go (`pkg/gateanswercheck`).** Slice 3 of the port: `RunsScriptFile` fails closed on shell wrappers, redirects, env assignments, git exec vectors, interpreters and heredocs, replacing the fail-closed stub. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
