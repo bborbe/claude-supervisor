@@ -12,7 +12,7 @@ import (
 )
 
 var _ = ginkgo.Describe("stranded workers", func() {
-	rows := []LedgerRow{
+	rows := []LedgerAdoptRow{
 		{SessionID: "m1", Role: "manager"},
 		{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
 		{SessionID: "w2", Role: "agent", SpawnerSessionID: "m-live"},

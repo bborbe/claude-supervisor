@@ -8,6 +8,19 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: port `attention-ask post`'s transport stage to Go (slice 3 of 6) — store item id, keeper tag, headers, CA bundle/TLS fallback, transport-failure reporting, manager delivery in-process via `pkg/delivermessage`, refusal routing, carrier read/write, and the slice-3 parity fixtures
+- feat: port `attention-ask post`'s ledger stage to Go (slice 4 of 6) — `RecordAsked`, `RecordPostedCloser`, `FetchItem`, and the slice-4 parity fixtures
+
+## v0.556.2
+
+- perf: **cut steady-state CPU in the adopt ledger tick, keep-alive row reads and decision-park transcript lookup.** `AdoptTick` takes the narrow `LedgerAdoptReader` streaming decode (session id, role, spawner only — skipping the ~90 % `result` payload) and `ledgerSnapshot` serves it from fresh rows or that narrow read. The keep-alive tick shares one vault-api row cache per tick, reset by a pre-step (freshness bound: one tick), and `DecisionParkDecider` lists the transcript tree once per round instead of globbing per candidate (1.01 s of the same profile). Sweepgate was re-profiled: down to 5.6 % after #1992, no change made. Change set: `pkg/ledger_adopt.go`, `pkg/ledger_adopt_test.go`, `pkg/adopt_tick.go`, `pkg/adopt_tick_test.go`, `pkg/decision_park.go`, `pkg/decision_park_test.go`, `main_keepalive.go`, `main_keepalive_rowcache_test.go`, `main_keepalive_vaultpath_test.go`, `main_keepalive_cursor_test.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
+
+## v0.556.1
+
+- perf: **cut steady-state CPU in the declared-wait reader.** `declaredwait.Reader` caches each event log's time-independent wait candidate by path and re-reads only when its size or mtime moves (the verdict is recomputed from the caller's clock; freshness bound: one stat per log per call) — the census was reading 4 036 logs / 197 MB every 60 s (4.29 s of a 300 s live CPU profile, 16.9 %). Change set: `pkg/declaredwait/reader.go`, `pkg/declaredwait/reader_cache_test.go`, `pkg/declaredwait/declaredwait.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
+
 ## v0.556.0
 
 - chore: **`scripts/drive-escalate.py` and `scripts/tests/test_drive_escalate.py` are deleted — `claude-wrapper drive-escalate` (`pkg/driveescalate`) is the Go home.** Callers repointed: `agents/fleet-drive.md` step 0c runs `claude-wrapper drive-escalate render --round <round tag>` (was `python3 $P/drive-escalate.py`), names `pkg/driveescalate/driveescalate_test.go` as the second-round-posts-nothing assertion, and the `STALE WAITS` header now says "verbatim from the drive-escalate command"; `docs/fleet-drive-rationale.md` names `claude-wrapper drive-escalate`. `scripts/budget-baseline.json` raises `agents/fleet-drive.md` 52275 → 52290 for the re-point. `scripts/wait-reprobe.py:148`'s comment naming the script is left for that script's own deletion. Change set: `scripts/drive-escalate.py` (deleted), `scripts/tests/test_drive_escalate.py` (deleted), `agents/fleet-drive.md`, `docs/fleet-drive-rationale.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
