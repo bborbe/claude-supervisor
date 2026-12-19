@@ -268,6 +268,7 @@ type PostArgs struct {
 	Vault           string
 	ManagerDeclined string
 	SessionID       string
+	DecisionClient  VaultAPIClient
 	Now             time.Time
 }
 
@@ -416,7 +417,12 @@ func CmdPost(ctx context.Context, args PostArgs, out io.Writer) int {
 		fmt.Fprintf(out, "REFUSED: %s\n", *paneRefusal)
 		return 2
 	}
-	wideReach := WideReachRefusal(options, ResolveForSession(producerID, ""), true)
+	var wideReach *string
+	if args.DecisionClient != nil {
+		wideReach = WideReachRefusal(options, ResolveForSession(ctx, args.DecisionClient, producerID, ""), true)
+	} else {
+		wideReach = WideReachRefusal(options, ResolverResult{}, false)
+	}
 	if wideReach != nil && !args.Force {
 		fmt.Fprintf(out, "REFUSED: %s\n", *wideReach)
 		return 2
