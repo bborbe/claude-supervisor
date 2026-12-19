@@ -275,6 +275,33 @@ def _claude_wrapper() -> str:
     )
 
 
+def _next_focus_json(*args: str) -> dict:
+    """Run `claude-wrapper next-focus --gate-*` and decode its JSON.
+
+    The four helpers this gate used to import from the deleted Python ranking script
+    (`period_keys`, `plan_path`, `read_alerts`, `read_capacity`) live in the Go port
+    now, so the gate reaches them through the binary — the same `_claude_wrapper()`
+    seam every other wrapper call here uses (tests point `CLAUDE_WRAPPER_BIN` at a
+    binary built from this tree). A failed call raises: the gate fails open, never
+    suppresses.
+    """
+    try:
+        proc = subprocess.run(
+            [_claude_wrapper(), "next-focus", *args],
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("next-focus %s: %s" % (" ".join(args), exc))
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise RuntimeError("next-focus %s: %s" % (
+            " ".join(args), detail[-1] if detail else "exit %d" % proc.returncode))
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as exc:
+        raise RuntimeError("next-focus %s: unreadable JSON: %s" % (" ".join(args), exc))
+
+
 def _flag_provenance_batch(blocks: list[str]) -> list[dict]:
     """`claude-wrapper flag-provenance --batch` — one process for every row.
 
@@ -381,12 +408,14 @@ def _page_terms(vault: str, mp) -> list[str]:
 
 
 def _plan_terms(vault: str, day: datetime) -> list[str]:
-    nf = _load("next_focus", os.path.join(_HERE, "next-focus.py"))
-    keys = nf.period_keys(day)
+    payload = _next_focus_json(
+        "--gate-plan-paths", "--vault", vault, "--now", day.isoformat())
+    keys = payload["period_keys"]
+    paths = payload["plan_paths"]
     terms: list[str] = []
     for period in ("weekly", "monthly", "quarterly", "yearly"):
-        path = nf.plan_path(vault, period, keys[period])
-        terms.append(f"plan|{period}|{keys[period]}|{_file_sha_or_absent(str(path))}")
+        terms.append(
+            f"plan|{period}|{keys[period]}|{_file_sha_or_absent(paths[period])}")
     return terms
 
 
@@ -691,8 +720,12 @@ def _alerts_term(vault: str, alerts_script: str | None) -> str:
     standing failure does not fire the gate while a transition into a firing set — the
     time-critical move — does.
     """
-    nf = _load("next_focus", os.path.join(_HERE, "next-focus.py"))
-    state, lines = nf.read_alerts(vault, alerts_script)
+    args = ["--gate-alerts", "--vault", vault]
+    if alerts_script:
+        args += ["--alerts-script", alerts_script]
+    payload = _next_focus_json(*args)
+    state = payload["state"]
+    lines = payload["lines"]
     return f"alerts|{state}|{_sha(chr(10).join(sorted(lines)))}"
 
 
@@ -704,8 +737,8 @@ def _capacity_term(plugin_root: str) -> str:
     `capacity|unknown` lets a standing read failure skip (the render is the same), while
     a transition to a real number fires.
     """
-    nf = _load("next_focus", os.path.join(_HERE, "next-focus.py"))
-    live, target, source = nf.read_capacity(None, None, plugin_root)
+    payload = _next_focus_json("--gate-capacity", "--plugin", plugin_root)
+    live, target, source = payload.get("live"), payload.get("target"), payload.get("source")
     if source == "unknown" or live is None or target is None:
         return "capacity|unknown"
     below = 1 if target > 0 and live < target else 0
