@@ -993,5 +993,122 @@ class ServiceTermsTests(unittest.TestCase):
         self.assertEqual(["mgr-state|goal|Some Goal|STALE"], terms)
 
 
+STUB_WRAPPER = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+if not args or args[0] != "next-focus":
+    sys.exit(2)
+if "--gate-plan-paths" in args:
+    vault = args[args.index("--vault") + 1]
+    keys = {"weekly": "2026-W43", "monthly": "2026-10", "quarterly": "2026-Q4", "yearly": "2026"}
+    paths = {p: os.path.join(vault, "60 Periodic Notes", p.capitalize(), k + ".md")
+             for p, k in keys.items()}
+    print(json.dumps({"period_keys": keys, "plan_paths": paths}))
+elif "--gate-alerts" in args:
+    print(os.environ.get("STUB_ALERTS", '{"state": "firing", "lines": ["B", "A"]}'))
+elif "--gate-capacity" in args:
+    print(os.environ.get("STUB_CAPACITY", '{"live": 3, "target": 6, "source": "scripts"}'))
+else:
+    sys.exit(2)
+"""
+
+
+class NextFocusGateWiringTests(unittest.TestCase):
+    """The gate reaches next-focus's four helpers through the Go binary, not Python.
+
+    `_plan_terms`, `_alerts_term` and `_capacity_term` used to `_load` the deleted
+    Python ranking script and call `period_keys`/`plan_path`/`read_alerts`/
+    `read_capacity` in-process. Those
+    functions live in `claude-wrapper next-focus` now, so the gate must execute the
+    binary (the `CLAUDE_WRAPPER_BIN` seam) — a gate that kept an inline Python copy
+    would pass the before/after digest diff while the Python never reached Go.
+    """
+
+    def setUp(self):
+        self.mod = load_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.stub = os.path.join(self.tmp.name, "claude-wrapper")
+        with open(self.stub, "w", encoding="utf-8") as fh:
+            fh.write(STUB_WRAPPER)
+        os.chmod(self.stub, 0o755)
+        self.log = os.path.join(self.tmp.name, "calls.log")
+        self._saved_env = {k: os.environ.get(k) for k in
+                           ("CLAUDE_WRAPPER_BIN", "STUB_LOG", "STUB_ALERTS", "STUB_CAPACITY")}
+        os.environ["CLAUDE_WRAPPER_BIN"] = self.stub
+        os.environ["STUB_LOG"] = self.log
+
+    def tearDown(self):
+        for key, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def calls(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def test_plan_terms_invoke_the_go_binary(self):
+        terms = self.mod._plan_terms(self.tmp.name, NOW)
+        self.assertEqual(terms, [
+            "plan|weekly|2026-W43|absent",
+            "plan|monthly|2026-10|absent",
+            "plan|quarterly|2026-Q4|absent",
+            "plan|yearly|2026|absent",
+        ])
+        self.assertEqual(len(self.calls()), 1, self.calls())
+        call = self.calls()[0]
+        self.assertEqual(call[:2], ["next-focus", "--gate-plan-paths"])
+        self.assertIn("--vault", call)
+        self.assertIn(NOW.isoformat(), call)
+
+    def test_alerts_term_invokes_the_go_binary(self):
+        term = self.mod._alerts_term(self.tmp.name, None)
+        expected = "alerts|firing|" + self.mod._sha("A\nB")
+        self.assertEqual(term, expected)
+        call = self.calls()[-1]
+        self.assertEqual(call[:2], ["next-focus", "--gate-alerts"])
+        self.assertNotIn("--alerts-script", call)
+
+    def test_alerts_term_passes_an_alerts_script_override(self):
+        self.mod._alerts_term(self.tmp.name, "/outside/alerts.sh")
+        call = self.calls()[-1]
+        self.assertIn("--alerts-script", call)
+        self.assertEqual(call[call.index("--alerts-script") + 1], "/outside/alerts.sh")
+
+    def test_capacity_term_invokes_the_go_binary(self):
+        term = self.mod._capacity_term("/some/plugin")
+        self.assertEqual(term, "capacity|target=6|below=1")
+        call = self.calls()[-1]
+        self.assertEqual(call[:2], ["next-focus", "--gate-capacity"])
+        self.assertEqual(call[call.index("--plugin") + 1], "/some/plugin")
+
+    def test_capacity_term_hashes_unknown_as_a_state(self):
+        os.environ["STUB_CAPACITY"] = '{"live": null, "target": null, "source": "unknown"}'
+        self.assertEqual(self.mod._capacity_term("/some/plugin"), "capacity|unknown")
+
+    def test_terms_fail_loudly_when_the_binary_is_missing(self):
+        os.environ["CLAUDE_WRAPPER_BIN"] = os.path.join(self.tmp.name, "no-such-wrapper")
+        with self.assertRaises(RuntimeError):
+            self.mod._plan_terms(self.tmp.name, NOW)
+        with self.assertRaises(RuntimeError):
+            self.mod._alerts_term(self.tmp.name, None)
+        with self.assertRaises(RuntimeError):
+            self.mod._capacity_term("/some/plugin")
+
+    def test_the_gate_no_longer_loads_next_focus_py(self):
+        with open(_SCRIPT, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertNotIn("next-focus" + ".py", source)
+        for name in ("period_keys", "plan_path", "read_alerts", "read_capacity"):
+            self.assertNotIn("def " + name, source, name)
+        self.assertIn("next-focus", source)
+
+
 if __name__ == "__main__":
     unittest.main()
