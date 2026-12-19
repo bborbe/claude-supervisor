@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.563.0
 
 - fix: **`pkg/regressionsweep` reads frontmatter wikilinks through `VaultAPIPage.WikilinkTargets()` instead of reaching into the page's frontmatter map, so the reader adds no untyped `.Frontmatter` access.** The helper renders the frontmatter map once and extracts every `[[target]]` name; repair-target extraction is unchanged. Change set: `pkg/vaultapi_client.go`, `pkg/regressionsweep/regressionsweep.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
 - refactor: **the last two Go frontmatter readers read the vault through vault-api (3/3).** `pkg/sessionscope` reads task/goal/topic rows and page bodies (`frontmatter`, `walk`, `declaredGoals`, `readTask` deleted; `LoadOptions` gains `VaultAPI` and `Vaults`); `pkg/subjectreap` reads goal/topic rows (`frontmatter`, `field`, `pageRows` deleted); the main parity fixture serves the session fields (`claude_session_id`, `metrics_sessions`, `manager_session_id`). Change set: `pkg/sessionscope/sessionscope.go`, `pkg/sessionscope/run.go`, `pkg/sessionscope/sessionscope_test.go`, `pkg/subjectreap/subjectreap.go`, `pkg/subjectreap/run.go`, `pkg/subjectreap/subjectreap_test.go`, `pkg/spawn_cwd.go` (`Vault.TopicsDir`), `main_regression_vaultapi_test.go`, `main_subcmd_session_scope_test.go`, `main_subcmd_subject_reap_test.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
