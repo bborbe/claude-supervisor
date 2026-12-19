@@ -1264,7 +1264,7 @@ the split below. A surface that needs either half points here instead of restati
 | **Operator-named marker** — the cap exemption | `bborbe/claude-wrapper` `docs/open-endpoint.md` | yes | **yes** — `operator_named` needs the pair, `flag` true **and** an opening actor |
 | **Spawn** — a manager's `To open` rows | `commands/steps/goal-spawn.md` | yes — not a parked marker | **yes** — the selection routes through the shared predicate |
 | **Topic opens** | `pkg/open_tab.go` `runTopicCeiling` (in-process since 2026-12-10); the wrapper's keep-alive tick (topic branch) | yes | **yes** — the ceiling checks `page_type: topic`, the keeper's `flagged()` delegates to the shared predicate. The goal branch is retired (a goal manager is kept alive by its own round), so there is no `--goal` keep-alive path — and no keeper opens a goal manager |
-| **Focus rank** — read-only ranking | `scripts/next-focus.py` | yes | **yes** — an operator-set flag ranks; it opens nothing |
+| **Focus rank** — read-only ranking | `claude-wrapper next-focus` (`pkg/nextfocus`) | yes | **yes** — an operator-set flag ranks; it opens nothing |
 | **Resume** — the drive leg's auto-resume gate | `agents/goal-drive.md` step 3 | **no** — the `not parked` clause is phase and status only | **no** |
 
 **Why every open path reads it, and resume does not.** Opening a subject — a task, a goal or a
