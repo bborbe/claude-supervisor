@@ -28,8 +28,9 @@ func init() {
 
 func managerMenuFooterDeps() menufooter.MainDeps {
 	return menufooter.MainDeps{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		Context: context.Background(),
 		PaneList: func() (map[string]string, string) {
 			panes, failure := fleetboard.WeztermPanes(context.Background())
 			return panes, string(failure)
@@ -50,8 +51,8 @@ func managerMenuFooterDeps() menufooter.MainDeps {
 			}
 			return managerMenuFooterLines(out), true
 		},
-		Index: func() *fleetboard.VaultIndex {
-			return fleetboard.VaultIndexFromDisk(nil)
+		Index: func(ctx context.Context) *fleetboard.VaultIndex {
+			return fleetboard.VaultIndexFromLiveVaultAPI(ctx, nil)
 		},
 		SessionsDir: managerrule.SessionsDir,
 		ManagerArm:  managerrule.ManagerArm,

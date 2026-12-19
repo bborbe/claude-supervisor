@@ -96,6 +96,11 @@ func ResolveMany(ctx context.Context, inputs Inputs, taskTitles []string) (map[s
 		return nil, errors.New(ctx, "session registry unreadable")
 	}
 	index := inputs.VaultIndex()
+	if index == nil {
+		// An unreadable vault index (vault-api outage) must not resolve every title
+		// to the fleet: refuse instead of dereferencing nil or answering fleet.
+		return nil, errors.New(ctx, "vault index unreadable")
+	}
 	taskIndex := inputs.TaskIndex()
 	grouping := buildGrouping(
 		registry, index, inputs.Colours(), inputs.LoopSlugs(), taskIndex.Titles)

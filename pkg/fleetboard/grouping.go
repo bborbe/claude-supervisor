@@ -185,6 +185,11 @@ func BuildGrouping(
 	slugs map[string]bool,
 	taskTitles map[string][]string,
 ) *Grouping {
+	if index == nil {
+		// A nil index is an unreadable vault index: the board still renders, with no
+		// goal/topic links (a flat board beats no board).
+		index = NewVaultIndex(VaultIndexInput{})
+	}
 	names, root := buildNames(registry)
 	roles := map[string]Role{}
 	parents := map[string]string{}
