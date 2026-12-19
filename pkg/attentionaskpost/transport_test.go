@@ -44,15 +44,14 @@ var _ = ginkgo.Describe("KeeperTag", func() {
 
 var _ = ginkgo.Describe("Headers", func() {
 	ginkgo.It("carries the bearer token when ATTENTION_STORE_TOKEN is set", func() {
-		gomega.Expect(os.Setenv("ATTENTION_STORE_TOKEN", " tok ")).To(gomega.Succeed())
-		defer func() { _ = os.Unsetenv("ATTENTION_STORE_TOKEN") }()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TOKEN", " tok ")
 		headers := attentionaskpost.Headers(map[string]string{"Content-Type": "application/json"})
 		gomega.Expect(headers["Authorization"]).To(gomega.Equal("Bearer tok"))
 		gomega.Expect(headers["Content-Type"]).To(gomega.Equal("application/json"))
 	})
 
 	ginkgo.It("omits Authorization without a token", func() {
-		gomega.Expect(os.Unsetenv("ATTENTION_STORE_TOKEN")).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TOKEN", "")
 		headers := attentionaskpost.Headers(nil)
 		gomega.Expect(headers).NotTo(gomega.HaveKey("Authorization"))
 	})
@@ -61,8 +60,7 @@ var _ = ginkgo.Describe("Headers", func() {
 var _ = ginkgo.Describe("Carriers", func() {
 	ginkgo.It("writes and reads a carrier record atomically", func() {
 		dir := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.Setenv("ATTENTION_STATE_DIR", dir)).To(gomega.Succeed())
-		defer func() { _ = os.Unsetenv("ATTENTION_STATE_DIR") }()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", dir)
 		gomega.Expect(attentionaskpost.WriteCarrier("p1", attentionaskpost.AskedSuffix,
 			map[string]any{"questions": map[string]any{}})).To(gomega.BeTrue())
 		record := attentionaskpost.ReadCarrier("p1", attentionaskpost.AskedSuffix)
@@ -74,8 +72,7 @@ var _ = ginkgo.Describe("Carriers", func() {
 
 	ginkgo.It("returns nil for a missing or non-object carrier", func() {
 		dir := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.Setenv("ATTENTION_STATE_DIR", dir)).To(gomega.Succeed())
-		defer func() { _ = os.Unsetenv("ATTENTION_STATE_DIR") }()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", dir)
 		gomega.Expect(attentionaskpost.ReadCarrier("missing", attentionaskpost.AskedSuffix)).To(gomega.BeNil())
 		gomega.Expect(os.WriteFile(filepath.Join(dir, "p2.answer.json"), []byte("[1]"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(attentionaskpost.ReadCarrier("p2", attentionaskpost.AnswerSuffix)).To(gomega.BeNil())
@@ -149,7 +146,11 @@ var _ = ginkgo.Describe("RefuseAndRoute", func() {
 	ginkgo.It("falls back to posting the card when no delivery succeeds", func() {
 		var buf bytes.Buffer
 		recorded := false
-		deliver := func(context.Context, string, string) int { return 1 }
+		var addresses []string
+		deliver := func(_ context.Context, sid, _ string) int {
+			addresses = append(addresses, sid)
+			return 1
+		}
 		rc, refused := attentionaskpost.RefuseAndRoute(context.Background(), deliver,
 			func() string { return "fleet-sid" },
 			func(string, string, string, int) { recorded = true },
@@ -157,6 +158,7 @@ var _ = ginkgo.Describe("RefuseAndRoute", func() {
 		gomega.Expect(refused).To(gomega.BeFalse())
 		gomega.Expect(rc).To(gomega.Equal(0))
 		gomega.Expect(recorded).To(gomega.BeFalse())
+		gomega.Expect(addresses).To(gomega.Equal([]string{"fleet-sid"}))
 		gomega.Expect(buf.String()).To(gomega.ContainSubstring("WARNING: refused (reason) but no manager accepted delivery"))
 	})
 })
@@ -188,13 +190,64 @@ var _ = ginkgo.Describe("transport parity fixtures", func() {
 		gomega.Expect(attentionaskpost.IsStoreItemID("abc")).To(gomega.Equal(byName["store-item-id-short"]))
 		gomega.Expect(attentionaskpost.KeeperTag("goal", "abc123", "OK")).To(gomega.Equal(byName["keeper-tag-manager"]))
 		gomega.Expect(attentionaskpost.KeeperTag("", "", "")).To(gomega.Equal(byName["keeper-tag-operator"]))
-		gomega.Expect(attentionaskpost.TruncatedRef("owner:abc123")).To(gomega.Equal("owner:abc123"))
+		gomega.Expect(attentionaskpost.TruncatedRef("owner:abc123")).To(gomega.Equal(byName["truncated-ref-hex-short"]))
 		gomega.Expect(attentionaskpost.TruncatedRef("owner:0123456789abcdef0123456789abcdef")).To(gomega.BeEmpty())
-		gomega.Expect(byName["truncated-ref-hex-short"]).To(gomega.Equal("owner:abc123"))
 		gomega.Expect(byName["truncated-ref-dashless-uuid"]).To(gomega.BeNil())
+
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TOKEN", "")
+		noToken := attentionaskpost.Headers(map[string]string{})
+		gomega.Expect(noToken).To(gomega.HaveLen(len(byName["headers-no-token"].(map[string]any))))
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TOKEN", "tok")
+		withToken := attentionaskpost.Headers(map[string]string{"Content-Type": "application/json"})
+		wantToken := byName["headers-with-token"].(map[string]any)
+		gomega.Expect(withToken["Authorization"]).To(gomega.Equal(wantToken["Authorization"]))
+		gomega.Expect(withToken["Content-Type"]).To(gomega.Equal(wantToken["Content-Type"]))
+
+		dir := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", dir)
 		roundtrip, ok := byName["carrier-roundtrip"].(map[string]any)
 		gomega.Expect(ok).To(gomega.BeTrue())
-		gomega.Expect(roundtrip["written"]).To(gomega.Equal(true))
+		gomega.Expect(attentionaskpost.WriteCarrier("p1", attentionaskpost.AskedSuffix,
+			map[string]any{"questions": map[string]any{}})).To(gomega.Equal(roundtrip["written"]))
+		gomega.Expect(attentionaskpost.ReadCarrier("p1", attentionaskpost.AskedSuffix)).
+			To(gomega.Equal(roundtrip["read"]))
 		gomega.Expect(byName["carrier-missing"]).To(gomega.BeNil())
+		gomega.Expect(attentionaskpost.ReadCarrier("missing", attentionaskpost.AskedSuffix)).To(gomega.BeNil())
+	})
+})
+
+var _ = ginkgo.Describe("StoreURL and StoreTimeoutSeconds", func() {
+	ginkgo.It("defaults and strips a trailing slash", func() {
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "")
+		gomega.Expect(attentionaskpost.StoreURL()).To(gomega.Equal("http://localhost:18080"))
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "https://store.example/")
+		gomega.Expect(attentionaskpost.StoreURL()).To(gomega.Equal("https://store.example"))
+	})
+
+	ginkgo.It("parses the timeout and errors on a malformed value", func() {
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "")
+		value, err := attentionaskpost.StoreTimeoutSeconds()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(value).To(gomega.Equal(10.0))
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "2.5")
+		value, err = attentionaskpost.StoreTimeoutSeconds()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(value).To(gomega.Equal(2.5))
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "10s")
+		_, err = attentionaskpost.StoreTimeoutSeconds()
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+type timeoutNetErr struct{}
+
+func (timeoutNetErr) Error() string   { return "i/o timeout" }
+func (timeoutNetErr) Timeout() bool   { return true }
+func (timeoutNetErr) Temporary() bool { return true }
+
+var _ = ginkgo.Describe("IsTimeoutError", func() {
+	ginkgo.It("recognises a net.Error timeout and rejects a plain error", func() {
+		gomega.Expect(attentionaskpost.IsTimeoutError(timeoutNetErr{})).To(gomega.BeTrue())
+		gomega.Expect(attentionaskpost.IsTimeoutError(errors.New("refused"))).To(gomega.BeFalse())
 	})
 })

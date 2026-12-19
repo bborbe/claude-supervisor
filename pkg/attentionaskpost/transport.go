@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg/delivermessage"
@@ -32,17 +33,17 @@ func StoreURL() string {
 }
 
 // StoreTimeoutSeconds is the Python's `STORE_TIMEOUT` — `ATTENTION_STORE_TIMEOUT`,
-// default 10.
-func StoreTimeoutSeconds() float64 {
+// default 10. A malformed value is an error (Python's bare `float()` fails loudly).
+func StoreTimeoutSeconds() (float64, error) {
 	raw := strings.TrimSpace(os.Getenv("ATTENTION_STORE_TIMEOUT"))
 	if raw == "" {
-		return 10
+		return 10, nil
 	}
-	var value float64
-	if _, err := fmt.Sscanf(raw, "%g", &value); err != nil {
-		return 10
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, fmt.Errorf("ATTENTION_STORE_TIMEOUT %q: %w", raw, err)
 	}
-	return value
+	return value, nil
 }
 
 // CA bundle paths — the Python's `CA_BUNDLE_PATHS`.
@@ -66,10 +67,24 @@ func CABundleCandidates(sslCertFile, certifiWhere string) []string {
 }
 
 // DefaultContextLoadsRoots is the Python's `_default_context_loads_roots`: whether the
-// system trust store actually loads any certificate.
+// default trust store actually loads any certificate.
+//
+// ⚠️ `SystemCertPool().Subjects()` excludes system roots on some platforms (Go docs);
+// fall back to the platform bundle files when it reports none.
 func DefaultContextLoadsRoots() bool {
-	pool, err := x509.SystemCertPool()
-	return err == nil && pool != nil && len(pool.Subjects()) > 0
+	if pool, err := x509.SystemCertPool(); err == nil && pool != nil && len(pool.Subjects()) > 0 {
+		return true
+	}
+	for _, path := range CABundlePaths {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if pool := x509.NewCertPool(); pool.AppendCertsFromPEM(body) {
+			return true
+		}
+	}
+	return false
 }
 
 // SSLContext is the Python's `_ssl_context`: nil keeps the default context when it
@@ -194,10 +209,14 @@ func RefuseAndRoute(
 	payload, tag string,
 	out io.Writer,
 ) (int, bool) {
-	delivery := DeliverToManagerWith(ctx, deliver, managerSID, payload, reason, tag, producerID, dedupKey)
+	address := managerSID
+	if address == "" {
+		address = fleetSID()
+	}
+	delivery := DeliverToManagerWith(ctx, deliver, address, payload, reason, tag, producerID, dedupKey)
 	if delivery != "delivered" {
 		fleet := fleetSID()
-		if fleet != "" && fleet != managerSID {
+		if fleet != "" && fleet != address {
 			delivery = DeliverToManagerWith(ctx, deliver, fleet, payload, reason, tag, producerID, dedupKey)
 		}
 	}
@@ -206,12 +225,8 @@ func RefuseAndRoute(
 			reason, delivery)
 		return 0, false
 	}
-	askedTo := managerSID
-	if askedTo == "" {
-		askedTo = fleetSID()
-	}
 	if recordAsked != nil {
-		recordAsked(producerID, dedupKey, askedTo, roundSeconds)
+		recordAsked(producerID, dedupKey, address, roundSeconds)
 	}
 	fmt.Fprintf(out, "REFUSED: %s — the question was delivered to the manager. Post again once it answers or one round (%ds) has elapsed.\n",
 		reason, roundSeconds)
