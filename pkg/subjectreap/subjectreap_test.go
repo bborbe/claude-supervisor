@@ -146,6 +146,22 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
 	})
+	ginkgo.It("reads a terminal row under a nested configured goals_dir", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "meta", "goals"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		config := `[{"name":"v","path":"` + dir + `","tasks_dir":"25 Tasks","goals_dir":"meta/goals"}]`
+		d := deps(&recRunner{stdout: config})
+		d.Vaults = fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: dir, TasksDir: "25 Tasks", GoalsDir: "meta/goals"}}}
+		d.VaultAPI = &fakeVaultAPI{rows: map[string][]pkg.VaultAPIRow{
+			"goal": {{ID: "G", Title: "G", Path: "meta/goals/G.md", Vault: "v",
+				Status: "completed", SessionID: "s1"}},
+		}}
+		var stdout, stderr bytes.Buffer
+		exit := subjectreap.RunWithDeps(context.Background(), nil, &stdout, &stderr, d)
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
+	})
 	ginkgo.It("answers from the client even when an on-disk page says otherwise", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())

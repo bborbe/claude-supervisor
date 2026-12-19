@@ -291,14 +291,21 @@ func Subjects(
 	}
 	var out []Row
 	for _, vault := range roots {
-		rootPath := rootPathOf(vault)
-		if rootPath == "" {
+		probe := vault.GoalsDir
+		if probe == "" {
+			probe = vault.TopicsDir
+		}
+		if probe == "" {
 			continue
 		}
-		vaultConfig, err := pkg.VaultForPath(ctx, lister, rootPath)
+		vaultConfig, err := pkg.VaultForPath(ctx, lister, probe)
 		if err != nil {
 			fmt.Fprintf(errOut, "UNKNOWN — %v\n", err)
 			return nil, false
+		}
+		rootPath := vaultConfig.Path
+		if rootPath == "" {
+			rootPath = rootPathOf(vault)
 		}
 		for _, pair := range [][2]string{{"goal", vault.GoalsDir}, {"topic", vault.TopicsDir}} {
 			kind, dir := pair[0], pair[1]
