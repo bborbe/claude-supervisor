@@ -235,7 +235,11 @@ sys.stdout.write("OK\tfixture\t\n")
 			goRoots := ginkgo.GinkgoT().TempDir()
 			gomega.Expect(os.Setenv("MANAGER_RESUMES_STATE_DIR", goRoots)).To(gomega.Succeed())
 			seedLedger(goRoots, vault, fixture.Task, fixture.Prior)
-			goErr := RecordWorkerResume(ctx, vault, fixture.Task, "", "s1", liveProbe, now)
+			var pageProbe WorkerKeepalivePageProbe
+			if fixture.Body != "" {
+				pageProbe = fixtureWorkerPageProbe(fixture.Body)
+			}
+			goErr := RecordWorkerResume(ctx, vault, fixture.Task, "s1", liveProbe, pageProbe, now)
 			gomega.Expect(goErr).To(gomega.Not(gomega.HaveOccurred()), "fixture=%s", fixture.Name)
 			goLedger := readLedger(goRoots, vault, fixture.Task)
 

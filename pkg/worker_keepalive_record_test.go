@@ -39,10 +39,10 @@ var _ = ginkgo.Describe("worker keep-alive record-resume", func() {
 	// degrades.
 	ginkgo.It("reads the task page from the resolved absolute tasks folder", func() {
 		vault := ginkgo.GinkgoT().TempDir()
-		tasksDir := writeTask(vault, "Tasks", "My Task",
-			"---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n")
+		taskBody := "---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n"
+		writeTask(vault, "Tasks", "My Task", taskBody)
 
-		err := RecordWorkerResume(ctx, vault, "My Task", tasksDir, "s1", liveProbe, now)
+		err := RecordWorkerResume(ctx, vault, "My Task", "s1", liveProbe, fixtureWorkerPageProbe(taskBody), now)
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 
 		state := loadWorkerState(workerResumePath(vault, "My Task"))
@@ -53,8 +53,8 @@ var _ = ginkgo.Describe("worker keep-alive record-resume", func() {
 
 	ginkgo.It("resets the cap when the open-box count dropped since the last record", func() {
 		vault := ginkgo.GinkgoT().TempDir()
-		tasksDir := writeTask(vault, "25 Tasks", "My Task",
-			"---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n")
+		taskBody := "---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n"
+		writeTask(vault, "25 Tasks", "My Task", taskBody)
 		path := workerResumePath(vault, "My Task")
 		gomega.Expect(saveWorkerState(path, workerState{
 			Resumes: []float64{1, 2},
@@ -66,7 +66,7 @@ var _ = ginkgo.Describe("worker keep-alive record-resume", func() {
 			},
 		})).To(gomega.Succeed())
 
-		err := RecordWorkerResume(ctx, vault, "My Task", tasksDir, "s1", liveProbe, now)
+		err := RecordWorkerResume(ctx, vault, "My Task", "s1", liveProbe, fixtureWorkerPageProbe(taskBody), now)
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 
 		state := loadWorkerState(path)
@@ -76,15 +76,29 @@ var _ = ginkgo.Describe("worker keep-alive record-resume", func() {
 
 	// The deleted adapter refused to arm the cap for a session the liveness
 	// instrument does not read LIVE — a refusal means the resume did not take.
+	ginkgo.It("surfaces a page-probe outage instead of recording the resume with no progress signal", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTask(vault, "25 Tasks", "My Task", "---\nstatus: in_progress\n---\n\n- [ ] one open box\n")
+		pageErr := WorkerKeepalivePageProbe(func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
+		})
+
+		err := RecordWorkerResume(ctx, vault, "My Task", "s1", liveProbe, pageErr, now)
+		gomega.Expect(err).To(gomega.HaveOccurred(),
+			"a vault-api outage must fail the record, not read as 'no page'")
+		_, statErr := os.Stat(workerResumePath(vault, "My Task"))
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("refuses to arm the cap for a session that does not read LIVE", func() {
 		vault := ginkgo.GinkgoT().TempDir()
-		tasksDir := writeTask(vault, "25 Tasks", "My Task",
-			"---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n")
+		taskBody := "---\nstatus: in_progress\n---\n\n# Tasks\n\n- [ ] one open box\n"
+		writeTask(vault, "25 Tasks", "My Task", taskBody)
 		absentProbe := SessionLivenessProbe(func(context.Context, string) (string, error) {
 			return SessionVerdictAbsent, nil
 		})
 
-		err := RecordWorkerResume(ctx, vault, "My Task", tasksDir, "s1", absentProbe, now)
+		err := RecordWorkerResume(ctx, vault, "My Task", "s1", absentProbe, fixtureWorkerPageProbe(taskBody), now)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		_, statErr := os.Stat(workerResumePath(vault, "My Task"))
 		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue())

@@ -208,6 +208,23 @@ var _ = ginkgo.Describe("classifies a feed record", func() {
 			To(gomega.BeFalse())
 	})
 
+	ginkgo.It("short-circuits a non-gate record before reading its detail", func() {
+		gomega.Expect(isGateCandidate(FeedRecord{State: "open", Kind: "idle"})).To(gomega.BeFalse())
+		gomega.Expect(isGateCandidate(FeedRecord{State: "answered", Kind: "question"})).To(gomega.BeFalse())
+		gomega.Expect(isGateCandidate(FeedRecord{State: "open", Kind: "permission"})).To(gomega.BeTrue())
+		gomega.Expect(isGateCandidate(FeedRecord{State: "open", Kind: "question"})).To(gomega.BeTrue())
+
+		// A close-gate detail on a completed task would flip a question record,
+		// but a non-gate kind or answered state never reaches the detail read.
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
+			State: "open", Kind: "idle", Detail: "approve: /vault-cli:session-close",
+		}, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
+			State: "answered", Kind: "question", Detail: "approve: /vault-cli:session-close",
+		}, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("refuses a rendered Stop panel as a gate", func() {
 		gomega.Expect(IsOpenGate(context.Background(), FeedRecord{
 			State: "open", Kind: "question", Event: "Stop",
