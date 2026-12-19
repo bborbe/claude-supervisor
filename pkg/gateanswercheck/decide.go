@@ -253,7 +253,7 @@ func Decide(in DecideInput) map[string]any {
 	own, why := DecideOwnership(OwnershipInput{
 		SelfID: in.SelfID, Producer: producer, Holds: nil, Claims: in.Claims, SpawnEdge: in.SpawnEdge,
 	})
-	if !own && in.ScopeAdmission != nil {
+	if !own && in.SelfID != "" && in.ScopeAdmission != nil {
 		target, _ := in.Item["target"].(string)
 		if admit, reason := in.ScopeAdmission(producer, target); admit {
 			own, why = true, "in this manager's subject — "+reason
