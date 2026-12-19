@@ -337,6 +337,11 @@ func Scan(
 				skipped = append(skipped, vault.Name+" (scan cancelled)")
 				break
 			}
+			if !rowInTasksDir(row.Path, vault.TasksDir) {
+				// The old scan listed the tasks folder non-recursively, so a row
+				// elsewhere in the vault is not inbox work.
+				continue
+			}
 			title := rowTitle(row)
 			if title == "" {
 				skipped = append(skipped, vault.Name+" (row with no title: "+row.Path+")")
@@ -384,6 +389,18 @@ func rowBlockedBy(row pkg.VaultAPIRow) []string {
 		return []string{row.BlockedByRaw}
 	}
 	return row.BlockedBy
+}
+
+// rowInTasksDir reports whether a vault-relative row path is a direct child of
+// the vault's tasks folder — the old scan listed that folder non-recursively.
+func rowInTasksDir(relPath, tasksDir string) bool {
+	relDir := strings.Trim(filepath.ToSlash(strings.TrimSpace(tasksDir)), "/")
+	relPath = strings.Trim(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
+	if relDir == "" || relPath == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(relPath, relDir+"/")
+	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
 // rowTitle is the task page name: the file's stem, falling back to the row's

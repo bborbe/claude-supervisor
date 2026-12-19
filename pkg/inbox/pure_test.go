@@ -253,6 +253,23 @@ var _ = Describe("Scan", func() {
 		Expect(got[0].BlockedBy).To(Equal([]string{"Blocker Task"}))
 	})
 
+	It("keeps only rows directly inside the vault's tasks folder", func() {
+		scoped := inbox.ScanDeps{
+			IsDir: func(string) bool { return true },
+			Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				return []pkg.VaultAPIRow{
+					{Vault: "V", Path: "25 Tasks/in.md", Title: "in", Phase: "todo"},
+					{Vault: "V", Path: "50 Notes/elsewhere.md", Title: "elsewhere", Phase: "todo"},
+					{Vault: "V", Path: "25 Tasks/nested/deep.md", Title: "deep", Phase: "todo"},
+				}, nil
+			},
+			Body: deps.Body,
+		}
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, scoped)
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].Title).To(Equal("in"))
+	})
+
 	It("never calls Body when inboxOnly is false", func() {
 		called := false
 		noBody := deps
