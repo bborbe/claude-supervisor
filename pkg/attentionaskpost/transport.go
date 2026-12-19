@@ -243,6 +243,7 @@ const (
 	AskedSuffix   = ".asked.json"
 	AnswerSuffix  = ".answer.json"
 	DeclineSuffix = ".decline.json"
+	PostedSuffix  = ".posted.json"
 )
 
 // IsStoreItemID reports whether candidate has the shape the store mints for an item

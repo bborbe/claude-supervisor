@@ -17,16 +17,10 @@ import (
 	bberrors "github.com/bborbe/errors"
 )
 
-// PostedSuffix is the Python's `posted.json` suffix.
-const PostedSuffix = ".posted.json"
-
 // RecordAsked is the Python's `record_asked`: stamp that ONE question was routed to a
 // manager, keyed by dedup_key. Returns whether the carrier write succeeded.
 func RecordAsked(producerID, dedupKey, managerSessionID string, roundSeconds int, now time.Time) bool {
 	record := ReadCarrier(producerID, AskedSuffix)
-	if record == nil {
-		record = map[string]any{}
-	}
 	questions, _ := record["questions"].(map[string]any)
 	if questions == nil {
 		questions = map[string]any{}
@@ -47,7 +41,7 @@ func RecordPostedCloser(producerID, closer, dedupKey, itemID string, now time.Ti
 		return
 	}
 	seen := map[string]bool{}
-	sessionID := ResolvedSessionID(map[string]string{sessionIDEnv: os.Getenv(sessionIDEnv)})
+	sessionID := os.Getenv(sessionIDEnv)
 	for _, key := range []string{producerID, sessionID} {
 		if key == "" || seen[key] {
 			continue
@@ -73,7 +67,9 @@ func FetchItem(ctx context.Context, itemID string) (map[string]any, error) {
 	}
 	client := &http.Client{Timeout: time.Duration(timeoutSeconds * float64(time.Second))}
 	if cfg := TLSConfigFor(os.Getenv("SSL_CERT_FILE"), ""); cfg != nil {
-		client.Transport = &http.Transport{TLSClientConfig: cfg}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = cfg
+		client.Transport = transport
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		StoreURL()+"/api/1.0/attention/"+itemID, nil)

@@ -61,10 +61,10 @@ var _ = ginkgo.Describe("RecordPostedCloser", func() {
 
 var _ = ginkgo.Describe("FetchItem", func() {
 	ginkgo.It("returns the decoded item and sends the bearer token", func() {
-		var gotAuth string
+		var gotAuth, gotPath string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotAuth = r.Header.Get("Authorization")
-			gomega.Expect(r.URL.Path).To(gomega.Equal("/api/1.0/attention/abc"))
+			gotPath = r.URL.Path
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"abc","kind":"message"}`))
 		}))
@@ -75,6 +75,7 @@ var _ = ginkgo.Describe("FetchItem", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(item["id"]).To(gomega.Equal("abc"))
 		gomega.Expect(gotAuth).To(gomega.Equal("Bearer tok"))
+		gomega.Expect(gotPath).To(gomega.Equal("/api/1.0/attention/abc"))
 	})
 
 	ginkgo.It("errors on a non-2xx response", func() {
@@ -121,8 +122,14 @@ var _ = ginkgo.Describe("ledger parity fixtures", func() {
 		gomega.Expect(attentionaskpost.ReadCarrier("sess-1", attentionaskpost.PostedSuffix)).
 			To(gomega.Equal(closer["session"]))
 
-		attentionaskpost.RecordPostedCloser("prod-1", "", "dedup-2", "", now)
+		emptyDir := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", emptyDir)
+		attentionaskpost.RecordPostedCloser("prod-2", "", "dedup-2", "", now)
+		entries, readErr := os.ReadDir(emptyDir)
+		gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(entries).To(gomega.BeEmpty())
 		gomega.Expect(byName["record-posted-closer-empty-closer"].(map[string]any)["noop"]).To(gomega.Equal(true))
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", dir)
 
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:9")
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
