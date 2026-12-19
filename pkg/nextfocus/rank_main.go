@@ -120,7 +120,8 @@ func runRank(ctx context.Context, opts rankOptions, deps MainDeps) int {
 
 func resolveRankNow(ctx context.Context, value string) (time.Time, error) {
 	if value == "" {
-		return time.Now(), nil
+		// `nil` is AsNow's own "now" — the same reading `as_now(None)` gave the Python.
+		return pkg.AsNow(ctx, nil)
 	}
 	return pkg.AsNow(ctx, value)
 }
