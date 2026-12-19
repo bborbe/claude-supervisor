@@ -334,8 +334,8 @@ func repairTargets(pages []linkedPage) map[string]string {
 		for _, m := range wikilinkRE.FindAllStringSubmatch(page.body, -1) {
 			add(LinkName(m[1]))
 		}
-		for _, link := range page.links {
-			add(LinkName(link))
+		for _, name := range goalsdeclaration.GoalNamesFromEntries(page.links) {
+			add(LinkName(name))
 		}
 	}
 	return out

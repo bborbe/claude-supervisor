@@ -7,6 +7,7 @@ package regressionsweep_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -363,6 +364,31 @@ var _ = Describe("regressionsweep", func() {
 			})
 			Expect(code).To(Equal(1))
 			Expect(errOut.String()).To(ContainSubstring("vault-api unavailable"))
+		})
+
+		It("counts a frontmatter-only wikilink as a repair target", func() {
+			Expect(os.Remove(filepath.Join(tasksDir, "A.md"))).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(tasksDir, "B.md"), []byte(
+				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\n# Regression metric\n\n**Command:**\n\n```\nrun x\n```\n\n**Reading:** 12 rows\n",
+			), 0o644)).To(Succeed())
+			history := filepath.Join(root, "history")
+			outPath := filepath.Join(root, "o.json")
+			args := []string{"--topic", "T", "--vault", vault, "--out", outPath, "--history-dir", history}
+			var out, errOut bytes.Buffer
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			Expect(os.WriteFile(filepath.Join(tasksDir, "A.md"), []byte(
+				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
+			), 0o644)).To(Succeed())
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			Expect(os.WriteFile(filepath.Join(tasksDir, "R.md"), []byte(
+				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[A]]'\n---\nRepair.\n",
+			), 0o644)).To(Succeed())
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			written, err := os.ReadFile(outPath)
+			Expect(err).NotTo(HaveOccurred())
+			var reading map[string]any
+			Expect(json.Unmarshal(written, &reading)).To(Succeed())
+			Expect(reading["caught"]).To(Equal([]any{"A"}))
 		})
 	})
 })
