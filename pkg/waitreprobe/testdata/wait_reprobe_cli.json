@@ -1,0 +1,113 @@
+[
+ {
+  "argv": [],
+  "name": "no-args",
+  "reader_error": null,
+  "records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: wait-reprobe.py [-h] {render} ...\nwait-reprobe.py: error: the following arguments are required: cmd\n",
+   "stdout": ""
+  }
+ },
+ {
+  "argv": [
+   "-h"
+  ],
+  "name": "help",
+  "reader_error": null,
+  "records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "usage: wait-reprobe.py [-h] {render} ...\n\nwait-reprobe \u2014 the round's re-probe of declared waits whose observable is a\nPR.\n\npositional arguments:\n  {render}\n    render    print the REPROBED block\n\noptions:\n  -h, --help  show this help message and exit\n"
+  }
+ },
+ {
+  "argv": [
+   "nonsense"
+  ],
+  "name": "unknown-subcommand",
+  "reader_error": null,
+  "records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: wait-reprobe.py [-h] {render} ...\nwait-reprobe.py: error: argument cmd: invalid choice: 'nonsense' (choose from 'render')\n",
+   "stdout": ""
+  }
+ },
+ {
+  "argv": [
+   "render",
+   "-h"
+  ],
+  "name": "render-help",
+  "reader_error": null,
+  "records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "usage: wait-reprobe.py render [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
+  }
+ },
+ {
+  "argv": [
+   "render",
+   "--bogus"
+  ],
+  "name": "render-bad-flag",
+  "reader_error": null,
+  "records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: wait-reprobe.py [-h] {render} ...\nwait-reprobe.py: error: unrecognized arguments: --bogus\n",
+   "stdout": ""
+  }
+ },
+ {
+  "argv": [
+   "render"
+  ],
+  "name": "render-broken-reader",
+  "reader_error": "store unreadable",
+  "records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "wait-reprobe: refused (store unreadable)\n",
+   "stdout": ""
+  }
+ },
+ {
+  "argv": [
+   "render"
+  ],
+  "name": "render-empty",
+  "reader_error": null,
+  "records": [],
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "REPROBED \u2014 declared waits whose observable was probed\n  (none)\n"
+  }
+ },
+ {
+  "argv": [
+   "render"
+  ],
+  "name": "render-with-records",
+  "reader_error": null,
+  "records": [
+   {
+    "ends": "bborbe/nuke#698 MERGED",
+    "mechanism": "external",
+    "session_id": "aaaa1111-0000-0000-0000-000000000001",
+    "verdict": "declared"
+   }
+  ],
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "REPROBED \u2014 declared waits whose observable was probed\n  [aaaa1111-000] declared \u00b7 resumed \u00b7 bborbe/nuke#698 MERGED \u2192 re-drive \u2014 bborbe/nuke#698 MERGED\n  1 declared: 1 resumed \u00b7 0 still blocked \u00b7 0 unprobeable \u00b7 0 expired (not waits) \u00b7 0 unknown \u00b7 of 1 rows\n"
+  }
+ }
+]
