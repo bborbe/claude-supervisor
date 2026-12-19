@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **`gate-answer-check` decision arms are in Go (`pkg/gateanswercheck`).** Slice 2 of the port: `Decide` orchestration plus `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion`, hashes, freshness and option parsing, with the script-file gate stubbed fail-closed until the next slice. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+- feat: **`gate-answer-check` core ledger, identity, hashes and path confinement are in Go (`pkg/gateanswercheck`).** Slice 1 of the port: `LedgerDir`/`LedgerPath`/`OpenLedger`/`Record`/`Save`/`Close` with the locked `checked`/`answering`/`answered` states and 7-day TTL, `ResolveSelf` (identity only from `CLAUDE_CODE_SESSION_ID`), `QuestionHash`/`PickHash` with the Python `json.dumps(sort_keys=True, ensure_ascii=True)` encoder, `AnswerArgv`/`LedgerStateForExit`, `TierCeiling`, `ExpandSessionToken`, `WriteTargetRefusal`/`resolveReal` and `DecideOwnership`. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - test: **`pkg/managerpredispatch` gains the Go false-skip negatives for the actionable-set gate.** Three specs pin that a `blocked_by` blocker completing, a new `ready-to-start` row appearing, and a `defer_date` crossing into the past each returns `NOT-FROZEN` on `--predicate` and `CHANGE actionable set differs` on `--check` — the blocker-completion class had no Go successor after the Python test suite was deleted. Change set: `pkg/managerpredispatch/actionable_negative_test.go`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
 
 ## v0.549.1
