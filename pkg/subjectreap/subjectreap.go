@@ -83,7 +83,7 @@ func DefaultDeps() Deps {
 	if wrapper == "" {
 		wrapper = "claude-wrapper"
 	}
-	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	client := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	return Deps{
 		Runner:       ExecRunner{},
 		Now:          time.Now,
@@ -273,11 +273,11 @@ func Subjects(
 ) ([]Row, bool) {
 	client := deps.VaultAPI
 	if client == nil {
-		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	}
 	lister := deps.Vaults
 	if lister == nil {
-		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
 	}
 	rowsByKind := map[string][]pkg.VaultAPIRow{}
 	for _, kind := range []string{"goal", "topic"} {

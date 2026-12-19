@@ -313,11 +313,11 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 	}
 	client := opts.VaultAPI
 	if client == nil {
-		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	}
 	lister := opts.Vaults
 	if lister == nil {
-		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
 	}
 	targets, reason := resolveVaults(ctx, lister, vaultPaths, opts.VaultsRoot)
 	if reason != "" {
