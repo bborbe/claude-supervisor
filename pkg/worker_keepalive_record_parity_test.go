@@ -141,13 +141,9 @@ var _ = ginkgo.Describe("the worker keep-alive record-resume parity", func() {
 	// layout matters: the script derives REPO as the parent of its own dir and
 	// loads its siblings from there.
 	recordHarness := func() (string, string, bool) {
-		pythonBin := PythonBin
-		if _, err := os.Stat(pythonBin); err != nil {
-			found, lookErr := exec.LookPath("python3")
-			if lookErr != nil {
-				return "", "", false
-			}
-			pythonBin = found
+		pythonBin, lookErr := exec.LookPath("python3")
+		if lookErr != nil {
+			return "", "", false
 		}
 		// ⚠️ The reference commit is not in a shallow clone (CI's default
 		// fetch-depth=1), so the Python leg is skipped there — the fixtures still
