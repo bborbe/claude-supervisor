@@ -174,6 +174,7 @@ var _ = Describe("manager-predispatch parity", func() {
 					Expect(os.Chtimes(path, when, when)).To(Succeed())
 				}
 				restore := setParityEnv(test.Env, root)
+				restoreVaultAPI := wireDiskVaultAPI(root)
 				argv := make([]string, 0, len(test.Argv))
 				for _, arg := range test.Argv {
 					argv = append(argv, strings.ReplaceAll(arg, "<ROOT>", root))
@@ -191,6 +192,7 @@ var _ = Describe("manager-predispatch parity", func() {
 					_ = pipeWriter.Close()
 				}
 				restore()
+				restoreVaultAPI()
 
 				Expect(exit).To(Equal(test.Exit), test.Name+": exit")
 				Expect(scrubParity(stdout.String(), root, realRoot)).
