@@ -5,32 +5,50 @@
 package pkg
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
 
-// ManagerLauncherResolve ports manager-launcher.py's resolve(): the subject
-// page's `manager_launcher:`, else the handed-in launcher; the source is
+// managerLauncherOwn reads the subject row's `manager_launcher` from the
+// vault-api row projection. A nil client is legal and answers empty — the
+// launcher chain falls through to the vault default rather than inventing one.
+// A read failure is an error, never an empty value: falling back to the vault
+// launcher on an outage would start the manager on a different model than its
+// page names.
+func (o *openTabOpener) managerLauncherOwn(
+	ctx context.Context,
+	request OpenTabRequest,
+) (string, error) {
+	if o.vaultAPI == nil {
+		return "", nil
+	}
+	rows, err := o.vaultAPI.ListVault(ctx, request.Kind, request.Vault.Name)
+	if err != nil {
+		return "", err
+	}
+	title := strings.TrimSpace(request.Subject)
+	for _, row := range rows {
+		if strings.TrimSpace(row.Title) == title {
+			return strings.TrimSpace(row.ManagerLauncher), nil
+		}
+	}
+	return "", nil
+}
+
+// ManagerLauncherResolveOwn ports manager-launcher.py's resolve(): the subject
+// row's `manager_launcher:`, else the handed-in launcher; the source is
 // `subject`, `manager-default`, `claude-sibling` or `vault`. Returns ("", reason)
 // when the result is unsafe or missing.
 //
-// Provenance is passed in, never inferred from the filename: `defaultSource` is
-// the caller's `--default-source` (manager-default or vault), so the `-claude`
-// sibling survives only as the compatibility rung for a vault-cli older than the
-// `manager_launcher` key.
-func ManagerLauncherResolve(launcher, page, defaultSource string) (string, string) {
-	own := ""
-	if page != "" {
-		own = managerLauncherPageField(page, "manager_launcher")
-	}
-	return ManagerLauncherResolveOwn(launcher, own, defaultSource)
-}
-
-// ManagerLauncherResolveOwn is ManagerLauncherResolve with the page's
-// `manager_launcher:` value already read (the typed-row callers pass the
-// projection's ManagerLauncher field instead of a page path).
+// `own` is the subject page's `manager_launcher:` read from the vault-api row
+// projection (VaultAPIRow.ManagerLauncher) — this package parses no frontmatter
+// of its own. Provenance is passed in, never inferred from the filename:
+// `defaultSource` is the caller's `--default-source` (manager-default or vault),
+// so the `-claude` sibling survives only as the compatibility rung for a
+// vault-cli older than the `manager_launcher` key.
 func ManagerLauncherResolveOwn(launcher, own, defaultSource string) (string, string) {
 	name, source := "", ""
 	if own != "" {
@@ -73,30 +91,6 @@ func managerLauncherSibling(vaultLauncher string) string {
 		return vaultLauncher
 	}
 	return filepath.Join(head, base+"-claude")
-}
-
-// managerLauncherPageField reads one frontmatter scalar from a page, or "" when
-// absent — manager-launcher.py's field().
-func managerLauncherPageField(path, key string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	fm := ""
-	if end := strings.Index(text[3:], "\n---"); end != -1 {
-		fm = text[3 : 3+end]
-	}
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*['"]?([^'"\n]*?)['"]?[ \t]*$`)
-	match := pattern.FindStringSubmatch(fm)
-	if match == nil {
-		return ""
-	}
-	return strings.TrimSpace(match[1])
 }
 
 // managerLauncherPythonRepr formats a string like Python's repr.

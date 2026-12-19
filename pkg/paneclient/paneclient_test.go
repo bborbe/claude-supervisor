@@ -180,6 +180,20 @@ var _ = Describe("PaneClient", func() {
 		Expect(text).To(Equal("hello"))
 	})
 
+	It("reads pane text with a scrollback window", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(r.Method).To(Equal(http.MethodGet))
+			Expect(r.URL.Path).To(Equal("/api/1.0/panes/5/text"))
+			Expect(r.URL.Query().Get("scrollback")).To(Equal("200"))
+			_, _ = w.Write([]byte(`{"text":"hello"}`))
+		}))
+		defer srv.Close()
+
+		text, err := paneclient.New(srv.URL).ReadTextScrollback(context.Background(), 5, 200)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(text).To(Equal("hello"))
+	})
+
 	It("types text without submitting", func() {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			Expect(r.Method).To(Equal(http.MethodPost))

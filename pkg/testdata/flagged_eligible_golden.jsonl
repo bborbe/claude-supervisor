@@ -1,0 +1,20 @@
+{"name": "unreadable-page", "block": null, "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "unreadable page", "stderr": ""}
+{"name": "not-flagged", "block": "status: in_progress", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "not flagged", "stderr": ""}
+{"name": "task-quoted-flag-not-set", "block": "flag: \"true\"\nstatus: in_progress", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "not flagged", "stderr": ""}
+{"name": "goal-quoted-flag-set", "block": "flag: \"true\"\nstatus: in_progress", "kind": "goal", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "goal-flag-yes", "block": "flag: yes\nstatus: in_progress", "kind": "goal", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "topic-flag-on", "block": "flag: on\nstatus: in_progress", "kind": "topic", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "goal-flag-1", "block": "flag: 1\nstatus: in_progress", "kind": "goal", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "task-flag-true", "block": "flag: true\nstatus: in_progress", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "task-flag-inline-comment", "block": "flag: true  # note\nstatus: in_progress", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "agent-set-flag-still-eligible", "block": "flag: true\nflag_set_by: agent\nstatus: in_progress", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "status-next", "block": "flag: true\nstatus: next", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "status is next", "stderr": ""}
+{"name": "status-completed", "block": "flag: true\nstatus: completed", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "status is completed", "stderr": ""}
+{"name": "status-missing", "block": "flag: true", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "status is <none>", "stderr": ""}
+{"name": "status-empty", "block": "flag: true\nstatus:", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "status is <none>", "stderr": ""}
+{"name": "defer-absent-eligible", "block": "flag: true\nstatus: in_progress", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "defer-past-eligible", "block": "flag: true\nstatus: in_progress\ndefer_date: 2026-12-01", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "defer-today-midnight-due", "block": "flag: true\nstatus: in_progress\ndefer_date: 2026-12-19", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "", "stderr": ""}
+{"name": "defer-future-deferred", "block": "flag: true\nstatus: in_progress\ndefer_date: 2026-12-31", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "deferred", "stderr": ""}
+{"name": "defer-invalid-withheld", "block": "flag: true\nstatus: in_progress\ndefer_date: soon", "kind": "task", "now": "2026-12-19T16:00:00+01:00", "want": "deferred", "stderr": "flagged-rows: defer_date 'soon' is not an ISO date or datetime — treating as deferred\n"}
+{"name": "goal-defer-future-deferred", "block": "flag: \"true\"\nstatus: in_progress\ndefer_date: \"2026-12-20T09:00:00+01:00\"", "kind": "goal", "now": "2026-12-19T16:00:00+01:00", "want": "deferred", "stderr": ""}
