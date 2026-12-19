@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
@@ -29,17 +31,35 @@ const Undecided = "cannot-tell"
 const StopTimeout = 60 * time.Second
 
 var (
-	statusRE  = regexp.MustCompile(`(?m)^status:[ \t]*["']?([A-Za-z_-]+)`)
 	openBoxRE = regexp.MustCompile(`(?m)^[ \t]*-[ \t]*\[( |/)\]`)
 )
+
+// VaultAPI is the vault-api surface the finish check reads the goal through:
+// the goal rows and a goal page's body. HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
+
+// goalRowFields is the projection the finish check reads off the goal list.
+var goalRowFields = []string{"id", "title", "path", "vault", "status"}
 
 type Resolver interface {
 	PagePath(vault, goal, goalsDir string) string
 	KeeperAbove(ctx context.Context, vault, goal, topicsDir string) (string, *pkg.Ownership)
 	DeclaringTopic(vault, goal, topicsDir string) (topic string, why string)
+	// GoalState returns the goal row's status and the page body, read through
+	// vault-api.
+	GoalState(ctx context.Context, vault, goal, goalsDir string) (string, string, error)
 }
 
-type DefaultResolver struct{}
+type DefaultResolver struct {
+	// VaultAPI reads the goal row and body; nil uses the local index.
+	VaultAPI VaultAPI
+	// Vaults resolves the vault path to its configured vault name; nil uses the
+	// local index's vault list.
+	Vaults pkg.VaultLister
+}
 
 func (DefaultResolver) PagePath(vault, goal, goalsDir string) string {
 	return ownership.PagePath(vault, goal, "goal", goalsDir)
@@ -53,6 +73,104 @@ func (DefaultResolver) KeeperAbove(
 
 func (DefaultResolver) DeclaringTopic(vault, goal, topicsDir string) (string, string) {
 	return ownership.DeclaringTopic(vault, goal, topicsDir)
+}
+
+// GoalState reads the goal row's status and the goal page's body through
+// vault-api. The vault path is resolved to its configured vault name, and a
+// vault-api outage is returned as an error — never an empty status, which
+// would read as "not finished" and refuse a genuinely finished goal.
+func (r DefaultResolver) GoalState(
+	ctx context.Context,
+	vault, goal, goalsDir string,
+) (string, string, error) {
+	client := r.VaultAPI
+	if client == nil {
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
+	}
+	lister := r.Vaults
+	if lister == nil {
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
+	}
+	vaultConfig, err := pkg.VaultForPath(ctx, lister, vault)
+	if err != nil {
+		return "", "", err
+	}
+	rows, err := client.ListFields(ctx, "goal", goalRowFields)
+	if err != nil {
+		return "", "", err
+	}
+	wantName := strings.ToLower(goal) + ".md"
+	dirs := ownership.SubjectDirs["goal"]
+	if goalsDir != "" {
+		dirs = []string{goalsDir}
+	}
+	for _, row := range rows {
+		if vaultConfig.Name != "" && row.Vault != "" && row.Vault != vaultConfig.Name {
+			continue
+		}
+		rowPath := filepath.FromSlash(row.Path)
+		if strings.ToLower(filepath.Base(rowPath)) != wantName {
+			continue
+		}
+		if !goalRowInDirs(vault, filepath.Dir(rowPath), dirs) {
+			continue
+		}
+		page, pageErr := client.Page(ctx, "goal", row.ID, vaultConfig.Name)
+		if pageErr != nil {
+			return "", "", pageErr
+		}
+		return row.Status, page.Body, nil
+	}
+	return "", "", errors.Errorf(ctx, "no goal row for %q in vault %q", goal, vaultConfig.Name)
+}
+
+// goalRowInDirs reports whether a row's vault-relative directory is one of the
+// candidate goal directories — the goalsDir override or the default goal
+// folders — matching the page lookup the disk reader used.
+func goalRowInDirs(vault, rowDir string, dirs []string) bool {
+	rowDir = filepath.Clean(rowDir)
+	root := resolveAbs(vault)
+	for _, dir := range dirs {
+		base := dir
+		if !filepath.IsAbs(base) {
+			base = filepath.Join(vault, base)
+		}
+		rel, err := filepath.Rel(root, resolveAbs(base))
+		if err != nil {
+			continue
+		}
+		if filepath.Clean(rel) == rowDir {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveAbs returns the absolute, symlink-resolved form of path so a relative
+// or symlinked --vault and an absolute --goals-dir compare on one footing. A
+// path whose leaf does not exist resolves its nearest existing ancestor, so the
+// two sides agree on symlinked ancestors like /var → /private/var on macOS.
+func resolveAbs(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	rest := ""
+	current := abs
+	for {
+		if resolved, evalErr := filepath.EvalSymlinks(current); evalErr == nil {
+			if rest == "" {
+				return resolved
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }
 
 type Runner interface {
@@ -86,20 +204,12 @@ func (ExecRunner) Run(
 	return rc, stdout.String(), stderr.String(), nil
 }
 
-func frontmatter(text string) string {
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	end := strings.Index(text[3:], "\n---")
-	if end < 0 {
-		return ""
-	}
-	return text[3 : 3+end]
-}
-
-func Finished(text string) bool {
-	match := statusRE.FindStringSubmatch(frontmatter(text))
-	return len(match) == 2 && match[1] == "completed" && !openBoxRE.MatchString(text)
+// Finished reports whether the goal is finished: the row's status is
+// `completed` and the body carries no open checkbox. The status comes from the
+// vault-api row and the body from the page endpoint — this package parses no
+// frontmatter.
+func Finished(status, body string) bool {
+	return strings.TrimSpace(status) == "completed" && !openBoxRE.MatchString(body)
 }
 
 func ReportTarget(
