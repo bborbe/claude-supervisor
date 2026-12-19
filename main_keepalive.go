@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -308,11 +309,23 @@ func newKeepaliveJob(
 	)
 	hold := pkg.NewKeepaliveHold(sessionholds.DefaultDeps())
 	claim := pkg.NewTopicKeepaliveClaim()
+	// One vault-api row cache per tick, reset by the first pre-step: the seven
+	// procedures all read the same vault's task rows, and without sharing one
+	// listing each was a fresh whole-vault download and JSON decode.
+	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	rowCache := newKeepaliveRowCache(keepaliveVaultAPI)
 
-	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now, logf)
+	procedures := newKeepaliveProcedures(
+		filtered, registry, base, topicLister, taskLister, act, hold, claim, store,
+		tabs, paneResolver, now, logf, keepaliveVaultAPI, rowCache,
+	)
 
 	return &pkg.KeepaliveJob{
 		PreSteps: []func(context.Context) error{
+			func(context.Context) error {
+				rowCache.Reset()
+				return nil
+			},
 			newPendingDrain(registry, store, now),
 			newRestartDeferralDrain(act, store, now, logf),
 		},
@@ -361,11 +374,9 @@ func newKeepaliveProcedures(
 	paneResolver func(string) (string, bool),
 	now libtime.CurrentDateTimeGetter,
 	logf func(string),
+	keepaliveVaultAPI pkg.HTTPVaultAPIClient,
+	rowCache *keepaliveRowCache,
 ) []pkg.KeepaliveProcedure {
-	// keepaliveVaultAPI is the client every due-park answer reads through. One
-	// instance, so the run's transport counter describes this leg's downloads and
-	// not the flagged tick's.
-	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	// parkNudgeAnchor is the `sid → anchored task` join the park-nudge anchor gate
 	// needs: without it the nudge text carries the `<your anchored task>`
 	// placeholder and a session no task claims would still be nudged.
@@ -383,7 +394,10 @@ func newKeepaliveProcedures(
 		seenVault[name] = true
 		vaultNames = append(vaultNames, name)
 	}
-	parkNudgeAnchor := pkg.NewVaultAPIAnchoredTaskResolver(keepaliveVaultAPI, vaultNames)
+	// Every vault-row read below goes through rowCache, so the tick lists each
+	// vault once; keepaliveVaultAPI itself remains only for the due-park index's
+	// all-vaults ListAll, which is a different read.
+	parkNudgeAnchor := pkg.NewVaultAPIAnchoredTaskResolver(rowCache, vaultNames)
 	return []pkg.KeepaliveProcedure{
 		// The tick's own reading of the hold store: it acts on nothing, and exists so
 		// the port has a line that can prove it is wired. A hold gates the other
@@ -413,7 +427,7 @@ func newKeepaliveProcedures(
 		// happened and to which session. Re-adding it requires re-adding a
 		// script that can decide something, not just this block.
 		&pkg.DeadWorkerProcedure{
-			Decisions: newWorkerDecisions(taskLister, filtered, logf),
+			Decisions: newWorkerDecisions(taskLister, filtered, rowCache, logf),
 			Claim:     claim,
 			Hold:      hold,
 			Act:       act,
@@ -422,7 +436,7 @@ func newKeepaliveProcedures(
 			Logf:      func(format string, args ...any) { log.Printf(format, args...) },
 		},
 		&pkg.DecisionParkedWorkerProcedure{
-			Decide:  newDecisionParkDecide(filtered, base, now),
+			Decide:  newDecisionParkDecide(filtered, base, now, rowCache),
 			Act:     act,
 			Pending: store,
 			Now:     now,
@@ -451,19 +465,19 @@ func newKeepaliveProcedures(
 			Repark: pkg.NewParkEventRepark(
 				parkEventRunner(),
 				dueParkRecheck(now),
-				dueParkVaultName(keepaliveVaultAPI, filtered),
+				dueParkVaultName(rowCache, filtered),
 			),
-			Resume: newDueParkResume(keepaliveVaultAPI, filtered, act),
+			Resume: newDueParkResume(rowCache, filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
-			Marker: newStoodDownMarker(registry, keepaliveVaultAPI, filtered),
+			Marker: newStoodDownMarker(registry, rowCache, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), keepaliveVaultAPI, filtered),
+			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), rowCache, filtered),
 		},
 	}
 }
@@ -749,6 +763,7 @@ var newWorkerDecide = func(
 func newWorkerDecisions(
 	lister *pkg.KeepaliveLister,
 	vaults []pkg.Vault,
+	rows pkg.VaultTaskRows,
 	logf func(string),
 ) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
 	// ⚠️ Only the TASKS folder is resolved: the decider's ownership walk reads each
@@ -776,21 +791,15 @@ func newWorkerDecisions(
 			tasksDirCache[vaultName] = dir
 			return dir
 		}
-		// One task-row list per vault per tick — the decider reads the row and the
-		// record body, never a second whole-vault download per task. A list error is
-		// kept and surfaced through the probe: an outage must read as an outage
-		// (cannot-tell with the error), not as an empty vault.
-		workerRowCache := make(map[string][]pkg.VaultAPIRow, len(vaults))
-		workerRowErr := make(map[string]error, len(vaults))
+		// The rows come from the tick's shared cache, so the worker decider reads
+		// the same vault list the other procedures read and the vault is listed
+		// once per tick. A list error is surfaced through the probe: an outage must
+		// read as an outage (cannot-tell with the error), not as an empty vault.
 		workerRowsFor := func(vault string) ([]pkg.VaultAPIRow, error) {
-			if rows, ok := workerRowCache[vault]; ok {
-				return rows, workerRowErr[vault]
+			if rows == nil {
+				return nil, pkg.ErrVaultAPIUnavailable
 			}
-			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
-			rows, listErr := client.ListVault(ctx, "task", vault)
-			workerRowCache[vault] = rows
-			workerRowErr[vault] = listErr
-			return rows, listErr
+			return rows.ListVault(ctx, "task", vault)
 		}
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
@@ -844,13 +853,18 @@ func newWorkerDecisions(
 // newDecisionParkDecide runs the Go decision-park decider and returns its first
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
-func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
+func newDecisionParkDecide(
+	filtered []pkg.Vault,
+	base string,
+	now libtime.CurrentDateTimeGetter,
+	rows pkg.VaultScopedTaskLister,
+) func(context.Context) (pkg.LapsedManagerDecision, error) {
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
 			decider := &pkg.DecisionParkDecider{
 				VaultPath: vault.Path,
 				Vault:     vaultNameOf(vault.Name, vault.Path),
-				Rows:      pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+				Rows:      rows,
 				Session:   newTopicKeepaliveSessionProbe(),
 				Now:       func() time.Time { return now.Now().Time() },
 			}
@@ -1344,4 +1358,90 @@ func (l *stalledPageListing) ListVault(
 	}
 	l.rows[key] = rows
 	return rows, nil
+}
+
+// keepaliveVaultRowLister is the part of the vault-api client the tick's row
+// cache needs: the vault-scoped list and the per-record page read.
+type keepaliveVaultRowLister interface {
+	ListVault(ctx context.Context, kind string, vault string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
+
+// keepaliveRowCache memoises one keepalive tick's vault-api row lists.
+//
+// The keep-alive procedures all read the same vault's task rows: decision-park
+// lists them per vault, the dead-worker decider lists them per vault, the
+// due-park resume and re-park look rows up by title, the stood-down marker reads
+// goal and topic pages, and the parked-nudge anchor resolves sessions against
+// them. Without sharing, each of those was its own whole-vault download and JSON
+// decode — measured 2026-12-19 on the live daemon, HTTPVaultAPIClient.ListVault
+// was 2.58 s of a 300 s CPU profile (json.Unmarshal 3.60 s across the tick), the
+// largest steady-state term after the declared-wait reader.
+//
+// One cache per tick turns N downloads per vault into one. The keepalive job
+// resets it in a pre-step at the start of every tick, so a row list is never
+// served across ticks: freshness is bounded by one tick, the interval the
+// keep-alive decisions already assume.
+type keepaliveRowCache struct {
+	client keepaliveVaultRowLister
+
+	mu   sync.Mutex
+	rows map[string][]pkg.VaultAPIRow
+	errs map[string]error
+}
+
+func newKeepaliveRowCache(client keepaliveVaultRowLister) *keepaliveRowCache {
+	return &keepaliveRowCache{
+		client: client,
+		rows:   map[string][]pkg.VaultAPIRow{},
+		errs:   map[string]error{},
+	}
+}
+
+// Reset drops every cached list; called once at the start of each tick.
+func (c *keepaliveRowCache) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rows = map[string][]pkg.VaultAPIRow{}
+	c.errs = map[string]error{}
+}
+
+// ListVault returns the vault's rows for kind, listing the vault once per tick.
+//
+// A failed list is cached too: the procedures that need the same vault should
+// share the outage verdict rather than each paying the failing round trip.
+func (c *keepaliveRowCache) ListVault(
+	ctx context.Context,
+	kind, vault string,
+) ([]pkg.VaultAPIRow, error) {
+	key := kind + "\x00" + vault
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if rows, ok := c.rows[key]; ok {
+		return rows, nil
+	}
+	if err, ok := c.errs[key]; ok {
+		return nil, err
+	}
+	if c.client == nil {
+		return nil, pkg.ErrVaultAPIUnavailable
+	}
+	rows, err := c.client.ListVault(ctx, kind, vault)
+	if err != nil {
+		c.errs[key] = err
+		return nil, err
+	}
+	c.rows[key] = rows
+	return rows, nil
+}
+
+// Page delegates the per-record body read; only the list is cached.
+func (c *keepaliveRowCache) Page(
+	ctx context.Context,
+	kind, id, vault string,
+) (pkg.VaultAPIPage, error) {
+	if c.client == nil {
+		return pkg.VaultAPIPage{}, pkg.ErrVaultAPIUnavailable
+	}
+	return c.client.Page(ctx, kind, id, vault)
 }
