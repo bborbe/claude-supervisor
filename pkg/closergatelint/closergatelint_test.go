@@ -321,3 +321,33 @@ var _ = ginkgo.Describe("absent-card store probe", func() {
 		gomega.Expect(seen).To(gomega.HaveLen(3))
 	})
 })
+
+var _ = ginkgo.Describe("hooks.json wiring", func() {
+	ginkgo.It("pins the Stop hook to claude-wrapper closer-gate-lint", func() {
+		data, err := os.ReadFile(filepath.Join("..", "..", "hooks", "hooks.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var manifest struct {
+			Hooks map[string][]struct {
+				Hooks []struct {
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
+					Timeout int      `json:"timeout"`
+				} `json:"hooks"`
+			} `json:"hooks"`
+		}
+		gomega.Expect(json.Unmarshal(data, &manifest)).To(gomega.Succeed())
+		found := false
+		for _, group := range manifest.Hooks["Stop"] {
+			for _, hook := range group.Hooks {
+				if hook.Command == "claude-wrapper" && len(hook.Args) == 1 &&
+					hook.Args[0] == "closer-gate-lint" {
+					found = true
+					gomega.Expect(hook.Timeout).To(gomega.Equal(5))
+				}
+			}
+		}
+		gomega.Expect(found).To(gomega.BeTrue(),
+			"hooks.json must wire claude-wrapper closer-gate-lint on Stop")
+		gomega.Expect(string(data)).NotTo(gomega.ContainSubstring("closer-gate-lint" + ".py"))
+	})
+})

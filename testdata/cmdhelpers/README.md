@@ -142,6 +142,16 @@ deliberately — never to make a failing Go test pass.
   / registration-liveness manager matches, shared dedup keys, unreadable cap and board,
   missing tasks dir, vault-cli failure shapes, `--tasks-dir` roots, priority ranking and
   the argparse usage errors.
+- **`closer-gate-lint` (`capture_closer_gate_lint.py`, `closer_gate_lint.json`) — 120 fixture
+  rows, 28 cases, 2 retry sequences, exits {0, 2}.** Every committed fixture under
+  `scripts/tests/fixtures/closer-gate-lint/` runs under both the tab and the `sdk-cli`
+  (`CLAUDE_CODE_ENTRYPOINT`) environments; the cases pin the allow-list, the manager-owned
+  `pick` check, the unpollable-handle and absent-card probes (a deterministic injected
+  probe), the ownerless `🔴 BLOCKED` check and the paneless pane-only ask; the sequences
+  run through `Main` three times against one state dir to pin the bounded `blocked-retry`.
+  Each row pins exit, stderr and the record fields (`decision`, `reason`, `verb`,
+  `matched`, `closer`, `ends`, `class`, `phrase`); `ts` and `session_id` are excluded.
+
 ## Known, intentional deviations
 
 - **The usage line names the subcommand, not the script.** The Python printed
@@ -227,12 +237,3 @@ deliberately — never to make a failing Go test pass.
   files, stdin session map, operator-ask-card stub answer, manager-chain result or error,
   argv, stdout, stderr and exit code. The Go parity test injects the same chain and runs
   the same ask-card stub binary.
-- **`closer-gate-lint` (`capture_closer_gate_lint.py`, `closer_gate_lint.json`) — 120 fixture
-  rows, 28 cases, 2 retry sequences, exits {0, 2}.** Every committed fixture under
-  `scripts/tests/fixtures/closer-gate-lint/` runs under both the tab and the `sdk-cli`
-  (`CLAUDE_CODE_ENTRYPOINT`) environments; the cases pin the allow-list, the manager-owned
-  `pick` check, the unpollable-handle and absent-card probes (a deterministic injected
-  probe), the ownerless `🔴 BLOCKED` check and the paneless pane-only ask; the sequences
-  run through `Main` three times against one state dir to pin the bounded `blocked-retry`.
-  Each row pins exit, stderr and the record fields (`decision`, `reason`, `verb`,
-  `matched`, `closer`, `ends`, `class`, `phrase`); `ts` and `session_id` are excluded.

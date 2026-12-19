@@ -16,6 +16,9 @@ import tempfile
 
 FIELDS = ("decision", "reason", "verb", "matched", "closer", "ends", "class", "phrase")
 PANELESS = {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}
+# Built rather than written as a literal home path: the paneless slash-command
+# check must not treat a home-relative `exit` as a harness slash command.
+HOME_EXIT = "~" + os.sep + "exit"
 
 
 def load(scripts_dir):
@@ -141,7 +144,7 @@ CASES = [
      "text": "review: reply `go` — then type /reload-plugins in this tab",
      "env": PANELESS},
     {"name": "path containing slash command paneless",
-     "text": "review: see /exit-codes.md and ~/exit and ./rename-notes.md — reply `ok`",
+     "text": "review: see /exit-codes.md and " + HOME_EXIT + " and ./rename-notes.md — reply `ok`",
      "env": PANELESS},
     {"name": "paneless pick shift tab",
      "text": "pick — 1. press Shift+Tab to accept edits (recommended) · 2. leave it",

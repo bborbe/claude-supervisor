@@ -246,7 +246,7 @@
         "reason": "unpollable-handle",
         "verb": "review"
       },
-      "stderr": "closer-gate-lint: the closer names card handle `7e55adaf`, which is not a full 32-hex store item id \u2014 `attention-ask.py poll` refuses it, so nobody can answer this gate through the store. Replace it with the full id from the post's `ITEM_ID:` line, then end the turn.\n",
+      "stderr": "closer-gate-lint: the closer names card handle `7e55adaf`, which is not a full 32-hex store item id \u2014 `attention-ask poll` refuses it, so nobody can answer this gate through the store. Replace it with the full id from the post's `ITEM_ID:` line, then end the turn.\n",
       "text": "review: dismiss card `7e55adaf` \u2014 reply `ok`"
     },
     {
@@ -265,7 +265,7 @@
         "reason": "unpollable-handle",
         "verb": "you run"
       },
-      "stderr": "closer-gate-lint: the closer names card handle `7e55adaf`, which is not a full 32-hex store item id \u2014 `attention-ask.py poll` refuses it, so nobody can answer this gate through the store. Replace it with the full id from the post's `ITEM_ID:` line, then end the turn.\n",
+      "stderr": "closer-gate-lint: the closer names card handle `7e55adaf`, which is not a full 32-hex store item id \u2014 `attention-ask poll` refuses it, so nobody can answer this gate through the store. Replace it with the full id from the post's `ITEM_ID:` line, then end the turn.\n",
       "text": "you run: python3 attention-ask.py poll 7e55adaf"
     },
     {
@@ -303,7 +303,7 @@
         "reason": "absent-card",
         "verb": null
       },
-      "stderr": "closer-gate-lint: the closer names card `7e55adaf7e55adaf7e55adaf7e55adaf`, which the attention store does not hold. An operator answering that id has nothing to answer, so the gate never reaches anyone. Post the ask with `attention-ask.py post`, name the `ITEM_ID:` it prints, then end the turn.\n",
+      "stderr": "closer-gate-lint: the closer names card `7e55adaf7e55adaf7e55adaf7e55adaf`, which the attention store does not hold. An operator answering that id has nothing to answer, so the gate never reaches anyone. Post the ask with `attention-ask post`, name the `ITEM_ID:` it prints, then end the turn.\n",
       "text": "review: card 7e55adaf7e55adaf7e55adaf7e55adaf \u2014 reply `seen`"
     },
     {

@@ -60,7 +60,7 @@ const RetryReason = "blocked-retry"
 // StoreProbeEnv set to `off` disables the absent-card store probe.
 const StoreProbeEnv = "SUPERVISOR_CLOSER_GATE_LINT_STORE"
 
-// StoreItemIDLen is `attention-ask.py`'s `STORE_ITEM_ID_LEN` — the only length
+// StoreItemIDLen is `attention-ask`'s `STORE_ITEM_ID_LEN` — the only length
 // `poll` addresses.
 const StoreItemIDLen = 32
 
@@ -817,7 +817,7 @@ func absentCardMessage(handles []string) string {
 	}
 	return fmt.Sprintf("closer-gate-lint: the closer names card %s, which the attention store "+
 		"does not hold. An operator answering that id has nothing to answer, so the gate "+
-		"never reaches anyone. Post the ask with `attention-ask.py post`, name the `ITEM_ID:` "+
+		"never reaches anyone. Post the ask with `attention-ask post`, name the `ITEM_ID:` "+
 		"it prints, then end the turn.\n", strings.Join(named, ", "))
 }
 
@@ -840,7 +840,7 @@ func handleMessage(handles []string) string {
 		named[index] = "`" + handle + "`"
 	}
 	return fmt.Sprintf("closer-gate-lint: the closer names card handle %s, which is not a full "+
-		"%d-hex store item id — `attention-ask.py poll` refuses it, so nobody can answer "+
+		"%d-hex store item id — `attention-ask poll` refuses it, so nobody can answer "+
 		"this gate through the store. Replace it with the full id from the post's `ITEM_ID:` "+
 		"line, then end the turn.\n", strings.Join(named, ", "), StoreItemIDLen)
 }
