@@ -165,6 +165,12 @@ classifies `parked` exactly as the Python classifier did with `--no-pane`. A sou
 fails yields `claude_fleet_rows_census_ok 0` and no `claude_fleet_rows` samples. A branch
 outside the classifier's vocabulary is an error, never a quiet zero.
 
+The source also applies the Python classifier's stale-id namesake rule: a row whose recorded
+session reads `ABSENT` or `none` is `LIVE` when a live session carries the row's page name
+(`LiveSessionNames` — raw, glyph-stripped and manager-name forms, the port of
+`live_session_names()`), so a dead declared `claude_session_id` no longer makes the row read
+`absent` while a live session of that name runs.
+
 ## Difference from the manager census
 
 [`docs/manager-census.md`](manager-census.md) is a different census. It classifies *managers* into
@@ -182,10 +188,6 @@ pushgateway every minute. Neither replaces the other.
   the display had been idle for five minutes, because a launchd process could not read `~/Documents`
   with the screen off. The daemon runs as the operator's own uid, so the skip is unnecessary; if that
   is wrong, the 24 h push-gap reading is the detector.
-- A row whose recorded session id is dead but whose page name matches a live session counts `absent`
-  under the Go source; the retired Python classifier promoted that row to `live` (the stale-id
-  namesake rule). Pre-existing in the Go source, tracked in
-  [[Promote an Absent Flagged Row to Live When Its Page Name Matches a Live Session]].
 - The log line's stats block reports only the counters the Go tick has. The Python's
   `files=`/`vaults_unread=`/`vaults_warned=` are ripgrep-specific and are absent; the frozen
   `… | tok 15m manager=<n> worker=<n> | fleet <note>` tail is unchanged, and that tail is what

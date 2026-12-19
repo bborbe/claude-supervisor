@@ -52,9 +52,9 @@
     "vault": "fixture-tasks",
     "kind": "goal",
     "name": "Goal Progressing",
-    "expected_state": "already-live",
+    "expected_state": "not-absent",
     "expected_decision": "held",
-    "note": "a live manager session covers the goal, held already-live through the chain probe"
+    "note": "a live manager session covers the goal. The namesake rule promotes the sessionless row to LIVE (a live session's tab name `⚙ Goal Progressing` glyph-strips to the goal's page name), so the tick holds it not-absent like Task Progressing. Re-derived 2026-12-19 from a Python-classifier run on this fixture: `scripts/flagged-rows.py --json --no-pane` prints Goal Progressing liveness=LIVE branch=skip; the previous already-live/hold came from the chain probe before the namesake rule was ported."
   },
   {
     "vault": "fixture-tasks",
