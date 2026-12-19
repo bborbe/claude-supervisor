@@ -19,6 +19,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/regressionsweep"
@@ -90,10 +91,6 @@ func (f *fixtureVaultAPI) rows(kind string) ([]pkg.VaultAPIRow, error) {
 			value := createdDate
 			row.CreatedDate = &value
 		}
-		if match := regexp.MustCompile(`(?m)^blocked_by:[ \t]+(.+)$`).FindStringSubmatch(fm); match != nil {
-			row.BlockedByScalar = true
-			row.BlockedByRaw = strings.TrimSpace(match[1])
-		}
 		out = append(out, row)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
@@ -114,7 +111,8 @@ func (f *fixtureVaultAPI) Page(
 	}
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	fm, body := fixtureSplit(text)
-	page := pkg.VaultAPIPage{Body: body}
+	page := pkg.VaultAPIPage{Body: body, Frontmatter: map[string]any{}}
+	_ = yaml.Unmarshal([]byte(fm), &page.Frontmatter)
 	if kind == "topic" {
 		page.Members = fixtureMembers(body)
 	}
@@ -397,22 +395,21 @@ var _ = Describe("regressionsweep", func() {
 			args := []string{"--topic", "T", "--vault", vault, "--out", outPath, "--history-dir", history}
 			var out, errOut bytes.Buffer
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
-			Expect(os.WriteFile(filepath.Join(tasksDir, "A.md"), []byte(
-				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
-			), 0o644)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(tasksDir, "C.md"), []byte(
-				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
-			), 0o644)).To(Succeed())
+			for _, name := range []string{"A", "C", "D", "E"} {
+				Expect(os.WriteFile(filepath.Join(tasksDir, name+".md"), []byte(
+					"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
+				), 0o644)).To(Succeed())
+			}
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
 			Expect(os.WriteFile(filepath.Join(tasksDir, "R.md"), []byte(
-				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[C]]'\nblocked_by: '[[A]]'\n---\nRepair.\n",
+				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[C]]'\nblocked_by: '[[A]] [[D]]'\nrelated: '[[E]]'\n---\nRepair.\n",
 			), 0o644)).To(Succeed())
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
 			written, err := os.ReadFile(outPath)
 			Expect(err).NotTo(HaveOccurred())
 			var reading map[string]any
 			Expect(json.Unmarshal(written, &reading)).To(Succeed())
-			Expect(reading["caught"]).To(Equal([]any{"A", "C"}))
+			Expect(reading["caught"]).To(Equal([]any{"A", "C", "D", "E"}))
 		})
 	})
 })

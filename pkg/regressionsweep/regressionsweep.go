@@ -43,7 +43,7 @@ var (
 )
 
 var (
-	wikilinkRE      = regexp.MustCompile(`\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]`)
+	wikilinkRE      = regexp.MustCompile(`\[\[([^\[\]|#]+)(?:[#|][^\]]*)?\]\]`)
 	metricHeadingRE = regexp.MustCompile(`(?i)^#{1,6}\s+regression metric\s*$`)
 	fenceOpenRE     = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
 	sectionHeading  = regexp.MustCompile(`^(#{1,6})\s+\S`)
@@ -312,12 +312,12 @@ func findTasksDir(vault, override string) (string, error) {
 }
 
 // linkedPage is one linked task as the repair-target scan reads it: the page's
-// body, the frontmatter wikilink targets the row carries, and its filed date.
+// body, its frontmatter map, and its filed date.
 type linkedPage struct {
-	stem    string
-	body    string
-	links   []string
-	created string
+	stem        string
+	body        string
+	frontmatter map[string]any
+	created     string
 }
 
 func repairTargets(pages []linkedPage) map[string]string {
@@ -334,8 +334,8 @@ func repairTargets(pages []linkedPage) map[string]string {
 		for _, m := range wikilinkRE.FindAllStringSubmatch(page.body, -1) {
 			add(LinkName(m[1]))
 		}
-		for _, name := range goalsdeclaration.GoalNamesFromEntries(page.links) {
-			add(LinkName(name))
+		for _, m := range wikilinkRE.FindAllStringSubmatch(fmt.Sprint(page.frontmatter), -1) {
+			add(LinkName(m[1]))
 		}
 	}
 	return out
@@ -372,7 +372,7 @@ func nowISO(now time.Time) string {
 // taskRowFields is the projection the sweep reads off the task list.
 var taskRowFields = []string{
 	"id", "title", "path", "vault", "status", "goals", "created_date",
-	"topics", "blocked_by", "blocked_by_scalar", "blocked_by_raw",
+	"topics", "blocked_by",
 }
 
 // sweep reads the topic and its linked tasks through vault-api and computes the
@@ -467,11 +467,7 @@ func sweep(
 		} else if created >= since {
 			filed++
 		}
-		links := append([]string{}, row.Goals...)
-		links = append(links, row.Topics...)
-		links = append(links, row.BlockedBy...)
-		links = append(links, row.BlockedByRaw)
-		pages = append(pages, linkedPage{stem: stem, body: page.Body, links: links, created: created})
+		pages = append(pages, linkedPage{stem: stem, body: page.Body, frontmatter: page.Frontmatter, created: created})
 	}
 	if len(flags) == 0 {
 		return nil, nil, nil, nil, &SweepError{

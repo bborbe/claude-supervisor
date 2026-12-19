@@ -42,17 +42,19 @@ var regressionFixtureFrontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
 var regressionFixtureGoalsSection = regexp.MustCompile(`(?ms)^## Goals\s*\n(.*?)(?:\n## |\n# |\z)`)
 var regressionFixtureGoalsItem = regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`)
 
-func regressionFixtureParse(text string) (regressionFixtureFM, string) {
+func regressionFixtureParse(text string) (regressionFixtureFM, map[string]any, string) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	match := regressionFixtureFrontmatterRe.FindStringSubmatchIndex(text)
 	if match == nil {
-		return regressionFixtureFM{}, text
+		return regressionFixtureFM{}, nil, text
 	}
 	var fm regressionFixtureFM
+	frontmatter := map[string]any{}
 	if yaml.Unmarshal([]byte(text[match[2]:match[3]]), &fm) != nil {
-		return regressionFixtureFM{}, text[match[1]:]
+		return regressionFixtureFM{}, nil, text[match[1]:]
 	}
-	return fm, text[match[1]:]
+	_ = yaml.Unmarshal([]byte(text[match[2]:match[3]]), &frontmatter)
+	return fm, frontmatter, text[match[1]:]
 }
 
 func (f *regressionFixtureVaultAPI) ListAll(
@@ -78,8 +80,8 @@ func (f *regressionFixtureVaultAPI) Page(
 	if err != nil {
 		return pkg.VaultAPIPage{}, nil
 	}
-	fm, body := regressionFixtureParse(string(raw))
-	page := pkg.VaultAPIPage{Body: body, Created: fm.Created}
+	fm, frontmatter, body := regressionFixtureParse(string(raw))
+	page := pkg.VaultAPIPage{Body: body, Created: fm.Created, Frontmatter: frontmatter}
 	if kind == "topic" {
 		page.Members = []string{}
 		if match := regressionFixtureGoalsSection.FindStringSubmatch(body); match != nil {
@@ -114,7 +116,7 @@ func (f *regressionFixtureVaultAPI) rows(kind string) []pkg.VaultAPIRow {
 			if readErr != nil {
 				continue
 			}
-			fm, _ := regressionFixtureParse(string(raw))
+			fm, _, _ := regressionFixtureParse(string(raw))
 			stem := strings.TrimSuffix(entry.Name(), ".md")
 			row := pkg.VaultAPIRow{
 				ID: stem, Title: stem, Path: folder + "/" + entry.Name(), Vault: vault,
