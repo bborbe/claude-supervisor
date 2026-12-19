@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.552.0
 
 - feat: port `attention-ask post`'s manager-menu guard to Go (slice 2c of 6) — the menu guard, its manager-owned action classifier, the manager-arm selector, and manager-decline/settleable classification
 - feat: **`wait-reprobe` is ported to Go (`pkg/waitreprobe` + `claude-wrapper wait-reprobe`) — the round's re-probe of declared waits whose observable is a PR (Cluster F slice).** `ReadWaits` reads `claude-wrapper declared-wait --detail-json` (refusing a non-list body, a non-object element or a non-zero reader), `Reprobe` joins each declaration to `pkg/observablereprobe` (no repo resolver: a bare `PR #N` stays `unprobeable`; the wait state `declared`/`expired` is carried, not flattened), `RenderBlock` renders the `REPROBED` block with verdict counts over `declared` rows only and the `→ re-drive` marker only on a `declared · resumed` row, and `Run` is the `render` CLI (exit 0/2; argparse-shaped usage errors). Parity: `pkg/waitreprobe/testdata/wait_reprobe_golden.jsonl` (18 rows — 9 reprobe/render_block pairs + 9 render_block cases) and `wait_reprobe_cli.json` (8 CLI cases), captured from `scripts/wait-reprobe.py` before the change; falsification control: dropping the `wait == "declared"` guard in `IsRedrivable` fails `expired-resumed-not-marked`. Change set: `pkg/waitreprobe/`, `main_subcmd_wait_reprobe.go`, `main_subcmd_wait_reprobe_test.go`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
