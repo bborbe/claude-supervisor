@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.561.0
+## Unreleased
 
 - chore: **`scripts/transport-read-check.py` and `scripts/tests/test_transport_reads.py` are deleted — `claude-wrapper transport-read-walk` (`pkg/transportreadwalk`, `main_subcmd_transport_read_walk.go:20`) is the Go home.** At `origin/master` `059480efb8` the script had no production Python importer and no `commands/`/`agents/`/`hooks/` reference; the SC3 probes return 0 lines beside positive controls (`answered-attribution.py` prints `scripts/pod-attention.py:90`; `gate-answer-check.py` prints `agents/gate-answerer.md`). Change set: `scripts/transport-read-check.py` (deleted), `scripts/tests/test_transport_reads.py` (deleted), `CHANGELOG.md`. Task: 22bf9426-ccc5-45ef-8632-2bad67b3498a
 
