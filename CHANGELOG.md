@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.554.0
 
 - feat: port `attention-ask post`'s manager-menu guard to Go (slice 2c of 6) — the menu guard, its manager-owned action classifier, the manager-arm selector, and manager-decline/settleable classification
 
