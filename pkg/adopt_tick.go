@@ -69,9 +69,9 @@ func (t *AdoptTick) Run(ctx context.Context) (AdoptResult, error) {
 	// round and every stranded worker is re-adopted every tick, rewriting the
 	// store each time.
 	live[t.Self] = true
-	rows, err := t.Ledger.Rows(ctx)
+	rows, err := t.adoptRows(ctx)
 	if err != nil {
-		return result, errors.Wrap(ctx, err, "read ledger rows")
+		return result, err
 	}
 	for exited, workers := range strandedWorkers(rows, live) {
 		if err := t.adoptManager(ctx, exited, workers, live, &result); err != nil {
@@ -79,6 +79,24 @@ func (t *AdoptTick) Run(ctx context.Context) (AdoptResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// adoptRows reads the ledger rows the adopt decision needs, taking the narrow
+// projection when the reader serves it and falling back to the full rows for a
+// reader that does not.
+func (t *AdoptTick) adoptRows(ctx context.Context) ([]LedgerAdoptRow, error) {
+	if reader, ok := t.Ledger.(LedgerAdoptReader); ok {
+		rows, err := reader.AdoptRows(ctx)
+		if err != nil {
+			return nil, errors.Wrap(ctx, err, "read ledger rows")
+		}
+		return rows, nil
+	}
+	rows, err := t.Ledger.Rows(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read ledger rows")
+	}
+	return adoptRowsFromLedgerRows(rows), nil
 }
 
 // liveSet is the set of live session ids.
@@ -176,7 +194,7 @@ func (t *AdoptTick) adoptWorker(
 // must be a manager (`Role == "manager"`) and must not be live. A wrong spawner
 // field reads as empty, which is treated as "no spawner" and skipped — never as
 // a reason to adopt.
-func strandedWorkers(rows []LedgerRow, live map[string]bool) map[string][]string {
+func strandedWorkers(rows []LedgerAdoptRow, live map[string]bool) map[string][]string {
 	// One pass builds the manager set, so the worker loop stays O(rows) rather
 	// than rescanning the ledger per candidate.
 	managers := make(map[string]bool, len(rows))

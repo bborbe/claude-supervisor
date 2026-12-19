@@ -143,6 +143,10 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 		byName[name] = row
 	}
 	sort.Strings(names)
+	// One listing of the transcript tree for the whole round, built on the first
+	// candidate: the glob path listed every project folder once per candidate
+	// session (measured 2026-12-19: 1.01 s of a 300 s CPU profile).
+	var transcripts map[string][]string
 	for _, task := range names {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return DecisionParkReadings{
@@ -167,7 +171,10 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 		}
 
 		readings.Candidates++
-		turn, turnOK := d.lastTurn(ctx, sid)
+		if transcripts == nil {
+			transcripts = d.transcriptIndex()
+		}
+		turn, turnOK := d.lastTurn(ctx, sid, transcripts)
 		approved := decisionParkApprovalCleared(ctx, row.ApprovedAt, row.ReapprovedAt, turn, turnOK)
 		blocked := d.blockedByCleared(ctx, decisionParkBlockedByRow(row.BlockedBy), byName, turn, turnOK)
 
@@ -241,17 +248,15 @@ func (d *DecisionParkDecider) spent(task string) int {
 // instant. Never the file mtime: `who-needs-me.py:session_transcript_age` reads
 // mtime and says the two answer different questions on purpose. `ok` is false when
 // no transcript can be read, which the callers read as "cannot compare".
-func (d *DecisionParkDecider) lastTurn(ctx context.Context, sid string) (time.Time, bool) {
-	dir := d.TranscriptDir
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return time.Time{}, false
-		}
-		dir = filepath.Join(home, ".claude", "projects")
-	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*", sid+".jsonl"))
-	for _, path := range matches {
+//
+// transcripts is the round's one index of the projects tree (see transcriptIndex);
+// it holds every match filepath.Glob would have returned for sid, in the same order.
+func (d *DecisionParkDecider) lastTurn(
+	ctx context.Context,
+	sid string,
+	transcripts map[string][]string,
+) (time.Time, bool) {
+	for _, path := range transcripts[sid] {
 		lines, ok := decisionParkTailLines(path)
 		if !ok {
 			return time.Time{}, false
@@ -277,6 +282,49 @@ func (d *DecisionParkDecider) lastTurn(ctx context.Context, sid string) (time.Ti
 		}
 	}
 	return time.Time{}, false
+}
+
+// transcriptIndex lists the transcript projects directory once: session id →
+// every `<sid>.jsonl` under a non-dot project entry, in the order filepath.Glob
+// returns them.
+//
+// The glob path read the projects directory once per candidate session. A listing
+// that fails answers an empty index, which reads as no transcript — the same as a
+// glob that matched nothing.
+func (d *DecisionParkDecider) transcriptIndex() map[string][]string {
+	index := map[string][]string{}
+	dir := d.TranscriptDir
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return index
+		}
+		dir = filepath.Join(home, ".claude", "projects")
+	}
+	projects, err := os.ReadDir(dir)
+	if err != nil {
+		return index
+	}
+	for _, project := range projects {
+		// filepath.Glob's `*` skips dot-names; match it exactly.
+		if strings.HasPrefix(project.Name(), ".") {
+			continue
+		}
+		projectDir := filepath.Join(dir, project.Name())
+		files, err := os.ReadDir(projectDir)
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			name := file.Name()
+			if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			sid := strings.TrimSuffix(name, ".jsonl")
+			index[sid] = append(index[sid], filepath.Join(projectDir, name))
+		}
+	}
+	return index
 }
 
 // decisionParkTailLines reads the last 8192 bytes of a transcript and returns its
