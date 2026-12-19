@@ -11,13 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/reapline"
 )
 
@@ -26,10 +25,21 @@ const (
 )
 
 var (
-	frontmatterRE = regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`)
-	terminalSet   = map[string]bool{"completed": true, "aborted": true}
-	verdictWords  = map[int]string{0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
+	terminalSet  = map[string]bool{"completed": true, "aborted": true}
+	verdictWords = map[int]string{0: "LIVE", 1: "ABSENT", 2: "UNKNOWN", 3: "AMBIGUOUS", 4: "MALFORMED"}
 )
+
+// VaultAPI is the vault-api surface the subject scan reads through: the goal
+// and topic rows, and a page's legacy manager_session_id when the row carries
+// no claude_session_id. HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
+
+// subjectRowFields is the projection the subject scan reads off the goal and
+// topic lists.
+var subjectRowFields = []string{"id", "title", "path", "vault", "status", "claude_session_id"}
 
 type Runner interface {
 	Run(ctx context.Context, argv []string) (rc int, stdout, stderr string, err error)
@@ -61,6 +71,11 @@ type Deps struct {
 	VaultCLICmd  []string
 	LivenessCmd  []string
 	AttentionCmd []string
+	// VaultAPI reads the goal and topic rows; nil uses the local index.
+	VaultAPI VaultAPI
+	// Vaults resolves a --vault-root path to its configured vault name; nil uses
+	// the local index's vault list.
+	Vaults pkg.VaultLister
 }
 
 func DefaultDeps() Deps {
@@ -68,12 +83,15 @@ func DefaultDeps() Deps {
 	if wrapper == "" {
 		wrapper = "claude-wrapper"
 	}
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	return Deps{
 		Runner:       ExecRunner{},
 		Now:          time.Now,
 		VaultCLICmd:  []string{"vault-cli"},
 		LivenessCmd:  []string{wrapper, "liveness-oracle"},
 		AttentionCmd: []string{wrapper, "attention-ask"},
+		VaultAPI:     client,
+		Vaults:       pkg.NewVaultAPILister(client),
 	}
 }
 
@@ -97,20 +115,6 @@ type Row struct {
 	Roster   *string
 }
 
-func frontmatter(text string) string {
-	if match := frontmatterRE.FindStringSubmatch(text); len(match) == 2 {
-		return match[1]
-	}
-	return ""
-}
-func field(block, key string) string {
-	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`)
-	match := re.FindStringSubmatch(block)
-	if len(match) != 2 {
-		return ""
-	}
-	return strings.Trim(strings.Trim(strings.TrimSpace(match[1]), `"`), `'`)
-}
 func expandUser(raw string) string {
 	if raw == "~" || strings.HasPrefix(raw, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -231,94 +235,127 @@ func RootsFromArgs(rawRoots []string, errOut *strings.Builder) ([]Root, bool) {
 	return out, true
 }
 
-type unreadablePage struct {
-	name  string
-	path  string
-	error string
+// rootPathOf returns the vault root a Root names: the parent of its goals or
+// topics directory.
+func rootPathOf(vault Root) string {
+	if vault.GoalsDir != "" {
+		return filepath.Dir(vault.GoalsDir)
+	}
+	if vault.TopicsDir != "" {
+		return filepath.Dir(vault.TopicsDir)
+	}
+	return ""
 }
 
-func pageRows(directory string) ([]struct{ name, block, path string }, []unreadablePage, bool) {
-	if directory == "" {
-		return nil, nil, true
-	}
-	if _, err := os.Stat(directory); err != nil {
-		return nil, nil, true
-	}
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return nil, nil, false
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".md") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-	var rows []struct{ name, block, path string }
-	var unreadable []unreadablePage
-	for _, name := range names {
-		path := filepath.Join(directory, name)
-		raw, err := os.ReadFile(path)
-		if err == nil {
-			text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-			text = strings.ReplaceAll(text, "\r", "\n")
-			if !utf8.ValidString(text) {
-				err = fmt.Errorf("invalid utf-8")
-			}
-			raw = []byte(text)
-		}
-		if err != nil {
-			unreadable = append(unreadable, unreadablePage{
-				name: strings.TrimSuffix(name, ".md"), path: path, error: err.Error(),
-			})
-			continue
-		}
-		if block := frontmatter(string(raw)); block != "" {
-			rows = append(rows, struct{ name, block, path string }{
-				name: strings.TrimSuffix(name, ".md"), block: block, path: path,
-			})
-		}
-	}
-	return rows, unreadable, true
-}
-func managerID(block string) (string, string) {
-	for _, key := range []string{"claude_session_id", "manager_session_id"} {
-		if value := field(block, key); value != "" {
-			return value, key
-		}
+// managerIDRow reads the subject row's manager session: the page's recorded
+// claude_session_id, as vault-api serves it.
+func managerIDRow(row pkg.VaultAPIRow) (string, string) {
+	if value := strings.TrimSpace(row.SessionID); value != "" {
+		return value, "claude_session_id"
 	}
 	return "", ""
 }
-func Subjects(roots []Root, errOut *strings.Builder) ([]Row, bool) {
+
+// stemFromPath is the page title a vault-api row's path names.
+func stemFromPath(path string) string {
+	base := filepath.Base(filepath.FromSlash(path))
+	return strings.TrimSuffix(base, ".md")
+}
+
+// Subjects returns every terminal goal or topic row under roots, read through
+// vault-api. A vault-api outage returns ok=false — never an empty subject set,
+// which would read as "nothing to reap".
+func Subjects(
+	ctx context.Context,
+	deps Deps,
+	roots []Root,
+	errOut *strings.Builder,
+) ([]Row, bool) {
+	client := deps.VaultAPI
+	if client == nil {
+		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	}
+	lister := deps.Vaults
+	if lister == nil {
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+	}
+	rowsByKind := map[string][]pkg.VaultAPIRow{}
+	for _, kind := range []string{"goal", "topic"} {
+		rows, err := client.ListFields(ctx, kind, subjectRowFields)
+		if err != nil {
+			fmt.Fprintf(errOut, "UNKNOWN — vault-api list %s failed: %v\n", kind, err)
+			return nil, false
+		}
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
+		rowsByKind[kind] = rows
+	}
 	var out []Row
 	for _, vault := range roots {
+		rootPath := rootPathOf(vault)
+		vaultConfig, err := pkg.VaultForPath(ctx, lister, rootPath)
+		if err != nil {
+			fmt.Fprintf(errOut, "UNKNOWN — %v\n", err)
+			return nil, false
+		}
 		for _, pair := range [][2]string{{"goal", vault.GoalsDir}, {"topic", vault.TopicsDir}} {
 			kind, dir := pair[0], pair[1]
-			rows, unreadable, ok := pageRows(dir)
-			if !ok {
-				return nil, false
+			if dir == "" {
+				continue
 			}
-			for _, bad := range unreadable {
-				out = append(out, Row{
-					Vault: vault.Name, Kind: kind, Subject: bad.name, Path: bad.path,
-					Verdict: "unknown", Reason: "page unreadable: " + bad.error,
-				})
-			}
-			for _, row := range rows {
-				status := strings.ToLower(field(row.block, "status"))
+			dirRel := filepath.ToSlash(filepath.Clean(filepath.Base(dir)))
+			for _, row := range rowsByKind[kind] {
+				if row.Vault != vaultConfig.Name {
+					continue
+				}
+				rowDir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(row.Path))))
+				if rowDir != dirRel {
+					continue
+				}
+				status := strings.ToLower(strings.TrimSpace(row.Status))
 				if !terminalSet[status] {
 					continue
 				}
-				session, fieldName := managerID(row.block)
+				session, fieldName, sessionErr := subjectSession(ctx, client, kind, row, vaultConfig.Name)
+				if sessionErr != nil {
+					fmt.Fprintf(errOut, "UNKNOWN — vault-api page %s/%s failed: %v\n", kind, row.ID, sessionErr)
+					return nil, false
+				}
 				out = append(out, Row{
-					Vault: vault.Name, Kind: kind, Subject: row.name, Path: row.path,
-					Status: status, Session: session, Field: fieldName,
+					Vault:   vault.Name,
+					Kind:    kind,
+					Subject: stemFromPath(row.Path),
+					Path:    filepath.Join(rootPath, filepath.FromSlash(row.Path)),
+					Status:  status,
+					Session: session,
+					Field:   fieldName,
 				})
 			}
 		}
 	}
 	return out, true
+}
+
+// subjectSession returns the subject's recorded manager session: the row's
+// claude_session_id, else the page's legacy manager_session_id read through the
+// record endpoint.
+func subjectSession(
+	ctx context.Context,
+	client VaultAPI,
+	kind string,
+	row pkg.VaultAPIRow,
+	vaultName string,
+) (string, string, error) {
+	if session, fieldName := managerIDRow(row); session != "" {
+		return session, fieldName, nil
+	}
+	page, err := client.Page(ctx, kind, row.ID, vaultName)
+	if err != nil {
+		return "", "", err
+	}
+	if value := strings.TrimSpace(page.ManagerSessionID); value != "" {
+		return value, "manager_session_id", nil
+	}
+	return "", "", nil
 }
 func probe(ctx context.Context, deps Deps, session, endpoint, registryDir string) (int, bool) {
 	argv := append(append([]string{}, deps.LivenessCmd...), "--check", session)

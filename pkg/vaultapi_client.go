@@ -381,6 +381,12 @@ type VaultAPIPage struct {
 	// so they do not reach into the untyped Frontmatter map. Empty when the page
 	// carries none.
 	Created string `json:"-"`
+	// ManagerSessionID is the record's legacy `manager_session_id:` frontmatter
+	// value — the session a goal or topic manager was recorded under before the
+	// projection carried `claude_session_id`. The subject-reap scan falls back to
+	// it when the row's SessionID is empty, so it reads the typed field here
+	// instead of the untyped Frontmatter map. Empty when the page carries none.
+	ManagerSessionID string `json:"-"`
 }
 
 // VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
@@ -919,21 +925,23 @@ func (c HTTPVaultAPIClient) Page(
 	}
 	var typed struct {
 		Fm struct {
-			CardID  string          `json:"card_id"`
-			Running json.RawMessage `json:"running"`
-			Created json.RawMessage `json:"created"`
+			CardID           string          `json:"card_id"`
+			Running          json.RawMessage `json:"running"`
+			Created          json.RawMessage `json:"created"`
+			ManagerSessionID json.RawMessage `json:"manager_session_id"`
 		} `json:"frontmatter"`
 	}
 	if err := json.Unmarshal(raw, &typed); err != nil {
 		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page frontmatter")
 	}
 	return VaultAPIPage{
-		Frontmatter: payload.Fm,
-		Body:        payload.Body,
-		Members:     payload.Members,
-		CardID:      typed.Fm.CardID,
-		Running:     decodePageRunning(typed.Fm.Running),
-		Created:     decodePageString(typed.Fm.Created),
+		Frontmatter:      payload.Fm,
+		Body:             payload.Body,
+		Members:          payload.Members,
+		CardID:           typed.Fm.CardID,
+		Running:          decodePageRunning(typed.Fm.Running),
+		Created:          decodePageString(typed.Fm.Created),
+		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
 	}, nil
 }
 
