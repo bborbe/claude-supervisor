@@ -203,13 +203,17 @@ func runProbesRow(t *testing.T, row probesRow) {
 			}
 			return row.Stdout, true
 		}}
-		attentionAsk := ""
-		if len(row.Argv) > 0 {
+		attentionAsk := "/opt/attention-ask"
+		if len(row.Argv) > 0 && row.Argv[0] != "<ASK_BIN>" {
 			attentionAsk = row.Argv[0]
 		}
+		wantArgv := append([]string(nil), row.Argv...)
+		if len(wantArgv) > 0 && wantArgv[0] == "<ASK_BIN>" {
+			wantArgv[0] = attentionAsk
+		}
 		got := Notify(deps, attentionAsk, row.DedupKey, row.Payload, row.Options, row.Context)
-		if !reflect.DeepEqual(captured, row.Argv) {
-			t.Fatalf("argv = %v, want %v", captured, row.Argv)
+		if !reflect.DeepEqual(captured, wantArgv) {
+			t.Fatalf("argv = %v, want %v", captured, wantArgv)
 		}
 		if got != want {
 			t.Fatalf("Notify = %q, want %q", got, want)

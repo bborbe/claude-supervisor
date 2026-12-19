@@ -155,11 +155,15 @@ for name, result, dedup, payload, options, context in NOTIFY_CASES:
     fake = result if isinstance(result, FakeRun) else FakeRun(result)
     got = with_fake_run(
         fake, lambda: k.notify(dedup, payload, options, context))
+    argv = fake.calls[0] if fake.calls else None
+    if argv:
+        # The attention-ask binary path is machine-specific: record it as a placeholder.
+        argv = ["<ASK_BIN>"] + argv[1:]
     emit({"fn": "notify", "name": name, "dedup_key": dedup, "payload": payload,
           "options": options, "context": context,
           "stdout": fake.result.stdout if fake.result else "",
           "error": fake.exc is not None,
-          "argv": fake.calls[0] if fake.calls else None, "want": got})
+          "argv": argv, "want": got})
 
 # --- cadence --------------------------------------------------------------
 CADENCE_CASES = [
