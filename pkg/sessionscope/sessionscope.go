@@ -10,11 +10,7 @@ package sessionscope
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -29,9 +25,7 @@ import (
 
 const (
 	fleetBranch        = "fleet"
-	taskHeadBytes      = 1200
 	keeperTTL          = 60 * time.Second
-	vaultCLITimeout    = 10 * time.Second
 	probeTasksFolder   = "25 Tasks"
 	probeGoalsFolder   = "24 Goals"
 	probeTopicsFolder  = "23 Topics"
@@ -50,9 +44,6 @@ var (
 	probeGoals  = []string{probeGoalsFolder, probeGoalsLegacy, probeGoalsShort}
 	probeTopics = []string{probeTopicsFolder, probeTopicsLegacy}
 
-	uuidPattern  = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
-	claudeStamp  = regexp.MustCompile(`(?m)^claude_session_id:\s*["']?(` + uuidPattern + `)`)
-	sessionEntry = regexp.MustCompile(`(?m)^\s*-\s+session_id:\s*["']?(` + uuidPattern + `)`)
 	wikilink     = regexp.MustCompile(`\[\[([^\]|#]+)`)
 	tasksHeading = regexp.MustCompile(`(?m)^# Tasks\s*$`)
 	nextHeading  = regexp.MustCompile(`(?m)^# `)
@@ -288,11 +279,22 @@ func (s *Scope) taskTopics(root string, entry *Entry) []string {
 	return []string{topic}
 }
 
+// VaultAPI is the vault-api surface the scope reads through: task, goal and
+// topic rows, and a goal or topic page's body and declared members.
+// HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
+
 // LoadOptions carries the overrides a fixture or caller may supply to Load.
+// VaultAPI and Vaults default to the local index when nil.
 type LoadOptions struct {
 	Probes     pkg.OwnershipProbes
 	Ownership  *pkg.Ownership
 	VaultsRoot string
+	VaultAPI   VaultAPI
+	Vaults     pkg.VaultLister
 }
 
 // Load builds the Scope for selfID, or one whose Reason says why it could not.
@@ -309,11 +311,22 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 	if selfID == "" {
 		return empty(noSelfReason)
 	}
-	dirs, reason := vaultDirs(ctx, vaultPaths, opts.VaultsRoot)
+	client := opts.VaultAPI
+	if client == nil {
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
+	}
+	lister := opts.Vaults
+	if lister == nil {
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
+	}
+	targets, reason := resolveVaults(ctx, lister, vaultPaths, opts.VaultsRoot)
 	if reason != "" {
 		return empty(reason)
 	}
-	taskPages, goalPages, topicPages := walk(ctx, dirs)
+	taskPages, goalPages, topicPages, loadReason := loadScopeRows(ctx, client, targets)
+	if loadReason != "" {
+		return empty(loadReason)
+	}
 	if ctx.Err() != nil {
 		return empty("vault walk cancelled: " + ctx.Err().Error())
 	}
@@ -321,12 +334,8 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 		return empty(noPagesReason)
 	}
 	rootSet := map[string]bool{}
-	for _, triple := range dirs {
-		for _, list := range [][]string{triple.tasks, triple.goals, triple.topics} {
-			for _, d := range list {
-				rootSet[filepath.Dir(d)] = true
-			}
-		}
+	for _, target := range targets {
+		rootSet[target.Path] = true
 	}
 	roots := sortedKeys(rootSet)
 
@@ -349,35 +358,31 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 		sessions[sessionID] = append(bucket, entry)
 	}
 	for _, page := range taskPages {
-		front := frontmatter(page.text)
-		if front == "" {
-			continue
-		}
-		title := strings.TrimSuffix(filepath.Base(page.path), filepath.Ext(page.path))
-		declared := goalsdeclaration.GoalNames(front)
-		entry := Entry{Title: title, Kind: "task", Goals: declared, Root: filepath.Dir(filepath.Dir(page.path))}
+		title := stemFromPath(page.row.Path)
+		declared := goalsdeclaration.GoalNamesFromEntries(page.row.Goals)
+		entry := Entry{Title: title, Kind: "task", Goals: declared, Root: page.rootPath}
 		for _, goal := range declared {
 			if declaring[goal] == nil {
 				declaring[goal] = map[string]bool{}
 			}
 			declaring[goal][title] = true
 		}
-		if match := claudeStamp.FindStringSubmatch(front); match != nil {
-			stamp(match[1], entry)
+		if sessionID := strings.TrimSpace(page.row.SessionID); sessionID != "" {
+			stamp(sessionID, entry)
 		}
-		for _, match := range sessionEntry.FindAllStringSubmatch(front, -1) {
-			stamp(match[1], entry)
+		for _, sessionID := range page.row.MetricsSessions {
+			stamp(sessionID, entry)
 		}
 	}
 	for _, page := range goalPages {
-		title := strings.TrimSuffix(filepath.Base(page.path), filepath.Ext(page.path))
+		title := stemFromPath(page.row.Path)
 		if goals[title] == nil {
 			goals[title] = map[string]bool{}
 		}
-		for _, link := range taskLinks(page.text) {
+		for _, link := range taskLinks(page.body) {
 			goals[title][link] = true
 		}
-		folder := filepath.Dir(page.path)
+		folder := filepath.Join(page.rootPath, filepath.FromSlash(filepath.Dir(page.row.Path)))
 		home := filepath.Dir(folder)
 		lower := strings.ToLower(title)
 		if !containsString(goalHomes[lower], home) {
@@ -387,26 +392,20 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 			goalFolders[home] = map[string]bool{}
 		}
 		goalFolders[home][filepath.Base(folder)] = true
-		front := frontmatter(page.text)
-		if front != "" {
-			if match := claudeStamp.FindStringSubmatch(front); match != nil {
-				managers[match[1]] = append(managers[match[1]], title)
-			}
+		if sessionID := strings.TrimSpace(page.row.SessionID); sessionID != "" {
+			managers[sessionID] = append(managers[sessionID], title)
 		}
 	}
 	for _, page := range topicPages {
-		title := strings.TrimSuffix(filepath.Base(page.path), filepath.Ext(page.path))
+		title := stemFromPath(page.row.Path)
 		if topics[title] == nil {
 			topics[title] = map[string]bool{}
 		}
-		for _, goal := range declaredGoals(page.text) {
+		for _, goal := range page.members {
 			topics[title][goal] = true
 		}
-		front := frontmatter(page.text)
-		if front != "" {
-			if match := claudeStamp.FindStringSubmatch(front); match != nil {
-				topicManagers[match[1]] = append(topicManagers[match[1]], title)
-			}
+		if sessionID := strings.TrimSpace(page.row.SessionID); sessionID != "" {
+			topicManagers[sessionID] = append(topicManagers[sessionID], title)
 		}
 	}
 
@@ -518,74 +517,99 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 	}
 }
 
-type vaultDirsTriple struct {
-	tasks, goals, topics []string
+// vaultTarget is one vault the scope reads: its registered name and root path.
+type vaultTarget struct {
+	Name      string
+	Path      string
+	TasksDir  string
+	GoalsDir  string
+	TopicsDir string
+	// Probed is true when the vault name is a directory basename guessed by the
+	// vaults-root fallback rather than the registered name vault-api rows carry.
+	Probed bool
 }
 
-//nolint:gocognit // faithful port of Python _vault_dirs()
-func vaultDirs(ctx context.Context, explicit []string, vaultsRoot string) ([]vaultDirsTriple, string) {
+// scopeRow is one task, goal or topic row with the vault root it lives in and,
+// for a goal or topic, the page content the scan needs.
+type scopeRow struct {
+	row      pkg.VaultAPIRow
+	rootPath string
+	body     string
+	members  []string
+}
+
+var (
+	scopeTaskFields  = []string{"id", "title", "path", "vault", "status", "claude_session_id", "metrics_sessions", "goals"}
+	scopeGoalFields  = []string{"id", "title", "path", "vault", "claude_session_id"}
+	scopeTopicFields = []string{"id", "title", "path", "vault", "claude_session_id"}
+)
+
+// resolveVaults returns the vaults the scope scans: the explicit paths (each
+// resolved to its configured vault), or every configured vault. When the vault
+// list cannot be read it falls back to probing vaultsRoot for vault folders.
+func resolveVaults(
+	ctx context.Context,
+	lister pkg.VaultLister,
+	explicit []string,
+	vaultsRoot string,
+) ([]vaultTarget, string) {
 	if len(explicit) > 0 {
-		out := make([]vaultDirsTriple, 0, len(explicit))
+		out := make([]vaultTarget, 0, len(explicit))
+		seen := map[string]bool{}
 		for _, root := range explicit {
 			root = expandUser(root)
 			if info, err := os.Stat(root); err != nil || !info.IsDir() {
 				return nil, "vault path does not exist: " + root
 			}
-			out = append(out, dirsUnder(root))
+			real := realPath(root)
+			if seen[real] {
+				continue
+			}
+			seen[real] = true
+			vaultConfig, err := pkg.VaultForPath(ctx, lister, root)
+			if err != nil {
+				return nil, err.Error()
+			}
+			out = append(out, vaultTarget{
+				Name: vaultConfig.Name, Path: root,
+				TasksDir: vaultConfig.TasksDir, GoalsDir: vaultConfig.GoalsDir,
+				TopicsDir: vaultConfig.TopicsDir,
+			})
 		}
 		return out, ""
 	}
 	if ctx.Err() != nil {
 		return nil, "vault walk cancelled: " + ctx.Err().Error()
 	}
-	runCtx, cancel := context.WithTimeout(ctx, vaultCLITimeout)
-	defer cancel()
-	command := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
-	output, err := command.Output()
+	if lister == nil {
+		return probeRoot("vault list unavailable", vaultsRoot)
+	}
+	vaults, err := lister.List(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "vault walk cancelled: " + ctx.Err().Error()
 		}
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-			return probeRoot("vault-cli config list failed: FileNotFoundError", vaultsRoot)
-		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return probeRoot("vault-cli config list exited "+itoa(exitErr.ExitCode()), vaultsRoot)
-		}
-		return probeRoot("vault-cli config list failed: SubprocessError", vaultsRoot)
+		return probeRoot("vault list failed: "+err.Error(), vaultsRoot)
 	}
-	var payload []map[string]any
-	if err := json.Unmarshal(output, &payload); err != nil {
-		var raw any
-		if jsonErr := json.Unmarshal(output, &raw); jsonErr != nil {
-			return probeRoot("vault-cli config list returned unparseable JSON", vaultsRoot)
-		}
-		return probeRoot("vault-cli config list returned something other than a list", vaultsRoot)
-	}
-	out := []vaultDirsTriple{}
-	for _, vault := range payload {
-		path := expandUser(stringField(vault, "path"))
+	out := []vaultTarget{}
+	seen := map[string]bool{}
+	for _, vault := range vaults {
+		path := expandUser(vault.Path)
 		if path == "" {
 			continue
 		}
-		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		if info, statErr := os.Stat(path); statErr != nil || !info.IsDir() {
 			continue
 		}
-		var triple vaultDirsTriple
-		if dir := stringField(vault, "tasks_dir"); dir != "" {
-			triple.tasks = []string{filepath.Join(path, dir)}
+		real := realPath(path)
+		if seen[real] {
+			continue
 		}
-		if dir := stringField(vault, "goals_dir"); dir != "" {
-			triple.goals = []string{filepath.Join(path, dir)}
-		}
-		if dir := stringField(vault, "topics_dir"); dir != "" {
-			triple.topics = []string{filepath.Join(path, dir)}
-		}
-		triple.tasks = append(triple.tasks, probe(path, probeTasks)...)
-		triple.goals = append(triple.goals, probe(path, probeGoals)...)
-		triple.topics = append(triple.topics, probe(path, probeTopics)...)
-		out = append(out, triple)
+		seen[real] = true
+		out = append(out, vaultTarget{
+			Name: vault.Name, Path: path,
+			TasksDir: vault.TasksDir, GoalsDir: vault.GoalsDir, TopicsDir: vault.TopicsDir,
+		})
 	}
 	if len(out) == 0 {
 		return probeRoot("no configured vault is readable", vaultsRoot)
@@ -593,7 +617,7 @@ func vaultDirs(ctx context.Context, explicit []string, vaultsRoot string) ([]vau
 	return out, ""
 }
 
-func probeRoot(reason, vaultsRoot string) ([]vaultDirsTriple, string) {
+func probeRoot(reason, vaultsRoot string) ([]vaultTarget, string) {
 	if vaultsRoot == "" {
 		vaultsRoot = os.Getenv("SUPERVISOR_VAULTS_ROOT")
 	}
@@ -608,15 +632,14 @@ func probeRoot(reason, vaultsRoot string) ([]vaultDirsTriple, string) {
 		}
 	}
 	sort.Strings(names)
-	out := []vaultDirsTriple{}
+	out := []vaultTarget{}
 	for _, name := range names {
 		path := filepath.Join(vaultsRoot, name)                              //nolint:gosec // G703: operator-configured vaults root
 		if info, statErr := os.Stat(path); statErr != nil || !info.IsDir() { //nolint:gosec // G703: operator-configured vaults root
 			continue
 		}
-		triple := dirsUnder(path)
-		if len(triple.tasks) > 0 || len(triple.goals) > 0 || len(triple.topics) > 0 {
-			out = append(out, triple)
+		if hasAnyProbeDir(path) {
+			out = append(out, vaultTarget{Name: name, Path: path, Probed: true})
 		}
 	}
 	if len(out) == 0 {
@@ -625,118 +648,155 @@ func probeRoot(reason, vaultsRoot string) ([]vaultDirsTriple, string) {
 	return out, ""
 }
 
-func dirsUnder(root string) vaultDirsTriple {
-	return vaultDirsTriple{
-		tasks: probe(root, probeTasks), goals: probe(root, probeGoals), topics: probe(root, probeTopics),
-	}
-}
-
-func probe(root string, names []string) []string {
-	out := []string{}
-	for _, name := range names {
-		path := filepath.Join(root, name)                           //nolint:gosec // G703: fixed probe folder names under the vault root
-		if info, err := os.Stat(path); err == nil && info.IsDir() { //nolint:gosec // G703: fixed probe folder names
-			out = append(out, path)
+func hasAnyProbeDir(root string) bool {
+	for _, dirs := range [][]string{probeTasks, probeGoals, probeTopics} {
+		for _, name := range dirs {
+			if info, err := os.Stat(filepath.Join(root, name)); err == nil && info.IsDir() {
+				return true
+			}
 		}
 	}
-	return out
+	return false
 }
 
-type page struct {
-	path string
-	text string
-}
-
-//nolint:gocognit // faithful port of Python _walk()
-func walk(ctx context.Context, dirs []vaultDirsTriple) ([]page, []page, []page) {
-	var tasks, goals, topics []page
-	seen := map[string]bool{}
-	for _, triple := range dirs {
-		if ctx.Err() != nil {
-			return nil, nil, nil
+// dirsFor returns the folder names a kind's pages live under for one vault:
+// the configured folder plus the probe names.
+func dirsFor(target vaultTarget, kind string) []string {
+	names := []string{}
+	switch kind {
+	case "task":
+		names = append(names, probeTasks...)
+		if rel := configuredDirRel(target.Path, target.TasksDir); rel != "" {
+			names = append(names, rel)
 		}
-		for _, directory := range triple.tasks {
-			real := realPath(directory)
-			if seen[real] {
+	case "goal":
+		names = append(names, probeGoals...)
+		if rel := configuredDirRel(target.Path, target.GoalsDir); rel != "" {
+			names = append(names, rel)
+		}
+	case "topic":
+		names = append(names, probeTopics...)
+		if rel := configuredDirRel(target.Path, target.TopicsDir); rel != "" {
+			names = append(names, rel)
+		}
+	}
+	return names
+}
+
+// configuredDirRel returns a configured folder as the vault-relative slash path
+// rows carry: a nested value keeps its full path, and an absolute path under
+// the vault root is rebased onto it.
+func configuredDirRel(vaultRoot, dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if filepath.IsAbs(dir) {
+		if rel, err := filepath.Rel(vaultRoot, dir); err == nil {
+			dir = rel
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(dir))
+}
+
+// rowsInDirs returns the rows of one vault under the allowed folders, sorted by
+// path so the scan is deterministic. A probed target's name is only a directory
+// basename, so a row whose vault name no target owns matches by its page
+// existing under the probed root.
+func rowsInDirs(
+	rows []pkg.VaultAPIRow,
+	target vaultTarget,
+	known map[string]bool,
+	dirs []string,
+) []pkg.VaultAPIRow {
+	allowed := map[string]bool{}
+	for _, dir := range dirs {
+		allowed[dir] = true
+	}
+	out := []pkg.VaultAPIRow{}
+	for _, row := range rows {
+		dir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(row.Path))))
+		if !allowed[dir] {
+			continue
+		}
+		if row.Vault != target.Name {
+			if !target.Probed || known[row.Vault] {
 				continue
 			}
-			seen[real] = true
-			paths, _ := filepath.Glob(filepath.Join(directory, "*.md"))
-			for _, path := range paths {
-				if head, ok := readTask(path); ok {
-					tasks = append(tasks, page{path: path, text: head})
-				}
-			}
-		}
-	}
-	for _, leg := range []struct {
-		dirs []string
-		into *[]page
-	}{{tripleGoals(dirs), &goals}, {tripleTopics(dirs), &topics}} {
-		seen := map[string]bool{}
-		for _, directory := range leg.dirs {
-			if ctx.Err() != nil {
-				return nil, nil, nil
-			}
-			real := realPath(directory)
-			if seen[real] {
+			if _, statErr := os.Stat(filepath.Join(target.Path, filepath.FromSlash(row.Path))); statErr != nil {
 				continue
 			}
-			seen[real] = true
-			paths, _ := filepath.Glob(filepath.Join(directory, "*.md"))
-			for _, path := range paths {
-				data, err := os.ReadFile(path) //nolint:gosec // G703: vault page matched by filepath.Glob
-				if err != nil {
-					continue
-				}
-				*leg.into = append(*leg.into, page{path: path, text: string(data)})
-			}
 		}
+		out = append(out, row)
 	}
-	return tasks, goals, topics
-}
-
-func tripleGoals(dirs []vaultDirsTriple) []string {
-	out := []string{}
-	for _, triple := range dirs {
-		out = append(out, triple.goals...)
-	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
 
-func tripleTopics(dirs []vaultDirsTriple) []string {
-	out := []string{}
-	for _, triple := range dirs {
-		out = append(out, triple.topics...)
+// loadScopeRows reads the task, goal and topic rows for the vaults, plus each
+// goal page's body and each topic page's declared members, through vault-api.
+// A vault-api failure returns a reason — never an empty page set.
+func loadScopeRows(
+	ctx context.Context,
+	client VaultAPI,
+	targets []vaultTarget,
+) ([]scopeRow, []scopeRow, []scopeRow, string) {
+	if client == nil {
+		return nil, nil, nil, "vault-api client unavailable"
 	}
-	return out
-}
-
-func readTask(path string) (string, bool) {
-	handle, err := os.Open(path) //nolint:gosec // G703: vault page matched by filepath.Glob
+	taskRows, err := client.ListFields(ctx, "task", scopeTaskFields)
 	if err != nil {
-		return "", false
+		return nil, nil, nil, "vault-api list task failed: " + err.Error()
 	}
-	defer handle.Close()
-	head := make([]byte, taskHeadBytes)
-	n, _ := handle.Read(head)
-	head = head[:n]
-	if strings.HasPrefix(string(head), "---") && !strings.Contains(string(head)[3:], "\n---") {
-		rest, _ := io.ReadAll(handle)
-		head = append(head, rest...)
+	goalRows, err := client.ListFields(ctx, "goal", scopeGoalFields)
+	if err != nil {
+		return nil, nil, nil, "vault-api list goal failed: " + err.Error()
 	}
-	return string(head), true
+	topicRows, err := client.ListFields(ctx, "topic", scopeTopicFields)
+	if err != nil {
+		return nil, nil, nil, "vault-api list topic failed: " + err.Error()
+	}
+	var tasks, goals, topics []scopeRow
+	known := map[string]bool{}
+	for _, target := range targets {
+		if !target.Probed {
+			known[target.Name] = true
+		}
+	}
+	for _, target := range targets {
+		for _, row := range rowsInDirs(taskRows, target, known, dirsFor(target, "task")) {
+			tasks = append(tasks, scopeRow{row: row, rootPath: target.Path})
+		}
+		for _, row := range rowsInDirs(goalRows, target, known, dirsFor(target, "goal")) {
+			page, pageErr := client.Page(ctx, "goal", row.ID, pageVaultName(row, target))
+			if pageErr != nil {
+				return nil, nil, nil, "vault-api goal page failed: " + pageErr.Error()
+			}
+			goals = append(goals, scopeRow{row: row, rootPath: target.Path, body: page.Body})
+		}
+		for _, row := range rowsInDirs(topicRows, target, known, dirsFor(target, "topic")) {
+			page, pageErr := client.Page(ctx, "topic", row.ID, pageVaultName(row, target))
+			if pageErr != nil {
+				return nil, nil, nil, "vault-api topic page failed: " + pageErr.Error()
+			}
+			topics = append(topics, scopeRow{row: row, rootPath: target.Path, members: page.Members})
+		}
+	}
+	return tasks, goals, topics, ""
 }
 
-func frontmatter(text string) string {
-	if !strings.HasPrefix(text, "---") {
-		return ""
+// pageVaultName is the vault name a page read names: the row's own registered
+// vault name, else the target's guessed name for a probed vault.
+func pageVaultName(row pkg.VaultAPIRow, target vaultTarget) string {
+	if row.Vault != "" {
+		return row.Vault
 	}
-	end := strings.Index(text[3:], "\n---")
-	if end < 0 {
-		return ""
-	}
-	return text[3 : 3+end]
+	return target.Name
+}
+
+// stemFromPath is the page title a vault-api row's path names.
+func stemFromPath(path string) string {
+	base := filepath.Base(filepath.FromSlash(path))
+	return strings.TrimSuffix(base, ".md")
 }
 
 func taskLinks(text string) []string {
@@ -756,40 +816,6 @@ func taskLinks(text string) []string {
 		links := wikilink.FindAllStringSubmatch(line, -1)
 		if len(links) > 0 {
 			out = append(out, strings.TrimSpace(links[0][1]))
-		}
-	}
-	return out
-}
-
-func declaredGoals(text string) []string {
-	out := []string{}
-	for _, line := range ownership.GoalsSection(text) {
-		trimmed := strings.TrimLeft(line, " \t")
-		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
-			continue
-		}
-		start := strings.Index(line, "[[")
-		if start < 0 {
-			continue
-		}
-		ends := []int{}
-		for _, needle := range []string{"]]", "|", "#"} {
-			if idx := strings.Index(line[start:], needle); idx >= 0 {
-				ends = append(ends, start+idx)
-			}
-		}
-		if len(ends) == 0 {
-			continue
-		}
-		end := ends[0]
-		for _, candidate := range ends[1:] {
-			if candidate < end {
-				end = candidate
-			}
-		}
-		target := strings.TrimSpace(line[start+2 : end])
-		if target != "" {
-			out = append(out, target)
 		}
 	}
 	return out

@@ -200,7 +200,7 @@ func runWithDeps(ctx context.Context, argv []string, out, errOut io.Writer, deps
 		return 2
 	}
 	fmt.Fprint(errOut, errBuf.String())
-	scanned, ok := Subjects(roots, &errBuf)
+	scanned, ok := Subjects(ctx, deps, roots, &errBuf)
 	if !ok {
 		fmt.Fprint(errOut, errBuf.String())
 		fmt.Fprintln(errOut, "UNKNOWN — a goals or topics directory could not be read; the subject set is unknown, never empty")

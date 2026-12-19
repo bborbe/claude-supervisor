@@ -22,6 +22,7 @@ type Vault struct {
 	Path            string `json:"path"`
 	TasksDir        string `json:"tasks_dir"`
 	GoalsDir        string `json:"goals_dir"`
+	TopicsDir       string `json:"topics_dir"`
 	ClaudeScript    string `json:"claude_script"`
 	WorkerLauncher  string `json:"worker_launcher"`
 	ManagerLauncher string `json:"manager_launcher"`
