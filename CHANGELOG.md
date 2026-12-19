@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **cut steady-state CPU in the declared-wait reader.** `declaredwait.Reader` caches each event log's time-independent wait candidate by path and re-reads only when its size or mtime moves (the verdict is recomputed from the caller's clock; freshness bound: one stat per log per call) — the census was reading 4 036 logs / 197 MB every 60 s (4.29 s of a 300 s live CPU profile, 16.9 %). Change set: `pkg/declaredwait/reader.go`, `pkg/declaredwait/reader_cache_test.go`, `pkg/declaredwait/declaredwait.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
+
 ## v0.556.0
 
 - chore: **`scripts/drive-escalate.py` and `scripts/tests/test_drive_escalate.py` are deleted — `claude-wrapper drive-escalate` (`pkg/driveescalate`) is the Go home.** Callers repointed: `agents/fleet-drive.md` step 0c runs `claude-wrapper drive-escalate render --round <round tag>` (was `python3 $P/drive-escalate.py`), names `pkg/driveescalate/driveescalate_test.go` as the second-round-posts-nothing assertion, and the `STALE WAITS` header now says "verbatim from the drive-escalate command"; `docs/fleet-drive-rationale.md` names `claude-wrapper drive-escalate`. `scripts/budget-baseline.json` raises `agents/fleet-drive.md` 52275 → 52290 for the re-point. `scripts/wait-reprobe.py:148`'s comment naming the script is left for that script's own deletion. Change set: `scripts/drive-escalate.py` (deleted), `scripts/tests/test_drive_escalate.py` (deleted), `agents/fleet-drive.md`, `docs/fleet-drive-rationale.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598

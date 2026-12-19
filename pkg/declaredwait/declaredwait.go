@@ -43,11 +43,9 @@
 package declaredwait
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -186,144 +184,6 @@ func (c Config) now() time.Time {
 		return c.Now
 	}
 	return time.Now()
-}
-
-// DeclaredWait reports whether sid's newest `Stop` record carries a LIVE `⏰ Ends:`
-// declaration. Live means verdict `declared`.
-//
-// A log that is missing, unreadable or malformed, or that holds no `Stop` record at
-// all, is false.
-func DeclaredWait(cfg Config, sid string) bool {
-	record, ok := WaitRecord(cfg, sid)
-	return ok && record.Verdict == VerdictDeclared
-}
-
-// DeclaredWaitIDs returns every session id whose newest `Stop` record declares a
-// live `⏰ Ends:`, sorted.
-//
-// The whole-store form, for the renderers: they classify every live row at once and
-// a per-session call would re-open the directory for each.
-//
-// ⚠️ The cost is O(total log bytes), and unbounded over a session's lifetime — the
-// logs are append-only and never truncated, so a long-lived store only grows. The
-// production consumers call this once per process, render, or session-census tick
-// (the census bounds that read with its fleet-rows timeout).
-func DeclaredWaitIDs(cfg Config) []string {
-	base := StateDir(cfg.StateDir)
-	paths, err := filepath.Glob(filepath.Join(base, "*.events.jsonl"))
-	if err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(paths))
-	for _, path := range paths {
-		sid := strings.TrimSuffix(filepath.Base(path), ".events.jsonl")
-		if DeclaredWait(cfg, sid) {
-			out = append(out, sid)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// WaitRecord returns sid's current wait, and whether it declares one.
-//
-// It returns false — never an error — on a missing, unreadable or malformed log, or
-// one holding no `Stop` record at all.
-func WaitRecord(cfg Config, sid string) (Record, bool) {
-	// ⚠️ A sid is not a path. An id carrying a separator would read outside the
-	// store; this is defence-in-depth rather than a live traversal.
-	if sid == "" || strings.ContainsAny(sid, `/\`) {
-		return Record{}, false
-	}
-	path := filepath.Join(StateDir(cfg.StateDir), sid+".events.jsonl")
-	stops, ok := readStops(path)
-	if !ok || len(stops) == 0 {
-		return Record{}, false
-	}
-	newest := stops[len(stops)-1]
-	detail, _ := newest["detail"].(string)
-	if !HasEnds(detail) {
-		return Record{}, false
-	}
-	ends := EndsText(detail)
-	lastTS := asNumber(newest["ts"])
-	start := newest
-	for index := len(stops) - 2; index >= 0; index-- {
-		candidate := stops[index]
-		candidateDetail, _ := candidate["detail"].(string)
-		if !HasEnds(candidateDetail) || !sameWait(EndsText(candidateDetail), ends) {
-			break
-		}
-		start = candidate
-	}
-	ts := asNumber(start["ts"])
-	if ts == nil {
-		ts = lastTS
-	}
-	nowSeconds := float64(cfg.now().UnixNano()) / 1e9
-	clock, hasClock := latestClock(ends)
-	// A card wait is pollable: its clock is when to re-check, not a deadline, so a
-	// past clock does not expire it. An all-digit run is a number, not a card id, so
-	// it is not exempt.
-	cardWait := false
-	for _, handle := range cardWaitRe.FindAllStringSubmatch(ends, -1) {
-		if len(handle) > 1 && hexLetterRe.MatchString(handle[1]) {
-			cardWait = true
-			break
-		}
-	}
-	expired := lastTS != nil &&
-		nowSeconds-*lastTS > cfg.maxAge().Seconds() &&
-		!(hasClock && clock > nowSeconds) &&
-		!cardWait
-	verdict := VerdictDeclared
-	if expired {
-		verdict = VerdictExpired
-	}
-	mechanism := MechanismExternal
-	if isSessionBound(ends) {
-		mechanism = MechanismSessionBound
-	}
-	return Record{
-		SessionID: sid,
-		TS:        ts,
-		LastTS:    lastTS,
-		Ends:      ends,
-		Verdict:   verdict,
-		Mechanism: mechanism,
-	}, true
-}
-
-// readStops returns every `Stop` record in one session's log, and whether the log
-// could be read at all.
-func readStops(path string) ([]map[string]any, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	var stops []map[string]any
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var rec map[string]any
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			// A torn final line is expected, not exceptional: the hook appends while
-			// this reads.
-			continue
-		}
-		// ⚠️ A line that parses to a bare string or list is SKIPPED, not fatal to the
-		// file: a non-dict would discard a valid Stop record already collected earlier
-		// in the same log, flipping the session back to "not declared".
-		if rec == nil {
-			continue
-		}
-		if event, _ := rec["event"].(string); event == "Stop" {
-			stops = append(stops, rec)
-		}
-	}
-	return stops, true
 }
 
 // EndsText returns the text after the `⏰ Ends:` marker, stripped. "" when there is
@@ -466,24 +326,4 @@ func sameWait(a, b string) bool {
 func normalizeWait(text string) string {
 	stripped := volatileRe.ReplaceAllString(text, "")
 	return strings.ToLower(strings.TrimSpace(whitespaceRe.ReplaceAllString(stripped, " ")))
-}
-
-// asNumber returns value as a float, or nil.
-//
-// ⚠️ A non-numeric ts is nil, never 0. Zero is a real epoch (1970) and would make a
-// record with no readable timestamp look like a wait declared half a century ago —
-// the escalation would card it immediately on no evidence.
-func asNumber(value any) *float64 {
-	switch typed := value.(type) {
-	case float64:
-		number := typed
-		return &number
-	case json.Number:
-		parsed, err := typed.Float64()
-		if err != nil {
-			return nil
-		}
-		return &parsed
-	}
-	return nil
 }
