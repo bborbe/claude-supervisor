@@ -34,13 +34,14 @@ var extendedWrappers = map[string]bool{
 }
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{
-	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "ash": true,
+	"mksh": true, "pdksh": true, "yash": true, "posh": true, "oksh": true,
 	"python": true, "python3": true, "node": true, "deno": true, "bun": true,
 	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true, "csh": true, "tcsh": true,
 	"nodejs": true, "pypy": true, "pypy3": true, "rscript": true, "pwsh": true, "tclsh": true,
 	"awk": true, "gawk": true, "mawk": true, "nawk": true, "lua": true, "luajit": true, "busybox": true,
 }
-var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true}
+var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true, "ash": true, "mksh": true, "pdksh": true, "yash": true, "posh": true, "oksh": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
 
 const (
@@ -689,7 +690,6 @@ func tokenRunsScript(token string) bool {
 	return tokensMentionScript(splitShellWords(token))
 }
 
-//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
 func quoteArgvSegment(tokens []string) string {
 	parts := make([]string, len(tokens))
 	for i, token := range tokens {
@@ -769,6 +769,7 @@ func xargsCommandIndex(argv []string) (int, bool) {
 	return -1, false
 }
 
+//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if len(argv) == 0 {
 		return false

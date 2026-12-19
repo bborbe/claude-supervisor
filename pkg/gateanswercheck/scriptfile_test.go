@@ -9,28 +9,223 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg/gateanswercheck"
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 var _ = ginkgo.Describe("RunsScriptFile", func() {
-	ginkgo.It("fails closed on startup env vars, xargs wrappers and common launchers", func() {
-		for _, cmd := range []string{
-			"ZDOTDIR=/tmp/evil zsh -c 'ls'",
-			"XDG_CONFIG_HOME=/tmp/evil fish -c 'ls'",
-			"SSH_ASKPASS=/tmp/evil ssh host",
-			"HOME=/tmp/evil git status",
-			"xargs env -S 'git -c alias.x=!sh x'",
-			"xargs sudo evil",
-			"xvfb-run -a bash /tmp/x.sh",
-			"systemd-run --user bash /tmp/x.sh",
-			"dbus-run-session bash x.sh",
-			"pkexec bash x.sh", "xargs env", "xargs nohup", "xargs nice", "xargs timeout 1", "xargs env -u FOO", "xargs -I{} env {}", "echo $((1+$\\\n(bash /tmp/x.sh)))", "cat <<EO\\\nF\nbody\nEOF", "echo \"$(echo 'a\"b')\" \"$\\\n(bash x)\"", "xargs -e git -c core.pager='!sh' log", "xargs -E git -c core.pager='!sh' log", "xargs -E EOF -c core.pager='!sh' log",
-		} {
-			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeTrue(), cmd)
+	lsOnly := []permissiontier.AllowlistEntry{{Tool: "Bash", Prefix: "ls"}}
+	noEntries := []permissiontier.AllowlistEntry{}
+
+	expectScript := func(entries []permissiontier.AllowlistEntry, cmds ...string) {
+		for _, cmd := range cmds {
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, entries)).To(gomega.BeTrue(), cmd)
 		}
+	}
+	expectPlain := func(entries []permissiontier.AllowlistEntry, cmds ...string) {
+		for _, cmd := range cmds {
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, entries)).To(gomega.BeFalse(), cmd)
+		}
+	}
+
+	ginkgo.Describe("fails closed", func() {
+		ginkgo.It("on startup env vars, xargs wrappers and common launchers", func() {
+			expectScript(nil,
+				"ZDOTDIR=/tmp/evil zsh -c 'ls'",
+				"XDG_CONFIG_HOME=/tmp/evil fish -c 'ls'",
+				"SSH_ASKPASS=/tmp/evil ssh host",
+				"HOME=/tmp/evil git status",
+				"xargs env -S 'git -c alias.x=!sh x'",
+				"xargs sudo evil",
+				"xvfb-run -a bash /tmp/x.sh",
+				"systemd-run --user bash /tmp/x.sh",
+				"dbus-run-session bash x.sh",
+				"pkexec bash x.sh", "xargs env", "xargs nohup", "xargs nice", "xargs timeout 1", "xargs env -u FOO", "xargs -I{} env {}", "echo $((1+$\\\n(bash /tmp/x.sh)))", "cat <<EO\\\nF\nbody\nEOF", "echo \"$(echo 'a\"b')\" \"$\\\n(bash x)\"", "xargs -e git -c core.pager='!sh' log", "xargs -E git -c core.pager='!sh' log", "xargs -E EOF -c core.pager='!sh' log",
+			)
+		})
+
+		ginkgo.It("on ash and other POSIX shells", func() {
+			expectScript(nil,
+				"ash -c 'echo hi'",
+				"ash /tmp/x.sh",
+				"mksh -c 'echo hi'",
+				"pdksh -c 'echo hi'",
+				"yash /tmp/x.sh",
+				"posh -c 'echo hi'",
+				"oksh -c 'echo hi'",
+				"busybox sh -c 'ls'",
+			)
+		})
+
+		ginkgo.It("on interpreter invocations", func() {
+			expectScript(nil,
+				"python3 -c 'print(1)'",
+				"python3 /tmp/x.py",
+				"node -e '1'",
+				"deno eval 'x'",
+				"bun -e 'x'",
+				"perl -e '1'",
+				"ruby -e '1'",
+				"php -r '1'",
+				"tsx /tmp/x.ts",
+				"ts-node /tmp/x.ts",
+				"osascript -e 'x'",
+				"Rscript /tmp/x.R",
+				"tclsh /tmp/x.tcl",
+				"pwsh -c 'x'",
+				"awk 'BEGIN{system(\"x\")}'",
+				"lua /tmp/x.lua",
+				"bash /tmp/x.sh",
+				"bash -s",
+				"bash -i",
+			)
+		})
+
+		ginkgo.It("on git config and subcommand execution", func() {
+			expectScript(nil,
+				"git -c core.pager='!sh' status",
+				"git -c alias.x='!sh' x",
+				"git -c filter.x.smudge='sh x' status",
+				"git -c diff.x.textconv=x status",
+				"git rebase --exec 'sh x'",
+				"git difftool --extcmd='sh x'",
+				"git bisect run sh x",
+				"git submodule foreach 'sh x'",
+				"git config alias.x '!sh'",
+				"git --exec-path=/tmp/x status",
+				"git --config-env=core.pager=FOO status",
+			)
+		})
+
+		ginkgo.It("on dangerous env assignments and wrappers", func() {
+			expectScript(nil,
+				"LD_PRELOAD=/tmp/x.so ls",
+				"PATH=/tmp ls",
+				"GIT_SSH_COMMAND=/tmp/x git status",
+				"BASH_ENV=/tmp/x ls",
+				"NODE_OPTIONS=--require=/tmp/x.js ls",
+				"sudo ls",
+				"env -S 'sh x'",
+				"timeout 5 sh /tmp/x.sh",
+				"nohup sh x.sh",
+				"command sh x",
+				"exec sh x",
+				"setsid sh x",
+				"stdbuf -oL sh x",
+				"watch sh x",
+				"parallel sh x",
+				"chroot / sh x",
+				"unshare sh x",
+			)
+		})
+
+		ginkgo.It("on substitutions, traps, keywords and find exec", func() {
+			expectScript(nil,
+				"echo $(bash x)",
+				"echo `bash x`",
+				"trap 'sh x' EXIT",
+				"find . -exec sh {} \\;",
+				"find . -execdir sh {} +",
+				"find . -ok sh {} \\;",
+				"coproc sh",
+				"function f { sh; }",
+				"{ sh x; }",
+				"if true; then sh x; fi",
+				"cat <<EOF\n$(bash x)\nEOF",
+				"echo hi; sh x",
+			)
+		})
+
+		ginkgo.It("on path-qualified commands and script extensions", func() {
+			expectScript(nil,
+				"./script",
+				"/tmp/x",
+				"./x.sh",
+				"~/bin/x",
+				"/usr/local/bin/tool",
+			)
+		})
+
+		ginkgo.It("on xargs command parsing", func() {
+			expectScript(nil,
+				"xargs -c core.pager='!sh' log",
+				"xargs -eE git -c core.pager='!sh' log",
+				"xargs -E EOF sh",
+				"xargs --eof=EOF sh",
+				"xargs --process-slot-var=foo sh",
+				"xargs -- sh",
+				"xargs -n1 sh",
+				"xargs -I{} sh {}",
+				"xargs -0 sh",
+				"xargs -p sh",
+				"xargs -t sh",
+			)
+		})
 	})
-	ginkgo.It("allows plain commands", func() {
-		for _, cmd := range []string{"ls -la /tmp", "cat file", "git status", "/usr/bin/true", "xargs -e ls", "xargs -E EOF cat", "xargs -n1 echo hi"} {
-			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeFalse(), cmd)
-		}
+
+	ginkgo.Describe("allows", func() {
+		ginkgo.It("plain commands", func() {
+			expectPlain(nil, "ls -la /tmp", "cat file", "git status", "/usr/bin/true")
+		})
+
+		ginkgo.It("plain git commands", func() {
+			expectPlain(nil, "git status", "git log -1", "git -C /tmp status", "git -c core.autocrlf=true status")
+		})
+
+		ginkgo.It("safe env and wrapper forms", func() {
+			expectPlain(nil, "FOO=bar ls", "env FOO=bar ls", "env -i ls", "nice -n 5 ls", "timeout 5 ls", "command ls")
+		})
+
+		ginkgo.It("plain pipelines, redirects and quoted heredocs", func() {
+			expectPlain(nil,
+				"echo $(ls)",
+				"echo `ls`",
+				"echo hi > /tmp/f",
+				"echo hi >\n/tmp/f",
+				"cat < /tmp/f",
+				"cat <\n/tmp/f",
+				"echo hi >&2",
+				"echo hi >\"/tmp/f\"",
+				"ls 2>&1",
+				"find . -name x",
+				"ls | wc -l",
+				"echo hi && ls",
+				"cat <<'EOF'\n$(sh x)\nEOF",
+			)
+		})
+
+		ginkgo.It("xargs commands with safe payloads", func() {
+			expectPlain(nil,
+				"xargs -0 ls",
+				"xargs",
+				"xargs -e ls",
+				"xargs -E EOF cat",
+				"xargs -n1 echo hi",
+				"xargs -r ls",
+				"xargs --eof=EOF ls",
+				"xargs -- ls",
+			)
+		})
+
+		ginkgo.It("inline shell bodies only when allowlisted and safe", func() {
+			expectPlain(lsOnly,
+				"bash -c 'ls'",
+				"bash -c 'ls -la'",
+				"bash -lc 'ls'",
+				"bash -o pipefail -c 'ls'",
+				"sh -c 'ls'",
+				"zsh -c 'ls'",
+				"ash -c 'ls'",
+			)
+			expectScript(lsOnly,
+				"bash -c 'rm -rf /'",
+				"bash -c 'ls; sh x'",
+				"bash -c 'echo hi'",
+			)
+			expectScript(noEntries,
+				"bash -c 'ls'",
+				"sh -c 'ls'",
+				"ash -c 'ls'",
+			)
+		})
 	})
 })
