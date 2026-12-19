@@ -604,35 +604,26 @@ func gitConfigExecutable(value string) bool {
 
 func gitSubcommandRunsScript(sub string, rest []string) bool {
 	switch sub {
+	case "filter-branch", "mergetool", "difftool", "gui", "citool", "instaweb", "send-email",
+		"web--browse", "credential":
+		return true
 	case "rebase":
 		for _, arg := range rest {
-			if strings.HasPrefix(arg, "--") {
-				name := arg
-				if idx := strings.Index(name, "="); idx >= 0 {
-					name = name[:idx]
-				}
-				if strings.HasPrefix("--exec", name) && len(name) >= 3 {
-					return true
-				}
-				continue
-			}
-			if strings.HasPrefix(arg, "-") && len(arg) > 1 && strings.ContainsRune(arg[1:], 'x') {
+			if gitExecFlag(arg) {
 				return true
 			}
-		}
-	case "difftool":
-		for _, arg := range rest {
 			if strings.HasPrefix(arg, "--") {
 				name := arg
 				if idx := strings.Index(name, "="); idx >= 0 {
 					name = name[:idx]
 				}
-				if strings.HasPrefix("--extcmd", name) && len(name) >= 3 {
+				if strings.HasPrefix("--interactive", name) && len(name) >= 3 {
 					return true
 				}
 				continue
 			}
-			if strings.HasPrefix(arg, "-") && len(arg) > 1 && strings.ContainsRune(arg[1:], 'x') {
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 &&
+				(strings.ContainsRune(arg[1:], 'x') || strings.ContainsRune(arg[1:], 'i')) {
 				return true
 			}
 		}
@@ -642,7 +633,7 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 				return true
 			}
 		}
-	case "submodule":
+	case "submodule", "submodule--helper":
 		for _, arg := range rest {
 			if arg == "foreach" {
 				return true
@@ -650,6 +641,9 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 		}
 	case "config":
 		for _, arg := range rest {
+			if arg == "-e" || strings.HasPrefix(arg, "--edit") {
+				return true
+			}
 			if strings.HasPrefix(arg, "-") {
 				continue
 			}
@@ -659,6 +653,58 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 				(!hasEq && gitConfigValueExecutable(arg)) {
 				return true
 			}
+		}
+	case "clone":
+		for _, arg := range rest {
+			if arg == "-u" || (strings.HasPrefix(arg, "-u") && len(arg) > 2) {
+				return true
+			}
+		}
+	case "grep":
+		for _, arg := range rest {
+			if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1 &&
+				strings.ContainsRune(arg[1:], 'O') {
+				return true
+			}
+		}
+	case "commit", "tag", "merge", "cherry-pick", "revert", "add":
+		for _, arg := range rest {
+			if arg == "-e" || strings.HasPrefix(arg, "--edit") {
+				return true
+			}
+		}
+	case "branch":
+		for _, arg := range rest {
+			if strings.HasPrefix(arg, "--edit-description") {
+				return true
+			}
+		}
+	case "notes":
+		for _, arg := range rest {
+			if arg == "edit" {
+				return true
+			}
+		}
+	}
+	for _, arg := range rest {
+		if gitExecFlag(arg) {
+			return true
+		}
+	}
+	return false
+}
+
+func gitExecFlag(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	name := arg
+	if idx := strings.Index(name, "="); idx >= 0 {
+		name = name[:idx]
+	}
+	for _, full := range []string{"--exec", "--upload-pack", "--receive-pack", "--open-files-in-pager", "--extcmd"} {
+		if name == full || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+			return true
 		}
 	}
 	return false
@@ -823,8 +869,14 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		}
 		return argvRunsScript(rebuilt, entries, depth+1)
 	}
+	if base == "eval" || base == "source" || base == "." {
+		return true
+	}
 	if base == "find" {
 		for _, arg := range argv[1:] {
+			if strings.Contains(arg, "__SUBST__") || strings.Contains(arg, "__HERESTRING__") {
+				return true
+			}
 			if arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir" {
 				return true
 			}
@@ -835,6 +887,11 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return true
 	}
 	if base == "git" {
+		for _, arg := range argv[1:] {
+			if strings.Contains(arg, "__SUBST__") || strings.Contains(arg, "__HERESTRING__") {
+				return true
+			}
+		}
 		sub, rest, configs, failClosed := parseGitGlobal(argv[1:])
 		if failClosed {
 			return true

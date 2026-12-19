@@ -90,9 +90,63 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				"git difftool --extcmd='sh x'",
 				"git bisect run sh x",
 				"git submodule foreach 'sh x'",
+				"git submodule--helper foreach sh x",
 				"git config alias.x '!sh'",
 				"git --exec-path=/tmp/x status",
 				"git --config-env=core.pager=FOO status",
+				"git grep --open-files-in-pager='sh x' pat",
+				"git grep -O'bash x' pat",
+				"git grep -O sh x pat",
+				"git filter-branch --tree-filter 'sh x' HEAD",
+				"git filter-branch HEAD",
+				"git archive --exec='sh x' HEAD",
+				"git fetch --upload-pack='sh x' origin",
+				"git fetch --exec 'sh x'",
+				"git push --receive-pack='sh x' origin",
+				"git push --exec='sh x' origin",
+				"git clone -u'sh x' repo",
+				"git clone --upload-pack='sh x' repo",
+				"git ls-remote --upload-pack='sh x' origin",
+				"git pull --upload-pack='sh x' origin",
+				"git mergetool",
+				"git difftool",
+				"git gui",
+				"git instaweb",
+				"git send-email",
+				"git credential fill",
+				"git rebase -i HEAD~2",
+				"git rebase --interactive HEAD~2",
+				"git config -e",
+				"git config --edit",
+				"git config --global --edit",
+				"git commit -e",
+				"git commit --edit",
+				"git tag -e v1",
+				"git branch --edit-description",
+				"git notes edit",
+				"git add -e file",
+			)
+		})
+
+		ginkgo.It("on shell builtins that execute commands", func() {
+			expectScript(nil,
+				"eval 'sh x'",
+				"eval sh x",
+				"source /tmp/x.sh",
+				". /tmp/x.sh",
+				"command eval 'sh x'",
+				"builtin source /tmp/x.sh",
+			)
+		})
+
+		ginkgo.It("on substitution tokens in find and git argument position", func() {
+			expectScript(nil,
+				"find . $(echo -exec) sh {} \\;",
+				"find . -name $(ls)",
+				"git $(echo rebase) --exec sh",
+				"git log $(ls)",
+				"git log $__SUBST__",
+				"find . -name $__SUBST__",
 			)
 		})
 
@@ -168,7 +222,22 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 		})
 
 		ginkgo.It("plain git commands", func() {
-			expectPlain(nil, "git status", "git log -1", "git -C /tmp status", "git -c core.autocrlf=true status")
+			expectPlain(nil,
+				"git status",
+				"git log -1",
+				"git -C /tmp status",
+				"git -c core.autocrlf=true status",
+				"git commit -m 'msg'",
+				"git rebase master",
+				"git archive HEAD",
+				"git fetch origin",
+				"git push origin main",
+				"git clone repo",
+				"git ls-remote origin",
+				"git config --get core.autocrlf",
+				"git grep -e foo",
+				"git log --extended-regexp -e foo",
+			)
 		})
 
 		ginkgo.It("safe env and wrapper forms", func() {
