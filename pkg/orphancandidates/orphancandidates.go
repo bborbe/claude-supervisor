@@ -159,6 +159,7 @@ func defaultRegistryNames(dir string) map[string]string {
 	}
 	return names
 }
+
 // rowDeferDate is the row's defer_date as the defer-date parser expects it.
 func rowDeferDate(row pkg.VaultAPIRow) string {
 	if strings.TrimSpace(row.DeferDateRaw) != "" {

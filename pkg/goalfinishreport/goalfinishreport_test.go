@@ -157,9 +157,9 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		runner := &fakeRunner{rc: 0, stdout: "stopped goal-a\n"}
 		resolver := fakeResolver{
-			page: filepath.Join(dir, "24 Goals", "A Goal.md"),
-			tier: goalfinishreport.KeeperTopic,
-			own:  &pkg.Ownership{Verdict: pkg.OwnershipOwner, SessionID: "tm-1"},
+			page:   filepath.Join(dir, "24 Goals", "A Goal.md"),
+			tier:   goalfinishreport.KeeperTopic,
+			own:    &pkg.Ownership{Verdict: pkg.OwnershipOwner, SessionID: "tm-1"},
 			status: "completed", body: "\n# Success Criteria\n\n- [x] one\n",
 		}
 		exit, out, _ := run(dir, resolver, runner,
@@ -182,8 +182,8 @@ var _ = ginkgo.Describe("CLI surface", func() {
 	ginkgo.It("accepts unambiguous long-option prefixes", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		resolver := fakeResolver{
-			page: filepath.Join(dir, "24 Goals", "A Goal.md"),
-			tier: goalfinishreport.KeeperFleet,
+			page:   filepath.Join(dir, "24 Goals", "A Goal.md"),
+			tier:   goalfinishreport.KeeperFleet,
 			status: "completed", body: "\n- [x] one\n",
 		}
 		exit, out, _ := run(dir, resolver, &fakeRunner{}, "--va", dir, "--goal", "A Goal")

@@ -23,11 +23,11 @@ import (
 // Config injects the clock, home directory, output streams and the vault-api
 // reader. VaultAPI and Vaults default to the local index when nil.
 type Config struct {
-	Env     func(string) string
-	HomeDir func() (string, error)
-	Now     func() time.Time
-	Stdout  io.Writer
-	Stderr  io.Writer
+	Env      func(string) string
+	HomeDir  func() (string, error)
+	Now      func() time.Time
+	Stdout   io.Writer
+	Stderr   io.Writer
 	VaultAPI VaultAPI
 	Vaults   pkg.VaultLister
 }

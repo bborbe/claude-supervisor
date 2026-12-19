@@ -100,10 +100,10 @@ func (f *regressionFixtureVaultAPI) rows(kind string) []pkg.VaultAPIRow {
 			fm, _ := regressionFixtureSplit(text)
 			stem := strings.TrimSuffix(entry.Name(), ".md")
 			row := pkg.VaultAPIRow{
-				ID:        stem,
-				Title:     stem,
-				Path:      folder + "/" + entry.Name(),
-				Vault:     vault,
+				ID:              stem,
+				Title:           stem,
+				Path:            folder + "/" + entry.Name(),
+				Vault:           vault,
 				Status:          regressionFixtureScalar(fm, "status"),
 				SessionID:       regressionFixtureScalar(fm, "claude_session_id"),
 				MetricsSessions: regressionFixtureMetricsSessions(fm),
