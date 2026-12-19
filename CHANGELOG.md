@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/reap-closer.py` and `scripts/tests/test_reap_closer.py` are deleted — `pkg/reapcloser` + `claude-wrapper reap-closer` are their Go home.** Its last live caller `scripts/closer-gate-lint.py` was deleted in `11d1fd129`, so no live Python or Go caller remains; the Python-captured golden `pkg/testdata/reap-closer/golden.txt` stays, and a new held-out fixture `pkg/testdata/reap-closer/held_out.txt` (captured from `reap-closer.py@4e1ea81432130154947992923a43bd15b8615614`: an `approve:` gate → PARKED and a two-closer transcript → CLOSED) is asserted by `pkg/reapcloser/reap_closer_test.go`. Change set: `scripts/reap-closer.py`, `scripts/tests/test_reap_closer.py`, `pkg/reapcloser/reap_closer_test.go`, `pkg/testdata/reap-closer/held_out.txt`, `pkg/testdata/reap-closer/project-1/fixture-approve.jsonl`, `pkg/testdata/reap-closer/project-1/fixture-two-closers.jsonl`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+
 ## v0.563.0
 
 - feat: **port `keeper-census.py`'s CLI to Go (Cluster D slice 6) — `claude-wrapper keeper-census`.** `pkg/keepercensus`: `Run` (`--vault`, `--no-card`, `--leg-file`, `--now`, argparse-shaped usage/errors, exit 0/1/2) and `CLIDeps`/`DefaultCLIDeps`; `main_subcmd_keeper_census.go` registers the subcommand. Parity: `pkg/keepercensus/testdata/cli_golden.jsonl` (10 rows captured from the Python by `pkg/keepercensus/testdata/capture_cli.py` before the port), replayed by `TestCLIParity`. Change set: `pkg/keepercensus/cli.go`, `pkg/keepercensus/cli_test.go`, `main_subcmd_keeper_census.go`, `main_subcmd_keeper_census_test.go`, `pkg/keepercensus/testdata/cli_golden.jsonl`, `pkg/keepercensus/testdata/capture_cli.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
