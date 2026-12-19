@@ -15,7 +15,22 @@ import (
 	"time"
 
 	bberrors "github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionscope"
 )
+
+// SelfGoals is the Python's `_self_goals`: the goals a session declares, resolved
+// in-process through `pkg/sessionscope` (the `session-scope.py --self --json` port).
+func SelfGoals(ctx context.Context, producerID string) []string {
+	scope := sessionscope.Load(ctx, producerID, nil, sessionscope.LoadOptions{})
+	out := make([]string, 0, len(scope.SelfGoals))
+	for _, goal := range scope.SelfGoals {
+		if goal != "" {
+			out = append(out, goal)
+		}
+	}
+	return out
+}
 
 // StoreHTTPError is a non-2xx response from the attention store — the Python's
 // `urllib.error.HTTPError`.
