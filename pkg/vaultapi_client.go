@@ -145,10 +145,10 @@ type VaultAPIRow struct {
 	// was absent for goals and topics and had to be read as UNKNOWN.
 	FlagSetBy string `json:"flag_set_by"`
 	// FlagSetAt is the page's `flag_set_at`, nil when absent or unparseable.
-	// vault-api serves it on `TaskItem` and `GoalItem`; the topic projection
-	// carries no FlagSetAt field, so a topic row answers nil here. The keepalive
-	// deciders and the standdown-order predicate read it off the row instead of
-	// parsing the page's frontmatter block.
+	// vault-api serves it on `TaskItem`, `GoalItem` and (since v0.91.0)
+	// `TopicItem`, so the keepalive deciders, the standdown-order predicate and
+	// `flag-provenance --kind topic` read it off the row instead of parsing the
+	// page's frontmatter block.
 	FlagSetAt *time.Time `json:"flag_set_at,omitempty"`
 	// Role, Mode, DeferDate, BlockedBy are the per-kind enrichment a consumer
 	// needs and a task's record endpoint already served. Goals and topics carry
