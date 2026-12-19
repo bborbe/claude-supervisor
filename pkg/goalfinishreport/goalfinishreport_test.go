@@ -89,6 +89,27 @@ var _ = ginkgo.Describe("DefaultResolver.GoalState", func() {
 		gomega.Expect(body).To(gomega.ContainSubstring("- [x] one"))
 	})
 
+	ginkgo.It("matches the goal basename case-insensitively inside goalsDir", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		api := &fakeGoalVaultAPI{
+			rows: []pkg.VaultAPIRow{
+				{ID: "old", Title: "A Goal", Path: "23 Goals/A Goal.md", Vault: "v", Status: "hold"},
+				{ID: "new", Title: "Other Title", Path: "24 Goals/a goal.md", Vault: "v", Status: "completed"},
+			},
+			bodies: map[string]string{"old": "old body", "new": "new body"},
+		}
+		resolver := goalfinishreport.DefaultResolver{
+			VaultAPI: api,
+			Vaults:   fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: root}}},
+		}
+		status, body, err := resolver.GoalState(context.Background(), root, "A Goal", "24 Goals")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("completed"))
+		gomega.Expect(body).To(gomega.Equal("new body"))
+		status, _, err = resolver.GoalState(context.Background(), root, "A Goal", "23 Goals")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("hold"))
+	})
 	ginkgo.It("fails closed on a vault-api outage", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		resolver := goalfinishreport.DefaultResolver{

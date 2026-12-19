@@ -99,11 +99,20 @@ func (r DefaultResolver) GoalState(
 	if err != nil {
 		return "", "", err
 	}
+	wantName := strings.ToLower(goal) + ".md"
+	dirs := ownership.SubjectDirs["goal"]
+	if goalsDir != "" {
+		dirs = []string{goalsDir}
+	}
 	for _, row := range rows {
 		if vaultConfig.Name != "" && row.Vault != "" && row.Vault != vaultConfig.Name {
 			continue
 		}
-		if row.Title != goal {
+		rowPath := filepath.FromSlash(row.Path)
+		if strings.ToLower(filepath.Base(rowPath)) != wantName {
+			continue
+		}
+		if !goalRowInDirs(vault, filepath.Dir(rowPath), dirs) {
 			continue
 		}
 		page, pageErr := client.Page(ctx, "goal", row.ID, vaultConfig.Name)
@@ -113,6 +122,27 @@ func (r DefaultResolver) GoalState(
 		return row.Status, page.Body, nil
 	}
 	return "", "", errors.Errorf(ctx, "no goal row for %q in vault %q", goal, vaultConfig.Name)
+}
+
+// goalRowInDirs reports whether a row's vault-relative directory is one of the
+// candidate goal directories — the goalsDir override or the default goal
+// folders — matching the page lookup the disk reader used.
+func goalRowInDirs(vault, rowDir string, dirs []string) bool {
+	rowDir = filepath.Clean(rowDir)
+	for _, dir := range dirs {
+		base := dir
+		if !filepath.IsAbs(base) {
+			base = filepath.Join(vault, base)
+		}
+		rel, err := filepath.Rel(vault, base)
+		if err != nil {
+			continue
+		}
+		if filepath.Clean(rel) == rowDir {
+			return true
+		}
+	}
+	return false
 }
 
 type Runner interface {
