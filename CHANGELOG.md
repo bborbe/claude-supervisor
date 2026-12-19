@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **`flag-provenance --file` and `standdown-order --file` resolve the page's typed vault-api row by path instead of parsing its frontmatter block off disk.** `VaultRowByFile` (vault via `VaultForPath`, row by vault-relative path or title) feeds the new row-keyed predicates (`FlagSetRow`, `FlagAdmitsRow`, `FlagRefusalRow`, `IsApprovedRow`, `ApprovalInstantRow`, `IsStoppedRow`, `GoalNamesFromRow`); `readFrontmatterBlock`/`deref` are deleted and an outage fails closed (exit 1). Change set: `pkg/flagprovenance_row.go`, `pkg/vaultapi_row_file.go`, `main_subcmd_flag_provenance.go`, `main_subcmd_standdown_order.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
+
 ## v0.549.2
 
 - test: **`pkg/managerpredispatch` gains the Go false-skip negatives for the actionable-set gate.** Three specs pin that a `blocked_by` blocker completing, a new `ready-to-start` row appearing, and a `defer_date` crossing into the past each returns `NOT-FROZEN` on `--predicate` and `CHANGE actionable set differs` on `--check` — the blocker-completion class had no Go successor after the Python test suite was deleted. Change set: `pkg/managerpredispatch/actionable_negative_test.go`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
