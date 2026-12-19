@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the flagged-rows source applies the Python classifier's stale-id namesake rule, so a dead recorded session whose page name matches a live session counts `live` not `absent`.** `pkg.VaultAPIFlaggedRowsSource` builds its live-name index with `LiveSessionNames` (raw, glyph-stripped and manager-name forms — the port of `live_session_names()`) and promotes an `ABSENT`/`none` row to `LIVE` when the row's page name is in that set (`scripts/flagged-rows.py:1232-1233`); `rowForItem` applies the promotion before branch resolution, and a failed registry read never promotes. New specs pin the promotion on the real source (`pkg/flagged_rows_namesake_test.go`) and the `claude_fleet_rows` live count on the namesake fixture (`pkg/sessioncensus/namesake_parity_test.go`); the `Goal Progressing` oracle entry is re-derived to `not-absent`/`held` from a Python-classifier run on the same fixture. Change set: `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_rows_namesake_test.go`, `pkg/testdata/flagged-states/manifest.json`, `pkg/sessioncensus/namesake_parity_test.go`, `pkg/sessioncensus/testdata/namesake-fixture/`, `docs/session-census.md`, `CHANGELOG.md`. Task: ff179245-3450-4f1c-8620-3d395eeec675
+
 ## v0.549.2
 
 - test: **`pkg/managerpredispatch` gains the Go false-skip negatives for the actionable-set gate.** Three specs pin that a `blocked_by` blocker completing, a new `ready-to-start` row appearing, and a `defer_date` crossing into the past each returns `NOT-FROZEN` on `--predicate` and `CHANGE actionable set differs` on `--check` — the blocker-completion class had no Go successor after the Python test suite was deleted. Change set: `pkg/managerpredispatch/actionable_negative_test.go`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
