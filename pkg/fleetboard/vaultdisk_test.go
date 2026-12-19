@@ -114,4 +114,57 @@ var _ = ginkgo.Describe("VaultIndexFromVaultAPI", func() {
 		gomega.Expect(index).To(gomega.BeNil(),
 			"a stale or unregistered root is unreadable, not an empty fleet")
 	})
+
+	ginkgo.It("resolves a YAML empty spelling as no managed_by owner", func() {
+		placeholder := reader
+		placeholder.rows = map[string][]pkg.VaultAPIRow{
+			"task": {{Vault: "vault", Title: "Task One", Path: "25 Tasks/Task One.md", ManagedBy: "null"}},
+		}
+		index := fleetboard.VaultIndexFromVaultAPI(ctx, placeholder, lister, nil)
+
+		owner, ok := index.ManagedByOf("Task One")
+		gomega.Expect(ok).To(gomega.BeFalse(), "null is not an owner")
+		gomega.Expect(owner).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("lists only the wanted vaults on a scoped read", func() {
+		scoped := &scopedIndexReader{indexReader: reader}
+
+		index := fleetboard.VaultIndexFromVaultAPI(ctx, scoped, lister, []string{"/vault"})
+
+		gomega.Expect(index).NotTo(gomega.BeNil())
+		gomega.Expect(scoped.calls).NotTo(gomega.BeEmpty())
+		for _, vault := range scoped.calls {
+			gomega.Expect(vault).To(gomega.Equal("vault"),
+				"a scoped read lists only the matched vault, not the whole fleet")
+		}
+	})
+
+	ginkgo.It("resolves a duplicate title deterministically by vault then path", func() {
+		dup := reader
+		dup.rows = map[string][]pkg.VaultAPIRow{
+			"task": {
+				{Vault: "vault", Title: "Same", Path: "50 Notes/Same.md", ManagedBy: "[[Topic Z]]"},
+				{Vault: "vault", Title: "Same", Path: "25 Tasks/Same.md", ManagedBy: "[[Topic A]]"},
+			},
+		}
+		index := fleetboard.VaultIndexFromVaultAPI(ctx, dup, lister, nil)
+
+		owner, ok := index.ManagedByOf("Same")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(owner).To(gomega.Equal("Topic Z"),
+			"the later path in sorted order wins, whatever the row order")
+	})
 })
+
+// scopedIndexReader is an indexReader that also supports the per-vault list,
+// recording which vaults a scoped read asks for.
+type scopedIndexReader struct {
+	indexReader
+	calls []string
+}
+
+func (r *scopedIndexReader) ListVault(_ context.Context, kind, vault string) ([]pkg.VaultAPIRow, error) {
+	r.calls = append(r.calls, vault)
+	return r.rows[kind], nil
+}
