@@ -119,7 +119,7 @@ func TestOwnershipResolveParity(t *testing.T) {
 				got := OfPage(
 					context.Background(),
 					probes,
-					pageSessionID(row.Fm),
+					fixturePageSessionID(row.Fm),
 					row.Subject,
 					row.Branch,
 					row.Vault,
@@ -189,6 +189,25 @@ func fixtureLabel(index int, row ownershipFixtureRow) string {
 func orNone(value string) string {
 	if value == "" {
 		return "none"
+	}
+	return value
+}
+
+// fixturePageSessionID folds a captured fixture's raw frontmatter block to the
+// session id the page records, the way vault-api's row projection does: every
+// spelling of "no id recorded" answers "".
+func fixturePageSessionID(block string) string {
+	value := ""
+	for _, line := range strings.Split(block, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "claude_session_id:"); ok {
+			value = strings.Trim(strings.TrimSpace(rest), `"'`)
+			break
+		}
+	}
+	for _, empty := range []string{"", "[]", "null", "~"} {
+		if strings.EqualFold(value, empty) {
+			return ""
+		}
 	}
 	return value
 }
