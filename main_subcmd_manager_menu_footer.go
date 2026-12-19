@@ -28,8 +28,9 @@ func init() {
 
 func managerMenuFooterDeps() menufooter.MainDeps {
 	return menufooter.MainDeps{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		Context: context.Background(),
 		PaneList: func() (map[string]string, string) {
 			panes, failure := fleetboard.WeztermPanes(context.Background())
 			return panes, string(failure)

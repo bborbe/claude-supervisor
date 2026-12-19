@@ -99,9 +99,15 @@ func Main(argv []string, deps MainDeps) int {
 		}
 		return 0
 	}
-	rows, unreadable, ok, failure := sweep(ctxOf(deps), deps)
+	rows, unreadable, ok, failure := sweep(deps.Context, deps)
 	if !ok {
-		fmt.Fprintln(deps.Stderr, paneReadRefusal(failure))
+		if failure == "vault index unreadable" {
+			fmt.Fprintln(deps.Stderr,
+				"vault index unreadable — the manager subjects cannot be resolved, so no sweep. "+
+					"Refusing to print a sweep that would read as a clean fleet.")
+		} else {
+			fmt.Fprintln(deps.Stderr, paneReadRefusal(failure))
+		}
 		return 1
 	}
 	withFooter := 0
@@ -154,20 +160,20 @@ func Main(argv []string, deps MainDeps) int {
 	return 0
 }
 
-// ctxOf returns the deps' context, or context.Background() at the CLI boundary.
-func ctxOf(deps MainDeps) context.Context {
-	if deps.Context != nil {
-		return deps.Context
-	}
-	return context.Background()
-}
-
 func sweep(ctx context.Context, deps MainDeps) ([]SweepRow, int, bool, string) {
 	panes, failure := deps.PaneList()
 	if failure != "" || panes == nil {
 		return nil, 0, false, failure
 	}
-	index := deps.Index(ctx)
+	var index *fleetboard.VaultIndex
+	if deps.Index != nil && ctx != nil {
+		index = deps.Index(ctx)
+	}
+	if index == nil {
+		// An unreadable vault index must not read as "no manager subjects": fail
+		// closed instead of printing a sweep that looks clean.
+		return nil, 0, false, "vault index unreadable"
+	}
 	byTitle := map[string]string{}
 	keys := make([]string, 0, len(panes))
 	for paneID := range panes {
