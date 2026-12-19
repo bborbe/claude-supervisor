@@ -131,7 +131,7 @@ func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
 		if index == nil {
 			index = taskIndex(request.TasksDir)
 		}
-		verdict := blockedByVerdict(ctx, request.FM, request.TasksDir, index)
+		verdict := blockedByVerdict(ctx, request.FM, request.TasksDir)
 		entries := verdict.Entries
 		if entries == nil {
 			entries = []string{}
@@ -148,7 +148,7 @@ func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
 	case "task_index":
 		return map[string]any{"index": taskIndex(request.TasksDir)}
 	case "resolve_tracked":
-		tracked, err := resolveTracked(request.Vault, request.Members)
+		tracked, err := resolveTracked(ctx, request.Vault, request.Members)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
