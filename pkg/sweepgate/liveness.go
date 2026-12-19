@@ -457,6 +457,12 @@ type GateContext struct {
 // context to the wnmsurface shapes and delegates. A case that disagrees with the
 // Python golden is this port's bug, never the golden's.
 func IsOpenGate(ctx context.Context, rec FeedRecord, gc GateContext) bool {
+	// The two checks wnmsurface.IsOpenGate makes before it reads Detail. Keeping
+	// them here skips wnmRecord's wnmDetail conversion for the bulk of the feed
+	// (idle and answered records), whose Detail no branch ever reads.
+	if !isGateCandidate(rec) {
+		return false
+	}
 	var taskStatus func(wnmsurface.Record) string
 	if gc.TaskStatus != nil {
 		status := gc.TaskStatus
@@ -470,6 +476,18 @@ func IsOpenGate(ctx context.Context, rec FeedRecord, gc GateContext) bool {
 		taskStatus,
 		gc.IncludePanels,
 	)
+}
+
+// isGateCandidate reports whether a record can be an open gate at all.
+//
+// It mirrors the first check of wnmsurface.IsOpenGate — answered, or a kind
+// other than permission/question — so IsOpenGate can return before building the
+// wnmsurface record, whose wnmDetail conversion is the expensive part.
+func isGateCandidate(rec FeedRecord) bool {
+	if rec.State == "answered" {
+		return false
+	}
+	return rec.Kind == "permission" || rec.Kind == "question"
 }
 
 // wnmRecord converts a feed record to the wnmsurface record shape.
