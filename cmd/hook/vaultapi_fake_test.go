@@ -28,7 +28,6 @@ type hookFixtureFM struct {
 
 var hookFixtureFrontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
 var hookFixtureGoalsSection = regexp.MustCompile(`(?ms)^## Goals\s*\n(.*?)(?:\n## |\n# |\z)`)
-var hookFixtureGoalsItem = regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`)
 var hookFixtureFolders = map[string]string{"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}
 
 func hookFixtureParse(text string) (hookFixtureFM, string) {
@@ -68,8 +67,7 @@ func (f *hookFixtureVaultAPI) ListFields(
 		row := pkg.VaultAPIRow{ID: stem, Title: stem, Path: folder + "/" + entry.Name(), Vault: "v",
 			Status: fm.Status, Goals: fm.Goals}
 		if fm.CreatedDate != "" {
-			value := fm.CreatedDate
-			row.CreatedDate = &value
+			row.CreatedDate = &fm.CreatedDate
 		}
 		rows = append(rows, row)
 	}
@@ -85,7 +83,7 @@ func (f *hookFixtureVaultAPI) Page(_ context.Context, kind, id, _ string) (pkg.V
 	if kind == "topic" {
 		if match := hookFixtureGoalsSection.FindStringSubmatch(body); match != nil {
 			for _, line := range strings.Split(match[1], "\n") {
-				if hit := hookFixtureGoalsItem.FindStringSubmatch(line); hit != nil {
+				if hit := regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`).FindStringSubmatch(line); hit != nil {
 					page.Members = append(page.Members, strings.TrimSpace(hit[1]))
 				}
 			}
