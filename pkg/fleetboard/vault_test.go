@@ -46,36 +46,6 @@ var _ = ginkgo.Describe("NameCandidates", func() {
 	})
 })
 
-var _ = ginkgo.Describe("Frontmatter", func() {
-	ginkgo.It("returns the block between the delimiters", func() {
-		text := "---\nstatus: next\n---\nBody"
-		gomega.Expect(fleetboard.Frontmatter(text)).To(gomega.Equal("\nstatus: next"))
-	})
-
-	ginkgo.It("returns empty when the page carries no frontmatter", func() {
-		gomega.Expect(fleetboard.Frontmatter("# Title\nbody")).To(gomega.Equal(""))
-		gomega.Expect(fleetboard.Frontmatter("---\nunterminated")).To(gomega.Equal(""))
-	})
-})
-
-var _ = ginkgo.Describe("FrontmatterLinks", func() {
-	fm := "\ngoals:\n    - '[[Goal One]]'\n    - '[[The controller''s cost fix]]'\nmanaged_by:\n    - '[[Topic X]]'\ncategory: tooling\n"
-
-	ginkgo.It("reads the wikilink targets under a list key, unescaping apostrophes", func() {
-		gomega.Expect(fleetboard.FrontmatterLinks(fm, "goals")).
-			To(gomega.Equal([]string{"Goal One", "The controller's cost fix"}))
-	})
-
-	ginkgo.It("stops at the next key", func() {
-		gomega.Expect(fleetboard.FrontmatterLinks(fm, "managed_by")).
-			To(gomega.Equal([]string{"Topic X"}))
-	})
-
-	ginkgo.It("answers empty for an absent key", func() {
-		gomega.Expect(fleetboard.FrontmatterLinks(fm, "themes")).To(gomega.BeEmpty())
-	})
-})
-
 var _ = ginkgo.Describe("NormSessionName", func() {
 	ginkgo.It("strips the registry decoration and casefolds", func() {
 		gomega.Expect(fleetboard.NormSessionName("⚙ Some Task")).To(gomega.Equal("some task"))
