@@ -4,6 +4,11 @@
 
 package fleetreset
 
+import (
+	"context"
+	"errors"
+)
+
 // TerminalStatuses are the statuses whose session link is history, not a resume target.
 var TerminalStatuses = []string{"completed", "aborted", "hold"}
 
@@ -16,7 +21,7 @@ var TerminalStatuses = []string{"completed", "aborted", "hold"}
 // intact, and the repo's rule is "alive if ANY id in the set is alive". And a task carrying
 // only a `metrics_sessions` block would never be stripped at all.
 func Strippable(row TaskRow, state *LinkState) bool {
-	ids := SessionIDsOf(row.Frontmatter)
+	ids := row.SessionIDs()
 	if len(ids) == 0 {
 		return false
 	}
@@ -30,14 +35,25 @@ func Strippable(row TaskRow, state *LinkState) bool {
 
 // AllSessionIDs is every session id carried by a linked, non-terminal task — the snapshot's
 // input.
-func AllSessionIDs(dirs []string) []string {
+//
+// An unreadable index is an error, never an empty set: a snapshot built from an outage
+// would probe nothing and the strip would decide from an empty liveness map.
+func AllSessionIDs(
+	ctx context.Context,
+	client VaultTaskLister,
+	vaults []VaultRef,
+) ([]string, error) {
+	rows, err := ScanTasks(ctx, client, vaults)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	out := make([]string, 0, 8)
-	for _, row := range ScanTasks(dirs) {
-		if containsStr(TerminalStatuses, row.Status) || !HasLinks(row.Frontmatter) {
+	for _, row := range rows {
+		if containsStr(TerminalStatuses, row.Status) || !row.HasLinks() {
 			continue
 		}
-		for _, sid := range SessionIDsOf(row.Frontmatter) {
+		for _, sid := range row.SessionIDs() {
 			if seen[sid] {
 				continue
 			}
@@ -45,8 +61,15 @@ func AllSessionIDs(dirs []string) []string {
 			out = append(out, sid)
 		}
 	}
-	return out
+	return out, nil
 }
+
+// ClearField clears one frontmatter key on one task page — the write half, wired to
+// vault-cli (`vault-cli --vault <vault> task clear <name> <key>`).
+type ClearField func(ctx context.Context, vault, taskName, key string) error
+
+// ErrNoTaskWriter reports that the strip was asked to write without a ClearField.
+var ErrNoTaskWriter = errors.New("fleet-reset: no task writer wired")
 
 // StripTaskLinks strips the links from every non-terminal task whose sessions are ALL dead,
 // returning `(candidates, stripped, keptLive)`.
@@ -59,11 +82,24 @@ func AllSessionIDs(dirs []string) []string {
 //
 // ⚠️ **`state` must be a snapshot taken BEFORE the stop**, so a dry run and a real run decide
 // from the same measurements rather than from two different fleet states.
-func StripTaskLinks(dirs []string, dryRun bool, state *LinkState) (candidates, stripped, keptLive int, err error) {
-	rows := ScanTasks(dirs)
+//
+// The write goes through `clear` (vault-cli `task clear`), one call per LinkKey per row;
+// the package rewrites no page itself.
+func StripTaskLinks(
+	ctx context.Context,
+	client VaultTaskLister,
+	vaults []VaultRef,
+	dryRun bool,
+	state *LinkState,
+	clear ClearField,
+) (candidates, stripped, keptLive int, err error) {
+	rows, err := ScanTasks(ctx, client, vaults)
+	if err != nil {
+		return 0, 0, 0, err
+	}
 	linked := make([]TaskRow, 0, len(rows))
 	for _, row := range rows {
-		if HasLinks(row.Frontmatter) && !containsStr(TerminalStatuses, row.Status) {
+		if row.HasLinks() && !containsStr(TerminalStatuses, row.Status) {
 			linked = append(linked, row)
 		}
 	}
@@ -77,13 +113,19 @@ func StripTaskLinks(dirs []string, dryRun bool, state *LinkState) (candidates, s
 	if dryRun {
 		return len(strippable), 0, keptLive, nil
 	}
+	if clear == nil {
+		return len(strippable), 0, keptLive, ErrNoTaskWriter
+	}
 	for _, row := range strippable {
-		newFrontmatter := row.Frontmatter
-		for _, key := range LinkKeys {
-			newFrontmatter = StripKey(newFrontmatter, key)
+		if row.Vault == "" {
+			return len(strippable), stripped, keptLive, errors.New(
+				"fleet-reset: cannot resolve the vault of " + row.Name + "; pass --task-dir from a configured vault",
+			)
 		}
-		if writeErr := WriteAtomic(row.Path, "---"+newFrontmatter+row.Rest); writeErr != nil {
-			return len(strippable), stripped, keptLive, writeErr
+		for _, key := range LinkKeys {
+			if clearErr := clear(ctx, row.Vault, row.Name, key); clearErr != nil {
+				return len(strippable), stripped, keptLive, clearErr
+			}
 		}
 		stripped++
 	}
