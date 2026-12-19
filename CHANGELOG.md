@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.562.0
 
 - feat: **`claude-wrapper goal-condition` is the Go home of the `/goal` condition emitter.** `pkg/goalcondition` restored and wired as a `claude-wrapper` subcommand, so the documented manual `goal_loop` emit procedure no longer runs Python: `claude-wrapper goal-condition --task "<task>" --vault "<vault>"` reads the task file (or `--file`), inlines the Success Criteria, and picks `full` / `compact` / `probe` under the 4,000-character cap; exit codes 0 / 1 / 2 / 3 / 4 / 6 match the Python, and the character count is runes as Python's `len` is. Parity: `testdata/cmdhelpers/goal_condition.json` (14 cases captured from `scripts/goal-condition.py` by `capture_goal_condition.py` before the deletion), replayed byte-for-byte by `main_subcmd_goal_condition_test.go`. `scripts/goal-condition.py` and `scripts/tests/test_goal_condition.py` deleted; `docs/fleet-surface.md` item 10, `agents/goal-spawn-reader.md` and the `CLAUDE.md` layout point at the Go subcommand. Change set: `pkg/goalcondition/goalcondition.go`, `pkg/goalcondition/goalcondition_test.go`, `main_subcmd_goal_condition.go`, `main_subcmd_goal_condition_test.go`, `testdata/cmdhelpers/goal_condition.json`, `testdata/cmdhelpers/capture_goal_condition.py`, `testdata/cmdhelpers/README.md`, `docs/fleet-surface.md`, `agents/goal-spawn-reader.md`, `CLAUDE.md`, `scripts/goal-condition.py`, `scripts/tests/test_goal_condition.py`, `CHANGELOG.md`. Task: 5a3f2c7e-9b1d-4e6a-8c2f-7d1e4b9a6c30
 
