@@ -36,14 +36,14 @@ func StoreURL() string {
 
 // StoreTimeoutSeconds is the Python's `STORE_TIMEOUT` — `ATTENTION_STORE_TIMEOUT`,
 // default 10. A malformed value is an error (Python's bare `float()` fails loudly).
-func StoreTimeoutSeconds() (float64, error) {
+func StoreTimeoutSeconds(ctx context.Context) (float64, error) {
 	raw := strings.TrimSpace(os.Getenv("ATTENTION_STORE_TIMEOUT"))
 	if raw == "" {
 		return 10, nil
 	}
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil {
-		return 0, bberrors.Wrapf(context.Background(), err, "parse ATTENTION_STORE_TIMEOUT %q", raw)
+		return 0, bberrors.Wrapf(ctx, err, "parse ATTENTION_STORE_TIMEOUT %q", raw)
 	}
 	return value, nil
 }
@@ -314,7 +314,7 @@ func WriteCarrier(producerID, suffix string, record any) bool {
 	}
 	path := CarrierPath(producerID, suffix)
 	tmp := path + "." + itoa(os.Getpid()) + ".tmp"
-	if err := os.MkdirAll(StateDir(), 0o755); err != nil {
+	if err := os.MkdirAll(StateDir(), 0o700); err != nil {
 		return false
 	}
 	body, err := json.Marshal(record)

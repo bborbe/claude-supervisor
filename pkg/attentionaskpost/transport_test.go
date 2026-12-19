@@ -227,15 +227,15 @@ var _ = ginkgo.Describe("StoreURL and StoreTimeoutSeconds", func() {
 
 	ginkgo.It("parses the timeout and errors on a malformed value", func() {
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "")
-		value, err := attentionaskpost.StoreTimeoutSeconds()
+		value, err := attentionaskpost.StoreTimeoutSeconds(context.Background())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(value).To(gomega.Equal(10.0))
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "2.5")
-		value, err = attentionaskpost.StoreTimeoutSeconds()
+		value, err = attentionaskpost.StoreTimeoutSeconds(context.Background())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(value).To(gomega.Equal(2.5))
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "10s")
-		_, err = attentionaskpost.StoreTimeoutSeconds()
+		_, err = attentionaskpost.StoreTimeoutSeconds(context.Background())
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })

@@ -23,6 +23,10 @@ master in `8b54316a5`). Slice 3 is transport: `_headers`, `_ssl_context`,
 | `carrier-roundtrip` | `written: true`, `read: {"questions": {}}` |
 | `carrier-missing` | `null` |
 
+Not captured (unit-tested in Go instead): `_ssl_context` / `_default_context_loads_roots`
+/ `_ca_bundle_candidates` (platform-dependent), `_report_transport_failure` (wording
+pinned by Go tests), `_deliver_to_manager` / `_refuse_and_route` (injected delivery).
+
 Regenerate from a frozen checkout of `a4561d23e`:
 
 ```

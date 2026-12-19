@@ -41,7 +41,11 @@ def main():
             file=sys.stderr,
         )
         return 2
-    os.environ.setdefault("ATTENTION_STORE_URL", "http://127.0.0.1:9")
+    # Never inherit the operator's live store token/state: a captured `_headers`
+    # case would otherwise leak the bearer token into fixtures.json.
+    for key in ("ATTENTION_STORE_TOKEN", "ATTENTION_STATE_DIR", "CLAUDE_CODE_SESSION_ID"):
+        os.environ.pop(key, None)
+    os.environ["ATTENTION_STORE_URL"] = "http://127.0.0.1:9"
     module = load()
 
     cases = []
