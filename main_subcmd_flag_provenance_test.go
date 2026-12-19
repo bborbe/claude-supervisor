@@ -43,6 +43,13 @@ var _ = ginkgo.Describe("flag-provenance and standdown-order --file", func() {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": rows})
 		})
+		mux.HandleFunc("/api/v1/topics", func(w http.ResponseWriter, _ *http.Request) {
+			if outage {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": rows})
+		})
 		return httptest.NewServer(mux)
 	}
 
@@ -76,6 +83,42 @@ var _ = ginkgo.Describe("flag-provenance and standdown-order --file", func() {
 		gomega.Expect(result.Approved).To(gomega.BeTrue())
 		gomega.Expect(result.Refusal).To(gomega.BeNil())
 		gomega.Expect(*result.ApprovalInstant).To(gomega.Equal("2026-11-24T18:00:00+01:00"))
+	})
+
+	ginkgo.It("answers flag-provenance --kind topic from the topic row, flag_set_at included", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		server := serveVaultAPI(vault, []map[string]any{{
+			"vault": "vault", "title": "My Topic", "path": "23 Topics/My Topic.md",
+			"flag": true, "flag_set_by": "operator",
+			"flag_set_at": "2026-11-24T18:00:00+01:00",
+		}}, false)
+		ginkgo.DeferCleanup(server.Close)
+		setVaultAPI(server)
+
+		out, errOut, code := run(runFlagProvenance,
+			"--file", filepath.Join(vault, "23 Topics", "My Topic.md"),
+			"--kind", "topic", "--json",
+		)
+
+		gomega.Expect(code).To(gomega.Equal(0), errOut)
+		var result flagProvenanceResult
+		gomega.Expect(json.Unmarshal([]byte(out), &result)).To(gomega.Succeed())
+		gomega.Expect(result.Approved).To(gomega.BeTrue())
+		gomega.Expect(result.ApprovalInstant).NotTo(gomega.BeNil(),
+			"vault-api serves flag_set_at on the topic projection since v0.91.0")
+		gomega.Expect(*result.ApprovalInstant).To(gomega.Equal("2026-11-24T18:00:00+01:00"))
+	})
+
+	ginkgo.It("fails closed with exit 1 for an unknown --kind", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		server := serveVaultAPI(vault, nil, false)
+		ginkgo.DeferCleanup(server.Close)
+		setVaultAPI(server)
+
+		_, errOut, code := run(runFlagProvenance, "--file", taskPath(vault), "--kind", "bogus", "--json")
+
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(errOut).To(gomega.ContainSubstring("unknown kind"))
 	})
 
 	ginkgo.It("answers flag-provenance --file as an unreadable page when no row resolves", func() {
