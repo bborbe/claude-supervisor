@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/orphancandidates"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -15,6 +16,47 @@ import (
 	"strings"
 	"time"
 )
+
+// orphanFixtureVaultAPI serves the parity fixture's <dir>/tasks pages through
+// the vault-api row shape. It is test code.
+type orphanFixtureVaultAPI struct{ root string }
+
+func (f *orphanFixtureVaultAPI) ListFields(
+	_ context.Context, _ string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	entries, err := os.ReadDir(filepath.Join(f.root, "tasks"))
+	if err != nil {
+		return nil, err
+	}
+	rows := []pkg.VaultAPIRow{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(f.root, "tasks", entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		fm, _, _ := regressionFixtureParse(string(raw))
+		rows = append(rows, pkg.VaultAPIRow{
+			ID:           strings.TrimSuffix(entry.Name(), ".md"),
+			Title:        strings.TrimSuffix(entry.Name(), ".md"),
+			Path:         "tasks/" + entry.Name(),
+			Vault:        "v",
+			Status:       fm.Status,
+			DeferDateRaw: fm.DeferDate,
+			CreatedBy:    fm.CreatedBy,
+			SessionID:    fm.SessionID,
+		})
+	}
+	return rows, nil
+}
+
+type orphanFixtureVaultLister struct{ root string }
+
+func (l orphanFixtureVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return []pkg.Vault{{Name: "v", Path: l.root}}, nil
+}
 
 type orphanCase struct {
 	Name        string           `json:"name"`
@@ -122,6 +164,8 @@ var _ = ginkgo.Describe("orphan-candidates parity", func() {
 				Runner:        orphanRunner{fleetStdout: test.FleetStdout},
 				RegistryNames: func() map[string]string { return names },
 				Panes:         func() ([]orphancandidates.Pane, bool) { return panes, panesOK },
+				VaultAPI:      &orphanFixtureVaultAPI{root: dir},
+				Vaults:        orphanFixtureVaultLister{root: dir},
 			}
 			argv := make([]string, 0, len(test.Argv))
 			for _, a := range test.Argv {
