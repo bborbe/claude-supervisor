@@ -8,9 +8,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,12 +41,6 @@ func normalizeJSON(value any) any {
 	return out
 }
 
-func normalizeJSONValue(raw json.RawMessage) any {
-	var out any
-	gomega.Expect(json.Unmarshal(raw, &out)).To(gomega.Succeed())
-	return out
-}
-
 var parsedNowRe = regexp.MustCompile(`cannot be parsed \(.*\)`)
 
 func normalizeStderr(text string) string {
@@ -56,7 +52,6 @@ var _ = ginkgo.Describe("drive-escalate parity", func() {
 		saved := time.Local
 		time.Local = time.UTC
 		defer func() { time.Local = saved }()
-
 		file, err := os.Open(goldenPath)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		defer file.Close()
@@ -74,107 +69,93 @@ var _ = ginkgo.Describe("drive-escalate parity", func() {
 			var name, fn string
 			gomega.Expect(json.Unmarshal(row["name"], &name)).To(gomega.Succeed())
 			gomega.Expect(json.Unmarshal(row["fn"], &fn)).To(gomega.Succeed())
+			raw := func(key string) json.RawMessage { return row[key] }
 			switch fn {
 			case "observable_key":
 				var record map[string]any
-				gomega.Expect(json.Unmarshal(row["record"], &record)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("record"), &record)).To(gomega.Succeed())
 				var want string
-				gomega.Expect(json.Unmarshal(row["want"], &want)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("want"), &want)).To(gomega.Succeed())
 				gomega.Expect(driveescalate.ObservableKey(record)).To(gomega.Equal(want), name)
 			case "card_payload":
 				var r map[string]any
-				gomega.Expect(json.Unmarshal(row["row"], &r)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("row"), &r)).To(gomega.Succeed())
 				var threshold int
-				gomega.Expect(json.Unmarshal(row["threshold"], &threshold)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("threshold"), &threshold)).To(gomega.Succeed())
 				var want string
-				gomega.Expect(json.Unmarshal(row["want"], &want)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("want"), &want)).To(gomega.Succeed())
 				gomega.Expect(driveescalate.CardPayload(r, threshold)).To(gomega.Equal(want), name)
 			case "card_options":
 				var want []string
-				gomega.Expect(json.Unmarshal(row["want"], &want)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("want"), &want)).To(gomega.Succeed())
 				gomega.Expect(driveescalate.CardOptions()).To(gomega.Equal(want), name)
 			case "disposition":
 				var record, store map[string]any
-				gomega.Expect(json.Unmarshal(row["record"], &record)).To(gomega.Succeed())
-				gomega.Expect(json.Unmarshal(row["store"], &store)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("record"), &record)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("store"), &store)).To(gomega.Succeed())
 				var now float64
-				gomega.Expect(json.Unmarshal(row["now"], &now)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("now"), &now)).To(gomega.Succeed())
 				var threshold int
-				gomega.Expect(json.Unmarshal(row["threshold"], &threshold)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("threshold"), &threshold)).To(gomega.Succeed())
 				var alive *bool
-				gomega.Expect(json.Unmarshal(row["alive"], &alive)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("alive"), &alive)).To(gomega.Succeed())
 				got := driveescalate.Disposition(record, store, now, threshold, alive)
-				gomega.Expect(normalizeJSON(got)).To(gomega.Equal(normalizeJSONValue(row["want"])), name)
+				var want any
+				gomega.Expect(json.Unmarshal(raw("want"), &want)).To(gomega.Succeed())
+				gomega.Expect(normalizeJSON(got)).To(gomega.Equal(want), name)
 			case "render_block":
 				var rows []map[string]any
-				gomega.Expect(json.Unmarshal(row["rows"], &rows)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("rows"), &rows)).To(gomega.Succeed())
 				var threshold int
-				gomega.Expect(json.Unmarshal(row["threshold"], &threshold)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("threshold"), &threshold)).To(gomega.Succeed())
 				var want string
-				gomega.Expect(json.Unmarshal(row["want"], &want)).To(gomega.Succeed())
+				gomega.Expect(json.Unmarshal(raw("want"), &want)).To(gomega.Succeed())
 				gomega.Expect(driveescalate.RenderBlock(rows, threshold)).To(gomega.Equal(want), name)
 			default:
 				ginkgo.Fail("unknown fixture fn: " + fn)
 			}
 		}
 		gomega.Expect(scanner.Err()).NotTo(gomega.HaveOccurred())
-		gomega.Expect(count).To(gomega.BeNumerically(">=", 25))
+		gomega.Expect(count).To(gomega.BeNumerically(">=", 28))
 	})
 
 	ginkgo.It("matches the captured Python CLI output", func() {
 		saved := time.Local
 		time.Local = time.UTC
 		defer func() { time.Local = saved }()
-
 		body, err := os.ReadFile(cliGoldenPath)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		var cases []map[string]json.RawMessage
+		var cases []cliCase
 		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
 		gomega.Expect(cases).NotTo(gomega.BeEmpty())
-		for _, raw := range cases {
-			runCLICase(raw)
+		for _, c := range cases {
+			runCLICase(c)
 		}
 	})
 })
 
 type cliCase struct {
-	Name        string
-	Argv        []string
-	Records     []map[string]any
-	Live        []string
-	LiveReason  *string
-	PostResults []string
-	StoreText   *string
-	JSONOut     bool
-	RoundTag    *string
-	Threshold   *int
-	Want        map[string]json.RawMessage
+	Name        string           `json:"name"`
+	Argv        []string         `json:"argv"`
+	Records     []map[string]any `json:"records"`
+	Live        []string         `json:"live"`
+	LiveReason  *string          `json:"live_reason"`
+	PostResults []string         `json:"post_results"`
+	StoreText   *string          `json:"store_text"`
+	JSONOut     bool             `json:"json_out"`
+	RoundTag    *string          `json:"round_tag"`
+	Threshold   *int             `json:"threshold"`
+	Want        struct {
+		Exit   int      `json:"exit"`
+		Stdout string   `json:"stdout"`
+		Stderr string   `json:"stderr"`
+		Store  any      `json:"store"`
+		JSON   any      `json:"json"`
+		Posts  []string `json:"posts"`
+	} `json:"want"`
 }
 
-func decodeCLICase(raw map[string]json.RawMessage) cliCase {
-	var c cliCase
-	gomega.Expect(json.Unmarshal(raw["name"], &c.Name)).To(gomega.Succeed())
-	gomega.Expect(json.Unmarshal(raw["argv"], &c.Argv)).To(gomega.Succeed())
-	if string(raw["records"]) != "null" {
-		gomega.Expect(json.Unmarshal(raw["records"], &c.Records)).To(gomega.Succeed())
-	}
-	if string(raw["live"]) != "null" {
-		gomega.Expect(json.Unmarshal(raw["live"], &c.Live)).To(gomega.Succeed())
-	}
-	gomega.Expect(json.Unmarshal(raw["live_reason"], &c.LiveReason)).To(gomega.Succeed())
-	if string(raw["post_results"]) != "null" {
-		gomega.Expect(json.Unmarshal(raw["post_results"], &c.PostResults)).To(gomega.Succeed())
-	}
-	gomega.Expect(json.Unmarshal(raw["store_text"], &c.StoreText)).To(gomega.Succeed())
-	gomega.Expect(json.Unmarshal(raw["json_out"], &c.JSONOut)).To(gomega.Succeed())
-	gomega.Expect(json.Unmarshal(raw["round_tag"], &c.RoundTag)).To(gomega.Succeed())
-	gomega.Expect(json.Unmarshal(raw["threshold"], &c.Threshold)).To(gomega.Succeed())
-	gomega.Expect(json.Unmarshal(raw["want"], &c.Want)).To(gomega.Succeed())
-	return c
-}
-
-func runCLICase(raw map[string]json.RawMessage) {
-	c := decodeCLICase(raw)
+func runCLICase(c cliCase) {
 	dir := ginkgo.GinkgoT().TempDir()
 	storePath := filepath.Join(dir, "waits.json")
 	if c.StoreText != nil {
@@ -203,7 +184,7 @@ func runCLICase(raw map[string]json.RawMessage) {
 			}
 			return ids, ""
 		},
-		PostCard: func(row map[string]any, _ int) string {
+		PostCard: func(row map[string]any, _ int, _ string) string {
 			sid, _ := row["session_id"].(string)
 			posts = append(posts, sid)
 			if len(results) == 0 {
@@ -220,43 +201,29 @@ func runCLICase(raw map[string]json.RawMessage) {
 	})
 	var stdout, stderr bytes.Buffer
 	code := driveescalate.Run(full, &stdout, &stderr, deps)
-	compareCLIResult(c, code, stdout.String(), stderr.String(), storePath, jsonPath, posts)
-}
-
-func compareCLIResult(
-	c cliCase, code int, stdout, stderr, storePath, jsonPath string, posts []string,
-) {
-	var wantExit int
-	gomega.Expect(json.Unmarshal(c.Want["exit"], &wantExit)).To(gomega.Succeed())
-	var wantStdout, wantStderr string
-	gomega.Expect(json.Unmarshal(c.Want["stdout"], &wantStdout)).To(gomega.Succeed())
-	gomega.Expect(json.Unmarshal(c.Want["stderr"], &wantStderr)).To(gomega.Succeed())
-	gomega.Expect(code).To(gomega.Equal(wantExit), c.Name+": exit")
-	gomega.Expect(stdout).To(gomega.Equal(wantStdout), c.Name+": stdout")
-	gotStderr := normalizeStderr(strings.ReplaceAll(stderr, storePath, "<STORE>"))
-	gomega.Expect(gotStderr).To(gomega.Equal(normalizeStderr(wantStderr)), c.Name+": stderr")
-	var wantPosts []string
-	gomega.Expect(json.Unmarshal(c.Want["posts"], &wantPosts)).To(gomega.Succeed())
-	gomega.Expect(posts).To(gomega.Equal(wantPosts), c.Name+": posts")
-	if string(c.Want["store"]) != "null" {
+	gomega.Expect(code).To(gomega.Equal(c.Want.Exit), c.Name+": exit")
+	gomega.Expect(stdout.String()).To(gomega.Equal(c.Want.Stdout), c.Name+": stdout")
+	gotStderr := normalizeStderr(strings.ReplaceAll(stderr.String(), storePath, "<STORE>"))
+	gomega.Expect(gotStderr).To(gomega.Equal(normalizeStderr(c.Want.Stderr)), c.Name+": stderr")
+	gomega.Expect(posts).To(gomega.Equal(c.Want.Posts), c.Name+": posts")
+	if c.Want.Store != nil {
 		data, err := os.ReadFile(storePath)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		wantStore := normalizeJSONValue(c.Want["store"])
-		if text, ok := wantStore.(string); ok && text == "<unparseable>" {
+		if text, ok := c.Want.Store.(string); ok && text == "<unparseable>" {
 			var discarded any
-			gomega.Expect(json.Unmarshal(data, &discarded)).To(gomega.HaveOccurred(), c.Name+": store must stay unparseable")
+			gomega.Expect(json.Unmarshal(data, &discarded)).To(gomega.HaveOccurred(), c.Name+": store")
 		} else {
-			var gotStore any
-			gomega.Expect(json.Unmarshal(data, &gotStore)).To(gomega.Succeed())
-			gomega.Expect(gotStore).To(gomega.Equal(wantStore), c.Name+": store")
+			var got any
+			gomega.Expect(json.Unmarshal(data, &got)).To(gomega.Succeed())
+			gomega.Expect(got).To(gomega.Equal(c.Want.Store), c.Name+": store")
 		}
 	}
-	if string(c.Want["json"]) != "null" {
+	if c.Want.JSON != nil {
 		data, err := os.ReadFile(jsonPath)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		var gotJSON any
-		gomega.Expect(json.Unmarshal(data, &gotJSON)).To(gomega.Succeed())
-		gomega.Expect(gotJSON).To(gomega.Equal(normalizeJSONValue(c.Want["json"])), c.Name+": json")
+		var got any
+		gomega.Expect(json.Unmarshal(data, &got)).To(gomega.Succeed())
+		gomega.Expect(got).To(gomega.Equal(c.Want.JSON), c.Name+": json")
 	}
 }
 
@@ -282,7 +249,7 @@ func appendRenderFlags(full []string, flags renderFlags) []string {
 		full = append(full, "--round", *flags.roundTag)
 	}
 	if flags.threshold != nil && !contains(full, "--threshold-seconds") {
-		full = append(full, "--threshold-seconds", itoa(*flags.threshold))
+		full = append(full, "--threshold-seconds", strconv.Itoa(*flags.threshold))
 	}
 	return full
 }
@@ -296,7 +263,75 @@ func contains(values []string, target string) bool {
 	return false
 }
 
-func itoa(value int) string {
-	data, _ := json.Marshal(value)
-	return string(data)
+func writeScript(dir, name, body string) string {
+	path := filepath.Join(dir, name)
+	gomega.Expect(os.WriteFile(path, []byte(body), 0o700)).To(gomega.Succeed())
+	return path
 }
+
+func runnerReturning(result driveescalate.RunnerResult) func([]string, time.Duration) driveescalate.RunnerResult {
+	return func([]string, time.Duration) driveescalate.RunnerResult { return result }
+}
+
+var _ = ginkgo.Describe("drive-escalate seams", func() {
+	ginkgo.It("ReadWaits refuses a non-zero reader, bad JSON and a non-list, and filters non-objects", func() {
+		_, reason := driveescalate.ReadWaits(runnerReturning(driveescalate.RunnerResult{Exit: 1, Stderr: "boom"}))
+		gomega.Expect(reason).To(gomega.Equal("boom"))
+		_, reason = driveescalate.ReadWaits(runnerReturning(driveescalate.RunnerResult{Stdout: "{not json"}))
+		gomega.Expect(reason).To(gomega.ContainSubstring("declared-wait emitted unparseable JSON:"))
+		_, reason = driveescalate.ReadWaits(runnerReturning(driveescalate.RunnerResult{Stdout: `{"not":"a list"}`}))
+		gomega.Expect(reason).To(gomega.Equal("declared-wait emitted dict, not a list"))
+		records, reason := driveescalate.ReadWaits(runnerReturning(driveescalate.RunnerResult{Stdout: `[{"session_id":"x"}, 7, "s"]`}))
+		gomega.Expect(reason).To(gomega.Equal(""))
+		gomega.Expect(records).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("LiveSessions skips the header, matches by 8-char prefix and refuses a failed list", func() {
+		live, reason := driveescalate.LiveSessions(runnerReturning(driveescalate.RunnerResult{
+			Stdout: "rows=1 registry_live=1 degraded=0\naaaaaaaa-0000-0000-0000-000000000001 DEGRADED\nshort\n"}))
+		gomega.Expect(reason).To(gomega.Equal(""))
+		gomega.Expect(live).To(gomega.HaveKey("aaaaaaaa-0000-0000-0000-000000000001"))
+		gomega.Expect(live).NotTo(gomega.HaveKey("short"))
+		_, reason = driveescalate.LiveSessions(runnerReturning(driveescalate.RunnerResult{Exit: 1, Stderr: "down"}))
+		gomega.Expect(reason).To(gomega.Equal("down"))
+		_, reason = driveescalate.LiveSessions(runnerReturning(driveescalate.RunnerResult{Err: errors.New("no binary")}))
+		gomega.Expect(reason).To(gomega.ContainSubstring("liveness-oracle --list failed:"))
+	})
+
+	ginkgo.It("PostCard runs the ask script with the dedup key and parses ITEM_ID", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		argsFile := filepath.Join(dir, "args.txt")
+		script := writeScript(dir, "ask.sh", "#!/bin/sh\nprintf '%s\\n' \"$@\" > "+argsFile+"\necho 'ITEM_ID: ITEM99'\n")
+		row := map[string]any{
+			"session_id":      "aaaaaaaa-0000-0000-0000-000000000001",
+			"wait_observable": "PR #12 merged",
+			"wait_since":      "2026-12-18T00:00:00+00:00",
+			"key":             "1794246000.0|PR #12 merged",
+		}
+		gomega.Expect(driveescalate.PostCard(row, 86400, script)).To(gomega.Equal("ITEM99"))
+		args, err := os.ReadFile(argsFile)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(args)).To(gomega.ContainSubstring("wait-escalation:aaaaaaaa:1794246000.0|PR #12 merged"))
+		gomega.Expect(string(args)).To(gomega.ContainSubstring("keep waiting — the observable is still live"))
+	})
+
+	ginkgo.It("wires --declared-wait-script, --liveness-script and --attention-ask-script", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		reader := writeScript(dir, "reader.sh", "#!/bin/sh\n[ \"$1\" = \"--detail-json\" ] || exit 3\necho '[{\"session_id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"ts\":1794246000.0,\"ends\":\"PR #12 merged\"}]'\n")
+		liveness := writeScript(dir, "liveness.sh", "#!/bin/sh\n[ \"$1\" = \"--list\" ] || exit 3\necho 'rows=1 registry_live=1 degraded=0'\necho 'aaaaaaaa-0000-0000-0000-000000000001'\n")
+		ask := writeScript(dir, "ask.sh", "#!/bin/sh\necho 'ITEM_ID: ITEM7'\n")
+		storePath := filepath.Join(dir, "waits.json")
+		var stdout, stderr bytes.Buffer
+		code := driveescalate.Run(
+			[]string{"render", "--now", "1794336000", "--store", storePath,
+				"--declared-wait-script", reader, "--liveness-script", liveness,
+				"--attention-ask-script", ask},
+			&stdout, &stderr, driveescalate.Deps{})
+		gomega.Expect(code).To(gomega.Equal(0), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("card: ITEM7"))
+		var badOut, badErr bytes.Buffer
+		gomega.Expect(driveescalate.Run([]string{"render", "--no-post=x"}, &badOut, &badErr, driveescalate.Deps{})).To(gomega.Equal(2))
+		gomega.Expect(badErr.String()).To(gomega.ContainSubstring("argument --no-post: ignored explicit argument 'x'"))
+	})
+
+})

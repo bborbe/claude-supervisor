@@ -4,6 +4,9 @@
 {"fn": "observable_key", "name": "key-none-ts", "record": {"ends": "z", "ts": null}, "want": "|z"}
 {"fn": "observable_key", "name": "key-absent-ts", "record": {"ends": "w"}, "want": "|w"}
 {"fn": "observable_key", "name": "key-absent-ends", "record": {"ts": 100.0}, "want": "100.0|"}
+{"fn": "observable_key", "name": "key-fractional-epoch", "record": {"ends": "x", "ts": 1794246000.5}, "want": "1794246000.5|x"}
+{"fn": "observable_key", "name": "key-large-integral", "record": {"ends": "x", "ts": 1e+16}, "want": "1e+16|x"}
+{"fn": "observable_key", "name": "key-small-fraction", "record": {"ends": "x", "ts": 1e-05}, "want": "1e-05|x"}
 {"fn": "card_payload", "name": "payload-24h", "row": {"session_id": "aaaaaaaa-0000-0000-0000-000000000001", "wait_observable": "PR #12 merged", "wait_since": "2026-12-18T00:00:00+00:00"}, "threshold": 86400, "want": "Wait unchanged for 24 h: session aaaaaaaa declares `\u23f0 Ends: PR #12 merged` (since 2026-12-18T00:00:00+00:00). The observable has not moved, so this wait may never resolve."}
 {"fn": "card_payload", "name": "payload-1h", "row": {"session_id": "aaaaaaaa-0000-0000-0000-000000000001", "wait_observable": "PR #12 merged", "wait_since": "2026-12-18T00:00:00+00:00"}, "threshold": 3600, "want": "Wait unchanged for 1 h: session aaaaaaaa declares `\u23f0 Ends: PR #12 merged` (since 2026-12-18T00:00:00+00:00). The observable has not moved, so this wait may never resolve."}
 {"fn": "card_payload", "name": "payload-no-observable", "row": {"session_id": "aaaaaaaa-0000-0000-0000-000000000001", "wait_observable": "", "wait_since": "2026-12-18T00:00:00+00:00"}, "threshold": 86400, "want": "Wait unchanged for 24 h: session aaaaaaaa declares `\u23f0 Ends: (none)` (since 2026-12-18T00:00:00+00:00). The observable has not moved, so this wait may never resolve."}
