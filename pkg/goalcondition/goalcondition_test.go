@@ -8,8 +8,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -135,10 +138,14 @@ var _ = ginkgo.Describe("Run", func() {
 	})
 
 	ginkgo.It("counts characters, not bytes, against the cap", func() {
-		e, _, errOut := emitter()
+		e, out, errOut := emitter()
 		body := "---\n---\n\n# Success Criteria\n\n- [ ] SC1: caf\u00e9 works\n"
 		gomega.Expect(e.Run([]string{"--file", taskFile(body), "--vault", "v"})).To(gomega.Equal(0))
-		// The em dashes in the fixed text are 3-byte runes; the printed count is runes.
-		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("chars=843"))
+		// The fixed text carries em dashes, so the rune count is below the byte
+		// count; the printed count is the rune count, matching Python's len.
+		condition := strings.TrimSuffix(out.String(), "\n")
+		gomega.Expect(utf8.RuneCountInString(condition)).NotTo(gomega.Equal(len(condition)))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring(
+			"chars=" + strconv.Itoa(utf8.RuneCountInString(condition))))
 	})
 })
