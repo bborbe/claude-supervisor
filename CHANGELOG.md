@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.551.0
 
 - feat: **`OfCaller` is re-ported to Go in `pkg/ownership_resolve.go` (Cluster B slice 4) — the caller-anchored ownership answer, re-ported in a fresh PR per the operator ruling 2026-12-17.** `OfCaller` answers owner / not-owner / cannot-tell from the page's `claude_session_id` anchor (a 6+ char prefix is accepted; a shorter one is not an identity claim; an unreadable page or a page recording no session is cannot-tell, never not-owner) and reads the session id through vault-api (`vaultAPIPageSessionID`), like every other resolution in the file. Parity: `pkg/testdata/owner_caller_golden.jsonl` (9 rows captured from `scripts/owner.py` `of_caller` before the change) replayed by `TestOwnershipCallerParity`; falsification control: removing the 6-char prefix guard fails `short-prefix-not-identity` (`verdict = "owner", want "not-owner"`). `#1419` stays frozen. Change set: `pkg/ownership_resolve.go`, `pkg/ownership_caller_parity_test.go`, `pkg/testdata/owner_caller_golden.jsonl`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
