@@ -14,15 +14,18 @@ import (
 )
 
 var (
-	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
-	python3Re    = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
-	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
-	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
+	scriptExtRe            = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
+	python3Re              = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
+	shortFlagRe            = regexp.MustCompile(`^-[A-Za-z]+$`)
+	assignmentRe           = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
+	envKeyRe               = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	versionedInterpreterRe = regexp.MustCompile(`^([a-z][a-z0-9_-]*?)[-_]?\d+(?:\.\d+)*$`)
 )
 
 var wrapperWords = map[string]bool{
 	"env": true, "time": true, "nohup": true, "exec": true, "nice": true,
 	"command": true, "builtin": true, "stdbuf": true, "setsid": true, "timeout": true,
+	"noglob": true, "nocorrect": true,
 }
 var extendedWrappers = map[string]bool{
 	"caffeinate": true, "flock": true, "taskset": true, "ionice": true, "chrt": true,
@@ -34,13 +37,17 @@ var extendedWrappers = map[string]bool{
 }
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{
-	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "ash": true,
+	"mksh": true, "pdksh": true, "yash": true, "posh": true, "oksh": true,
 	"python": true, "python3": true, "node": true, "deno": true, "bun": true,
 	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true, "csh": true, "tcsh": true,
 	"nodejs": true, "pypy": true, "pypy3": true, "rscript": true, "pwsh": true, "tclsh": true,
 	"awk": true, "gawk": true, "mawk": true, "nawk": true, "lua": true, "luajit": true, "busybox": true,
+	"expect": true, "wish": true, "julia": true, "groovy": true, "scala": true, "elixir": true,
+	"escript": true, "swift": true, "java": true, "raku": true, "rakudo": true, "hhvm": true,
+	"php-cgi": true, "r": true, "toybox": true,
 }
-var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true}
+var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true, "ash": true, "mksh": true, "pdksh": true, "yash": true, "posh": true, "oksh": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
 
 const (
@@ -54,6 +61,7 @@ func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
 	return runsScriptFileDepth(cmd, entries, 0)
 }
 
+//nolint:gocognit // one segment loop over lexer output; splitting would scatter the fail-closed checks
 func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if depth > 8 {
 		return true
@@ -124,18 +132,30 @@ func dangerousEnvAssignment(token string) bool {
 	if key == "" {
 		return false
 	}
+	if !envKeyRe.MatchString(key) {
+		return true
+	}
 	switch strings.ToUpper(key) {
-	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE",
+	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS0", "PS1", "PS2", "PS3", "PS4",
+		"PROMPT_COMMAND", "BASH_LOADABLES_PATH", "GLOBIGNORE",
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
-		"DYLD_FRAMEWORK_PATH", "PATH", "NODE_OPTIONS", "PERL5OPT", "RUBYOPT",
-		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "EDITOR", "VISUAL", "GOFLAGS",
-		"MAKEFLAGS", "MFLAGS", "LESSOPEN", "LESSCLOSE", "PAGER", "BROWSER",
-		"ZDOTDIR", "XDG_CONFIG_HOME", "SSH_ASKPASS", "HOME":
+		"DYLD_FRAMEWORK_PATH", "PATH", "NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE",
+		"PERL5OPT", "PERL5LIB", "PERLLIB", "PERL5DB", "RUBYOPT", "RUBYLIB",
+		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONBREAKPOINT", "PYTHONINSPECT",
+		"EDITOR", "VISUAL", "GOFLAGS", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS",
+		"LESSOPEN", "LESSCLOSE", "PAGER", "MANPAGER", "SYSTEMD_PAGER", "GH_PAGER", "BROWSER",
+		"ZDOTDIR", "XDG_CONFIG_HOME", "SSH_ASKPASS", "SUDO_ASKPASS", "SUDO_EDITOR", "KUBE_EDITOR",
+		"HOME", "EXINIT", "VIMINIT", "GVIMINIT", "TAR_OPTIONS", "RSYNC_RSH",
+		"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "GCONV_PATH", "FPATH",
+		"AWKLIBPATH", "AWKPATH", "OPENSSL_CONF", "LUA_INIT", "LUA_PATH", "LUA_CPATH",
+		"R_PROFILE", "R_PROFILE_USER", "R_ENVIRON", "R_ENVIRON_USER":
 		return true
 	}
 	upper := strings.ToUpper(key)
-	if strings.HasPrefix(upper, "GIT_") || strings.HasPrefix(upper, "BASH_FUNC_") {
-		return true
+	for _, prefix := range []string{"GIT_", "BASH_FUNC_", "LD_", "DYLD_", "LUA_INIT_"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
 	}
 	return false
 }
@@ -273,6 +293,7 @@ func segmentNeedsNextTarget(segment string) bool {
 	return isRedirectToken(last) && redirectConsumesNext(last)
 }
 
+//nolint:gocognit // one quote-aware rune scan
 func dropFirstShellWord(segment string) string {
 	runes := []rune(segment)
 	var quote rune
@@ -314,12 +335,25 @@ func restoreQuotedRedirects(tokens []string) []string {
 	return out
 }
 
+func normalizeInterpreterBase(base string) string {
+	if python3Re.MatchString(base) {
+		return "python3"
+	}
+	if interpreterWords[base] || shellWords[base] || runnerWords[base] {
+		return base
+	}
+	if match := versionedInterpreterRe.FindStringSubmatch(base); match != nil {
+		candidate := match[1]
+		if interpreterWords[candidate] || shellWords[candidate] || runnerWords[candidate] {
+			return candidate
+		}
+	}
+	return base
+}
+
 func tokensMentionScript(tokens []string) bool {
 	for _, token := range tokens {
-		base := strings.ToLower(filepath.Base(token))
-		if python3Re.MatchString(base) {
-			base = "python3"
-		}
+		base := normalizeInterpreterBase(strings.ToLower(filepath.Base(token)))
 		if interpreterWords[base] || runnerWords[base] || base == "xargs" || base == "find" {
 			return true
 		}
@@ -373,6 +407,10 @@ func envExportsDangerous(tokens []string) bool {
 	switch tokens[0] {
 	case "export", "declare", "readonly", "local", "typeset":
 		for _, token := range tokens[1:] {
+			if strings.ContainsAny(token, "$`") || strings.Contains(token, "__SUBST__") ||
+				strings.Contains(token, "__HERESTRING__") || hasBraceExpansion(token) || hasGlobExpansion(token) {
+				return true
+			}
 			if dangerousEnvAssignment(token) {
 				return true
 			}
@@ -415,10 +453,8 @@ func wrapperOptionOperand(head, token string) (bool, bool) {
 	if !strings.HasPrefix(token, "-") || token == "-" {
 		return false, false
 	}
-	name := token
 	if idx := strings.Index(token, "="); idx >= 0 {
-		name = token[:idx]
-		return false, wrapperOperandOption(head, name)
+		return false, wrapperOperandOption(head, token[:idx])
 	}
 	if len(token) == 2 || strings.HasPrefix(token, "--") {
 		if wrapperOperandOption(head, token) {
@@ -443,7 +479,7 @@ func wrapperOptionOperand(head, token string) (bool, bool) {
 func wrapperShortOperandLetters(head string) string {
 	switch head {
 	case "env":
-		return "uCS"
+		return "uCSaP"
 	case "nice":
 		return "n"
 	case "timeout":
@@ -458,12 +494,13 @@ func wrapperShortOperandLetters(head string) string {
 	return ""
 }
 
+//nolint:gocognit // one per-wrapper option table
 func wrapperOperandOption(head, option string) bool {
 	var longs []string
 	switch head {
 	case "env":
 		longs = []string{"--unset", "--chdir", "--split-string", "--argv0"}
-		if option == "-u" || option == "-C" || option == "-S" {
+		if option == "-u" || option == "-C" || option == "-S" || option == "-a" || option == "-P" {
 			return true
 		}
 	case "nice":
@@ -509,6 +546,7 @@ func dangerousGitConfigKey(lowerKey string) bool {
 		lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
 		strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd") ||
 		strings.HasSuffix(lowerKey, ".driver") || strings.HasSuffix(lowerKey, ".uploadpack") ||
+		strings.HasSuffix(lowerKey, ".receivepack") ||
 		strings.HasSuffix(lowerKey, ".helper")
 }
 
@@ -516,6 +554,7 @@ func gitConfigValueExecutable(value string) bool {
 	return strings.ContainsAny(value, "!$`") || tokensMentionScript(splitShellWords(value))
 }
 
+//nolint:funlen,gocognit,gocyclo,nestif // one git global option parser
 func parseGitGlobal(args []string) (string, []string, []string, bool) {
 	var configs []string
 	longValue := []string{"--git-dir", "--work-tree", "--namespace", "--super-prefix", "--attr-source", "--config-env"}
@@ -593,7 +632,7 @@ func parseGitGlobal(args []string) (string, []string, []string, bool) {
 			return "", nil, nil, true
 		}
 	}
-	return "", nil, nil, true
+	return "", nil, configs, false
 }
 
 func gitConfigExecutable(value string) bool {
@@ -601,37 +640,37 @@ func gitConfigExecutable(value string) bool {
 	return dangerousGitConfigKey(strings.ToLower(key)) || gitConfigValueExecutable(setting)
 }
 
+//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one subcommand dispatch over git flags that execute external programs
 func gitSubcommandRunsScript(sub string, rest []string) bool {
 	switch sub {
-	case "rebase":
+	case "merge", "pull", "rebase", "cherry-pick":
 		for _, arg := range rest {
-			if strings.HasPrefix(arg, "--") {
-				name := arg
-				if idx := strings.Index(name, "="); idx >= 0 {
-					name = name[:idx]
-				}
-				if strings.HasPrefix("--exec", name) && len(name) >= 3 {
-					return true
-				}
-				continue
-			}
-			if strings.HasPrefix(arg, "-") && len(arg) > 1 && strings.ContainsRune(arg[1:], 'x') {
+			if arg == "-s" || strings.HasPrefix(arg, "--strategy") {
 				return true
 			}
 		}
-	case "difftool":
+	}
+	switch sub {
+	case "filter-branch", "mergetool", "difftool", "gui", "citool", "instaweb", "send-email",
+		"web--browse", "credential", "hook", "help", "p4", "svn", "remote-ext", "remote-fd":
+		return true
+	case "rebase":
 		for _, arg := range rest {
+			if gitExecFlag(arg) {
+				return true
+			}
 			if strings.HasPrefix(arg, "--") {
 				name := arg
 				if idx := strings.Index(name, "="); idx >= 0 {
 					name = name[:idx]
 				}
-				if strings.HasPrefix("--extcmd", name) && len(name) >= 3 {
+				if strings.HasPrefix("--interactive", name) && len(name) >= 3 {
 					return true
 				}
 				continue
 			}
-			if strings.HasPrefix(arg, "-") && len(arg) > 1 && strings.ContainsRune(arg[1:], 'x') {
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 &&
+				(strings.ContainsRune(arg[1:], 'x') || strings.ContainsRune(arg[1:], 'i')) {
 				return true
 			}
 		}
@@ -641,7 +680,7 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 				return true
 			}
 		}
-	case "submodule":
+	case "submodule", "submodule--helper":
 		for _, arg := range rest {
 			if arg == "foreach" {
 				return true
@@ -649,6 +688,9 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 		}
 	case "config":
 		for _, arg := range rest {
+			if gitEditorFlag(arg) {
+				return true
+			}
 			if strings.HasPrefix(arg, "-") {
 				continue
 			}
@@ -659,8 +701,112 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 				return true
 			}
 		}
+	case "clone":
+		for _, arg := range rest {
+			if strings.HasPrefix(arg, "--") {
+				for _, full := range []string{"--upload-pack", "--config", "--template"} {
+					name := arg
+					if idx := strings.Index(name, "="); idx >= 0 {
+						name = name[:idx]
+					}
+					if name == full || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+						return true
+					}
+				}
+				continue
+			}
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 &&
+				(strings.ContainsRune(arg[1:], 'u') || strings.ContainsRune(arg[1:], 'c')) {
+				return true
+			}
+		}
+	case "grep":
+		for _, arg := range rest {
+			if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1 &&
+				strings.ContainsRune(arg[1:], 'O') {
+				return true
+			}
+		}
+	case "commit", "tag", "merge", "cherry-pick", "revert", "add":
+		for _, arg := range rest {
+			if gitEditorFlag(arg) {
+				return true
+			}
+		}
+	case "branch":
+		for _, arg := range rest {
+			if gitEditorFlag(arg) {
+				return true
+			}
+		}
+	case "notes":
+		for _, arg := range rest {
+			if arg == "edit" {
+				return true
+			}
+		}
+	}
+	for _, arg := range rest {
+		if gitExecFlag(arg) {
+			return true
+		}
 	}
 	return false
+}
+
+func gitEditorFlag(arg string) bool {
+	if !strings.HasPrefix(arg, "-") || arg == "-" {
+		return false
+	}
+	if strings.HasPrefix(arg, "--") {
+		name := arg
+		if idx := strings.Index(name, "="); idx >= 0 {
+			name = name[:idx]
+		}
+		for _, full := range []string{"--edit", "--edit-description"} {
+			if name == full || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.ContainsRune(arg[1:], 'e')
+}
+
+func gitExecFlag(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	name := arg
+	if idx := strings.Index(name, "="); idx >= 0 {
+		name = name[:idx]
+	}
+	for _, full := range []string{"--exec", "--upload-pack", "--receive-pack", "--open-files-in-pager", "--extcmd"} {
+		if name == full || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBraceExpansion(token string) bool {
+	open := strings.IndexByte(token, '{')
+	if open < 0 {
+		return false
+	}
+	close := strings.IndexByte(token[open:], '}')
+	if close < 0 {
+		return false
+	}
+	inner := token[open+1 : open+close]
+	return strings.Contains(inner, ",") || strings.Contains(inner, "..")
+}
+
+func hasGlobExpansion(token string) bool {
+	if strings.ContainsAny(token, "*?") {
+		return true
+	}
+	return strings.Contains(token, "[") && strings.Contains(token, "]")
 }
 
 func tokenRunsScript(token string) bool {
@@ -676,10 +822,7 @@ func tokenRunsScript(token string) bool {
 	if isPathQualifiedNonSystem(token) {
 		return true
 	}
-	b := strings.ToLower(filepath.Base(token))
-	if python3Re.MatchString(b) {
-		b = "python3"
-	}
+	b := normalizeInterpreterBase(strings.ToLower(filepath.Base(token)))
 	if interpreterWords[b] || runnerWords[b] || b == "xargs" || b == "find" || b == "trap" {
 		return true
 	}
@@ -689,7 +832,6 @@ func tokenRunsScript(token string) bool {
 	return tokensMentionScript(splitShellWords(token))
 }
 
-//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
 func quoteArgvSegment(tokens []string) string {
 	parts := make([]string, len(tokens))
 	for i, token := range tokens {
@@ -698,11 +840,45 @@ func quoteArgvSegment(tokens []string) string {
 	return strings.Join(parts, " ")
 }
 
+func xargsPlaceholder(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			break
+		}
+		if arg == "-I" {
+			if i+1 < len(argv) {
+				return argv[i+1]
+			}
+			return "{}"
+		}
+		if arg == "--replace" {
+			return "{}"
+		}
+		if strings.HasPrefix(arg, "--replace=") {
+			return strings.TrimPrefix(arg, "--replace=")
+		}
+		if strings.HasPrefix(arg, "-I") && len(arg) > 2 {
+			return arg[2:]
+		}
+		if strings.HasPrefix(arg, "-i") {
+			if len(arg) > 2 {
+				return arg[2:]
+			}
+			return "{}"
+		}
+	}
+	return ""
+}
+
+//nolint:gocognit,nestif // one xargs option parser
 func xargsCommandIndex(argv []string) (int, bool) {
 	shortOperand := "nLIPdEsa"
+	shortOptional := "eil"
+	shortBool := "0prtx"
 	longOperand := map[string]bool{
 		"--max-args": true, "--max-procs": true, "--delimiter": true,
-		"--max-chars": true, "--arg-file": true,
+		"--max-chars": true, "--arg-file": true, "--process-slot-var": true,
 	}
 	longOptional := map[string]bool{"--max-lines": true, "--replace": true, "--eof": true}
 	longBool := map[string]bool{
@@ -742,7 +918,8 @@ func xargsCommandIndex(argv []string) (int, bool) {
 		if strings.HasPrefix(arg, "-") && arg != "-" {
 			body := arg[1:]
 			for j := 0; j < len(body); j++ {
-				if strings.ContainsRune(shortOperand, rune(body[j])) {
+				ch := body[j]
+				if strings.ContainsRune(shortOperand, rune(ch)) {
 					if j == len(body)-1 {
 						if i+1 >= len(argv) {
 							return -1, true
@@ -751,6 +928,13 @@ func xargsCommandIndex(argv []string) (int, bool) {
 					}
 					break
 				}
+				if strings.ContainsRune(shortOptional, rune(ch)) {
+					break
+				}
+				if strings.ContainsRune(shortBool, rune(ch)) {
+					continue
+				}
+				return -1, true
 			}
 			continue
 		}
@@ -759,27 +943,26 @@ func xargsCommandIndex(argv []string) (int, bool) {
 	return -1, false
 }
 
+//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
 func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if len(argv) == 0 {
 		return false
 	}
 	word := argv[0]
-	if strings.ContainsAny(word, "<$`") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") {
+	if strings.ContainsAny(word, "<$`") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") ||
+		hasBraceExpansion(word) || hasGlobExpansion(word) || strings.HasPrefix(word, "=") {
 		return true
 	}
 	if isPathQualifiedNonSystem(word) {
 		return true
 	}
-	base := strings.ToLower(filepath.Base(word))
+	base := normalizeInterpreterBase(strings.ToLower(filepath.Base(word)))
 	if base == "trap" {
 		return true
 	}
-	if python3Re.MatchString(base) {
-		base = "python3"
-	}
 	if base == "xargs" {
 		for _, arg := range argv[1:] {
-			if tokenRunsScript(arg) {
+			if tokenRunsScript(arg) || hasBraceExpansion(arg) || hasGlobExpansion(arg) {
 				return true
 			}
 		}
@@ -790,8 +973,18 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		if idx < 0 {
 			return false
 		}
+		if argv[idx] == "" || strings.HasPrefix(argv[idx], "-") {
+			return true
+		}
 		if depth > 8 {
 			return true
+		}
+		if placeholder := xargsPlaceholder(argv); placeholder != "" {
+			for _, arg := range argv[idx:] {
+				if strings.Contains(arg, placeholder) {
+					return true
+				}
+			}
 		}
 		xargsHead := strings.ToLower(filepath.Base(argv[idx]))
 		if wrapperWords[xargsHead] || extendedWrappers[xargsHead] {
@@ -809,8 +1002,16 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		}
 		return argvRunsScript(rebuilt, entries, depth+1)
 	}
+	if base == "eval" || base == "source" || base == "." || base == "fc" || base == "hash" ||
+		base == "enable" || base == "emulate" || base == "autoload" || base == "vared" || base == "alias" {
+		return true
+	}
 	if base == "find" {
 		for _, arg := range argv[1:] {
+			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) || hasGlobExpansion(arg) {
+				return true
+			}
 			if arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir" {
 				return true
 			}
@@ -821,6 +1022,13 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return true
 	}
 	if base == "git" {
+		for _, arg := range argv[1:] {
+			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) || hasGlobExpansion(arg) ||
+				strings.Contains(arg, "::") {
+				return true
+			}
+		}
 		sub, rest, configs, failClosed := parseGitGlobal(argv[1:])
 		if failClosed {
 			return true
@@ -900,12 +1108,12 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 func isShebangScript(path string) bool {
 	file, err := os.Open(path) // #nosec G304 -- read-only shebang probe of a command word.
 	if err != nil {
-		return false
+		return true
 	}
 	defer file.Close()
 	var head [2]byte
 	if _, err := file.Read(head[:]); err != nil {
-		return false
+		return true
 	}
 	return head[0] == '#' && head[1] == '!'
 }
@@ -918,6 +1126,7 @@ func systemBinaryDir(dir string) bool {
 	return false
 }
 
+//nolint:gocognit,nestif // one inline-program flag scan
 func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bool {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
@@ -950,7 +1159,7 @@ func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bo
 		body := arg[1:]
 		for j := 0; j < len(body); j++ {
 			ch := body[j]
-			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+			if (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') {
 				break
 			}
 			if strings.ContainsRune(letters, rune(ch)) {
@@ -972,6 +1181,7 @@ func shellOptionTakesOperand(arg string) bool {
 	return false
 }
 
+//nolint:gocognit // one inline-program flag scan
 func inlineProgramIndex(argv []string, letters string, stopAtOperand bool) int {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
@@ -1021,6 +1231,7 @@ func writeQuotedRedirect(buf *strings.Builder, r rune) {
 	}
 }
 
+//nolint:gocognit // one quote-aware word splitter
 func splitShellWords(segment string) []string {
 	var words []string
 	var buf strings.Builder

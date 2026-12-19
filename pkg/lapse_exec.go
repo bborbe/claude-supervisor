@@ -23,8 +23,6 @@ import (
 // until a follow-up re-points them. Do not grow a second definition of either
 // judgement here.
 const (
-	// PythonBin is the interpreter the shell ticks already used.
-	PythonBin = "/opt/homebrew/bin/python3"
 	// SupervisorScriptsDir is the marketplace clone holding the supervisor scripts.
 	SupervisorScriptsDir = "~/.claude/plugins/marketplaces/claude-supervisor/scripts"
 	// NotificationPublishScript is the vault's authenticated write path.

@@ -138,7 +138,7 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults, nil)(ctx)
+		_, err := newWorkerDecisions(lister, vaults, nil, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(saveCalls).To(gomega.Equal(1))

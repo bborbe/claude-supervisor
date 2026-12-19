@@ -1,0 +1,233 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	libtime "github.com/bborbe/time"
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// adoptBodyTransport serves one fixed body on every request and records the
+// status the response carries.
+type adoptBodyTransport struct {
+	body   []byte
+	status int
+}
+
+func (t *adoptBodyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	status := t.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(bytes.NewReader(t.body)),
+		Header:     make(http.Header),
+		Request:    request,
+	}, nil
+}
+
+// countingAdoptLedger serves the narrow adopt rows and records which read path
+// was taken, so a test can prove the narrow decode is preferred.
+type countingAdoptLedger struct {
+	adoptRows []LedgerAdoptRow
+	fullRows  []LedgerRow
+	adopt     int
+	full      int
+}
+
+func (l *countingAdoptLedger) AdoptRows(context.Context) ([]LedgerAdoptRow, error) {
+	l.adopt++
+	return l.adoptRows, nil
+}
+
+func (l *countingAdoptLedger) Rows(context.Context) ([]LedgerRow, error) {
+	l.full++
+	return l.fullRows, nil
+}
+
+func (l *countingAdoptLedger) Post(context.Context, string, LedgerRow) error { return nil }
+
+func (l *countingAdoptLedger) Patch(context.Context, string, LedgerPatch) error { return nil }
+
+var _ = ginkgo.Describe("the streaming adopt decode", func() {
+	decodeAdopt := func(body []byte) ([]LedgerAdoptRow, error) {
+		return readLedgerAdoptRows(
+			context.Background(),
+			&http.Client{Transport: &adoptBodyTransport{body: body}},
+			"http://127.0.0.1:18080",
+			LedgerPath,
+		)
+	}
+
+	ginkgo.It("decodes the adopt fields and ignores the rest of the row", func() {
+		// A body shaped like the live ledger: the fields the adopt decision needs
+		// beside the large `result` payload it never reads.
+		body := []byte(`[
+			{"session_id":"m1","role":"manager","spawner_session_id":"","result":{"big":"payload"},"label":"manager"},
+			{"session_id":"w1","role":"agent","spawner_session_id":"m1","result":"a very long terminal result","mode":"headless"},
+			{"session_id":"w2","role":"human","spawner_session_id":"m1"}
+		]`)
+
+		rows, err := decodeAdopt(body)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
+			{SessionID: "m1", Role: "manager"},
+			{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
+			{SessionID: "w2", Role: "human", SpawnerSessionID: "m1"},
+		}))
+	})
+
+	ginkgo.It("serves the same row order and duplicates the full decode serves", func() {
+		// The adopt decision walks the raw row list; a reader that collapsed
+		// duplicates would decide a different fleet than Rows did.
+		body := []byte(`[
+			{"session_id":"dup","role":"manager"},
+			{"session_id":"w1","role":"agent","spawner_session_id":"dup"},
+			{"session_id":"dup","role":"agent"}
+		]`)
+		var legacy []LedgerRow
+		gomega.Expect(json.Unmarshal(body, &legacy)).To(gomega.Succeed())
+
+		rows, err := decodeAdopt(body)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.HaveLen(len(legacy)))
+		for index := range legacy {
+			gomega.Expect(rows[index].SessionID).To(gomega.Equal(legacy[index].SessionID))
+			gomega.Expect(rows[index].Role).To(gomega.Equal(legacy[index].Role))
+			gomega.Expect(rows[index].SpawnerSessionID).To(
+				gomega.Equal(legacy[index].SpawnerSessionID),
+			)
+		}
+	})
+
+	ginkgo.It("rejects a body that is not an array rather than reporting an empty fleet", func() {
+		_, err := decodeAdopt([]byte(`{"rows":[]}`))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a truncated body rather than returning a short list", func() {
+		_, err := decodeAdopt([]byte(`[{"session_id":"m1","role":"manager"}`))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("refuses a non-200 answer", func() {
+		_, err := readLedgerAdoptRows(
+			context.Background(),
+			&http.Client{Transport: &adoptBodyTransport{body: []byte(`[]`), status: http.StatusBadGateway}},
+			"http://127.0.0.1:18080",
+			LedgerPath,
+		)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+var _ = ginkgo.Describe("the adopt tick's ledger read", func() {
+	ctx := context.Background()
+	rows := []LedgerAdoptRow{
+		{SessionID: "m1", Role: "manager"},
+		{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
+	}
+
+	ginkgo.It("prefers the narrow read when the ledger serves it", func() {
+		ledger := &countingAdoptLedger{adoptRows: rows}
+		tick := &AdoptTick{
+			Ledger:   ledger,
+			Registry: &fakeFleetRegistry{entries: []RegistryEntry{{SessionID: "w1"}}},
+			Claims:   &fakeClaims{holder: map[string]string{}},
+			Subjects: &fakeSubjects{},
+			Self:     "self",
+		}
+
+		result, err := tick.Run(ctx)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ledger.adopt).To(gomega.Equal(1))
+		gomega.Expect(ledger.full).To(gomega.Equal(0), "the full decode must not be paid")
+		gomega.Expect(result.Adopted).To(gomega.Equal([]string{"w1"}))
+	})
+
+	ginkgo.It("falls back to the full rows for a reader without the narrow shape", func() {
+		ledger := fakeLedgerRows{rows: []LedgerRow{
+			{SessionID: "m1", Role: "manager"},
+			{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
+		}}
+		tick := &AdoptTick{
+			Ledger:   ledger,
+			Registry: &fakeFleetRegistry{entries: []RegistryEntry{{SessionID: "w1"}}},
+			Claims:   &fakeClaims{holder: map[string]string{}},
+			Subjects: &fakeSubjects{},
+			Self:     "self",
+		}
+
+		result, err := tick.Run(ctx)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Adopted).To(gomega.Equal([]string{"w1"}))
+	})
+})
+
+var _ = ginkgo.Describe("the snapshot's adopt read", func() {
+	ginkgo.It("takes the narrow read on a stale snapshot without decoding the full rows", func() {
+		ctx := context.Background()
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)))
+		inner := &countingAdoptLedger{adoptRows: []LedgerAdoptRow{
+			{SessionID: "m1", Role: "manager"},
+			{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
+		}}
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+
+		rows, err := snapshot.(LedgerAdoptReader).AdoptRows(ctx)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(2))
+		gomega.Expect(inner.adopt).To(gomega.Equal(1))
+		gomega.Expect(inner.full).To(gomega.Equal(0), "the full decode must not be paid")
+	})
+
+	ginkgo.It("serves a fresh snapshot's cached rows without another read", func() {
+		ctx := context.Background()
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)))
+		inner := &countingAdoptLedger{
+			adoptRows: []LedgerAdoptRow{{SessionID: "from-adopt"}},
+			fullRows:  []LedgerRow{{SessionID: "from-full", Role: "manager"}},
+		}
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+		_, err := snapshot.Rows(ctx)
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(inner.full).To(gomega.Equal(1))
+
+		rows, err := snapshot.(LedgerAdoptReader).AdoptRows(ctx)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{{SessionID: "from-full", Role: "manager"}}))
+		gomega.Expect(inner.adopt).To(gomega.Equal(0))
+		gomega.Expect(inner.full).To(gomega.Equal(1), "a fresh snapshot must not re-read")
+	})
+
+	ginkgo.It("falls back to the full refresh for a reader without the narrow shape", func() {
+		ctx := context.Background()
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)))
+		inner := &countingLedger{rows: []LedgerRow{{SessionID: "full", Role: "manager"}}}
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+
+		rows, err := snapshot.(LedgerAdoptReader).AdoptRows(ctx)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{{SessionID: "full", Role: "manager"}}))
+		gomega.Expect(inner.reads).To(gomega.Equal(1))
+	})
+})

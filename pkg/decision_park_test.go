@@ -252,3 +252,35 @@ func writeDecisionParkTranscript(projects, sid, last string) {
 		`{"type": "assistant", "timestamp": "` + last + `"}` + "\n"
 	gomega.Expect(os.WriteFile(filepath.Join(projects, "-Users-someone-vault", sid+".jsonl"), []byte(body), 0o600)).To(gomega.Succeed())
 }
+
+var _ = ginkgo.Describe("DecisionParkDecider transcript index", func() {
+	ginkgo.It("lists every non-dot project dir once and finds a session across them", func() {
+		projects := ginkgo.GinkgoT().TempDir()
+		for _, dir := range []string{"-project-a", "-project-b", ".hidden"} {
+			gomega.Expect(os.MkdirAll(filepath.Join(projects, dir), 0o750)).To(gomega.Succeed())
+		}
+		write := func(dir, sid, last string) {
+			body := `{"type":"assistant","timestamp":"` + last + `"}` + "\n"
+			gomega.Expect(os.WriteFile(
+				filepath.Join(projects, dir, sid+".jsonl"), []byte(body), 0o600,
+			)).To(gomega.Succeed())
+		}
+		write("-project-a", "sid-1", "2026-11-01T00:00:00Z")
+		write("-project-b", "sid-1", "2026-11-01T00:01:00Z")
+		write(".hidden", "sid-2", "2026-11-01T00:00:00Z")
+
+		decider := &DecisionParkDecider{TranscriptDir: projects}
+		index := decider.transcriptIndex()
+
+		// Same order filepath.Glob returns: project dirs in lexical order.
+		gomega.Expect(index["sid-1"]).To(gomega.Equal([]string{
+			filepath.Join(projects, "-project-a", "sid-1.jsonl"),
+			filepath.Join(projects, "-project-b", "sid-1.jsonl"),
+		}))
+		gomega.Expect(index).NotTo(gomega.HaveKey("sid-2"), "dot dirs are skipped like Glob's *")
+
+		turn, ok := decider.lastTurn(context.Background(), "sid-1", index)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(turn.UTC().Format(time.RFC3339)).To(gomega.Equal("2026-11-01T00:00:00Z"))
+	})
+})

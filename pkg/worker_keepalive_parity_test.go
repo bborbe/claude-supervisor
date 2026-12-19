@@ -169,13 +169,9 @@ var _ = ginkgo.Describe("the worker keep-alive parity", func() {
 		if _, err := os.Stat(reference); err != nil {
 			return ""
 		}
-		pythonBin := PythonBin
-		if _, err := os.Stat(pythonBin); err != nil {
-			found, lookErr := exec.LookPath("python3")
-			if lookErr != nil {
-				return ""
-			}
-			pythonBin = found
+		pythonBin, lookErr := exec.LookPath("python3")
+		if lookErr != nil {
+			return ""
 		}
 		dir := filepath.Join(ginkgo.GinkgoT().TempDir(), "scripts")
 		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
