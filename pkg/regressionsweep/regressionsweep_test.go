@@ -90,6 +90,10 @@ func (f *fixtureVaultAPI) rows(kind string) ([]pkg.VaultAPIRow, error) {
 			value := createdDate
 			row.CreatedDate = &value
 		}
+		if match := regexp.MustCompile(`(?m)^blocked_by:[ \t]+(.+)$`).FindStringSubmatch(fm); match != nil {
+			row.BlockedByScalar = true
+			row.BlockedByRaw = strings.TrimSpace(match[1])
+		}
 		out = append(out, row)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
@@ -379,16 +383,19 @@ var _ = Describe("regressionsweep", func() {
 			Expect(os.WriteFile(filepath.Join(tasksDir, "A.md"), []byte(
 				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
 			), 0o644)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(tasksDir, "C.md"), []byte(
+				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
+			), 0o644)).To(Succeed())
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
 			Expect(os.WriteFile(filepath.Join(tasksDir, "R.md"), []byte(
-				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[A]]'\n---\nRepair.\n",
+				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[C]]'\nblocked_by: '[[A]]'\n---\nRepair.\n",
 			), 0o644)).To(Succeed())
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
 			written, err := os.ReadFile(outPath)
 			Expect(err).NotTo(HaveOccurred())
 			var reading map[string]any
 			Expect(json.Unmarshal(written, &reading)).To(Succeed())
-			Expect(reading["caught"]).To(Equal([]any{"A"}))
+			Expect(reading["caught"]).To(Equal([]any{"A", "C"}))
 		})
 	})
 })

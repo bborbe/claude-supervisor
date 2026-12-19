@@ -372,7 +372,7 @@ func nowISO(now time.Time) string {
 // taskRowFields is the projection the sweep reads off the task list.
 var taskRowFields = []string{
 	"id", "title", "path", "vault", "status", "goals", "created_date",
-	"topics", "blocked_by",
+	"topics", "blocked_by", "blocked_by_scalar", "blocked_by_raw",
 }
 
 // sweep reads the topic and its linked tasks through vault-api and computes the
@@ -470,6 +470,9 @@ func sweep(
 		links := append([]string{}, row.Goals...)
 		links = append(links, row.Topics...)
 		links = append(links, row.BlockedBy...)
+		if row.BlockedByScalar && row.BlockedByRaw != "" {
+			links = append(links, row.BlockedByRaw)
+		}
 		pages = append(pages, linkedPage{stem: stem, body: page.Body, links: links, created: created})
 	}
 	if len(flags) == 0 {
