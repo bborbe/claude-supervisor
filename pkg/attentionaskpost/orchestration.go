@@ -26,19 +26,19 @@ import (
 
 // ProducerKindFor is the Python's `producer_kind_for`, wired to the Go
 // `pkg/sessionrole` (the `session-role.py` port).
-func ProducerKindFor(producerID, declared string) string {
+func ProducerKindFor(ctx context.Context, producerID, declared string) string {
 	reader := sessionrole.NewReader(sessionrole.Options{})
-	return reader.ResolveProducerKind(context.Background(), producerID, declared)
+	return reader.ResolveProducerKind(ctx, producerID, declared)
 }
 
 // SubjectLiveFor answers whether subject is live, via the in-process Go liveness
 // oracle (`claude-wrapper liveness-oracle --list --json`) — nil means unknown.
-func SubjectLiveFor(subject string) *bool {
+func SubjectLiveFor(ctx context.Context, subject string) *bool {
 	if strings.TrimSpace(subject) == "" {
 		return nil
 	}
 	var out, errOut bytes.Buffer
-	if rc := livenessoracle.Run(context.Background(), []string{"--list", "--json"}, &out, &errOut); rc != 0 {
+	if rc := livenessoracle.Run(ctx, []string{"--list", "--json"}, &out, &errOut); rc != 0 {
 		return nil
 	}
 	rows, ok := ParseLivenessRows(out.String())
@@ -82,7 +82,7 @@ type PostQuestionBody struct {
 	Payload         string   `json:"payload"`
 	AnswerMechanism string   `json:"answer_mechanism"`
 	OperatorOnly    bool     `json:"operator_only,omitempty"`
-	Subject         any      `json:"subject,omitempty"`
+	Subject         *Subject `json:"subject,omitempty"`
 	Risk            string   `json:"risk,omitempty"`
 	Context         string   `json:"context,omitempty"`
 	Options         []Option `json:"options,omitempty"`
@@ -346,7 +346,7 @@ func PostAndReport(
 	}
 	body := PostQuestionBody{
 		ProducerID:      producerID,
-		ProducerKind:    ProducerKindFor(producerID, args.ProducerKind),
+		ProducerKind:    ProducerKindFor(ctx, producerID, args.ProducerKind),
 		LivenessRef:     livenessRef,
 		DedupKey:        args.DedupKey,
 		InterruptClass:  args.InterruptClass,
@@ -400,7 +400,7 @@ func CmdPost(ctx context.Context, args PostArgs, out io.Writer) int {
 		fmt.Fprintf(out, "REFUSED: %s\n", err)
 		return 2
 	}
-	routeRefusal, routeNote := ReloadRouteVerdict(options, args.Payload, args.Subject, SubjectLiveFor(args.Subject))
+	routeRefusal, routeNote := ReloadRouteVerdict(options, args.Payload, args.Subject, SubjectLiveFor(ctx, args.Subject))
 	if routeRefusal != nil && !args.Force {
 		fmt.Fprintf(out, "REFUSED: %s\n", *routeRefusal)
 		return 2

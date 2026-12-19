@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -150,5 +151,15 @@ var _ = ginkgo.Describe("orchestration parity fixtures", func() {
 		gomega.Expect(run("store-unreachable-ack", unreachable)).
 			To(gomega.ContainSubstring("FAILED: attention store unreachable at http://127.0.0.1:9"))
 		gomega.Expect(byName["store-unreachable-ack"].Stdout).To(gomega.ContainSubstring("FAILED: attention store unreachable"))
+	})
+})
+
+var _ = ginkgo.Describe("ManagerFirstInputs", func() {
+	ginkgo.It("accepts a non-worker poster as not-a-worker", func() {
+		ginkgo.GinkgoT().Setenv("CLAUDE_SESSIONS_DIR", ginkgo.GinkgoT().TempDir())
+		accept, reason, _, _, _ := attentionaskpost.ManagerFirstInputs(
+			context.Background(), "prod-1", "dedup-1", "", false, false, time.Now())
+		gomega.Expect(accept).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal("not-a-worker"))
 	})
 })
