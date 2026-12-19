@@ -36,6 +36,12 @@ type stubPaneDriver struct {
 	typedText      string
 	readEscapes    bool
 	readScrollback int
+
+	dtachSocket   string
+	dtachText     string
+	dtachSendErr  error
+	dtachReadText string
+	dtachReadErr  error
 }
 
 func (s *stubPaneDriver) List(context.Context) ([]pkg.PaneRecord, error) {
@@ -67,6 +73,17 @@ func (s *stubPaneDriver) ReadText(_ context.Context, _ int, escapes bool, scroll
 	s.readEscapes = escapes
 	s.readScrollback = scrollback
 	return s.readText, s.readErr
+}
+
+func (s *stubPaneDriver) DtachSend(_ context.Context, socket, text string) error {
+	s.dtachSocket = socket
+	s.dtachText = text
+	return s.dtachSendErr
+}
+
+func (s *stubPaneDriver) DtachReadText(_ context.Context, socket string) (string, error) {
+	s.dtachSocket = socket
+	return s.dtachReadText, s.dtachReadErr
 }
 
 func servePanes(driver pkg.PaneDriver, method, target string, body string) *httptest.ResponseRecorder {
@@ -238,6 +255,43 @@ var _ = Describe("Tab", func() {
 
 	It("404s a trailing path after the action", func() {
 		rec := serveTab(&stubPaneDriver{}, http.MethodPost, "/api/1.0/tabs/7/activate/extra")
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+})
+
+func serveDtach(driver pkg.PaneDriver, method, target, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	handler.Dtach(driver).ServeHTTP(rec, req)
+	return rec
+}
+
+var _ = Describe("Dtach", func() {
+	It("reads the dtach session text by socket", func() {
+		driver := &stubPaneDriver{dtachReadText: "hello MARKER\n"}
+		rec := serveDtach(driver, http.MethodGet,
+			"/api/1.0/dtach/text?socket=%2Ftmp%2Fcc-detach-501%2Fcc-190.sock", "")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(ContainSubstring(`"text":"hello MARKER\n"`))
+		Expect(driver.dtachSocket).To(Equal("/tmp/cc-detach-501/cc-190.sock"))
+	})
+
+	It("sends text into the dtach session by socket", func() {
+		driver := &stubPaneDriver{}
+		rec := serveDtach(driver, http.MethodPost, "/api/1.0/dtach/text",
+			`{"socket":"/tmp/cc-detach-501/cc-190.sock","text":"MARKER"}`)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(driver.dtachSocket).To(Equal("/tmp/cc-detach-501/cc-190.sock"))
+		Expect(driver.dtachText).To(Equal("MARKER"))
+	})
+
+	It("refuses a GET without a socket", func() {
+		rec := serveDtach(&stubPaneDriver{}, http.MethodGet, "/api/1.0/dtach/text", "")
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	It("404s an unknown dtach action", func() {
+		rec := serveDtach(&stubPaneDriver{}, http.MethodPost, "/api/1.0/dtach/explode", "")
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
 	})
 })
