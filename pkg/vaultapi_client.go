@@ -511,6 +511,16 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 // `task-unresolved` for every target.
 const DefaultVaultAPIURL = "http://localhost:9091/api/v1"
 
+// VaultAPIURL is the configured vault-api root: VAULT_API_URL when set, else
+// DefaultVaultAPIURL. Every caller that builds a client for the live index uses
+// it so one read never mixes two vault-api roots.
+func VaultAPIURL() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return DefaultVaultAPIURL
+}
+
 // DefaultVaultAPITimeout bounds one request to the local index.
 //
 // It is deliberately short: the service answers an in-memory index in

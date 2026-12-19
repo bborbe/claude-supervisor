@@ -6,6 +6,7 @@ package menufooter_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -62,9 +63,10 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 
 	It("exits 0 with an empty sweep when a valid fleet has zero manager panes", func() {
 		deps := menufooter.MainDeps{
+			Context:     context.Background(),
 			PaneList:    func() (map[string]string, string) { return map[string]string{}, "" },
 			ReadPane:    func(string) ([]string, bool) { return nil, true },
-			Index:       func() *fleetboard.VaultIndex { return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{}) },
+			Index:       func(context.Context) *fleetboard.VaultIndex { return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{}) },
 			SessionsDir: func() string { return GinkgoT().TempDir() },
 			ManagerArm:  func(map[string]any, *fleetboard.VaultIndex) managerrule.Arm { return "" },
 		}
@@ -105,6 +107,7 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 			Topics: []string{"Foo Topic"}, Goals: []string{"Bar Goal"},
 		})
 		deps := menufooter.MainDeps{
+			Context: context.Background(),
 			PaneList: func() (map[string]string, string) {
 				return map[string]string{
 					"101": "Foo Topic Manager", "102": "Bar Goal Manager",
@@ -123,7 +126,7 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 					return []string{"other"}, true
 				}
 			},
-			Index:       func() *fleetboard.VaultIndex { return index },
+			Index:       func(context.Context) *fleetboard.VaultIndex { return index },
 			SessionsDir: func() string { return dir },
 			ManagerArm: func(entry map[string]any, _ *fleetboard.VaultIndex) managerrule.Arm {
 				switch entry["name"] {
