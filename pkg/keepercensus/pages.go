@@ -205,10 +205,13 @@ type Page struct {
 
 // ScanResult is what `Scan` returns.
 type ScanResult struct {
-	Pages      []*Page
-	BySession  map[string][]*Page
-	ByName     map[PageKey]*Page
-	GoalTopics map[string][]string
+	Pages     []*Page
+	BySession map[string][]*Page
+	// BySessionOrder is the order sessions were first seen while scanning —
+	// Python's `by_session` dict insertion order.
+	BySessionOrder []string
+	ByName         map[PageKey]*Page
+	GoalTopics     map[string][]string
 }
 
 // Scan reads every non-terminal page of `vault`, its session ids and the
@@ -280,6 +283,9 @@ func Scan(vault string) ScanResult {
 					result.ByName[key] = page
 				}
 				for _, sid := range ids {
+					if _, seen := result.BySession[sid]; !seen {
+						result.BySessionOrder = append(result.BySessionOrder, sid)
+					}
 					result.BySession[sid] = append(result.BySession[sid], page)
 				}
 				if kd.kind == "topic" {

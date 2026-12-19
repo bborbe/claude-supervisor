@@ -34,12 +34,15 @@ type OwnerVerdict struct {
 
 // World is the census's read model: the scanned pages plus the injected probes.
 type World struct {
-	Vault      string
-	Live       map[string]map[string]any
-	BySession  map[string][]*Page
-	ByName     map[PageKey]*Page
-	GoalTopics map[string][]string
-	Legs       map[string]bool
+	Vault     string
+	Live      map[string]map[string]any
+	BySession map[string][]*Page
+	// BySessionOrder is the scan order of BySession's keys (Python's dict order).
+	// Empty falls back to sorted keys.
+	BySessionOrder []string
+	ByName         map[PageKey]*Page
+	GoalTopics     map[string][]string
+	Legs           map[string]bool
 	// Cadence answers one subject's loop state. nil answers UNREADABLE.
 	Cadence func(subject, branch, vault string) string
 	Fleet   string
