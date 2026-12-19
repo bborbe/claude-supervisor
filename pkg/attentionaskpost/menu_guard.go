@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"golang.org/x/text/cases"
 )
 
 // topicSubdirs and goalSubdirs are the Python's `TOPIC_SUBDIRS` / `GOAL_SUBDIRS`.
@@ -107,7 +105,7 @@ func VaultPageNames() (map[string]string, map[string]string) {
 				for _, page := range pages {
 					base := filepath.Base(page)
 					title := strings.TrimSuffix(base, ".md")
-					group.out[cases.Fold().String(title)] = title
+					group.out[strings.ToLower(title)] = title
 				}
 			}
 		}

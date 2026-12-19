@@ -57,7 +57,7 @@ var _ = ginkgo.Describe("VaultPageNames", func() {
 		gomega.Expect(goals).To(gomega.HaveKeyWithValue("old goal", "Old Goal"))
 	})
 
-	ginkgo.It("casefolds non-ASCII page titles so ManagerSubject matches them", func() {
+	ginkgo.It("lowercases non-ASCII page titles the way ManagerSubject looks them up", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		mk := func(p string) {
 			gomega.Expect(os.MkdirAll(filepath.Dir(p), 0o755)).To(gomega.Succeed())
@@ -68,7 +68,7 @@ var _ = ginkgo.Describe("VaultPageNames", func() {
 		defer func() { _ = os.Unsetenv("OBSIDIAN_DIR") }()
 
 		topics, goals := attentionaskpost.VaultPageNames()
-		gomega.Expect(topics).To(gomega.HaveKeyWithValue("strasse", "Straße"))
+		gomega.Expect(topics).To(gomega.HaveKeyWithValue("straße", "Straße"))
 		kind, title := attentionaskpost.ManagerSubject("Straße Manager", topics, goals)
 		gomega.Expect(kind).To(gomega.Equal("topic"))
 		gomega.Expect(title).To(gomega.Equal("Straße"))

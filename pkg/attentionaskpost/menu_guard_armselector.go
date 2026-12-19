@@ -77,7 +77,7 @@ func NormSessionName(name string) string {
 func ManagerSubject(name string, topics, goals map[string]string) (string, string) {
 	for _, candidate := range []string{name, NormSessionName(name)} {
 		for _, form := range ManagerNameForms(candidate) {
-			key := cases.Fold().String(strings.TrimSpace(form))
+			key := strings.ToLower(strings.TrimSpace(form))
 			if key == "" {
 				continue
 			}

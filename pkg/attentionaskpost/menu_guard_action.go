@@ -125,7 +125,7 @@ func wordSet(words string) map[string]bool {
 // nonObjectHead reports whether head names a TIME, introduces a QUESTION, or opens with a
 // function word. Only the head's FIRST word decides.
 func nonObjectHead(head string) bool {
-	words := headWordRE.FindAllString(strings.ToLower(head), -1)
+	words := headWordRE.FindAllString(cases.Fold().String(head), -1)
 	if len(words) == 0 {
 		return false
 	}
@@ -156,26 +156,37 @@ func LeadingManagerVerb(label string) (string, string, bool) {
 	return verb, text[loc[1]:], true
 }
 
-// taskTitleCache memoizes TaskPageTitles per Obsidian root — the Python's
+// taskTitleTable is the per-root title cache: folded title -> title plus a
+// first-word index (the Python's `_TASK_TITLE_INDEX`).
+type taskTitleTable struct {
+	titles  map[string]string
+	byFirst map[string][]string
+}
+
+// taskTitleCache memoizes the table per Obsidian root — the Python's
 // `_TASK_TITLES` per-process cache (a full vault walk is expensive per option).
-var taskTitleCache sync.Map // root -> map[string]string
+var taskTitleCache sync.Map // root -> *taskTitleTable
 
 // TaskPageTitles returns every vault's task page titles, casefolded -> title.
 func TaskPageTitles() map[string]string {
-	root := expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
-	if cached, ok := taskTitleCache.Load(root); ok {
-		return cached.(map[string]string)
-	}
-	titles := buildTaskPageTitles(root)
-	taskTitleCache.Store(root, titles)
-	return titles
+	return taskTitleTableForRoot().titles
 }
 
-func buildTaskPageTitles(root string) map[string]string {
-	titles := map[string]string{}
+func taskTitleTableForRoot() *taskTitleTable {
+	root := expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
+	if cached, ok := taskTitleCache.Load(root); ok {
+		return cached.(*taskTitleTable)
+	}
+	table := buildTaskPageTitles(root)
+	taskTitleCache.Store(root, table)
+	return table
+}
+
+func buildTaskPageTitles(root string) *taskTitleTable {
+	table := &taskTitleTable{titles: map[string]string{}, byFirst: map[string][]string{}}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return titles
+		return table
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -200,11 +211,17 @@ func buildTaskPageTitles(root string) map[string]string {
 			}
 			for _, page := range pages {
 				title := strings.TrimSuffix(filepath.Base(page), ".md")
-				titles[cases.Fold().String(title)] = title
+				folded := cases.Fold().String(title)
+				table.titles[folded] = title
+				first := folded
+				if fields := strings.Fields(folded); len(fields) > 0 {
+					first = fields[0]
+				}
+				table.byFirst[first] = append(table.byFirst[first], folded)
 			}
 		}
 	}
-	return titles
+	return table
 }
 
 // taskTitleAtHead reports whether head BEGINS with one of the vaults' task page titles.
@@ -218,11 +235,7 @@ func taskTitleAtHead(head string) bool {
 	if len(fields) > 0 {
 		first = fields[0]
 	}
-	for _, title := range TaskPageTitles() {
-		foldedTitle := cases.Fold().String(title)
-		if !strings.HasPrefix(foldedTitle, first) {
-			continue
-		}
+	for _, foldedTitle := range taskTitleTableForRoot().byFirst[first] {
 		if strings.HasPrefix(folded, foldedTitle) {
 			return true
 		}
