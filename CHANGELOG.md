@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **port `flagged-rows.py`'s `eligible()` gate to Go** — `pkg.FlaggedEligible(ctx, block, kind, now, warn)`, reassigned to the Eight Unowned Caller Clusters task by the goal manager's criterion-challenge ruling (option 2) so Cluster D `keeper-census` can start. `FlagSet` (`pkg/flagged_refused.go`) and `DeferState` (`pkg/deferdate.go`) are the existing Go homes; golden rows `pkg/testdata/flagged_eligible_golden.jsonl` (20 rows captured from the Python by `pkg/testdata/capture_flagged_eligible.py` before the port) replayed by `TestFlaggedEligibleParity`. Change set: `pkg/flagged_rows_eligible.go`, `pkg/flagged_rows_eligible_test.go`, `pkg/testdata/flagged_eligible_golden.jsonl`, `pkg/testdata/capture_flagged_eligible.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
+
 ## v0.557.1
 
 - refactor: **three of the last eight Go frontmatter readers read the vault through vault-api instead of parsing pages off disk (1/3).** `pkg/attentionaskpost/resolver.go` delegates to `decisionresolve`'s vault-api reader (`SplitFrontmatter`, `BodyHash`, the local disk walk deleted); `pkg/regressionsweep` and `pkg/regressionrepair` read task/topic rows and page bodies through vault-api (`splitFrontmatter`, `frontmatterValue`, `goalNames`, `stemDeferrals`/`subjectSymptom` fence split deleted); `VaultAPIPage` gains the typed `Created` field for the legacy `created:` fallback. Change set: `pkg/attentionaskpost/resolver.go`, `pkg/attentionaskpost/resolver_test.go`, `pkg/regressionsweep/regressionsweep.go`, `pkg/regressionsweep/main.go`, `pkg/regressionsweep/regressionsweep_test.go`, `pkg/regressionrepair/regressionrepair.go`, `pkg/regressionrepair/regressionrepair_test.go`, `pkg/vaultapi_client.go`, `main_regression_vaultapi_test.go`, `main_subcmd_regression_sweep_test.go`, `cmd/hook/main.go`, `cmd/hook/regression_round_test.go`, `cmd/hook/vaultapi_fake_test.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
