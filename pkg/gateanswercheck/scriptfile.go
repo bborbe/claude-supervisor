@@ -14,10 +14,12 @@ import (
 )
 
 var (
-	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
-	python3Re    = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
-	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
-	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
+	scriptExtRe            = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
+	python3Re              = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
+	shortFlagRe            = regexp.MustCompile(`^-[A-Za-z]+$`)
+	assignmentRe           = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
+	envKeyRe               = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	versionedInterpreterRe = regexp.MustCompile(`^([a-z][a-z0-9_-]*?)[-_]?\d+(?:\.\d+)*$`)
 )
 
 var wrapperWords = map[string]bool{
@@ -126,6 +128,9 @@ func dangerousEnvAssignment(token string) bool {
 	key := strings.TrimSuffix(token[:idx], "+")
 	if key == "" {
 		return false
+	}
+	if !envKeyRe.MatchString(key) {
+		return true
 	}
 	switch strings.ToUpper(key) {
 	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS0", "PS1", "PS2", "PS3", "PS4",
@@ -327,12 +332,25 @@ func restoreQuotedRedirects(tokens []string) []string {
 	return out
 }
 
+func normalizeInterpreterBase(base string) string {
+	if python3Re.MatchString(base) {
+		return "python3"
+	}
+	if interpreterWords[base] || shellWords[base] || runnerWords[base] {
+		return base
+	}
+	if match := versionedInterpreterRe.FindStringSubmatch(base); match != nil {
+		candidate := match[1]
+		if interpreterWords[candidate] || shellWords[candidate] || runnerWords[candidate] {
+			return candidate
+		}
+	}
+	return base
+}
+
 func tokensMentionScript(tokens []string) bool {
 	for _, token := range tokens {
-		base := strings.ToLower(filepath.Base(token))
-		if python3Re.MatchString(base) {
-			base = "python3"
-		}
+		base := normalizeInterpreterBase(strings.ToLower(filepath.Base(token)))
 		if interpreterWords[base] || runnerWords[base] || base == "xargs" || base == "find" {
 			return true
 		}
@@ -521,6 +539,7 @@ func dangerousGitConfigKey(lowerKey string) bool {
 		lowerKey == "diff.external" || strings.Contains(lowerKey, ".textconv") ||
 		strings.Contains(lowerKey, ".command") || strings.Contains(lowerKey, ".cmd") ||
 		strings.HasSuffix(lowerKey, ".driver") || strings.HasSuffix(lowerKey, ".uploadpack") ||
+		strings.HasSuffix(lowerKey, ".receivepack") ||
 		strings.HasSuffix(lowerKey, ".helper")
 }
 
@@ -606,7 +625,7 @@ func parseGitGlobal(args []string) (string, []string, []string, bool) {
 			return "", nil, nil, true
 		}
 	}
-	return "", nil, nil, true
+	return "", nil, configs, false
 }
 
 func gitConfigExecutable(value string) bool {
@@ -654,7 +673,7 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 		}
 	case "config":
 		for _, arg := range rest {
-			if arg == "-e" || strings.HasPrefix(arg, "--edit") {
+			if gitEditorFlag(arg) {
 				return true
 			}
 			if strings.HasPrefix(arg, "-") {
@@ -695,13 +714,13 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 		}
 	case "commit", "tag", "merge", "cherry-pick", "revert", "add":
 		for _, arg := range rest {
-			if arg == "-e" || strings.HasPrefix(arg, "--edit") {
+			if gitEditorFlag(arg) {
 				return true
 			}
 		}
 	case "branch":
 		for _, arg := range rest {
-			if strings.HasPrefix(arg, "--edit-description") {
+			if gitEditorFlag(arg) {
 				return true
 			}
 		}
@@ -718,6 +737,25 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 		}
 	}
 	return false
+}
+
+func gitEditorFlag(arg string) bool {
+	if !strings.HasPrefix(arg, "-") || arg == "-" {
+		return false
+	}
+	if strings.HasPrefix(arg, "--") {
+		name := arg
+		if idx := strings.Index(name, "="); idx >= 0 {
+			name = name[:idx]
+		}
+		for _, full := range []string{"--edit", "--edit-description"} {
+			if name == full || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.ContainsRune(arg[1:], 'e')
 }
 
 func gitExecFlag(arg string) bool {
@@ -769,10 +807,7 @@ func tokenRunsScript(token string) bool {
 	if isPathQualifiedNonSystem(token) {
 		return true
 	}
-	b := strings.ToLower(filepath.Base(token))
-	if python3Re.MatchString(b) {
-		b = "python3"
-	}
+	b := normalizeInterpreterBase(strings.ToLower(filepath.Base(token)))
 	if interpreterWords[b] || runnerWords[b] || b == "xargs" || b == "find" || b == "trap" {
 		return true
 	}
@@ -875,12 +910,9 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if isPathQualifiedNonSystem(word) {
 		return true
 	}
-	base := strings.ToLower(filepath.Base(word))
+	base := normalizeInterpreterBase(strings.ToLower(filepath.Base(word)))
 	if base == "trap" {
 		return true
-	}
-	if python3Re.MatchString(base) {
-		base = "python3"
 	}
 	if base == "xargs" {
 		for _, arg := range argv[1:] {
