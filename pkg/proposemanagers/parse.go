@@ -208,7 +208,12 @@ func ReadVaultRows(
 		if err != nil {
 			return nil, err
 		}
-		rows := VaultRows{Goals: map[string]pkg.VaultAPIRow{}}
+		// Two roots resolving to the same vault MERGE into one entry: overwriting
+		// would silently drop the earlier root's rows.
+		rows, exists := out[vault.Name]
+		if !exists {
+			rows = VaultRows{Goals: map[string]pkg.VaultAPIRow{}}
+		}
 		for _, row := range taskRows {
 			if rowInDir(row.Path, vault.VaultPath, vault.TasksDir) {
 				rows.Tasks = append(rows.Tasks, row)
