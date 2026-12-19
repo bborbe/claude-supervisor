@@ -10,13 +10,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-<<<<<<< HEAD
-- feat: **`gate-answer-check` script-file classifier is in Go (`pkg/gateanswercheck`).** Slice 3 of the port: `RunsScriptFile` fails closed on shell wrappers, redirects, env assignments, git exec vectors, interpreters and heredocs, replacing the fail-closed stub. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
-- feat: **`gate-answer-check` decision arms are in Go (`pkg/gateanswercheck`).** Slice 2 of the port: `Decide` orchestration plus `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion`, hashes, freshness and option parsing, with the script-file gate stubbed fail-closed until the next slice. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
-=======
->>>>>>> feat/gac-decide
 - feat: **`gate-answer-check` core ledger, identity, hashes and path confinement are in Go (`pkg/gateanswercheck`).** Slice 1 of the port: `LedgerDir`/`LedgerPath`/`OpenLedger`/`Record`/`Save`/`Close` with the locked `checked`/`answering`/`answered` states and 7-day TTL, `ResolveSelf` (identity only from `CLAUDE_CODE_SESSION_ID`), `QuestionHash`/`PickHash` with the Python `json.dumps(sort_keys=True, ensure_ascii=True)` encoder, `AnswerArgv`/`LedgerStateForExit`, `TierCeiling`, `ExpandSessionToken`, `WriteTargetRefusal`/`resolveReal` and `DecideOwnership`. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - feat: **`gate-answer-check` decision arms are in Go (`pkg/gateanswercheck`).** Slice 2 of the port: `Decide` orchestration plus `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion`, hashes, freshness and option parsing, with the script-file gate stubbed fail-closed until the next slice. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+- feat: **`gate-answer-check` script-file classifier is in Go (`pkg/gateanswercheck`).** Slice 3 of the port: `RunsScriptFile` fails closed on shell wrappers, redirects, env assignments, git exec vectors, interpreters and heredocs, replacing the fail-closed stub. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
 ## v0.549.2
 
