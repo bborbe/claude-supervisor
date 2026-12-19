@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package attentionaskpost_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpost"
+)
+
+var _ = ginkgo.Describe("IsStoreItemID", func() {
+	ginkgo.It("accepts a 32-char lowercase hex id", func() {
+		gomega.Expect(attentionaskpost.IsStoreItemID("0123456789abcdef0123456789abcdef")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("rejects wrong length, uppercase, or non-hex", func() {
+		gomega.Expect(attentionaskpost.IsStoreItemID("abc")).To(gomega.BeFalse())
+		gomega.Expect(attentionaskpost.IsStoreItemID("0123456789ABCDEF0123456789abcdef")).To(gomega.BeFalse())
+		gomega.Expect(attentionaskpost.IsStoreItemID("0123456789abcdef0123456789abcdeg")).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("KeeperTag", func() {
+	ginkgo.It("stamps a manager tier", func() {
+		gomega.Expect(attentionaskpost.KeeperTag("goal", "abc123", "OK")).
+			To(gomega.Equal("keeper=goal/abc123/OK tier=manager"))
+	})
+
+	ginkgo.It("defaults an empty tier/sid/loop and marks operator", func() {
+		gomega.Expect(attentionaskpost.KeeperTag("", "", "")).
+			To(gomega.Equal("keeper=unknown/-/- tier=operator"))
+	})
+})
+
+var _ = ginkgo.Describe("Headers", func() {
+	ginkgo.It("carries the bearer token when ATTENTION_STORE_TOKEN is set", func() {
+		gomega.Expect(os.Setenv("ATTENTION_STORE_TOKEN", " tok ")).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("ATTENTION_STORE_TOKEN") }()
+		headers := attentionaskpost.Headers(map[string]string{"Content-Type": "application/json"})
+		gomega.Expect(headers["Authorization"]).To(gomega.Equal("Bearer tok"))
+		gomega.Expect(headers["Content-Type"]).To(gomega.Equal("application/json"))
+	})
+
+	ginkgo.It("omits Authorization without a token", func() {
+		gomega.Expect(os.Unsetenv("ATTENTION_STORE_TOKEN")).To(gomega.Succeed())
+		headers := attentionaskpost.Headers(nil)
+		gomega.Expect(headers).NotTo(gomega.HaveKey("Authorization"))
+	})
+})
+
+var _ = ginkgo.Describe("Carriers", func() {
+	ginkgo.It("writes and reads a carrier record atomically", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.Setenv("ATTENTION_STATE_DIR", dir)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("ATTENTION_STATE_DIR") }()
+		gomega.Expect(attentionaskpost.WriteCarrier("p1", attentionaskpost.AskedSuffix,
+			map[string]any{"questions": map[string]any{}})).To(gomega.BeTrue())
+		record := attentionaskpost.ReadCarrier("p1", attentionaskpost.AskedSuffix)
+		gomega.Expect(record).NotTo(gomega.BeNil())
+		gomega.Expect(record).To(gomega.HaveKey("questions"))
+		gomega.Expect(attentionaskpost.CarrierPath("p1", attentionaskpost.AskedSuffix)).
+			To(gomega.Equal(filepath.Join(dir, "p1.asked.json")))
+	})
+
+	ginkgo.It("returns nil for a missing or non-object carrier", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.Setenv("ATTENTION_STATE_DIR", dir)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("ATTENTION_STATE_DIR") }()
+		gomega.Expect(attentionaskpost.ReadCarrier("missing", attentionaskpost.AskedSuffix)).To(gomega.BeNil())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "p2.answer.json"), []byte("[1]"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(attentionaskpost.ReadCarrier("p2", attentionaskpost.AnswerSuffix)).To(gomega.BeNil())
+	})
+
+	ginkgo.It("refuses an empty producer id", func() {
+		gomega.Expect(attentionaskpost.WriteCarrier("", attentionaskpost.AskedSuffix, map[string]any{})).To(gomega.BeFalse())
+		gomega.Expect(attentionaskpost.ReadCarrier("", attentionaskpost.AskedSuffix)).To(gomega.BeNil())
+	})
+})
+
+var _ = ginkgo.Describe("transport parity fixtures", func() {
+	ginkgo.It("replays every captured slice-3 case", func() {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "attentionaskpost", "transport", "fixtures.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []struct {
+			Name  string `json:"name"`
+			Value any    `json:"value"`
+		}
+		gomega.Expect(json.Unmarshal(raw, &cases)).To(gomega.Succeed())
+		byName := map[string]any{}
+		for _, c := range cases {
+			byName[c.Name] = c.Value
+		}
+		gomega.Expect(attentionaskpost.IsStoreItemID("0123456789abcdef0123456789abcdef")).
+			To(gomega.Equal(byName["store-item-id-valid"]))
+		gomega.Expect(attentionaskpost.IsStoreItemID("abc")).To(gomega.Equal(byName["store-item-id-short"]))
+		gomega.Expect(attentionaskpost.KeeperTag("goal", "abc123", "OK")).To(gomega.Equal(byName["keeper-tag-manager"]))
+		gomega.Expect(attentionaskpost.KeeperTag("", "", "")).To(gomega.Equal(byName["keeper-tag-operator"]))
+		gomega.Expect(attentionaskpost.TruncatedRef("owner:abc123")).To(gomega.Equal("owner:abc123"))
+		gomega.Expect(attentionaskpost.TruncatedRef("owner:0123456789abcdef0123456789abcdef")).To(gomega.BeEmpty())
+		gomega.Expect(byName["truncated-ref-hex-short"]).To(gomega.Equal("owner:abc123"))
+		gomega.Expect(byName["truncated-ref-dashless-uuid"]).To(gomega.BeNil())
+		roundtrip, ok := byName["carrier-roundtrip"].(map[string]any)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(roundtrip["written"]).To(gomega.Equal(true))
+		gomega.Expect(byName["carrier-missing"]).To(gomega.BeNil())
+	})
+})
