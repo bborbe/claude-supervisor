@@ -55,7 +55,7 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 	// The vault-api task projection the closer lookup matches against, read ONCE
 	// per DefaultSources call and shared by every record. A read error yields nil
 	// rows, so every link answers "" and the gate stays open (fail-closed).
-	vaultAPI := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	vaultAPI := pkg.VaultAPIClientFromEnv(vaultAPIURL())
 	var taskRowsOnce sync.Once
 	var taskRows []pkg.VaultAPIRow
 	loadTaskRows := func() []pkg.VaultAPIRow {
@@ -73,7 +73,7 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 	return Sources{
 		Registry:   func() (Registry, bool) { return RegistryRecords(reg) },
 		TaskIndex:  func() fleetsessions.Index { return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}) },
-		VaultIndex: func() *VaultIndex { return VaultIndexFromDisk(nil) },
+		VaultIndex: func() *VaultIndex { return VaultIndexFromLiveVaultAPI(ctx, nil) },
 		Colours:    func() map[string]string { return defaultColours(ctx) },
 		LoopSlugs:  func() map[string]bool { return LoopSlugs(SweepGateDir()) },
 		Signals: func() Signals {

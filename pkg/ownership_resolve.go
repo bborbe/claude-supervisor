@@ -93,7 +93,7 @@ func DefaultOwnershipProbes() OwnershipProbes {
 		LoopState:         NewLoopStateProbe(NewInProcessManagerLiveness()),
 		Registration:      ManagerRegistration,
 		RegistrationVault: ManagerRegistrationVault,
-		PageLister:        VaultAPIClientFromEnv(DefaultVaultAPIURL),
+		PageLister:        VaultAPIClientFromEnv(VaultAPIURL()),
 	}
 }
 
