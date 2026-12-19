@@ -17,6 +17,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/subjectreap"
 )
 
@@ -111,6 +112,11 @@ var _ = ginkgo.Describe("subject-reap parity", func() {
 			for _, a := range test.Argv {
 				argv = append(argv, strings.ReplaceAll(a, "<ROOT>", dir))
 			}
+			vaultName := "vault"
+			if test.Config != nil && *test.Config == "config" {
+				vaultName = "testvault"
+			}
+			vaultRoot := filepath.Join(dir, "vault")
 			deps := subjectreap.Deps{
 				Runner: subjectReapRunner{
 					root: dir, config: test.Config, checks: test.Checks,
@@ -120,6 +126,8 @@ var _ = ginkgo.Describe("subject-reap parity", func() {
 				VaultCLICmd:  []string{"vault-cli"},
 				LivenessCmd:  []string{"liveness-oracle"},
 				AttentionCmd: []string{"attention-ask"},
+				VaultAPI:     newRegressionFixtureVaultAPI(map[string]string{vaultName: vaultRoot}),
+				Vaults:       regressionFixtureVaultLister{vaults: []pkg.Vault{{Name: vaultName, Path: vaultRoot}}},
 			}
 			var stdout, stderr bytes.Buffer
 			exit := subjectreap.RunWithDeps(context.Background(), argv, &stdout, &stderr, deps)

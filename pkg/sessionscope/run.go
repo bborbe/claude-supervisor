@@ -28,6 +28,9 @@ type Options struct {
 	Ownership  *pkg.Ownership
 	Probes     pkg.OwnershipProbes
 	VaultsRoot string
+	// VaultAPI and VaultLister default to the local index when nil.
+	VaultAPI    VaultAPI
+	VaultLister pkg.VaultLister
 }
 
 func usageError(errOut io.Writer, message string) int {
@@ -114,8 +117,10 @@ func Run(argv []string, opts Options, out, errOut io.Writer) int {
 		return exit
 	}
 	parsed.Ownership, parsed.Probes, parsed.VaultsRoot = opts.Ownership, opts.Probes, opts.VaultsRoot
+	parsed.VaultAPI, parsed.VaultLister = opts.VaultAPI, opts.VaultLister
 	scope := Load(context.Background(), parsed.SelfID, parsed.Vaults, LoadOptions{
 		Probes: parsed.Probes, Ownership: parsed.Ownership, VaultsRoot: parsed.VaultsRoot,
+		VaultAPI: parsed.VaultAPI, Vaults: parsed.VaultLister,
 	})
 	if parsed.JSON {
 		body, err := scopeJSON(scope)

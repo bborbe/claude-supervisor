@@ -29,15 +29,29 @@ func newRegressionFixtureVaultAPI(roots map[string]string) *regressionFixtureVau
 }
 
 type regressionFixtureFM struct {
-	Status      string   `yaml:"status"`
-	Goals       []string `yaml:"goals"`
-	Topics      []string `yaml:"topics"`
-	BlockedBy   []string `yaml:"blocked_by"`
-	CreatedDate string   `yaml:"created_date"`
-	Created     string   `yaml:"created"`
-	DeferDate   string   `yaml:"defer_date"`
-	CreatedBy   string   `yaml:"created_by"`
-	SessionID   string   `yaml:"claude_session_id"`
+	Status           string   `yaml:"status"`
+	Goals            []string `yaml:"goals"`
+	Topics           []string `yaml:"topics"`
+	BlockedBy        []string `yaml:"blocked_by"`
+	CreatedDate      string   `yaml:"created_date"`
+	Created          string   `yaml:"created"`
+	DeferDate        string   `yaml:"defer_date"`
+	CreatedBy        string   `yaml:"created_by"`
+	SessionID        string   `yaml:"claude_session_id"`
+	ManagerSessionID string   `yaml:"manager_session_id"`
+	MetricsSessions  []struct {
+		SessionID string `yaml:"session_id"`
+	} `yaml:"metrics_sessions"`
+}
+
+func regressionFixtureMetricSessions(fm regressionFixtureFM) []string {
+	out := []string{}
+	for _, entry := range fm.MetricsSessions {
+		if entry.SessionID != "" {
+			out = append(out, entry.SessionID)
+		}
+	}
+	return out
 }
 
 var regressionFixtureFolders = map[string]string{"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}
@@ -84,7 +98,7 @@ func (f *regressionFixtureVaultAPI) Page(
 		return pkg.VaultAPIPage{}, nil
 	}
 	fm, frontmatter, body := regressionFixtureParse(string(raw))
-	page := pkg.VaultAPIPage{Body: body, Created: fm.Created, Frontmatter: frontmatter}
+	page := pkg.VaultAPIPage{Body: body, Created: fm.Created, Frontmatter: frontmatter, ManagerSessionID: fm.ManagerSessionID}
 	if kind == "topic" {
 		page.Members = []string{}
 		if match := regressionFixtureGoalsSection.FindStringSubmatch(body); match != nil {
@@ -124,6 +138,7 @@ func (f *regressionFixtureVaultAPI) rows(kind string) []pkg.VaultAPIRow {
 			row := pkg.VaultAPIRow{
 				ID: stem, Title: stem, Path: folder + "/" + entry.Name(), Vault: vault,
 				Status: fm.Status, Goals: fm.Goals, Topics: fm.Topics, BlockedBy: fm.BlockedBy,
+				SessionID: fm.SessionID, MetricsSessions: regressionFixtureMetricSessions(fm),
 			}
 			if fm.CreatedDate != "" {
 				row.CreatedDate = &fm.CreatedDate
