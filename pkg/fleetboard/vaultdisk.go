@@ -50,6 +50,12 @@ func VaultIndexFromVaultAPI(
 	}
 	wanted := wantedVaults(vaults, roots)
 	if len(wanted) == 0 {
+		// A scoped read that matched no configured vault is an unreadable scope
+		// (stale vault list or an unregistered root), not a healthy empty fleet —
+		// nil lets a caller refuse instead of answering "no manager".
+		if roots != nil {
+			return nil
+		}
 		return NewVaultIndex(VaultIndexInput{})
 	}
 	topicRows, err := reader.ListAll(ctx, "topic")
@@ -118,7 +124,9 @@ func VaultIndexFromVaultAPI(
 		}
 		page, pageErr := reader.Page(ctx, "topic", ref.id, ref.vault)
 		if pageErr != nil {
-			continue
+			// A per-topic read error must not yield a partial membership index: a
+			// dropped topic reads as "no manager" instead of unreadable.
+			return nil
 		}
 		for _, member := range page.Members {
 			key := strings.ToLower(strings.TrimSpace(member))

@@ -19,6 +19,7 @@ type indexReader struct {
 	rows    map[string][]pkg.VaultAPIRow
 	members map[string][]string
 	err     error
+	pageErr error
 }
 
 func (r indexReader) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
@@ -29,6 +30,9 @@ func (r indexReader) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow,
 }
 
 func (r indexReader) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	if r.pageErr != nil {
+		return pkg.VaultAPIPage{}, r.pageErr
+	}
 	return pkg.VaultAPIPage{Members: r.members[id]}, nil
 }
 
@@ -94,11 +98,20 @@ var _ = ginkgo.Describe("VaultIndexFromVaultAPI", func() {
 		gomega.Expect(grouping).NotTo(gomega.BeNil())
 	})
 
-	ginkgo.It("scopes to the vaults whose path is one of roots", func() {
+	ginkgo.It("returns nil on a topic Page error rather than a partial index", func() {
+		partial := reader
+		partial.pageErr = errors.New("vault-api unavailable")
+
+		index := fleetboard.VaultIndexFromVaultAPI(ctx, partial, lister, nil)
+
+		gomega.Expect(index).To(gomega.BeNil(),
+			"a dropped topic reads as no manager instead of unreadable")
+	})
+
+	ginkgo.It("returns nil when a scoped read matches no configured vault", func() {
 		index := fleetboard.VaultIndexFromVaultAPI(ctx, reader, lister, []string{"/other"})
 
-		gomega.Expect(index.GoalsOf("Task One")).To(gomega.BeEmpty())
-		_, _, ok := index.Subject("Topic A")
-		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(index).To(gomega.BeNil(),
+			"a stale or unregistered root is unreadable, not an empty fleet")
 	})
 })

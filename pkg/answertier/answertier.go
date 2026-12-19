@@ -336,6 +336,11 @@ func Resolve(
 		return TierCannotTell, "", "the worker's task file is outside every vault"
 	}
 	vaultIndex := vaultIndexFor(ctx, inputs, vault)
+	if vaultIndex == nil {
+		// An unreadable vault index is not "no goals or topics": folding it into the
+		// fleet rung would answer `fleet` for a worker an unreadable tier may own.
+		return TierCannotTell, "", "the vault index could not be read"
+	}
 	title := task.Title
 	goals := vaultIndex.GoalsOf(title)
 	managedBy, _ := vaultIndex.ManagedByOf(title)
@@ -493,20 +498,14 @@ func rootsOf(inputs Inputs) []string {
 	return DefaultVaultRoots()
 }
 
-// vaultIndexFor returns the injected vault index, or the one read from vault. An
-// unreadable vault index (nil) reads as an empty one — the answer tier keeps its
-// previous degradation rather than panicking on a nil index.
+// vaultIndexFor returns the injected vault index, or the one read from vault.
+// nil is an unreadable index (outage or cancelled ctx), which the caller turns
+// into cannot-tell rather than an empty index.
 func vaultIndexFor(ctx context.Context, inputs Inputs, vault string) *fleetboard.VaultIndex {
-	var index *fleetboard.VaultIndex
 	if inputs.IndexFor != nil {
-		index = inputs.IndexFor(ctx, vault)
-	} else {
-		index = fleetboard.VaultIndexFromLiveVaultAPI(ctx, []string{vault})
+		return inputs.IndexFor(ctx, vault)
 	}
-	if index == nil {
-		return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{})
-	}
-	return index
+	return fleetboard.VaultIndexFromLiveVaultAPI(ctx, []string{vault})
 }
 
 // ledgerOf returns the injected ledger, or the live one.

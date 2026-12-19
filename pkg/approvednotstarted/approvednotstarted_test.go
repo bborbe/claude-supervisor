@@ -367,6 +367,12 @@ var _ = Describe("approved-not-started", func() {
 				UpdatedAt: &indexStamp,
 			}}, nil
 		}
+		// The temp tasks dir is outside the fixture vault, so a scoped index read
+		// matches no vault and would fail closed; this spec is about the legacy
+		// approval time, not the index.
+		deps.VaultIndex = func(context.Context, []string) *fleetboard.VaultIndex {
+			return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{})
+		}
 		code := approvednotstarted.Main([]string{
 			"--tasks-dir", dir,
 			"--registry-dir", filepath.Join(testdataPath(), "sessions"),
