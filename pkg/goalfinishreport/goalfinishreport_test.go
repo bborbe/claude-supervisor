@@ -7,7 +7,7 @@ package goalfinishreport_test
 import (
 	"bytes"
 	"context"
-	"os"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -22,19 +22,82 @@ func TestGoalFinishReport(t *testing.T) {
 	gomega.RegisterFailHandler(ginkgo.Fail)
 	ginkgo.RunSpecs(t, "goalfinishreport suite")
 }
-func completedPage(extra string) string {
-	return "---\nstatus: completed\n---\n# Success Criteria\n\n- [x] one\n" + extra
-}
 
 var _ = ginkgo.Describe("Finished", func() {
 	ginkgo.It("requires completed status and zero open boxes", func() {
-		gomega.Expect(goalfinishreport.Finished(completedPage(""))).To(gomega.BeTrue())
-		gomega.Expect(goalfinishreport.Finished(completedPage("- [ ] open\n"))).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished(completedPage("- [/] half\n"))).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished("---\nstatus: in_progress\n---\n- [x] one\n")).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished(
-			"---\nstatus: in_progress\n---\nstatus: completed\n")).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished("status: completed\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# Success Criteria\n\n- [x] one\n")).To(gomega.BeTrue())
+		gomega.Expect(goalfinishreport.Finished("completed", "- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "- [/] half\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("in_progress", "- [x] one\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("", "- [x] one\n")).To(gomega.BeFalse())
+	})
+})
+
+// fakeGoalVaultAPI serves the goal rows and page bodies the resolver reads
+// through vault-api, and an outage on demand.
+type fakeGoalVaultAPI struct {
+	rows    []pkg.VaultAPIRow
+	bodies  map[string]string
+	rowsErr error
+	pageErr error
+}
+
+func (f *fakeGoalVaultAPI) ListFields(
+	_ context.Context, _ string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if f.rowsErr != nil {
+		return nil, f.rowsErr
+	}
+	return f.rows, nil
+}
+
+func (f *fakeGoalVaultAPI) Page(
+	_ context.Context, _ string, id, _ string,
+) (pkg.VaultAPIPage, error) {
+	if f.pageErr != nil {
+		return pkg.VaultAPIPage{}, f.pageErr
+	}
+	body, ok := f.bodies[id]
+	if !ok {
+		return pkg.VaultAPIPage{}, errors.New("no such page")
+	}
+	return pkg.VaultAPIPage{Body: body}, nil
+}
+
+type fakeVaultLister struct{ vaults []pkg.Vault }
+
+func (l fakeVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return l.vaults, nil
+}
+
+var _ = ginkgo.Describe("DefaultResolver.GoalState", func() {
+	ginkgo.It("reads the goal status and body from the client", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		api := &fakeGoalVaultAPI{
+			rows: []pkg.VaultAPIRow{{
+				ID: "a-goal", Title: "A Goal", Path: "24 Goals/A Goal.md", Vault: "v", Status: "completed",
+			}},
+			bodies: map[string]string{"a-goal": "\n# Success Criteria\n\n- [x] one\n"},
+		}
+		resolver := goalfinishreport.DefaultResolver{
+			VaultAPI: api,
+			Vaults:   fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: root}}},
+		}
+		status, body, err := resolver.GoalState(context.Background(), root, "A Goal", "")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("completed"))
+		gomega.Expect(body).To(gomega.ContainSubstring("- [x] one"))
+	})
+
+	ginkgo.It("fails closed on a vault-api outage", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		resolver := goalfinishreport.DefaultResolver{
+			VaultAPI: &fakeGoalVaultAPI{rowsErr: pkg.ErrVaultAPIUnavailable},
+			Vaults:   fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: root}}},
+		}
+		status, _, err := resolver.GoalState(context.Background(), root, "A Goal", "")
+		gomega.Expect(err).To(gomega.MatchError(pkg.ErrVaultAPIUnavailable))
+		gomega.Expect(status).To(gomega.BeEmpty())
 	})
 })
 
@@ -44,6 +107,9 @@ type fakeResolver struct {
 	own      *pkg.Ownership
 	topic    string
 	topicWhy string
+	status   string
+	body     string
+	stateErr error
 }
 
 func (r fakeResolver) PagePath(_, _, _ string) string { return r.page }
@@ -52,6 +118,9 @@ func (r fakeResolver) KeeperAbove(_ context.Context, _, _, _ string) (string, *p
 }
 func (r fakeResolver) DeclaringTopic(_, _, _ string) (string, string) {
 	return r.topic, r.topicWhy
+}
+func (r fakeResolver) GoalState(_ context.Context, _, _, _ string) (string, string, error) {
+	return r.status, r.body, r.stateErr
 }
 
 type fakeRunner struct {
@@ -76,11 +145,6 @@ func run(
 	)
 	return exit, stdout.String(), stderr.String()
 }
-func writePage(dir, name string) {
-	path := filepath.Join(dir, "24 Goals", name+".md")
-	gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(gomega.Succeed())
-	gomega.Expect(os.WriteFile(path, []byte(completedPage("")), 0o600)).To(gomega.Succeed())
-}
 
 var _ = ginkgo.Describe("CLI surface", func() {
 	ginkgo.It("refuses missing required flags", func() {
@@ -91,11 +155,13 @@ var _ = ginkgo.Describe("CLI surface", func() {
 	})
 	ginkgo.It("parses --name=value and --apply", func() {
 		dir := ginkgo.GinkgoT().TempDir()
-		writePage(dir, "A Goal")
 		runner := &fakeRunner{rc: 0, stdout: "stopped goal-a\n"}
-		resolver := fakeResolver{page: filepath.Join(dir, "24 Goals", "A Goal.md"),
+		resolver := fakeResolver{
+			page: filepath.Join(dir, "24 Goals", "A Goal.md"),
 			tier: goalfinishreport.KeeperTopic,
-			own:  &pkg.Ownership{Verdict: pkg.OwnershipOwner, SessionID: "tm-1"}}
+			own:  &pkg.Ownership{Verdict: pkg.OwnershipOwner, SessionID: "tm-1"},
+			status: "completed", body: "\n# Success Criteria\n\n- [x] one\n",
+		}
 		exit, out, _ := run(dir, resolver, runner,
 			"--vault="+dir, "--goal=A Goal", "--goals-dir=24 Goals", "--apply")
 		gomega.Expect(exit).To(gomega.Equal(0), out)
@@ -115,9 +181,11 @@ var _ = ginkgo.Describe("CLI surface", func() {
 	})
 	ginkgo.It("accepts unambiguous long-option prefixes", func() {
 		dir := ginkgo.GinkgoT().TempDir()
-		writePage(dir, "A Goal")
-		resolver := fakeResolver{page: filepath.Join(dir, "24 Goals", "A Goal.md"),
-			tier: goalfinishreport.KeeperFleet}
+		resolver := fakeResolver{
+			page: filepath.Join(dir, "24 Goals", "A Goal.md"),
+			tier: goalfinishreport.KeeperFleet,
+			status: "completed", body: "\n- [x] one\n",
+		}
 		exit, out, _ := run(dir, resolver, &fakeRunner{}, "--va", dir, "--goal", "A Goal")
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("report-to: fleet"))
@@ -128,7 +196,19 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(errOut).To(gomega.ContainSubstring(
 			"goal-finish-report.py: error: ambiguous option: --go"))
 	})
+	ginkgo.It("refuses a goal whose state cannot be read", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		resolver := fakeResolver{
+			page:     filepath.Join(dir, "24 Goals", "A Goal.md"),
+			tier:     goalfinishreport.KeeperFleet,
+			stateErr: pkg.ErrVaultAPIUnavailable,
+		}
+		exit, _, errOut := run(dir, resolver, &fakeRunner{}, "--vault", dir, "--goal", "A Goal")
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(errOut).To(gomega.ContainSubstring("is unreadable"))
+	})
 })
+
 var _ = ginkgo.Describe("ReportTarget", func() {
 	ginkgo.It("names a live declaring topic", func() {
 		tier, subject, session, why := goalfinishreport.ReportTarget(

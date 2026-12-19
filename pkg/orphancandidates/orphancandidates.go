@@ -21,11 +21,10 @@ import (
 )
 
 var (
-	frontmatterRE = regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`)
-	glyphRE       = regexp.MustCompile(`^[^\w\s]{1,2}\s+`)
-	agoShortRE    = regexp.MustCompile(`(^|\s)\d+(s|m) ago`)
-	agoHoursRE    = regexp.MustCompile(`(^|\s)[1-3]h ago`)
-	hex8RE        = regexp.MustCompile(`\b[0-9a-f]{8}\b`)
+	glyphRE    = regexp.MustCompile(`^[^\w\s]{1,2}\s+`)
+	agoShortRE = regexp.MustCompile(`(^|\s)\d+(s|m) ago`)
+	agoHoursRE = regexp.MustCompile(`(^|\s)[1-3]h ago`)
+	hex8RE     = regexp.MustCompile(`\b[0-9a-f]{8}\b`)
 )
 
 type Pane struct {
@@ -57,6 +56,18 @@ func (ExecRunner) Run(ctx context.Context, argv []string) (int, string, string, 
 	return 0, stdout.String(), stderr.String(), nil
 }
 
+// VaultAPI is the vault-api surface the candidate scan reads the task rows
+// through. HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
+}
+
+// taskRowFields is the projection the candidate scan reads off the task list.
+var taskRowFields = []string{
+	"id", "title", "path", "vault", "status", "defer_date", "defer_date_raw",
+	"created_by", "claude_session_id",
+}
+
 type Deps struct {
 	HoldsPath     string
 	RoleMapPath   string
@@ -64,6 +75,11 @@ type Deps struct {
 	Panes         func() ([]Pane, bool)
 	RegistryNames func() map[string]string
 	Runner        Runner
+	// VaultAPI reads the task rows; nil uses the local index.
+	VaultAPI VaultAPI
+	// Vaults resolves the --tasks-dir path to its configured vault name; nil
+	// uses the local index's vault list.
+	Vaults pkg.VaultLister
 }
 
 func DefaultDeps() Deps {
@@ -75,11 +91,14 @@ func DefaultDeps() Deps {
 	if roleMap == "" {
 		roleMap = expandHome("~/.cache/wezterm-role-map.json")
 	}
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	deps := Deps{
 		HoldsPath:   holds,
 		RoleMapPath: roleMap,
 		Now:         time.Now,
 		Runner:      ExecRunner{},
+		VaultAPI:    client,
+		Vaults:      pkg.NewVaultAPILister(client),
 	}
 	deps.Panes = func() ([]Pane, bool) { return defaultPanes(deps.Runner) }
 	deps.RegistryNames = func() map[string]string {
@@ -140,26 +159,18 @@ func defaultRegistryNames(dir string) map[string]string {
 	}
 	return names
 }
-func Frontmatter(text string) string {
-	match := frontmatterRE.FindStringSubmatch(text)
-	if len(match) == 2 {
-		return match[1]
+// rowDeferDate is the row's defer_date as the defer-date parser expects it.
+func rowDeferDate(row pkg.VaultAPIRow) string {
+	if strings.TrimSpace(row.DeferDateRaw) != "" {
+		return row.DeferDateRaw
 	}
-	return ""
+	return row.DeferDate
 }
-func Field(block, key string) string {
-	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`)
-	match := re.FindStringSubmatch(block)
-	if len(match) != 2 {
-		return ""
-	}
-	value := strings.TrimSpace(match[1])
-	value = strings.Trim(value, `"`)
-	value = strings.Trim(value, `'`)
-	return value
-}
-func IsParked(ctx context.Context, block string, now time.Time) (string, string) {
-	status, _, err := pkg.DeferState(ctx, Field(block, "defer_date"), now)
+
+// IsParked reports whether a task row is parked — a future defer_date or the
+// recurring-task-creator class — plus a warning for an invalid defer_date.
+func IsParked(ctx context.Context, deferDate, createdBy string, now time.Time) (string, string) {
+	status, _, err := pkg.DeferState(ctx, deferDate, now)
 	if status == pkg.DeferInvalid {
 		reason := ""
 		if err != nil {
@@ -171,7 +182,7 @@ func IsParked(ctx context.Context, block string, now time.Time) (string, string)
 	if status == pkg.DeferDeferred || status == pkg.DeferInvalid {
 		return "defer_date", ""
 	}
-	if Field(block, "created_by") == "recurring-task-creator" {
+	if createdBy == "recurring-task-creator" {
 		return "created_by", ""
 	}
 	return "", ""
@@ -298,46 +309,64 @@ func Candidates(
 	live map[string]bool,
 	stderr *strings.Builder,
 ) ([]Candidate, error) {
-	entries, err := os.ReadDir(tasksDir)
+	info, statErr := os.Stat(tasksDir)
+	if statErr != nil {
+		return nil, statErr
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", tasksDir)
+	}
+	client := deps.VaultAPI
+	if client == nil {
+		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	}
+	lister := deps.Vaults
+	if lister == nil {
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+	}
+	vaultConfig, err := pkg.VaultForPath(ctx, lister, tasksDir)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".md") {
-			names = append(names, entry.Name())
-		}
+	tasksDirRel := filepath.ToSlash(filepath.Clean(tasksDirRelative(vaultConfig.Path, tasksDir)))
+	rows, err := client.ListFields(ctx, "task", taskRowFields)
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(names)
+	matches := make([]pkg.VaultAPIRow, 0)
+	for _, row := range rows {
+		if vaultConfig.Name != "" && row.Vault != "" && row.Vault != vaultConfig.Name {
+			continue
+		}
+		rowDir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(row.Path))))
+		if rowDir != tasksDirRel {
+			continue
+		}
+		matches = append(matches, row)
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].Path < matches[j].Path })
 	var out []Candidate
-	for _, name := range names {
-		path := filepath.Join(tasksDir, name)
-		//nolint:gosec // path is a tasks-dir entry from filepath.Glob/ReadDir.
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			fmt.Fprintf(stderr, "warn: %s: %v\n", path, err)
+	for _, row := range matches {
+		if strings.TrimSpace(row.Status) != "in_progress" {
 			continue
 		}
-		block := Frontmatter(string(raw))
-		if block == "" || Field(block, "status") != "in_progress" {
-			continue
-		}
-		parked, warning := IsParked(ctx, block, now)
+		parked, warning := IsParked(ctx, rowDeferDate(row), row.CreatedBy, now)
 		if warning != "" {
 			fmt.Fprintln(stderr, warning)
 		}
 		if parked != "" {
 			continue
 		}
-		info, err := os.Stat(path)
+		pagePath := filepath.Join(vaultConfig.Path, filepath.FromSlash(row.Path))
+		pageInfo, err := os.Stat(pagePath)
 		if err != nil {
 			continue
 		}
-		ageHours := now.Sub(info.ModTime()).Hours()
+		ageHours := now.Sub(pageInfo.ModTime()).Hours()
 		if maxAgeDays > 0 && ageHours > float64(maxAgeDays)*24 {
 			continue
 		}
-		sessionID := Field(block, "claude_session_id")
+		sessionID := row.SessionID
 		if sessionID == "" || live[sessionID[:min(8, len(sessionID))]] {
 			continue
 		}
@@ -345,12 +374,27 @@ func Candidates(
 			continue
 		}
 		out = append(out, Candidate{
-			Task:      strings.TrimSuffix(name, ".md"),
+			Task:      stemFromPath(row.Path),
 			SessionID: sessionID,
 			AgeHours:  ageHours,
 		})
 	}
 	return out, nil
+}
+
+// tasksDirRelative is the tasks directory's path relative to its vault root.
+func tasksDirRelative(vaultRoot, tasksDir string) string {
+	rel, err := filepath.Rel(vaultRoot, tasksDir)
+	if err != nil {
+		return filepath.Base(tasksDir)
+	}
+	return rel
+}
+
+// stemFromPath is the page title a vault-api row's path names.
+func stemFromPath(path string) string {
+	base := filepath.Base(filepath.FromSlash(path))
+	return strings.TrimSuffix(base, ".md")
 }
 func min(a, b int) int {
 	if a < b {
