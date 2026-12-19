@@ -5,17 +5,16 @@
 package managerpredispatch
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 )
 
@@ -182,108 +181,28 @@ func itoa(value int) string {
 	return string(digits)
 }
 
-// readTaskGoals mirrors Python `read_task_goals(path)`.
-func readTaskGoals(path string) ([]string, bool) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	text := strings.ToValidUTF8(string(raw), "�")
-	head := text
-	if runes := []rune(text); len(runes) > frontmatterReadLimit {
-		head = string(runes[:frontmatterReadLimit])
-	}
-	fm, ok := splitFrontmatter(head)
-	if !ok && len([]rune(head)) == frontmatterReadLimit {
-		fm, ok = splitFrontmatter(text)
-	}
-	if !ok {
-		return nil, false
-	}
-	return goalsdeclaration.GoalNames(fm), true
-}
-
-// readTask mirrors Python `read_task(path)`.
-func readTask(path string) (*task, bool) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = file.Close() }()
-	raw, err := io.ReadAll(file)
-	if err != nil {
-		return nil, false
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return nil, false
-	}
-	text := strings.ToValidUTF8(string(raw), "�")
-	fm, ok := splitFrontmatter(text)
-	if !ok {
-		return nil, false
-	}
-	base := pythonBasename(path)
-	name := base
-	if len(base) >= 3 {
-		name = base[:len(base)-3]
-	} else {
-		name = ""
-	}
-	blockedBy := ""
-	if body := fmListBody(fm, "blocked_by"); body != nil {
-		blockedBy = *body
-	}
-	return &task{
-		Name:         name,
-		Status:       fmScalar(fm, "status"),
-		Phase:        fmScalar(fm, "phase"),
-		DeferDate:    fmScalar(fm, "defer_date"),
-		Session:      strings.Trim(fmScalar(fm, "claude_session_id"), `'"`),
-		Sessions:     sessionIDSet(fm),
-		Goals:        goalsdeclaration.GoalNames(fm),
-		ProgressHash: progressHash(text),
-		BlockedBy:    blockedBy,
-		Met:          checkboxCount(text, ""),
-		Flag:         fmScalar(fm, "flag"),
-		FlagSetBy:    fmScalar(fm, "flag_set_by"),
-		ApprovedAt:   fmScalar(fm, "approved_at"),
-		Assignee:     fmScalar(fm, "assignee"),
-		Mtime:        float64(info.ModTime().UnixNano()) / 1e9,
-	}, true
-}
-
-// resolveTrackedByMember mirrors Python `resolve_tracked_by_member`.
-func resolveTrackedByMember(vault string, members []string) ([]*task, []string, error) {
-	tasksDir := filepath.Join(vault, tasksDirname)
-	entries, err := os.ReadDir(tasksDir)
+// resolveTrackedByMember mirrors Python `resolve_tracked_by_member` over the
+// vault's typed task rows.
+func resolveTrackedByMember(ctx context.Context, vault string, members []string) ([]*task, []string, error) {
+	client := vaultAPIClient()
+	vaultName := vaultNameOf(vault)
+	rows, err := client.ListVault(ctx, "task", vaultName)
 	if err != nil {
 		return nil, nil, err
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		names = append(names, entry.Name())
+	byName := map[string]pkg.VaultAPIRow{}
+	for _, row := range rows {
+		byName[taskNameFromRow(row)] = row
 	}
-	sort.Strings(names)
 	memberSet := map[string]bool{}
 	for _, member := range members {
 		memberSet[member] = true
 	}
 	tracked := []*task{}
 	matchedSet := map[string]bool{}
-	for _, entry := range names {
-		if !strings.HasSuffix(entry, ".md") {
-			continue
-		}
-		name := entry[:len(entry)-3]
-		path := filepath.Join(tasksDir, entry)
-		goals, ok := readTaskGoals(path)
-		if !ok {
-			continue
-		}
+	for _, name := range sortedTaskNames(rows) {
+		row := byName[name]
+		goals := goalsdeclaration.GoalNamesFromEntries(row.Goals)
 		admitted := map[string]bool{}
 		for _, goal := range goals {
 			if memberSet[goal] {
@@ -296,13 +215,13 @@ func resolveTrackedByMember(vault string, members []string) ([]*task, []string, 
 		if len(admitted) == 0 {
 			continue
 		}
-		item, ok := readTask(path)
+		item, ok := taskFromRow(ctx, client, vault, row)
 		if !ok {
 			continue
 		}
 		tracked = append(tracked, item)
-		for name := range admitted {
-			matchedSet[name] = true
+		for admittedName := range admitted {
+			matchedSet[admittedName] = true
 		}
 	}
 	sort.SliceStable(tracked, func(i, j int) bool { return tracked[i].Name < tracked[j].Name })
@@ -315,8 +234,8 @@ func resolveTrackedByMember(vault string, members []string) ([]*task, []string, 
 }
 
 // resolveTracked mirrors Python `resolve_tracked`.
-func resolveTracked(vault string, members []string) ([]*task, error) {
-	tracked, _, err := resolveTrackedByMember(vault, members)
+func resolveTracked(ctx context.Context, vault string, members []string) ([]*task, error) {
+	tracked, _, err := resolveTrackedByMember(ctx, vault, members)
 	return tracked, err
 }
 
