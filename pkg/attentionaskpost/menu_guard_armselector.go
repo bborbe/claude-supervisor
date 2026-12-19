@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/bborbe/claude-supervisor/pkg/managerrule"
@@ -27,9 +28,11 @@ const (
 )
 
 var (
-	managerSuffixRE         = regexp.MustCompile(`(?i)\s+manager$`)
-	tierManagerSuffixRE     = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
-	normLeadingDecorationRE = regexp.MustCompile(`^[^\w(]+`)
+	managerSuffixRE     = regexp.MustCompile(`(?i)\s+manager$`)
+	tierManagerSuffixRE = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
+	// ⚠️ Python's `\w` is Unicode — `[^\w(]+` must not strip a leading non-ASCII
+	// letter as if it were decoration.
+	normLeadingDecorationRE = regexp.MustCompile(`^[^(\p{L}\p{N}_]+`)
 	whitespaceRE            = regexp.MustCompile(`\s+`)
 )
 
@@ -61,14 +64,14 @@ func contains(list []string, value string) bool {
 func NormSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))
 	text = normLeadingDecorationRE.ReplaceAllString(text, "")
-	return strings.ToLower(strings.TrimSpace(whitespaceRE.ReplaceAllString(text, " ")))
+	return cases.Fold().String(strings.TrimSpace(whitespaceRE.ReplaceAllString(text, " ")))
 }
 
 // ManagerSubject returns ("topic"|"goal", title) when name names a page, else "".
 func ManagerSubject(name string, topics, goals map[string]string) (string, string) {
 	for _, candidate := range []string{name, NormSessionName(name)} {
 		for _, form := range ManagerNameForms(candidate) {
-			key := strings.ToLower(strings.TrimSpace(form))
+			key := cases.Fold().String(strings.TrimSpace(form))
 			if key == "" {
 				continue
 			}

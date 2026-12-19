@@ -20,6 +20,13 @@ var _ = ginkgo.Describe("NormSessionName", func() {
 		gomega.Expect(attentionaskpost.NormSessionName("⚙ Some Topic Manager")).
 			To(gomega.Equal("some topic manager"))
 	})
+
+	ginkgo.It("keeps a leading non-ASCII letter and casefolds", func() {
+		gomega.Expect(attentionaskpost.NormSessionName("Über Topic Manager")).
+			To(gomega.Equal("über topic manager"))
+		gomega.Expect(attentionaskpost.NormSessionName("Straße Manager")).
+			To(gomega.Equal("strasse manager"))
+	})
 })
 
 var _ = ginkgo.Describe("ManagerNameForms", func() {
