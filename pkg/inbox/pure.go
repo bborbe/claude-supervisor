@@ -271,8 +271,6 @@ type ScanDeps struct {
 	// legacy `Topic:` line live in the body. Called only for a row the scan
 	// keeps; nil answers "".
 	Body func(vault Vault, row pkg.VaultAPIRow) (string, error)
-	// IsDir reports whether a path is a directory.
-	IsDir func(path string) bool
 }
 
 // ScannedRow is one row the caller asked for.
@@ -302,22 +300,14 @@ type ScannedRow struct {
 func Scan(
 	ctx context.Context, vaults []Vault, only string, inboxOnly bool, deps ScanDeps,
 ) ([]ScannedRow, []string) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var rows []ScannedRow
 	var skipped []string
 	for _, vault := range vaults {
 		if only != "" && vault.Name != only {
 			continue
 		}
-		if ctx.Err() != nil {
+		if scanCancelled(ctx) {
 			skipped = append(skipped, vault.Name+" (scan cancelled)")
-			continue
-		}
-		dir := filepath.Join(vault.Path, vault.TasksDir)
-		if deps.IsDir != nil && !deps.IsDir(dir) {
-			skipped = append(skipped, vault.Name+" (no "+vault.TasksDir+"/)")
 			continue
 		}
 		if deps.Rows == nil {
@@ -333,7 +323,7 @@ func Scan(
 			return vaultRows[a].Path < vaultRows[b].Path
 		})
 		for _, row := range vaultRows {
-			if ctx.Err() != nil {
+			if scanCancelled(ctx) {
 				skipped = append(skipped, vault.Name+" (scan cancelled)")
 				break
 			}
@@ -391,6 +381,12 @@ func rowBlockedBy(row pkg.VaultAPIRow) []string {
 	return row.BlockedBy
 }
 
+// scanCancelled reports whether the caller's context is done; a nil context is
+// not cancelled.
+func scanCancelled(ctx context.Context) bool {
+	return ctx != nil && ctx.Err() != nil
+}
+
 // rowInTasksDir reports whether a vault-relative row path is a direct child of
 // the vault's tasks folder — the old scan listed that folder non-recursively.
 func rowInTasksDir(relPath, tasksDir string) bool {
@@ -418,8 +414,7 @@ func rowTitle(row pkg.VaultAPIRow) string {
 type MainDeps struct {
 	Stdout io.Writer
 	Stderr io.Writer
-	// Context is the caller's context; nil is context.Background() at the CLI
-	// boundary.
+	// Context is the caller's context; nil reads as not cancelled.
 	Context context.Context
 	// LoadVaults reads vault-cli's config.
 	LoadVaults func() ([]Vault, error)
@@ -469,9 +464,6 @@ func Main(argv []string, deps MainDeps) int {
 	}
 
 	ctx := deps.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if *locate != "" {
 		rows, skipped := deps.Scan(ctx, vaults, *vault, false)
 		return reportHits(rows, skipped, *locate, deps,

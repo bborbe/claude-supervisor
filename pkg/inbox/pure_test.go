@@ -143,7 +143,6 @@ var _ = Describe("Scan", func() {
 		{Vault: "V", Path: "25 Tasks/topic.md", Title: "topic", Phase: "todo", Topics: []string{"[[My Topic]]"}},
 	}
 	deps := inbox.ScanDeps{
-		IsDir: func(string) bool { return true },
 		Rows:  func(inbox.Vault) ([]pkg.VaultAPIRow, error) { return rows, nil },
 		Body: func(_ inbox.Vault, row pkg.VaultAPIRow) (string, error) {
 			if row.Title == "todo" {
@@ -171,12 +170,11 @@ var _ = Describe("Scan", func() {
 			"a resolver scoped to phase:todo would resolve the set ready must reject")
 	})
 
-	It("REPORTS an unreadable directory rather than dropping it", func() {
-		bad := deps
-		bad.IsDir = func(string) bool { return false }
-		_, skipped := inbox.Scan(context.Background(), vaults, "", true, bad)
-		Expect(skipped).To(HaveLen(1))
-		Expect(skipped[0]).To(ContainSubstring("no 25 Tasks/"))
+	It("scans a vault from vault-api rows even when no local tasks directory exists", func() {
+		vaults := []inbox.Vault{{Name: "V", Path: "/nonexistent", TasksDir: "25 Tasks", HasTopics: true}}
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, deps)
+		Expect(got).NotTo(BeEmpty(), "rows come from vault-api, not the local disk")
+		Expect(skipped).To(BeEmpty())
 	})
 
 	It("REPORTS a row-list read error rather than reading it as an empty vault", func() {
@@ -202,8 +200,7 @@ var _ = Describe("Scan", func() {
 
 	It("skips a todo row the typed row's flag admits", func() {
 		flagged := inbox.ScanDeps{
-			IsDir: func(string) bool { return true },
-			Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
 				return []pkg.VaultAPIRow{{
 					Vault: "V", Path: "25 Tasks/flagged.md", Title: "flagged",
 					Phase: "todo", Flag: true, FlagSetBy: "operator",
@@ -239,8 +236,7 @@ var _ = Describe("Scan", func() {
 
 	It("keeps the blockers of a legacy scalar blocked_by row", func() {
 		scalar := inbox.ScanDeps{
-			IsDir: func(string) bool { return true },
-			Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
 				return []pkg.VaultAPIRow{{
 					Vault: "V", Path: "25 Tasks/blocked.md", Title: "blocked",
 					Phase: "todo", BlockedByScalar: true, BlockedByRaw: "[[Blocker Task]]",
@@ -255,8 +251,7 @@ var _ = Describe("Scan", func() {
 
 	It("keeps only rows directly inside the vault's tasks folder", func() {
 		scoped := inbox.ScanDeps{
-			IsDir: func(string) bool { return true },
-			Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
 				return []pkg.VaultAPIRow{
 					{Vault: "V", Path: "25 Tasks/in.md", Title: "in", Phase: "todo"},
 					{Vault: "V", Path: "50 Notes/elsewhere.md", Title: "elsewhere", Phase: "todo"},

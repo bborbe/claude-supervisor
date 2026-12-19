@@ -39,10 +39,6 @@ func inboxDeps() inbox.MainDeps {
 		Scan: func(ctx context.Context, vaults []inbox.Vault, only string, inboxOnly bool) ([]inbox.ScannedRow, []string) {
 			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 			return inbox.Scan(ctx, vaults, only, inboxOnly, inbox.ScanDeps{
-				IsDir: func(path string) bool {
-					info, err := os.Stat(path)
-					return err == nil && info.IsDir()
-				},
 				Rows: func(vault inbox.Vault) ([]pkg.VaultAPIRow, error) {
 					return client.ListVaultFields(
 						ctx, "task", vault.Name,
