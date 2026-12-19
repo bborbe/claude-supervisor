@@ -279,13 +279,24 @@ func confinedPath(envName, fallback string) string {
 		return fallback
 	}
 	expanded := expandHome(value, homeDir())
-	real := filepath.Clean(resolveReal(expanded))
+	resolved, ok := resolveRealStrict(expanded)
+	if !ok {
+		return fallback
+	}
+	real := filepath.Clean(resolved)
 	home := homeDir()
 	xdg := os.Getenv("XDG_STATE_HOME")
 	if xdg == "" {
 		xdg = filepath.Join(home, ".local", "state")
 	}
-	roots := []string{filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))), filepath.Clean(resolveReal(filepath.Join(xdg, "claude-supervisor")))}
+	roots := []string{}
+	for _, rootPath := range []string{filepath.Join(home, ".claude", "state"), filepath.Join(xdg, "claude-supervisor")} {
+		resolvedRoot, ok := resolveRealStrict(rootPath)
+		if !ok {
+			return fallback
+		}
+		roots = append(roots, filepath.Clean(resolvedRoot))
+	}
 	for _, root := range roots {
 		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
 			return real
@@ -465,7 +476,11 @@ func pageDirectories(ctx context.Context) []pageDir {
 		if statErr != nil || !info.IsDir() {
 			return
 		}
-		real := resolveReal(dir)
+		resolved, ok := resolveRealStrict(dir)
+		if !ok {
+			resolved = filepath.Clean(dir)
+		}
+		real := resolved
 		if seen[real] {
 			return
 		}
@@ -477,7 +492,11 @@ func pageDirectories(ctx context.Context) []pageDir {
 			continue
 		}
 		vault := filepath.Join(root, entry.Name())
-		subs := known[resolveReal(vault)]
+		vaultKey, ok := resolveRealStrict(vault)
+		if !ok {
+			vaultKey = filepath.Clean(vault)
+		}
+		subs := known[vaultKey]
 		if len(subs) == 0 {
 			for _, sub := range []string{"25 Tasks", "24 Tasks", "24 Goals", "23 Goals", "tasks"} {
 				kind := "task"
@@ -532,7 +551,11 @@ func configuredVaultDirs(ctx context.Context) map[string][]configuredSub {
 			subs = append(subs, configuredSub{sub: vault.GoalsDir, kind: "goal"})
 		}
 		if len(subs) > 0 {
-			known[resolveReal(path)] = subs
+			key, ok := resolveRealStrict(path)
+			if !ok {
+				key = filepath.Clean(path)
+			}
+			known[key] = subs
 		}
 	}
 	return known
