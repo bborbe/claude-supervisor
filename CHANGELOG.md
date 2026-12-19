@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## v0.554.0
 
+- refactor: **the inbox scan reads the vault-api task rows instead of parsing task pages off disk.** `inbox.Scan` takes a `ctx` and `Rows`/`Body` deps over the task rows (`Parse`, `frontmatterBlock` and `fmRe` deleted) and reads a page body only for a row the scan keeps; `main_subcmd_inbox.go` wires `ListVaultFields` + `Page`. Change set: `pkg/inbox/pure.go`, `pkg/inbox/pure_test.go`, `main_subcmd_inbox.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 - feat: port `attention-ask post`'s manager-menu guard to Go (slice 2c of 6) — the menu guard, its manager-owned action classifier, the manager-arm selector, and manager-decline/settleable classification
 
 ## v0.553.0
