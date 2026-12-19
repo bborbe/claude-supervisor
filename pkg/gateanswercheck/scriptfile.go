@@ -14,11 +14,10 @@ import (
 )
 
 var (
-	scriptExtRe           = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
-	python3Re             = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
-	shortFlagRe           = regexp.MustCompile(`^-[A-Za-z]+$`)
-	assignmentRe          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
-	heredocContinuationRe = regexp.MustCompile(`(?m)<<[^\n]*\\\r?\n`)
+	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
+	python3Re    = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
+	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
+	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
 )
 
 var wrapperWords = map[string]bool{
@@ -59,10 +58,9 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 	if depth > 8 {
 		return true
 	}
-	if heredocContinuationRe.MatchString(cmd) {
+	if strings.Contains(cmd, "\\\n") || strings.Contains(cmd, "\\\r\n") {
 		return true
 	}
-	cmd = stripLineContinuations(cmd)
 	lex, err := permissiontier.Lex(cmd)
 	if err != nil {
 		return true
@@ -154,161 +152,6 @@ func stripKeywords(tokens []string) ([]string, bool) {
 		break
 	}
 	return tokens, false
-}
-
-// stripLineContinuations removes shell backslash-newline continuations outside single quotes,
-// so a quoted `$\<newline>(...)` becomes the command substitution the shell actually runs.
-// Escaped quotes never change quote state, and heredoc bodies are copied untouched so an
-// unbalanced quote inside one cannot desync the tracker.
-func stripLineContinuations(cmd string) string {
-	lines := strings.SplitAfter(cmd, "\n")
-	var out strings.Builder
-	out.Grow(len(cmd))
-	var quote rune
-	arithDepth := 0
-	type heredoc struct {
-		delim string
-		tabs  bool
-	}
-	var pending []heredoc
-	inBody := false
-	for _, line := range lines {
-		if inBody {
-			out.WriteString(line)
-			content := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-			if pending[0].tabs {
-				content = strings.TrimLeft(content, "\t")
-			}
-			if content == pending[0].delim {
-				pending = pending[1:]
-				inBody = len(pending) > 0
-			}
-			continue
-		}
-		hasNL := strings.HasSuffix(line, "\n")
-		content := strings.TrimSuffix(line, "\n")
-		runes := []rune(content)
-		continued := false
-		for i := 0; i < len(runes); i++ {
-			r := runes[i]
-			if quote == '\'' {
-				out.WriteRune(r)
-				if r == '\'' {
-					quote = 0
-				}
-				continue
-			}
-			if arithDepth > 0 {
-				if r == '\\' {
-					if i+1 < len(runes) {
-						out.WriteRune(r)
-						out.WriteRune(runes[i+1])
-						i++
-						continue
-					}
-					if hasNL {
-						continued = true
-						continue
-					}
-				}
-				out.WriteRune(r)
-				if r == '(' {
-					arithDepth++
-				} else if r == ')' {
-					arithDepth--
-				}
-				continue
-			}
-			if quote == 0 && r == '$' && i+2 < len(runes) && runes[i+1] == '(' && runes[i+2] == '(' {
-				out.WriteString("$((")
-				i += 2
-				arithDepth = 2
-				continue
-			}
-			if quote == 0 && r == '#' && (i == 0 || isShellWordBreak(runes[i-1])) {
-				out.WriteString(string(runes[i:]))
-				break
-			}
-			if r == '\\' {
-				if i+1 < len(runes) {
-					out.WriteRune(r)
-					out.WriteRune(runes[i+1])
-					i++
-					continue
-				}
-				if hasNL {
-					continued = true
-					continue
-				}
-				out.WriteRune(r)
-				continue
-			}
-			if quote == 0 && r == '<' && i+1 < len(runes) && runes[i+1] == '<' &&
-				(i+2 >= len(runes) || runes[i+2] != '<') {
-				if delim, tabs, ok := parseHeredocDelimiter(runes[i+2:]); ok {
-					pending = append(pending, heredoc{delim: delim, tabs: tabs})
-				}
-			}
-			if quote == 0 && (r == '\'' || r == '"') {
-				quote = r
-			} else if quote == '"' && r == '"' {
-				quote = 0
-			}
-			out.WriteRune(r)
-		}
-		if !continued && hasNL {
-			out.WriteRune('\n')
-			if len(pending) > 0 {
-				inBody = true
-			}
-		}
-	}
-	return out.String()
-}
-
-func isShellWordBreak(r rune) bool {
-	switch r {
-	case ' ', '\t', ';', '|', '&', '(', ')', '<', '>', '\n':
-		return true
-	}
-	return false
-}
-
-func parseHeredocDelimiter(rest []rune) (string, bool, bool) {
-	i := 0
-	tabs := false
-	if i < len(rest) && rest[i] == '-' {
-		tabs = true
-		i++
-	}
-	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
-		i++
-	}
-	quote := rune(0)
-	if i < len(rest) && (rest[i] == '\'' || rest[i] == '"') {
-		quote = rest[i]
-		i++
-	}
-	if i >= len(rest) || !isIdentRune(rest[i], true) {
-		return "", tabs, false
-	}
-	start := i
-	i++
-	for i < len(rest) && isIdentRune(rest[i], false) {
-		i++
-	}
-	delim := string(rest[start:i])
-	if quote != 0 && (i >= len(rest) || rest[i] != quote) {
-		return "", tabs, false
-	}
-	return delim, tabs, true
-}
-
-func isIdentRune(r rune, first bool) bool {
-	if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
-		return true
-	}
-	return !first && r >= '0' && r <= '9'
 }
 
 // rawSegmentArgv tokenises one segment quote-aware, strips redirects and keywords, and unwraps

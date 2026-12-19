@@ -23,9 +23,14 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 			"xvfb-run -a bash /tmp/x.sh",
 			"systemd-run --user bash /tmp/x.sh",
 			"dbus-run-session bash x.sh",
-			"pkexec bash x.sh", "xargs env", "xargs nohup", "xargs nice", "xargs timeout 1", "xargs env -u FOO", "xargs -I{} env {}", "echo $((1+$\\\n(bash /tmp/x.sh)))", "cat <<EO\\\nF\nbody\nEOF",
+			"pkexec bash x.sh", "xargs env", "xargs nohup", "xargs nice", "xargs timeout 1", "xargs env -u FOO", "xargs -I{} env {}", "echo $((1+$\\\n(bash /tmp/x.sh)))", "cat <<EO\\\nF\nbody\nEOF", "echo \"$(echo 'a\"b')\" \"$\\\n(bash x)\"",
 		} {
 			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeTrue(), cmd)
+		}
+	})
+	ginkgo.It("allows plain commands", func() {
+		for _, cmd := range []string{"ls -la /tmp", "cat file", "git status", "/usr/bin/true"} {
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeFalse(), cmd)
 		}
 	})
 })
