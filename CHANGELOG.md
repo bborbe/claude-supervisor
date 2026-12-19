@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.561.0
 
 - feat: **port `keeper-census.py`'s keeper logic to Go (Cluster D slice 3).** `pkg/keepercensus`: `World`/`OwnerVerdict`, `PageSessionID`, `World.Owner`, `PageFor`, `FlaggedTickKeeps`, `KeepersOf`, `Red`, `PrefetchOwners`, `GoalRungCannot` — the eight keeper defs of `scripts/keeper-census.py` (`owner`, `_owner`, `_page_for`, `flagged_tick_keeps`, `keepers_of`, `_red`, `prefetch_owners`, `goal_rung_cannot`). Parity: `pkg/keepercensus/testdata/keepers_golden.jsonl` (37 rows captured from the Python by `pkg/keepercensus/testdata/capture_keepers.py` before the port), replayed by `TestKeepersParity`. Change set: `pkg/keepercensus/keepers.go`, `pkg/keepercensus/keepers_test.go`, `pkg/keepercensus/testdata/keepers_golden.jsonl`, `pkg/keepercensus/testdata/capture_keepers.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
