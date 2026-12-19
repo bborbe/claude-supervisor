@@ -43,6 +43,9 @@ var interpreterWords = map[string]bool{
 	"perl": true, "ruby": true, "php": true, "tsx": true, "ts-node": true, "osascript": true, "csh": true, "tcsh": true,
 	"nodejs": true, "pypy": true, "pypy3": true, "rscript": true, "pwsh": true, "tclsh": true,
 	"awk": true, "gawk": true, "mawk": true, "nawk": true, "lua": true, "luajit": true, "busybox": true,
+	"expect": true, "wish": true, "julia": true, "groovy": true, "scala": true, "elixir": true,
+	"escript": true, "swift": true, "java": true, "raku": true, "rakudo": true, "hhvm": true,
+	"php-cgi": true, "r": true, "toybox": true,
 }
 var shellWords = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "csh": true, "tcsh": true, "ash": true, "mksh": true, "pdksh": true, "yash": true, "posh": true, "oksh": true}
 var longInlineOptions = map[string]bool{"--eval": true, "--print": true, "--command": true}
@@ -404,6 +407,10 @@ func envExportsDangerous(tokens []string) bool {
 	switch tokens[0] {
 	case "export", "declare", "readonly", "local", "typeset":
 		for _, token := range tokens[1:] {
+			if strings.ContainsAny(token, "$`") || strings.Contains(token, "__SUBST__") ||
+				strings.Contains(token, "__HERESTRING__") || hasBraceExpansion(token) || hasGlobExpansion(token) {
+				return true
+			}
 			if dangerousEnvAssignment(token) {
 				return true
 			}
@@ -636,8 +643,16 @@ func gitConfigExecutable(value string) bool {
 //nolint:funlen,gocognit,nestif,maintidx,gocyclo // one subcommand dispatch over git flags that execute external programs
 func gitSubcommandRunsScript(sub string, rest []string) bool {
 	switch sub {
+	case "merge", "pull", "rebase", "cherry-pick":
+		for _, arg := range rest {
+			if arg == "-s" || strings.HasPrefix(arg, "--strategy") {
+				return true
+			}
+		}
+	}
+	switch sub {
 	case "filter-branch", "mergetool", "difftool", "gui", "citool", "instaweb", "send-email",
-		"web--browse", "credential":
+		"web--browse", "credential", "hook", "help", "p4", "svn", "remote-ext", "remote-fd":
 		return true
 	case "rebase":
 		for _, arg := range rest {
@@ -825,6 +840,37 @@ func quoteArgvSegment(tokens []string) string {
 	return strings.Join(parts, " ")
 }
 
+func xargsPlaceholder(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			break
+		}
+		if arg == "-I" {
+			if i+1 < len(argv) {
+				return argv[i+1]
+			}
+			return "{}"
+		}
+		if arg == "--replace" {
+			return "{}"
+		}
+		if strings.HasPrefix(arg, "--replace=") {
+			return strings.TrimPrefix(arg, "--replace=")
+		}
+		if strings.HasPrefix(arg, "-I") && len(arg) > 2 {
+			return arg[2:]
+		}
+		if strings.HasPrefix(arg, "-i") {
+			if len(arg) > 2 {
+				return arg[2:]
+			}
+			return "{}"
+		}
+	}
+	return ""
+}
+
 //nolint:gocognit,nestif // one xargs option parser
 func xargsCommandIndex(argv []string) (int, bool) {
 	shortOperand := "nLIPdEsa"
@@ -933,6 +979,13 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		if depth > 8 {
 			return true
 		}
+		if placeholder := xargsPlaceholder(argv); placeholder != "" {
+			for _, arg := range argv[idx:] {
+				if strings.Contains(arg, placeholder) {
+					return true
+				}
+			}
+		}
 		xargsHead := strings.ToLower(filepath.Base(argv[idx]))
 		if wrapperWords[xargsHead] || extendedWrappers[xargsHead] {
 			return true
@@ -971,7 +1024,8 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if base == "git" {
 		for _, arg := range argv[1:] {
 			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
-				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) || hasGlobExpansion(arg) {
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) || hasGlobExpansion(arg) ||
+				strings.Contains(arg, "::") {
 				return true
 			}
 		}
