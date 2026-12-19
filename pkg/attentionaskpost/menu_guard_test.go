@@ -57,6 +57,23 @@ var _ = ginkgo.Describe("VaultPageNames", func() {
 		gomega.Expect(goals).To(gomega.HaveKeyWithValue("old goal", "Old Goal"))
 	})
 
+	ginkgo.It("casefolds non-ASCII page titles so ManagerSubject matches them", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		mk := func(p string) {
+			gomega.Expect(os.MkdirAll(filepath.Dir(p), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(p, []byte("x"), 0o600)).To(gomega.Succeed())
+		}
+		mk(filepath.Join(root, "v1", "23 Topics", "Straße.md"))
+		gomega.Expect(os.Setenv("OBSIDIAN_DIR", root)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("OBSIDIAN_DIR") }()
+
+		topics, goals := attentionaskpost.VaultPageNames()
+		gomega.Expect(topics).To(gomega.HaveKeyWithValue("strasse", "Straße"))
+		kind, title := attentionaskpost.ManagerSubject("Straße Manager", topics, goals)
+		gomega.Expect(kind).To(gomega.Equal("topic"))
+		gomega.Expect(title).To(gomega.Equal("Straße"))
+	})
+
 	ginkgo.It("degrades to empty maps when the root is missing", func() {
 		gomega.Expect(os.Setenv("OBSIDIAN_DIR", "/nonexistent-root")).To(gomega.Succeed())
 		defer func() { _ = os.Unsetenv("OBSIDIAN_DIR") }()

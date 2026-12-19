@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+
+	"golang.org/x/text/cases"
 )
 
 // managerVerbs is the Python's `MANAGER_VERBS`.
@@ -153,10 +156,23 @@ func LeadingManagerVerb(label string) (string, string, bool) {
 	return verb, text[loc[1]:], true
 }
 
-// TaskPageTitles returns every vault's task page titles, lowercased -> title.
+// taskTitleCache memoizes TaskPageTitles per Obsidian root — the Python's
+// `_TASK_TITLES` per-process cache (a full vault walk is expensive per option).
+var taskTitleCache sync.Map // root -> map[string]string
+
+// TaskPageTitles returns every vault's task page titles, casefolded -> title.
 func TaskPageTitles() map[string]string {
-	titles := map[string]string{}
 	root := expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
+	if cached, ok := taskTitleCache.Load(root); ok {
+		return cached.(map[string]string)
+	}
+	titles := buildTaskPageTitles(root)
+	taskTitleCache.Store(root, titles)
+	return titles
+}
+
+func buildTaskPageTitles(root string) map[string]string {
+	titles := map[string]string{}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return titles
@@ -184,7 +200,7 @@ func TaskPageTitles() map[string]string {
 			}
 			for _, page := range pages {
 				title := strings.TrimSuffix(filepath.Base(page), ".md")
-				titles[strings.ToLower(title)] = title
+				titles[cases.Fold().String(title)] = title
 			}
 		}
 	}
@@ -196,17 +212,18 @@ func taskTitleAtHead(head string) bool {
 	if head == "" {
 		return false
 	}
-	lowered := strings.ToLower(head)
-	fields := strings.Fields(lowered)
+	folded := cases.Fold().String(head)
+	fields := strings.Fields(folded)
 	first := ""
 	if len(fields) > 0 {
 		first = fields[0]
 	}
 	for _, title := range TaskPageTitles() {
-		if !strings.HasPrefix(strings.ToLower(title), first) {
+		foldedTitle := cases.Fold().String(title)
+		if !strings.HasPrefix(foldedTitle, first) {
 			continue
 		}
-		if strings.HasPrefix(lowered, strings.ToLower(title)) {
+		if strings.HasPrefix(folded, foldedTitle) {
 			return true
 		}
 	}
@@ -232,7 +249,7 @@ func NamesManagerOwnedAction(label string, pageTitles []string) string {
 	}
 	head := strings.TrimSpace(window)
 	for _, article := range []string{"the ", "a ", "an "} {
-		if strings.HasPrefix(strings.ToLower(head), article) {
+		if strings.HasPrefix(cases.Fold().String(head), article) {
 			head = head[len(article):]
 			break
 		}
@@ -240,8 +257,9 @@ func NamesManagerOwnedAction(label string, pageTitles []string) string {
 	if managerQuotedHeadRE.MatchString(head) {
 		return verb
 	}
+	foldedHead := cases.Fold().String(head)
 	for _, title := range pageTitles {
-		if title != "" && strings.HasPrefix(strings.ToLower(head), strings.ToLower(title)) {
+		if title != "" && strings.HasPrefix(foldedHead, cases.Fold().String(title)) {
 			return verb
 		}
 	}
