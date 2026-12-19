@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package gateanswercheck_test
+
+import (
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/gateanswercheck"
+)
+
+var _ = ginkgo.Describe("RunsScriptFile", func() {
+	ginkgo.It("fails closed on startup env vars, xargs wrappers and common launchers", func() {
+		for _, cmd := range []string{
+			"ZDOTDIR=/tmp/evil zsh -c 'ls'",
+			"XDG_CONFIG_HOME=/tmp/evil fish -c 'ls'",
+			"SSH_ASKPASS=/tmp/evil ssh host",
+			"HOME=/tmp/evil git status",
+			"xargs env -S 'git -c alias.x=!sh x'",
+			"xargs sudo evil",
+			"xvfb-run -a bash /tmp/x.sh",
+			"systemd-run --user bash /tmp/x.sh",
+			"dbus-run-session bash x.sh",
+			"pkexec bash x.sh",
+		} {
+			gomega.Expect(gateanswercheck.RunsScriptFile(cmd, nil)).To(gomega.BeTrue(), cmd)
+		}
+	})
+})

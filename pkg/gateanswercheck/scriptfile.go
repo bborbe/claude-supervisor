@@ -29,6 +29,8 @@ var extendedWrappers = map[string]bool{
 	"chroot": true, "unshare": true, "bwrap": true, "firejail": true, "watch": true,
 	"parallel": true, "unbuffer": true, "script": true, "nsenter": true, "strace": true, "ltrace": true,
 	"arch": true, "xcrun": true, "sandbox-exec": true, "sudo": true, "doas": true, "su": true,
+	"xvfb-run": true, "systemd-run": true, "dbus-run-session": true, "runuser": true,
+	"sg": true, "pkexec": true, "setpriv": true, "rlwrap": true, "chpst": true,
 }
 var runnerWords = map[string]bool{"uv": true, "uvx": true, "npx": true, "pnpx": true, "bunx": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "rye": true}
 var interpreterWords = map[string]bool{
@@ -125,7 +127,8 @@ func dangerousEnvAssignment(token string) bool {
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
 		"DYLD_FRAMEWORK_PATH", "PATH", "NODE_OPTIONS", "PERL5OPT", "RUBYOPT",
 		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "EDITOR", "VISUAL", "GOFLAGS",
-		"MAKEFLAGS", "MFLAGS", "LESSOPEN", "LESSCLOSE", "PAGER", "BROWSER":
+		"MAKEFLAGS", "MFLAGS", "LESSOPEN", "LESSCLOSE", "PAGER", "BROWSER",
+		"ZDOTDIR", "XDG_CONFIG_HOME", "SSH_ASKPASS", "HOME":
 		return true
 	}
 	upper := strings.ToUpper(key)
@@ -828,6 +831,14 @@ func tokenRunsScript(token string) bool {
 }
 
 //nolint:funlen,gocognit,nestif,maintidx,gocyclo // one command-word dispatch over wrappers, git, interpreters and paths
+func quoteArgvSegment(tokens []string) string {
+	parts := make([]string, len(tokens))
+	for i, token := range tokens {
+		parts[i] = "'" + strings.ReplaceAll(token, "'", "'\\''") + "'"
+	}
+	return strings.Join(parts, " ")
+}
+
 func xargsCommandIndex(argv []string) (int, bool) {
 	shortOperand := "nLIPdEsa"
 	longOperand := map[string]bool{
@@ -923,7 +934,14 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		if depth > 8 {
 			return true
 		}
-		return argvRunsScript(argv[idx:], entries, depth+1)
+		rebuilt, force := rawSegmentArgv(quoteArgvSegment(argv[idx:]))
+		if force {
+			return true
+		}
+		if len(rebuilt) > 0 && strings.ContainsAny(rebuilt[0], " \t\n") {
+			return true
+		}
+		return argvRunsScript(rebuilt, entries, depth+1)
 	}
 	if base == "find" {
 		for _, arg := range argv[1:] {
