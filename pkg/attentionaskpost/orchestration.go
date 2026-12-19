@@ -19,6 +19,7 @@ import (
 	bberrors "github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 	"github.com/bborbe/claude-supervisor/pkg/sessionrole"
 	"github.com/bborbe/claude-supervisor/pkg/sessionscope"
 )
@@ -28,6 +29,23 @@ import (
 func ProducerKindFor(producerID, declared string) string {
 	reader := sessionrole.NewReader(sessionrole.Options{})
 	return reader.ResolveProducerKind(context.Background(), producerID, declared)
+}
+
+// SubjectLiveFor answers whether subject is live, via the in-process Go liveness
+// oracle (`claude-wrapper liveness-oracle --list --json`) — nil means unknown.
+func SubjectLiveFor(subject string) *bool {
+	if strings.TrimSpace(subject) == "" {
+		return nil
+	}
+	var out, errOut bytes.Buffer
+	if rc := livenessoracle.Run(context.Background(), []string{"--list", "--json"}, &out, &errOut); rc != 0 {
+		return nil
+	}
+	rows, ok := ParseLivenessRows(out.String())
+	if !ok {
+		return nil
+	}
+	return SubjectLive(subject, rows)
 }
 
 // SelfGoals is the Python's `_self_goals`: the goals a session declares, resolved
@@ -382,7 +400,7 @@ func CmdPost(ctx context.Context, args PostArgs, out io.Writer) int {
 		fmt.Fprintf(out, "REFUSED: %s\n", err)
 		return 2
 	}
-	routeRefusal, routeNote := ReloadRouteVerdict(options, args.Payload, args.Subject, nil)
+	routeRefusal, routeNote := ReloadRouteVerdict(options, args.Payload, args.Subject, SubjectLiveFor(args.Subject))
 	if routeRefusal != nil && !args.Force {
 		fmt.Fprintf(out, "REFUSED: %s\n", *routeRefusal)
 		return 2
