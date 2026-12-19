@@ -71,7 +71,7 @@ func SaveEpisodes(path string, record map[string]any) bool {
 		}
 		return true
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return false
 	}
 	payload, err := json.Marshal(record)
@@ -179,8 +179,12 @@ func RaiseCard(
 	}
 	item = notify(dedup, CardPayload(rows), []string{"acknowledge"},
 		fmt.Sprintf("keeper census · unkept=%d double-kept=%d", unkept, double))
+	var storedItem any = item
+	if item == "" {
+		storedItem = nil
+	}
 	if !SaveEpisodes(path, map[string]any{"red": map[string]any{
-		"since": since, "item": item, "day": day,
+		"since": since, "item": storedItem, "day": day,
 	}}) {
 		// ⚠️ An unwritable record cannot remember the key, so every tick would mint
 		// a new episode and post again. One card says so instead.

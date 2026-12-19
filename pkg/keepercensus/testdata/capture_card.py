@@ -98,7 +98,7 @@ for name, rows in PAYLOAD_CASES:
 NOW = 1797700000.0
 
 
-def raise_case(name, rows, seed=None, blocked=False):
+def raise_case(name, rows, seed=None, blocked=False, notify_returns_none=False):
     with tempfile.TemporaryDirectory() as tmp:
         k.STATE_DIR = tmp
         path = os.path.join(tmp, "episodes.json")
@@ -119,6 +119,8 @@ def raise_case(name, rows, seed=None, blocked=False):
         def fake_notify(dedup_key, payload, options, context=""):
             calls.append({"dedup_key": dedup_key, "payload": payload,
                           "options": list(options), "context": context})
+            if notify_returns_none:
+                return None
             return f"item-{len(calls)}"
 
         k.notify = fake_notify
@@ -135,7 +137,7 @@ def raise_case(name, rows, seed=None, blocked=False):
             with open(path, encoding="utf-8") as fh:
                 episodes = json.load(fh)
         emit({"fn": "raise_card", "name": name, "rows": rows, "seed": seed,
-              "blocked": blocked, "now": NOW,
+              "blocked": blocked, "notify_returns_none": notify_returns_none, "now": NOW,
               "want": {"item": got, "calls": calls, "episodes": episodes}})
         k.STATE_DIR = tmp
         k.EPISODES = path
@@ -156,3 +158,8 @@ raise_case("raise-card-same-day", RED_ONE,
 raise_case("raise-card-next-day", RED_ONE,
            seed={"red": {"since": NOW - 86400 * 2, "item": "old-item", "day": 0}})
 raise_case("raise-card-save-fails", RED_ONE, blocked=True)
+raise_case("raise-card-empty-item", RED_ONE, notify_returns_none=True)
+raise_case("raise-card-empty-item-same-day", RED_ONE,
+           seed={"red": {"since": NOW - 100, "item": None, "day": 0}})
+raise_case("raise-card-day-absent-seed", RED_ONE,
+           seed={"red": {"since": NOW - 100, "item": "old-item"}})

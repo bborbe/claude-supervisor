@@ -24,15 +24,16 @@ type cardCall struct {
 // cardFixtureRow is one captured row from scripts/keeper-census.py's card and
 // episode helpers.
 type cardFixtureRow struct {
-	Fn       string          `json:"fn"`
-	Name     string          `json:"name"`
-	Episodes *string         `json:"episodes"`
-	Record   map[string]any  `json:"record"`
-	Blocked  bool            `json:"blocked"`
-	Rows     []censusRowJSON `json:"rows"`
-	Seed     map[string]any  `json:"seed"`
-	Now      float64         `json:"now"`
-	Want     json.RawMessage `json:"want"`
+	Fn                string          `json:"fn"`
+	Name              string          `json:"name"`
+	Episodes          *string         `json:"episodes"`
+	Record            map[string]any  `json:"record"`
+	Blocked           bool            `json:"blocked"`
+	NotifyReturnsNone bool            `json:"notify_returns_none"`
+	Rows              []censusRowJSON `json:"rows"`
+	Seed              map[string]any  `json:"seed"`
+	Now               float64         `json:"now"`
+	Want              json.RawMessage `json:"want"`
 }
 
 // TestCardParity replays the captured Python output for the card and episode
@@ -61,6 +62,9 @@ func TestCardParity(t *testing.T) {
 		"raise-card-same-day",
 		"raise-card-next-day",
 		"raise-card-save-fails",
+		"raise-card-empty-item",
+		"raise-card-empty-item-same-day",
+		"raise-card-day-absent-seed",
 	} {
 		if !seen[name] {
 			t.Fatalf("fixture is missing branch row %q", name)
@@ -191,6 +195,9 @@ func runCardRow(t *testing.T, row cardFixtureRow) {
 			calls = append(calls, cardCall{
 				DedupKey: dedupKey, Payload: payload, Options: options, Context: context,
 			})
+			if row.NotifyReturnsNone {
+				return ""
+			}
 			return "item-" + string(rune('0'+len(calls)))
 		}
 		got := RaiseCard(cardRows(row.Rows), row.Now, path, notify)
