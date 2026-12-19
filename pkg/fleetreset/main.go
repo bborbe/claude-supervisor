@@ -5,6 +5,7 @@
 package fleetreset
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -29,7 +30,7 @@ type Args struct {
 type MainDeps struct {
 	Stores     func(root string) Stores
 	Lock       func(stores Stores, dryRun bool) (func(), error)
-	TaskDirs   func(explicit []string) []string
+	TaskVaults func(explicit []string) []VaultRef
 	Stop       func(stores Stores, dryRun bool, grace float64) ([]string, []Survivor, int)
 	ClearDir   func(dir string, dryRun bool) (int, int)
 	ClearFile  func(path string, before int, dryRun bool) (int, int)
@@ -37,8 +38,12 @@ type MainDeps struct {
 	FileCount  func(path string) int
 	Registry   func(dir string) []RegistryEntry
 	Snapshot   func(stores Stores, ids []string) *LinkState
-	Strip      func(dirs []string, dryRun bool, state *LinkState) (int, int, int, error)
-	Out        io.Writer
+	// Sessions lists the linked non-terminal session ids across the vaults, read
+	// through vault-api. An error fails the run closed: a snapshot built from an
+	// outage would probe nothing.
+	Sessions func(ctx context.Context, vaults []VaultRef) ([]string, error)
+	Strip    func(ctx context.Context, vaults []VaultRef, dryRun bool, state *LinkState) (int, int, int, error)
+	Out      io.Writer
 }
 
 // Main runs the verb and returns its exit code.
@@ -57,11 +62,12 @@ func Main(args Args, deps MainDeps) int {
 		_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: refusing invalid root %q\n", args.Root)
 		return 2
 	}
+	ctx := context.Background()
 	stores := deps.Stores(args.Root)
-	dirs := []string{}
+	vaults := []VaultRef{}
 	if args.StripTaskLinks {
-		dirs = deps.TaskDirs(args.TaskDirs)
-		if len(dirs) == 0 {
+		vaults = deps.TaskVaults(args.TaskDirs)
+		if len(vaults) == 0 {
 			_, _ = fmt.Fprintln(deps.Out,
 				"❌ fleet-reset: --strip-task-links found no task directory; pass --task-dir.")
 			return 2
@@ -80,7 +86,12 @@ func Main(args Args, deps MainDeps) int {
 	// decide from the same fleet state.
 	var state *LinkState
 	if args.StripTaskLinks {
-		state = deps.Snapshot(stores, AllSessionIDs(dirs))
+		ids, scanErr := deps.Sessions(ctx, vaults)
+		if scanErr != nil {
+			_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: task scan failed: %v\n", scanErr)
+			return 1
+		}
+		state = deps.Snapshot(stores, ids)
 	}
 
 	mode := " · state-only"
@@ -119,8 +130,8 @@ func Main(args Args, deps MainDeps) int {
 	stripFailed := false
 	if args.StripTaskLinks {
 		_, _ = fmt.Fprintln(deps.Out, "3. task-link strip (separate opt-in)")
-		_, _ = fmt.Fprintf(deps.Out, "   task dirs        %d\n", len(dirs))
-		candidates, stripped, keptLive, stripErr := deps.Strip(dirs, args.DryRun, state)
+		_, _ = fmt.Fprintf(deps.Out, "   task dirs        %d\n", len(vaults))
+		candidates, stripped, keptLive, stripErr := deps.Strip(ctx, vaults, args.DryRun, state)
 		suffix := ""
 		if !args.DryRun {
 			suffix = " → " + strconv.Itoa(stripped) + " stripped"
