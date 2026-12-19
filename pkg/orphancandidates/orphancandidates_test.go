@@ -217,6 +217,27 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeEmpty())
 	})
+	ginkgo.It("matches rows when --tasks-dir is relative or symlinked", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		tasks := filepath.Join(dir, "tasks")
+		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(tasks, "A.md"),
+			[]byte("---\nstatus: in_progress\nclaude_session_id: cafebabe-1\n---\n"), 0o600)).To(gomega.Succeed())
+		link := filepath.Join(dir, "link")
+		gomega.Expect(os.Symlink(tasks, link)).To(gomega.Succeed())
+		now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+		var stderr strings.Builder
+		found, err := orphancandidates.Candidates(context.Background(), wireFixture(deps("deadbeef 1m ago\n"), tasks), link, now, 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.HaveLen(1))
+		old, err := os.Getwd()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chdir(tasks)).To(gomega.Succeed())
+		defer func() { _ = os.Chdir(old) }()
+		found, err = orphancandidates.Candidates(context.Background(), wireFixture(deps("deadbeef 1m ago\n"), tasks), ".", now, 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.HaveLen(1))
+	})
 	ginkgo.It("fails closed on a vault-api outage", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		tasks := filepath.Join(dir, "tasks")

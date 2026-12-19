@@ -386,10 +386,26 @@ func Candidates(
 }
 
 // tasksDirRelative is the tasks directory's path relative to its vault root.
+//
+// Both sides are made absolute and symlink-resolved first: the fleet sweep runs
+// `orphan-candidates --tasks-dir .` from inside the tasks directory, and a
+// relative or symlinked argument would otherwise reduce to `.` and drop every
+// row.
 func tasksDirRelative(vaultRoot, tasksDir string) string {
-	rel, err := filepath.Rel(vaultRoot, tasksDir)
+	abs, err := filepath.Abs(tasksDir)
 	if err != nil {
-		return filepath.Base(tasksDir)
+		abs = tasksDir
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(abs); evalErr == nil {
+		abs = resolved
+	}
+	root := vaultRoot
+	if resolved, evalErr := filepath.EvalSymlinks(vaultRoot); evalErr == nil {
+		root = resolved
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return filepath.Base(abs)
 	}
 	return rel
 }
