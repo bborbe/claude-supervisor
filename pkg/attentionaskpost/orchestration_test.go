@@ -5,6 +5,7 @@
 package attentionaskpost_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -67,5 +68,32 @@ var _ = ginkgo.Describe("PostQuestion", func() {
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(httpErr.Code).To(gomega.Equal(400))
 		gomega.Expect(httpErr.Body).To(gomega.Equal("bad body"))
+	})
+})
+
+var _ = ginkgo.Describe("CmdPost refusals", func() {
+	ginkgo.It("refuses a post with no producer and no session", func() {
+		var buf bytes.Buffer
+		rc := attentionaskpost.CmdPost(context.Background(), attentionaskpost.PostArgs{Payload: "p"}, &buf)
+		gomega.Expect(rc).To(gomega.Equal(2))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("REFUSED: no --producer-id"))
+	})
+
+	ginkgo.It("refuses an ack with options", func() {
+		var buf bytes.Buffer
+		rc := attentionaskpost.CmdPost(context.Background(), attentionaskpost.PostArgs{
+			ProducerID: "prod-1", Payload: "p", Mechanism: "ack", Option: []string{"yes"},
+		}, &buf)
+		gomega.Expect(rc).To(gomega.Equal(2))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("--mechanism ack asks nothing"))
+	})
+
+	ginkgo.It("refuses a pane-ask payload", func() {
+		var buf bytes.Buffer
+		rc := attentionaskpost.CmdPost(context.Background(), attentionaskpost.PostArgs{
+			ProducerID: "prod-1", Payload: "please type something into pane 42",
+		}, &buf)
+		gomega.Expect(rc).To(gomega.Equal(2))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("REFUSED: this card asks the operator to type into pane 42"))
 	})
 })
