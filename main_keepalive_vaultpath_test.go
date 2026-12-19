@@ -82,7 +82,6 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 				VaultPath: vaultPath,
 				Subject:   subject,
 				Branch:    branch,
-				Dir:       dir,
 				Session: func(context.Context, string) (string, error) {
 					return pkg.SessionVerdictLive, nil
 				},
@@ -95,7 +94,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
 
 		originalWorkerDecide := newWorkerDecide
-		newWorkerDecide = func(vaultPath, task string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
+		newWorkerDecide = func(vaultPath, task, _ string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
 			decider := pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
 			workerDeciders = append(workerDeciders, decider)
 			return decider
@@ -197,12 +196,12 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 
 		_, err := newWorkerDecisions(lister, []pkg.Vault{
 			{Name: "private-starcitizen", Path: "/Users/x/Obsidian/private-starcitizen"},
-		}, nil)(ctx)
+		}, func(line string) { logLines = append(logLines, line) })(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(workerDeciders).To(gomega.HaveLen(1))
-		gomega.Expect(workerDeciders[0].Dir).
-			To(gomega.Equal("/Users/x/Obsidian/private-starcitizen/24 Tasks"))
+		gomega.Expect(logLines).To(gomega.HaveLen(1))
+		gomega.Expect(logLines[0]).To(gomega.ContainSubstring("dir=24 Tasks"))
 	})
 
 	ginkgo.It("forwards the default tasks folder unchanged, so a hardcoded constant fails", func() {
@@ -220,12 +219,12 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults, nil)(ctx)
+		_, err := newWorkerDecisions(lister, vaults, func(line string) { logLines = append(logLines, line) })(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(workerDeciders).To(gomega.HaveLen(1))
-		gomega.Expect(workerDeciders[0].Dir).
-			To(gomega.Equal("/Users/x/Obsidian/private-personal/25 Tasks"))
+		gomega.Expect(logLines).To(gomega.HaveLen(1))
+		gomega.Expect(logLines[0]).To(gomega.ContainSubstring("dir=25 Tasks"))
 	})
 
 	ginkgo.It("hands the topic decider the resolved topics folder", func() {

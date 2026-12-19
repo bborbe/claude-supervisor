@@ -6,45 +6,34 @@ package pkg
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
 
-// topicPage writes a topic page into vault and returns it.
-func topicPage(vault, frontmatter string) string {
-	dir := filepath.Join(vault, "23 Topics")
-	gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
-	gomega.Expect(os.WriteFile(
-		filepath.Join(dir, "My Topic.md"), []byte(frontmatter), 0o600,
-	)).To(gomega.Succeed())
-	return vault
+// topicFixture is one fixture subject: the vault root its store is rooted in
+// and the page markdown the vault-api row probe answers with.
+type topicFixture struct {
+	vault string
+	page  string
 }
 
-// renamedTopicPage writes a topic page into a NON-default folder, for the fixtures
-// that exercise a vault which numbers its folders differently.
-func renamedTopicPage(vault, folder string) string {
-	dir := filepath.Join(vault, folder)
-	gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
-	gomega.Expect(os.WriteFile(
-		filepath.Join(dir, "My Topic.md"), []byte("---\nclaude_session_id: s1\n---\n"), 0o600,
-	)).To(gomega.Succeed())
-	return vault
+// topicPage builds a fixture subject from the page markdown.
+func topicPage(vault, frontmatter string) topicFixture {
+	return topicFixture{vault: vault, page: frontmatter}
 }
 
-// topicDecider builds a decider over the fixture vault with stubbed probes and a
-// store rooted inside it, so no spec touches the real state dirs.
+// topicDecider builds a decider over the fixture subject with stubbed probes and
+// a store rooted inside its vault, so no spec touches the real state dirs.
 func topicDecider(
-	vault, session, loop, loopDetail string,
+	fx topicFixture, session, loop, loopDetail string,
 	store *TopicKeepaliveStore,
 ) *TopicKeepaliveDecider {
 	if store == nil {
-		store = NewTopicKeepaliveStore(vault, "My Topic", "topic")
+		store = NewTopicKeepaliveStore(fx.vault, "My Topic", "topic")
 	}
 	return &TopicKeepaliveDecider{
-		VaultPath: vault,
+		VaultPath: fx.vault,
 		Subject:   "My Topic",
 		Branch:    "topic",
 		Session: func(context.Context, string) (string, error) {
@@ -58,6 +47,7 @@ func topicDecider(
 		Names: func(context.Context) ([]string, bool, error) {
 			return nil, true, nil
 		},
+		Row:   fixtureTopicRowProbe(fx.page),
 		Store: store,
 	}
 }
@@ -66,44 +56,47 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 	ctx := context.Background()
 
 	ginkgo.It("answers cannot-tell when no page resolves", func() {
-		vault := ginkgo.GinkgoT().TempDir()
+		decider := topicDecider(topicPage(ginkgo.GinkgoT().TempDir(), ""), SessionVerdictLive, LoopStateOK, "", nil)
+		decider.Row = func(context.Context) (VaultAPIRow, bool, string, error) {
+			return VaultAPIRow{}, false, "no goal page at My Topic", nil
+		}
 
-		decision, err := topicDecider(vault, SessionVerdictLive, LoopStateOK, "", nil).Decide(ctx)
+		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
 		gomega.Expect(decision.Detail).To(gomega.ContainSubstring("no goal page at"))
 	})
 
-	// ⚠️ `Dir` arrives ABSOLUTE from the keep-alive tick: it is `resolve-folders.py`'s
-	// output, which is `filepath.Join(vaultRoot, folder)`. Joining it again would
-	// nest it (`/vault/vault/22 Topics`), `os.ReadDir` would fail, and the verdict
-	// would be `cannot-tell` for a page that exists — the silent wrong answer this
-	// field exists to remove.
-	ginkgo.It("accepts an ABSOLUTE Dir and finds a page in a renamed folder", func() {
-		vault := renamedTopicPage(ginkgo.GinkgoT().TempDir(), "22 Topics")
-
-		decider := topicDecider(vault, SessionVerdictLive, LoopStateStopped, "", nil)
-		decider.Dir = filepath.Join(vault, "22 Topics")
+	ginkgo.It("fails closed when the vault-api row probe reports an outage", func() {
+		decider := topicDecider(topicPage(ginkgo.GinkgoT().TempDir(), ""), SessionVerdictLive, LoopStateOK, "", nil)
+		decider.Row = func(context.Context) (VaultAPIRow, bool, string, error) {
+			return VaultAPIRow{}, false, "", ErrVaultAPIUnavailable
+		}
 
 		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
-		gomega.Expect(decision.SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"),
+			"an outage must never read as no session recorded (an open) or absent (a resume)")
 	})
 
-	ginkgo.It("keeps a RELATIVE Dir relative to the vault", func() {
-		vault := renamedTopicPage(ginkgo.GinkgoT().TempDir(), "22 Topics")
-
-		decider := topicDecider(vault, SessionVerdictLive, LoopStateStopped, "", nil)
-		decider.Dir = "22 Topics"
+	ginkgo.It("takes the row's session and flag even when a disk page disagrees", func() {
+		decider := topicDecider(topicPage(ginkgo.GinkgoT().TempDir(), "---\nclaude_session_id: s1\n---\n"), SessionVerdictAbsent, LoopStateOK, "", nil)
+		decider.Row = func(context.Context) (VaultAPIRow, bool, string, error) {
+			return VaultAPIRow{
+				Title:     "My Topic",
+				SessionID: "row-session",
+				Flag:      true,
+				FlagSetBy: "operator",
+			}, true, "", nil
+		}
 
 		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
-		gomega.Expect(decision.SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(decision.SessionID).To(gomega.Equal("row-session"),
+			"the vault-api row's session id wins over the page fixture")
 	})
 
 	ginkgo.It("leaves a stopped manager alone", func() {
@@ -130,7 +123,7 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 
 	ginkgo.It("opens a flagged subject with no session", func() {
 		vault := topicPage(ginkgo.GinkgoT().TempDir(), "---\nflag: true\nflag_set_by: operator\n---\n")
-		store := NewTopicKeepaliveStore(vault, "My Topic", "topic")
+		store := NewTopicKeepaliveStore(vault.vault, "My Topic", "topic")
 
 		decision, err := topicDecider(vault, SessionVerdictLive, LoopStateOK, "", store).Decide(ctx)
 
@@ -226,7 +219,7 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 
 	ginkgo.It("stops restarting a crash-looping subject", func() {
 		vault := topicPage(ginkgo.GinkgoT().TempDir(), "---\nclaude_session_id: s1\n---\n")
-		store := NewTopicKeepaliveStore(vault, "My Topic", "topic")
+		store := NewTopicKeepaliveStore(vault.vault, "My Topic", "topic")
 		for range TopicResumeCap {
 			gomega.Expect(store.RecordResume(ctx, "s1")).To(gomega.Succeed())
 		}
@@ -239,7 +232,7 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 
 	ginkgo.It("skips a resume another writer already claimed", func() {
 		vault := topicPage(ginkgo.GinkgoT().TempDir(), "---\nclaude_session_id: s1\n---\n")
-		store := NewTopicKeepaliveStore(vault, "My Topic", "topic")
+		store := NewTopicKeepaliveStore(vault.vault, "My Topic", "topic")
 		gomega.Expect(store.TakeClaim("s1")).To(gomega.BeEmpty())
 
 		decision, err := topicDecider(vault, SessionVerdictAbsent, LoopStateOK, "", store).Decide(ctx)
@@ -259,7 +252,7 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 
 	ginkgo.It("prints the stand-down when the flag was cleared on a running manager", func() {
 		vault := topicPage(ginkgo.GinkgoT().TempDir(), "---\nclaude_session_id: s1\n---\n")
-		store := NewTopicKeepaliveStore(vault, "My Topic", "topic")
+		store := NewTopicKeepaliveStore(vault.vault, "My Topic", "topic")
 		gomega.Expect(store.RememberFlagged(ctx)).To(gomega.Succeed())
 
 		decision, err := topicDecider(vault, SessionVerdictLive, LoopStateOK, "", store).Decide(ctx)
