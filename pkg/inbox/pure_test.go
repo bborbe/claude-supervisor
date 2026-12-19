@@ -6,15 +6,16 @@ package inbox_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
-	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/inbox"
 )
 
@@ -27,41 +28,6 @@ func load[T any](path string) []T {
 }
 
 var _ = Describe("inbox", func() {
-	It("agrees with the Python on every parse case", func() {
-		cases := load[struct {
-			Label string         `json:"label"`
-			Text  string         `json:"text"`
-			FM    map[string]any `json:"fm"`
-			Body  string         `json:"body"`
-		}]("testdata/parse.json")
-		for _, c := range cases {
-			fm, body := inbox.Parse(c.Text)
-			// `_approved` is a flag_provenance verdict, not a frontmatter field: compare
-			// the declared keys only, which is what Parse is responsible for.
-			declared := map[string]string{}
-			for key, value := range c.FM {
-				switch typed := value.(type) {
-				case string:
-					declared[key] = typed
-				case bool:
-					// `_approved` is a bool in the fixture and a "true"/"false" string in
-					// the port's map; compare them on the same footing.
-					declared[key] = strconv.FormatBool(typed)
-				}
-			}
-			Expect(fm).To(Equal(declared), c.Label)
-			Expect(body).To(Equal(c.Body), c.Label)
-		}
-	})
-
-	It("folds a block list into the same shape an inline list yields", func() {
-		fm, _ := inbox.Parse("---\ntopics:\n  - '[[A]]'\n  - '[[B]]'\n---\n")
-		// ⚠️ The wikilink BRACKETS are kept: the Python strips only quotes. My first
-		// expectation said "A, B" and was wrong — the fixture is the authority.
-		Expect(fm["topics"]).To(Equal("[[A]], [[B]]"),
-			"a block list folds to the same comma-joined shape an inline list yields")
-	})
-
 	It("agrees with the Python on every names case", func() {
 		cases := load[struct {
 			Raw string   `json:"raw"`
@@ -169,56 +135,161 @@ var _ = Describe("LoadVaults", func() {
 })
 
 var _ = Describe("Scan", func() {
-	pages := map[string]string{
-		"/v/25 Tasks/todo.md":  "---\nphase: todo\n---\n\n# Impact\n\nWhy it matters.\n",
-		"/v/25 Tasks/done.md":  "---\nphase: execution\n---\nBody\n",
-		"/v/25 Tasks/dead.md":  "---\nphase: todo\nstatus: completed\n---\nBody\n",
-		"/v/25 Tasks/recur.md": "---\nphase: todo\nrecurring: weekly\n---\nBody\n",
-		"/v/25 Tasks/topic.md": "---\nphase: todo\ntopics: '[[My Topic]]'\n---\nBody\n",
+	rows := []pkg.VaultAPIRow{
+		{Vault: "V", Path: "25 Tasks/todo.md", Title: "todo", Phase: "todo"},
+		{Vault: "V", Path: "25 Tasks/done.md", Title: "done", Phase: "execution"},
+		{Vault: "V", Path: "25 Tasks/dead.md", Title: "dead", Phase: "todo", Status: "completed"},
+		{Vault: "V", Path: "25 Tasks/recur.md", Title: "recur", Phase: "todo", Recurring: "weekly"},
+		{Vault: "V", Path: "25 Tasks/topic.md", Title: "topic", Phase: "todo", Topics: []string{"[[My Topic]]"}},
 	}
 	deps := inbox.ScanDeps{
-		IsDir: func(string) bool { return true },
-		ListDir: func(string) ([]string, error) {
-			return []string{"todo.md", "done.md", "dead.md", "recur.md", "topic.md", "skip.txt"}, nil
+		Rows:  func(inbox.Vault) ([]pkg.VaultAPIRow, error) { return rows, nil },
+		Body: func(_ inbox.Vault, row pkg.VaultAPIRow) (string, error) {
+			if row.Title == "todo" {
+				return "# Impact\n\nWhy it matters.\n", nil
+			}
+			return "Body\n", nil
 		},
-		ReadFile: func(path string) (string, error) { return pages[path], nil },
-		Approved: func(string) bool { return false },
 	}
 	vaults := []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25 Tasks", HasTopics: true}}
 
 	It("keeps only phase:todo rows and drops recurring ones", func() {
-		rows, skipped := inbox.Scan(vaults, "", true, deps)
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, deps)
 		titles := []string{}
-		for _, row := range rows {
+		for _, row := range got {
 			titles = append(titles, row.Title)
 		}
 		Expect(titles).To(ConsistOf("todo", "topic"),
-			"done is execution, dead is completed, recur is a cadence, skip.txt is not markdown")
+			"done is execution, dead is completed, recur is a cadence")
 		Expect(skipped).To(BeEmpty())
 	})
 
 	It("keeps every row when inboxOnly is false — ready's input is the COMPLEMENT", func() {
-		rows, _ := inbox.Scan(vaults, "", false, deps)
-		Expect(len(rows)).To(BeNumerically(">=", 5),
+		got, _ := inbox.Scan(context.Background(), vaults, "", false, deps)
+		Expect(len(got)).To(BeNumerically(">=", 5),
 			"a resolver scoped to phase:todo would resolve the set ready must reject")
 	})
 
-	It("REPORTS an unreadable directory rather than dropping it", func() {
+	It("scans a vault from vault-api rows even when no local tasks directory exists", func() {
+		vaults := []inbox.Vault{{Name: "V", Path: "/nonexistent", TasksDir: "25 Tasks", HasTopics: true}}
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, deps)
+		Expect(got).NotTo(BeEmpty(), "rows come from vault-api, not the local disk")
+		Expect(skipped).To(BeEmpty())
+	})
+
+	It("REPORTS a row-list read error rather than reading it as an empty vault", func() {
 		bad := deps
-		bad.IsDir = func(string) bool { return false }
-		_, skipped := inbox.Scan(vaults, "", true, bad)
+		bad.Rows = func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+			return nil, errors.New("vault-api unavailable")
+		}
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, bad)
+		Expect(got).To(BeEmpty())
 		Expect(skipped).To(HaveLen(1))
-		Expect(skipped[0]).To(ContainSubstring("no 25 Tasks/"))
+		Expect(skipped[0]).To(ContainSubstring("vault-api unavailable"))
 	})
 
 	It("groups a row by its topic when the vault has topics", func() {
-		rows, _ := inbox.Scan(vaults, "", true, deps)
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, deps)
 		groups := map[string]string{}
-		for _, row := range rows {
+		for _, row := range got {
 			groups[row.Title] = row.Group
 		}
 		Expect(groups["topic"]).To(Equal("My Topic"))
 		Expect(groups["todo"]).To(Equal("V"), "no topic falls back to the vault name")
+	})
+
+	It("skips a todo row the typed row's flag admits", func() {
+		flagged := inbox.ScanDeps{
+				Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				return []pkg.VaultAPIRow{{
+					Vault: "V", Path: "25 Tasks/flagged.md", Title: "flagged",
+					Phase: "todo", Flag: true, FlagSetBy: "operator",
+				}}, nil
+			},
+			Body: deps.Body,
+		}
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, flagged)
+		Expect(got).To(BeEmpty(), "an operator-flagged todo row is approved, not inbox work")
+	})
+
+	It("reports a body read error as a skipped row, not a kept one", func() {
+		bad := deps
+		bad.Body = func(inbox.Vault, pkg.VaultAPIRow) (string, error) {
+			return "", errors.New("page unavailable")
+		}
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, bad)
+		for _, row := range got {
+			Expect(row.Title).NotTo(BeElementOf("todo", "topic"))
+		}
+		Expect(skipped).To(ContainElement(ContainSubstring("page unavailable")))
+	})
+
+	It("answers an empty Why when Body is nil", func() {
+		noBody := deps
+		noBody.Body = nil
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, noBody)
+		Expect(got).NotTo(BeEmpty())
+		for _, row := range got {
+			Expect(row.Why).To(BeEmpty())
+		}
+	})
+
+	It("keeps the blockers of a legacy scalar blocked_by row", func() {
+		scalar := inbox.ScanDeps{
+				Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				return []pkg.VaultAPIRow{{
+					Vault: "V", Path: "25 Tasks/blocked.md", Title: "blocked",
+					Phase: "todo", BlockedByScalar: true, BlockedByRaw: "[[Blocker Task]]",
+				}}, nil
+			},
+			Body: deps.Body,
+		}
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, scalar)
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].BlockedBy).To(Equal([]string{"Blocker Task"}))
+	})
+
+	It("keeps only rows directly inside the vault's tasks folder", func() {
+		scoped := inbox.ScanDeps{
+				Rows: func(inbox.Vault) ([]pkg.VaultAPIRow, error) {
+				return []pkg.VaultAPIRow{
+					{Vault: "V", Path: "25 Tasks/in.md", Title: "in", Phase: "todo"},
+					{Vault: "V", Path: "50 Notes/elsewhere.md", Title: "elsewhere", Phase: "todo"},
+					{Vault: "V", Path: "25 Tasks/nested/deep.md", Title: "deep", Phase: "todo"},
+				}, nil
+			},
+			Body: deps.Body,
+		}
+		got, _ := inbox.Scan(context.Background(), vaults, "", true, scoped)
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].Title).To(Equal("in"))
+	})
+
+	It("reports a cancelled context as a skipped vault", func() {
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		got, skipped := inbox.Scan(cancelled, vaults, "", true, deps)
+		Expect(got).To(BeEmpty())
+		Expect(skipped).To(ContainElement(ContainSubstring("scan cancelled")))
+	})
+
+	It("reports a nil row reader as a skipped vault", func() {
+		noRows := deps
+		noRows.Rows = nil
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, noRows)
+		Expect(got).To(BeEmpty())
+		Expect(skipped).To(ContainElement(ContainSubstring("no row reader")))
+	})
+
+	It("never calls Body when inboxOnly is false", func() {
+		called := false
+		noBody := deps
+		noBody.Body = func(inbox.Vault, pkg.VaultAPIRow) (string, error) {
+			called = true
+			return "", nil
+		}
+		_, _ = inbox.Scan(context.Background(), vaults, "", false, noBody)
+		Expect(called).To(BeFalse(), "--locate renders no impact line")
 	})
 })
 
@@ -229,7 +300,7 @@ var _ = Describe("Main", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
 				return rows, skipped
 			},
 		}
@@ -350,7 +421,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
 				return []inbox.ScannedRow{{Group: "G", Title: "T", Vault: "V", Why: "w"}}, nil
 			},
 			Clause7Cap:     func() (int, error) { return 5, nil },
@@ -371,7 +442,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) { return nil, nil },
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) { return nil, nil },
 			Clause7Cap: func() (int, error) {
 				return 0, errors.New("no cap found in clause (7)")
 			},
@@ -387,7 +458,7 @@ var _ = Describe("Main's clause-7 branch", func() {
 			LoadVaults: func() ([]inbox.Vault, error) {
 				return []inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25"}}, nil
 			},
-			Scan: func([]inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
+			Scan: func(context.Context, []inbox.Vault, string, bool) ([]inbox.ScannedRow, []string) {
 				return []inbox.ScannedRow{
 					{Group: "G", Title: "A", Vault: "V", Why: "w"},
 					{Group: "G", Title: "B", Vault: "V", Why: "w"},
@@ -410,20 +481,4 @@ var _ = Describe("Main's clause-7 branch", func() {
 		Expect(row["score"]).To(Equal(float64(8)))
 	})
 
-	It("passes only the raw frontmatter block to Approved", func() {
-		var seen string
-		_, _ = inbox.Scan([]inbox.Vault{{Name: "V", Path: "/v", TasksDir: "25", HasTopics: false}},
-			"", true, inbox.ScanDeps{
-				IsDir: func(string) bool { return true },
-				ListDir: func(string) ([]string, error) { return []string{"T.md"}, nil },
-				ReadFile: func(string) (string, error) {
-					return "---\nphase: todo\nflag: true\n---\n\n# Body\nflag: false\n", nil
-				},
-				Approved: func(raw string) bool {
-					seen = raw
-					return false
-				},
-			})
-		Expect(seen).To(Equal("phase: todo\nflag: true"))
-	})
 })
