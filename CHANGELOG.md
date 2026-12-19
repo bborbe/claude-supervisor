@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.562.0
 
 - feat: **port `keeper-census.py`'s card and episode record to Go (Cluster D slice 5).** `pkg/keepercensus`: `StateDir`, `EpisodesPath`, `LoadEpisodes`, `SaveEpisodes`, `CardPayload`, `RaiseCard` — the four card defs of `scripts/keeper-census.py` (`_load_episodes`, `_save_episodes`, `card_payload`, `raise_card`). Parity: `pkg/keepercensus/testdata/card_golden.jsonl` (17 rows captured from the Python by `pkg/keepercensus/testdata/capture_card.py` before the port), replayed by `TestCardParity`. Change set: `pkg/keepercensus/card.go`, `pkg/keepercensus/card_test.go`, `pkg/keepercensus/testdata/card_golden.jsonl`, `pkg/keepercensus/testdata/capture_card.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
