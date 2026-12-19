@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **dead Python-interpreter definitions removed (`PythonBin`, `ScriptPython`, `openPython`).** `pkg/lapse_exec.go` drops `PythonBin`; `pkg/open_surface.go` drops `ScriptPython`; `pkg/open_tab.go` drops `openPython`; the two keepalive parity tests locate the interpreter with `exec.LookPath("python3")` instead of `PythonBin`. Change set: `pkg/lapse_exec.go`, `pkg/open_surface.go`, `pkg/open_tab.go`, `pkg/worker_keepalive_parity_test.go`, `pkg/worker_keepalive_record_parity_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
 ## v0.562.0
 
 - feat: **port `keeper-census.py`'s CLI to Go (Cluster D slice 6) — `claude-wrapper keeper-census`.** `pkg/keepercensus`: `Run` (`--vault`, `--no-card`, `--leg-file`, `--now`, argparse-shaped usage/errors, exit 0/1/2) and `CLIDeps`/`DefaultCLIDeps`; `main_subcmd_keeper_census.go` registers the subcommand. Parity: `pkg/keepercensus/testdata/cli_golden.jsonl` (10 rows captured from the Python by `pkg/keepercensus/testdata/capture_cli.py` before the port), replayed by `TestCLIParity`. Change set: `pkg/keepercensus/cli.go`, `pkg/keepercensus/cli_test.go`, `main_subcmd_keeper_census.go`, `main_subcmd_keeper_census_test.go`, `pkg/keepercensus/testdata/cli_golden.jsonl`, `pkg/keepercensus/testdata/capture_cli.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
@@ -16,7 +20,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **port `keeper-census.py`'s census and render to Go (Cluster D slice 4).** `pkg/keepercensus`: `Row`, `KindOf`, `Census`, `Render`, plus `ScanResult.BySessionOrder` and `World.BySessionOrder` (Python's `by_session` dict insertion order) — the three census defs of `scripts/keeper-census.py` (`census`, `_kind_of`, `render`). Parity: `pkg/keepercensus/testdata/census_golden.jsonl` (21 rows captured from the Python by `pkg/keepercensus/testdata/capture_census.py` before the port), replayed by `TestCensusParity`. Change set: `pkg/keepercensus/census.go`, `pkg/keepercensus/census_test.go`, `pkg/keepercensus/pages.go`, `pkg/keepercensus/keepers.go`, `pkg/keepercensus/testdata/census_golden.jsonl`, `pkg/keepercensus/testdata/capture_census.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
-- refactor: **dead Python-interpreter definitions removed (`PythonBin`, `ScriptPython`, `openPython`).** `pkg/lapse_exec.go` drops `PythonBin`; `pkg/open_surface.go` drops `ScriptPython`; `pkg/open_tab.go` drops `openPython`; the two keepalive parity tests locate the interpreter with `exec.LookPath("python3")` instead of `PythonBin`. Change set: `pkg/lapse_exec.go`, `pkg/open_surface.go`, `pkg/open_tab.go`, `pkg/worker_keepalive_parity_test.go`, `pkg/worker_keepalive_record_parity_test.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
 ## v0.561.0
 
