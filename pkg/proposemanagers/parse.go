@@ -52,6 +52,7 @@ var wikilink = regexp.MustCompile(`\[\[([^\]]+)\]\]`)
 // root is one vault's scan roots.
 type root struct {
 	Name      string
+	VaultPath string
 	TasksDir  string
 	GoalsDir  string
 	TopicsDir string
@@ -209,29 +210,50 @@ func ReadVaultRows(
 		}
 		rows := VaultRows{Goals: map[string]pkg.VaultAPIRow{}}
 		for _, row := range taskRows {
-			if rowInDir(row.Path, vault.TasksDir) {
+			if rowInDir(row.Path, vault.VaultPath, vault.TasksDir) {
 				rows.Tasks = append(rows.Tasks, row)
 			}
 		}
 		for _, row := range goalRows {
-			rows.Goals[goalRowKey(row)] = row
+			if !rowInDir(row.Path, vault.VaultPath, vault.GoalsDir) {
+				continue
+			}
+			key := goalRowKey(row)
+			if _, exists := rows.Goals[key]; exists {
+				continue
+			}
+			rows.Goals[key] = row
 		}
 		out[vault.Name] = rows
 	}
 	return out, nil
 }
 
-// rowInDir reports whether a vault-relative path sits under dir (matched by the
-// directory's base name, which is all the vault-relative path carries).
-func rowInDir(relPath, dir string) bool {
-	// Only a direct child of the tasks dir: the old scan listed the directory
-	// non-recursively, so a row without a path or one nested deeper is not a task
-	// of this root.
-	parts := strings.Split(filepath.ToSlash(relPath), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+// rowInDir reports whether a vault-relative path is a direct child of dir. An
+// absolute dir is made vault-relative against vaultPath first, so a nested
+// folder and a same-named folder elsewhere in the vault are both handled
+// exactly.
+func rowInDir(relPath, vaultPath, dir string) bool {
+	if strings.TrimSpace(dir) == "" {
 		return false
 	}
-	return parts[0] == filepath.Base(dir)
+	relDir := dir
+	if filepath.IsAbs(relDir) && vaultPath != "" {
+		if rel, err := filepath.Rel(vaultPath, relDir); err == nil {
+			relDir = rel
+		}
+	}
+	relDir = strings.Trim(filepath.ToSlash(relDir), "/")
+	relPath = strings.Trim(filepath.ToSlash(relPath), "/")
+	if relDir == "" || relDir == "." {
+		return false
+	}
+	rest, ok := strings.CutPrefix(relPath, relDir+"/")
+	if !ok || rest == "" {
+		return false
+	}
+	// Only a direct child of the folder: the old scan listed it non-recursively.
+	return !strings.Contains(rest, "/")
 }
 
 // goalRowKey is the name the old file lookup resolved a goal page by: the
