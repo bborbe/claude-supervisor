@@ -70,6 +70,7 @@ func ownerVerdictOf(verdict, reason string) *pkg.Ownership {
 type fixtureVaultAPI struct {
 	roots   map[string]string // vault name -> root path
 	listErr error
+	extra   []pkg.VaultAPIRow
 }
 
 var (
@@ -132,6 +133,7 @@ func (f *fixtureVaultAPI) ListFields(
 			}
 		}
 	}
+	rows = append(rows, f.extra...)
 	return rows, nil
 }
 
@@ -141,6 +143,21 @@ func (f *fixtureVaultAPI) Page(
 	root, ok := f.roots[vault]
 	if !ok {
 		return pkg.VaultAPIPage{}, errors.New("no such vault")
+	}
+	for _, row := range f.extra {
+		if row.ID != id || row.Vault != vault {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(row.Path)))
+		if err != nil {
+			continue
+		}
+		_, body := fixtureSplit(string(raw))
+		page := pkg.VaultAPIPage{Body: body}
+		if kind == "topic" {
+			page.Members = fixtureMembers(body)
+		}
+		return page, nil
 	}
 	for _, dir := range fixtureKindDirs(kind) {
 		raw, err := os.ReadFile(filepath.Join(root, dir, id+".md"))
@@ -291,6 +308,32 @@ var _ = ginkgo.Describe("session-scope", func() {
 		gomega.Expect(scope.SelfGoals).To(gomega.Equal([]string{memberGoal}))
 		gomega.Expect(scope.OwnTitles).To(gomega.HaveKey("The Topic"))
 		gomega.Expect(scope.OwnTitles).To(gomega.HaveKey("Member Task"))
+	})
+
+	ginkgo.It("reads rows from a nested configured tasks_dir and a configured topics_dir", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		write(root, "meta/tasks/Nested Task.md", taskPage("claude_session_id: "+ownSession+"\ngoals:\n    - '[["+selfGoal+"]]'\n"))
+		write(root, "meta/topics/The Topic.md", "---\nclaude_session_id: "+topicMe+"\n---\n\n# Impact\n\nstub\n\n## Goals\n\n- [["+memberGoal+"]]\n")
+		write(root, "24 Goals/"+selfGoal+".md", goalPage("claude_session_id: 12121212-1212-4212-8212-121212121212\n", []string{"Nested Task"}))
+		write(root, "24 Goals/"+memberGoal+".md", goalPage("claude_session_id: 13131313-1313-4313-8313-131313131313\n", []string{"Nested Task"}))
+		scope := sessionscope.Load(context.Background(), topicMe, []string{root}, sessionscope.LoadOptions{
+			Ownership: ownerVerdictOf(ownerVerdict, "live-armed"),
+			VaultAPI: &fixtureVaultAPI{
+				roots: map[string]string{"v": root},
+				extra: []pkg.VaultAPIRow{
+					{ID: "Nested Task", Title: "Nested Task", Path: "meta/tasks/Nested Task.md", Vault: "v",
+						Status: "in_progress", SessionID: ownSession, Goals: []string{"[[" + selfGoal + "]]"}},
+					{ID: "The Topic", Title: "The Topic", Path: "meta/topics/The Topic.md", Vault: "v",
+						SessionID: topicMe},
+				},
+			},
+			Vaults: fixtureVaultLister{vaults: []pkg.Vault{{
+				Name: "v", Path: root, TasksDir: "meta/tasks", GoalsDir: "24 Goals", TopicsDir: "meta/topics",
+			}}},
+		})
+		gomega.Expect(scope.Resolved()).To(gomega.BeTrue())
+		gomega.Expect(scope.SelfTopics).To(gomega.Equal([]string{"The Topic"}))
+		gomega.Expect(scope.OwnTitles).To(gomega.HaveKey("Nested Task"))
 	})
 
 	ginkgo.It("gives the fleet manager every goal", func() {

@@ -292,6 +292,9 @@ func Subjects(
 	var out []Row
 	for _, vault := range roots {
 		rootPath := rootPathOf(vault)
+		if rootPath == "" {
+			continue
+		}
 		vaultConfig, err := pkg.VaultForPath(ctx, lister, rootPath)
 		if err != nil {
 			fmt.Fprintf(errOut, "UNKNOWN — %v\n", err)
@@ -302,7 +305,10 @@ func Subjects(
 			if dir == "" {
 				continue
 			}
-			dirRel := filepath.ToSlash(filepath.Clean(filepath.Base(dir)))
+			dirRel := filepath.ToSlash(filepath.Clean(dir))
+			if rel, relErr := filepath.Rel(rootPath, dir); relErr == nil {
+				dirRel = filepath.ToSlash(filepath.Clean(rel))
+			}
 			for _, row := range rowsByKind[kind] {
 				if row.Vault != vaultConfig.Name {
 					continue

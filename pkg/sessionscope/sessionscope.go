@@ -519,10 +519,11 @@ func Load(ctx context.Context, selfID string, vaultPaths []string, opts LoadOpti
 
 // vaultTarget is one vault the scope reads: its registered name and root path.
 type vaultTarget struct {
-	Name     string
-	Path     string
-	TasksDir string
-	GoalsDir string
+	Name      string
+	Path      string
+	TasksDir  string
+	GoalsDir  string
+	TopicsDir string
 }
 
 // scopeRow is one task, goal or topic row with the vault root it lives in and,
@@ -569,6 +570,7 @@ func resolveVaults(
 			out = append(out, vaultTarget{
 				Name: vaultConfig.Name, Path: root,
 				TasksDir: vaultConfig.TasksDir, GoalsDir: vaultConfig.GoalsDir,
+				TopicsDir: vaultConfig.TopicsDir,
 			})
 		}
 		return out, ""
@@ -603,7 +605,7 @@ func resolveVaults(
 		seen[real] = true
 		out = append(out, vaultTarget{
 			Name: vault.Name, Path: path,
-			TasksDir: vault.TasksDir, GoalsDir: vault.GoalsDir,
+			TasksDir: vault.TasksDir, GoalsDir: vault.GoalsDir, TopicsDir: vault.TopicsDir,
 		})
 	}
 	if len(out) == 0 {
@@ -661,18 +663,36 @@ func dirsFor(target vaultTarget, kind string) []string {
 	switch kind {
 	case "task":
 		names = append(names, probeTasks...)
-		if target.TasksDir != "" {
-			names = append(names, filepath.Base(filepath.Clean(target.TasksDir)))
+		if rel := configuredDirRel(target.Path, target.TasksDir); rel != "" {
+			names = append(names, rel)
 		}
 	case "goal":
 		names = append(names, probeGoals...)
-		if target.GoalsDir != "" {
-			names = append(names, filepath.Base(filepath.Clean(target.GoalsDir)))
+		if rel := configuredDirRel(target.Path, target.GoalsDir); rel != "" {
+			names = append(names, rel)
 		}
 	case "topic":
 		names = append(names, probeTopics...)
+		if rel := configuredDirRel(target.Path, target.TopicsDir); rel != "" {
+			names = append(names, rel)
+		}
 	}
 	return names
+}
+
+// configuredDirRel returns a configured folder as the vault-relative slash path
+// rows carry: a nested value keeps its full path, and an absolute path under
+// the vault root is rebased onto it.
+func configuredDirRel(vaultRoot, dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if filepath.IsAbs(dir) {
+		if rel, err := filepath.Rel(vaultRoot, dir); err == nil {
+			dir = rel
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(dir))
 }
 
 // rowsInDirs returns the rows of one vault under the allowed folders, sorted by

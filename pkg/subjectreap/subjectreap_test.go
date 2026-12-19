@@ -123,6 +123,29 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
 	})
+	ginkgo.It("skips a vault with no goals or topics dir instead of aborting the scan", func() {
+		base := ginkgo.GinkgoT().TempDir()
+		tasksOnly := filepath.Join(base, "tasks-only")
+		gomega.Expect(os.MkdirAll(filepath.Join(tasksOnly, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		withGoals := filepath.Join(base, "with-goals")
+		gomega.Expect(os.MkdirAll(filepath.Join(withGoals, "24 Goals"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(withGoals, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		config := `[{"name":"tasks-only","path":"` + tasksOnly + `","tasks_dir":"25 Tasks"},` +
+			`{"name":"with-goals","path":"` + withGoals + `","tasks_dir":"25 Tasks","goals_dir":"24 Goals"}]`
+		d := deps(&recRunner{stdout: config})
+		d.Vaults = fakeVaultLister{vaults: []pkg.Vault{
+			{Name: "tasks-only", Path: tasksOnly, TasksDir: "25 Tasks"},
+			{Name: "with-goals", Path: withGoals, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+		}}
+		d.VaultAPI = &fakeVaultAPI{rows: map[string][]pkg.VaultAPIRow{
+			"goal": {{ID: "G", Title: "G", Path: "24 Goals/G.md", Vault: "with-goals",
+				Status: "completed", SessionID: "s1"}},
+		}}
+		var stdout, stderr bytes.Buffer
+		exit := subjectreap.RunWithDeps(context.Background(), nil, &stdout, &stderr, d)
+		gomega.Expect(exit).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
+	})
 	ginkgo.It("answers from the client even when an on-disk page says otherwise", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
