@@ -159,10 +159,7 @@ func VaultIndexFromLiveVaultAPI(ctx context.Context, roots []string) *VaultIndex
 
 // vaultAPIURL is the vault-api root the live index read targets.
 func vaultAPIURL() string {
-	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
-		return value
-	}
-	return pkg.DefaultVaultAPIURL
+	return pkg.VaultAPIURL()
 }
 
 // wantedVaults is the set of vault names the read scopes to: every configured
