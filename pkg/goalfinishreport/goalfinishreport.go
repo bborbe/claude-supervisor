@@ -129,12 +129,13 @@ func (r DefaultResolver) GoalState(
 // folders — matching the page lookup the disk reader used.
 func goalRowInDirs(vault, rowDir string, dirs []string) bool {
 	rowDir = filepath.Clean(rowDir)
+	root := resolveAbs(vault)
 	for _, dir := range dirs {
 		base := dir
 		if !filepath.IsAbs(base) {
 			base = filepath.Join(vault, base)
 		}
-		rel, err := filepath.Rel(vault, base)
+		rel, err := filepath.Rel(root, resolveAbs(base))
 		if err != nil {
 			continue
 		}
@@ -143,6 +144,33 @@ func goalRowInDirs(vault, rowDir string, dirs []string) bool {
 		}
 	}
 	return false
+}
+
+// resolveAbs returns the absolute, symlink-resolved form of path so a relative
+// or symlinked --vault and an absolute --goals-dir compare on one footing. A
+// path whose leaf does not exist resolves its nearest existing ancestor, so the
+// two sides agree on symlinked ancestors like /var → /private/var on macOS.
+func resolveAbs(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	rest := ""
+	current := abs
+	for {
+		if resolved, evalErr := filepath.EvalSymlinks(current); evalErr == nil {
+			if rest == "" {
+				return resolved
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }
 
 type Runner interface {
