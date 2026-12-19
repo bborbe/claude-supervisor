@@ -555,7 +555,7 @@ prefix is for, and it is also why `CLAUDE_CODE_ENTRYPOINT=cli` rides in the same
 session reads `cli` back inside the pane, and the mux server carries no such variable). A
 manager opened or resumed by a headless leg therefore registers its tab as `sdk-cli`: the
 census charts it `invalid / headless`, since a manager cannot be headless, and
-`closer-gate-lint.py` treats it as paneless and refuses its `Shift+Tab` / `/reload-plugins`
+`claude-wrapper closer-gate-lint` treats it as paneless and refuses its `Shift+Tab` / `/reload-plugins`
 closers. Measured 2026-11-12 on five live goal managers. This paragraph previously stated the
 opposite mechanism — the mux server's environment — which is how the gap survived.
 
