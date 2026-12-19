@@ -72,7 +72,7 @@ func NamesFromRow(entries []string) []string {
 
 // IsRecurring reports whether the row declares a cadence.
 func IsRecurring(row pkg.VaultAPIRow, title string) bool {
-	if row.Recurring != "" {
+	if strings.TrimSpace(row.Recurring) != "" {
 		return true
 	}
 	return cadenceRe.MatchString(title)

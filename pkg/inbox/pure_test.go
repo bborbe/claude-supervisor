@@ -265,6 +265,22 @@ var _ = Describe("Scan", func() {
 		Expect(got[0].Title).To(Equal("in"))
 	})
 
+	It("reports a cancelled context as a skipped vault", func() {
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		got, skipped := inbox.Scan(cancelled, vaults, "", true, deps)
+		Expect(got).To(BeEmpty())
+		Expect(skipped).To(ContainElement(ContainSubstring("scan cancelled")))
+	})
+
+	It("reports a nil row reader as a skipped vault", func() {
+		noRows := deps
+		noRows.Rows = nil
+		got, skipped := inbox.Scan(context.Background(), vaults, "", true, noRows)
+		Expect(got).To(BeEmpty())
+		Expect(skipped).To(ContainElement(ContainSubstring("no row reader")))
+	})
+
 	It("never calls Body when inboxOnly is false", func() {
 		called := false
 		noBody := deps

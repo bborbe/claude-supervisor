@@ -29,8 +29,9 @@ func init() {
 // inboxDeps wires the entry point to the real vaults.
 func inboxDeps() inbox.MainDeps {
 	return inbox.MainDeps{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		Context: context.Background(),
 		LoadVaults: func() ([]inbox.Vault, error) {
 			return inbox.LoadVaults(func() (string, error) {
 				return runVaultConfigListQuiet()
