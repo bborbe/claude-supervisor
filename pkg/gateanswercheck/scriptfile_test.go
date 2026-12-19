@@ -106,6 +106,12 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				"git push --exec='sh x' origin",
 				"git clone -u'sh x' repo",
 				"git clone --upload-pack='sh x' repo",
+				"git clone -c core.hooksPath=/tmp/x repo",
+				"git clone --config core.hooksPath=/tmp/x repo",
+				"git clone --template=/tmp/t repo",
+				"git clone --template /tmp/t repo",
+				"git clone -qu 'sh x' repo",
+				"git clone -qu'sh x' repo",
 				"git ls-remote --upload-pack='sh x' origin",
 				"git pull --upload-pack='sh x' origin",
 				"git mergetool",
@@ -142,11 +148,24 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 		ginkgo.It("on substitution tokens in find and git argument position", func() {
 			expectScript(nil,
 				"find . $(echo -exec) sh {} \\;",
+				"find . \"$(echo -exec)\" sh {} \\;",
 				"find . -name $(ls)",
 				"git $(echo rebase) --exec sh",
+				"git \"$(echo rebase)\" --exec sh",
 				"git log $(ls)",
 				"git log $__SUBST__",
 				"find . -name $__SUBST__",
+			)
+		})
+
+		ginkgo.It("on shell brace expansion in command and find/git positions", func() {
+			expectScript(nil,
+				"{sh,x}",
+				"{sh,-c}",
+				"{ba,}sh -c 'sh x'",
+				"find . {sh,x}",
+				"git log {--exec,}",
+				"xargs {sh,x}",
 			)
 		})
 
@@ -159,6 +178,10 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				"NODE_OPTIONS=--require=/tmp/x.js ls",
 				"sudo ls",
 				"env -S 'sh x'",
+				"env -a name sh -c 'sh x'",
+				"env -a name sh x",
+				"env -P rel sh x",
+				"env -i -a name sh x",
 				"timeout 5 sh /tmp/x.sh",
 				"nohup sh x.sh",
 				"command sh x",
@@ -258,6 +281,8 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				"find . -name x",
 				"ls | wc -l",
 				"echo hi && ls",
+				"echo {a,b}",
+				"ls {a,b}",
 				"cat <<'EOF'\n$(sh x)\nEOF",
 			)
 		})

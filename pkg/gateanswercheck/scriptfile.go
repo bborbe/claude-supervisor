@@ -444,7 +444,7 @@ func wrapperOptionOperand(head, token string) (bool, bool) {
 func wrapperShortOperandLetters(head string) string {
 	switch head {
 	case "env":
-		return "uCS"
+		return "uCSaP"
 	case "nice":
 		return "n"
 	case "timeout":
@@ -464,7 +464,7 @@ func wrapperOperandOption(head, option string) bool {
 	switch head {
 	case "env":
 		longs = []string{"--unset", "--chdir", "--split-string", "--argv0"}
-		if option == "-u" || option == "-C" || option == "-S" {
+		if option == "-u" || option == "-C" || option == "-S" || option == "-a" || option == "-P" {
 			return true
 		}
 	case "nice":
@@ -656,7 +656,20 @@ func gitSubcommandRunsScript(sub string, rest []string) bool {
 		}
 	case "clone":
 		for _, arg := range rest {
-			if arg == "-u" || (strings.HasPrefix(arg, "-u") && len(arg) > 2) {
+			if strings.HasPrefix(arg, "--") {
+				for _, full := range []string{"--upload-pack", "--config", "--template"} {
+					name := arg
+					if idx := strings.Index(name, "="); idx >= 0 {
+						name = name[:idx]
+					}
+					if name == full || (len(name) >= 3 && strings.HasPrefix(full, name)) {
+						return true
+					}
+				}
+				continue
+			}
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 &&
+				(strings.ContainsRune(arg[1:], 'u') || strings.ContainsRune(arg[1:], 'c')) {
 				return true
 			}
 		}
@@ -708,6 +721,19 @@ func gitExecFlag(arg string) bool {
 		}
 	}
 	return false
+}
+
+func hasBraceExpansion(token string) bool {
+	open := strings.IndexByte(token, '{')
+	if open < 0 {
+		return false
+	}
+	close := strings.IndexByte(token[open:], '}')
+	if close < 0 {
+		return false
+	}
+	inner := token[open+1 : open+close]
+	return strings.Contains(inner, ",") || strings.Contains(inner, "..")
 }
 
 func tokenRunsScript(token string) bool {
@@ -821,7 +847,8 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		return false
 	}
 	word := argv[0]
-	if strings.ContainsAny(word, "<$`") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") {
+	if strings.ContainsAny(word, "<$`") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") ||
+		hasBraceExpansion(word) {
 		return true
 	}
 	if isPathQualifiedNonSystem(word) {
@@ -836,7 +863,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if base == "xargs" {
 		for _, arg := range argv[1:] {
-			if tokenRunsScript(arg) {
+			if tokenRunsScript(arg) || hasBraceExpansion(arg) {
 				return true
 			}
 		}
@@ -874,7 +901,8 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if base == "find" {
 		for _, arg := range argv[1:] {
-			if strings.Contains(arg, "__SUBST__") || strings.Contains(arg, "__HERESTRING__") {
+			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) {
 				return true
 			}
 			if arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir" {
@@ -888,7 +916,8 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if base == "git" {
 		for _, arg := range argv[1:] {
-			if strings.Contains(arg, "__SUBST__") || strings.Contains(arg, "__HERESTRING__") {
+			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) {
 				return true
 			}
 		}
