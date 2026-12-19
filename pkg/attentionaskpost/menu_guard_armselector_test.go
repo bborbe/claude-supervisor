@@ -21,6 +21,13 @@ var _ = ginkgo.Describe("NormSessionName", func() {
 			To(gomega.Equal("some topic manager"))
 	})
 
+	ginkgo.It("collapses Unicode whitespace and strips a Unicode-spaced suffix", func() {
+		gomega.Expect(attentionaskpost.NormSessionName("Some\u00a0Topic\u00a0Manager")).
+			To(gomega.Equal("some topic manager"))
+		gomega.Expect(attentionaskpost.ManagerNameForms("Some\u00a0Topic\u00a0Manager")).
+			To(gomega.ContainElement("Some"))
+	})
+
 	ginkgo.It("keeps a leading non-ASCII letter and casefolds", func() {
 		gomega.Expect(attentionaskpost.NormSessionName("Über Topic Manager")).
 			To(gomega.Equal("über topic manager"))

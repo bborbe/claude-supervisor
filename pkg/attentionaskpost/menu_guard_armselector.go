@@ -16,24 +16,29 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/managerrule"
 )
 
+// Arm is which manager rule made a session a manager.
+type Arm string
+
 // Arm values — the Python's `ARM_ROOT` / `ARM_NAME` / `ARM_COLOUR`.
 const (
-	ArmRoot   = "root"
-	ArmName   = "name"
-	ArmColour = "colour"
+	ArmRoot   Arm = "root"
+	ArmName   Arm = "name"
+	ArmColour Arm = "colour"
 
 	// RootName and ManagerColour are the Python's `ROOT_NAME` / `MANAGER_COLOUR`.
 	RootName      = "Fleet Manager"
 	ManagerColour = "orange"
 )
 
+// unicodeSpace matches Python's Unicode `\s` — Go's `\s` is ASCII-only.
+const unicodeSpace = `[\s\p{Zs}\x{0085}\x{2028}\x{2029}]`
+
 var (
-	managerSuffixRE     = regexp.MustCompile(`(?i)\s+manager$`)
-	tierManagerSuffixRE = regexp.MustCompile(`(?i)\s+(goal|topic)\s+manager$`)
+	managerSuffixRE     = regexp.MustCompile(`(?i)` + unicodeSpace + `+manager$`)
+	tierManagerSuffixRE = regexp.MustCompile(`(?i)` + unicodeSpace + `+(goal|topic)` + unicodeSpace + `+manager$`)
 	// ⚠️ Python's `\w` is Unicode — `[^\w(]+` must not strip a leading non-ASCII
 	// letter as if it were decoration.
 	normLeadingDecorationRE = regexp.MustCompile(`^[^(\p{L}\p{N}_]+`)
-	whitespaceRE            = regexp.MustCompile(`\s+`)
 )
 
 // ManagerNameForms returns the name plus every subject title it may reduce to.
@@ -64,7 +69,8 @@ func contains(list []string, value string) bool {
 func NormSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))
 	text = normLeadingDecorationRE.ReplaceAllString(text, "")
-	return cases.Fold().String(strings.TrimSpace(whitespaceRE.ReplaceAllString(text, " ")))
+	// strings.Fields splits on Unicode whitespace, matching Python's `\s+`.
+	return cases.Fold().String(strings.Join(strings.Fields(text), " "))
 }
 
 // ManagerSubject returns ("topic"|"goal", title) when name names a page, else "".
@@ -135,7 +141,7 @@ func lastColour(path string) string {
 
 // ManagerArm returns which arm of rule 1 made this session a manager — "root",
 // "name", "colour", or "" for none.
-func ManagerArm(entry map[string]any, topics, goals map[string]string) string {
+func ManagerArm(entry map[string]any, topics, goals map[string]string) Arm {
 	name, _ := entry["name"].(string)
 	name = strings.TrimSpace(name)
 	if name != "" && name == RootName {
