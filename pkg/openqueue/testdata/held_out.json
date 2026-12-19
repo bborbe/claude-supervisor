@@ -71,6 +71,10 @@
     "reason": "capacity"
    },
    {
+    "name": "Quoted Flag Row",
+    "reason": "capacity"
+   },
+   {
     "name": "Mid Row",
     "reason": "capacity"
    },
@@ -91,10 +95,6 @@
     "reason": "capacity"
    },
    {
-    "name": "Quoted Flag Row",
-    "reason": "not flagged"
-   },
-   {
     "name": "Bare Flag Row",
     "reason": "not flagged"
    },
@@ -107,6 +107,6 @@
     "reason": "not flagged"
    }
   ],
-  "render": "open-queue: selected 2 (workers 1/3)\n  1. Flag Yes Row \u2014 flagged \u00b7 priority 1\n  2. Wait Moved On \u2014 flagged \u00b7 priority 1\n  skipped: 21 \u2014 17 capacity \u00b7 4 not flagged"
+  "render": "open-queue: selected 2 (workers 1/3)\n  1. Flag Yes Row \u2014 flagged \u00b7 priority 1\n  2. Wait Moved On \u2014 flagged \u00b7 priority 1\n  skipped: 21 \u2014 18 capacity \u00b7 3 not flagged"
  }
 ]

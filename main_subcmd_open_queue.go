@@ -5,8 +5,10 @@
 package main
 
 import (
+	"context"
 	"os"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/openqueue"
 )
 
@@ -26,9 +28,60 @@ func openQueueDeps() openqueue.MainDeps {
 		Stderr: os.Stderr,
 		Inputs: openqueue.Inputs{
 			Approved:     openQueueApproved,
+			Rows:         openQueueRows,
+			VaultName:    openQueueVaultName,
 			Capacity:     openQueueCapacity,
 			Stopped:      openQueueStopped,
 			DeclaredWait: openQueueDeclaredWait,
 		},
 	}
+}
+
+// openQueueVaultName resolves the configured vault whose root owns vaultRoot, so
+// the rows read is keyed by the vault's configured name, never the directory
+// basename.
+func openQueueVaultName(ctx context.Context, vaultRoot string) (string, error) {
+	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	vault, err := pkg.VaultForPath(ctx, pkg.NewVaultAPILister(client), vaultRoot)
+	if err != nil {
+		return "", err
+	}
+	return vault.Name, nil
+}
+
+// openQueueRows reads one vault's typed vault-api rows for the collect: the task
+// and goal rows, and each topic's declared members.
+func openQueueRows(ctx context.Context, vault string) (openqueue.VaultRows, error) {
+	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	rows := openqueue.VaultRows{}
+	tasks, err := client.ListVaultFields(ctx, "task", vault, []string{
+		"vault", "path", "title", "status", "phase", "phase_raw", "phase_set",
+		"flag", "flag_set_by", "flag_set_at", "stopped", "stop_date",
+		"approved_at", "defer_date", "defer_date_raw", "defer_date_invalid",
+		"blocked_by", "blocked_by_scalar", "blocked_by_raw", "goals", "managed_by",
+		"claude_session_id", "metrics_sessions", "priority", "priority_set",
+	})
+	if err != nil {
+		return rows, err
+	}
+	rows.Tasks = tasks
+	goals, err := client.ListVaultFields(ctx, "goal", vault, nil)
+	if err != nil {
+		return rows, err
+	}
+	rows.Goals = goals
+	topics, err := client.ListVaultFields(ctx, "topic", vault, nil)
+	if err != nil {
+		return rows, err
+	}
+	for _, topic := range topics {
+		page, pageErr := client.Page(ctx, "topic", topic.ID, vault)
+		if pageErr != nil {
+			return rows, pageErr
+		}
+		rows.Topics = append(rows.Topics, openqueue.TopicMembers{
+			Title: topic.Title, Members: page.Members,
+		})
+	}
+	return rows, nil
 }

@@ -49,6 +49,13 @@ type MainDeps struct {
 type Inputs struct {
 	// Approved returns the approved-but-unstarted rows for tasksDir.
 	Approved func(ctx context.Context, tasksDir string) (ApprovedPayload, error)
+	// Rows reads the vault's typed vault-api rows for the collect. nil fails the
+	// collect — an empty row set would open nothing on a broken read.
+	Rows RowReader
+	// VaultName resolves the configured vault whose root owns the tasks dir, so
+	// the rows read is keyed by the vault's configured name rather than the
+	// directory basename (which may differ). nil fails the collect.
+	VaultName func(ctx context.Context, vaultRoot string) (string, error)
 	// Capacity returns live workers and the target (nil = unlimited); ok false is
 	// an unreadable capacity store, never zero free slots.
 	Capacity func(ctx context.Context) (live int, target *int, ok bool)
@@ -112,8 +119,6 @@ type jsonOutput struct {
 type options struct {
 	tasksDir  string
 	haveTasks bool
-	topicsDir *string
-	goalsDir  *string
 	now       *string
 	vault     string
 	asJSON    bool
@@ -149,15 +154,17 @@ func Main(argv []string, deps MainDeps) int {
 		return 2
 	}
 	rows, skipped, err := Collect(ctx, opts.tasksDir, CollectDeps{
-		Today:     today,
-		TopicsDir: opts.topicsDir,
-		GoalsDir:  opts.goalsDir,
-		Stderr:    stderr,
-		Inputs:    deps.Inputs,
+		Today:  today,
+		Stderr: stderr,
+		Inputs: deps.Inputs,
 	})
 	if err != nil {
 		fmt.Fprintln(stdout, "open-queue: unknown")
-		fmt.Fprintf(stderr, "⚠️ approved queue unreadable — %s\n", err)
+		if errors.Is(err, ErrRowsUnreadable) {
+			fmt.Fprintf(stderr, "⚠️ vault-api rows unreadable — %s\n", err)
+		} else {
+			fmt.Fprintf(stderr, "⚠️ approved queue unreadable — %s\n", err)
+		}
 		return 2
 	}
 	live, target, ok := deps.Inputs.capacity(ctx)
@@ -231,7 +238,7 @@ func parseArgs(argv []string, stdout, stderr io.Writer) (options, int, bool) {
 func parseValueFlag(
 	argv []string, index int, arg string, opts *options, stderr io.Writer,
 ) (int, bool, int) {
-	for _, name := range []string{"--tasks-dir", "--topics-dir", "--goals-dir", "--now", "--vault"} {
+	for _, name := range []string{"--tasks-dir", "--now", "--vault"} {
 		if arg != name && !strings.HasPrefix(arg, name+"=") {
 			continue
 		}
@@ -243,10 +250,6 @@ func parseValueFlag(
 		switch name {
 		case "--tasks-dir":
 			opts.tasksDir, opts.haveTasks = value, true
-		case "--topics-dir":
-			opts.topicsDir = &value
-		case "--goals-dir":
-			opts.goalsDir = &value
 		case "--now":
 			opts.now = &value
 		case "--vault":
@@ -280,8 +283,7 @@ func looksNumeric(text string) bool {
 // printHelp writes the argparse-style help text.
 func printHelp(stdout io.Writer) {
 	fmt.Fprintln(stdout,
-		"usage: open-queue.py [-h] --tasks-dir TASKS_DIR [--topics-dir TOPICS_DIR]\n"+
-			"                     [--goals-dir GOALS_DIR] [--now NOW] [--vault VAULT]\n"+
+		"usage: open-queue.py [-h] --tasks-dir TASKS_DIR [--now NOW] [--vault VAULT]\n"+
 			"                     [--json]")
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout,
@@ -291,12 +293,6 @@ func printHelp(stdout io.Writer) {
 	fmt.Fprintln(stdout, "  -h, --help            show this help message and exit")
 	fmt.Fprintln(stdout, "  --tasks-dir TASKS_DIR")
 	fmt.Fprintln(stdout, "                        the vault's task directory")
-	fmt.Fprintln(stdout, "  --topics-dir TOPICS_DIR")
-	fmt.Fprintln(stdout,
-		"                        the vault's topic directory (default: the '23 Topics' beside --tasks-dir)")
-	fmt.Fprintln(stdout, "  --goals-dir GOALS_DIR")
-	fmt.Fprintln(stdout,
-		"                        the vault's goal directory (default: '24 Goals', else '23 Goals', beside --tasks-dir)")
 	fmt.Fprintln(stdout, "  --now NOW             ISO date or datetime for the defer guard (default: now)")
 	fmt.Fprintln(stdout, "  --vault VAULT         vault name, used to compose each row's ready-to-run action")
 	fmt.Fprintln(stdout, "  --json                emit the selection as JSON")
@@ -486,6 +482,15 @@ func (in Inputs) capacity(ctx context.Context) (int, *int, bool) {
 		return 0, nil, false
 	}
 	return in.Capacity(ctx)
+}
+
+// vaultName resolves the configured vault owning vaultRoot, or an error when no
+// resolver is wired.
+func (in Inputs) vaultName(ctx context.Context, vaultRoot string) (string, error) {
+	if in.VaultName == nil {
+		return "", errors.Errorf(ctx, "vault name resolver not configured")
+	}
+	return in.VaultName(ctx, vaultRoot)
 }
 
 // approved returns the injected approved queue, or an error when none is wired.

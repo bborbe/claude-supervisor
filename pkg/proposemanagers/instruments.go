@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
 
@@ -121,6 +122,10 @@ type runner struct {
 	out    io.Writer
 	errOut io.Writer
 	now    string
+	// rows reads the vault-api row projection the scan consumes.
+	rows VaultRowReader
+	// lister resolves a root's tasks dir to its configured vault-api vault name.
+	lister pkg.VaultLister
 }
 
 // slug builds the branch-prefixed state slug, refusing an unknown branch.
