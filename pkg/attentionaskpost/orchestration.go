@@ -263,6 +263,9 @@ func PostAndReport(
 	mechanism string,
 	out io.Writer,
 ) int {
+	if args.Now.IsZero() {
+		args.Now = time.Now()
+	}
 	expiresAt, err := ExpiresAtOrDefault(args.ExpiresAt, args.Now)
 	if err != nil {
 		if refused, ok := err.(ConfigRefusedError); ok {
@@ -320,8 +323,8 @@ func PostAndReport(
 	}
 	subject, err := SubjectOf(args.SubjectPage)
 	if err != nil {
-		fmt.Fprintf(out, "REFUSED: %s\n", err)
-		return 2
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	body := PostQuestionBody{
 		ProducerID:      producerID,
@@ -350,7 +353,7 @@ func PostAndReport(
 	itemID, _ := item["item_id"].(string)
 	RecordPostedCloser(producerID, args.Closer, args.DedupKey, itemID, args.Now)
 	fmt.Fprintf(out, "ITEM_ID: %s\n", itemID)
-	fmt.Fprintf(out, "POLL: attention-ask poll %s\n", itemID)
+	fmt.Fprintf(out, "POLL: claude-wrapper attention-ask poll %s\n", itemID)
 	return 0
 }
 
@@ -365,6 +368,10 @@ func CmdPost(ctx context.Context, args PostArgs, out io.Writer) int {
 	mechanism := args.Mechanism
 	if mechanism == "" {
 		mechanism = "message"
+	}
+	if mechanism != "message" && mechanism != "ack" {
+		fmt.Fprintf(out, "REFUSED: --mechanism %s is not one of message, ack\n", pythonRepr(mechanism))
+		return 2
 	}
 	if mechanism == "ack" && (len(args.Option) > 0 || args.Recommend != "") {
 		fmt.Fprintln(out, "REFUSED: --mechanism ack asks nothing, so --option and --recommend are not allowed — post the card with no choices, or drop the --mechanism flag to ask a message question.")
@@ -391,7 +398,7 @@ func CmdPost(ctx context.Context, args PostArgs, out io.Writer) int {
 		fmt.Fprintf(out, "REFUSED: %s\n", *paneRefusal)
 		return 2
 	}
-	wideReach := WideReachRefusal(options, ResolveForSession(args.SessionID, ""), true)
+	wideReach := WideReachRefusal(options, ResolveForSession(producerID, ""), true)
 	if wideReach != nil && !args.Force {
 		fmt.Fprintf(out, "REFUSED: %s\n", *wideReach)
 		return 2
