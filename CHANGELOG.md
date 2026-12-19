@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`pkg/regressionsweep` reads frontmatter wikilinks through `VaultAPIPage.WikilinkTargets()` instead of reaching into the page's frontmatter map, so the reader adds no untyped `.Frontmatter` access.** The helper renders the frontmatter map once and extracts every `[[target]]` name; repair-target extraction is unchanged. Change set: `pkg/vaultapi_client.go`, `pkg/regressionsweep/regressionsweep.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
+
 ## v0.562.0
 
 - feat: **port `keeper-census.py`'s CLI to Go (Cluster D slice 6) — `claude-wrapper keeper-census`.** `pkg/keepercensus`: `Run` (`--vault`, `--no-card`, `--leg-file`, `--now`, argparse-shaped usage/errors, exit 0/1/2) and `CLIDeps`/`DefaultCLIDeps`; `main_subcmd_keeper_census.go` registers the subcommand. Parity: `pkg/keepercensus/testdata/cli_golden.jsonl` (10 rows captured from the Python by `pkg/keepercensus/testdata/capture_cli.py` before the port), replayed by `TestCLIParity`. Change set: `pkg/keepercensus/cli.go`, `pkg/keepercensus/cli_test.go`, `main_subcmd_keeper_census.go`, `main_subcmd_keeper_census_test.go`, `pkg/keepercensus/testdata/cli_golden.jsonl`, `pkg/keepercensus/testdata/capture_cli.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
