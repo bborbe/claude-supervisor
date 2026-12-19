@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.555.0
 
 - refactor: **the inbox scan reads the vault-api task rows instead of parsing task pages off disk.** `inbox.Scan` takes a `ctx` and `Rows`/`Body` deps over the task rows (`Parse`, `frontmatterBlock` and `fmRe` deleted) and reads a page body only for a row the scan keeps; `main_subcmd_inbox.go` wires `ListVaultFields` + `Page`. Change set: `pkg/inbox/pure.go`, `pkg/inbox/pure_test.go`, `main_subcmd_inbox.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
