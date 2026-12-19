@@ -92,15 +92,17 @@ func DefaultDeps() Deps {
 		VaultName: func(ctx context.Context, tasksDir string) (string, error) {
 			return pkg.StampCheckVaultForTasksDir(
 				ctx,
-				pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)),
+				pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())),
 				tasksDir,
 			)
 		},
 		ListTasks: func(ctx context.Context, vault string) ([]pkg.VaultAPIRow, error) {
-			return pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL).ListVault(ctx, "task", vault)
+			return pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()).ListVault(ctx, "task", vault)
 		},
-		VaultIndex: fleetboard.VaultIndexFromDiskContext,
-		Colours:    fleetboard.ColourCensus,
+		VaultIndex: func(ctx context.Context, roots []string) *fleetboard.VaultIndex {
+			return fleetboard.VaultIndexFromLiveVaultAPI(ctx, roots)
+		},
+		Colours: fleetboard.ColourCensus,
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())
 		},
