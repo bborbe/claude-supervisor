@@ -470,9 +470,7 @@ func sweep(
 		links := append([]string{}, row.Goals...)
 		links = append(links, row.Topics...)
 		links = append(links, row.BlockedBy...)
-		if row.BlockedByScalar && row.BlockedByRaw != "" {
-			links = append(links, row.BlockedByRaw)
-		}
+		links = append(links, row.BlockedByRaw)
 		pages = append(pages, linkedPage{stem: stem, body: page.Body, links: links, created: created})
 	}
 	if len(flags) == 0 {

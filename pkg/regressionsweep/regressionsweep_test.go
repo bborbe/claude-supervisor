@@ -370,6 +370,23 @@ var _ = Describe("regressionsweep", func() {
 			Expect(errOut.String()).To(ContainSubstring("vault-api unavailable"))
 		})
 
+		It("refuses a bad receipt and reports a vault error before reading the vault-api", func() {
+			var out, errOut bytes.Buffer
+			outPath := filepath.Join(root, "o.json")
+			broken := regressionsweep.Config{
+				Env: func(string) string { return "" }, HomeDir: func() (string, error) { return root, nil },
+				Now:    func() time.Time { return time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC) },
+				Stdout: &out, Stderr: &errOut,
+				VaultAPI: &fixtureVaultAPI{root: vault, vaultName: "vault", rowsErr: pkg.ErrVaultAPIUnavailable},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "other", Path: "/elsewhere"}},
+			}
+			Expect(regressionsweep.Main([]string{"--topic", "T", "--vault", vault, "--round-receipt", filepath.Join(root, "r.json")}, broken)).To(Equal(2))
+			Expect(regressionsweep.Main([]string{"--topic", "T", "--vault", vault, "--out", outPath}, broken)).To(Equal(1))
+			written, err := os.ReadFile(outPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(written)).To(ContainSubstring(`"error"`))
+		})
+
 		It("counts a frontmatter-only wikilink as a repair target", func() {
 			Expect(os.Remove(filepath.Join(tasksDir, "A.md"))).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(tasksDir, "B.md"), []byte(
