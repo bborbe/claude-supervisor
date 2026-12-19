@@ -58,6 +58,7 @@ func TestProbesParity(t *testing.T) {
 		"ask-bin-fallback",
 		"read-live-list",
 		"read-live-invalid-json",
+		"read-live-json-null",
 		"read-live-nonzero-exit",
 		"fleet-session-id",
 		"fleet-session-nonzero",

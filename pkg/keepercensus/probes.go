@@ -209,12 +209,24 @@ func ReadLive(deps Deps) (map[string]map[string]any, bool) {
 	if text == "" {
 		text = "[]"
 	}
-	var records []map[string]any
-	if err := json.Unmarshal([]byte(text), &records); err != nil {
+	var decoded any
+	if err := json.Unmarshal([]byte(text), &decoded); err != nil {
+		return nil, false
+	}
+	// ⚠️ `null` decodes into a nil slice without an error — the Python's
+	// `{r["sessionId"]: r for r in records}` raises on it and the CLI refuses.
+	// A non-list body is a refusal, never an empty registry: an unreadable
+	// registry must not render as a fleet with no live sessions.
+	items, ok := decoded.([]any)
+	if !ok {
 		return nil, false
 	}
 	out := map[string]map[string]any{}
-	for _, record := range records {
+	for _, item := range items {
+		record, ok := item.(map[string]any)
+		if !ok {
+			return nil, false
+		}
 		sid, _ := record["sessionId"].(string)
 		if sid != "" {
 			out[sid] = record

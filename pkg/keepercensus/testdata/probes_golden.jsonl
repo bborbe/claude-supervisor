@@ -4,15 +4,16 @@
 {"file": "", "fn": "legs", "name": "legs-empty-file", "want": {"goal": false, "topic": false, "worker": true}}
 {"file": "[\"--branch\",\"goal\"]\n", "fn": "legs", "name": "legs-quoted-spelling", "want": {"goal": true, "topic": false, "worker": true}}
 {"fn": "legs", "name": "legs-no-files", "want": {"goal": true, "topic": true, "worker": true}}
-{"env": "custom-ask", "fn": "attention_ask_bin", "name": "ask-bin-env-override", "want": "custom-ask"}
+{"env": "  custom-ask  ", "fn": "attention_ask_bin", "name": "ask-bin-env-override", "want": "custom-ask"}
 {"env": "", "fn": "attention_ask_bin", "name": "ask-bin-on-path", "want": "<FOUND>", "which": "found"}
 {"env": "", "fn": "attention_ask_bin", "name": "ask-bin-fallback", "want": "<HOME>/.local/bin/attention-ask", "which": null}
-{"error": false, "fn": "read_live", "name": "read-live-list", "rc": 0, "stdout": "[{\"sessionId\":\"s1\",\"name\":\"A\"},{\"sessionId\":\"s2\",\"name\":\"B\"},{\"name\":\"no-id\"}]", "want": {"s1": {"name": "A", "sessionId": "s1"}, "s2": {"name": "B", "sessionId": "s2"}}}
-{"error": false, "fn": "read_live", "name": "read-live-empty-list", "rc": 0, "stdout": "[]", "want": {}}
-{"error": false, "fn": "read_live", "name": "read-live-empty-stdout", "rc": 0, "stdout": "", "want": {}}
-{"error": false, "fn": "read_live", "name": "read-live-invalid-json", "rc": 0, "stdout": "not json", "want": null}
-{"error": false, "fn": "read_live", "name": "read-live-nonzero-exit", "rc": 1, "stdout": "[{\"sessionId\":\"s1\"}]", "want": null}
-{"error": true, "fn": "read_live", "name": "read-live-oserror", "rc": 0, "stdout": "", "want": null}
+{"error": false, "fn": "read_live", "name": "read-live-list", "raises": null, "rc": 0, "stdout": "[{\"sessionId\":\"s1\",\"name\":\"A\"},{\"sessionId\":\"s2\",\"name\":\"B\"},{\"name\":\"no-id\"}]", "want": {"s1": {"name": "A", "sessionId": "s1"}, "s2": {"name": "B", "sessionId": "s2"}}}
+{"error": false, "fn": "read_live", "name": "read-live-empty-list", "raises": null, "rc": 0, "stdout": "[]", "want": {}}
+{"error": false, "fn": "read_live", "name": "read-live-empty-stdout", "raises": null, "rc": 0, "stdout": "", "want": {}}
+{"error": false, "fn": "read_live", "name": "read-live-invalid-json", "raises": null, "rc": 0, "stdout": "not json", "want": null}
+{"error": false, "fn": "read_live", "name": "read-live-json-null", "raises": "TypeError", "rc": 0, "stdout": "null", "want": null}
+{"error": false, "fn": "read_live", "name": "read-live-nonzero-exit", "raises": null, "rc": 1, "stdout": "[{\"sessionId\":\"s1\"}]", "want": null}
+{"error": true, "fn": "read_live", "name": "read-live-oserror", "raises": null, "rc": 0, "stdout": "", "want": null}
 {"error": false, "fn": "fleet_session", "name": "fleet-session-id", "rc": 0, "stdout": "abc123\n", "want": "abc123"}
 {"error": false, "fn": "fleet_session", "name": "fleet-session-blank", "rc": 0, "stdout": "\n", "want": null}
 {"error": false, "fn": "fleet_session", "name": "fleet-session-nonzero", "rc": 1, "stdout": "abc123\n", "want": null}

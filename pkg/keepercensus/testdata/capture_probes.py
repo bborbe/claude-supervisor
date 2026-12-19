@@ -9,13 +9,12 @@ Run from the repo root, with `scripts/keeper-census.py` still present:
 One JSON object per line: `fn` names the Python function, `name` the case, the
 inputs, and `want` the Python's answer. The subprocess probes (`read_live`,
 `_fleet_session`, `notify`, `cadence`) are captured by stubbing
-`subprocess.run` in-process and recording the argv the Python built beside the
-answer it derived.
+`subprocess.run` in-process; `notify` and `cadence` rows also record the argv
+the Python built beside the answer it derived.
 """
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 
@@ -93,7 +92,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         os.environ["ATTENTION_ASK_BIN"] = "  custom-ask  "
         emit({"fn": "attention_ask_bin", "name": "ask-bin-env-override",
-              "env": "custom-ask", "want": k._attention_ask_bin()})
+              "env": "  custom-ask  ", "want": k._attention_ask_bin()})
         os.environ.pop("ATTENTION_ASK_BIN", None)
         os.environ["PATH"] = tmp
         found = k._attention_ask_bin()
@@ -120,15 +119,20 @@ READ_LIVE_CASES = [
     ("read-live-empty-list", FakeResult(0, "[]")),
     ("read-live-empty-stdout", FakeResult(0, "")),
     ("read-live-invalid-json", FakeResult(0, "not json")),
+    ("read-live-json-null", FakeResult(0, "null")),
     ("read-live-nonzero-exit", FakeResult(1, '[{"sessionId":"s1"}]')),
     ("read-live-oserror", FakeRun(exc=OSError("boom"))),
 ]
 for name, result in READ_LIVE_CASES:
     fake = result if isinstance(result, FakeRun) else FakeRun(result)
-    got = with_fake_run(fake, k.read_live)
+    raised = None
+    try:
+        got = with_fake_run(fake, k.read_live)
+    except Exception as exc:  # noqa: BLE001 — a raise is the Python's refusal answer
+        got, raised = None, type(exc).__name__
     emit({"fn": "read_live", "name": name, "stdout": fake.result.stdout if fake.result else "",
           "rc": fake.result.returncode if fake.result else 0,
-          "error": fake.exc is not None, "want": got})
+          "error": fake.exc is not None, "raises": raised, "want": got})
 
 # --- _fleet_session -------------------------------------------------------
 FLEET_CASES = [
