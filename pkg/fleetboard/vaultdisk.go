@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -18,6 +19,23 @@ import (
 type VaultIndexReader interface {
 	ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error)
 	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
+
+// scopedVaultReader is the optional per-vault list a scoped index read uses so
+// it lists only the wanted vaults; a reader without it falls back to ListAll.
+type scopedVaultReader interface {
+	ListVault(ctx context.Context, kind, vault string) ([]pkg.VaultAPIRow, error)
+}
+
+// sortRows orders rows by vault then path, so a duplicate title resolves the
+// same way every read (the old disk walk sorted paths too).
+func sortVaultRows(rows []pkg.VaultAPIRow) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Vault != rows[j].Vault {
+			return rows[i].Vault < rows[j].Vault
+		}
+		return rows[i].Path < rows[j].Path
+	})
 }
 
 // VaultIndexFromVaultAPI builds the vault index from the vault-api row
@@ -58,18 +76,44 @@ func VaultIndexFromVaultAPI(
 		}
 		return NewVaultIndex(VaultIndexInput{})
 	}
-	topicRows, err := reader.ListAll(ctx, "topic")
+	// A scoped read lists only the wanted vaults when the reader supports it, so
+	// a single-vault index read does not download the whole fleet's rows.
+	readKind := func(kind string) ([]pkg.VaultAPIRow, error) {
+		if roots != nil {
+			if scoped, ok := reader.(scopedVaultReader); ok {
+				var out []pkg.VaultAPIRow
+				names := make([]string, 0, len(wanted))
+				for name := range wanted {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				for _, name := range names {
+					rows, listErr := scoped.ListVault(ctx, kind, name)
+					if listErr != nil {
+						return nil, listErr
+					}
+					out = append(out, rows...)
+				}
+				return out, nil
+			}
+		}
+		return reader.ListAll(ctx, kind)
+	}
+	topicRows, err := readKind("topic")
 	if err != nil {
 		return nil
 	}
-	goalRows, err := reader.ListAll(ctx, "goal")
+	goalRows, err := readKind("goal")
 	if err != nil {
 		return nil
 	}
-	taskRows, err := reader.ListAll(ctx, "task")
+	taskRows, err := readKind("task")
 	if err != nil {
 		return nil
 	}
+	sortVaultRows(topicRows)
+	sortVaultRows(goalRows)
+	sortVaultRows(taskRows)
 
 	var topics, goals, taskTitles []string
 	type topicRef struct {
@@ -222,10 +266,12 @@ func managedByOf(row pkg.VaultAPIRow) string {
 	if value == "" {
 		return ""
 	}
+	// GoalNamesFromRow drops the YAML empty spellings (null, [], ~), so a
+	// placeholder value resolves to no owner instead of a phantom one.
 	if names := pkg.GoalNamesFromRow([]string{value}); len(names) > 0 {
 		return names[0]
 	}
-	return strings.Trim(value, `"'`)
+	return ""
 }
 
 // trimAll trims every link.
