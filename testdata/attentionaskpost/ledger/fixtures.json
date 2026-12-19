@@ -1,0 +1,50 @@
+[
+  {
+    "call": "record_asked(\"p1\", \"dedup-1\", \"mgr-1\", 900)",
+    "name": "record-asked-roundtrip",
+    "value": {
+      "read": {
+        "questions": {
+          "dedup-1": {
+            "asked_at": 1800000000.0,
+            "manager_session_id": "mgr-1",
+            "round_seconds": 900
+          }
+        }
+      },
+      "written": true
+    }
+  },
+  {
+    "call": "record_posted_closer(\"prod-1\", \"pick — a\", \"dedup-1\", item_id=\"item-1\")",
+    "name": "record-posted-closer-both-keys",
+    "value": {
+      "producer": {
+        "closer": "pick — a",
+        "dedup_key": "dedup-1",
+        "item_id": "item-1",
+        "ts": 1800000000.0
+      },
+      "session": {
+        "closer": "pick — a",
+        "dedup_key": "dedup-1",
+        "item_id": "item-1",
+        "ts": 1800000000.0
+      }
+    }
+  },
+  {
+    "call": "record_posted_closer(\"prod-1\", \"\", \"dedup-2\")",
+    "name": "record-posted-closer-empty-closer",
+    "value": {
+      "noop": true
+    }
+  },
+  {
+    "call": "fetch_item(\"abc\") against http://127.0.0.1:9",
+    "name": "fetch-item-dead-store",
+    "value": {
+      "error": "URLError"
+    }
+  }
+]
