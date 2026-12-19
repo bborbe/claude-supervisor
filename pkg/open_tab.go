@@ -34,9 +34,6 @@ func openModeSourceOr(source string) string {
 	return OpenModeSource
 }
 
-// openPython is the interpreter the open endpoint's scripts run under.
-const openPython = "python3"
-
 // The ready-gated waits before a manager's start commands. The second goal
 // command waits longer because the first one runs a planning turn.
 const (
