@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: port `attention-ask post`'s transport stage to Go (slice 3 of 6) — store item id, keeper tag, headers, CA bundle/TLS fallback, transport-failure reporting, manager delivery in-process via `pkg/delivermessage`, refusal routing, carrier read/write, and the slice-3 parity fixtures
+- perf: **cut steady-state CPU in the declared-wait reader.** `declaredwait.Reader` caches each event log's time-independent wait candidate by path and re-reads only when its size or mtime moves (the verdict is recomputed from the caller's clock; freshness bound: one stat per log per call) — the census was reading 4 036 logs / 197 MB every 60 s (4.29 s of a 300 s live CPU profile, 16.9 %). Change set: `pkg/declaredwait/reader.go`, `pkg/declaredwait/reader_cache_test.go`, `pkg/declaredwait/declaredwait.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
 
 ## v0.556.0
 
