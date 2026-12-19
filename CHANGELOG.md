@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - refactor: **`flag-provenance --file` and `standdown-order --file` resolve the page's typed vault-api row by path instead of parsing its frontmatter block off disk.** `VaultRowByFile` (vault via `VaultForPath`, row by vault-relative path or title) feeds the new row-keyed predicates (`FlagSetRow`, `FlagAdmitsRow`, `FlagRefusalRow`, `IsApprovedRow`, `ApprovalInstantRow`, `IsStoppedRow`, `GoalNamesFromRow`); `readFrontmatterBlock`/`deref` are deleted and an outage fails closed (exit 1). Change set: `pkg/flagprovenance_row.go`, `pkg/vaultapi_row_file.go`, `main_subcmd_flag_provenance.go`, `main_subcmd_standdown_order.go`, their tests, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
+## v0.549.2
+
+- test: **`pkg/managerpredispatch` gains the Go false-skip negatives for the actionable-set gate.** Three specs pin that a `blocked_by` blocker completing, a new `ready-to-start` row appearing, and a `defer_date` crossing into the past each returns `NOT-FROZEN` on `--predicate` and `CHANGE actionable set differs` on `--check` — the blocker-completion class had no Go successor after the Python test suite was deleted. Change set: `pkg/managerpredispatch/actionable_negative_test.go`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
+
 ## v0.549.1
 
 - perf: **`sweepgate.IsOpenGate` short-circuits the answered / non-gate kind checks before converting a feed record to the who-needs-me record shape.** The eager `wnmRecord` conversion ran `wnmDetail`'s closer parsing and whitespace normalisation on every record, including the ~90k idle and answered rows in the event-log fold whose detail no branch reads; the early return mirrors the first check of `wnmsurface.IsOpenGate` and leaves every verdict unchanged. Change set: `pkg/sweepgate/liveness.go`, `pkg/sweepgate/liveness_test.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
