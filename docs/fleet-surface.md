@@ -1260,7 +1260,7 @@ the split below. A surface that needs either half points here instead of restati
 
 | Surface | File | Reads `flag`? | Reads `flag_set_by`? |
 |---|---|---|---|
-| **Open** — `/supervisor:open --flagged` | `commands/open.md` § Step B, `scripts/flagged-rows.py` | yes — selects | **yes, at every tier** — only `OPENING_ACTORS` (`operator`, `legacy`) open; an agent-set or absent setter is `REFUSED` with `agent-set-flag`. The decision is `scripts/flag_provenance.py` `flag_admits()`, and every open path routes through it |
+| **Open** — `/supervisor:open --flagged` | `commands/open.md` § Step B, `claude-wrapper flagged-rows` | yes — selects | **yes, at every tier** — only `OPENING_ACTORS` (`operator`, `legacy`) open; an agent-set or absent setter is `REFUSED` with `agent-set-flag`. The decision is `scripts/flag_provenance.py` `flag_admits()`, and every open path routes through it |
 | **Operator-named marker** — the cap exemption | `bborbe/claude-wrapper` `docs/open-endpoint.md` | yes | **yes** — `operator_named` needs the pair, `flag` true **and** an opening actor |
 | **Spawn** — a manager's `To open` rows | `commands/steps/goal-spawn.md` | yes — not a parked marker | **yes** — the selection routes through the shared predicate |
 | **Topic opens** | `pkg/open_tab.go` `runTopicCeiling` (in-process since 2026-12-10); the wrapper's keep-alive tick (topic branch) | yes | **yes** — the ceiling checks `page_type: topic`, the keeper's `flagged()` delegates to the shared predicate. The goal branch is retired (a goal manager is kept alive by its own round), so there is no `--goal` keep-alive path — and no keeper opens a goal manager |
