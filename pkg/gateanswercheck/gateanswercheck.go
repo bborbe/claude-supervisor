@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -91,10 +92,20 @@ func LedgerDir() string {
 	return defaultDir
 }
 
-// mustHomeDir is the home directory, or "" when it cannot be read.
+// unavailableHome is the absolute placeholder used when no home directory can be resolved;
+// it is never writable, so ledger operations fail closed instead of landing in the cwd.
+const unavailableHome = "/nonexistent-home"
+
+// mustHomeDir is the home directory, falling back to the passwd entry when $HOME is unset
+// (Python's expanduser behaviour), and an unwritable absolute placeholder when both fail.
 func mustHomeDir() string {
-	home, _ := os.UserHomeDir()
-	return home
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
+	}
+	if current, err := user.Current(); err == nil && current.HomeDir != "" {
+		return current.HomeDir
+	}
+	return unavailableHome
 }
 
 // LedgerPath is one manager's ledger. A session id that is not a UUID is refused, so the
@@ -106,6 +117,9 @@ func LedgerPath(selfID, root string) (string, error) {
 	dir := root
 	if dir == "" {
 		dir = LedgerDir()
+	}
+	if dir == unavailableHome || strings.HasPrefix(dir, unavailableHome+string(filepath.Separator)) {
+		return "", fmt.Errorf("home directory unavailable — refusing a relative ledger path")
 	}
 	return filepath.Join(dir, selfID+".json"), nil
 }

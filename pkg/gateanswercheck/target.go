@@ -38,8 +38,8 @@ func WriteTargetRefusal(tool string, input map[string]any, cwd string) string {
 	if cwd == "" {
 		return "worker cwd unknown — the write target cannot be confined"
 	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
+	home := mustHomeDir()
+	if home == unavailableHome {
 		return "write target unreadable — home directory unavailable"
 	}
 	target := expandHome(strings.TrimSpace(path), home)

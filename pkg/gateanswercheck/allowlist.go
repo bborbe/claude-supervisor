@@ -13,8 +13,7 @@ import (
 )
 
 func homeDir() string {
-	home, _ := os.UserHomeDir()
-	return home
+	return mustHomeDir()
 }
 
 func loadAllowlist() []permissiontier.AllowlistEntry {
