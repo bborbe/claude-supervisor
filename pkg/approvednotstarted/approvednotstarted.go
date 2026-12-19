@@ -28,6 +28,7 @@ import (
 
 	libtime "github.com/bborbe/time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
 
@@ -61,6 +62,16 @@ type Deps struct {
 	LiveRegistry func(ctx context.Context, registryDir, heartbeatDir string, now time.Time) (fleetboard.Registry, bool)
 	// LoadClaims returns the claim ledger for tasksDir, or ok=false when unreadable.
 	LoadClaims func(tasksDir string) (map[string]any, bool)
+	// VaultName resolves the REGISTERED vault name for the tasks directory.
+	//
+	// The name is not the directory basename: a vault's on-disk directory name
+	// routinely differs from its registered name (`Personal` on disk,
+	// `private-personal` in config), and vault-api filters rows by the registered
+	// name — a basename lookup silently returns zero rows or errors.
+	VaultName func(ctx context.Context, tasksDir string) (string, error)
+	// ListTasks returns the vault's task rows from vault-api. An outage is an
+	// error, never an empty slice.
+	ListTasks func(ctx context.Context, vault string) ([]pkg.VaultAPIRow, error)
 	// VaultIndex scopes the index to the given vault roots.
 	VaultIndex func(ctx context.Context, roots []string) *fleetboard.VaultIndex
 	// Colours returns the colour census.
@@ -78,8 +89,18 @@ func DefaultDeps() Deps {
 		Stderr:       os.Stderr,
 		LiveRegistry: ReadLiveRegistry,
 		LoadClaims:   loadClaims,
-		VaultIndex:   fleetboard.VaultIndexFromDiskContext,
-		Colours:      fleetboard.ColourCensus,
+		VaultName: func(ctx context.Context, tasksDir string) (string, error) {
+			return pkg.StampCheckVaultForTasksDir(
+				ctx,
+				pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)),
+				tasksDir,
+			)
+		},
+		ListTasks: func(ctx context.Context, vault string) ([]pkg.VaultAPIRow, error) {
+			return pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL).ListVault(ctx, "task", vault)
+		},
+		VaultIndex: fleetboard.VaultIndexFromDiskContext,
+		Colours:    fleetboard.ColourCensus,
 		LoopSlugs: func() map[string]bool {
 			return fleetboard.LoopSlugs(fleetboard.SweepGateDir())
 		},
@@ -151,11 +172,22 @@ func Main(argv []string, deps Deps) int {
 		fmt.Fprintln(stderr, "❌ vault index could not be built")
 		return 1
 	}
+	vault, vaultErr := deps.VaultName(ctx, opts.tasksDir)
+	if vaultErr != nil {
+		fmt.Fprintf(stderr, "❌ cannot resolve vault for tasks dir %s: %v\n", opts.tasksDir, vaultErr)
+		return 1
+	}
+	apiRows, listErr := deps.ListTasks(ctx, vault)
+	if listErr != nil {
+		fmt.Fprintf(stderr, "❌ cannot read tasks: %v\n", listErr)
+		return 1
+	}
 	liveIDs := map[string]bool{}
 	for sid := range registry {
 		liveIDs[strings.ToLower(sid)] = true
 	}
 	rows, collectErr := collect(collectOptions{
+		rows:     apiRows,
 		tasksDir: opts.tasksDir,
 		liveIDs:  liveIDs,
 		now:      now,
@@ -168,11 +200,11 @@ func Main(argv []string, deps Deps) int {
 		cache:    map[string]string{},
 	})
 	if collectErr != nil {
-		fmt.Fprintf(stderr, "❌ cannot read tasks dir: %s\n", opts.tasksDir)
+		fmt.Fprintf(stderr, "❌ cannot read tasks: %v\n", collectErr)
 		return 1
 	}
 	if opts.cohort != "" {
-		result, errText := cohortRead(rows, opts.cohort, claims, claimsOK, opts.tasksDir)
+		result, errText := cohortRead(rows, opts.cohort, claims, claimsOK, apiRows)
 		if errText != "" {
 			fmt.Fprintf(stderr, "❌ %s\n", errText)
 			return 1
@@ -403,7 +435,7 @@ type cohortResult struct {
 
 // cohortRead is SC3's cohort read over the pinned task_identifier set.
 func cohortRead(
-	rows []Row, cohortPath string, claims map[string]any, claimsOK bool, tasksDir string,
+	rows []Row, cohortPath string, claims map[string]any, claimsOK bool, apiRows []pkg.VaultAPIRow,
 ) (cohortResult, string) {
 	raw, err := os.ReadFile(cohortPath)
 	if err != nil {
@@ -450,7 +482,7 @@ func cohortRead(
 		}
 		byID[ident] = item
 	}
-	names := identifiersByName(tasksDir)
+	names := identifiersByName(apiRows)
 	live := map[string]Row{}
 	for _, row := range rows {
 		if row.TaskIdentifier != nil && *row.TaskIdentifier != "" {

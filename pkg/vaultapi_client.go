@@ -334,6 +334,12 @@ type VaultAPIRow struct {
 	// vault-api serves it typed on GoalItem and TopicItem; a task row carries no
 	// such field, so callers project it only for those two kinds.
 	ManagerLauncher string `json:"manager_launcher,omitempty"`
+	// Assignee and ManagerAtApproval are the two task-page fields the
+	// approved-not-started scan reads. vault-api serves them typed on TaskItem as
+	// strings, so the scan reads them off the row instead of parsing the page.
+	// FlagSetAt (declared above) is the third.
+	Assignee          string `json:"assignee"`
+	ManagerAtApproval string `json:"manager_at_approval,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
