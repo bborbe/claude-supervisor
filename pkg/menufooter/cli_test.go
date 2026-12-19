@@ -63,6 +63,7 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 
 	It("exits 0 with an empty sweep when a valid fleet has zero manager panes", func() {
 		deps := menufooter.MainDeps{
+			Context:     context.Background(),
 			PaneList:    func() (map[string]string, string) { return map[string]string{}, "" },
 			ReadPane:    func(string) ([]string, bool) { return nil, true },
 			Index:       func(context.Context) *fleetboard.VaultIndex { return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{}) },
@@ -106,6 +107,7 @@ var _ = Describe("manager-menu-footer CLI parity", func() {
 			Topics: []string{"Foo Topic"}, Goals: []string{"Bar Goal"},
 		})
 		deps := menufooter.MainDeps{
+			Context: context.Background(),
 			PaneList: func() (map[string]string, string) {
 				return map[string]string{
 					"101": "Foo Topic Manager", "102": "Bar Goal Manager",
