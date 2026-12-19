@@ -700,9 +700,11 @@ func quoteArgvSegment(tokens []string) string {
 
 func xargsCommandIndex(argv []string) (int, bool) {
 	shortOperand := "nLIPdEsa"
+	shortOptional := "eil"
+	shortBool := "0prtx"
 	longOperand := map[string]bool{
 		"--max-args": true, "--max-procs": true, "--delimiter": true,
-		"--max-chars": true, "--arg-file": true,
+		"--max-chars": true, "--arg-file": true, "--process-slot-var": true,
 	}
 	longOptional := map[string]bool{"--max-lines": true, "--replace": true, "--eof": true}
 	longBool := map[string]bool{
@@ -742,7 +744,8 @@ func xargsCommandIndex(argv []string) (int, bool) {
 		if strings.HasPrefix(arg, "-") && arg != "-" {
 			body := arg[1:]
 			for j := 0; j < len(body); j++ {
-				if strings.ContainsRune(shortOperand, rune(body[j])) {
+				ch := body[j]
+				if strings.ContainsRune(shortOperand, rune(ch)) {
 					if j == len(body)-1 {
 						if i+1 >= len(argv) {
 							return -1, true
@@ -751,6 +754,13 @@ func xargsCommandIndex(argv []string) (int, bool) {
 					}
 					break
 				}
+				if strings.ContainsRune(shortOptional, rune(ch)) {
+					break
+				}
+				if strings.ContainsRune(shortBool, rune(ch)) {
+					continue
+				}
+				return -1, true
 			}
 			continue
 		}
@@ -789,6 +799,9 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		}
 		if idx < 0 {
 			return false
+		}
+		if argv[idx] == "" || strings.HasPrefix(argv[idx], "-") {
+			return true
 		}
 		if depth > 8 {
 			return true
