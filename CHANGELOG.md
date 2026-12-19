@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- perf: **`fleetsessions.listPageFiles` reads page-directory metadata in bulk on darwin.** The task-index walk stat'ed every page one by one — `os.Stat` was 0.86 s of a 120 s live CPU profile, the largest single `os.Stat` caller in the daemon (the answer-tier probe and sweep-gate tick both rebuild the index via `TaskIndexCache.Index`). `bulkListPageDir` uses `getattrlistbulk` (one syscall per buffer instead of one stat per file) for regular files; symlinked and other non-regular entries still resolve with `os.Stat` so a changed symlink target moves the fingerprint as before. The per-entry `os.ReadDir`+`Info` path remains the non-darwin and fail-soft fallback. Change set: `pkg/fleetsessions/fleetsessions.go`, `pkg/fleetsessions/pagefiles_scan_darwin.go`, `pkg/fleetsessions/pagefiles_scan_other.go`, `pkg/fleetsessions/fleetsessions_test.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
 - feat: port `attention-ask post`'s transport stage to Go (slice 3 of 6) — store item id, keeper tag, headers, CA bundle/TLS fallback, transport-failure reporting, manager delivery in-process via `pkg/delivermessage`, refusal routing, carrier read/write, and the slice-3 parity fixtures
 
 ## v0.556.2
