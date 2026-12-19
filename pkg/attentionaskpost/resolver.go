@@ -73,3 +73,17 @@ func resultOf(result decisionresolve.Result) ResolverResult {
 	}
 	return out
 }
+
+// itoa renders a non-negative int as decimal text — the transport's carrier
+// temp-file name needs a pid suffix without importing strconv.
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	digits := ""
+	for n > 0 {
+		digits = string(rune('0'+n%10)) + digits
+		n /= 10
+	}
+	return digits
+}
