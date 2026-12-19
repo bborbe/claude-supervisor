@@ -8,11 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- refactor: **the inbox scan reads the vault-api task rows instead of parsing task pages off disk.** `inbox.Scan` takes a `ctx` and `Rows`/`Body` deps over the task rows (`Parse`, `frontmatterBlock` and `fmRe` deleted) and reads a page body only for a row the scan keeps; `main_subcmd_inbox.go` wires `ListVaultFields` + `Page`. Change set: `pkg/inbox/pure.go`, `pkg/inbox/pure_test.go`, `main_subcmd_inbox.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
+
 ## v0.553.0
 
 - refactor: **the fleet board's vault index reads from the vault-api row projection instead of parsing pages off disk.** `VaultIndexFromVaultAPI`/`VaultIndexFromLiveVaultAPI` replace `VaultIndexFromDisk`/`VaultIndexFromDiskContext` (titles, `goals`/`managed_by` and topic members from the row projection and `/content`), `fleetboard.Frontmatter`/`FrontmatterLinks` and `readTaskHead` are deleted, and callers (`defaultsources`, `answertier`, `main_subcmd_answer_tier`, `main_subcmd_manager_menu_footer`) and their fixture vaults move to the row reader. Change set: `pkg/fleetboard/vaultdisk.go`, `pkg/fleetboard/vault.go`, `pkg/fleetboard/defaultsources.go`, `pkg/fleetboard/vault_test.go`, `pkg/answertier/`, `main_subcmd_answer_tier.go`, `main_subcmd_manager_menu_footer.go`, `pkg/approvednotstarted/`, `pkg/managerfor/`, `main_subcmd_escalation_manager_test.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
-
-- refactor: **the inbox scan reads the vault-api task rows instead of parsing task pages off disk.** `inbox.Scan` takes a `ctx` and `Rows`/`Body` deps over the task rows (`Parse`, `frontmatterBlock` and `fmRe` deleted) and reads a page body only for a row the scan keeps; `main_subcmd_inbox.go` wires `ListVaultFields` + `Page`. Change set: `pkg/inbox/pure.go`, `pkg/inbox/pure_test.go`, `main_subcmd_inbox.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
 ## v0.552.1
 
