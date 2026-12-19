@@ -5,7 +5,10 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/bborbe/claude-supervisor/pkg/transportreadcheck"
 )
@@ -15,6 +18,8 @@ import (
 // Ported from `scripts/transport-read-check.py`: same arguments, stdout and exit codes.
 func init() {
 	registerSubcommand("transport-read-check", func(argv []string) int {
-		return transportreadcheck.Main(os.Stdout, argv)
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer cancel()
+		return transportreadcheck.Main(ctx, os.Stdout, argv)
 	})
 }

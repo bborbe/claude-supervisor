@@ -89,6 +89,11 @@ func probeWnmsurfacePanes(ctx context.Context) (any, bool) {
 	}
 	out := make(map[string]string, len(panes))
 	for id, pane := range panes {
+		select {
+		case <-ctx.Done():
+			return nil, true
+		default:
+		}
 		out[id] = pane.Title
 	}
 	return out, false
@@ -101,6 +106,11 @@ func probeNotifygatePanes(ctx context.Context) (any, bool) {
 	}
 	out := make([]string, 0, len(panes))
 	for _, pane := range panes {
+		select {
+		case <-ctx.Done():
+			return nil, true
+		default:
+		}
 		out = append(out, fmt.Sprint(pane.PaneID))
 	}
 	return out, false
@@ -121,6 +131,11 @@ func probeSweepgatePanes(ctx context.Context) (any, bool) {
 	}
 	out := make(map[string]string, len(panes))
 	for id, pane := range panes {
+		select {
+		case <-ctx.Done():
+			return nil, true
+		default:
+		}
 		out[id] = pane.Title
 	}
 	return out, false
@@ -143,6 +158,11 @@ func Check(ctx context.Context) (checked int, failures []Failure) {
 	}
 
 	for _, site := range Sites() {
+		select {
+		case <-ctx.Done():
+			return checked, failures
+		default:
+		}
 		broken, failed := site.Probe(ctx, Broken)
 		expect(
 			site.Name+" broken",
@@ -203,6 +223,11 @@ type CaptureRow struct {
 func Capture(ctx context.Context) []CaptureRow {
 	rows := make([]CaptureRow, 0, len(Sites()))
 	for _, site := range Sites() {
+		select {
+		case <-ctx.Done():
+			return rows
+		default:
+		}
 		broken, _ := site.Probe(ctx, Broken)
 		empty, _ := site.Probe(ctx, HealthyEmpty)
 		content, _ := site.Probe(ctx, HealthyContent)
@@ -256,7 +281,7 @@ func viaWeztermStub(probe func(ctx context.Context) (any, bool)) func(context.Co
 			body = fmt.Sprintf("printf '%%s' '%s'\n", weztermListing[state])
 		}
 		script := "#!/bin/sh\n" + body
-		if writeErr := os.WriteFile(filepath.Join(dir, "wezterm"), []byte(script), 0o700); writeErr != nil {
+		if writeErr := os.WriteFile(filepath.Join(dir, "wezterm"), []byte(script), 0o700); writeErr != nil { //nolint:gosec // the stub must be executable for exec.LookPath to pick it up
 			return nil, true
 		}
 		previous, had := os.LookupEnv("PATH")
