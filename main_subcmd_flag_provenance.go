@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -72,13 +73,25 @@ func runFlagProvenance(argv []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	block := readFrontmatterBlock(*file)
-	result := flagProvenanceResult{
-		FlagSet:         pkg.FlagSet(deref(block), *kind),
-		Admits:          pkg.FlagAdmits(deref(block), *kind),
-		Approved:        pkg.IsApproved(block, *kind),
-		Refusal:         pkg.FlagRefusal(block, *kind),
-		ApprovalInstant: pkg.ApprovalInstant(block, *kind),
+	row, found, rowErr := flagProvenanceRow(*kind, *file)
+	if rowErr != nil {
+		fmt.Fprintf(errOut, "flag-provenance: %v\n", rowErr)
+		return 1
+	}
+	var result flagProvenanceResult
+	if !found {
+		// The page did not resolve to a vault-api row — the same answer an
+		// unreadable file gave: every predicate false and the refusal names it.
+		refusal := "unreadable page"
+		result = flagProvenanceResult{Refusal: &refusal}
+	} else {
+		result = flagProvenanceResult{
+			FlagSet:         pkg.FlagSetRow(row),
+			Admits:          pkg.FlagAdmitsRow(row),
+			Approved:        pkg.IsApprovedRow(row),
+			Refusal:         pkg.FlagRefusalRow(row),
+			ApprovalInstant: pkg.ApprovalInstantRow(row),
+		}
 	}
 
 	if *asJSON {
@@ -167,24 +180,11 @@ func runFlagProvenanceBatch(in io.Reader, out, errOut io.Writer) int {
 	return 0
 }
 
-// readFrontmatterBlock returns the page's frontmatter block, or nil when the file
-// cannot be read. The nil/"" distinction is the Python's: nil is `unreadable
-// page`, "" is `read, but no frontmatter` — and only the first is a refusal.
-func readFrontmatterBlock(path string) *string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	block := pkg.FlaggedFrontmatter(string(raw))
-	return &block
-}
-
-// deref is the value form the string-taking predicates need. An unreadable page
-// passes "" — `FlagSet`/`FlagAdmits` answer false either way, and the refusal
-// reason, which is the answer that distinguishes the two, comes from `FlagRefusal`.
-func deref(block *string) string {
-	if block == nil {
-		return ""
-	}
-	return *block
+// flagProvenanceRow resolves the page's typed vault-api row from its filesystem
+// path. found=false is the `unreadable page` answer; an error is an index outage
+// and fails closed (exit 1), never an empty verdict.
+func flagProvenanceRow(kind, path string) (pkg.VaultAPIRow, bool, error) {
+	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+	lister := pkg.NewVaultAPILister(client)
+	return pkg.VaultRowByFile(context.Background(), client, lister, kind, path)
 }
