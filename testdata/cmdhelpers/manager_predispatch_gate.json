@@ -1431,7 +1431,7 @@
       },
       "dirs": [],
       "mtimes": {},
-      "stdout": "NOT-FROZEN — the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership); defer moved for 'Beta Task' (defer_date '\"2000-01-01\"', now <ISO>)\n",
+      "stdout": "NOT-FROZEN — the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership); defer moved for 'Beta Task' (defer_date '2000-01-01T00:00:00Z', now <ISO>)\n",
       "stderr": "",
       "exit": 1,
       "after": {

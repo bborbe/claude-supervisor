@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 func TestContentKeyIgnoresExcludedFields(t *testing.T) {
@@ -45,20 +47,24 @@ func TestContentKeyIgnoresExcludedFields(t *testing.T) {
 	}
 }
 
-func TestDeclaredMembersKeepsH3InsideGoals(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "Topic.md")
-	content := "---\npage_type: topic\n---\n\n## Goals\n\n- [[Goal One]]\n### Phase 1\n- [[Goal Two]]\n## Other\n- [[Not A Member]]\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
+func TestResolveSubjectReadsTopicMembersFromPage(t *testing.T) {
+	vault := filepath.Join(t.TempDir(), "vault")
+	fake := &staticVaultAPI{
+		rows: map[string][]pkg.VaultAPIRow{
+			"goal":  {{Title: "Goal One", Path: "24 Goals/Goal One.md"}},
+			"topic": {{ID: "Topic One", Title: "Topic One", Path: "23 Topics/Topic One.md", PageType: "topic"}},
+		},
+		pages: map[string]pkg.VaultAPIPage{
+			"Topic One": {Body: "## Goals\n- [[Goal One]]\n- [[Goal Two]]\n", Members: []string{"Goal One", "Goal Two"}},
+		},
 	}
-	members, err := declaredMembers(path)
+	wireVaultAPI(t, fake)
+	branch, members, err := resolveSubject(context.Background(), vault, "Topic One")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Join(members, ",")
-	if got != "Goal One,Goal Two" {
-		t.Fatalf("members = %q", got)
+	if branch != "topic" || strings.Join(members, ",") != "Goal One,Goal Two" {
+		t.Fatalf("branch=%q members=%v", branch, members)
 	}
 }
 
@@ -145,27 +151,24 @@ func TestVaultRootErrorShapes(t *testing.T) {
 
 func TestResolveSubjectShapes(t *testing.T) {
 	ctx := context.Background()
-	vault := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(vault, "24 Goals"), 0o750); err != nil {
-		t.Fatal(err)
+	vault := filepath.Join(t.TempDir(), "vault")
+	fake := &staticVaultAPI{
+		rows: map[string][]pkg.VaultAPIRow{
+			"goal": {
+				{ID: "Goal One", Title: "Goal One", Path: "24 Goals/Goal One.md"},
+				{ID: "Both", Title: "Both", Path: "24 Goals/Both.md"},
+			},
+			"topic": {
+				{ID: "Topic One", Title: "Topic One", Path: "23 Topics/Topic One.md", PageType: "topic"},
+				{ID: "Both", Title: "Both", Path: "23 Topics/Both.md", PageType: "topic"},
+			},
+		},
+		pages: map[string]pkg.VaultAPIPage{
+			"Topic One": {Body: "## Goals\n- [[Goal One]]\n", Members: []string{"Goal One"}},
+			"Both":      {Body: "## Goals\n- [[X]]\n", Members: []string{"X"}},
+		},
 	}
-	if err := os.MkdirAll(filepath.Join(vault, "23 Topics"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vault, "24 Goals", "Goal One.md"), []byte("---\n---\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vault, "23 Topics", "Topic One.md"),
-		[]byte("---\npage_type: topic\n---\n## Goals\n- [[Goal One]]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vault, "23 Topics", "Both.md"),
-		[]byte("---\npage_type: topic\n---\n## Goals\n- [[X]]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(vault, "24 Goals", "Both.md"), []byte("---\n---\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	wireVaultAPI(t, fake)
 	branch, members, err := resolveSubject(ctx, vault, "Goal One")
 	if err != nil || branch != "goal" || len(members) != 1 || members[0] != "Goal One" {
 		t.Fatalf("goal: %q %v %v", branch, members, err)
