@@ -306,6 +306,7 @@ func (r *runner) resolveRootVaults(roots []root) ([]root, bool) {
 			return nil, false
 		}
 		item.Name = vault.Name
+		item.VaultPath = vault.Path
 		out = append(out, item)
 	}
 	return out, true
