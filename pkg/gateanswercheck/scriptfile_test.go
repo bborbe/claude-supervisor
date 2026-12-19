@@ -142,6 +142,32 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				". /tmp/x.sh",
 				"command eval 'sh x'",
 				"builtin source /tmp/x.sh",
+				"fc",
+				"fc -s",
+				"fc -e sh",
+				"hash -p /tmp/x sh",
+				"enable -f /tmp/x.so x",
+				"emulate sh -c 'sh x'",
+				"autoload x",
+				"vared x",
+				"alias sh=/tmp/x",
+				"=sh -c 'x'",
+				"noglob sh x",
+				"nocorrect sh x",
+			)
+		})
+
+		ginkgo.It("on unquoted glob expansion", func() {
+			expectScript(nil,
+				"sh* -c 'x'",
+				"?h -c 'x'",
+				"s[h] -c 'x'",
+				"ba?h x",
+				"[s]h x",
+				"/bin/s? -c 'x'",
+				"find . -name '*.go'",
+				"git log --grep='foo*'",
+				"xargs sh*",
 			)
 		})
 
@@ -182,6 +208,21 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				"env -a name sh x",
 				"env -P rel sh x",
 				"env -i -a name sh x",
+				"PS1='$(sh x)' true",
+				"PROMPT_COMMAND='sh x' true",
+				"LUA_INIT='sh x' true",
+				"R_PROFILE=/tmp/x.R true",
+				"EXINIT=':!sh' vim",
+				"TAR_OPTIONS='--checkpoint-action=exec=sh' tar x",
+				"RSYNC_RSH=/tmp/x rsync a b",
+				"LD_DEBUG=help ls",
+				"DYLD_FALLBACK_LIBRARY_PATH=/tmp ls",
+				"JAVA_TOOL_OPTIONS=-javaagent:/tmp/x.jar java -version",
+				"KUBE_EDITOR=/tmp/x kubectl edit x",
+				"MANPAGER=sh man ls",
+				"PERL5LIB=/tmp true",
+				"RUBYLIB=/tmp true",
+				"NODE_PATH=/tmp true",
 				"timeout 5 sh /tmp/x.sh",
 				"nohup sh x.sh",
 				"command sh x",
@@ -219,6 +260,7 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 				"./x.sh",
 				"~/bin/x",
 				"/usr/local/bin/tool",
+				"/usr/bin/definitely-missing-binary",
 			)
 		})
 
@@ -241,7 +283,7 @@ var _ = ginkgo.Describe("RunsScriptFile", func() {
 
 	ginkgo.Describe("allows", func() {
 		ginkgo.It("plain commands", func() {
-			expectPlain(nil, "ls -la /tmp", "cat file", "git status", "/usr/bin/true")
+			expectPlain(nil, "ls -la /tmp", "cat file", "git status", "/usr/bin/true", "[ -f /tmp/x ]", "test -f /tmp/x")
 		})
 
 		ginkgo.It("plain git commands", func() {

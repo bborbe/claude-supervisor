@@ -23,6 +23,7 @@ var (
 var wrapperWords = map[string]bool{
 	"env": true, "time": true, "nohup": true, "exec": true, "nice": true,
 	"command": true, "builtin": true, "stdbuf": true, "setsid": true, "timeout": true,
+	"noglob": true, "nocorrect": true,
 }
 var extendedWrappers = map[string]bool{
 	"caffeinate": true, "flock": true, "taskset": true, "ionice": true, "chrt": true,
@@ -55,6 +56,7 @@ func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
 	return runsScriptFileDepth(cmd, entries, 0)
 }
 
+//nolint:gocognit // one segment loop over lexer output; splitting would scatter the fail-closed checks
 func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if depth > 8 {
 		return true
@@ -126,17 +128,26 @@ func dangerousEnvAssignment(token string) bool {
 		return false
 	}
 	switch strings.ToUpper(key) {
-	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "GLOBIGNORE",
+	case "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS0", "PS1", "PS2", "PS3", "PS4",
+		"PROMPT_COMMAND", "BASH_LOADABLES_PATH", "GLOBIGNORE",
 		"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
-		"DYLD_FRAMEWORK_PATH", "PATH", "NODE_OPTIONS", "PERL5OPT", "RUBYOPT",
-		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "EDITOR", "VISUAL", "GOFLAGS",
-		"MAKEFLAGS", "MFLAGS", "LESSOPEN", "LESSCLOSE", "PAGER", "BROWSER",
-		"ZDOTDIR", "XDG_CONFIG_HOME", "SSH_ASKPASS", "HOME":
+		"DYLD_FRAMEWORK_PATH", "PATH", "NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE",
+		"PERL5OPT", "PERL5LIB", "PERLLIB", "PERL5DB", "RUBYOPT", "RUBYLIB",
+		"PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PYTHONBREAKPOINT", "PYTHONINSPECT",
+		"EDITOR", "VISUAL", "GOFLAGS", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS",
+		"LESSOPEN", "LESSCLOSE", "PAGER", "MANPAGER", "SYSTEMD_PAGER", "GH_PAGER", "BROWSER",
+		"ZDOTDIR", "XDG_CONFIG_HOME", "SSH_ASKPASS", "SUDO_ASKPASS", "SUDO_EDITOR", "KUBE_EDITOR",
+		"HOME", "EXINIT", "VIMINIT", "GVIMINIT", "TAR_OPTIONS", "RSYNC_RSH",
+		"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "GCONV_PATH", "FPATH",
+		"AWKLIBPATH", "AWKPATH", "OPENSSL_CONF", "LUA_INIT", "LUA_PATH", "LUA_CPATH",
+		"R_PROFILE", "R_PROFILE_USER", "R_ENVIRON", "R_ENVIRON_USER":
 		return true
 	}
 	upper := strings.ToUpper(key)
-	if strings.HasPrefix(upper, "GIT_") || strings.HasPrefix(upper, "BASH_FUNC_") {
-		return true
+	for _, prefix := range []string{"GIT_", "BASH_FUNC_", "LD_", "DYLD_", "LUA_INIT_"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
 	}
 	return false
 }
@@ -274,6 +285,7 @@ func segmentNeedsNextTarget(segment string) bool {
 	return isRedirectToken(last) && redirectConsumesNext(last)
 }
 
+//nolint:gocognit // one quote-aware rune scan
 func dropFirstShellWord(segment string) string {
 	runes := []rune(segment)
 	var quote rune
@@ -416,10 +428,8 @@ func wrapperOptionOperand(head, token string) (bool, bool) {
 	if !strings.HasPrefix(token, "-") || token == "-" {
 		return false, false
 	}
-	name := token
 	if idx := strings.Index(token, "="); idx >= 0 {
-		name = token[:idx]
-		return false, wrapperOperandOption(head, name)
+		return false, wrapperOperandOption(head, token[:idx])
 	}
 	if len(token) == 2 || strings.HasPrefix(token, "--") {
 		if wrapperOperandOption(head, token) {
@@ -459,6 +469,7 @@ func wrapperShortOperandLetters(head string) string {
 	return ""
 }
 
+//nolint:gocognit // one per-wrapper option table
 func wrapperOperandOption(head, option string) bool {
 	var longs []string
 	switch head {
@@ -517,6 +528,7 @@ func gitConfigValueExecutable(value string) bool {
 	return strings.ContainsAny(value, "!$`") || tokensMentionScript(splitShellWords(value))
 }
 
+//nolint:funlen,gocognit,gocyclo,nestif // one git global option parser
 func parseGitGlobal(args []string) (string, []string, []string, bool) {
 	var configs []string
 	longValue := []string{"--git-dir", "--work-tree", "--namespace", "--super-prefix", "--attr-source", "--config-env"}
@@ -602,6 +614,7 @@ func gitConfigExecutable(value string) bool {
 	return dangerousGitConfigKey(strings.ToLower(key)) || gitConfigValueExecutable(setting)
 }
 
+//nolint:funlen,gocognit,nestif,maintidx,gocyclo // one subcommand dispatch over git flags that execute external programs
 func gitSubcommandRunsScript(sub string, rest []string) bool {
 	switch sub {
 	case "filter-branch", "mergetool", "difftool", "gui", "citool", "instaweb", "send-email",
@@ -736,6 +749,13 @@ func hasBraceExpansion(token string) bool {
 	return strings.Contains(inner, ",") || strings.Contains(inner, "..")
 }
 
+func hasGlobExpansion(token string) bool {
+	if strings.ContainsAny(token, "*?") {
+		return true
+	}
+	return strings.Contains(token, "[") && strings.Contains(token, "]")
+}
+
 func tokenRunsScript(token string) bool {
 	if token == "" {
 		return false
@@ -770,6 +790,7 @@ func quoteArgvSegment(tokens []string) string {
 	return strings.Join(parts, " ")
 }
 
+//nolint:gocognit,nestif // one xargs option parser
 func xargsCommandIndex(argv []string) (int, bool) {
 	shortOperand := "nLIPdEsa"
 	shortOptional := "eil"
@@ -848,7 +869,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	word := argv[0]
 	if strings.ContainsAny(word, "<$`") || strings.Contains(word, "__SUBST__") || strings.Contains(word, "__HERESTRING__") ||
-		hasBraceExpansion(word) {
+		hasBraceExpansion(word) || hasGlobExpansion(word) || strings.HasPrefix(word, "=") {
 		return true
 	}
 	if isPathQualifiedNonSystem(word) {
@@ -863,7 +884,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	}
 	if base == "xargs" {
 		for _, arg := range argv[1:] {
-			if tokenRunsScript(arg) || hasBraceExpansion(arg) {
+			if tokenRunsScript(arg) || hasBraceExpansion(arg) || hasGlobExpansion(arg) {
 				return true
 			}
 		}
@@ -896,13 +917,14 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		}
 		return argvRunsScript(rebuilt, entries, depth+1)
 	}
-	if base == "eval" || base == "source" || base == "." {
+	if base == "eval" || base == "source" || base == "." || base == "fc" || base == "hash" ||
+		base == "enable" || base == "emulate" || base == "autoload" || base == "vared" || base == "alias" {
 		return true
 	}
 	if base == "find" {
 		for _, arg := range argv[1:] {
 			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
-				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) {
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) || hasGlobExpansion(arg) {
 				return true
 			}
 			if arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir" {
@@ -917,7 +939,7 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 	if base == "git" {
 		for _, arg := range argv[1:] {
 			if strings.ContainsAny(arg, "$`") || strings.Contains(arg, "__SUBST__") ||
-				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) {
+				strings.Contains(arg, "__HERESTRING__") || hasBraceExpansion(arg) || hasGlobExpansion(arg) {
 				return true
 			}
 		}
@@ -1000,12 +1022,12 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 func isShebangScript(path string) bool {
 	file, err := os.Open(path) // #nosec G304 -- read-only shebang probe of a command word.
 	if err != nil {
-		return false
+		return true
 	}
 	defer file.Close()
 	var head [2]byte
 	if _, err := file.Read(head[:]); err != nil {
-		return false
+		return true
 	}
 	return head[0] == '#' && head[1] == '!'
 }
@@ -1018,6 +1040,7 @@ func systemBinaryDir(dir string) bool {
 	return false
 }
 
+//nolint:gocognit,nestif // one inline-program flag scan
 func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bool {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
@@ -1050,7 +1073,7 @@ func attachedInlineProgram(argv []string, letters string, stopAtOperand bool) bo
 		body := arg[1:]
 		for j := 0; j < len(body); j++ {
 			ch := body[j]
-			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+			if (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') {
 				break
 			}
 			if strings.ContainsRune(letters, rune(ch)) {
@@ -1072,6 +1095,7 @@ func shellOptionTakesOperand(arg string) bool {
 	return false
 }
 
+//nolint:gocognit // one inline-program flag scan
 func inlineProgramIndex(argv []string, letters string, stopAtOperand bool) int {
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
@@ -1121,6 +1145,7 @@ func writeQuotedRedirect(buf *strings.Builder, r rune) {
 	}
 }
 
+//nolint:gocognit // one quote-aware word splitter
 func splitShellWords(segment string) []string {
 	var words []string
 	var buf strings.Builder
