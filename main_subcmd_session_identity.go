@@ -43,9 +43,9 @@ type sessionIdentityEntry struct {
 // distinction: false means the registry could not be read, true with an empty map means it
 // was read and holds nothing.
 type sessionIdentityPayload struct {
-	OK       bool                             `json:"ok"`
-	Registry map[string]sessionIdentityEntry  `json:"registry,omitempty"`
-	Entries  []sessionIdentityRecord          `json:"entries,omitempty"`
+	OK       bool                            `json:"ok"`
+	Registry map[string]sessionIdentityEntry `json:"registry,omitempty"`
+	Entries  []sessionIdentityRecord         `json:"entries,omitempty"`
 }
 
 // sessionIdentityRecord is one `--entries` row: the path and the RAW record the file carried.

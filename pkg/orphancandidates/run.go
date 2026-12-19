@@ -193,6 +193,7 @@ func parseArgs(argv []string) parsedArgs {
 	}
 	return parsed
 }
+
 // resolveFleetSessions resolves the claude-wrapper binary whose `fleet-sessions` subcommand
 // is the Go home of `fleet-sessions.py`. `--fleet-sessions` is kept for CLI parity and, when
 // given, names the binary.

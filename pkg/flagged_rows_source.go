@@ -53,8 +53,8 @@ type FlaggedRow struct {
 	// Cwd is the page's `cwd`, carried so the liveness classifier can locate the
 	// session transcript at ~/.claude/projects/<slug(cwd)>/<session-id>.jsonl.
 	// Empty when the source did not compute it.
-	Cwd       string   `json:"cwd"`
-	Branch    string   `json:"branch"`
+	Cwd    string `json:"cwd"`
+	Branch string `json:"branch"`
 	// OwnerKind and OwnerName are the resolved owning subject — `goal`, `topic`, or
 	// empty for the fleet sentinel. OwnerLive is the owner page's recorded session
 	// verdict (nil = unanswerable). Carried so the open command can read the

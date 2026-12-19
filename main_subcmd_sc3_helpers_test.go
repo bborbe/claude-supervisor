@@ -36,7 +36,7 @@ var _ = ginkgo.Describe("SC3 cleanup Go helpers", func() {
 			code := runSessionIdentity([]string{"--dir", dir, "--json"}, &out, &errOut)
 			gomega.Expect(code).To(gomega.Equal(0))
 			var payload struct {
-				OK       bool                        `json:"ok"`
+				OK       bool                       `json:"ok"`
 				Registry map[string]json.RawMessage `json:"registry"`
 			}
 			gomega.Expect(json.Unmarshal(out.Bytes(), &payload)).To(gomega.Succeed())
@@ -52,8 +52,8 @@ var _ = ginkgo.Describe("SC3 cleanup Go helpers", func() {
 			code := runSessionIdentity([]string{"--dir", dir, "--entries", "--json"}, &out, &errOut)
 			gomega.Expect(code).To(gomega.Equal(0))
 			var payload struct {
-				OK      bool                     `json:"ok"`
-				Entries []sessionIdentityRecord  `json:"entries"`
+				OK      bool                    `json:"ok"`
+				Entries []sessionIdentityRecord `json:"entries"`
 			}
 			gomega.Expect(json.Unmarshal(out.Bytes(), &payload)).To(gomega.Succeed())
 			gomega.Expect(payload.OK).To(gomega.BeTrue())

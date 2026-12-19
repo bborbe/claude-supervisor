@@ -136,10 +136,10 @@ type liveWorkerRecord struct {
 // carried over JSON: false means the store could not be read, true with an empty `workers`
 // means it was read and nothing is live.
 type liveWorkersPayload struct {
-	OK                bool               `json:"ok"`
-	Dir               string             `json:"dir"`
-	ClusterReachable  bool               `json:"cluster_reachable"`
-	Workers           []liveWorkerRecord `json:"workers"`
+	OK               bool               `json:"ok"`
+	Dir              string             `json:"dir"`
+	ClusterReachable bool               `json:"cluster_reachable"`
+	Workers          []liveWorkerRecord `json:"workers"`
 }
 
 // emitLiveWorkersJSON writes the store read as one JSON object on stdout.
