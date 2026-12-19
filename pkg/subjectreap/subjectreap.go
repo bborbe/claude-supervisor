@@ -256,6 +256,34 @@ func managerIDRow(row pkg.VaultAPIRow) (string, string) {
 	return "", ""
 }
 
+// canonicalPath returns the absolute, symlink-resolved form of path so the
+// vault-api vault path and the vault-cli/user vault root compare on one footing
+// even when they spell the same directory differently (symlink, /tmp vs
+// /private/tmp). A path whose leaf does not exist resolves its nearest existing
+// ancestor.
+func canonicalPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	rest := ""
+	current := abs
+	for {
+		if resolved, evalErr := filepath.EvalSymlinks(current); evalErr == nil {
+			if rest == "" {
+				return resolved
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
+}
+
 // stemFromPath is the page title a vault-api row's path names.
 func stemFromPath(path string) string {
 	base := filepath.Base(filepath.FromSlash(path))
@@ -313,7 +341,7 @@ func Subjects(
 				continue
 			}
 			dirRel := filepath.ToSlash(filepath.Clean(dir))
-			if rel, relErr := filepath.Rel(rootPath, dir); relErr == nil {
+			if rel, relErr := filepath.Rel(canonicalPath(rootPath), canonicalPath(dir)); relErr == nil {
 				dirRel = filepath.ToSlash(filepath.Clean(rel))
 			}
 			for _, row := range rowsByKind[kind] {

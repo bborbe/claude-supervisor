@@ -417,6 +417,19 @@ var _ = ginkgo.Describe("session-scope", func() {
 		gomega.Expect(probed.OwnTitles).To(gomega.HaveKey("Own Task"))
 	})
 
+	ginkgo.It("matches probed vault rows when the registered name differs from the directory name", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		write(root, "VaultDir/24 Goals/"+selfGoal+".md", goalPage("claude_session_id: "+me+"\n", []string{"Own Task"}))
+		write(root, "VaultDir/25 Tasks/Own Task.md", taskPage("claude_session_id: "+ownSession+"\n"))
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_VAULTS_ROOT", root)
+		probed := sessionscope.Load(context.Background(), me, nil, sessionscope.LoadOptions{
+			Ownership: ownerVerdictOf(ownerVerdict, "live-armed"),
+			VaultAPI:  &fixtureVaultAPI{roots: map[string]string{"registered-name": filepath.Join(root, "VaultDir")}},
+			Vaults:    errorVaultLister{},
+		})
+		gomega.Expect(probed.Resolved()).To(gomega.BeTrue())
+		gomega.Expect(probed.OwnTitles).To(gomega.HaveKey("Own Task"))
+	})
 	ginkgo.It("fails closed on a vault-api outage", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		scope := sessionscope.Load(context.Background(), me, []string{root}, sessionscope.LoadOptions{

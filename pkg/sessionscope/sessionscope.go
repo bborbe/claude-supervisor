@@ -524,6 +524,9 @@ type vaultTarget struct {
 	TasksDir  string
 	GoalsDir  string
 	TopicsDir string
+	// Probed is true when the vault name is a directory basename guessed by the
+	// vaults-root fallback rather than the registered name vault-api rows carry.
+	Probed bool
 }
 
 // scopeRow is one task, goal or topic row with the vault root it lives in and,
@@ -636,7 +639,7 @@ func probeRoot(reason, vaultsRoot string) ([]vaultTarget, string) {
 			continue
 		}
 		if hasAnyProbeDir(path) {
-			out = append(out, vaultTarget{Name: name, Path: path})
+			out = append(out, vaultTarget{Name: name, Path: path, Probed: true})
 		}
 	}
 	if len(out) == 0 {
@@ -696,10 +699,13 @@ func configuredDirRel(vaultRoot, dir string) string {
 }
 
 // rowsInDirs returns the rows of one vault under the allowed folders, sorted by
-// path so the scan is deterministic.
+// path so the scan is deterministic. A probed target's name is only a directory
+// basename, so a row whose vault name no target owns matches by its page
+// existing under the probed root.
 func rowsInDirs(
 	rows []pkg.VaultAPIRow,
-	vault string,
+	target vaultTarget,
+	known map[string]bool,
 	dirs []string,
 ) []pkg.VaultAPIRow {
 	allowed := map[string]bool{}
@@ -708,12 +714,17 @@ func rowsInDirs(
 	}
 	out := []pkg.VaultAPIRow{}
 	for _, row := range rows {
-		if row.Vault != vault {
-			continue
-		}
 		dir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(row.Path))))
 		if !allowed[dir] {
 			continue
+		}
+		if row.Vault != target.Name {
+			if !target.Probed || known[row.Vault] {
+				continue
+			}
+			if _, statErr := os.Stat(filepath.Join(target.Path, filepath.FromSlash(row.Path))); statErr != nil {
+				continue
+			}
 		}
 		out = append(out, row)
 	}
@@ -745,19 +756,25 @@ func loadScopeRows(
 		return nil, nil, nil, "vault-api list topic failed: " + err.Error()
 	}
 	var tasks, goals, topics []scopeRow
+	known := map[string]bool{}
 	for _, target := range targets {
-		for _, row := range rowsInDirs(taskRows, target.Name, dirsFor(target, "task")) {
+		if !target.Probed {
+			known[target.Name] = true
+		}
+	}
+	for _, target := range targets {
+		for _, row := range rowsInDirs(taskRows, target, known, dirsFor(target, "task")) {
 			tasks = append(tasks, scopeRow{row: row, rootPath: target.Path})
 		}
-		for _, row := range rowsInDirs(goalRows, target.Name, dirsFor(target, "goal")) {
-			page, pageErr := client.Page(ctx, "goal", row.ID, target.Name)
+		for _, row := range rowsInDirs(goalRows, target, known, dirsFor(target, "goal")) {
+			page, pageErr := client.Page(ctx, "goal", row.ID, pageVaultName(row, target))
 			if pageErr != nil {
 				return nil, nil, nil, "vault-api goal page failed: " + pageErr.Error()
 			}
 			goals = append(goals, scopeRow{row: row, rootPath: target.Path, body: page.Body})
 		}
-		for _, row := range rowsInDirs(topicRows, target.Name, dirsFor(target, "topic")) {
-			page, pageErr := client.Page(ctx, "topic", row.ID, target.Name)
+		for _, row := range rowsInDirs(topicRows, target, known, dirsFor(target, "topic")) {
+			page, pageErr := client.Page(ctx, "topic", row.ID, pageVaultName(row, target))
 			if pageErr != nil {
 				return nil, nil, nil, "vault-api topic page failed: " + pageErr.Error()
 			}
@@ -765,6 +782,15 @@ func loadScopeRows(
 		}
 	}
 	return tasks, goals, topics, ""
+}
+
+// pageVaultName is the vault name a page read names: the row's own registered
+// vault name, else the target's guessed name for a probed vault.
+func pageVaultName(row pkg.VaultAPIRow, target vaultTarget) string {
+	if row.Vault != "" {
+		return row.Vault
+	}
+	return target.Name
 }
 
 // stemFromPath is the page title a vault-api row's path names.
