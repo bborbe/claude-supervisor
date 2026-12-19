@@ -93,7 +93,7 @@ func DefaultDeps() Deps {
 	if roleMap == "" {
 		roleMap = expandHome("~/.cache/wezterm-role-map.json")
 	}
-	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	client := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	deps := Deps{
 		HoldsPath:   holds,
 		RoleMapPath: roleMap,
@@ -321,11 +321,11 @@ func Candidates(
 	}
 	client := deps.VaultAPI
 	if client == nil {
-		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	}
 	lister := deps.Vaults
 	if lister == nil {
-		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
 	}
 	vaultConfig, err := pkg.VaultForPath(ctx, lister, tasksDir)
 	if err != nil {

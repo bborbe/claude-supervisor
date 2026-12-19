@@ -85,11 +85,11 @@ func (r DefaultResolver) GoalState(
 ) (string, string, error) {
 	client := r.VaultAPI
 	if client == nil {
-		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	}
 	lister := r.Vaults
 	if lister == nil {
-		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
 	}
 	vaultConfig, err := pkg.VaultForPath(ctx, lister, vault)
 	if err != nil {
