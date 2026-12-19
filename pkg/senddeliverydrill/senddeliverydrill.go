@@ -23,29 +23,52 @@
 //
 // Ported from the former Python delivery-drill script; this package and its
 // `claude-wrapper send-delivery-drill` subcommand are now the only implementation.
+//
+// The drill reads and types through the claude-wrapper pane routes
+// (`GET /api/1.0/panes`, `GET|POST /api/1.0/panes/{id}/text?scrollback=200`)
+// and dials only a loopback `SUPERVISOR_WRAPPER_URL`, falling back to
+// `http://localhost:18090` when the value is remote, credentialed or malformed.
 package senddeliverydrill
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
-// marker prefixes every drill message so a stranded composer is identifiable.
-const marker = "SEND-DELIVERY-DRILL"
+const (
+	// marker prefixes every drill message so a stranded composer is identifiable.
+	marker = "SEND-DELIVERY-DRILL"
+	// wrapperBaseEnv names the environment variable that overrides the wrapper origin.
+	wrapperBaseEnv = "SUPERVISOR_WRAPPER_URL"
+	// defaultWrapperBase is the local claude-wrapper daemon.
+	defaultWrapperBase = "http://localhost:18090"
+	// wrapperTimeout bounds one pane-route call, matching the Python's 20 s budget.
+	wrapperTimeout = 20 * time.Second
+	// scrollbackLines is how many lines above the visible screen the text read includes.
+	scrollbackLines = 200
+)
 
-// WezTerm runs one `wezterm` invocation and returns its stdout and exit code.
-type WezTerm func(args ...string) (string, int)
+// Panes is the claude-wrapper pane-route surface the drill drives. The real
+// implementation is *paneclient.Client; tests substitute a fake.
+type Panes interface {
+	List(ctx context.Context) ([]paneclient.Pane, error)
+	ReadTextScrollback(ctx context.Context, paneID int, scrollback int) (string, error)
+	TypeText(ctx context.Context, paneID int, text string) error
+}
 
 // Drill is one drill run.
 type Drill struct {
-	// WezTerm runs wezterm; nil uses the real binary.
-	WezTerm WezTerm
+	// Panes drives the claude-wrapper pane routes; nil uses the real client.
+	Panes Panes
 	// Sleep pauses; nil uses time.Sleep.
 	Sleep func(time.Duration)
 	// Out and Err are the command's streams.
@@ -53,9 +76,37 @@ type Drill struct {
 	Err io.Writer
 }
 
-// New builds a drill over the real wezterm and the wall clock.
+// New builds a drill over the claude-wrapper pane routes and the wall clock.
 func New() *Drill {
-	return &Drill{WezTerm: execWezTerm, Sleep: time.Sleep, Out: os.Stdout, Err: os.Stderr}
+	return &Drill{
+		Panes: paneclient.New(wrapperBase(os.Getenv)),
+		Sleep: time.Sleep,
+		Out:   os.Stdout,
+		Err:   os.Stderr,
+	}
+}
+
+// wrapperBase resolves the claude-wrapper origin for the drill: a loopback-only
+// http(s) origin from SUPERVISOR_WRAPPER_URL, else the default localhost base.
+// A remote, credentialed or malformed value is rejected rather than dialed.
+func wrapperBase(getenv func(string) string) string {
+	raw := strings.TrimSpace(getenv(wrapperBaseEnv))
+	if raw == "" {
+		raw = defaultWrapperBase
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return defaultWrapperBase
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return defaultWrapperBase
+	}
+	switch strings.ToLower(parsed.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return parsed.Scheme + "://" + parsed.Host
+	default:
+		return defaultWrapperBase
+	}
 }
 
 // Result is one run's transcript.
@@ -175,13 +226,19 @@ func composerFromText(text string) *string {
 	return nil
 }
 
-// paneText reads the pane's last lines.
+// paneText reads the pane's text including a scrollback window.
 func (d *Drill) paneText(paneID string) (string, bool) {
-	out, code := d.WezTerm("cli", "get-text", "--pane-id", paneID, "--start-line", "-200")
-	if code != 0 {
+	id, err := strconv.Atoi(paneID)
+	if err != nil {
 		return "", false
 	}
-	return out, true
+	ctx, cancel := context.WithTimeout(context.Background(), wrapperTimeout)
+	defer cancel()
+	text, err := d.Panes.ReadTextScrollback(ctx, id, scrollbackLines)
+	if err != nil {
+		return "", false
+	}
+	return text, true
 }
 
 // composer reads the pane's composer.
@@ -195,16 +252,14 @@ func (d *Drill) composer(paneID string) *string {
 
 // paneExists reports whether the pane is listed.
 func (d *Drill) paneExists(paneID string) bool {
-	out, code := d.WezTerm("cli", "list", "--format", "json")
-	if code != 0 {
-		return false
-	}
-	var panes []map[string]any
-	if err := json.Unmarshal([]byte(out), &panes); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), wrapperTimeout)
+	defer cancel()
+	panes, err := d.Panes.List(ctx)
+	if err != nil {
 		return false
 	}
 	for _, pane := range panes {
-		if fmt.Sprint(pane["pane_id"]) == paneID {
+		if strconv.Itoa(pane.PaneID) == paneID {
 			return true
 		}
 	}
@@ -214,8 +269,16 @@ func (d *Drill) paneExists(paneID string) bool {
 // typeAndEnter frames the message with \r and pushes it in one write, with no
 // activation — the send reaches a background tab.
 func (d *Drill) typeAndEnter(paneID, text string) int {
-	_, code := d.WezTerm("cli", "send-text", "--pane-id", paneID, "--no-paste", text+"\r")
-	return code
+	id, err := strconv.Atoi(paneID)
+	if err != nil {
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wrapperTimeout)
+	defer cancel()
+	if err := d.Panes.TypeText(ctx, id, text+"\r"); err != nil {
+		return 1
+	}
+	return 0
 }
 
 // observe watches for the submit: the composer clears and the text leaves the
@@ -277,19 +340,6 @@ func (d *Drill) parseFlags(args []string) (map[string]string, int) {
 		return nil, 2
 	}
 	return out, 0
-}
-
-// execWezTerm runs the real wezterm binary.
-func execWezTerm(args ...string) (string, int) {
-	cmd := exec.Command("wezterm", args...)
-	stdout, err := cmd.Output()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			return string(stdout), exitErr.ExitCode()
-		}
-		return string(stdout), 1
-	}
-	return string(stdout), 0
 }
 
 // tail returns the last n lines of text.
