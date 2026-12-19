@@ -11,6 +11,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - chore: **`scripts/transport-read-check.py` and `scripts/tests/test_transport_reads.py` are deleted — `claude-wrapper transport-read-walk` (`pkg/transportreadwalk`, `main_subcmd_transport_read_walk.go:20`) is the Go home.** At `origin/master` `059480efb8` the script had no production Python importer and no `commands/`/`agents/`/`hooks/` reference; the SC3 probes return 0 lines beside positive controls (`answered-attribution.py` prints `scripts/pod-attention.py:90`; `gate-answer-check.py` prints `agents/gate-answerer.md`). Change set: `scripts/transport-read-check.py` (deleted), `scripts/tests/test_transport_reads.py` (deleted), `CHANGELOG.md`. Task: 22bf9426-ccc5-45ef-8632-2bad67b3498a
+
+## v0.561.0
+
 - feat: **port `keeper-census.py`'s keeper logic to Go (Cluster D slice 3).** `pkg/keepercensus`: `World`/`OwnerVerdict`, `PageSessionID`, `World.Owner`, `PageFor`, `FlaggedTickKeeps`, `KeepersOf`, `Red`, `PrefetchOwners`, `GoalRungCannot` — the eight keeper defs of `scripts/keeper-census.py` (`owner`, `_owner`, `_page_for`, `flagged_tick_keeps`, `keepers_of`, `_red`, `prefetch_owners`, `goal_rung_cannot`). Parity: `pkg/keepercensus/testdata/keepers_golden.jsonl` (37 rows captured from the Python by `pkg/keepercensus/testdata/capture_keepers.py` before the port), replayed by `TestKeepersParity`. Change set: `pkg/keepercensus/keepers.go`, `pkg/keepercensus/keepers_test.go`, `pkg/keepercensus/testdata/keepers_golden.jsonl`, `pkg/keepercensus/testdata/capture_keepers.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
 ## v0.560.0

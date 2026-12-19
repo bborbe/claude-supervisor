@@ -176,6 +176,23 @@ func (c *Client) ReadText(ctx context.Context, paneID int, escapes bool) (string
 	return envelope.Text, nil
 }
 
+// ReadTextScrollback returns the pane's text including scrollback lines above
+// the visible screen — the `?scrollback=N` form of the text route.
+func (c *Client) ReadTextScrollback(ctx context.Context, paneID int, scrollback int) (string, error) {
+	path := "/api/1.0/panes/" + strconv.Itoa(paneID) + "/text?scrollback=" + strconv.Itoa(scrollback)
+	body, err := c.request(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return "", err
+	}
+	var envelope struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return "", errors.Wrap(ctx, err, "parse pane text failed")
+	}
+	return envelope.Text, nil
+}
+
 // TypeText writes text into the pane WITHOUT submitting it. The caller sends
 // Enter separately, once the text is drawn.
 func (c *Client) TypeText(ctx context.Context, paneID int, text string) error {
