@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## v0.558.0
 
+- feat: **port `keeper-census.py`'s page reads to Go (Cluster D slice 1).** `pkg/keepercensus`: `Read`, `Frontmatter`, `Scalar`, `Links`, `SectionLinks`, `PageDirs`, `SessionIDs`, `Scan` — the eight page-reading defs of `scripts/keeper-census.py`. Parity: `pkg/keepercensus/testdata/pages_golden.jsonl` (41 rows captured from the Python by `pkg/keepercensus/testdata/capture_pages.py` before the port), replayed by `TestPagesParity`. Change set: `pkg/keepercensus/pages.go`, `pkg/keepercensus/pages_test.go`, `pkg/keepercensus/testdata/pages_golden.jsonl`, `pkg/keepercensus/testdata/capture_pages.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
+
 - feat: **port `flagged-rows.py`'s `eligible()` gate to Go** — `pkg.FlaggedEligible(ctx, block, kind, now, warn)`, reassigned to the Eight Unowned Caller Clusters task by the goal manager's criterion-challenge ruling (option 2) so Cluster D `keeper-census` can start. `FlagSet` (`pkg/flagged_refused.go`) and `DeferState` (`pkg/deferdate.go`) are the existing Go homes; golden rows `pkg/testdata/flagged_eligible_golden.jsonl` (20 rows captured from the Python by `pkg/testdata/capture_flagged_eligible.py` before the port) replayed by `TestFlaggedEligibleParity`. Change set: `pkg/flagged_rows_eligible.go`, `pkg/flagged_rows_eligible_test.go`, `pkg/testdata/flagged_eligible_golden.jsonl`, `pkg/testdata/capture_flagged_eligible.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
 ## v0.557.1
