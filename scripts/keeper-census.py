@@ -46,11 +46,38 @@ def _load(name, filename):
 #: `scripts/owner.py` — the one place ownership is decided (see `owner()` below).
 OWNER = _load("owner", "owner.py")
 
-#: `scripts/goals-declaration.py` is the one home for the `goals:` declaration, with five
+#: `claude-wrapper goals-declaration` is the one home for the `goals:` declaration, with five
 #: live shapes and YAML's `''` escape undone. A local extractor here would be the fourth
 #: copy, and its failure direction is a silent drop — a name that matches no page reads as
 #: "this worker has no goal", which the census reports green.
-GOALS = _load("goals_declaration", "goals-declaration.py")
+class _GoGoalsDeclaration:
+    """The shared `goals:` reader, delegating to `claude-wrapper goals-declaration`."""
+
+    def goal_names(self, front):
+        return self.goal_names_batch([front])[0]
+
+    def goal_names_batch(self, fronts):
+        """`[[goal, ...], ...]` for a list of frontmatter blocks, via one `--batch` call."""
+        if not fronts:
+            return []
+        payload = "".join(json.dumps({"frontmatter": front or ""}) + "\n" for front in fronts)
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "goals-declaration", "--batch"],
+                input=payload, capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                return [[] for _ in fronts]
+            lines = [json.loads(line) for line in (proc.stdout or "").splitlines() if line.strip()]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return [[] for _ in fronts]
+        out = []
+        for index in range(len(fronts)):
+            entry = lines[index] if index < len(lines) else {}
+            out.append([str(name) for name in (entry.get("goals") or [])])
+        return out
+
+
+GOALS = _GoGoalsDeclaration()
 
 SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
@@ -123,10 +150,31 @@ def _fleet_session():
     return sid or None
 
 #: The wrapper's flagged tick decides what it opens with these two, and this module asks the
-#: same two rather than restating either: `flagged-rows.py`'s `eligible()` (the consumer's
-#: gate) and `flag_provenance.py`'s `flag_admits()` (the one rule for whether a SET flag opens
-#: anything). A second copy of either drifts the moment the tick's own gate changes.
-FLAGGED = _load("flagged_rows", "flagged-rows.py")
+#: same two rather than restating either: `claude-wrapper flagged-eligible` (the Go home of
+#: `flagged-rows.py`'s `eligible()`, the consumer's gate) and `flag_provenance.py`'s
+#: `flag_admits()` (the one rule for whether a SET flag opens anything). A second copy of
+#: either drifts the moment the tick's own gate changes.
+class _GoFlaggedEligible:
+    """`flagged-rows.py`'s `eligible()` — the consumer's gate — via `claude-wrapper
+    flagged-eligible`. Returns a reason string when ineligible, `None` when eligible."""
+
+    def eligible(self, block, kind, now):
+        instant = now.isoformat() if hasattr(now, "isoformat") else str(now)
+        request = json.dumps({"block": block or "", "kind": kind, "now": instant}) + "\n"
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "flagged-eligible", "--batch"],
+                input=request, capture_output=True, text=True, timeout=20)
+            if proc.returncode != 0:
+                return "flagged-eligible failed"
+            result = json.loads((proc.stdout or "").splitlines()[0])
+            reason = result.get("reason") or ""
+            return None if reason == "" else reason
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return "flagged-eligible unavailable"
+
+
+FLAGGED = _GoFlaggedEligible()
 FLAG = _load("leaf_port", "leaf-port.py")
 
 PROBE_TIMEOUT = 30  # seconds; a hung probe must not wedge the round
@@ -241,7 +289,7 @@ def scan(vault):
                     "sids": ids,
                     "status": scalar(fm, "status"),
                     "phase": scalar(fm, "phase"),
-                    "goals": GOALS.goal_names(fm) if kind == "task" else [],
+                    "goals": [],
                     "topics": links(fm, "topics") if kind == "goal" else [],
                 }
                 pages.append(page)
@@ -251,6 +299,15 @@ def scan(vault):
                 if kind == "topic":
                     for goal in section_links(text, "Goals"):
                         goal_topics.setdefault(goal, []).append(page["name"])
+
+    # The task pages' `goals:` declarations come from the Go reader in one batch call: the
+    # vault holds thousands of task pages and a process start per page would cost more than
+    # the interpreter start the port removes.
+    task_pages = [page for page in pages if page["kind"] == "task"]
+    if task_pages:
+        names = GOALS.goal_names_batch([page["fm"] for page in task_pages])
+        for page, goals in zip(task_pages, names):
+            page["goals"] = goals
 
     # A goal's `topics:` frontmatter is the declaring side that survives its topic page being
     # archived, so it is unioned with the topic's own `## Goals` list rather than replacing it.

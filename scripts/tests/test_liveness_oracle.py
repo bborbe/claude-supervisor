@@ -1078,14 +1078,10 @@ class SessionLiveness(unittest.TestCase):
         """
         alone = os.path.join(self.tmp.name, "no-ledger-module")
         os.makedirs(alone)
-        # `session-identity.py` is present so the failure is specifically the ledger sibling,
-        # not whichever import happens to run first.
-        with open(os.path.join(os.path.dirname(_HERE), "session-identity.py"), encoding="utf-8") as src:
-            text = src.read()
-        with open(os.path.join(alone, "session-identity.py"), "w", encoding="utf-8") as out:
-            out.write(text)
         # `store-tls.py` is the second sibling every store read now needs; copy it too so
-        # the failure under test is specifically the ledger sibling.
+        # the failure under test is specifically the ledger sibling. The registry and
+        # heartbeat-store reads are Go subcommands (`claude-wrapper session-identity` /
+        # `live-workers`), so no sibling copy of them is needed.
         with open(os.path.join(os.path.dirname(_HERE), "store-tls.py"), encoding="utf-8") as src:
             text = src.read()
         with open(os.path.join(alone, "store-tls.py"), "w", encoding="utf-8") as out:

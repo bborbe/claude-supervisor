@@ -85,6 +85,9 @@ type flaggedCacheRow struct {
 	FlagSetBy    string     `json:"flag_set_by"`
 	Cwd          string     `json:"cwd"`
 	Branch       string     `json:"branch"`
+	OwnerKind    string     `json:"owner_kind"`
+	OwnerName    string     `json:"owner_name"`
+	OwnerLive    *bool      `json:"owner_live"`
 	BlockedBy    []string   `json:"blocked_by"`
 	Refused      []string   `json:"refused"`
 	Provenance   Provenance `json:"provenance"`

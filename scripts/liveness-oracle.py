@@ -185,6 +185,13 @@ LIVE, ABSENT, UNKNOWN, AMBIGUOUS = 0, 1, 2, 3
 # the inbox view returns 4 for its own refusal, so the code is precedented in this tree.
 MALFORMED = 4
 
+#: The `claude-wrapper` binary — the Go `session-identity` and `live-workers` subcommands own
+#: the registry read and the heartbeat-store read. `CLAUDE_WRAPPER_BIN` is the test/host
+#: override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
 # Why a registry-live session has no LIVE row at the endpoint — a CLOSED set, because a
 # cause outside it is a classification bug, not a fourth kind of miss. Defined here, with the
 # other module constants, because `_absent_licensed` uses one as a DEFAULT ARGUMENT and a
@@ -354,38 +361,98 @@ def endpoint_base(override=None):
     return (override or os.environ.get("ATTENTION_STORE_URL") or ENDPOINT_DEFAULT).rstrip("/")
 
 
+class _GoIdentity:
+    """The registry reader, delegating to `claude-wrapper session-identity --json` — the Go
+    home of `session-identity.py`'s `read_registry()`."""
+
+    def read_registry(self, registry_dir=None):
+        """`{sessionId: {pid, status, name, ..., alive}}`, or `None` when unreadable."""
+        args = [CLAUDE_WRAPPER, "session-identity", "--json"]
+        if registry_dir:
+            args += ["--dir", str(registry_dir)]
+        try:
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=20)
+            payload = json.loads(proc.stdout or "")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            return None
+        registry = payload.get("registry")
+        return registry if isinstance(registry, dict) else {}
+
+
+class _GoLiveWorkers:
+    """The heartbeat-store reader, delegating to `claude-wrapper live-workers --json` — the Go
+    home of `live-workers.py`'s `read_live()`, `heartbeat_dir()` and `cluster_reachable()`."""
+
+    def __init__(self, directory=None):
+        self._directory = directory
+        self._payload = None
+        self._loaded = False
+
+    def _load(self):
+        if not self._loaded:
+            args = [CLAUDE_WRAPPER, "live-workers", "--json"]
+            if self._directory is not None:
+                args += ["--dir", str(self._directory)]
+            try:
+                proc = subprocess.run(args, capture_output=True, text=True, timeout=20)
+                payload = json.loads(proc.stdout or "")
+                self._payload = payload if isinstance(payload, dict) else None
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self._payload = None
+            self._loaded = True
+        return self._payload
+
+    def heartbeat_dir(self):
+        payload = self._load()
+        if payload is not None and payload.get("dir"):
+            return payload["dir"]
+        return self._directory or ""
+
+    def read_live(self, directory=None):
+        if directory is not None and directory != self._directory:
+            payload = _GoLiveWorkers(directory)._load()
+        else:
+            payload = self._load()
+        if payload is None or not payload.get("ok"):
+            return None
+        workers = payload.get("workers")
+        return workers if isinstance(workers, list) else []
+
+    def cluster_reachable(self, directory=None):
+        if directory is not None and directory != self._directory:
+            payload = _GoLiveWorkers(directory)._load()
+        else:
+            payload = self._load()
+        if payload is None or not payload.get("ok"):
+            return None
+        return bool(payload.get("cluster_reachable"))
+
+
 def _identity():
-    """Import `session-identity.py` (hyphenated filename -> importlib) — the registry reader.
+    """The registry reader, lazy and cached — `claude-wrapper session-identity --json`.
 
     Lazy and cached: the verdict path (`--check`) never touches the registry, so a caller that
-    only asks "is this id live?" must not pay to load the `ps` identity probe. `--list` pays
-    for it, because a names-less list is the shape `/supervisor:open` cannot join.
+    only asks "is this id live?" must not pay for the identity probe. `--list` pays for it,
+    because a names-less list is the shape `/supervisor:open` cannot join.
     """
     global _IDENTITY
     if _IDENTITY is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session-identity.py")
-        spec = importlib.util.spec_from_file_location("session_identity", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _IDENTITY = mod
+        _IDENTITY = _GoIdentity()
     return _IDENTITY
 
 
 def _live_workers():
-    """Import `live-workers.py` (hyphenated filename -> importlib) — the reachability marker.
+    """The heartbeat-store reader, lazy and cached — `claude-wrapper live-workers --json`.
 
     Lazy and cached, and here the laziness is the point: the marker is consulted ONLY for a
     not-live row whose `source` is `cluster` (see `_verdict_for`), so a probe that never meets
-    one must not pay to load the sibling. Same importlib idiom as `_identity()` above — a
-    hyphenated filename is not an importable module name.
+    one must not pay for a store read it will not use.
     """
     global _LIVE_WORKERS
     if _LIVE_WORKERS is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live-workers.py")
-        spec = importlib.util.spec_from_file_location("live_workers", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _LIVE_WORKERS = mod
+        _LIVE_WORKERS = _GoLiveWorkers()
     return _LIVE_WORKERS
 
 

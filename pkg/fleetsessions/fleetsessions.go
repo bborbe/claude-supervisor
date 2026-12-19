@@ -109,6 +109,29 @@ func BuildTaskIndex(ctx context.Context, cfg Config) Index {
 	return buildTaskIndexFrom(listPageFiles(ctx, cfg))
 }
 
+// TaskStamp is one stamped page: the session id its `claude_session_id` frontmatter carries
+// and the page's path.
+type TaskStamp struct {
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+}
+
+// TaskStamps returns every stamped page's session id and path, in walk order — the port of
+// `fleet-sessions.py`'s `_walk_task_stamps()` list shape, which preserves two pages claiming
+// one session id where the Index's Meta collapses them.
+func TaskStamps(ctx context.Context, cfg Config) []TaskStamp {
+	pages := listPageFiles(ctx, cfg)
+	out := make([]TaskStamp, 0, len(pages))
+	for _, page := range pages {
+		sessionID, _, ok := readStamped(page.path)
+		if !ok {
+			continue
+		}
+		out = append(out, TaskStamp{SessionID: sessionID, Path: page.path})
+	}
+	return out
+}
+
 // pageState is the parsed state of one stamped page. Its strings are copies of
 // the read buffer, never substrings of it, so the page's full text can be freed.
 type pageState struct {

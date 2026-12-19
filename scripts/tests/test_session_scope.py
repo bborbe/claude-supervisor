@@ -778,8 +778,16 @@ class KeeperOf(unittest.TestCase):
         self.task("vault", ["A Goal"], folder="Aufgaben")
         self.goal("vault", "A Goal", GOAL_MANAGER, folder="Ziele")
         config = [{"path": self.root("vault"), "tasks_dir": "Aufgaben", "goals_dir": "Ziele"}]
-        with mock.patch.object(ss.subprocess, "run", return_value=mock.Mock(
-                returncode=0, stdout=json.dumps(config))):
+        real_run = ss.subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            # Only the vault-cli config read is faked; the `claude-wrapper` subcommands
+            # (goals-declaration) run for real.
+            if isinstance(cmd, (list, tuple)) and "vault-cli" in cmd[:1] and "config" in cmd:
+                return mock.Mock(returncode=0, stdout=json.dumps(config))
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(ss.subprocess, "run", side_effect=fake_run):
             scope = ss.load(ME)
         self.assertEqual(scope.goal_folders, {self.root("vault"): ["Ziele"]})
         self.assertEqual(self.keeper(scope), ("goal", GOAL_MANAGER))

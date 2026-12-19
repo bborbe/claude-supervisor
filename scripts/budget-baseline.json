@@ -4,13 +4,13 @@
   "files": {
     "agents/fleet-drive.md": 52290,
     "agents/fleet-sweep-reader.md": 54985,
-    "agents/goal-drive.md": 151479,
+    "agents/goal-drive.md": 151477,
     "agents/goal-sweep-reader.md": 170562,
     "commands/fleet-loop.md": 6553,
     "commands/goal-drive.md": 7184,
     "commands/goal-loop.md": 33098,
     "commands/goal-status.md": 48930,
-    "commands/open.md": 37077,
+    "commands/open.md": 37027,
     "commands/steps/round-tail.md": 13368,
     "commands/worker-drive.md": 49923
   }

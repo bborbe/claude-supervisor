@@ -122,6 +122,12 @@ from dataclasses import dataclass, field
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
+#: The `claude-wrapper` binary — the Go `goals-declaration` subcommand owns the shared
+#: `goals:` reader. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
 _OWNER = None
 
 
@@ -252,28 +258,38 @@ def _frontmatter(text):
 _GOALS_DECLARATION = None
 
 
+class _GoGoalsDeclaration:
+    """The shared `goals:` reader, delegating to `claude-wrapper goals-declaration` — the Go
+    home of `goals-declaration.py`'s `goal_names()`."""
+
+    def goal_names(self, front):
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "goals-declaration", "--json", "--frontmatter=" + (front or "")],
+                capture_output=True, text=True, timeout=20)
+            if proc.returncode != 0:
+                return []
+            payload = json.loads(proc.stdout or "{}")
+            if not isinstance(payload, dict):
+                return []
+            return [str(name) for name in (payload.get("goals") or [])]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return []
+
+
 def _goals_declaration():
-    """Import goals-declaration.py — the shared `goals:` reader.
+    """The shared `goals:` reader — `claude-wrapper goals-declaration`.
 
     ⚠️ **This module carried its own wikilink-only extractor, and it dropped three of the
     four block/scalar shapes silently.** A bare list item (`goals:` then `    - Some Goal`),
     a plain scalar and a nested list-of-list all returned `[]`, so a foreign page named no
     owner (`owner-unknown` instead of `foreign-goal:<goal>`) and a manager whose own task
     declared its goal that way never widened its scope — its own workers' gates left the
-    feed it exists to see. `manager-predispatch`, `reset.py` and `topic-spawn.py` read
-    through the same shared module for the same reason.
+    feed it exists to see.
     """
     global _GOALS_DECLARATION
     if _GOALS_DECLARATION is None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "goals_declaration",
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "goals-declaration.py"),
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _GOALS_DECLARATION = mod
+        _GOALS_DECLARATION = _GoGoalsDeclaration()
     return _GOALS_DECLARATION
 
 

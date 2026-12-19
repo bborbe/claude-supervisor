@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -194,37 +193,35 @@ func parseArgs(argv []string) parsedArgs {
 	}
 	return parsed
 }
+// resolveFleetSessions resolves the claude-wrapper binary whose `fleet-sessions` subcommand
+// is the Go home of `fleet-sessions.py`. `--fleet-sessions` is kept for CLI parity and, when
+// given, names the binary.
 func resolveFleetSessions(explicit string) string {
 	if explicit != "" {
 		return explicit
 	}
-	candidates := []string{
-		filepath.Join(os.Getenv("CLAUDE_PLUGIN_ROOT"), "scripts", "fleet-sessions.py"),
-		expandHome("~/.claude/plugins/marketplaces/claude-supervisor/scripts/fleet-sessions.py"),
-		expandHome("~/.claude/scripts/fleet-sessions.py"),
+	if override := os.Getenv("CLAUDE_WRAPPER_BIN"); override != "" {
+		return override
 	}
-	for _, path := range candidates {
-		if path != "" && path != "scripts/fleet-sessions.py" {
-			//nolint:gosec // path is a fixed plugin/scripts location or an explicit flag.
-			if _, err := os.Stat(path); err == nil {
-				return path
-			}
-		}
+	path := expandHome("/opt/homebrew/bin/claude-wrapper")
+	//nolint:gosec // path is the installed cask location or the explicit flag.
+	if _, err := os.Stat(path); err == nil {
+		return path
 	}
 	return ""
 }
-func liveIDs(ctx context.Context, runner Runner, script string) (map[string]bool, string, int) {
-	if script == "" {
+func liveIDs(ctx context.Context, runner Runner, wrapper string) (map[string]bool, string, int) {
+	if wrapper == "" {
 		return nil, "", 0
 	}
-	rc, stdout, _, err := runner.Run(ctx, []string{"python3", script})
+	rc, stdout, _, err := runner.Run(ctx, []string{wrapper, "fleet-sessions"})
 	if err != nil {
-		return nil, script, 1
+		return nil, wrapper, 1
 	}
 	if rc != 0 {
-		return nil, script, rc
+		return nil, wrapper, rc
 	}
-	return ParseLiveIDs(stdout), script, 0
+	return ParseLiveIDs(stdout), wrapper, 0
 }
 func pythonFloatRepr(value float64) string {
 	if value == float64(int64(value)) {
@@ -317,7 +314,7 @@ func runWithDeps(
 		fmt.Fprintln(out, "⚠️ ORPHAN CHECK FAILED — the result is not clean, it is UNKNOWN.")
 		probe := usedScript
 		if probe == "" {
-			probe = "fleet-sessions.py not found"
+			probe = "claude-wrapper not found (fleet-sessions subcommand)"
 		}
 		fmt.Fprintf(out, "   liveness probe unavailable: %s\n", probe)
 		return 2

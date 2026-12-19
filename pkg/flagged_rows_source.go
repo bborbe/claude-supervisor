@@ -55,6 +55,14 @@ type FlaggedRow struct {
 	// Empty when the source did not compute it.
 	Cwd       string   `json:"cwd"`
 	Branch    string   `json:"branch"`
+	// OwnerKind and OwnerName are the resolved owning subject — `goal`, `topic`, or
+	// empty for the fleet sentinel. OwnerLive is the owner page's recorded session
+	// verdict (nil = unanswerable). Carried so the open command can read the
+	// held-owner-live fact from the Go source instead of the deleted Python
+	// predicate. Populated by VaultAPIFlaggedRowsSource; empty/nil elsewhere.
+	OwnerKind string   `json:"owner_kind"`
+	OwnerName string   `json:"owner_name"`
+	OwnerLive *bool    `json:"owner_live"`
 	BlockedBy []string `json:"blocked_by"`
 	// Refused carries the predicate's OWN provenance verdicts — `agent-set-flag`
 	// for a flag an agent set, `flag-provenance-unrecorded` for a flag nobody

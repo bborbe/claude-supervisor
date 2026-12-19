@@ -109,6 +109,57 @@ def _liveness_json(*args):
     except ValueError:
         return None
 
+
+def _wrapper_json(args, timeout=20):
+    """`claude-wrapper <args…>` as a parsed JSON object, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, *args],
+            capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not (proc.stdout or "").strip():
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _registry(directory=None):
+    """`{sid: record}` via `claude-wrapper session-identity --json`, or None unreadable."""
+    args = ["session-identity", "--json"]
+    if directory:
+        args += ["--dir", str(directory)]
+    payload = _wrapper_json(args)
+    if payload is None or not payload.get("ok"):
+        return None
+    return payload.get("registry") or {}
+
+
+def _registry_entries(directory=None):
+    """`[(path, rec), ...]` via `claude-wrapper session-identity --json --entries`, or None."""
+    args = ["session-identity", "--json", "--entries"]
+    if directory:
+        args += ["--dir", str(directory)]
+    payload = _wrapper_json(args)
+    if payload is None or not payload.get("ok"):
+        return None
+    return [(entry.get("path", ""), entry.get("record") or {})
+            for entry in (payload.get("entries") or [])]
+
+
+def _live_workers(directory=None, ttl=60):
+    """`claude-wrapper live-workers --json` payload, or None when the store is unreadable."""
+    args = ["live-workers", "--json", "--ttl", str(ttl)]
+    if directory is not None:
+        args += ["--dir", str(directory)]
+    payload = _wrapper_json(args)
+    if payload is None or not payload.get("ok"):
+        return None
+    return payload
+
 # Exit code `ownership-claim.py claim` returns when a LIVE manager already holds the
 # session. Not an error: it is the single-owner guarantee doing its job.
 HELD = 3
@@ -176,25 +227,23 @@ def live_session_ids(registry_dir=None, heartbeat_dir=None, registry_out=None):
     adopt. A missing registry would otherwise read every manager as exited and hand its
     workers to the fallback, which is a silent ownership move on no evidence.
     """
-    identity = _load("session_identity", "session-identity.py")
-    registry = identity.read_registry(registry_dir) if registry_dir else identity.read_registry()
+    registry = _registry(registry_dir)
     if registry is None:
         return None
-    # The heartbeat store is read through its own reader, `live-workers.py` — the file
-    # `liveness-oracle.py` used to wrap before liveness moved to the session-heartbeat
-    # endpoint. The store still holds the rows this union needs.
-    lw = _load("live_workers", "live-workers.py")
-    store = heartbeat_dir if heartbeat_dir is not None else lw.heartbeat_dir()
-    heartbeats = lw.read_live(store, ttl=lw.TTL_SECONDS)
-    if heartbeats is None:
+    # The heartbeat store is read through its own reader, `claude-wrapper live-workers
+    # --json` — the Go home of `live-workers.py`. The store still holds the rows this
+    # union needs.
+    live_payload = _live_workers(heartbeat_dir, ttl=60)
+    if live_payload is None:
         return None
+    heartbeats = live_payload.get("workers") or []
     if registry_out is not None:
-        # ⚠️ **The RAW records, not `read_registry`'s normalised dict.** That view carries
+        # ⚠️ **The RAW records, not the dict's normalised view.** That view carries
         # only `{pid, status, name, alive}` — `entrypoint` is dropped — so a caller keying
         # its population on `entrypoint` would read `None` on every row and report nothing
-        # while looking correct. `read_registry_entries` is the same file read as the list
-        # shape, and it keeps the field.
-        entries = identity.read_registry_entries(registry_dir) if registry_dir else identity.read_registry_entries()
+        # while looking correct. `session-identity --entries` is the same file read as the
+        # list shape, and it keeps the field.
+        entries = _registry_entries(registry_dir)
         if entries is None:
             # ⚠️ **Not silent.** An unreadable registry here means the parked population
             # was never read, so the `parked:` line reports nothing for a reason — and an

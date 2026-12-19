@@ -26,6 +26,46 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+#: The `claude-wrapper` binary — the Go `session-identity` and `manager-launcher` subcommands
+#: own the registry read and the manager launcher resolution. `CLAUDE_WRAPPER_BIN` is the
+#: test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def _wrapper_json(args, timeout=20):
+    """`claude-wrapper <args…>` as a parsed JSON object, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, *args], capture_output=True, text=True, timeout=timeout)
+        payload = json.loads(proc.stdout or "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def manager_launcher_resolve(launcher, page, default_source):
+    """`(name, source)` via `claude-wrapper manager-launcher`, or `(None, reason)`.
+
+    The Go subcommand is the home of `manager-launcher.py`'s resolve; this keeps the
+    `(value, source)` tuple shape the callers below return.
+    """
+    args = ["manager-launcher", "--default-source", default_source, launcher]
+    if page:
+        args.append(page)
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, *args], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"manager-launcher could not run: {exc}"
+    if proc.returncode != 0:
+        return None, (proc.stderr or proc.stdout or "").strip() or "manager-launcher refused"
+    parts = (proc.stdout or "").rstrip("\n").split("\t")
+    if len(parts) < 2:
+        return None, "manager-launcher printed no verdict"
+    return parts[0], parts[1]
+
 # The registry. `SUPERVISOR_SESSIONS_DIR` first so a drill can point at a fixture tree;
 # never a hardcoded home path in committed content.
 SESSIONS_DIR = os.path.expanduser(
@@ -74,7 +114,11 @@ def registry_entries(directory=None):
     # files claiming one id collapse into a single entry — and the collision is what this path
     # refuses on. Resuming onto the wrong claimant of two is the double-writer the guard exists
     # to prevent, so taking the dict here would silently delete the guard.
-    return load_sibling("session-identity.py").read_registry_entries(d)
+    payload = _wrapper_json(["session-identity", "--json", "--entries", "--dir", str(d)])
+    if payload is None or not payload.get("ok"):
+        return None
+    return [(entry.get("path", ""), entry.get("record") or {})
+            for entry in (payload.get("entries") or [])]
 
 
 def refuse(reason, detail):
@@ -574,10 +618,10 @@ def resolve_launcher(sid, cwd, fb, subject=None):
         # `vault` when it is `claude_script` and the sibling rule is the one deciding.
         manager_default = str(vault.get("manager_launcher") or "").strip()
         if not manager_default:
-            return load_sibling("manager-launcher.py").resolve(vault_launcher, page, "vault")
+            return manager_launcher_resolve(vault_launcher, page, "vault")
         if "/" not in manager_default:
             manager_default = os.path.join(os.path.dirname(vault_launcher), manager_default)
-        return load_sibling("manager-launcher.py").resolve(manager_default, page, "manager-default")
+        return manager_launcher_resolve(manager_default, page, "manager-default")
 
     claimant, claimant_error = session_claimant(sid, root, fb)
     if claimant_error:
