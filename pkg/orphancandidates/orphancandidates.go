@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
@@ -315,7 +317,7 @@ func Candidates(
 		return nil, statErr
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", tasksDir)
+		return nil, errors.Errorf(ctx, "%s is not a directory", tasksDir)
 	}
 	client := deps.VaultAPI
 	if client == nil {

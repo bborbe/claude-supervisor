@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
@@ -110,7 +112,7 @@ func (r DefaultResolver) GoalState(
 		}
 		return row.Status, page.Body, nil
 	}
-	return "", "", fmt.Errorf("no goal row for %q in vault %q", goal, vaultConfig.Name)
+	return "", "", errors.Errorf(ctx, "no goal row for %q in vault %q", goal, vaultConfig.Name)
 }
 
 type Runner interface {
