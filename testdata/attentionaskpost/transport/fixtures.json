@@ -1,0 +1,60 @@
+[
+  {
+    "call": "is_store_item_id(\"0123456789abcdef0123456789abcdef\")",
+    "name": "store-item-id-valid",
+    "value": true
+  },
+  {
+    "call": "is_store_item_id(\"abc\")",
+    "name": "store-item-id-short",
+    "value": false
+  },
+  {
+    "call": "keeper_tag(\"goal\", \"abc123\", \"OK\")",
+    "name": "keeper-tag-manager",
+    "value": "keeper=goal/abc123/OK tier=manager"
+  },
+  {
+    "call": "keeper_tag(\"\", \"\", \"\")",
+    "name": "keeper-tag-operator",
+    "value": "keeper=unknown/-/- tier=operator"
+  },
+  {
+    "call": "_headers({}) with ATTENTION_STORE_TOKEN unset",
+    "name": "headers-no-token",
+    "value": {}
+  },
+  {
+    "call": "_headers({'Content-Type': 'application/json'}) with TOKEN='tok'",
+    "name": "headers-with-token",
+    "value": {
+      "Authorization": "Bearer tok",
+      "Content-Type": "application/json"
+    }
+  },
+  {
+    "call": "_truncated_ref(\"owner:abc123\")",
+    "name": "truncated-ref-hex-short",
+    "value": "owner:abc123"
+  },
+  {
+    "call": "_truncated_ref(\"owner:\" + \"0123456789abcdef0123456789abcdef\")",
+    "name": "truncated-ref-dashless-uuid",
+    "value": null
+  },
+  {
+    "call": "_write_carrier(\"p1\", ASKED_SUFFIX, {\"questions\": {}}) then read_carrier",
+    "name": "carrier-roundtrip",
+    "value": {
+      "read": {
+        "questions": {}
+      },
+      "written": true
+    }
+  },
+  {
+    "call": "read_carrier(\"missing\", ASKED_SUFFIX)",
+    "name": "carrier-missing",
+    "value": null
+  }
+]
