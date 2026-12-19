@@ -37,16 +37,16 @@ func (f *orphanFixtureVaultAPI) ListFields(
 		if readErr != nil {
 			continue
 		}
-		fm, _ := regressionFixtureSplit(string(raw))
+		fm, _, _ := regressionFixtureParse(string(raw))
 		rows = append(rows, pkg.VaultAPIRow{
 			ID:           strings.TrimSuffix(entry.Name(), ".md"),
 			Title:        strings.TrimSuffix(entry.Name(), ".md"),
 			Path:         "tasks/" + entry.Name(),
 			Vault:        "v",
-			Status:       regressionFixtureScalar(fm, "status"),
-			DeferDateRaw: regressionFixtureScalar(fm, "defer_date"),
-			CreatedBy:    regressionFixtureScalar(fm, "created_by"),
-			SessionID:    regressionFixtureScalar(fm, "claude_session_id"),
+			Status:       fm.Status,
+			DeferDateRaw: fm.DeferDate,
+			CreatedBy:    fm.CreatedBy,
+			SessionID:    fm.SessionID,
 		})
 	}
 	return rows, nil

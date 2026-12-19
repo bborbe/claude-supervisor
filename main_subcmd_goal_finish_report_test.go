@@ -125,8 +125,8 @@ func (r goalFinishResolver) GoalState(
 		return "", "", err
 	}
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	fm, body := regressionFixtureSplit(text)
-	return regressionFixtureScalar(fm, "status"), body, nil
+	fm, _, body := regressionFixtureParse(text)
+	return fm.Status, body, nil
 }
 
 type goalFinishRunner struct {

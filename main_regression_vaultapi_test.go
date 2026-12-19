@@ -35,6 +35,9 @@ type regressionFixtureFM struct {
 	BlockedBy   []string `yaml:"blocked_by"`
 	CreatedDate string   `yaml:"created_date"`
 	Created     string   `yaml:"created"`
+	DeferDate   string   `yaml:"defer_date"`
+	CreatedBy   string   `yaml:"created_by"`
+	SessionID   string   `yaml:"claude_session_id"`
 }
 
 var regressionFixtureFolders = map[string]string{"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}

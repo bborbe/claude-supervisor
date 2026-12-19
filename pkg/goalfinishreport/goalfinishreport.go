@@ -85,11 +85,11 @@ func (r DefaultResolver) GoalState(
 ) (string, string, error) {
 	client := r.VaultAPI
 	if client == nil {
-		client = pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	}
 	lister := r.Vaults
 	if lister == nil {
-		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL))
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
 	}
 	vaultConfig, err := pkg.VaultForPath(ctx, lister, vault)
 	if err != nil {
@@ -99,11 +99,20 @@ func (r DefaultResolver) GoalState(
 	if err != nil {
 		return "", "", err
 	}
+	wantName := strings.ToLower(goal) + ".md"
+	dirs := ownership.SubjectDirs["goal"]
+	if goalsDir != "" {
+		dirs = []string{goalsDir}
+	}
 	for _, row := range rows {
 		if vaultConfig.Name != "" && row.Vault != "" && row.Vault != vaultConfig.Name {
 			continue
 		}
-		if row.Title != goal {
+		rowPath := filepath.FromSlash(row.Path)
+		if strings.ToLower(filepath.Base(rowPath)) != wantName {
+			continue
+		}
+		if !goalRowInDirs(vault, filepath.Dir(rowPath), dirs) {
 			continue
 		}
 		page, pageErr := client.Page(ctx, "goal", row.ID, vaultConfig.Name)
@@ -113,6 +122,55 @@ func (r DefaultResolver) GoalState(
 		return row.Status, page.Body, nil
 	}
 	return "", "", errors.Errorf(ctx, "no goal row for %q in vault %q", goal, vaultConfig.Name)
+}
+
+// goalRowInDirs reports whether a row's vault-relative directory is one of the
+// candidate goal directories — the goalsDir override or the default goal
+// folders — matching the page lookup the disk reader used.
+func goalRowInDirs(vault, rowDir string, dirs []string) bool {
+	rowDir = filepath.Clean(rowDir)
+	root := resolveAbs(vault)
+	for _, dir := range dirs {
+		base := dir
+		if !filepath.IsAbs(base) {
+			base = filepath.Join(vault, base)
+		}
+		rel, err := filepath.Rel(root, resolveAbs(base))
+		if err != nil {
+			continue
+		}
+		if filepath.Clean(rel) == rowDir {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveAbs returns the absolute, symlink-resolved form of path so a relative
+// or symlinked --vault and an absolute --goals-dir compare on one footing. A
+// path whose leaf does not exist resolves its nearest existing ancestor, so the
+// two sides agree on symlinked ancestors like /var → /private/var on macOS.
+func resolveAbs(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	rest := ""
+	current := abs
+	for {
+		if resolved, evalErr := filepath.EvalSymlinks(current); evalErr == nil {
+			if rest == "" {
+				return resolved
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }
 
 type Runner interface {

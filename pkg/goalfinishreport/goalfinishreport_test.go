@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -89,6 +90,55 @@ var _ = ginkgo.Describe("DefaultResolver.GoalState", func() {
 		gomega.Expect(body).To(gomega.ContainSubstring("- [x] one"))
 	})
 
+	ginkgo.It("matches the goal basename case-insensitively inside goalsDir", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		api := &fakeGoalVaultAPI{
+			rows: []pkg.VaultAPIRow{
+				{ID: "old", Title: "A Goal", Path: "23 Goals/A Goal.md", Vault: "v", Status: "hold"},
+				{ID: "new", Title: "Other Title", Path: "24 Goals/a goal.md", Vault: "v", Status: "completed"},
+			},
+			bodies: map[string]string{"old": "old body", "new": "new body"},
+		}
+		resolver := goalfinishreport.DefaultResolver{
+			VaultAPI: api,
+			Vaults:   fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: root}}},
+		}
+		status, body, err := resolver.GoalState(context.Background(), root, "A Goal", "24 Goals")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("completed"))
+		gomega.Expect(body).To(gomega.Equal("new body"))
+		status, _, err = resolver.GoalState(context.Background(), root, "A Goal", "23 Goals")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("hold"))
+	})
+	ginkgo.It("matches a goal row when --vault is relative or symlinked and --goals-dir is absolute", func() {
+		base := ginkgo.GinkgoT().TempDir()
+		root := filepath.Join(base, "vault")
+		goalsDir := filepath.Join(root, "24 Goals")
+		gomega.Expect(os.MkdirAll(goalsDir, 0o700)).To(gomega.Succeed())
+		link := filepath.Join(base, "link")
+		gomega.Expect(os.Symlink(root, link)).To(gomega.Succeed())
+		api := &fakeGoalVaultAPI{
+			rows: []pkg.VaultAPIRow{{
+				ID: "new", Title: "A Goal", Path: "24 Goals/A Goal.md", Vault: "v", Status: "completed",
+			}},
+			bodies: map[string]string{"new": "new body"},
+		}
+		resolver := goalfinishreport.DefaultResolver{
+			VaultAPI: api,
+			Vaults:   fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: root}}},
+		}
+		status, _, err := resolver.GoalState(context.Background(), link, "A Goal", goalsDir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("completed"))
+		old, err := os.Getwd()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chdir(base)).To(gomega.Succeed())
+		defer func() { _ = os.Chdir(old) }()
+		status, _, err = resolver.GoalState(context.Background(), "vault", "A Goal", goalsDir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.Equal("completed"))
+	})
 	ginkgo.It("fails closed on a vault-api outage", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		resolver := goalfinishreport.DefaultResolver{
