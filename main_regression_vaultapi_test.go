@@ -68,6 +68,7 @@ func (f *regressionFixtureVaultAPI) Page(
 			page.Members = regressionFixtureMembers(body)
 		}
 		page.Created = regressionFixtureScalar(fm, "created")
+		page.ManagerSessionID = regressionFixtureScalar(fm, "manager_session_id")
 		return page, nil
 	}
 	return pkg.VaultAPIPage{}, nil
@@ -99,14 +100,16 @@ func (f *regressionFixtureVaultAPI) rows(kind string) []pkg.VaultAPIRow {
 			fm, _ := regressionFixtureSplit(text)
 			stem := strings.TrimSuffix(entry.Name(), ".md")
 			row := pkg.VaultAPIRow{
-				ID:        stem,
-				Title:     stem,
-				Path:      folder + "/" + entry.Name(),
-				Vault:     vault,
-				Status:    regressionFixtureScalar(fm, "status"),
-				Goals:     regressionFixtureList(fm, "goals"),
-				Topics:    regressionFixtureList(fm, "topics"),
-				BlockedBy: regressionFixtureList(fm, "blocked_by"),
+				ID:              stem,
+				Title:           stem,
+				Path:            folder + "/" + entry.Name(),
+				Vault:           vault,
+				Status:          regressionFixtureScalar(fm, "status"),
+				SessionID:       regressionFixtureScalar(fm, "claude_session_id"),
+				MetricsSessions: regressionFixtureMetricsSessions(fm),
+				Goals:           regressionFixtureList(fm, "goals"),
+				Topics:          regressionFixtureList(fm, "topics"),
+				BlockedBy:       regressionFixtureList(fm, "blocked_by"),
 			}
 			if createdDate := regressionFixtureScalar(fm, "created_date"); createdDate != "" {
 				value := createdDate
@@ -174,7 +177,24 @@ func regressionFixtureList(block, key string) []string {
 var (
 	regressionFixtureGoalsSection = regexp.MustCompile(`(?ms)^## Goals\s*\n(.*?)(?:\n## |\n# |\z)`)
 	regressionFixtureGoalsItem    = regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`)
+	regressionFixtureSessionRe    = regexp.MustCompile(`(?m)^\s*-\s*session_id:\s*(\S+)`)
 )
+
+func regressionFixtureMetricsSessions(block string) []string {
+	start := strings.Index(block, "metrics_sessions:")
+	if start < 0 {
+		return nil
+	}
+	rest := block[start:]
+	out := []string{}
+	for _, match := range regressionFixtureSessionRe.FindAllStringSubmatch(rest, -1) {
+		sid := strings.Trim(match[1], `'"`)
+		if sid != "" {
+			out = append(out, sid)
+		}
+	}
+	return out
+}
 
 func regressionFixtureMembers(body string) []string {
 	match := regressionFixtureGoalsSection.FindStringSubmatch(body)

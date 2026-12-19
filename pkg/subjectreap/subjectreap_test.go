@@ -16,12 +16,45 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/subjectreap"
 )
 
 func TestSubjectReap(t *testing.T) {
 	gomega.RegisterFailHandler(ginkgo.Fail)
 	ginkgo.RunSpecs(t, "subjectreap suite")
+}
+
+// fakeVaultAPI serves the goal and topic rows the subject scan reads through
+// vault-api, and an outage on demand.
+type fakeVaultAPI struct {
+	rows            map[string][]pkg.VaultAPIRow
+	managerSessions map[string]string
+	err             error
+}
+
+func (f *fakeVaultAPI) ListFields(
+	_ context.Context, kind string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.rows[kind], nil
+}
+
+func (f *fakeVaultAPI) Page(
+	_ context.Context, _, id, _ string,
+) (pkg.VaultAPIPage, error) {
+	if f.err != nil {
+		return pkg.VaultAPIPage{}, f.err
+	}
+	return pkg.VaultAPIPage{ManagerSessionID: f.managerSessions[id]}, nil
+}
+
+type fakeVaultLister struct{ vaults []pkg.Vault }
+
+func (l fakeVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return l.vaults, nil
 }
 
 type recRunner struct {
@@ -42,6 +75,8 @@ func deps(r subjectreap.Runner) subjectreap.Deps {
 		VaultCLICmd:  []string{"vault-cli"},
 		LivenessCmd:  []string{"liveness-oracle"},
 		AttentionCmd: []string{"attention-ask"},
+		VaultAPI:     &fakeVaultAPI{rows: map[string][]pkg.VaultAPIRow{}},
+		Vaults:       fakeVaultLister{},
 	}
 }
 
@@ -60,30 +95,63 @@ var _ = ginkgo.Describe("CLI surface", func() {
 	ginkgo.It("parses --name=value and repeatable --vault-root", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
-		exit, out, _ := run("--vault-root="+dir, "--vault-root", dir, "--json")
+		d := deps(&recRunner{stdout: "[]"})
+		d.Vaults = fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: dir}}}
+		var stdout, stderr bytes.Buffer
+		exit := subjectreap.RunWithDeps(context.Background(),
+			[]string{"--vault-root=" + dir, "--vault-root", dir, "--json"}, &stdout, &stderr, d)
 		gomega.Expect(exit).To(gomega.Equal(0))
-		gomega.Expect(strings.TrimSpace(out)).To(gomega.ContainSubstring(`"count": 0`))
+		gomega.Expect(strings.TrimSpace(stdout.String())).To(gomega.ContainSubstring(`"count": 0`))
 	})
 	ginkgo.It("accepts an empty configured vault list", func() {
 		exit, out, _ := run()
 		gomega.Expect(exit).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("SUMMARY | terminal=0 reap=0 silent=0 unknown=0"))
 	})
-	ginkgo.It("reports an invalid-utf8 page as unreadable", func() {
+	ginkgo.It("reads a terminal subject row from the client", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "24 Goals", "Bad.md"), []byte{0xff, 0xfe}, 0o600)).To(gomega.Succeed())
-		exit, out, _ := run("--vault-root", dir)
+		d := deps(&recRunner{stdout: "[]"})
+		d.Vaults = fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: dir}}}
+		d.VaultAPI = &fakeVaultAPI{rows: map[string][]pkg.VaultAPIRow{
+			"goal": {{ID: "G", Title: "G", Path: "24 Goals/G.md", Vault: "v",
+				Status: "completed", SessionID: "s1"}},
+		}}
+		var stdout, stderr bytes.Buffer
+		exit := subjectreap.RunWithDeps(context.Background(),
+			[]string{"--vault-root", dir}, &stdout, &stderr, d)
 		gomega.Expect(exit).To(gomega.Equal(0))
-		gomega.Expect(out).To(gomega.ContainSubstring("page unreadable: invalid utf-8"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
 	})
-	ginkgo.It("parses a CRLF terminal page", func() {
+	ginkgo.It("answers from the client even when an on-disk page says otherwise", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "24 Goals", "G.md"), []byte("---\r\nstatus: completed\r\nclaude_session_id: s1\r\n---\r\n"), 0o600)).To(gomega.Succeed())
-		exit, out, _ := run("--vault-root", dir)
+		// Disk page is completed; client row is in_progress → no terminal subject.
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "24 Goals", "G.md"),
+			[]byte("---\nstatus: completed\nclaude_session_id: s1\n---\n"), 0o600)).To(gomega.Succeed())
+		d := deps(&recRunner{stdout: "[]"})
+		d.Vaults = fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: dir}}}
+		d.VaultAPI = &fakeVaultAPI{rows: map[string][]pkg.VaultAPIRow{
+			"goal": {{ID: "G", Title: "G", Path: "24 Goals/G.md", Vault: "v",
+				Status: "in_progress", SessionID: "s1"}},
+		}}
+		var stdout, stderr bytes.Buffer
+		exit := subjectreap.RunWithDeps(context.Background(),
+			[]string{"--vault-root", dir}, &stdout, &stderr, d)
 		gomega.Expect(exit).To(gomega.Equal(0))
-		gomega.Expect(out).To(gomega.ContainSubstring("SUMMARY | terminal=1"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("SUMMARY | terminal=0"))
+	})
+	ginkgo.It("fails closed on a vault-api outage", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o700)).To(gomega.Succeed())
+		d := deps(&recRunner{stdout: "[]"})
+		d.Vaults = fakeVaultLister{vaults: []pkg.Vault{{Name: "v", Path: dir}}}
+		d.VaultAPI = &fakeVaultAPI{err: pkg.ErrVaultAPIUnavailable}
+		var stdout, stderr bytes.Buffer
+		exit := subjectreap.RunWithDeps(context.Background(),
+			[]string{"--vault-root", dir}, &stdout, &stderr, d)
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("UNKNOWN"))
 	})
 	ginkgo.It("escapes astral runes as surrogate pairs", func() {
 		out := subjectreap.MarshalJSON(deps(&recRunner{}), []subjectreap.Row{{
