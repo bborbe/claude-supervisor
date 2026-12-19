@@ -77,6 +77,9 @@ Tags: [[Goal]]
 			"goals:\n    - '[[AGoal]]'",
 			"goals:\n    - '[[AGoal]]'\nblocked_by:\n    - '[[Blocker]]'", 1)
 		writeFile(root, "vault/25 Tasks/Blocked.md", blocked)
+		Expect(os.MkdirAll(filepath.Join(root, "vault", "23 Topics"), 0o755)).To(Succeed())
+		restoreVaultAPI := wireDiskVaultAPI(root)
+		DeferCleanup(restoreVaultAPI)
 		GinkgoT().Setenv("HOME", root)
 		GinkgoT().Setenv("TZ", "UTC")
 		GinkgoT().Setenv("MANAGER_PREDISPATCH_STATE_DIR", filepath.Join(root, "state"))
