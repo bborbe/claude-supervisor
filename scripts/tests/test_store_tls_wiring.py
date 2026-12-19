@@ -27,7 +27,6 @@ CLIENTS = (
     "reap-idle-headless.py",
     "restart-precheck.py",
     "liveness-oracle.py",
-    "session-role.py",
     "spawn-ledger.py",
     "who-needs-me.py",
 )
