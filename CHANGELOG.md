@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.550.0
 
 - feat: **`closer-gate-lint` is ported to Go (`pkg/closergatelint` + `claude-wrapper closer-gate-lint`) and `hooks/hooks.json`'s `Stop` hook is re-pointed at the wrapper.** `pkg/closergatelint` carries the whole `evaluate` decision (kill switch, bounded `stop_hook_active` retry over the session record, the three `⏰ Ends:` checks — session-bound class, unqualified PR, PR without a number — the paneless pane-only ask, the manager-owned `pick` option via `pkg/menuguard.CheckLabels`, the unpollable-handle and absent-card checks over the attention store, the ownerless `🔴 BLOCKED` check via `OwnerNamed`, and the allow-list with its global `--admin` deny), writing the same per-session JSONL record (`RecordCapBytes`/`RecordKeep` trim). Parity: `testdata/cmdhelpers/closer_gate_lint.json` captured from the Python by `testdata/cmdhelpers/capture_closer_gate_lint.py` (120 fixture rows — every committed fixture under both the tab and `sdk-cli` entrypoints — plus 28 cases and 2 retry sequences). `scripts/closer-gate-lint.py` stays until the live smoke test passes. Change set: `pkg/closergatelint/`, `main_subcmd_closer_gate_lint.go`, `main_subcmd_closer_gate_lint_test.go`, `hooks/hooks.json`, `CLAUDE.md`, `testdata/cmdhelpers/capture_closer_gate_lint.py`, `testdata/cmdhelpers/closer_gate_lint.json`, `testdata/cmdhelpers/README.md`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
