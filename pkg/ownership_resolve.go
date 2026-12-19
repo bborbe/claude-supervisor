@@ -493,6 +493,76 @@ func PageOwnership(
 	return OfPage(ctx, probes, sessionID, subject, branch, vault)
 }
 
+// OfCaller reports whether THIS session owns THIS subject — the caller-anchored
+// answer.
+//
+// The page's claude_session_id is the anchor: a session owns a subject iff the
+// page records that session. ⚠️ This is deliberately the only identity
+// comparison in the module: OfSession answers "is the caller live and is the
+// subject's loop armed", which a live foreign worker passes, so it cannot gate a
+// stand-down.
+//
+// Three outcomes, and the middle one is load-bearing: an unreadable page or a
+// page recording no session is cannot-tell, never not-owner, because not-owner
+// licenses a second writer. A caller gating a stand-down refuses on both.
+//
+// ⚠️ The page's session id is read through vault-api, not the page text: the
+// index owns the frontmatter parse, the same read every other resolution in this
+// file makes. A page the index has no row for is cannot-tell with the reason
+// `<path> is unreadable (<why>)` — the Python's shape, with vault-api's cause in
+// place of the interpreter's decoder text.
+func OfCaller(
+	ctx context.Context,
+	probes OwnershipProbes,
+	sid string,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+) Ownership {
+	probes = probes.withDefaults()
+	path, why := ownership.Locate(vault, subject, branch, directory)
+	if why != "" {
+		return Ownership{
+			Verdict: OwnershipCannotTell, Reason: why,
+			Session: SessionVerdictNone, Loop: SessionVerdictNone, SessionID: sid, Detail: why,
+		}
+	}
+	if path == "" {
+		return Ownership{
+			Verdict: OwnershipNotOwner, Reason: "no page",
+			Session: SessionVerdictNone, Loop: SessionVerdictNone, SessionID: sid,
+		}
+	}
+	anchor, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	if why != "" {
+		return Ownership{
+			Verdict: OwnershipCannotTell,
+			Reason:  fmt.Sprintf("%s is unreadable (%s)", path, why),
+			Session: SessionVerdictNone, Loop: SessionVerdictNone, SessionID: sid, Detail: path,
+		}
+	}
+	if anchor == "" {
+		return Ownership{
+			Verdict: OwnershipCannotTell, Reason: "page records no session",
+			Session: SessionVerdictNone, Loop: SessionVerdictNone, SessionID: sid, Detail: path,
+		}
+	}
+	// A caller may pass a prefix (sid8, a roster [ref]), exactly as the liveness
+	// probe accepts one. A unique 6+ char prefix resolves; anything shorter is not
+	// an identity claim.
+	if anchor == sid || (len(sid) >= 6 && strings.HasPrefix(anchor, sid)) {
+		return Ownership{
+			Verdict: OwnershipOwner, Reason: "caller-anchored",
+			Session: SessionVerdictNone, Loop: SessionVerdictNone, SessionID: anchor, Detail: path,
+		}
+	}
+	return Ownership{
+		Verdict: OwnershipNotOwner, Reason: "page records another session",
+		Session: SessionVerdictNone, Loop: SessionVerdictNone, SessionID: anchor, Detail: path,
+	}
+}
+
 // vaultAPIPageSessionID returns the session id vault-api records for the page at
 // path, or a reason that fact could not be read.
 //
