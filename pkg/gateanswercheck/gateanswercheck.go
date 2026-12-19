@@ -79,10 +79,21 @@ func LedgerDir() string {
 		return defaultDir
 	}
 	expanded := expandHome(value, home)
-	real := filepath.Clean(resolveReal(expanded))
-	roots := []string{
-		filepath.Clean(resolveReal(filepath.Join(home, ".claude", "state"))),
-		filepath.Clean(resolveReal(filepath.Join(xdg, "claude-supervisor"))),
+	resolved, ok := resolveRealStrict(expanded)
+	if !ok {
+		return defaultDir
+	}
+	real := filepath.Clean(resolved)
+	roots := []string{}
+	for _, rootPath := range []string{
+		filepath.Join(home, ".claude", "state"),
+		filepath.Join(xdg, "claude-supervisor"),
+	} {
+		resolvedRoot, ok := resolveRealStrict(rootPath)
+		if !ok {
+			return defaultDir
+		}
+		roots = append(roots, filepath.Clean(resolvedRoot))
 	}
 	for _, root := range roots {
 		if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {

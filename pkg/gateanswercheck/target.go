@@ -124,15 +124,8 @@ func expandHome(path, home string) string {
 	return path
 }
 
-// resolveReal resolves symlinks in every component, like Python's os.path.realpath,
-// including dangling links and `..` after a symlink.
-func resolveReal(path string) string {
-	if resolved, ok := resolveRealStrict(path); ok {
-		return resolved
-	}
-	return path
-}
-
+// resolveRealStrict resolves symlinks in every component, like Python's os.path.realpath,
+// including dangling links and `..` after a symlink. It fails closed on cycles and depth.
 func resolveRealStrict(path string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		cwd, err := os.Getwd()
@@ -143,7 +136,6 @@ func resolveRealStrict(path string) (string, bool) {
 	}
 	parts := strings.Split(path, string(filepath.Separator))
 	var resolved []string
-	seen := map[string]bool{}
 	hops := 0
 	for len(parts) > 0 {
 		part := parts[0]
@@ -159,10 +151,9 @@ func resolveRealStrict(path string) (string, bool) {
 		}
 		candidate := string(filepath.Separator) + strings.Join(append(append([]string{}, resolved...), part), string(filepath.Separator))
 		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			if seen[candidate] || hops >= 255 {
+			if hops >= 255 {
 				return "", false
 			}
-			seen[candidate] = true
 			target, err := os.Readlink(candidate)
 			if err != nil {
 				return "", false

@@ -36,6 +36,9 @@ type OwnershipInput struct {
 // both refusals regardless of ownership: a manager that owns the session still may not answer
 // for the operator.
 func DecideOwnership(in OwnershipInput) (bool, string) {
+	if in.SelfID == "" {
+		return false, "no --self session id"
+	}
 	if in.Producer == "" {
 		return false, "card names no producing session"
 	}
