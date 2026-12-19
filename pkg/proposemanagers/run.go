@@ -8,9 +8,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const usageLine = "usage: propose-managers [-h] [--tasks-dir TASKS_DIR] [--post] [--compare] " +
@@ -149,7 +152,12 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	if parsed.stateDir != "" {
 		env.stateDir = parsed.stateDir
 	}
-	r := &runner{ctx: ctx, env: env, out: out, errOut: errOut, now: parsed.now}
+	client := pkg.VaultAPIClientFromEnv(proposemanagersVaultAPIURL())
+	r := &runner{
+		ctx: ctx, env: env, out: out, errOut: errOut, now: parsed.now,
+		rows:   client,
+		lister: pkg.NewVaultAPILister(client),
+	}
 	return r.run(parsed)
 }
 
@@ -220,6 +228,10 @@ func (r *runner) gather(parsed parsedArgs) (*gathered, bool) {
 		fmt.Fprintln(r.errOut, "UNKNOWN — no vault declares a tasks_dir")
 		return nil, false
 	}
+	roots, ok := r.resolveRootVaults(roots)
+	if !ok {
+		return nil, false
+	}
 	resolved := r.resolveCap()
 	if resolved == nil {
 		return nil, false
@@ -249,8 +261,13 @@ func (r *runner) gather(parsed parsedArgs) (*gathered, bool) {
 			}
 		}
 	}
+	vaultRows, rowsErr := ReadVaultRows(r.ctx, r.rows, roots)
+	if rowsErr != nil {
+		fmt.Fprintf(r.errOut, "UNKNOWN — the vault-api rows could not be read: %s\n", rowsErr)
+		return nil, false
+	}
 	liveOK := func(subject, branch string) bool { return r.livenessOK(subject, branch) }
-	candidates := qualify(scan(roots), labels, topics, parsed.threshold, registrations, liveOK)
+	candidates := qualify(scan(roots, vaultRows), vaultRows, labels, topics, parsed.threshold, registrations, liveOK)
 	if !r.reportCollisions(candidates) {
 		return nil, false
 	}
@@ -261,6 +278,38 @@ func (r *runner) gather(parsed parsedArgs) (*gathered, bool) {
 		count:      count,
 		free:       free,
 	}, true
+}
+
+// proposemanagersVaultAPIURL is the vault-api root the row reads target:
+// VAULT_API_URL when set, else the local default.
+func proposemanagersVaultAPIURL() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return pkg.DefaultVaultAPIURL
+}
+
+// resolveRootVaults maps each root to its configured vault-api vault name by
+// path. The row read is keyed by vault name and a `--tasks-dir` root carries
+// only a directory basename, so the vault list is the join; a tasks dir outside
+// every configured vault is refused rather than read under a guessed name.
+func (r *runner) resolveRootVaults(roots []root) ([]root, bool) {
+	if r.lister == nil {
+		fmt.Fprintln(r.errOut, "UNKNOWN — no vault lister is wired to resolve the vault names")
+		return nil, false
+	}
+	out := make([]root, 0, len(roots))
+	for _, item := range roots {
+		vault, err := pkg.VaultForPath(r.ctx, r.lister, item.TasksDir)
+		if err != nil {
+			fmt.Fprintf(r.errOut, "UNKNOWN — %s is not inside a configured vault: %s\n", item.TasksDir, err)
+			return nil, false
+		}
+		item.Name = vault.Name
+		item.VaultPath = vault.Path
+		out = append(out, item)
+	}
+	return out, true
 }
 
 // reportCollisions prints any shared dedup key and reports whether there were none.
