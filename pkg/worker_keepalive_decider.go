@@ -7,7 +7,6 @@ package pkg
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -103,14 +102,139 @@ type WorkerKeepaliveDecision struct {
 	SessionID string
 }
 
+// WorkerKeepalivePage is one task page as vault-api serves it: the typed row
+// plus the page body the open-box tally and the `# Progress` hash are read from.
+type WorkerKeepalivePage struct {
+	Row  VaultAPIRow
+	Body string
+}
+
+// WorkerKeepalivePageProbe reads one task page from vault-api.
+//
+// found=false is "no such task row" (the decider answers cannot-tell with its
+// detail); an error is an index outage, which the decider also folds to
+// cannot-tell — never a resume.
+type WorkerKeepalivePageProbe func(ctx context.Context) (WorkerKeepalivePage, bool, error)
+
+// NewWorkerKeepaliveVaultAPIPageProbe builds the page probe over the vault-api
+// list and record routes: the row comes from the vault's task list, and the body
+// from the task record endpoint.
+//
+// `dir` is the vault's tasks folder (absolute, as `resolve-folders.py` returns
+// it, or vault-relative); empty falls back to `25 Tasks`. Only a row directly
+// inside that folder matches, so a same-named page in another folder can never
+// be mistaken for the task.
+func NewWorkerKeepaliveVaultAPIPageProbe(
+	client VaultScopedTaskLister,
+	lister VaultLister,
+	vaultPath, dir, task string,
+) WorkerKeepalivePageProbe {
+	return func(ctx context.Context) (WorkerKeepalivePage, bool, error) {
+		if client == nil || lister == nil {
+			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
+		}
+		vault, err := VaultForPath(ctx, lister, vaultPath)
+		if err != nil {
+			return WorkerKeepalivePage{}, false, err
+		}
+		vaultName := vaultNameForSource(vault)
+		if vaultName == "" {
+			return WorkerKeepalivePage{}, false, nil
+		}
+		rows, err := client.ListVault(ctx, "task", vaultName)
+		if err != nil {
+			return WorkerKeepalivePage{}, false, err
+		}
+		return workerPageFromRows(ctx, client, vaultName, workerDirRelative(vaultPath, dir), task, rows, nil)
+	}
+}
+
+// WorkerPageReader is the record-endpoint read the page probe makes once it has
+// matched a row.
+type WorkerPageReader interface {
+	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
+}
+
+// NewWorkerKeepaliveVaultAPIPageProbeFromRows builds the page probe from rows
+// the caller already listed for the vault — one ListVault per vault per tick
+// rather than one per task the tick decides. `rowsErr` is the list's own error,
+// surfaced rather than read as an empty vault.
+//
+// `vaultPath` is the vault ROOT and `dir` its tasks folder (absolute, as
+// `resolve-folders.py` returns it, or vault-relative) — the absolute folder is
+// converted to the vault-relative path a row carries before matching.
+func NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+	client WorkerPageReader,
+	vaultPath, vaultName, dir, task string,
+	rows []VaultAPIRow,
+	rowsErr error,
+) WorkerKeepalivePageProbe {
+	return func(ctx context.Context) (WorkerKeepalivePage, bool, error) {
+		if client == nil {
+			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
+		}
+		return workerPageFromRows(
+			ctx, client, vaultName, workerDirRelative(vaultPath, dir), task, rows, rowsErr,
+		)
+	}
+}
+
+// workerDirRelative renders a tasks folder as the vault-relative slash path a
+// row carries, converting an absolute folder under vaultPath. Empty falls back
+// to `25 Tasks`, the decider's default subject directory.
+func workerDirRelative(vaultPath, dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return "25 Tasks"
+	}
+	if filepath.IsAbs(dir) && vaultPath != "" {
+		if rel, err := filepath.Rel(vaultPath, dir); err == nil {
+			dir = rel
+		}
+	}
+	return strings.Trim(filepath.ToSlash(dir), "/")
+}
+
+// workerPageFromRows finds the task row in `dir` and reads its body. A row
+// outside `dir` is skipped even when its basename matches.
+func workerPageFromRows(
+	ctx context.Context,
+	client WorkerPageReader,
+	vaultName, dir, task string,
+	rows []VaultAPIRow,
+	rowsErr error,
+) (WorkerKeepalivePage, bool, error) {
+	if rowsErr != nil {
+		return WorkerKeepalivePage{}, false, rowsErr
+	}
+	want := strings.TrimSpace(task) + ".md"
+	wantDir := strings.Trim(filepath.ToSlash(strings.TrimSpace(dir)), "/")
+	for _, row := range rows {
+		path := strings.Trim(filepath.ToSlash(strings.TrimSpace(row.Path)), "/")
+		if path == "" {
+			continue
+		}
+		if wantDir != "" && filepath.Dir(path) != wantDir {
+			continue
+		}
+		if !strings.EqualFold(filepath.Base(path), want) {
+			continue
+		}
+		page, pageErr := client.Page(ctx, "task", row.ID, vaultName)
+		if pageErr != nil {
+			return WorkerKeepalivePage{}, false, pageErr
+		}
+		return WorkerKeepalivePage{Row: row, Body: page.Body}, true, nil
+	}
+	return WorkerKeepalivePage{}, false, nil
+}
+
 // WorkerKeepaliveDecider decides one task page's keep-alive action.
 type WorkerKeepaliveDecider struct {
 	// VaultPath is the vault ROOT path (the script resolves it as a directory).
 	VaultPath string
 	// Task is the task page name.
 	Task string
-	// Dir overrides the task directory. Empty means `25 Tasks`.
-	Dir string
 	// Session answers `liveness-oracle.py --check <id>`. Required.
 	Session SessionLivenessProbe
 	// Owner is the owner-resolution context: the task→topic map and the
@@ -118,6 +242,9 @@ type WorkerKeepaliveDecider struct {
 	// registry is expressed by returning nil from it, which keeps a subject as its
 	// owner and therefore never resumes.
 	Owner OwnerContext
+	// Page reads the task page's typed vault-api row and body. nil answers
+	// cannot-tell — the decider never reads the page off disk.
+	Page WorkerKeepalivePageProbe
 	// Now is the instant the defer check is measured at. Zero means the wall clock.
 	Now time.Time
 }
@@ -143,34 +270,43 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 	if d.Session == nil {
 		return WorkerKeepaliveDecision{}, errors.New(ctx, "worker keepalive needs a session probe")
 	}
-	dir := d.Dir
-	if dir == "" {
-		dir = "25 Tasks"
+	if d.Page == nil {
+		return workerDecision("cannot-tell", "no vault-api page probe wired", ""), nil
 	}
-	directory := workerTaskDirectory(d.VaultPath, dir)
-	text, block, found := readWorkerTaskPageIn(directory, d.Task)
+	page, found, pageErr := d.Page(ctx)
+	if pageErr != nil {
+		return workerDecision("cannot-tell", pageErr.Error(), ""), nil
+	}
 	if !found {
-		return workerDecision("cannot-tell", fmt.Sprintf(
-			"no task page at %s/%s.md", directory, d.Task,
-		), ""), nil
+		return workerDecision("cannot-tell", fmt.Sprintf("no task page at %s", d.Task), ""), nil
 	}
+	row, text := page.Row, page.Body
 
-	status := topicScalar(block, "status")
+	status := row.Status
 	if status == "completed" || status == "aborted" {
 		return workerDecision("jump", fmt.Sprintf("task is %s; nothing to resume", status), ""), nil
 	}
 	// ⚠️ Ahead of the parked check, on the same footing as TERMINAL: the operator
 	// ended this row deliberately, so a dead process is not a death to recover from.
-	if IsStopped(&block) {
+	if IsStoppedRow(row) {
 		return workerDecision("jump", "task is stopped by the operator; a stop is not a death", ""), nil
 	}
-	phase := topicScalar(block, "phase")
+	phase := row.Phase
 	if workerParkedStatus(status) || workerParkedPhase(phase) {
 		return workerDecision("jump", fmt.Sprintf(
 			"task is parked (status %s, phase %s); a park is not a death", status, phase,
 		), ""), nil
 	}
-	deferValue := topicScalar(block, "defer_date")
+	// ⚠️ Read the RAW scalar, not the parsed `defer_date`: vault-api's parsed
+	// field is nil for a value it could not parse (fail-open: an unreadable defer
+	// would read as absent and license a resume) and renders a date-only defer as
+	// an instant, losing this decider's date-only-is-local-midnight grammar.
+	deferValue := row.DeferDateRaw
+	if row.DeferDateInvalid {
+		return workerDecision("jump",
+			"the defer_date could not be read — a defer this decider cannot read is not an invitation to resume",
+			""), nil
+	}
 	deferState, _, deferErr := DeferState(ctx, deferValue, d.now())
 	if deferErr != nil || deferState == DeferInvalid {
 		return workerDecision("jump",
@@ -191,7 +327,7 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 	// deleted `owner.keeper_detail()`: a definite owner keeps the row (`jump`), an
 	// undecidable rung answers `cannot-tell` (never `jump`), and only a HANDS_UP
 	// cause (`loop-unarmed`, `loop-wrong-branch`) at the goal rung continues.
-	owner, cannotTell := d.ownerWalk(block)
+	owner, cannotTell := d.ownerWalk(row.Goals)
 	if cannotTell != nil {
 		return workerDecision("cannot-tell", fmt.Sprintf(
 			"%s %q → %s (%s); an undecidable owner read never hands the worker to the fleet leg",
@@ -214,7 +350,7 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 			"the task→topic map could not be read; an unreadable map is not an absent topic owner", ""), nil
 	}
 
-	sessionID := pageSessionID(block)
+	sessionID := strings.TrimSpace(row.SessionID)
 	if sessionID == "" {
 		return workerDecision("cannot-tell",
 			"no claude_session_id recorded — nothing to resume; report the row", ""), nil
@@ -231,7 +367,7 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 
 	// ABSENT — the only verdict that licenses a resume. The count is close→resume
 	// cycles since the last progress, NOT resumes inside a time window.
-	spent := d.spent(text, block)
+	spent := d.spent(text, row)
 	if spent >= WorkerResumeCap {
 		return workerDecision("crash-loop", fmt.Sprintf(
 			"⚠️ WORKER CRASH-LOOP: %s — %d resumes with no progress; stop resuming",
@@ -262,8 +398,9 @@ type workerCannotTell struct {
 // proves no keeper is running (`loop-unarmed`, `loop-wrong-branch`) continues the
 // walk — every other cannot-tell stops it; the topic rungs stop on any
 // cannot-tell, exactly as `keeper_detail` does.
-func (d *WorkerKeepaliveDecider) ownerWalk(block string) (Owner, *workerCannotTell) {
-	for _, goal := range goalsOf(block) {
+func (d *WorkerKeepaliveDecider) ownerWalk(goals []string) (Owner, *workerCannotTell) {
+	goalNames := GoalNamesFromRow(goals)
+	for _, goal := range goalNames {
 		if goal == "" {
 			continue
 		}
@@ -275,7 +412,7 @@ func (d *WorkerKeepaliveDecider) ownerWalk(block string) (Owner, *workerCannotTe
 			return FleetOwnerRef, &workerCannotTell{Kind: "goal", Name: goal, Ownership: own}
 		}
 	}
-	for _, goal := range goalsOf(block) {
+	for _, goal := range goalNames {
 		topic, ok := topicOfLookup(d.Owner.TopicOf, goal)
 		if !ok || topic == "" {
 			continue
@@ -322,14 +459,14 @@ func (d *WorkerKeepaliveDecider) subjectOwnership(kind, name string) Ownership {
 // spent is how many resumes the cap counts for this task: 0 when the task made
 // progress since the last record, the whole count otherwise, and the retired
 // 30-minute window for a legacy ledger that carries no progress marker.
-func (d *WorkerKeepaliveDecider) spent(text, block string) int {
+func (d *WorkerKeepaliveDecider) spent(text string, row VaultAPIRow) int {
 	state := loadWorkerState(workerResumePath(d.VaultPath, d.Task))
 	if state.Progress == nil {
 		now := float64(d.now().UnixNano()) / float64(time.Second)
 		return len(recentStamps(state.Resumes, now))
 	}
 	openBoxes, progressHash := workerProgressSignature(text)
-	if workerMadeProgress(state.Progress, openBoxes, progressHash, workerRepoHead(block)) {
+	if workerMadeProgress(state.Progress, openBoxes, progressHash, workerRepoHead(row.Repo)) {
 		return 0
 	}
 	return len(state.Resumes)
@@ -377,39 +514,4 @@ func workerParkedPhase(phase string) bool {
 		return true
 	}
 	return false
-}
-
-// workerTaskDirectory resolves the decider's task directory. `Dir` may be
-// ABSOLUTE: the keep-alive tick resolves a vault's folder through
-// `resolve-folders.py`, which prints `filepath.Join(vaultRoot, folder)`, and
-// hands that value straight through. Joining it again would nest it
-// (`/vault/vault/25 Tasks`), `os.ReadDir` would fail, and the verdict would be
-// `cannot-tell` for a page that exists. A relative value keeps the original
-// meaning, so both forms are accepted.
-func workerTaskDirectory(vaultPath, dir string) string {
-	if filepath.IsAbs(dir) {
-		return dir
-	}
-	return filepath.Join(vaultPath, dir)
-}
-
-// readWorkerTaskPageIn reads a task page from a resolved task directory.
-func readWorkerTaskPageIn(directory, task string) (text, block string, found bool) {
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return "", "", false
-	}
-	want := strings.ToLower(task) + ".md"
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) != want {
-			continue
-		}
-		raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
-		if readErr != nil {
-			return "", "", false
-		}
-		full := string(raw)
-		return full, topicFrontmatter(full), true
-	}
-	return "", "", false
 }

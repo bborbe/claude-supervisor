@@ -64,10 +64,22 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 				Loop: func(context.Context, string, string, string) (string, string, error) {
 					return pkg.LoopStateStopped, "", nil
 				},
+				Row: func(context.Context) (pkg.VaultAPIRow, bool, string, error) {
+					return pkg.VaultAPIRow{
+						Title:     subject,
+						SessionID: "94c5889a-4287-42b6-8eb5-59e803e93571",
+					}, true, "", nil
+				},
 				Store: pkg.NewTopicKeepaliveStore(vaultDir, subject, branch),
 			}
 		}
 		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
+
+		originalWorkerDecide := newWorkerDecide
+		newWorkerDecide = func(vaultPath, task, _ string, session pkg.SessionLivenessProbe, owner pkg.OwnerContext) *pkg.WorkerKeepaliveDecider {
+			return pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
+		}
+		ginkgo.DeferCleanup(func() { newWorkerDecide = originalWorkerDecide })
 
 		// The tick resolves a folder per vault through the in-process
 		// resolve-folders runner; a fixture that answered with a verdict line

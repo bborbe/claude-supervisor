@@ -29,11 +29,13 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 				return &value
 			},
 		}
-		return NewWorkerKeepaliveDecider(
+		decider := NewWorkerKeepaliveDecider(
 			vault, "My Task",
 			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
 			owner,
 		)
+		decider.Page = fixtureWorkerPageProbe(taskPage)
+		return decider
 	}
 
 	writeTask := func() string {
@@ -47,7 +49,7 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 	ginkgo.It("keeps the row for the topic that declares the task's goal", func() {
 		vault := writeTask()
 		decision, err := decider(vault, map[string]bool{
-			"goal/My Goal":  false,
+			"goal/My Goal":   false,
 			"topic/My Topic": true,
 		}).Decide(ctx)
 
@@ -58,7 +60,7 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 	ginkgo.It("resumes when neither the goal manager nor its topic is live", func() {
 		vault := writeTask()
 		decision, err := decider(vault, map[string]bool{
-			"goal/My Goal":  false,
+			"goal/My Goal":   false,
 			"topic/My Topic": false,
 		}).Decide(ctx)
 
@@ -78,11 +80,13 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 				return &value
 			},
 		}
-		decision, err := NewWorkerKeepaliveDecider(
+		decider := NewWorkerKeepaliveDecider(
 			vault, "My Task",
 			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
 			owner,
-		).Decide(ctx)
+		)
+		decider.Page = fixtureWorkerPageProbe(taskPage)
+		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
@@ -96,11 +100,13 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 				return Ownership{Verdict: OwnershipCannotTell, Reason: "loop-unarmed"}
 			},
 		}
-		decision, err := NewWorkerKeepaliveDecider(
+		decider := NewWorkerKeepaliveDecider(
 			vault, "My Task",
 			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
 			owner,
-		).Decide(ctx)
+		)
+		decider.Page = fixtureWorkerPageProbe(taskPage)
+		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("resume"))
@@ -114,11 +120,13 @@ var _ = ginkgo.Describe("worker keep-alive owner ladder", func() {
 				return Ownership{Verdict: OwnershipCannotTell, Reason: "loop-sleeping"}
 			},
 		}
-		decision, err := NewWorkerKeepaliveDecider(
+		decider := NewWorkerKeepaliveDecider(
 			vault, "My Task",
 			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
 			owner,
-		).Decide(ctx)
+		)
+		decider.Page = fixtureWorkerPageProbe(taskPage)
+		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
@@ -149,51 +157,205 @@ var _ = ginkgo.Describe("worker keep-alive unreadable topic map", func() {
 				return &value
 			},
 		}
-		decision, err := NewWorkerKeepaliveDecider(
+		decider := NewWorkerKeepaliveDecider(
 			vault, "My Task",
 			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
 			owner,
-		).Decide(ctx)
+		)
+		decider.Page = fixtureWorkerPageProbe(goalLessPage)
+		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
 	})
 })
 
-var _ = ginkgo.Describe("worker keep-alive absolute tasks folder", func() {
+var _ = ginkgo.Describe("worker keep-alive vault-api page probe", func() {
 	ctx := context.Background()
 
-	// The keep-alive tick resolves a vault's folder through `resolve-folders.py`,
-	// which prints `filepath.Join(vaultRoot, folder)`, and hands that ABSOLUTE path
-	// straight through as Dir. Joining it onto VaultPath again nests it
-	// (`/vault/vault/25 Tasks`), os.ReadDir fails, and every production decision
-	// reads `cannot-tell` for a page that exists.
-	ginkgo.It("reads the page from an absolute Dir instead of nesting it under VaultPath", func() {
-		vault := ginkgo.GinkgoT().TempDir()
-		dir := filepath.Join(vault, "25 Tasks")
-		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(
-			filepath.Join(dir, "My Task.md"),
-			[]byte("---\nstatus: in_progress\nphase: execution\nclaude_session_id: s1\n---\n\n# Tasks\n\n- [ ] one open box\n"),
-			0o600,
-		)).To(gomega.Succeed())
+	page := "---\nstatus: in_progress\nphase: execution\nclaude_session_id: s1\n---\n\n# Tasks\n\n- [ ] one open box\n"
 
+	owner := OwnerContext{
+		TopicOf: map[string]string{},
+		SubjectLive: func(_, _ string) *bool {
+			value := false
+			return &value
+		},
+	}
+
+	ginkgo.It("answers from the vault-api row and body, not a disk page", func() {
 		decider := NewWorkerKeepaliveDecider(
-			vault, "My Task",
+			ginkgo.GinkgoT().TempDir(), "My Task",
 			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
-			OwnerContext{
-				TopicOf: map[string]string{},
-				SubjectLive: func(_, _ string) *bool {
-					value := false
-					return &value
-				},
-			},
+			owner,
 		)
-		decider.Dir = dir
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			row, body := fixtureKeepaliveRow(page)
+			row.SessionID = "row-session"
+			return WorkerKeepalivePage{Row: row, Body: body}, true, nil
+		}
 
 		decision, err := decider.Decide(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("resume"))
+		gomega.Expect(decision.SessionID).To(gomega.Equal("row-session"),
+			"the vault-api row's session id wins over the fixture page")
+	})
+
+	ginkgo.It("fails closed when the vault-api page probe reports an outage", func() {
+		decider := NewWorkerKeepaliveDecider(
+			ginkgo.GinkgoT().TempDir(), "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		)
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{}, false, ErrVaultAPIUnavailable
+		}
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"),
+			"an outage must never read as an absent session (a resume)")
+	})
+
+	ginkgo.It("answers cannot-tell when the vault-api holds no such task row", func() {
+		decider := NewWorkerKeepaliveDecider(
+			ginkgo.GinkgoT().TempDir(), "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		)
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{}, false, nil
+		}
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
+	})
+
+	ginkgo.It("reads the defer date from the raw scalar, not the parsed field", func() {
+		row, body := fixtureKeepaliveRow(
+			"---\nstatus: in_progress\ndefer_date: \"2099-01-01\"\nclaude_session_id: s1\n---\n\n- [ ] box\n",
+		)
+		// vault-api renders a date-only defer as an instant in `defer_date`; the
+		// decider's date-only grammar lives on the raw scalar.
+		row.DeferDate = ""
+		decider := NewWorkerKeepaliveDecider(
+			ginkgo.GinkgoT().TempDir(), "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		)
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{Row: row, Body: body}, true, nil
+		}
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("jump"),
+			"a deferred task is a snooze, not a death")
+	})
+
+	ginkgo.It("fails closed when vault-api reports an unparseable defer_date", func() {
+		row, body := fixtureKeepaliveRow(
+			"---\nstatus: in_progress\ndefer_date: \"not-a-date\"\nclaude_session_id: s1\n---\n\n- [ ] box\n",
+		)
+		gomega.Expect(row.DeferDateInvalid).To(gomega.BeTrue())
+		gomega.Expect(row.DeferDate).To(gomega.BeEmpty())
+		decider := NewWorkerKeepaliveDecider(
+			ginkgo.GinkgoT().TempDir(), "My Task",
+			func(context.Context, string) (string, error) { return SessionVerdictAbsent, nil },
+			owner,
+		)
+		decider.Page = func(context.Context) (WorkerKeepalivePage, bool, error) {
+			return WorkerKeepalivePage{Row: row, Body: body}, true, nil
+		}
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("jump"),
+			"an unreadable defer must never read as absent and license a resume")
+		gomega.Expect(decision.Detail).To(gomega.ContainSubstring("could not be read"))
+	})
+
+	ginkgo.It("matches the task row only in the tasks folder, never a same-named page elsewhere", func() {
+		reader := &workerPageReaderFake{pages: map[string]string{"t-other": "OTHER", "t-right": "RIGHT"}}
+		rows := []VaultAPIRow{
+			{ID: "t-other", Title: "My Task", Path: "50 Notes/My Task.md"},
+			{ID: "t-right", Title: "My Task", Path: "25 Tasks/My Task.md"},
+		}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "/vault", "vault", "25 Tasks", "My Task", rows, nil)
+
+		page, found, err := probe(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(page.Row.ID).To(gomega.Equal("t-right"))
+		gomega.Expect(page.Body).To(gomega.Equal("RIGHT"))
+		gomega.Expect(reader.ids).To(gomega.Equal([]string{"t-right"}))
+	})
+
+	ginkgo.It("matches the row when the tasks folder is the absolute path resolve-folders returns", func() {
+		reader := &workerPageReaderFake{pages: map[string]string{"t-right": "RIGHT"}}
+		rows := []VaultAPIRow{
+			{ID: "t-right", Title: "My Task", Path: "25 Tasks/My Task.md"},
+		}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+			reader, "/Users/x/vault", "vault", "/Users/x/vault/25 Tasks", "My Task", rows, nil,
+		)
+
+		page, found, err := probe(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(found).To(gomega.BeTrue(),
+			"the absolute tasks folder is made vault-relative before matching a row path")
+		gomega.Expect(page.Row.ID).To(gomega.Equal("t-right"))
+	})
+
+	ginkgo.It("answers not found when only a same-named page outside the tasks folder exists", func() {
+		reader := &workerPageReaderFake{}
+		rows := []VaultAPIRow{
+			{ID: "t-other", Title: "My Task", Path: "50 Notes/My Task.md"},
+		}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(reader, "/vault", "vault", "25 Tasks", "My Task", rows, nil)
+
+		_, found, err := probe(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(reader.ids).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("surfaces a row-list error rather than reading it as an empty vault", func() {
+		reader := &workerPageReaderFake{}
+		probe := NewWorkerKeepaliveVaultAPIPageProbeFromRows(
+			reader, "/vault", "vault", "25 Tasks", "My Task", nil, ErrVaultAPIUnavailable,
+		)
+
+		_, found, err := probe(ctx)
+
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("resolves an absolute tasks folder to its vault-relative path", func() {
+		gomega.Expect(workerDirRelative("/vault", "/vault/25 Tasks")).To(gomega.Equal("25 Tasks"))
+		gomega.Expect(workerDirRelative("/vault", "")).To(gomega.Equal("25 Tasks"))
+		gomega.Expect(workerDirRelative("/vault", "Tasks")).To(gomega.Equal("Tasks"))
 	})
 })
+
+// workerPageReaderFake answers the record-endpoint read from a fixed map.
+type workerPageReaderFake struct {
+	pages map[string]string
+	ids   []string
+}
+
+func (f *workerPageReaderFake) Page(_ context.Context, _, id, _ string) (VaultAPIPage, error) {
+	f.ids = append(f.ids, id)
+	return VaultAPIPage{Body: f.pages[id]}, nil
+}
