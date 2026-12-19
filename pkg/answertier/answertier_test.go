@@ -190,6 +190,20 @@ var _ = ginkgo.Describe("Main", func() {
 		gomega.Expect(verdict.Allowed).To(gomega.BeTrue())
 	})
 
+	ginkgo.It("answers cannot-tell when the vault index is unreadable", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.IndexFor = func(context.Context, string) *fleetboard.VaultIndex { return nil }
+		code, verdict, _, _ := runMain(
+			[]string{"--worker", "w-task", "--answerer", "goal-mgr"},
+			readable(fleetRegistry()),
+			inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell),
+			"an unreadable index must not fold into the fleet rung")
+	})
+
 	ginkgo.It("exits 1 when the answerer is not the expected tier", func() {
 		code, verdict, _, _ := runMain(
 			[]string{"--worker", "w-task", "--answerer", "fleet-mgr"},
