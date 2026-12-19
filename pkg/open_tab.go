@@ -308,7 +308,7 @@ func humanLauncher(
 }
 
 // managerLauncher resolves the launcher a manager row opens on in-process — the
-// Go home of manager-launcher.py's resolve (pkg.ManagerLauncherResolve). The
+// Go home of manager-launcher.py's resolve (pkg.ManagerLauncherResolveOwn). The
 // Python script is no longer executed here.
 func (o *openTabOpener) managerLauncher(
 	ctx context.Context,
@@ -321,9 +321,13 @@ func (o *openTabOpener) managerLauncher(
 			request.Vault.Name,
 		)
 	}
-	launcher, refusal := ManagerLauncherResolve(
+	own, ownErr := o.managerLauncherOwn(ctx, request)
+	if ownErr != nil {
+		return "", ownErr
+	}
+	launcher, refusal := ManagerLauncherResolveOwn(
 		request.Vault.ManagerLauncher,
-		request.PagePath,
+		own,
 		"manager-default",
 	)
 	if launcher == "" {

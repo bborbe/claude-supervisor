@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 )
 
@@ -214,14 +213,13 @@ func runWithDeps(
 		fmt.Fprintf(errOut, "goal-finish-report: no page for %s under %s\n", args.goal, args.goalsDir)
 		return 2
 	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		fmt.Fprintf(errOut, "goal-finish-report: %s is unreadable (%v)\n", path, err)
+	status, body, stateErr := resolver.GoalState(ctx, args.vault, args.goal, args.goalsDir)
+	if stateErr != nil {
+		fmt.Fprintf(errOut, "goal-finish-report: %s is unreadable (%v)\n", path, stateErr)
 		return 2
 	}
-	text := string(body)
 	tier, subject, session, undecided := ReportTarget(ctx, resolver, args.vault, args.goal, args.topicsDir)
-	done := Finished(text)
+	done := Finished(status, body)
 	fmt.Fprintf(out, "report-to: %s\n", tier)
 	sessionText := session
 	if sessionText == "" {

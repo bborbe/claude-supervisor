@@ -110,6 +110,25 @@ func (r goalFinishResolver) DeclaringTopic(_, _, _ string) (string, string) {
 	return r.declaring, ""
 }
 
+// GoalState serves the fixture page through the vault-api shape the production
+// resolver reads: the status from the fixture's frontmatter and the body after
+// the fence. It is test code.
+func (r goalFinishResolver) GoalState(
+	_ context.Context, vault, goal, goalsDir string,
+) (string, string, error) {
+	path := r.PagePath(vault, goal, goalsDir)
+	if path == "" {
+		return "", "", os.ErrNotExist
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	fm, body := regressionFixtureSplit(text)
+	return regressionFixtureScalar(fm, "status"), body, nil
+}
+
 type goalFinishRunner struct {
 	subs goalFinishSubs
 	root string
