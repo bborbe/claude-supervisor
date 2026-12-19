@@ -14,10 +14,11 @@ import (
 )
 
 var (
-	scriptExtRe  = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
-	python3Re    = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
-	shortFlagRe  = regexp.MustCompile(`^-[A-Za-z]+$`)
-	assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
+	scriptExtRe           = regexp.MustCompile(`\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php)$`)
+	python3Re             = regexp.MustCompile(`^python(?:2|3)?(?:\.\d+)?$`)
+	shortFlagRe           = regexp.MustCompile(`^-[A-Za-z]+$`)
+	assignmentRe          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=.*`)
+	heredocContinuationRe = regexp.MustCompile(`(?m)<<[^\n]*\\\r?\n`)
 )
 
 var wrapperWords = map[string]bool{
@@ -56,6 +57,9 @@ func RunsScriptFile(cmd string, entries []permissiontier.AllowlistEntry) bool {
 
 func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, depth int) bool {
 	if depth > 8 {
+		return true
+	}
+	if heredocContinuationRe.MatchString(cmd) {
 		return true
 	}
 	cmd = stripLineContinuations(cmd)
@@ -195,6 +199,18 @@ func stripLineContinuations(cmd string) string {
 				continue
 			}
 			if arithDepth > 0 {
+				if r == '\\' {
+					if i+1 < len(runes) {
+						out.WriteRune(r)
+						out.WriteRune(runes[i+1])
+						i++
+						continue
+					}
+					if hasNL {
+						continued = true
+						continue
+					}
+				}
 				out.WriteRune(r)
 				if r == '(' {
 					arithDepth++
@@ -934,11 +950,18 @@ func argvRunsScript(argv []string, entries []permissiontier.AllowlistEntry, dept
 		if depth > 8 {
 			return true
 		}
+		xargsHead := strings.ToLower(filepath.Base(argv[idx]))
+		if wrapperWords[xargsHead] || extendedWrappers[xargsHead] {
+			return true
+		}
 		rebuilt, force := rawSegmentArgv(quoteArgvSegment(argv[idx:]))
 		if force {
 			return true
 		}
-		if len(rebuilt) > 0 && strings.ContainsAny(rebuilt[0], " \t\n") {
+		if len(rebuilt) == 0 {
+			return true
+		}
+		if strings.ContainsAny(rebuilt[0], " \t\n") {
 			return true
 		}
 		return argvRunsScript(rebuilt, entries, depth+1)
