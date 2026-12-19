@@ -5,7 +5,10 @@
 package attentionaskpost_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -81,6 +84,89 @@ var _ = ginkgo.Describe("Carriers", func() {
 	ginkgo.It("refuses an empty producer id", func() {
 		gomega.Expect(attentionaskpost.WriteCarrier("", attentionaskpost.AskedSuffix, map[string]any{})).To(gomega.BeFalse())
 		gomega.Expect(attentionaskpost.ReadCarrier("", attentionaskpost.AskedSuffix)).To(gomega.BeNil())
+	})
+})
+
+var _ = ginkgo.Describe("ReportTransportFailure", func() {
+	ginkgo.It("names a timeout as a timeout and warns about unknown existence", func() {
+		var buf bytes.Buffer
+		rc := attentionaskpost.ReportTransportFailure(context.DeadlineExceeded, true,
+			"http://store", 10, &buf)
+		gomega.Expect(rc).To(gomega.Equal(1))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("did not answer within 10s (timed out"))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("existence is UNKNOWN"))
+	})
+
+	ginkgo.It("keeps the unreachable wording for a refused connection", func() {
+		var buf bytes.Buffer
+		rc := attentionaskpost.ReportTransportFailure(errors.New("connection refused"), false,
+			"http://store", 10, &buf)
+		gomega.Expect(rc).To(gomega.Equal(1))
+		gomega.Expect(buf.String()).To(gomega.Equal("FAILED: attention store unreachable at http://store (connection refused)\n"))
+	})
+})
+
+var _ = ginkgo.Describe("DeliverToManagerWith", func() {
+	ginkgo.It("maps exit codes to verdicts and builds the message", func() {
+		var gotSession, gotText string
+		deliver := func(_ context.Context, sid, text string) int {
+			gotSession, gotText = sid, text
+			return 0
+		}
+		verdict := attentionaskpost.DeliverToManagerWith(context.Background(), deliver,
+			"sid-1", "payload", "reason", "tag", "worker-1", "dedup-1")
+		gomega.Expect(verdict).To(gomega.Equal("delivered"))
+		gomega.Expect(gotSession).To(gomega.Equal("sid-1"))
+		gomega.Expect(gotText).To(gomega.ContainSubstring("[manager-first] reason: payload (tag)"))
+		gomega.Expect(gotText).To(gomega.ContainSubstring("worker=worker-1 dedup=dedup-1"))
+	})
+
+	ginkgo.It("maps exit 2 to unknown and others to refused", func() {
+		unknown := func(context.Context, string, string) int { return 2 }
+		refused := func(context.Context, string, string) int { return 1 }
+		gomega.Expect(attentionaskpost.DeliverToManagerWith(context.Background(), unknown,
+			"sid", "p", "r", "", "", "")).To(gomega.Equal("unknown"))
+		gomega.Expect(attentionaskpost.DeliverToManagerWith(context.Background(), refused,
+			"sid", "p", "r", "", "", "")).To(gomega.Equal("refused"))
+	})
+})
+
+var _ = ginkgo.Describe("RefuseAndRoute", func() {
+	ginkgo.It("stamps asked-at only after a delivered refusal", func() {
+		var buf bytes.Buffer
+		recorded := false
+		deliver := func(context.Context, string, string) int { return 0 }
+		rc, refused := attentionaskpost.RefuseAndRoute(context.Background(), deliver,
+			func() string { return "" },
+			func(string, string, string, int) { recorded = true },
+			"worker-1", "dedup-1", "reason", "sid-1", 900, "payload", "", &buf)
+		gomega.Expect(refused).To(gomega.BeTrue())
+		gomega.Expect(rc).To(gomega.Equal(2))
+		gomega.Expect(recorded).To(gomega.BeTrue())
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("REFUSED: reason — the question was delivered"))
+	})
+
+	ginkgo.It("falls back to posting the card when no delivery succeeds", func() {
+		var buf bytes.Buffer
+		recorded := false
+		deliver := func(context.Context, string, string) int { return 1 }
+		rc, refused := attentionaskpost.RefuseAndRoute(context.Background(), deliver,
+			func() string { return "fleet-sid" },
+			func(string, string, string, int) { recorded = true },
+			"worker-1", "dedup-1", "reason", "", 900, "payload", "", &buf)
+		gomega.Expect(refused).To(gomega.BeFalse())
+		gomega.Expect(rc).To(gomega.Equal(0))
+		gomega.Expect(recorded).To(gomega.BeFalse())
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("WARNING: refused (reason) but no manager accepted delivery"))
+	})
+})
+
+var _ = ginkgo.Describe("CABundleCandidates", func() {
+	ginkgo.It("orders SSL_CERT_FILE, certifi, then platform paths", func() {
+		got := attentionaskpost.CABundleCandidates("/env.pem", "/certifi.pem")
+		gomega.Expect(got[:2]).To(gomega.Equal([]string{"/env.pem", "/certifi.pem"}))
+		gomega.Expect(got[2:]).To(gomega.Equal(attentionaskpost.CABundlePaths))
+		gomega.Expect(attentionaskpost.CABundleCandidates("", "")).To(gomega.Equal(attentionaskpost.CABundlePaths))
 	})
 })
 

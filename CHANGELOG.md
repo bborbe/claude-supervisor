@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: port `attention-ask post`'s manager-menu guard to Go (slice 2c of 6) — the menu guard, its manager-owned action classifier, the manager-arm selector, and manager-decline/settleable classification
+- feat: port `attention-ask post`'s transport stage to Go (slice 3 of 6) — store item id, keeper tag, headers, CA bundle/TLS fallback, transport-failure reporting, manager delivery in-process via `pkg/delivermessage`, refusal routing, carrier read/write, and the slice-3 parity fixtures
 
 ## v0.553.0
 
