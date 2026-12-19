@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **port `keeper-census.py`'s keeper logic to Go (Cluster D slice 3).** `pkg/keepercensus`: `World`/`OwnerVerdict`, `PageSessionID`, `World.Owner`, `PageFor`, `FlaggedTickKeeps`, `KeepersOf`, `Red`, `PrefetchOwners`, `GoalRungCannot` — the eight keeper defs of `scripts/keeper-census.py` (`owner`, `_owner`, `_page_for`, `flagged_tick_keeps`, `keepers_of`, `_red`, `prefetch_owners`, `goal_rung_cannot`). Parity: `pkg/keepercensus/testdata/keepers_golden.jsonl` (37 rows captured from the Python by `pkg/keepercensus/testdata/capture_keepers.py` before the port), replayed by `TestKeepersParity`. Change set: `pkg/keepercensus/keepers.go`, `pkg/keepercensus/keepers_test.go`, `pkg/keepercensus/testdata/keepers_golden.jsonl`, `pkg/keepercensus/testdata/capture_keepers.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
+
 ## v0.558.0
 
 - feat: **port `keeper-census.py`'s page reads to Go (Cluster D slice 1).** `pkg/keepercensus`: `Read`, `Frontmatter`, `Scalar`, `Links`, `SectionLinks`, `PageDirs`, `SessionIDs`, `Scan` — the eight page-reading defs of `scripts/keeper-census.py`. Parity: `pkg/keepercensus/testdata/pages_golden.jsonl` (41 rows captured from the Python by `pkg/keepercensus/testdata/capture_pages.py` before the port), replayed by `TestPagesParity`. Change set: `pkg/keepercensus/pages.go`, `pkg/keepercensus/pages_test.go`, `pkg/keepercensus/testdata/pages_golden.jsonl`, `pkg/keepercensus/testdata/capture_pages.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
