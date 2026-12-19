@@ -14,6 +14,7 @@
 package regressionsweep
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,6 +24,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 )
 
 // Constants mirrored from the Python reference.
@@ -39,8 +43,7 @@ var (
 )
 
 var (
-	wikilinkRE      = regexp.MustCompile(`\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]`)
-	goalBulletRE    = regexp.MustCompile(`^\s*[-*+]\s+(?:\[[ xX/]\]\s+)?\[\[([^\]|#]+)`)
+	wikilinkRE      = regexp.MustCompile(`\[\[([^\[\]|#]+)(?:[#|][^\]]*)?\]\]`)
 	metricHeadingRE = regexp.MustCompile(`(?i)^#{1,6}\s+regression metric\s*$`)
 	fenceOpenRE     = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
 	sectionHeading  = regexp.MustCompile(`^(#{1,6})\s+\S`)
@@ -49,11 +52,7 @@ var (
 	measuredRE      = regexp.MustCompile("\\d|`[^`]+`")
 	shellPromptRE   = regexp.MustCompile(`^\s*[$>]\s+\S`)
 	dateRE          = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	dashItemRE      = regexp.MustCompile(`^\s*-\s+(.*)$`)
-	nestedDashRE    = regexp.MustCompile(`^-\s+`)
 	anyDigitRE      = regexp.MustCompile(`\d`)
-	goalsHeadingRE  = regexp.MustCompile(`(?i)^##\s+Goals\s*$`)
-	h2HeadingRE     = regexp.MustCompile(`^##\s`)
 )
 
 // SweepError is a refusal with the reference's exit code.
@@ -79,148 +78,44 @@ func splitLines(text string) []string {
 	return strings.Split(normalized, "\n")
 }
 
-// splitFrontmatter returns the frontmatter lines and the body lines.
-func splitFrontmatter(text string) ([]string, []string) {
-	lines := splitLines(text)
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return nil, lines
-	}
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			return lines[1:i], lines[i+1:]
-		}
-	}
-	return nil, lines
+// VaultAPI is the vault-api surface the sweep reads through: the task and topic
+// rows, and the page bodies and declared members the metric check and the
+// topic's goal list need. HTTPVaultAPIClient satisfies it; a test supplies a
+// fake without a server.
+type VaultAPI interface {
+	ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error)
+	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
 }
 
-// frontmatterValue returns the raw text of a top-level key: inline value plus
-// its indented block.
-func frontmatterValue(fm []string, key string) string {
-	keyRE := regexp.MustCompile(`^` + regexp.QuoteMeta(key) + `\s*:`)
-	for i, line := range fm {
-		if !keyRE.MatchString(line) {
-			continue
-		}
-		out := []string{strings.SplitN(line, ":", 2)[1]}
-		for _, nxt := range fm[i+1:] {
-			if strings.HasPrefix(nxt, " ") || strings.HasPrefix(nxt, "\t") ||
-				strings.HasPrefix(nxt, "-") || strings.TrimSpace(nxt) == "" {
-				out = append(out, nxt)
-			} else {
-				break
-			}
-		}
-		return strings.Join(out, "\n")
-	}
-	return ""
-}
-
-func unquote(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && s[0] == s[len(s)-1] && (s[0] == '\'' || s[0] == '"') {
-		s = strings.TrimSpace(s[1 : len(s)-1])
-	}
-	return s
-}
-
-// goalNames returns the goal names from frontmatter `goals:` in every shape the
-// vault holds.
-func goalNames(fm []string) map[string]struct{} {
-	raw := frontmatterValue(fm, "goals")
-	if strings.TrimSpace(raw) == "" {
-		return map[string]struct{}{}
-	}
-	lines := strings.Split(raw, "\n")
-	head := strings.TrimSpace(lines[0])
-	items := lines[1:]
+// rowGoalNames returns the goal names a task row's `goals:` entries declare,
+// normalised through the shared goals-declaration rule.
+func rowGoalNames(row pkg.VaultAPIRow) map[string]struct{} {
 	names := map[string]struct{}{}
-	add := func(text string) {
-		links := wikilinkRE.FindAllStringSubmatch(text, -1)
-		if len(links) > 0 {
-			for _, link := range links {
-				names[LinkName(link[1])] = struct{}{}
-			}
-			return
-		}
-		v := unquote(text)
-		if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
-			for _, part := range strings.Split(v[1:len(v)-1], ",") {
-				if unquote(part) != "" {
-					names[LinkName(unquote(part))] = struct{}{}
-				}
-			}
-		} else if v != "" {
-			names[LinkName(v)] = struct{}{}
-		}
-	}
-	if head != "" {
-		add(head)
-	}
-	for _, line := range items {
-		m := dashItemRE.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		v := m[1]
-		for nestedDashRE.MatchString(v) {
-			loc := nestedDashRE.FindStringIndex(v)
-			v = v[loc[1]:]
-		}
-		add(v)
+	for _, name := range goalsdeclaration.GoalNamesFromEntries(row.Goals) {
+		names[LinkName(name)] = struct{}{}
 	}
 	return names
 }
 
-func findTopic(vault, topic string) (string, error) {
-	for _, d := range TopicDirs {
-		p := filepath.Join(vault, d, topic+".md")
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p, nil
-		}
-	}
-	hits, _ := filepath.Glob(filepath.Join(vault, "*", topic+".md"))
-	sort.Strings(hits)
-	if len(hits) == 1 {
-		return hits[0], nil
-	}
-	return "", &SweepError{Code: 2, Msg: fmt.Sprintf("topic page not found: %s under %s", pyRepr(topic), vault)}
-}
-
-func topicGoals(topicFile string) ([]string, error) {
-	content, err := os.ReadFile(topicFile)
-	if err != nil {
-		return nil, err
-	}
-	goals := []string{}
-	inside := false
-	for _, line := range splitLines(string(content)) {
-		if goalsHeadingRE.MatchString(line) {
-			inside = true
+// findTopicRow returns the topic row named topic in vaultName, or false.
+func findTopicRow(rows []pkg.VaultAPIRow, vaultName, topic string) (pkg.VaultAPIRow, bool) {
+	for _, row := range rows {
+		if vaultName != "" && row.Vault != "" && row.Vault != vaultName {
 			continue
 		}
-		if inside && h2HeadingRE.MatchString(line) {
-			break
-		}
-		if inside {
-			m := goalBulletRE.FindStringSubmatch(line)
-			if m != nil {
-				name := LinkName(m[1])
-				if !contains(goals, name) {
-					goals = append(goals, name)
-				}
-			}
+		if row.Title == topic {
+			return row, true
 		}
 	}
-	return goals, nil
+	return pkg.VaultAPIRow{}, false
 }
 
-func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
+// stemFromPath is the page title a vault-api row's path names: the file's base
+// name without its `.md` suffix.
+func stemFromPath(path string) string {
+	base := filepath.Base(filepath.FromSlash(path))
+	return strings.TrimSuffix(base, ".md")
 }
 
 func outsideFenceIndices(lines []string) []int {
@@ -384,9 +279,15 @@ func HasMetric(body []string) bool {
 	return hasCommand(section) && hasReading(section)
 }
 
-func filedDate(fm []string) string {
-	for _, key := range []string{"created_date", "created"} {
-		v := strings.Trim(strings.TrimSpace(frontmatterValue(fm, key)), "'\"")
+// rowFiledDate returns the row's filed date: `created_date` from the row, else
+// the page's legacy `created:` value the record endpoint serves.
+func rowFiledDate(row pkg.VaultAPIRow, created string) string {
+	candidates := []string{created}
+	if row.CreatedDate != nil {
+		candidates = append([]string{*row.CreatedDate}, candidates...)
+	}
+	for _, v := range candidates {
+		v = strings.Trim(strings.TrimSpace(v), "'\"")
 		if len(v) > 10 {
 			v = v[:10]
 		}
@@ -410,25 +311,31 @@ func findTasksDir(vault, override string) (string, error) {
 	return "", &SweepError{Code: 3, Msg: fmt.Sprintf("no tasks dir (%s) under %s", strings.Join(TaskDirs, ", "), vault)}
 }
 
-func repairTargets(tasks []string) map[string]string {
+// linkedPage is one linked task as the repair-target scan reads it: the page's
+// body, its frontmatter map, and its filed date.
+type linkedPage struct {
+	stem        string
+	body        string
+	frontmatter map[string]any
+	created     string
+}
+
+func repairTargets(pages []linkedPage) map[string]string {
 	out := map[string]string{}
-	for _, f := range tasks {
-		content, err := os.ReadFile(f)
-		if err != nil {
-			continue
+	for _, page := range pages {
+		add := func(name string) {
+			if name == "" || name == page.stem {
+				return
+			}
+			if page.created > out[name] {
+				out[name] = page.created
+			}
 		}
-		text := string(content)
-		fm, _ := splitFrontmatter(text)
-		created := filedDate(fm)
-		stem := strings.TrimSuffix(filepath.Base(f), ".md")
-		for _, m := range wikilinkRE.FindAllStringSubmatch(text, -1) {
-			name := LinkName(m[1])
-			if name == stem {
-				continue
-			}
-			if created > out[name] {
-				out[name] = created
-			}
+		for _, m := range wikilinkRE.FindAllStringSubmatch(page.body, -1) {
+			add(LinkName(m[1]))
+		}
+		for _, m := range wikilinkRE.FindAllStringSubmatch(fmt.Sprint(page.frontmatter), -1) {
+			add(LinkName(m[1]))
 		}
 	}
 	return out
@@ -462,44 +369,81 @@ func nowISO(now time.Time) string {
 	return now.In(time.Local).Format("2006-01-02T15:04:05-07:00")
 }
 
-func sweep(vault, topic, since, tasksDir string, now time.Time) (*Reading, map[string]bool, []string, map[string]string, error) {
-	topicFile, err := findTopic(vault, topic)
+// taskRowFields is the projection the sweep reads off the task list.
+var taskRowFields = []string{
+	"id", "title", "path", "vault", "status", "goals", "created_date",
+	"topics", "blocked_by",
+}
+
+// sweep reads the topic and its linked tasks through vault-api and computes the
+// reading.
+func sweep(
+	ctx context.Context,
+	client VaultAPI,
+	vaultName, vault, topic, since, tasksDir string,
+	now time.Time,
+) (*Reading, map[string]bool, []string, map[string]string, error) {
+	topics, err := client.ListAll(ctx, "topic")
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	goals, err := topicGoals(topicFile)
+	topicRow, ok := findTopicRow(topics, vaultName, topic)
+	if !ok {
+		return nil, nil, nil, nil, &SweepError{
+			Code: 2,
+			Msg:  fmt.Sprintf("topic page not found: %s under %s", pyRepr(topic), vault),
+		}
+	}
+	topicPath := filepath.Join(vault, filepath.FromSlash(topicRow.Path))
+	topicPage, err := client.Page(ctx, "topic", topicRow.ID, vaultName)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	goals := topicPage.Members
 	if len(goals) == 0 {
 		return nil, nil, nil, nil, &SweepError{
 			Code: 2,
-			Msg:  fmt.Sprintf("topic %s declares no goals in its ## Goals section (%s)", pyRepr(topic), topicFile),
+			Msg: fmt.Sprintf(
+				"topic %s declares no goals in its ## Goals section (%s)", pyRepr(topic), topicPath,
+			),
 		}
 	}
 	goalSet := map[string]struct{}{}
 	for _, g := range goals {
-		goalSet[g] = struct{}{}
+		goalSet[LinkName(g)] = struct{}{}
 	}
 	tdir, err := findTasksDir(vault, tasksDir)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	matches, _ := filepath.Glob(filepath.Join(tdir, "*.md"))
-	sort.Strings(matches)
-	files := []string{}
+	tasksDirRel, err := filepath.Rel(vault, tdir)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	tasksDirRel = filepath.ToSlash(filepath.Clean(tasksDirRel))
+	rows, err := client.ListFields(ctx, "task", taskRowFields)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	matches := make([]pkg.VaultAPIRow, 0)
+	for _, row := range rows {
+		if vaultName != "" && row.Vault != "" && row.Vault != vaultName {
+			continue
+		}
+		rowDir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(row.Path))))
+		if rowDir != tasksDirRel {
+			continue
+		}
+		matches = append(matches, row)
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].Path < matches[j].Path })
 	filed := 0
 	undated := 0
 	flags := map[string]bool{}
 	flagOrder := []string{}
-	for _, f := range matches {
-		content, readErr := os.ReadFile(f)
-		if readErr != nil {
-			continue
-		}
-		text := string(content)
-		fm, body := splitFrontmatter(text)
-		names := goalNames(fm)
+	pages := make([]linkedPage, 0)
+	for _, row := range matches {
+		names := rowGoalNames(row)
 		linked := false
 		for name := range names {
 			if _, ok := goalSet[name]; ok {
@@ -510,16 +454,20 @@ func sweep(vault, topic, since, tasksDir string, now time.Time) (*Reading, map[s
 		if !linked {
 			continue
 		}
-		files = append(files, f)
-		stem := strings.TrimSuffix(filepath.Base(f), ".md")
-		flags[stem] = HasMetric(body)
+		page, pageErr := client.Page(ctx, "task", row.ID, vaultName)
+		if pageErr != nil {
+			return nil, nil, nil, nil, pageErr
+		}
+		stem := stemFromPath(row.Path)
+		flags[stem] = HasMetric(splitLines(page.Body))
 		flagOrder = append(flagOrder, stem)
-		created := filedDate(fm)
+		created := rowFiledDate(row, page.Created)
 		if !dateRE.MatchString(created) {
 			undated++
 		} else if created >= since {
 			filed++
 		}
+		pages = append(pages, linkedPage{stem: stem, body: page.Body, frontmatter: page.Frontmatter, created: created})
 	}
 	if len(flags) == 0 {
 		return nil, nil, nil, nil, &SweepError{
@@ -554,7 +502,7 @@ func sweep(vault, topic, since, tasksDir string, now time.Time) (*Reading, map[s
 		Uncaught:      []string{},
 		Debt:          []string{},
 	}
-	return reading, flags, flagOrder, repairTargets(files), nil
+	return reading, flags, flagOrder, repairTargets(pages), nil
 }
 
 func historyFiles(history string) []string {

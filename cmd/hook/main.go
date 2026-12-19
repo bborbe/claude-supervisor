@@ -36,6 +36,13 @@ func main() {
 	}
 }
 
+// sweepConfig and repairConfig build the round's configs; tests override them
+// to point the readers at a fixture vault-api client.
+var (
+	sweepConfig  = regressionsweep.DefaultConfig
+	repairConfig = regressionrepair.DefaultConfig
+)
+
 // runRegressionSweepRound runs the detached round the regression-sweep guard
 // starts: the sweep, then the repair filer only when the sweep succeeded.
 func runRegressionSweepRound(args []string) int {
@@ -46,11 +53,11 @@ func runRegressionSweepRound(args []string) int {
 	code := regressionsweep.Main([]string{
 		"--topic", topic, "--vault", vault, "--out", out,
 		"--round-receipt", receipt, "--history-dir", historyDir,
-	}, regressionsweep.DefaultConfig())
+	}, sweepConfig())
 	if code != 0 {
 		return code
 	}
 	return regressionrepair.Main([]string{
 		"--reading", out, "--vault", vault, "--topic", topic, "--goal", goal,
-	}, regressionrepair.DefaultConfig())
+	}, repairConfig())
 }
