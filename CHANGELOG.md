@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.555.0
+## Unreleased
 
 - chore: **`scripts/drive-escalate.py` and `scripts/tests/test_drive_escalate.py` are deleted — `claude-wrapper drive-escalate` (`pkg/driveescalate`) is the Go home.** Callers repointed: `agents/fleet-drive.md` step 0c runs `claude-wrapper drive-escalate render --round <round tag>` (was `python3 $P/drive-escalate.py`), names `pkg/driveescalate/driveescalate_test.go` as the second-round-posts-nothing assertion, and the `STALE WAITS` header now says "verbatim from the drive-escalate command"; `docs/fleet-drive-rationale.md` names `claude-wrapper drive-escalate`. `scripts/budget-baseline.json` raises `agents/fleet-drive.md` 52275 → 52290 for the re-point. `scripts/wait-reprobe.py:148`'s comment naming the script is left for that script's own deletion. Change set: `scripts/drive-escalate.py` (deleted), `scripts/tests/test_drive_escalate.py` (deleted), `agents/fleet-drive.md`, `docs/fleet-drive-rationale.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
+
+## v0.555.0
 
 - refactor: **the inbox scan reads the vault-api task rows instead of parsing task pages off disk.** `inbox.Scan` takes a `ctx` and `Rows`/`Body` deps over the task rows (`Parse`, `frontmatterBlock` and `fmRe` deleted) and reads a page body only for a row the scan keeps; `main_subcmd_inbox.go` wires `ListVaultFields` + `Page`. Change set: `pkg/inbox/pure.go`, `pkg/inbox/pure_test.go`, `main_subcmd_inbox.go`, `CHANGELOG.md`. Task: 467ac6ef-c1b5-4ebf-9959-eed5e616c9ef
 
