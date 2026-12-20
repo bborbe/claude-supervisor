@@ -6,10 +6,32 @@ package pkg
 
 import (
 	"context"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
+
+// pageRecordingOpenExecutor records the OpenRows the tick hands it.
+type pageRecordingOpenExecutor struct {
+	rows []OpenRow
+}
+
+func (p *pageRecordingOpenExecutor) OpenRequest(
+	_ context.Context,
+	_ []OpenRow,
+	_ string,
+) []OpenVerdict {
+	return nil
+}
+
+func (p *pageRecordingOpenExecutor) OpenTick(
+	_ context.Context,
+	rows []OpenRow,
+) []OpenVerdict {
+	p.rows = rows
+	return nil
+}
 
 // countingPageLister is a VaultScopedTaskLister that counts its list calls, so a
 // spec can assert the open executor read the vault list or did not.
@@ -45,7 +67,7 @@ var _ = ginkgo.Describe("the flagged row's OpenPage", func() {
 			Role: "agent", RawRole: "agent", Mode: "headless", Status: "in_progress",
 			Running: true, RunningSet: true, Path: "25 Tasks/T.md", PageCarried: true,
 		}
-		facts := exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row), openModeTick)
+		facts := exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row, true), openModeTick)
 		gomega.Expect(lister.listCalls).To(gomega.Equal(0))
 		gomega.Expect(facts.Page.Found).To(gomega.BeTrue())
 		gomega.Expect(facts.Page.Path).To(gomega.Equal("/tmp/v/25 Tasks/T.md"))
@@ -64,7 +86,7 @@ var _ = ginkgo.Describe("the flagged row's OpenPage", func() {
 			Kind: OpenKindTask, Vault: "v", Name: "T", Flag: true,
 			Path: "25 Tasks/T.md", PageCarried: true,
 		}
-		_ = exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row), openModeRequest)
+		_ = exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row, true), openModeRequest)
 		gomega.Expect(lister.listCalls).To(gomega.Equal(1))
 	})
 
@@ -121,11 +143,46 @@ var _ = ginkgo.Describe("the flagged row's OpenPage", func() {
 	ginkgo.It("answers nil for a row whose own page could not be read or was never carried", func() {
 		row := FlaggedRow{Kind: OpenKindTask, Vault: "v", Name: "T", RowError: "boom", PageCarried: true}
 		gomega.Expect(row.OpenPage()).To(gomega.BeNil())
-		gomega.Expect(openRowFor(row).Page).To(gomega.BeNil())
+		gomega.Expect(openRowFor(row, true).Page).To(gomega.BeNil())
 
 		// A row from the exec source or a fixture carries no page fields.
 		uncarried := FlaggedRow{Kind: OpenKindTask, Vault: "v", Name: "T"}
 		gomega.Expect(uncarried.OpenPage()).To(gomega.BeNil())
-		gomega.Expect(openRowFor(uncarried).Page).To(gomega.BeNil())
+		gomega.Expect(openRowFor(uncarried, true).Page).To(gomega.BeNil())
+	})
+})
+
+var _ = ginkgo.Describe("the tick's carried page freshness", func() {
+	ctx := context.Background()
+
+	row := FlaggedRow{
+		Kind: OpenKindTask, Vault: "v", Name: "T", Flag: true, FlagSetBy: "operator",
+		Role: "agent", RawRole: "agent", Path: "25 Tasks/T.md", PageCarried: true,
+	}
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	ginkgo.It("carries the page for a row set within the served-set bound", func() {
+		exec := &pageRecordingOpenExecutor{}
+		tick := &FlaggedTick{Open: exec, Now: fixedNow(now)}
+		tick.openPending(
+			ctx, []FlaggedRow{row}, []bool{false}, map[string]time.Time{}, now, true,
+			&FlaggedTickResult{},
+		)
+		gomega.Expect(exec.rows).To(gomega.HaveLen(1))
+		gomega.Expect(exec.rows[0].Page).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("does not carry the page for a stale row set", func() {
+		// A persisted set or a stale read after predicate failures is older than
+		// the served-set bound: the page must be read fresh so a page change since
+		// the read still reaches the open refusals.
+		exec := &pageRecordingOpenExecutor{}
+		tick := &FlaggedTick{Open: exec, Now: fixedNow(now)}
+		tick.openPending(
+			ctx, []FlaggedRow{row}, []bool{false}, map[string]time.Time{}, now, false,
+			&FlaggedTickResult{},
+		)
+		gomega.Expect(exec.rows).To(gomega.HaveLen(1))
+		gomega.Expect(exec.rows[0].Page).To(gomega.BeNil())
 	})
 })
