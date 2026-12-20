@@ -6,7 +6,12 @@ package goalcondition_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +54,7 @@ func taskFile(body string) string {
 
 // typedRow returns a row seam answering with the given typed row.
 func typedRow(row pkg.VaultAPIRow) goalcondition.Row {
-	return func(string, string) (pkg.VaultAPIRow, error) { return row, nil }
+	return func(context.Context, string, string) (pkg.VaultAPIRow, error) { return row, nil }
 }
 
 const twoCriteria = "---\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] SC1: the thing works\n- [ ] second criterion\n\n# Definition of Done\n\n- [ ] done\n"
@@ -124,7 +129,7 @@ var _ = ginkgo.Describe("Run", func() {
 
 	ginkgo.It("reads the typed row by task name and vault", func() {
 		e, _, _ := emitter()
-		e.Row = func(name, vault string) (pkg.VaultAPIRow, error) {
+		e.Row = func(_ context.Context, name, vault string) (pkg.VaultAPIRow, error) {
 			gomega.Expect(name).To(gomega.Equal("Task"))
 			gomega.Expect(vault).To(gomega.Equal("my-vault"))
 			return pkg.VaultAPIRow{Mode: "headless"}, nil
@@ -134,7 +139,7 @@ var _ = ginkgo.Describe("Run", func() {
 
 	ginkgo.It("exits 2 when the vault-api row read fails", func() {
 		e, _, errOut := emitter()
-		e.Row = func(string, string) (pkg.VaultAPIRow, error) {
+		e.Row = func(context.Context, string, string) (pkg.VaultAPIRow, error) {
 			return pkg.VaultAPIRow{}, errors.New("vault-api unavailable")
 		}
 		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})
@@ -197,5 +202,75 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(utf8.RuneCountInString(condition)).NotTo(gomega.Equal(len(condition)))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring(
 			"chars=" + strconv.Itoa(utf8.RuneCountInString(condition))))
+	})
+})
+
+var _ = ginkgo.Describe("vault-api row lookup", func() {
+	// newEmitterFor serves rows from a fake vault-api and returns a real
+	// NewEmitter wired to it, plus the query the server received.
+	newEmitterFor := func(rows []pkg.VaultAPIRow, status int) (*goalcondition.Emitter, *bytes.Buffer, *bytes.Buffer, *url.Values) {
+		query := &url.Values{}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			*query = r.URL.Query()
+			if status != http.StatusOK {
+				http.Error(w, "boom", status)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			gomega.Expect(json.NewEncoder(w).Encode(map[string]any{"items": rows})).To(gomega.Succeed())
+		}))
+		ginkgo.DeferCleanup(server.Close)
+		ginkgo.GinkgoT().Setenv("VAULT_API_URL", server.URL+"/api/v1")
+		out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+		e := goalcondition.NewEmitter(context.Background())
+		e.Now = func() time.Time { return fixedNow }
+		e.Out = out
+		e.Err = errOut
+		return e, out, errOut, query
+	}
+
+	ginkgo.It("resolves the row by title through vault-api and exits 4 for headless", func() {
+		e, _, errOut, query := newEmitterFor([]pkg.VaultAPIRow{
+			{Title: "Other", Mode: "interactive"},
+			{Title: "Task", Mode: "headless"},
+		}, http.StatusOK)
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "/vaults/my-vault"})
+		gomega.Expect(code).To(gomega.Equal(4))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("mode: headless"))
+		gomega.Expect(query.Get("vault")).To(gomega.Equal("my-vault"))
+		gomega.Expect(query.Get("fields")).To(gomega.Equal("title,mode,target"))
+	})
+
+	ginkgo.It("matches a title with surrounding whitespace", func() {
+		e, _, _, _ := newEmitterFor([]pkg.VaultAPIRow{
+			{Title: " Task ", Mode: "headless"},
+		}, http.StatusOK)
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "my-vault"})
+		gomega.Expect(code).To(gomega.Equal(4))
+	})
+
+	ginkgo.It("fails closed when the index holds no row with that title", func() {
+		e, _, errOut, _ := newEmitterFor([]pkg.VaultAPIRow{
+			{Title: "Other", Mode: "interactive"},
+		}, http.StatusOK)
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "my-vault"})
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("no task row titled"))
+	})
+
+	ginkgo.It("fails closed when the vault-api read fails", func() {
+		e, _, errOut, _ := newEmitterFor(nil, http.StatusInternalServerError)
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "my-vault"})
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot read task row"))
+	})
+
+	ginkgo.It("emits for a non-matching row", func() {
+		e, out, _, _ := newEmitterFor([]pkg.VaultAPIRow{
+			{Title: "Task", Mode: "interactive", Target: "local"},
+		}, http.StatusOK)
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "my-vault"})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.HavePrefix("/goal "))
 	})
 })

@@ -31,6 +31,7 @@ package goalcondition
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,6 +43,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
@@ -50,6 +53,12 @@ const vaultCLITimeout = 10 * time.Second
 
 // vaultAPITimeout bounds the vault-api row read.
 const vaultAPITimeout = 10 * time.Second
+
+// ErrTaskRowNotFound reports that the vault-api index holds no task row with
+// the requested title. The row's mode and target are then unknown, so the
+// emitter refuses it (exit 2) instead of treating it as one that may carry a
+// goal.
+var ErrTaskRowNotFound = stderrors.New("task row not found")
 
 // gateStop is appended to every condition.
 const gateStop = "Also stop — without ticking any box — when the last turn ends with an operator ask\n" +
@@ -74,10 +83,12 @@ type VaultCLI func(name, vault string) ([]byte, error)
 
 // Row resolves a task row through vault-api by title. The vault may be a
 // registered name or a vault root path.
-type Row func(name, vault string) (pkg.VaultAPIRow, error)
+type Row func(ctx context.Context, name, vault string) (pkg.VaultAPIRow, error)
 
 // Emitter is one goal-condition run.
 type Emitter struct {
+	// ctx bounds the vault-api row read.
+	ctx context.Context
 	// VaultCLI resolves a task name; nil uses the real binary.
 	VaultCLI VaultCLI
 	// Row resolves the task row's typed `mode` / `target`; nil treats the row
@@ -91,9 +102,10 @@ type Emitter struct {
 }
 
 // NewEmitter builds an emitter over the real vault-cli, the live vault-api and
-// the wall clock.
-func NewEmitter() *Emitter {
+// the wall clock. ctx bounds the vault-api row read.
+func NewEmitter(ctx context.Context) *Emitter {
 	return &Emitter{
+		ctx:      ctx,
 		VaultCLI: execVaultCLI,
 		Row:      vaultAPIRow,
 		Now:      time.Now,
@@ -232,14 +244,16 @@ func (e *Emitter) taskRow(name, vault string) (pkg.VaultAPIRow, error) {
 	if e.Row == nil {
 		return pkg.VaultAPIRow{}, nil
 	}
-	return e.Row(name, vault)
+	return e.Row(e.ctx, name, vault)
 }
 
 // vaultAPIRow reads one task row from the local vault-api index, matched by
 // title. The vault may be a registered name or a vault root path; the index
-// filters by registered name, which is the path's base.
-func vaultAPIRow(name, vault string) (pkg.VaultAPIRow, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), vaultAPITimeout)
+// filters by registered name, which is the path's base. A title the index does
+// not hold is an error (ErrTaskRowNotFound), never an empty row: an unknown row
+// must not pass the exit-4 refusals.
+func vaultAPIRow(ctx context.Context, name, vault string) (pkg.VaultAPIRow, error) {
+	ctx, cancel := context.WithTimeout(ctx, vaultAPITimeout)
 	defer cancel()
 	vaultName := filepath.Base(filepath.Clean(strings.TrimSpace(vault)))
 	rows, err := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()).ListVaultFields(
@@ -248,12 +262,14 @@ func vaultAPIRow(name, vault string) (pkg.VaultAPIRow, error) {
 	if err != nil {
 		return pkg.VaultAPIRow{}, err
 	}
+	want := strings.TrimSpace(name)
 	for _, row := range rows {
-		if row.Title == name {
+		if strings.TrimSpace(row.Title) == want {
 			return row, nil
 		}
 	}
-	return pkg.VaultAPIRow{}, nil
+	return pkg.VaultAPIRow{}, errors.Wrapf(ctx, ErrTaskRowNotFound,
+		"no task row titled %q in vault %q", want, vaultName)
 }
 
 // parseFlags is a small argparse-shaped parser.

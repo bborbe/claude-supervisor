@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -79,7 +80,7 @@ func runGoalCondition(task string, args []string) (string, string, int) {
 	var out, errOut bytes.Buffer
 	emitter := &goalcondition.Emitter{
 		VaultCLI: func(string, string) ([]byte, error) { return []byte(`{}`), nil },
-		Row: func(string, string) (pkg.VaultAPIRow, error) {
+		Row: func(context.Context, string, string) (pkg.VaultAPIRow, error) {
 			return goalConditionRow(task), nil
 		},
 		Now: func() time.Time { return fixedGoalConditionNow },
