@@ -141,20 +141,27 @@ func (c *TranscriptIndex) stale(dir string) bool {
 
 // buildTranscriptListing lists every project directory once and returns the
 // paths-by-base index plus the mtimes it was built from.
+//
+// Each directory's mtime is read BEFORE it is listed: a transcript added while
+// the listing is in progress moves the directory's mtime past the recorded value,
+// so the next scan sees the difference and rebuilds instead of absorbing the add
+// into a snapshot whose recorded mtime already covers it.
 func buildTranscriptListing(
 	dir string,
 ) (map[string][]string, map[string]time.Time, time.Time) {
 	pathsByBase := map[string][]string{}
 	dirMtimes := map[string]time.Time{}
-	for _, sub := range projectDirs(dir) {
-		indexTranscriptDir(sub, &transcriptScan{pathsByBase: pathsByBase})
-		if info, err := os.Stat(sub); err == nil {
-			dirMtimes[sub] = info.ModTime()
-		}
-	}
 	rootMtime := time.Time{}
 	if info, err := os.Stat(dir); err == nil {
 		rootMtime = info.ModTime()
+	}
+	for _, sub := range projectDirs(dir) {
+		subMtime := time.Time{}
+		if info, err := os.Stat(sub); err == nil {
+			subMtime = info.ModTime()
+		}
+		indexTranscriptDir(sub, &transcriptScan{pathsByBase: pathsByBase})
+		dirMtimes[sub] = subMtime
 	}
 	return pathsByBase, dirMtimes, rootMtime
 }

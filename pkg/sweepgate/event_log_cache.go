@@ -169,7 +169,12 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 	if c.dirty || c.merged == nil {
 		c.rebuild(ctx)
 	}
-	c.scannedAt = c.now()
+	// A rebuild cancelled mid-flight leaves the cache dirty (or merged nil): do
+	// not stamp scannedAt, so the next call scans again instead of serving an
+	// unfinished snapshot for a full TTL.
+	if c.merged != nil && !c.dirty {
+		c.scannedAt = c.now()
+	}
 	return c.merged
 }
 
