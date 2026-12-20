@@ -5,6 +5,10 @@
 package pkg
 
 import (
+	"os"
+	"regexp"
+	"strings"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -126,6 +130,25 @@ var _ = ginkgo.Describe("Refusals", func() {
 	ginkgo.It("admits a quoted provenance value", func() {
 		block := "flag: true\nflag_set_by: \"operator\"\n"
 		gomega.Expect(FlagAdmits(block, "task")).To(gomega.BeTrue())
+	})
+})
+
+var _ = ginkgo.Describe("commands/open.md OPENING_ACTORS agreement", func() {
+	ginkgo.It("parses the same opening actors the Go rule admits", func() {
+		// `commands/open.md` § Step 0.5 is executable prose an agent runs, so it carries an
+		// `OPENING_ACTORS=` literal instead of calling the Go predicate; the two must agree.
+		// The deleted `scripts/tests/test_flag_opens_callers.py` asserted this from Python.
+		raw, err := os.ReadFile("../commands/open.md")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		match := regexp.MustCompile(`(?m)^OPENING_ACTORS=\((.*)\)$`).FindSubmatch(raw)
+		gomega.Expect(match).NotTo(gomega.BeNil(),
+			"commands/open.md carries no OPENING_ACTORS= selector")
+		parts := strings.Split(string(match[1]), ",")
+		actors := make([]string, 0, len(parts))
+		for _, part := range parts {
+			actors = append(actors, strings.Trim(strings.TrimSpace(part), `'"`))
+		}
+		gomega.Expect(actors).To(gomega.Equal(OpeningActors))
 	})
 })
 
