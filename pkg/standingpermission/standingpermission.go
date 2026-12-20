@@ -46,6 +46,8 @@ import (
 	"strings"
 	"time"
 
+	bberrors "github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
@@ -183,7 +185,7 @@ func (r *runner) exec(ctx context.Context, timeout time.Duration, name string, a
 		return result
 	}
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		result.Err = fmt.Errorf("timed out after %s", timeout)
+		result.Err = bberrors.Errorf(runCtx, "timed out after %s", timeout)
 		result.ExitCode = -1
 		return result
 	}
@@ -208,7 +210,7 @@ func (r *runner) classify(tool, value string) permissiontier.Verdict {
 		jsonText = "{}"
 	}
 	var input map[string]any
-	if err := decodeJSONMap(jsonText, &input); err != nil {
+	if !decodeJSONMap(jsonText, &input) {
 		input = map[string]any{"file_path": value}
 	}
 	return permissiontier.TierFor(tool, input, r.cfg.Entries, permissiontier.Context{})

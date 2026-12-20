@@ -78,7 +78,7 @@ func readGrantFrom(directory, key string) map[string]any {
 		return nil
 	}
 	var grant map[string]any
-	if err := decodeJSONMap(string(raw), &grant); err != nil || grant == nil {
+	if !decodeJSONMap(string(raw), &grant) || grant == nil {
 		return nil
 	}
 	if keyValue, ok := grant["key"].(string); !ok || keyValue != key {

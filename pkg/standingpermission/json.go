@@ -8,17 +8,23 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// decodeJSONMap decodes a JSON object keeping number literals verbatim, so a `show`
-// re-render matches Python's `json.dumps` for ints and floats alike.
-func decodeJSONMap(raw string, target *map[string]any) error {
+// decodeJSONMap decodes one JSON object keeping number literals verbatim, so a
+// `show` re-render matches Python's `json.dumps` for ints and floats alike. Trailing
+// non-whitespace is refused, as Python's `json.loads` refuses it.
+func decodeJSONMap(raw string, target *map[string]any) bool {
 	decoder := json.NewDecoder(bytes.NewReader([]byte(raw)))
 	decoder.UseNumber()
-	return decoder.Decode(target)
+	if err := decoder.Decode(target); err != nil {
+		return false
+	}
+	var extra any
+	return decoder.Decode(&extra) == io.EOF
 }
 
 // pyRepr renders a string the way Python's `!r` does: single quotes, with backslash

@@ -154,6 +154,14 @@ var _ = ginkgo.Describe("standing-permission", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 	})
 
+	ginkgo.It("ignores JSON with trailing data", func() {
+		writeEntry(store, "execute-goal", entryJSON(map[string]any{
+			"key": "execute-goal", "card_id": strings.Repeat("a", 32),
+		})+" trailing")
+		code, _, _ := h.run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi")
+		gomega.Expect(code).To(gomega.Equal(1))
+	})
+
 	ginkgo.It("ignores an entry without a card id", func() {
 		writeEntry(store, "execute-goal", entryJSON(map[string]any{"key": "execute-goal"}))
 		code, _, _ := h.run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi")
