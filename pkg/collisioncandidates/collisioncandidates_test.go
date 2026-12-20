@@ -176,6 +176,32 @@ var _ = ginkgo.Describe("Comparison", func() {
 		gomega.Expect(found[0].Artifacts).To(gomega.Equal([]string{"bborbe/vault-ui#402"}))
 	})
 
+	ginkgo.It("accepts a dotted repo from a GitHub pull URL", func() {
+		found := candidatesFor([]struct{ name, frontmatter, body string }{
+			{"Alpha Task", "", "See https://github.com/bborbe/foo.py/pull/588."},
+			{"Beta Task", "", "bborbe/foo.py#588 is the PR under review."},
+		})
+		gomega.Expect(found).To(gomega.HaveLen(1))
+		gomega.Expect(found[0].Artifacts).To(gomega.Equal([]string{"bborbe/foo.py#588"}))
+	})
+
+	ginkgo.It("does not attach a rejected-URL pull number to the sole repo", func() {
+		found := candidatesFor([]struct{ name, frontmatter, body string }{
+			{"Alpha Task", "", "`bborbe/attention-controller` is the repo. See https://github.com/scripts/foo/pull/588."},
+			{"Beta Task", "", "`bborbe/attention-controller` PR #588 is reviewed."},
+		})
+		gomega.Expect(found).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reports a single-word lowercase artifact", func() {
+		found := candidatesFor([]struct{ name, frontmatter, body string }{
+			{"Alpha Task", "", "The topic alerts is lagging."},
+			{"Beta Task", "", "topic alerts needs a partition bump."},
+		})
+		gomega.Expect(found).To(gomega.HaveLen(1))
+		gomega.Expect(found[0].Artifacts).To(gomega.ContainElement("topic alerts"))
+	})
+
 	ginkgo.It("reports a lowercase topic artifact when identifier-shaped", func() {
 		found := candidatesFor([]struct{ name, frontmatter, body string }{
 			{"Alpha Task", "", "The topic alerts-fire is lagging."},

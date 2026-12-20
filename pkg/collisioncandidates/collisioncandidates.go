@@ -2,28 +2,12 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package collisioncandidates enumerates collision candidates: session pairs
-// whose resolved task bodies name the same concrete artifact.
-//
-// A collision candidate is a pair of sessions whose task files name the SAME
-// concrete artifact:
-//
-//   - the same `repo:` / `owner/repo` AND the same PR number on that repo, or
-//   - the same Deployment / StatefulSet / topic / queue being mutated.
-//
-// A shared subject that is NOT the same artifact is not a collision candidate:
-// the same repo with different PRs, overlapping distinctive name tokens in the
-// task titles, or the same parent goal in `goals:`. Candidates only — the
-// caller confirms the pair is the same artifact. The comparison is deliberately
-// narrow: a false collision costs the manager a turn and interrupts a peer's
-// live work, so a shared subject alone is excluded.
 package collisioncandidates
 
 import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -46,9 +30,9 @@ var (
 	wikiLinkRE    = regexp.MustCompile(`\[\[([^\]]+)\]\]`)
 	indentDashRE  = regexp.MustCompile(`^\s+-\s+`)
 	tokenRE       = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_-]*`)
-	lowerIdentRE  = regexp.MustCompile(`[-_0-9]`)
 	ownerRE       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	repoNameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	repoNameDotRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 )
 
 // pathRoots are first path segments that name a directory in a repo, not a
@@ -121,8 +105,6 @@ type parsedTask struct {
 	repos     map[string]struct{}
 	prs       map[prKey]struct{}
 	artifacts map[string]string
-	goals     map[string]struct{}
-	tokens    map[string]struct{}
 }
 
 func toSet(values ...string) map[string]struct{} {
@@ -224,8 +206,14 @@ func allDigits(value string) bool {
 }
 
 // CleanRepo returns the repo slug `owner/repo`, or false when the token is a
-// path or branch.
+// path or branch. A dot in the repo segment is rejected here because a bare
+// token carrying one is usually a file path; strong sources (a GitHub URL, a
+// `repo:` field, an `owner/repo#N` reference) allow it via cleanRepo(token, true).
 func CleanRepo(token string) (string, bool) {
+	return cleanRepo(token, false)
+}
+
+func cleanRepo(token string, allowDot bool) (string, bool) {
 	token = strings.TrimSpace(token)
 	token = strings.Trim(token, "`")
 	token = strings.Trim(token, "\"'")
@@ -251,7 +239,11 @@ func CleanRepo(token string) (string, bool) {
 	if !ownerRE.MatchString(owner) {
 		return "", false
 	}
-	if strings.Contains(repo, ".") || !repoNameRE.MatchString(repo) {
+	if allowDot {
+		if !repoNameDotRE.MatchString(repo) {
+			return "", false
+		}
+	} else if strings.Contains(repo, ".") || !repoNameRE.MatchString(repo) {
 		return "", false
 	}
 	return owner + "/" + repo, true
@@ -286,35 +278,32 @@ func repoTokenMatches(line string) []repoTokenMatch {
 	return out
 }
 
-func parseTask(text, title string) parsedTask {
-	block := Frontmatter(text)
+func parseTask(text string) parsedTask {
 	parsed := parsedTask{
 		repos:     map[string]struct{}{},
 		prs:       map[prKey]struct{}{},
 		artifacts: map[string]string{},
-		goals:     ParentGoals(block),
-		tokens:    DistinctiveTokens(title),
 	}
 
 	for _, match := range githubPRRE.FindAllStringSubmatch(text, -1) {
-		if repo, ok := CleanRepo(match[1]); ok {
+		if repo, ok := cleanRepo(match[1], true); ok {
 			parsed.repos[repo] = struct{}{}
 			parsed.prs[prKey{repo: repo, number: match[2]}] = struct{}{}
 		}
 	}
 	for _, match := range hashPRRE.FindAllStringSubmatch(text, -1) {
-		if repo, ok := CleanRepo(match[1]); ok {
+		if repo, ok := cleanRepo(match[1], true); ok {
 			parsed.repos[repo] = struct{}{}
 			parsed.prs[prKey{repo: repo, number: match[2]}] = struct{}{}
 		}
 	}
 	for _, match := range githubRepoRE.FindAllStringSubmatch(text, -1) {
-		if repo, ok := CleanRepo(match[1]); ok {
+		if repo, ok := cleanRepo(match[1], true); ok {
 			parsed.repos[repo] = struct{}{}
 		}
 	}
 	for _, match := range repoFieldRE.FindAllStringSubmatch(text, -1) {
-		if repo, ok := CleanRepo(match[1]); ok {
+		if repo, ok := cleanRepo(match[1], true); ok {
 			parsed.repos[repo] = struct{}{}
 		}
 	}
@@ -390,11 +379,6 @@ func parseTask(text, title string) parsedTask {
 			if _, stop := artifactStopwords[strings.ToLower(name)]; stop {
 				continue
 			}
-			// Lowercase prose words (topic/queue/deployment) are common; require
-			// an identifier-shaped name so "topic page" is not an artifact.
-			if kind == strings.ToLower(kind) && !lowerIdentRE.MatchString(name) {
-				continue
-			}
 			key := strings.ToLower(kind) + ":" + strings.ToLower(name)
 			if _, exists := parsed.artifacts[key]; !exists {
 				parsed.artifacts[key] = kind + " " + name
@@ -419,10 +403,23 @@ func parseTask(text, title string) parsedTask {
 			if lineHasRepo {
 				continue
 			}
-			for _, match := range prNumberRE.FindAllStringSubmatch(line, -1) {
-				number := match[1]
-				if number == "" {
-					number = match[2]
+			urlSpans := githubPRRE.FindAllStringIndex(line, -1)
+			for _, match := range prNumberRE.FindAllStringSubmatchIndex(line, -1) {
+				number := ""
+				if match[2] >= 0 {
+					number = line[match[2]:match[3]]
+				} else if match[4] >= 0 {
+					number = line[match[4]:match[5]]
+				}
+				inURL := false
+				for _, span := range urlSpans {
+					if span[0] <= match[0] && match[0] < span[1] {
+						inURL = true
+						break
+					}
+				}
+				if inURL {
+					continue
 				}
 				parsed.prs[prKey{repo: sole, number: number}] = struct{}{}
 			}
@@ -439,9 +436,7 @@ func FindCandidates(ctx context.Context, sessions []Session) ([]Candidate, error
 		if err != nil {
 			return nil, errors.Wrapf(ctx, err, "read task file %s", session.Path)
 		}
-		title := filepath.Base(session.Path)
-		title = strings.TrimSuffix(title, ".md")
-		entry := parseTask(string(raw), title)
+		entry := parseTask(string(raw))
 		entry.name = session.Name
 		parsed = append(parsed, entry)
 	}
