@@ -1,6 +1,6 @@
 module github.com/bborbe/claude-supervisor
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/bborbe/attention-controller v0.139.0

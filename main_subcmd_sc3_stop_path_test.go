@@ -73,6 +73,295 @@ var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
 			code := runGoalStanddown(nil, &out, &errOut)
 			gomega.Expect(code).To(gomega.Equal(2))
 		})
+
+		ginkgo.It("stamps only running false, never the legacy stopped pair", func() {
+			var writes [][]string
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, name string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && (args[1] == "set" || args[1] == "clear") {
+					writes = append(writes, append([]string{name}, args...))
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(writes).To(gomega.HaveLen(1))
+			gomega.Expect(writes[0]).To(gomega.Equal(
+				[]string{"vault-cli", "goal", "set", "Some Goal", "running", "false"}))
+		})
+
+		ginkgo.It("reports no-goal for an unknown name and writes nothing", func() {
+			var writes [][]string
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, name string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Other Goal"}]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "set" {
+					writes = append(writes, append([]string{name}, args...))
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Missing Goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("no-goal\t\n"))
+			gomega.Expect(writes).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("reports ambiguous when the name matches more than one goal", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"},{"name":"Some Goal"}]`, "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("ambiguous\t\n"))
+		})
+
+		ginkgo.It("resolves a case-insensitive match and an empty null list is no-goal, not cannot-tell", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "some goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal("stopped\tSome Goal\n"))
+
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return "null", "", 0, true
+				}
+				return "", "", 0, true
+			}
+			out.Reset()
+			code = runGoalStanddown([]string{"--subject", "Some Goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("no-goal\t\n"))
+		})
+
+		ginkgo.It("reports a failed stop write as cannot-tell, not swallowed", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "set" {
+					return "", "vault is read-only", 1, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("cannot-tell\tSome Goal\n"))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("vault is read-only"))
+		})
+
+		ginkgo.It("resolves a stopped goal absent from the list through goal show", func() {
+			var calls [][]string
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, name string, args ...string,
+			) (string, string, int, bool) {
+				calls = append(calls, append([]string{name}, args...))
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "show" {
+					return "goal: Retired Goal\nrunning: false\n", "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Retired Goal", "--check"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal("would-clear\tRetired Goal\n"))
+			gomega.Expect(calls).To(gomega.ContainElement(gomega.Equal(
+				[]string{"vault-cli", "goal", "show", "Retired Goal"})))
+		})
+
+		ginkgo.It("reports cannot-tell when goal show is unreadable", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "show" {
+					return "", "boom", 1, false
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("cannot-tell\t\n"))
+		})
+
+		ginkgo.It("maps a registered vault path to its name and refuses an unregistered path", func() {
+			vaultDir := ginkgo.GinkgoT().TempDir()
+			var calls [][]string
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, name string, args ...string,
+			) (string, string, int, bool) {
+				calls = append(calls, append([]string{name}, args...))
+				if len(args) >= 2 && args[0] == "config" && args[1] == "list" {
+					return `[{"name":"private-personal","path":"` + vaultDir + `"}]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown(
+				[]string{"--subject", "Some Goal", "--vault", vaultDir}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(calls).To(gomega.ContainElement(gomega.Equal([]string{
+				"vault-cli", "goal", "set", "Some Goal", "running", "false",
+				"--vault", "private-personal",
+			})))
+
+			out.Reset()
+			errOut.Reset()
+			code = runGoalStanddown(
+				[]string{"--subject", "Some Goal", "--vault", "/no/such/vault"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(2))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("--vault"))
+		})
+
+		ginkgo.It("lets running true outrank a stale stopped true on --check", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "show" {
+					return "goal: Some Goal\nrunning: true\nstopped: true\nstop_date: 2026-12-01\n", "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal", "--check"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal("would-stamp\tSome Goal\n"))
+		})
+
+		ginkgo.It("reads the legacy stopped pair and a leftover stop_date as stopped on --check", func() {
+			for _, body := range []string{
+				"goal: Some Goal\nstopped: true\n",
+				"goal: Some Goal\nstop_date: 2026-12-01\n",
+			} {
+				goalStanddownExec = func(
+					_ context.Context, _ time.Duration, _ string, args ...string,
+				) (string, string, int, bool) {
+					if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+						return `[{"name":"Some Goal"}]`, "", 0, true
+					}
+					if len(args) >= 2 && args[0] == "goal" && args[1] == "show" {
+						return body, "", 0, true
+					}
+					return "", "", 0, true
+				}
+				var out, errOut bytes.Buffer
+				code := runGoalStanddown([]string{"--subject", "Some Goal", "--check"}, &out, &errOut)
+				gomega.Expect(code).To(gomega.Equal(0), body)
+				gomega.Expect(out.String()).To(gomega.Equal("would-clear\tSome Goal\n"), body)
+			}
+		})
+
+		ginkgo.It("refuses --check together with --clear as usage", func() {
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown(
+				[]string{"--subject", "Some Goal", "--check", "--clear"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(2))
+		})
+
+		ginkgo.It("clears stopped, stop_date and running and the stand-down marker", func() {
+			var calls [][]string
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, name string, args ...string,
+			) (string, string, int, bool) {
+				calls = append(calls, append([]string{name}, args...))
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal", "--clear"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal("cleared\tSome Goal\n"))
+			gomega.Expect(calls).To(gomega.ContainElement(gomega.Equal(
+				[]string{"vault-cli", "goal", "clear", "Some Goal", "stopped"})))
+			gomega.Expect(calls).To(gomega.ContainElement(gomega.Equal(
+				[]string{"vault-cli", "goal", "clear", "Some Goal", "stop_date"})))
+			gomega.Expect(calls).To(gomega.ContainElement(gomega.Equal(
+				[]string{"vault-cli", "goal", "clear", "Some Goal", "running"})))
+			gomega.Expect(calls).To(gomega.ContainElement(gomega.ContainElements(
+				"manager-liveness", "--clear-standdown", "--subject", "Some Goal", "--branch", "goal")))
+		})
+
+		ginkgo.It("reports a clear that leaves the field present as cannot-tell", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "clear" {
+					return "", "vault is read-only", 1, true
+				}
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "get" {
+					return "false", "", 0, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal", "--clear"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("cannot-tell\tSome Goal\n"))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("could not clear stopped"))
+		})
+
+		ginkgo.It("reports a marker clear that cannot run as cannot-tell", func() {
+			goalStanddownExec = func(
+				_ context.Context, _ time.Duration, _ string, args ...string,
+			) (string, string, int, bool) {
+				if len(args) >= 2 && args[0] == "goal" && args[1] == "list" {
+					return `[{"name":"Some Goal"}]`, "", 0, true
+				}
+				if len(args) >= 1 && args[0] == "manager-liveness" {
+					return "", "marker locked", 1, true
+				}
+				return "", "", 0, true
+			}
+			var out, errOut bytes.Buffer
+			code := runGoalStanddown([]string{"--subject", "Some Goal", "--clear"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out.String()).To(gomega.Equal("cannot-tell\tSome Goal\n"))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("stand-down marker"))
+		})
 	})
 
 	ginkgo.Describe("stop-probe", func() {

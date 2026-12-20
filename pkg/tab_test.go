@@ -103,6 +103,22 @@ var _ = ginkgo.Describe("BuildTabInner", func() {
 		})
 		gomega.Expect(inner).To(gomega.HaveSuffix(`'/scripts/cc-x' -n '⚙ t'; }`))
 	})
+
+	ginkgo.It("marks a resume tab so the launcher skips the operator hand-resume hold", func() {
+		const id = "1b6a7c3e-0000-4000-8000-000000000000"
+		inner := BuildTabInner(TabSpawnOptions{
+			Cwd: "/work", Launcher: "/scripts/cc-x", TabName: "⚙ t", Prompt: "do it",
+			Resume: id,
+		})
+		gomega.Expect(inner).To(gomega.HavePrefix("export CC_SUPERVISOR_RESUME=1; "))
+	})
+
+	ginkgo.It("does not mark a fresh spawn with the resume signal", func() {
+		inner := BuildTabInner(TabSpawnOptions{
+			Cwd: "/work", Launcher: "/scripts/cc-x", TabName: "⚙ t", Prompt: "do it",
+		})
+		gomega.Expect(inner).NotTo(gomega.ContainSubstring("CC_SUPERVISOR_RESUME"))
+	})
 })
 
 // notReadyTabClient never shows an empty composer, so a ready-gated send times
