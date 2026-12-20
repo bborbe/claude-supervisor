@@ -40,7 +40,13 @@ func NewWeztermPaneJoiner(_ string) PaneJoiner {
 
 type weztermPaneJoiner struct{}
 
-// PanesForPIDs performs the two reads and the join.
+// PanesForPIDs performs the reads and the join.
+//
+// Two joins, because a dtach-wrapped session has no tty shared with its pane:
+// the direct pid → tty → pane join covers a plain pane-backed session, and the
+// dtach join (pid → parent dtach server argv → socket; pane tty → dtach attach
+// client argv → socket) covers a dtach-wrapped one, whose claude runs on the
+// pty the dtach server allocated rather than on the pane's tty.
 func (j *weztermPaneJoiner) PanesForPIDs(
 	ctx context.Context,
 	pids []int,
@@ -53,7 +59,17 @@ func (j *weztermPaneJoiner) PanesForPIDs(
 	if err != nil {
 		return nil, err
 	}
-	return JoinPanes(panes, ttys), nil
+	joined := JoinPanes(panes, ttys)
+	snap, err := ReadDtachSnapshot(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read process table for dtach sessions failed")
+	}
+	for pid, paneID := range JoinDtachPanes(panes, snap, pids) {
+		if _, ok := joined[pid]; !ok {
+			joined[pid] = paneID
+		}
+	}
+	return joined, nil
 }
 
 // panes returns {pane id: tty name} from the claude-wrapper pane list route.
@@ -104,7 +120,7 @@ func pidTTYs(ctx context.Context, pids []int) (map[int]string, error) {
 // parsePIDTTYs reads `pid tty` pairs from `ps -o pid=,tty=` output.
 func parsePIDTTYs(output string) map[int]string {
 	ttys := map[int]string{}
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
 			continue
@@ -139,6 +155,55 @@ func JoinPanes(panes map[string]string, ttys map[int]string) map[int]string {
 		name := strings.TrimPrefix(tty, "/dev/")
 		if paneID, ok := byTTY[name]; ok {
 			joined[pid] = paneID
+		}
+	}
+	return joined
+}
+
+// JoinDtachPanes returns {pid: pane id} for every dtach-wrapped pid whose dtach
+// socket has an attach client on a live pane's tty.
+//
+// Pure: panes and the `ps` snapshot are passed in, so the join is testable
+// without a terminal. `panes` is {pane id: tty_name}; `pids` are the session
+// registry pids. A detached dtach session (live socket, no attach client) has
+// no pane and is absent from the result — never mapped to a wrong one.
+func JoinDtachPanes(
+	panes map[string]string,
+	snap DtachSnapshot,
+	pids []int,
+) map[int]string {
+	paneByTTY := make(map[string]string, len(panes))
+	for paneID, tty := range panes {
+		name := strings.TrimPrefix(tty, "/dev/")
+		if name == "" {
+			continue
+		}
+		if _, ok := paneByTTY[name]; !ok {
+			paneByTTY[name] = paneID
+		}
+	}
+	socketByTTY := make(map[string]string)
+	for _, proc := range snap {
+		if proc.TTY == "" || proc.TTY == "??" {
+			continue
+		}
+		if socket := ParseDtachSocket(proc.Args); socket != "" {
+			socketByTTY[proc.TTY] = socket
+		}
+	}
+	joined := make(map[int]string)
+	for _, pid := range pids {
+		socket := snap.SocketForPID(pid)
+		if socket == "" {
+			continue
+		}
+		for tty, clientSocket := range socketByTTY {
+			if clientSocket != socket {
+				continue
+			}
+			if paneID, ok := paneByTTY[tty]; ok {
+				joined[pid] = paneID
+			}
 		}
 	}
 	return joined

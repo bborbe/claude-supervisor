@@ -104,6 +104,7 @@ def _load(name, filename):
 
 
 store_tls = _load("store_tls", "store-tls.py")
+dtach_sessions = _load("dtach_sessions", "dtach_sessions.py")
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
@@ -721,6 +722,18 @@ def _pid_ttys():
         return {int(k): v for k, v in json.loads(proc.stdout).items()}
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+def _dtach_snapshot():
+    """One `ps` snapshot for the dtach join, or `None` when the read failed.
+
+    Split out so a test can stub the read: `pane_table_implausible` calls it per
+    check, and a unit test may not depend on the live process table.
+    """
+    try:
+        return dtach_sessions.snapshot(run=subprocess.run)
+    except Exception:
+        return None
+
 
 def _fleet_sessions():
     """Import fleet-sessions.py (hyphenated filename -> importlib) — the one age formatter.
@@ -2919,10 +2932,24 @@ def pane_table_implausible(pmap, registry):
     if ttys is None:
         return False
     resolvable = matched = 0
+    snap = _dtach_snapshot()
     for rec in live:
-        tty = ttys.get(rec.get("pid"))
+        pid = rec.get("pid")
+        tty = ttys.get(pid)
         if not tty:
             continue
+        # A dtach-wrapped session's `claude` runs on the pty the dtach server
+        # allocated, not on the pane's tty, so compare the pane-facing tty: the
+        # tty of the `dtach -A <socket>` attach client. A detached dtach session
+        # has no client and so no pane to account for — skipped from the
+        # denominator like a headless session, or a healthy detached fleet would
+        # fire this check.
+        socket = snap.socket_for_pid(pid) if snap is not None else None
+        if socket:
+            client_tty = snap.client_tty_for_socket(socket)
+            if not client_tty:
+                continue
+            tty = client_tty
         resolvable += 1
         if tty in pane_ttys:
             matched += 1
