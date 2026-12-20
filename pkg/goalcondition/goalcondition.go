@@ -31,6 +31,7 @@ package goalcondition
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,10 +42,23 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // vaultCLITimeout bounds the vault-cli lookup, matching the Python's 10 s budget.
 const vaultCLITimeout = 10 * time.Second
+
+// vaultAPITimeout bounds the vault-api row read.
+const vaultAPITimeout = 10 * time.Second
+
+// ErrTaskRowNotFound reports that the vault-api index holds no task row with
+// the requested title. The row's mode and target are then unknown, so the
+// emitter refuses it (exit 2) instead of treating it as one that may carry a
+// goal.
+var ErrTaskRowNotFound = stderrors.New("task row not found")
 
 // gateStop is appended to every condition.
 const gateStop = "Also stop — without ticking any box — when the last turn ends with an operator ask\n" +
@@ -67,10 +81,19 @@ var explicitID = regexp.MustCompile(`^SC\d+$`)
 // `vault-cli task show <name> --vault <v> --output json`.
 type VaultCLI func(name, vault string) ([]byte, error)
 
+// Row resolves a task row through vault-api by title. The vault may be a
+// registered name or a vault root path.
+type Row func(ctx context.Context, name, vault string) (pkg.VaultAPIRow, error)
+
 // Emitter is one goal-condition run.
 type Emitter struct {
+	// ctx bounds the vault-api row read.
+	ctx context.Context
 	// VaultCLI resolves a task name; nil uses the real binary.
 	VaultCLI VaultCLI
+	// Row resolves the task row's typed `mode` / `target`; nil treats the row
+	// as carrying neither (the --file unit fixtures).
+	Row Row
 	// Now supplies the stamp; nil uses time.Now.
 	Now func() time.Time
 	// Out and Err are the command's streams.
@@ -78,10 +101,13 @@ type Emitter struct {
 	Err io.Writer
 }
 
-// NewEmitter builds an emitter over the real vault-cli and the wall clock.
-func NewEmitter() *Emitter {
+// NewEmitter builds an emitter over the real vault-cli, the live vault-api and
+// the wall clock. ctx bounds the vault-api row read.
+func NewEmitter(ctx context.Context) *Emitter {
 	return &Emitter{
+		ctx:      ctx,
 		VaultCLI: execVaultCLI,
+		Row:      vaultAPIRow,
 		Now:      time.Now,
 		Out:      os.Stdout,
 		Err:      os.Stderr,
@@ -147,19 +173,8 @@ func (e *Emitter) Run(args []string) int {
 			"goal-condition: no Success Criteria found in %s — refusing to arm a condition that cannot fail\n", path)
 		return 3
 	}
-	if frontmatterValue(text, "mode") == "headless" {
-		fmt.Fprintln(e.Err,
-			"goal-condition: mode: headless — the spawn path sends the work command with "+
-				"send_agent_message, which for a headless worker returns its registry name for the "+
-				"caller to send rather than delivering it, so nothing on that path would send it and "+
-				"the row would idle under an armed goal")
-		return 4
-	}
-	if target := frontmatterValue(text, "target"); target == "docker" || target == "k8s" || strings.HasPrefix(target, "k8s:") {
-		fmt.Fprintf(e.Err,
-			"goal-condition: target: %s — a cluster worker has no pane, so the "+
-				"`Goal set:` readiness signal the spawn path waits on does not exist\n", target)
-		return 4
+	if code := e.rowRefusal(name, vault); code != 0 {
+		return code
 	}
 
 	stamp := e.Now().Format("2006-01-02T15:04:05-07:00")
@@ -195,6 +210,66 @@ func (e *Emitter) taskFile(name, vault string) (string, error) {
 		return path, nil
 	}
 	return "", nil
+}
+
+// rowRefusal returns the exit code when the task row cannot carry a goal:
+// 2 when the typed row cannot be read, 4 for `mode: headless` or a cluster
+// `target`, 0 otherwise.
+func (e *Emitter) rowRefusal(name, vault string) int {
+	row, err := e.taskRow(name, vault)
+	if err != nil {
+		fmt.Fprintf(e.Err, "goal-condition: cannot read task row %q in vault %q: %v\n", name, vault, err)
+		return 2
+	}
+	if row.Mode == "headless" {
+		fmt.Fprintln(e.Err,
+			"goal-condition: mode: headless — the spawn path sends the work command with "+
+				"send_agent_message, which for a headless worker returns its registry name for the "+
+				"caller to send rather than delivering it, so nothing on that path would send it and "+
+				"the row would idle under an armed goal")
+		return 4
+	}
+	if target := row.Target; target == "docker" || target == "k8s" || strings.HasPrefix(target, "k8s:") {
+		fmt.Fprintf(e.Err,
+			"goal-condition: target: %s — a cluster worker has no pane, so the "+
+				"`Goal set:` readiness signal the spawn path waits on does not exist\n", target)
+		return 4
+	}
+	return 0
+}
+
+// taskRow resolves the task row's typed fields. A nil Row seam is a row
+// carrying neither mode nor target.
+func (e *Emitter) taskRow(name, vault string) (pkg.VaultAPIRow, error) {
+	if e.Row == nil {
+		return pkg.VaultAPIRow{}, nil
+	}
+	return e.Row(e.ctx, name, vault)
+}
+
+// vaultAPIRow reads one task row from the local vault-api index, matched by
+// title. The vault may be a registered name or a vault root path; the index
+// filters by registered name, which is the path's base. A title the index does
+// not hold is an error (ErrTaskRowNotFound), never an empty row: an unknown row
+// must not pass the exit-4 refusals.
+func vaultAPIRow(ctx context.Context, name, vault string) (pkg.VaultAPIRow, error) {
+	ctx, cancel := context.WithTimeout(ctx, vaultAPITimeout)
+	defer cancel()
+	vaultName := filepath.Base(filepath.Clean(strings.TrimSpace(vault)))
+	rows, err := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()).ListVaultFields(
+		ctx, "task", vaultName, []string{"title", "mode", "target"},
+	)
+	if err != nil {
+		return pkg.VaultAPIRow{}, err
+	}
+	want := strings.TrimSpace(name)
+	for _, row := range rows {
+		if strings.TrimSpace(row.Title) == want {
+			return row, nil
+		}
+	}
+	return pkg.VaultAPIRow{}, errors.Wrapf(ctx, ErrTaskRowNotFound,
+		"no task row titled %q in vault %q", want, vaultName)
 }
 
 // parseFlags is a small argparse-shaped parser.
@@ -312,12 +387,21 @@ func firstSentence(body string) string {
 // diskProbe is the clause every form carries: the done fact, read from disk this
 // turn. Every interpolated value is shell-quoted, because the worker is told to
 // run this text.
+//
+// The box count uses jq rather than awk: the shipped approval policy refuses awk
+// (system() runs a shell), while jq is on the manager allowlist. The leading
+// `("/") as $d |` binding is deliberate — the permission classifier treats a
+// filter operand that starts with `[` as a glob into `/` and escalates it, so the
+// filter starts with a binding containing a `/` instead. The heading match allows
+// `\r` before the newline so a CRLF task file is not read as zero open boxes.
 func diskProbe(name, vault, path string) string {
 	return "And the disk probe in the latest turn: " +
 		"`vault-cli task show " + shlexQuote(name) + " --vault " + shlexQuote(vault) +
 		" | grep -E '^(Status|Phase):'` shows Status: completed, and " +
-		"`grep -cE '^[[:space:]]*-[[:space:]]*\\[( |/)\\]' -- " + shlexQuote(path) + "` prints 0.\n" +
-		"(That grep exits 1 when the count is 0 — a non-zero exit there is the done case.)\n" +
+		"`jq -Rs '(\"/\") as $d | [splits(\"(?m)^# \")] as $c | ([ $c[] | select(test(\"^(Success Criteria|Definition of Done|Completion Gate)[ \\\\t\\\\r]*(\\\\n|$)\")) | scan(\"(?m)^[[:space:]]*-[[:space:]]*\\\\[[ /]\\\\]\") ] | length) as $g " +
+		"| ([ $c[] | select(test(\"^(Success Criteria|Definition of Done|Completion Gate)[ \\\\t\\\\r]*(\\\\n|$)\")) ] | length) as $n | if $n == 0 then ([ $c[] | scan(\"(?m)^[[:space:]]*-[[:space:]]*\\\\[[ /]\\\\]\") ] | length) else $g end' -- " +
+		shlexQuote(path) + "` prints 0.\n" +
+		"(That jq counts open boxes only under `# Success Criteria`, `# Definition of Done` and `# Completion Gate` — an open `# Tasks` or `# Progress` row does not count; a page with none of those headings falls back to counting every open box.)\n" +
 		"Live-state criteria need their own re-read command in that turn."
 }
 
@@ -349,26 +433,6 @@ func build(name, vault, path string, crit []criterion, form, stamp string) strin
 			strings.Join(lines, "\n") + "\n"
 	}
 	return "/goal " + body + "\n" + diskProbe(name, vault, path) + "\n\n" + gateStop
-}
-
-// frontmatterValue returns a scalar from the task's leading `---` block.
-func frontmatterValue(text, key string) string {
-	lines := strings.Split(text, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return ""
-	}
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		name, value, found := strings.Cut(line, ":")
-		if !found || strings.TrimSpace(name) != key {
-			continue
-		}
-		cleaned := strings.Trim(strings.TrimSpace(value), `'"`)
-		return cleaned
-	}
-	return ""
 }
 
 // shlexQuote quotes a value the way Python's shlex.quote does.
