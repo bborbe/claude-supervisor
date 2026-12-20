@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.569.0
 
 - feat: **`make precommit` gains a production `.py` count ratchet (`check-py-count`) in Go — the production `.py` count may not grow back.** `pkg/check/py_count.go` (`runPyCount`, registered as `py-count` in `pkg/check/check.go`) lists the tracked `.py` files of the checked-out tree (`git ls-files --cached`), excludes any path with a `testdata/` segment (the `(^|/)testdata/` anchor), and fails naming each new production `.py` file when the count exceeds `scripts/py-count-baseline.json` (seeded at 102 production `.py` files); at the baseline it passes, below it passes with a stale-baseline warning. `make update-py-baseline` (`py-count --update`) rewrites the baseline after a landed deletion. Tests: `pkg/check/py_count_test.go`. Change set: `pkg/check/py_count.go`, `pkg/check/py_count_test.go`, `pkg/check/check.go`, `scripts/py-count-baseline.json`, `Makefile`, `CHANGELOG.md`. Task: 15bd0284-8d37-44b5-95d8-20941d8ae5a4
 
