@@ -33,7 +33,7 @@ type ResolverResult struct {
 // VaultAPIClient is the vault-api surface the decision resolver reads through.
 //
 // It is decisionresolve's seam: the attention-ask guard and the task close path
-// resolve the same Python rule (`scripts/task-decision-resolver.py`), so both
+// resolve the same Python rule (`scripts/task-decision-resolver`), so both
 // read the task rows, task bodies and decision records through vault-api rather
 // than carrying a second frontmatter parser here.
 type VaultAPIClient = decisionresolve.VaultAPIClient
