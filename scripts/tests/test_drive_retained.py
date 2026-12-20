@@ -124,8 +124,10 @@ class TestDispositions(unittest.TestCase):
 
     def write_task(self, status, phase, open_boxes):
         lines = ["---", "status: %s" % status, "phase: %s" % phase, "---", ""]
+        lines += ["# Success Criteria", ""]
         lines += ["- [ ] step %d" % i for i in range(open_boxes)]
         lines += ["- [x] done %d" % i for i in range(2)]
+        lines += ["", "# Tasks", "", "- [ ] tracking row"]
         with open(self.task, "w", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
 
@@ -459,6 +461,117 @@ class TestReprobed(unittest.TestCase):
         self.assertIn("REPROBED", block)
         self.assertIn("(refused:", block)
         self.assertIn("store unreadable", block)
+
+
+class TestGatingSectionBoxCount(unittest.TestCase):
+    """Open boxes count only under SC, DoD and Completion Gate.
+
+    Fixture A is the regression: SC and DoD ticked, one open `# Tasks` row and one
+    open `# Progress` row. A whole-file count reads 2 there; the gating count must
+    read 0, and the probe must call the row finished.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="drive-retained-gating-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def write(self, name, body):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        return path
+
+    def test_fixture_a_open_tracking_rows_are_not_open_boxes(self):
+        path = self.write(
+            "A.md",
+            "---\nstatus: in_progress\nphase: execution\n---\n\n"
+            "# Success Criteria\n\n- [x] SC1: done\n\n"
+            "# Definition of Done\n\n- [x] dod\n\n"
+            "# Tasks\n\n- [ ] open task row\n\n"
+            "# Progress\n\n- [ ] open progress row\n",
+        )
+        self.assertEqual(drive_retained.read_task(path), ("in_progress", "execution", 0))
+        row = entry("aaaa", "blocked", task_file=path)
+        result = drive_retained.probe(
+            row, read_task_fn=drive_retained.read_task, alive_fn=lambda _sid: True
+        )
+        self.assertEqual(result["verdict"], "finished")
+        with open(path, encoding="utf-8") as handle:
+            whole_file = sum(
+                1
+                for line in handle
+                if line.lstrip().startswith("- [") and ("[ ]" in line or "[/]" in line)
+            )
+        self.assertEqual(whole_file, 2, "fixture A must discriminate from the whole-file count")
+
+    def test_fixture_b_open_success_criterion_counts(self):
+        path = self.write(
+            "B.md",
+            "# Success Criteria\n\n- [ ] SC1: open\n\n"
+            "# Definition of Done\n\n- [x] dod\n\n"
+            "# Tasks\n\n- [ ] open task row\n",
+        )
+        self.assertEqual(drive_retained.read_task(path)[2], 1)
+
+    def test_fixture_c_open_definition_of_done_counts(self):
+        path = self.write(
+            "C.md",
+            "# Success Criteria\n\n- [x] SC1: done\n\n"
+            "# Definition of Done\n\n- [ ] dod open\n",
+        )
+        self.assertEqual(drive_retained.read_task(path)[2], 1)
+
+    def test_fixture_d_in_progress_success_criterion_counts(self):
+        path = self.write(
+            "D.md",
+            "# Success Criteria\n\n- [/] SC1: in progress\n\n"
+            "# Definition of Done\n\n- [x] dod\n",
+        )
+        self.assertEqual(drive_retained.read_task(path)[2], 1)
+
+    def test_fixture_t_topic_completion_gate_counts(self):
+        path = self.write(
+            "T.md",
+            "# Success Criteria\n\n- [x] sc\n\n"
+            "# Completion Gate\n\n- [ ] gate open\n\n"
+            "# Tasks\n\n- [ ] open task row\n",
+        )
+        self.assertEqual(drive_retained.read_task(path)[2], 1)
+
+    def test_fixture_m_missing_gating_section_falls_back_to_whole_file(self):
+        path = self.write(
+            "M.md",
+            "---\nstatus: in_progress\nphase: execution\n---\n\n"
+            "# Tasks\n\n- [ ] open task row\n",
+        )
+        self.assertEqual(drive_retained.read_task(path), ("in_progress", "execution", 1))
+        clean = self.write("M2.md", "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n")
+        self.assertEqual(drive_retained.read_task(clean), ("completed", "done", 0))
+
+    def test_a_ticked_row_quoting_brackets_is_not_an_open_box(self):
+        path = self.write(
+            "N.md",
+            "# Success Criteria\n\n"
+            "- [x] done — the old probe was `[ ]` in prose\n"
+            "- [x] done — see [/] note\n",
+        )
+        self.assertEqual(drive_retained.read_task(path)[2], 0)
+
+    def test_an_indented_open_box_counts(self):
+        path = self.write("O.md", "# Success Criteria\n\n  - [ ] indented\n")
+        self.assertEqual(drive_retained.read_task(path)[2], 1)
+
+    def test_crlf_line_endings_still_count_gating_boxes(self):
+        path = self.write(
+            "CRLF.md",
+            "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n"
+            "# Success Criteria\r\n\r\n- [x] sc\r\n\r\n"
+            "# Definition of Done\r\n\r\n- [x] dod\r\n\r\n"
+            "# Tasks\r\n\r\n- [ ] open task row\r\n",
+        )
+        self.assertEqual(drive_retained.read_task(path), ("completed", "done", 0))
+        open_path = self.write("CRLF2.md", "# Success Criteria\r\n\r\n- [ ] open\r\n")
+        self.assertEqual(drive_retained.read_task(open_path)[2], 1)
 
 
 if __name__ == "__main__":

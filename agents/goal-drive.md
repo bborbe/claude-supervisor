@@ -22,7 +22,7 @@ You are the agent half of a command+agent pair, and the precedent is `supervisor
 <constraints>
 - ALWAYS reap BEFORE you drive. This is the one ordering constraint and it is load-bearing, not stylistic — see `<process>` step 1.
 - ALWAYS verify reaping against **disk this run**: `status: completed`, `phase: done`, zero open boxes. Never against the session's own claim, and never against its colour. Once all three pass, the **fourth read** (`<process>` step 1) may withhold the notice, and only when the session's last closer shows it has already closed clean. That read may remove a reap. It never adds one.
-- ALWAYS treat a **deliberately-open Self-Review box as NOT complete**. The `grep -c` is what separates the two cases, and ticking a box to pass the gate is never the fix.
+- ALWAYS count only the gating sections — `# Success Criteria` and `# Definition of Done` — for completion; an open `# Self-Review`, `# Tasks` or `# Progress` row is a tracking row and never holds a task open (operator decision 2026-12-20). The gated probe is what separates "finished" from an open gating box, and ticking a box to pass the gate is never the fix.
 - ALWAYS re-probe liveness **at the hand-off site**, immediately before emitting a `To resume` row. A probe minutes earlier is not a claim — and the caller re-probes again immediately before it spawns, because the window between your report and its spawn is not yours to close.
 - NEVER write `last_auto_resume` yourself — it is the **caller's** stamp, and it follows a spawn the caller verified (the liveness instrument reads the resumed id live). Written from here it would record an act that did not occur; a refused, errored or aborted spawn writes nothing.
 - NEVER act on a task the caller did not pass you. Membership is declared; it is not yours to widen.
@@ -73,14 +73,14 @@ Verify against disk this run, per task:
 ```bash
 grep -m1 '^status:' <task-file>                                   # → completed
 grep -m1 '^phase:'  <task-file>                                   # → done
-grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' <task-file>        # → 0
+jq -Rs '("/") as $d | [splits("(?m)^# ")] as $c | ([ $c[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) | scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]") ] | length) as $g | ([ $c[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) ] | length) as $n | if $n == 0 then ([ $c[] | scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]") ] | length) else $g end' -- <task-file>        # → 0
 ```
 
 ⚠️ **Three things this must never be taken from:**
 
 - **the session's own claim** that it is finished — it is not evidence;
 - **the session's colour** — no colour is machine-readable: `wezterm cli list --format json` carries 19 pane fields, **none of them a colour**;
-- **a count that a ticked box would fix.** Deliberately-open Self-Review boxes mean the task is **not** complete and the worker parking is correct. The `grep -c` is what separates "finished" from "deliberately still open", and ticking a box to pass the gate is never the fix.
+- **a count that a ticked box would fix.** An open gating box (`# Success Criteria` / `# Definition of Done`) means the task is **not** complete and the worker parking is correct; an open `# Self-Review`, `# Tasks` or `# Progress` row is a tracking row and does not gate completion (operator decision 2026-12-20). The gated probe is what separates "finished" from an open gating box, and ticking a box to pass the gate is never the fix.
 
 **Fourth read — has the close already run?** The three disk reads decide whether the task is finished. They cannot say whether the *session* still needs telling, and a session that has already run its close reads identically to one parked on the close gate: completed, done, zero boxes, live. Measured 2026-09-27: one Manager Layer tick reaped two such sessions. One had closed clean at 08:07:23Z and its notice was stale; the other was holding an open `pick — 1. /vault-cli:session-close` and its notice was correct. Nothing in the three reads separated them. So, **only for a task that has already passed all three**, read the session's last closer:
 

@@ -1209,10 +1209,13 @@ func childPermissionMode(options SpawnOptions) string {
 }
 
 // Launcher environment keys: a cc-* launcher reads these as the overrides of its
-// own `--model`, `--effort` and `--permission-mode` defaults.
+// own `--model`, `--effort` and `--permission-mode` defaults, and
+// CC_SUPERVISOR_RESUME tells cc_hold_hand_resume to skip the operator
+// hand-resume hold on a resume the supervisor itself drives.
 const (
 	launcherEnvModel          = "CC_MODEL"
 	launcherEnvPermissionMode = "CC_PERMISSION_MODE"
+	launcherEnvResume         = "CC_SUPERVISOR_RESUME"
 )
 
 // launcherEnv returns the caller's env plus the launcher overrides a launcher
@@ -1222,13 +1225,16 @@ const (
 // launcher's default (`auto`) must never silently replace the mode the wrapper
 // resolved — a `shipping` worker would otherwise come up in `auto`. CC_MODEL is
 // set only for an explicit model, so the launcher's own default stands
-// otherwise. A copy, never the caller's map: the session record persists the
-// caller's configuration, not these derived values.
+// otherwise. CC_SUPERVISOR_RESUME is set on a resume so the launcher's
+// cc_hold_hand_resume skips the operator hand-resume hold: the wrapper owns the
+// session it resumed, and the hold would make close-worker refuse
+// `held-session`. A copy, never the caller's map: the session record persists
+// the caller's configuration, not these derived values.
 func launcherEnv(options SpawnOptions) map[string]string {
 	if options.Launcher == "" {
 		return options.Env
 	}
-	merged := make(map[string]string, len(options.Env)+2)
+	merged := make(map[string]string, len(options.Env)+3)
 	for key, value := range options.Env {
 		merged[key] = value
 	}
@@ -1236,6 +1242,9 @@ func launcherEnv(options SpawnOptions) map[string]string {
 		merged[launcherEnvModel] = model
 	}
 	merged[launcherEnvPermissionMode] = childPermissionMode(options)
+	if options.Resume != "" {
+		merged[launcherEnvResume] = "1"
+	}
 	return merged
 }
 
