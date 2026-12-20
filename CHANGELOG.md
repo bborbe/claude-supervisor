@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **`pkg/regressionsweep` reads frontmatter wikilinks through `VaultAPIPage.WikilinkTargets()` instead of reaching into the page's frontmatter map, so the reader adds no untyped `.Frontmatter` access.** The helper renders the frontmatter map once and extracts every `[[target]]` name; repair-target extraction is unchanged. Change set: `pkg/vaultapi_client.go`, `pkg/regressionsweep/regressionsweep.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
+
 - feat: port `attention-ask post`'s orchestration stage to Go (slice 5 of 6) — `Keeper`, `ManagerFirstInputs`, `PostQuestion`, `PostAndReport`, `CmdPost`, and the slice-5 parity fixtures
 
 ## v0.561.0
