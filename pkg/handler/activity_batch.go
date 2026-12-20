@@ -40,6 +40,9 @@ const maxActivityPostBytes = 4 << 20
 // activityPostRequest is the body of POST /api/1.0/activity.
 type activityPostRequest struct {
 	Sessions []string `json:"sessions"`
+	// IncludeResumeEvidence opts into the per-session resume evidence object on
+	// each returned row. Absent or false keeps the response shape unchanged.
+	IncludeResumeEvidence bool `json:"include_resume_evidence,omitempty"`
 }
 
 // activityBatchResponse is the body of GET /api/1.0/activity.
@@ -54,6 +57,8 @@ type activityBatchResponse struct {
 type sessionActivity struct {
 	SessionID    string     `json:"session_id"`
 	LastActivity *time.Time `json:"last_activity"`
+	// Resume is present only when the request opted into resume evidence.
+	Resume *resumeEvidence `json:"resume,omitempty"`
 }
 
 // ActivityBatch serves the board's activity read for MANY sessions in one
@@ -90,7 +95,7 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 				errors.Errorf(ctx, "method %q not allowed", req.Method))
 			return
 		}
-		ids, limit, err := batchSessionIDs(ctx, req)
+		ids, limit, includeResumeEvidence, err := batchSessionIDs(ctx, req)
 		if err != nil {
 			writeError(resp, http.StatusBadRequest, err)
 			return
@@ -105,6 +110,11 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 				errors.Errorf(ctx, "%d sessions requested, at most %d allowed",
 					len(ids), limit))
 			return
+		}
+
+		var evidence map[string]resumeEvidence
+		if includeResumeEvidence {
+			evidence = gatherResumeEvidence(ctx, extras, ids)
 		}
 
 		activities := make([]sessionActivity, 0, len(ids))
@@ -123,10 +133,15 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 				writeError(resp, http.StatusInternalServerError, err)
 				return
 			}
-			activities = append(activities, sessionActivity{
+			row := sessionActivity{
 				SessionID:    id,
 				LastActivity: lastActivity,
-			})
+			}
+			if includeResumeEvidence {
+				ev := evidence[id]
+				row.Resume = &ev
+			}
+			activities = append(activities, row)
 		}
 		// One line per batched request, and it is the only way to tell a batched
 		// read from N per-session reads from outside this process: the daemon
@@ -137,8 +152,8 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 	})
 }
 
-// batchSessionIDs reads the requested ids for the method, and the ceiling that
-// method may use.
+// batchSessionIDs reads the requested ids for the method, the ceiling that
+// method may use, and whether the caller opted into resume evidence.
 //
 // GET takes repeated `session=` parameters and keeps the lower ceiling, because
 // its ids ride in a URL. POST takes the ids in a JSON body, where the URL length
@@ -147,25 +162,26 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 func batchSessionIDs(
 	ctx context.Context,
 	req *http.Request,
-) ([]string, int, error) {
+) ([]string, int, bool, error) {
 	switch req.Method {
 	case http.MethodGet:
-		return requestedSessionIDs(req), maxActivityBatchSessions, nil
+		return requestedSessionIDs(req), maxActivityBatchSessions, false, nil
 	case http.MethodPost:
-		ids, err := postedSessionIDs(ctx, req)
-		return ids, maxActivityPostSessions, err
+		ids, includeResumeEvidence, err := postedSessionIDs(ctx, req)
+		return ids, maxActivityPostSessions, includeResumeEvidence, err
 	default:
-		return nil, 0, errors.Errorf(ctx, "method %q not allowed", req.Method)
+		return nil, 0, false, errors.Errorf(ctx, "method %q not allowed", req.Method)
 	}
 }
 
-// postedSessionIDs decodes the JSON body's id list, in request order.
-func postedSessionIDs(ctx context.Context, req *http.Request) ([]string, error) {
+// postedSessionIDs decodes the JSON body's id list, in request order, and the
+// resume-evidence opt-in.
+func postedSessionIDs(ctx context.Context, req *http.Request) ([]string, bool, error) {
 	var body activityPostRequest
 	if err := json.NewDecoder(io.LimitReader(req.Body, maxActivityPostBytes)).Decode(&body); err != nil {
-		return nil, errors.Wrapf(ctx, err, "decode activity request body")
+		return nil, false, errors.Wrapf(ctx, err, "decode activity request body")
 	}
-	return dedupeIDs(body.Sessions), nil
+	return dedupeIDs(body.Sessions), body.IncludeResumeEvidence, nil
 }
 
 // requestedSessionIDs returns the distinct, non-empty `session=` values in
