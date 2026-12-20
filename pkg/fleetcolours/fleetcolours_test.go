@@ -203,6 +203,49 @@ var _ = ginkgo.Describe("Read", func() {
 		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
 		gomega.Expect(census.Rows[0].Colour).To(gomega.Equal("green"))
 	})
+
+	ginkgo.It("maps a dtach-wrapped session to its pane through the dtach socket", func() {
+		// claude's tty (the dtach server's pty, ttys037) is not the pane tty
+		// (ttys036), so the tty join misses; the dtach socket is the join key.
+		writeRegistry(sessionsDir, "1.json", map[string]any{
+			"sessionId": "ffff6666", "name": "dtach-session", "cwd": "/tmp/x", "pid": 21,
+		})
+		writeTranscript(projectsDir, "ffff6666", colourLine("cyan"))
+
+		census := fleetcolours.Read(ctx, fleetcolours.Config{
+			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
+			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{21: "/dev/ttys037"}, true },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return map[string]int{"/dev/ttys036": 9}, true },
+			Dtach: func(context.Context) (map[int]string, map[string]string, bool) {
+				return map[int]string{21: "/tmp/cc-detach-501/cc-10340.sock"},
+					map[string]string{"/tmp/cc-detach-501/cc-10340.sock": "/dev/ttys036"}, true
+			},
+		}, "")
+
+		gomega.Expect(census.PanesRead).To(gomega.BeTrue())
+		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
+		gomega.Expect(census.Rows[0].Colour).To(gomega.Equal("cyan"))
+		gomega.Expect(census.Rows[0].Pane).NotTo(gomega.BeNil())
+		gomega.Expect(*census.Rows[0].Pane).To(gomega.Equal(9))
+	})
+
+	ginkgo.It("withholds the pane reading when the dtach probe failed", func() {
+		writeRegistry(sessionsDir, "1.json", map[string]any{
+			"sessionId": "ffff6666", "cwd": "/tmp/x", "pid": 21,
+		})
+
+		census := fleetcolours.Read(ctx, fleetcolours.Config{
+			SessionsDir: sessionsDir, ProjectsDir: projectsDir,
+			PIDTTYs:    func(context.Context) (map[int]string, bool) { return map[int]string{21: "/dev/ttys037"}, true },
+			PaneTitles: func(context.Context) (map[string]int, bool) { return map[string]int{"/dev/ttys036": 9}, true },
+			Dtach: func(context.Context) (map[int]string, map[string]string, bool) {
+				return nil, nil, false
+			},
+		}, "")
+
+		gomega.Expect(census.PanesRead).To(gomega.BeFalse())
+		gomega.Expect(census.Rows[0].Pane).To(gomega.BeNil())
+	})
 })
 
 var _ = ginkgo.Describe("Counts", func() {

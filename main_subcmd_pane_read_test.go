@@ -107,3 +107,26 @@ func TestPaneListFailureExitsNonZero(t *testing.T) {
 		t.Fatalf("pane-list on a 500 printed no error")
 	}
 }
+
+func TestPaneTextSocketReadsDtachSession(t *testing.T) {
+	var gotPath, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"MARKER-abc"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("SUPERVISOR_WRAPPER_URL", srv.URL)
+
+	var out, errOut bytes.Buffer
+	if code := runPaneText([]string{"--socket", "/tmp/cc-detach-501/cc-190.sock"}, &out, &errOut); code != 0 {
+		t.Fatalf("pane-text --socket exit %d: %s", code, errOut.String())
+	}
+	if out.String() != "MARKER-abc" {
+		t.Fatalf("pane-text --socket output %q", out.String())
+	}
+	if gotPath != "/api/1.0/dtach/text" ||
+		gotQuery != "socket=%2Ftmp%2Fcc-detach-501%2Fcc-190.sock" {
+		t.Fatalf("request path %q query %q", gotPath, gotQuery)
+	}
+}

@@ -54,17 +54,31 @@ func runPaneList(argv []string, out, errOut io.Writer) int {
 	return 0
 }
 
-// runPaneText prints the pane's visible text (with escapes when --escapes is set).
+// runPaneText prints the pane's visible text (with escapes when --escapes is set),
+// or a dtach-wrapped session's text when --socket is given — the get-text path
+// for a detached session with no pane.
 func runPaneText(argv []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("pane-text", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	paneID := fs.String("pane-id", "", "pane id to read")
+	socket := fs.String("socket", "", "dtach socket to read (a detached dtach-wrapped session)")
 	escapes := fs.Bool("escapes", false, "keep SGR/OSC escapes")
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
+	if *socket != "" {
+		ctx, cancel := signalContext()
+		defer cancel()
+		text, err := paneclient.FromEnv().DtachReadText(ctx, *socket)
+		if err != nil {
+			_, _ = io.WriteString(errOut, "pane-text: "+err.Error()+"\n")
+			return 1
+		}
+		_, _ = io.WriteString(out, text)
+		return 0
+	}
 	if *paneID == "" {
-		_, _ = io.WriteString(errOut, "pane-text: --pane-id is required\n")
+		_, _ = io.WriteString(errOut, "pane-text: --pane-id or --socket is required\n")
 		return 2
 	}
 	id, err := strconv.Atoi(*paneID)
