@@ -80,7 +80,7 @@ claude-wrapper --restart-session <session-id> --restart-mode carried ${PROMPT:+-
 
 **The wrapper owns the kill, the resume, the ledger row and the caps.** A worker's opening turn is built by the wrapper from its own task (`/vault-cli:work-on-task "<title>"`); a manager's is the loop command above, because only the caller can name its subject — the wrapper refuses a manager restart that carries neither.
 
-**A refusal carries a stable token as its first word** — `unknown-session-id`, `ambiguous-pid`, `busy-target`, `held-session`, `role-undetermined`, `stale-load-path`, `override-not-permitted`, `kill-not-confirmed`. Surface it verbatim and stop. `busy-target` is what "the session is mid-turn" reduces to here — do not re-derive it, and do not retry around it.
+**A refusal carries a stable token as its first word** — `unknown-session-id`, `ambiguous-pid`, `busy-target`, `held-session`, `role-undetermined`, `override-not-permitted`, `kill-not-confirmed`. Surface it verbatim and stop. `busy-target` is what "the session is mid-turn" reduces to here — do not re-derive it, and do not retry around it.
 
 ⚠️ **A refused path is terminal — never fall back to another resume route.** A fallback resume is not a retry — it is a second resume the gate never authorised.
 
