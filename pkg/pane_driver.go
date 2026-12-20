@@ -74,6 +74,13 @@ type PaneDriver interface {
 	// a stale id kills nothing and reports ErrPaneNotFound rather than a wezterm
 	// CLI error.
 	Kill(ctx context.Context, paneID int) error
+	// DtachSend copies text into the dtach session at socket (`dtach -p`). It
+	// reaches a session with no WezTerm pane — a detached dtach session has no
+	// pane to type into.
+	DtachSend(ctx context.Context, socket, text string) error
+	// DtachReadText returns the dtach session's text — the transcript tail,
+	// because a detached session has no pane to get-text from.
+	DtachReadText(ctx context.Context, socket string) (string, error)
 }
 
 const (
@@ -240,23 +247,40 @@ func (d *weztermPaneDriver) ActivateTab(ctx context.Context, tabID int) error {
 // It resolves paneID against the live listing first, mirroring Activate: a stale
 // id kills nothing and surfaces as ErrPaneNotFound (404), never as a wezterm CLI
 // failure (500).
+//
+// A dtach-wrapped session's pane runs the `dtach -A <socket>` attach client: the
+// dtach server and its claude process survive a bare kill-pane, so the session is
+// closed FIRST through its dtach socket (SIGTERM claude under the server, wait for
+// the socket to disappear) and only then is the pane closed. Killing the pane
+// alone would leave an orphaned claude behind.
 func (d *weztermPaneDriver) Kill(ctx context.Context, paneID int) error {
-	ctx, cancel := context.WithTimeout(ctx, paneKillTimeout)
-	defer cancel()
 	panes, err := d.List(ctx)
 	if err != nil {
 		return errors.Wrap(ctx, err, "list panes failed")
 	}
-	found := false
+	var target *PaneRecord
 	for i := range panes {
 		if panes[i].PaneID == paneID {
-			found = true
+			target = &panes[i]
 			break
 		}
 	}
-	if !found {
+	if target == nil {
 		return errors.Wrapf(ctx, ErrPaneNotFound, "pane %d is not a live pane", paneID)
 	}
+	if target.TTYName != "" {
+		socket, sockErr := DtachSocketForTTY(ctx, target.TTYName)
+		if sockErr != nil {
+			return errors.Wrapf(ctx, sockErr, "resolve dtach socket for pane %d failed", paneID)
+		}
+		if socket != "" {
+			if err := DtachKill(ctx, socket); err != nil {
+				return errors.Wrapf(ctx, err, "close dtach session for pane %d failed", paneID)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, paneKillTimeout)
+	defer cancel()
 	binary, err := resolveBinary(ctx, d.bin)
 	if err != nil {
 		return err
@@ -268,6 +292,31 @@ func (d *weztermPaneDriver) Kill(ctx context.Context, paneID int) error {
 		return errors.Wrapf(ctx, err, "kill pane %d failed", paneID)
 	}
 	return nil
+}
+
+// dtachSocketForPane resolves the dtach socket the pane's tty hosts, "" when
+// the pane is not a dtach attach client. A pane id absent from the listing
+// returns "" so the caller's own wezterm call surfaces the CLI's error (the
+// existing contract for a stale pane id on the text route).
+func (d *weztermPaneDriver) dtachSocketForPane(ctx context.Context, paneID int) (string, error) {
+	panes, err := d.List(ctx)
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "list panes failed")
+	}
+	for _, pane := range panes {
+		if pane.PaneID != paneID {
+			continue
+		}
+		if pane.TTYName == "" {
+			return "", nil
+		}
+		socket, sockErr := DtachSocketForTTY(ctx, pane.TTYName)
+		if sockErr != nil {
+			return "", errors.Wrapf(ctx, sockErr, "resolve dtach socket for pane %d failed", paneID)
+		}
+		return socket, nil
+	}
+	return "", nil
 }
 
 // raise writes the OSC 1337 SetUserVar escape to the pane's tty. Returns false
@@ -369,6 +418,16 @@ func (d *weztermPaneDriver) raiseApp(ctx context.Context) {
 // subprocess cost on that hot path; a stale id therefore surfaces as the wezterm
 // CLI's own error (a 500), not the 404 ErrPaneNotFound maps for Activate.
 func (d *weztermPaneDriver) TypeText(ctx context.Context, paneID int, text string) error {
+	// A dtach-wrapped session's pane runs the `dtach -A <socket>` attach client:
+	// write through the dtach socket (`dtach -p`) so the delivery does not depend
+	// on the pane's terminal state. A plain pane keeps `wezterm cli send-text`.
+	socket, sockErr := d.dtachSocketForPane(ctx, paneID)
+	if sockErr != nil {
+		return sockErr
+	}
+	if socket != "" {
+		return DtachSend(ctx, socket, text)
+	}
 	binary, err := resolveBinary(ctx, d.bin)
 	if err != nil {
 		return err
@@ -423,6 +482,17 @@ func (d *weztermPaneDriver) ReadText(
 		return "", errors.Wrapf(ctx, err, "read pane %d failed", paneID)
 	}
 	return string(raw), nil
+}
+
+// DtachSend copies text into the dtach session at socket (`dtach -p`).
+func (d *weztermPaneDriver) DtachSend(ctx context.Context, socket, text string) error {
+	return DtachSend(ctx, socket, text)
+}
+
+// DtachReadText returns the dtach session's text — the transcript tail, since a
+// detached session has no pane to get-text from.
+func (d *weztermPaneDriver) DtachReadText(ctx context.Context, socket string) (string, error) {
+	return DtachTranscriptText(ctx, socket)
 }
 
 // Compile-time guard: the driver satisfies its own interface.

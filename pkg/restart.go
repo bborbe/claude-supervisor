@@ -138,10 +138,24 @@ func (s *RosterToolServer) restartSession(
 		return "", err
 	}
 	// An absent session has no process to kill; every other target is killed here.
+	// A dtach-wrapped target's socket is resolved BEFORE the kill — the pid's
+	// parent chain is gone once claude exits — and the resume waits for the
+	// socket to disappear: a surviving socket makes `cc-sessions --attach` attach
+	// the new tab to the dying session instead of starting a fresh one.
 	if !body.Absent {
+		dtachSocket := ""
+		if socket, sockErr := DtachSocketForPID(ctx, plan.entry.PID); sockErr == nil {
+			dtachSocket = socket
+		}
 		if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
 			releaseReservation(s.Caps, reservation)
 			return "", err
+		}
+		if dtachSocket != "" {
+			if err := s.waitDtachSocketGone(ctx, dtachSocket, restartKillTimeout); err != nil {
+				releaseReservation(s.Caps, reservation)
+				return "", err
+			}
 		}
 	}
 	// Bound only AFTER the kill: before it the target is still live, so the census
@@ -839,6 +853,35 @@ func (s *RosterToolServer) waitPIDGone(
 		select {
 		case <-ctx.Done():
 			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// waitDtachSocketGone polls until the dtach socket is gone, or the timeout
+// elapses. The resume must not spawn while the dead session's socket is still on
+// disk: `cc-sessions --attach` would find it and attach the new tab to the dying
+// session instead of starting a fresh one.
+func (s *RosterToolServer) waitDtachSocketGone(
+	ctx context.Context,
+	socket string,
+	timeout time.Duration,
+) error {
+	now := s.currentDateTime()
+	deadline := now.Now().Time().Add(timeout)
+	for {
+		if _, err := os.Stat(socket); os.IsNotExist(err) {
+			return nil
+		}
+		if now.Now().Time().After(deadline) {
+			return restartRefusal(
+				ctx, RestartRefusalKillNotConfirmed, "",
+				"dtach socket "+socket+" still present after the kill",
+			)
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Wrap(ctx, ctx.Err(), "waiting for dtach socket to disappear")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

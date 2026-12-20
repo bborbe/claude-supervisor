@@ -3,7 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Package sessionrole resolves a session's declared role into an attention item's
-// producer_kind. Ported from `scripts/session-role.py`.
+// producer_kind. Ported from `scripts/session-role`.
 //
 // `manager` is declared, never derived: a non-`session` declared value wins, then
 // the session ledger's `role`, then a goal/topic page whose `claude_session_id`
@@ -13,6 +13,7 @@ package sessionrole
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -49,6 +50,25 @@ type Options struct {
 	ObsidianDir string
 	Client      *http.Client
 	Now         libtime.CurrentDateTimeGetter
+	// Headers are added to every ledger request (the attention store's
+	// Authorization header) and TLSConfig overrides the default roots; both
+	// mirror the `headers` and `ssl_context` the Python resolver receives.
+	Headers   map[string]string
+	TLSConfig *tls.Config
+}
+
+// headerRoundTripper adds Headers to every request the resolver sends.
+type headerRoundTripper struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (t headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	for key, value := range t.headers {
+		clone.Header.Set(key, value)
+	}
+	return t.base.RoundTrip(clone)
 }
 
 type cacheKey struct {
@@ -100,7 +120,15 @@ func NewReader(opts Options) *Reader {
 		reader.obsidianDir = "~/Documents/Obsidian"
 	}
 	if reader.client == nil {
-		reader.client = &http.Client{Timeout: reader.timeout}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		if opts.TLSConfig != nil {
+			transport.TLSClientConfig = opts.TLSConfig
+		}
+		var roundTripper http.RoundTripper = transport
+		if len(opts.Headers) > 0 {
+			roundTripper = headerRoundTripper{base: transport, headers: opts.Headers}
+		}
+		reader.client = &http.Client{Timeout: reader.timeout, Transport: roundTripper}
 	}
 	if reader.now == nil {
 		reader.now = libtime.NewCurrentDateTime()
