@@ -65,6 +65,18 @@ type SessionExtras struct {
 	Joiner pkg.PaneJoiner
 	// Tabs focuses a pane on a jump.
 	Tabs pkg.TabClient
+	// PS reads the process table for the resume evidence's process-holder
+	// check. Nil degrades local_process to unknown.
+	PS pkg.PsReader
+	// Ledger reads one session's spawn-ledger row for the resume evidence's
+	// origin. Nil leaves origin to this host's own records.
+	Ledger pkg.LedgerLookup
+	// ProjectsDir overrides the harness projects directory the resume evidence
+	// scans for transcripts; empty means pkg.DefaultProjectsDir().
+	ProjectsDir string
+	// TranscriptLister overrides the filesystem lister the resume evidence scan
+	// uses; nil means the filesystem.
+	TranscriptLister pkg.TranscriptLister
 }
 
 // firstGuard is the guard a caller wired, or the zero guard when it wired none.
