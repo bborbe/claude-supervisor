@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
@@ -319,7 +321,8 @@ func RunClose(
 		markerLines = deliberateEndMarker(ctx, deps, sessionID)
 	}
 
-	// A pane-backed session is closed through its pane.
+	// A pane-backed session is closed through its pane; a detached dtach-wrapped
+	// session has no pane, so it is closed through its dtach socket instead.
 	if !dryRun && entry.Entrypoint != headlessEntrypoint {
 		if deps.Pane == nil {
 			return CloseVerdict{Token: TokenPaneCloseUnported,
@@ -328,13 +331,20 @@ func RunClose(
 		}
 		paneID, paneErr := deps.Pane.PaneFor(ctx, entry.PID)
 		if paneErr != nil || paneID == "" {
-			return CloseVerdict{Token: TokenPaneCloseUnported,
-				Detail:   fmt.Sprintf("session %s is pane-backed but its pane could not be resolved; nothing was closed", sessionID),
-				ExitCode: 1}
-		}
-		// `kill-pane` refuses a DEAD pane, so an error here is a report, not a
-		// silent no-op.
-		if err := KillPane(ctx, paneID); err != nil {
+			closed, dtachErr := closeDtachSession(ctx, entry.PID)
+			if dtachErr != nil {
+				return CloseVerdict{Token: TokenCloseFailed,
+					Detail:   dtachErr.Error(),
+					ExitCode: 1}
+			}
+			if !closed {
+				return CloseVerdict{Token: TokenPaneCloseUnported,
+					Detail:   fmt.Sprintf("session %s is pane-backed but its pane could not be resolved; nothing was closed", sessionID),
+					ExitCode: 1}
+			}
+		} else if err := KillPane(ctx, paneID); err != nil {
+			// `kill-pane` refuses a DEAD pane, so an error here is a report, not a
+			// silent no-op.
 			return CloseVerdict{Token: TokenCloseFailed,
 				Detail:   err.Error(),
 				ExitCode: 1}
@@ -496,6 +506,24 @@ func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, 
 		return "", "", nil
 	}
 	return verdict.Token, verdict.Detail, nil
+}
+
+// closeDtachSession closes a dtach-wrapped session that has no pane (a detached
+// session) through its dtach socket: SIGTERM the claude process under the dtach
+// server and wait for the socket to disappear. Returns closed=true when a dtach
+// session was found and closed, and an error when the close failed.
+func closeDtachSession(ctx context.Context, pid int) (bool, error) {
+	socket, err := pkg.DtachSocketForPID(ctx, pid)
+	if err != nil {
+		return false, errors.Wrap(ctx, err, "resolve dtach socket failed")
+	}
+	if socket == "" {
+		return false, nil
+	}
+	if err := pkg.DtachKill(ctx, socket); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 // heldReason is `held_reason()`: the hold's reason, and whether one exists.
