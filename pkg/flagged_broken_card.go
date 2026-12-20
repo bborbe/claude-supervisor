@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // brokenCardProducerPrefix is the producer id of the broken-rows card, before
@@ -20,6 +21,16 @@ const brokenCardProducerPrefix = "claude-wrapper-broken-rows-"
 // producer and dedup key onto the open item, which is what makes the card update
 // in place instead of stacking a new one per tick.
 const brokenCardDedupKey = "broken-rows"
+
+// brokenCardPostTimeout bounds every attention-store call the broken card makes
+// on its detached context.
+//
+// The tick publishes the card from its body context, which is already expired
+// when a budget-expired tick reaches classification (measured 2026-12-20: every
+// broken-card POST failed with `context deadline exceeded`). The store calls
+// therefore run on a detached context with their own short bound, so the card is
+// still posted or closed after the tick's deadline fires.
+const brokenCardPostTimeout = 5 * time.Second
 
 // brokenCardState is the card's in-process memory.
 //
@@ -49,6 +60,11 @@ func (t *FlaggedTick) publishBrokenCard(ctx context.Context, entries []RowStateE
 	if t.Poster == nil {
 		return
 	}
+	// Detach from the tick's body deadline: a budget-expired tick reaches this
+	// call with ctx already done, and a card posted on it fails every time. Keep
+	// values, drop cancellation, and bound the store calls with their own timeout.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), brokenCardPostTimeout)
+	defer cancel()
 	state := &t.brokenCard
 	state.mu.Lock()
 	defer state.mu.Unlock()
