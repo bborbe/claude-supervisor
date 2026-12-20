@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.570.5
 
 - test: **the frontmatter probe guard fails CI when a non-exempt Go file matches any of the capstone's three frontmatter probes.** `pkg/check/frontmatter_probe_guard_test.go` runs the three `git grep` probes over tracked non-test Go files, subtracts the named exemption/disposition set (the dated four-file exemption, `pkg/managerpredispatch/vault.go`, the `//` comment-line disposition, the `pkg/rebaseagent/delta.go:25` diff-header disposition, and a dated baseline entry for `pkg/nextfocus/rank_pure.go` naming its owning task), fails on any other non-exempt hit or stale exemption entry, and pins the exemption set with planted positive/negative controls. Change set: `pkg/check/frontmatter_probe_guard_test.go`, `CHANGELOG.md`. Task: d728d3d7-353d-48bf-b065-dc40e2495c51
 
