@@ -43,12 +43,18 @@ const (
 
 // Rating is the evidence rating one open criterion carries in a round's
 // coverage rows.
+type Rating string
+
+// Evidence ratings.
 const (
-	RatingMeasured     = "measured"
-	RatingAsserted     = "asserted"
-	RatingNone         = "none"
-	RatingProbeInvalid = "probe-invalid"
+	RatingMeasured     Rating = "measured"
+	RatingAsserted     Rating = "asserted"
+	RatingNone         Rating = "none"
+	RatingProbeInvalid Rating = "probe-invalid"
 )
+
+// AvailableRatings lists every valid Rating value.
+var AvailableRatings = []Rating{RatingMeasured, RatingAsserted, RatingNone, RatingProbeInvalid}
 
 var slugSeparators = regexp.MustCompile(`[^a-z0-9]+`)
 

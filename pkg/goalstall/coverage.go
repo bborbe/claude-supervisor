@@ -22,7 +22,7 @@ import (
 type Criterion struct {
 	ID     string `json:"id"`
 	Label  string `json:"label"`
-	Rating string `json:"rating"`
+	Rating Rating `json:"rating"`
 	Value  string `json:"value,omitempty"`
 }
 
@@ -60,17 +60,19 @@ func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criter
 		return nil, nil
 	}
 	rows := parseRows(coverageRows)
+	used := make([]bool, len(rows))
 	criteria := make([]Criterion, 0, len(boxes))
 	for _, box := range boxes {
-		row, found := matchRow(box, rows)
+		index, found := matchRow(box, rows, used)
 		if !found {
 			return nil, errors.Errorf(ctx,
 				"incomplete coverage: open criterion %s has no coverage row", box.id)
 		}
-		rating, value, ok := parseEvidence(row.evidence)
+		used[index] = true
+		rating, value, ok := parseEvidence(rows[index].evidence)
 		if !ok {
 			return nil, errors.Errorf(ctx,
-				"criterion %s: unrecognized evidence rating %q", box.id, row.evidence)
+				"criterion %s: unrecognized evidence rating %q", box.id, rows[index].evidence)
 		}
 		criteria = append(criteria, Criterion{
 			ID: box.id, Label: box.label, Rating: rating, Value: value,
@@ -163,14 +165,18 @@ func parseRows(text string) []coverageRow {
 }
 
 // matchRow finds the coverage row for one open box: by its SCn/DoDn token when
-// the row carries one, else by a normalized label prefix.
-func matchRow(box openBox, rows []coverageRow) (coverageRow, bool) {
-	for _, row := range rows {
+// the row carries one, else by a normalized label prefix. A row already matched
+// to another box is never matched again, so two boxes cannot share one row.
+func matchRow(box openBox, rows []coverageRow, used []bool) (int, bool) {
+	for i, row := range rows {
+		if used[i] {
+			continue
+		}
 		if rowMatchesBox(row.box, box) {
-			return row, true
+			return i, true
 		}
 	}
-	return coverageRow{}, false
+	return 0, false
 }
 
 func rowMatchesBox(rowBox string, box openBox) bool {
@@ -193,10 +199,13 @@ func normalizeSpace(value string) string {
 
 // parseEvidence reads the evidence cell: `measured(<value>)`,
 // `probe-invalid(<error>)`, `asserted` or `none`.
-func parseEvidence(cell string) (rating, value string, ok bool) {
+func parseEvidence(cell string) (Rating, string, bool) {
 	trimmed := strings.TrimSpace(strings.Trim(cell, "`"))
 	lower := strings.ToLower(trimmed)
-	for _, named := range []struct{ prefix, rating string }{
+	for _, named := range []struct {
+		prefix string
+		rating Rating
+	}{
 		{"measured(", RatingMeasured},
 		{"probe-invalid(", RatingProbeInvalid},
 	} {
@@ -205,10 +214,12 @@ func parseEvidence(cell string) (rating, value string, ok bool) {
 			return named.rating, inner, true
 		}
 	}
+	asserted := strings.ToLower(string(RatingAsserted))
+	none := strings.ToLower(string(RatingNone))
 	switch {
-	case lower == RatingAsserted || strings.HasPrefix(lower, RatingAsserted+" "):
+	case lower == asserted || strings.HasPrefix(lower, asserted+" "):
 		return RatingAsserted, "", true
-	case lower == RatingNone || strings.HasPrefix(lower, RatingNone+" "):
+	case lower == none || strings.HasPrefix(lower, none+" "):
 		return RatingNone, "", true
 	}
 	return "", "", false

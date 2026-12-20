@@ -53,7 +53,7 @@ func usageError(errOut io.Writer, message string) int {
 }
 
 // flagValue returns the value of one `--name value` or `--name=value` token.
-func flagValue(argv []string, i *int, name, inline string, inlineSet bool) (string, bool) {
+func flagValue(argv []string, i *int, inline string, inlineSet bool) (string, bool) {
 	if inlineSet {
 		return inline, true
 	}
@@ -80,10 +80,6 @@ func runRecordMode(ctx context.Context, argv []string, out, errOut io.Writer, no
 	criteria, code := readCriteria(ctx, flags, errOut)
 	if code != ExitOK {
 		return code
-	}
-	if len(criteria) == 0 {
-		fmt.Fprintf(out, "no-trigger: %s — no open criteria\n", subject)
-		return ExitOK
 	}
 	return recordVerdict(subject, criteria, flags, out, errOut, now)
 }
@@ -127,6 +123,12 @@ func recordVerdict(
 		ProbeInvalid: probeInvalid(criteria),
 	}
 	path := StatePath(StateDir(flags.stateDir, os.LookupEnv), subject)
+	release, err := LockState(path)
+	if err != nil {
+		fmt.Fprintf(errOut, "FAILED: state lock — %v\n", err)
+		return ExitError
+	}
+	defer release()
 	state, err := LoadState(path)
 	if err != nil {
 		fmt.Fprintf(errOut, "REFUSED: state unreadable — %v\n", err)
@@ -137,7 +139,11 @@ func recordVerdict(
 		fmt.Fprintf(errOut, "FAILED: state write — %v\n", err)
 		return ExitError
 	}
-	printVerdict(out, verdict, flags.asJSON)
+	if len(criteria) == 0 && !flags.asJSON {
+		fmt.Fprintf(out, "no-trigger: %s — no open criteria\n", subject)
+	} else {
+		printVerdict(out, verdict, flags.asJSON)
+	}
 	if verdict.Trigger {
 		return ExitTrigger
 	}
@@ -168,13 +174,16 @@ func parseRecordArgs(argv []string, out, errOut io.Writer) (recordFlags, int, bo
 		}
 		name, inline, inlineSet := strings.Cut(token, "=")
 		if name == "--json" {
+			if inlineSet {
+				return flags, usageError(errOut, "unrecognized arguments: "+token), false
+			}
 			flags.asJSON = true
 			continue
 		}
 		if !isRecordFlag(name) {
 			return flags, usageError(errOut, "unrecognized arguments: "+token), false
 		}
-		value, ok := flagValue(argv, &i, name, inline, inlineSet)
+		value, ok := flagValue(argv, &i, inline, inlineSet)
 		if !ok {
 			return flags, usageError(errOut, "argument "+name+": expected one argument"), false
 		}

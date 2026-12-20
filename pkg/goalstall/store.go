@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Entry is one goal round's recorded outcome measurement.
@@ -43,23 +44,60 @@ func LoadState(path string) (*State, error) {
 	return &state, nil
 }
 
-// SaveState writes the state atomically so a reader never sees a half-written
-// file.
-func SaveState(path string, state *State) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+// LockState takes the state file's sidecar lock so a round's load-modify-save
+// is serialised across concurrent goal-stall invocations for one goal. The
+// returned function unlocks and closes the lock file.
+func LockState(path string) (func(), error) {
+	lockPath := path + ".lock"
+	if dir := filepath.Dir(lockPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = file.Close()
+	}, nil
+}
+
+// SaveState writes the state atomically so a reader never sees a half-written
+// file. The temporary file is unique per writer, so two concurrent saves cannot
+// rename each other's partial write.
+func SaveState(path string, state *State) error {
+	dir := filepath.Dir(path)
+	if dir == "" || dir == "." {
+		dir = "."
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
 	}
 	body, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
-	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, append(body, '\n'), 0o600); err != nil {
+	temporary, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(temporary, path)
+	name := temporary.Name()
+	if _, err := temporary.Write(append(body, '\n')); err != nil {
+		_ = temporary.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 // Upsert appends the entry, or replaces the existing entry with the same round
@@ -74,24 +112,29 @@ func (s *State) Upsert(entry Entry) {
 	s.Rounds = append(s.Rounds, entry)
 }
 
-// Last returns the newest entry, or nil on an empty history.
-func (s *State) Last() *Entry {
-	if len(s.Rounds) == 0 {
-		return nil
+// IndexOf returns the position of the entry for one round id, or -1.
+func (s *State) IndexOf(round string) int {
+	for i := range s.Rounds {
+		if s.Rounds[i].Round == round {
+			return i
+		}
 	}
-	return &s.Rounds[len(s.Rounds)-1]
+	return -1
 }
 
-// UnchangedRounds counts the trailing entries whose digest equals the last
-// entry's. An empty reading never counts.
-func (s *State) UnchangedRounds() int {
-	last := s.Last()
-	if last == nil || last.Digest == "" || len(last.Criteria) == 0 {
+// UnchangedAt counts the consecutive entries ending at index whose digest
+// equals that entry's digest. An empty reading never counts.
+func (s *State) UnchangedAt(index int) int {
+	if index < 0 || index >= len(s.Rounds) {
+		return 0
+	}
+	entry := s.Rounds[index]
+	if entry.Digest == "" || len(entry.Criteria) == 0 {
 		return 0
 	}
 	count := 0
-	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if s.Rounds[i].Digest != last.Digest {
+	for i := index; i >= 0; i-- {
+		if s.Rounds[i].Digest != entry.Digest {
 			break
 		}
 		count++

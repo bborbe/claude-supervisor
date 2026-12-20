@@ -46,13 +46,16 @@ func parseCardArgs(argv []string, out, errOut io.Writer) (cardOptions, int, bool
 		}
 		name, inline, inlineSet := strings.Cut(token, "=")
 		if name == "--json" {
+			if inlineSet {
+				return opts, usageError(errOut, "unrecognized arguments: "+token), false
+			}
 			opts.asJSON = true
 			continue
 		}
 		if !isCardFlag(name) {
 			return opts, usageError(errOut, "unrecognized arguments: "+token), false
 		}
-		value, ok := flagValue(argv, &i, name, inline, inlineSet)
+		value, ok := flagValue(argv, &i, inline, inlineSet)
 		if !ok {
 			return opts, usageError(errOut, "argument "+name+": expected one argument"), false
 		}

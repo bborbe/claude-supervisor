@@ -9,17 +9,23 @@ import (
 	"strings"
 )
 
-// Reasons a verdict can carry.
+// Reason is why a verdict triggered.
+type Reason string
+
+// Trigger reasons.
 const (
-	ReasonUnchanged    = "unchanged"
-	ReasonProbeInvalid = "probe-invalid"
+	ReasonUnchanged    Reason = "unchanged"
+	ReasonProbeInvalid Reason = "probe-invalid"
 )
+
+// AvailableReasons lists every valid Reason value.
+var AvailableReasons = []Reason{ReasonUnchanged, ReasonProbeInvalid}
 
 // Verdict is the trigger verdict the round reads.
 type Verdict struct {
 	Goal         string         `json:"goal"`
 	Trigger      bool           `json:"trigger"`
-	Reason       string         `json:"reason,omitempty"`
+	Reason       Reason         `json:"reason,omitempty"`
 	Unchanged    int            `json:"unchanged"`
 	Threshold    int            `json:"threshold"`
 	Digest       string         `json:"digest"`
@@ -32,14 +38,14 @@ type Verdict struct {
 // Evaluate records the round's entry into the state and returns the trigger
 // verdict. A probe-invalid criterion triggers on the first round with its
 // error quoted; otherwise the trigger fires when the digest is identical for
-// threshold consecutive rounds.
+// threshold consecutive rounds ending at this round's entry.
 func Evaluate(state *State, subject string, entry Entry, threshold int) Verdict {
 	state.Subject = subject
 	state.Upsert(entry)
-	unchanged := 0
-	if last := state.Last(); last != nil && last.Round == entry.Round {
-		unchanged = state.UnchangedRounds()
-		last.Unchanged = unchanged
+	index := state.IndexOf(entry.Round)
+	unchanged := state.UnchangedAt(index)
+	if index >= 0 {
+		state.Rounds[index].Unchanged = unchanged
 	}
 	verdict := Verdict{
 		Goal:         subject,
