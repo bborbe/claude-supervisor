@@ -66,7 +66,7 @@ func contains(list []string, value string) bool {
 	return false
 }
 
-// NormSessionName mirrors `fleet-board.py`'s `_norm_session_name`: NFKC → strip a
+// NormSessionName mirrors `fleet-board`'s `_norm_session_name`: NFKC → strip a
 // leading decoration run → collapse whitespace → casefold.
 func NormSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))
