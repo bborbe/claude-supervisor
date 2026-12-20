@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **port the stop-path scripts `goal-standdown.py` and `stop-probe.py` to `claude-wrapper` Go.** `claude-wrapper goal-standdown --subject <name> [--vault <v>] [--clear|--check]` (`main_subcmd_goal_standdown.go`) clears `running: false` on the resolved goal page, removes the legacy `stopped`/`stop_date` fields and the stand-down marker on `--clear`, and reports one `<verdict>\t<name>` line (`stopped`/`cleared`/`would-stamp`/`would-clear`/`no-goal`/`ambiguous`/`cannot-tell`, exit 0/1/2); `claude-wrapper stop-probe [--session <sid>]` (`main_subcmd_stop_probe.go`) is the read-only state probe for `/supervisor:stop` and prints the session, subject, gate-loop, tick-file, ledger and open-items lines. `commands/stop.md` and `docs/fleet-surface.md` name the Go verbs. The Python files stay until `scripts/transport-read-check.py` stops loading them. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
+
 ## v0.565.0
 
 - test: **`gate-answer-check` gains its Go parity and bypass regression suite.** Slice 5/5 of the port: `gateanswercheck_test.go` pins identity/usage refusals, hashes against Python values, ledger concurrency and release, permission/pick/approve/question gates, the shell script-file classifier bypass table and path confinement. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
@@ -15,8 +19,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: port `attention-ask post`'s sibling bridge to Go and wire the `claude-wrapper attention-ask post` subcommand (slice 6 of 6) — `SessionRole` (memoized `pkg/sessionrole` reader), `SelfGoals`/`ParseSelfGoals` (in-process `pkg/sessionscope`), the slice-6 bridge fixtures, and `runAttentionAskPost` handing the parsed flags to `attentionaskpost.CmdPost`
 
 ## v0.564.0
-
-- feat: **port the stop-path scripts `goal-standdown.py` and `stop-probe.py` to `claude-wrapper` Go.** `claude-wrapper goal-standdown --subject <name> [--vault <v>] [--clear|--check]` (`main_subcmd_goal_standdown.go`) clears `running: false` on the resolved goal page, removes the legacy `stopped`/`stop_date` fields and the stand-down marker on `--clear`, and reports one `<verdict>\t<name>` line (`stopped`/`cleared`/`would-stamp`/`would-clear`/`no-goal`/`ambiguous`/`cannot-tell`, exit 0/1/2); `claude-wrapper stop-probe [--session <sid>]` (`main_subcmd_stop_probe.go`) is the read-only state probe for `/supervisor:stop` and prints the session, subject, gate-loop, tick-file, ledger and open-items lines. `commands/stop.md` and `docs/fleet-surface.md` name the Go verbs. The Python files stay until `scripts/transport-read-check.py` stops loading them. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
 
 - chore: **`scripts/reap-closer.py` and `scripts/tests/test_reap_closer.py` are deleted — `pkg/reapcloser` + `claude-wrapper reap-closer` are their Go home.** Its last live caller `scripts/closer-gate-lint.py` was deleted in `11d1fd129`, so no live Python or Go caller remains; the Python-captured golden `pkg/testdata/reap-closer/golden.txt` stays, and a new held-out fixture `pkg/testdata/reap-closer/held_out.txt` (captured from `reap-closer.py@4e1ea81432130154947992923a43bd15b8615614`: an `approve:` gate → PARKED and a two-closer transcript → CLOSED) is asserted by `pkg/reapcloser/reap_closer_test.go`. Change set: `scripts/reap-closer.py`, `scripts/tests/test_reap_closer.py`, `pkg/reapcloser/reap_closer_test.go`, `pkg/testdata/reap-closer/held_out.txt`, `pkg/testdata/reap-closer/project-1/fixture-approve.jsonl`, `pkg/testdata/reap-closer/project-1/fixture-two-closers.jsonl`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
