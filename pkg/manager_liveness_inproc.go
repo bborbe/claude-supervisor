@@ -23,12 +23,16 @@ type managerLivenessRun func(ctx context.Context, args []string) (string, string
 
 // NewInProcessManagerLiveness runs pkg/managerliveness in this process — no
 // interpreter, no script. Every call builds a fresh Runner over the process
-// environment, so the MANAGER_LIVENESS_* overrides apply per call.
+// environment, so the MANAGER_LIVENESS_* overrides apply per call; the one
+// TranscriptIndex is shared by every Runner this invoker builds, so a tick
+// reuses the transcript directory listing until a project directory changes.
 func NewInProcessManagerLiveness() ManagerLivenessInvoker {
+	index := managerliveness.NewTranscriptIndex()
 	return newManagerLivenessInvoker(func(ctx context.Context, args []string) (string, string, int) {
 		var out, errOut bytes.Buffer
 		code := managerliveness.NewRunner(&out, &errOut,
-			managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx, args)
+			managerliveness.WithWorkers(NewEnvLiveWorkerLister()),
+			managerliveness.WithTranscriptIndex(index)).Run(ctx, args)
 		return out.String(), errOut.String(), code
 	})
 }
