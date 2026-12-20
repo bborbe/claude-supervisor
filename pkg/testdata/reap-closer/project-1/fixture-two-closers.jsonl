@@ -1,0 +1,2 @@
+{"type": "assistant", "timestamp": "2026-12-13T10:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "👤 You: pick — 1. restart the daemon"}]}}
+{"type": "assistant", "timestamp": "2026-12-13T10:05:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "👤 You: nothing — session closed"}]}}
