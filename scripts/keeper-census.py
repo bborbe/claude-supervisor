@@ -167,9 +167,19 @@ def _fleet_session():
 #: `flagged-rows.py`'s `eligible()`, the consumer's gate) and `flag_provenance.py`'s
 #: `flag_admits()` (the one rule for whether a SET flag opens anything). A second copy of
 #: either drifts the moment the tick's own gate changes.
+class FlaggedEligibleUnavailable(Exception):
+    """The Go `flagged-eligible` gate could not be read — cannot tell, never ineligible."""
+
+
 class _GoFlaggedEligible:
     """`flagged-rows.py`'s `eligible()` — the consumer's gate — via `claude-wrapper
-    flagged-eligible`. Returns a reason string when ineligible, `None` when eligible."""
+    flagged-eligible`. Returns a reason string when ineligible, `None` when eligible.
+
+    ⚠️ **A failed read is NOT "ineligible".** A spawn failure, a non-zero exit or an
+    unreadable answer raises `FlaggedEligibleUnavailable`, which the caller reports as
+    cannot-tell — folding it into an ineligible reason turned a broken read into a red
+    census row (exit 1) instead of the documented exit-2 refusal.
+    """
 
     def eligible(self, block, kind, now):
         instant = now.isoformat() if hasattr(now, "isoformat") else str(now)
@@ -178,13 +188,22 @@ class _GoFlaggedEligible:
             proc = subprocess.run(
                 [CLAUDE_WRAPPER, "flagged-eligible", "--batch"],
                 input=request, capture_output=True, text=True, timeout=20)
-            if proc.returncode != 0:
-                return "flagged-eligible failed"
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise FlaggedEligibleUnavailable(
+                f"claude-wrapper flagged-eligible --batch could not run: {exc!r}") from exc
+        if proc.returncode != 0:
+            raise FlaggedEligibleUnavailable(
+                f"claude-wrapper flagged-eligible --batch exited {proc.returncode}")
+        try:
             result = json.loads((proc.stdout or "").splitlines()[0])
-            reason = result.get("reason") or ""
-            return None if reason == "" else reason
-        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-            return "flagged-eligible unavailable"
+        except (ValueError, IndexError) as exc:
+            raise FlaggedEligibleUnavailable(
+                f"claude-wrapper flagged-eligible --batch output unreadable: {exc!r}") from exc
+        if not isinstance(result, dict):
+            raise FlaggedEligibleUnavailable(
+                "claude-wrapper flagged-eligible --batch answered a non-object")
+        reason = result.get("reason") or ""
+        return None if reason == "" else reason
 
 
 FLAGGED = _GoFlaggedEligible()
@@ -505,6 +524,8 @@ def flagged_tick_keeps(page, world):
     `flag_admits()` is the one place that decides whether a SET flag opens anything
     (operator ruling 2026-11-10). Reading only the first would report an agent-flagged goal
     as kept by a tick that skips it.
+
+    `None` means the gate could not be read at all — cannot-tell, never "not kept".
     """
     if not world["legs"]["goal"]:
         return False
@@ -514,7 +535,11 @@ def flagged_tick_keeps(page, world):
     # defer that already came due today for another full day. A bare date here would disagree
     # with the tick about whether the row is due.
     now = datetime.datetime.now().astimezone()
-    if FLAGGED.eligible(block, "goal", now) is not None:
+    try:
+        reason = FLAGGED.eligible(block, "goal", now)
+    except FlaggedEligibleUnavailable:
+        return None
+    if reason is not None:
         return False
     return FLAG.flag_admits(block, "goal")  # claude-wrapper flag-provenance
 
@@ -560,10 +585,13 @@ def keepers_of(page, world):
         #     (`flagged-rows.py` `chain_live`). A LIVE topic with a `STOPPED` loop is a
         #     definite `not-owner` here, but the tick would skip the goal — so reporting it
         #     kept would name a resumer that does not act.
-        if (not any(v["cannot"] for _, v in verdicts)
-                and not any(v["live"] for _, v in verdicts)
-                and flagged_tick_keeps(page, world)):
-            return ["wrapper flagged tick"], "", False
+        if not any(v["cannot"] for _, v in verdicts) and not any(v["live"] for _, v in verdicts):
+            flagged = flagged_tick_keeps(page, world)
+            if flagged is None:
+                return ([], "claude-wrapper flagged-eligible failed — cannot tell whether "
+                        "the wrapper's flagged tick keeps this goal", True)
+            if flagged:
+                return ["wrapper flagged tick"], "", False
         states = ", ".join(f"{t} [{v['cadence']}]" for t, v in verdicts)
         return ([], f"declaring topic(s) have no live armed manager: {states}",
                 any(v["cannot"] for _, v in verdicts))

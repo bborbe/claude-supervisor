@@ -1365,6 +1365,33 @@ class SessionLiveness(unittest.TestCase):
         self.assertEqual(rc, UNKNOWN)
         self.assertIn("cause: expired", out)
 
+    def test_cluster_reachability_spawns_live_workers_once(self):
+        """`heartbeat_dir()` then `cluster_reachable(dir)` is ONE `live-workers` read."""
+        counter = os.path.join(self.tmp.name, "spawns.txt")
+        fake = os.path.join(self.tmp.name, "claude-wrapper")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\n"
+                     'echo "$@" >> "$FAKE_WRAPPER_LOG"\n'
+                     "printf '{\"ok\":true,\"dir\":\"%s\",\"cluster_reachable\":true,"
+                     "\"workers\":[]}\\n' \"$SUPERVISOR_HEARTBEAT_DIR\"\n")
+        os.chmod(fake, 0o755)
+        os.environ["FAKE_WRAPPER_LOG"] = counter
+        self.addCleanup(os.environ.pop, "FAKE_WRAPPER_LOG", None)
+        self.m.CLAUDE_WRAPPER = fake
+        self.m._LIVE_WORKERS = None
+        self.assertIs(True, self.m._cluster_reachable())
+        with open(counter, encoding="utf-8") as fh:
+            calls = [line for line in fh.read().splitlines() if line]
+        self.assertEqual(1, len(calls), calls)
+
+    def test_the_wrapper_timeout_sits_above_the_go_ps_budget(self):
+        """The outer timeout must outlive the Go command's own ps budget, never equal it."""
+        os.environ.pop("SUPERVISOR_PS_BUDGET", None)
+        self.assertGreater(self.m._go_timeout(), 20.0)
+        os.environ["SUPERVISOR_PS_BUDGET"] = "35"
+        self.addCleanup(os.environ.pop, "SUPERVISOR_PS_BUDGET", None)
+        self.assertGreater(self.m._go_timeout(), 35.0)
+
 
 if __name__ == "__main__":
     unittest.main()

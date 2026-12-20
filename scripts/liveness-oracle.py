@@ -192,6 +192,24 @@ CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"
 )
 
+
+def _go_timeout():
+    """The outer subprocess timeout for a `claude-wrapper` read, ABOVE its internal ps budget.
+
+    The Go `session-identity` read spends up to `SUPERVISOR_PS_BUDGET` seconds (default 20 s)
+    inside its own `ps` probe and answers UNKNOWN when the budget is exhausted. An outer
+    timeout equal to that budget kills the process at the same instant, before its answer is
+    printed — turning a cannot-tell into an unreadable read.
+    """
+    raw = os.environ.get("SUPERVISOR_PS_BUDGET", "")
+    try:
+        budget = float(raw)
+    except ValueError:
+        budget = 20.0
+    if not (budget > 0) or budget == float("inf"):
+        budget = 20.0
+    return budget + 10.0
+
 # Why a registry-live session has no LIVE row at the endpoint — a CLOSED set, because a
 # cause outside it is a classification bug, not a fourth kind of miss. Defined here, with the
 # other module constants, because `_absent_licensed` uses one as a DEFAULT ARGUMENT and a
@@ -371,7 +389,7 @@ class _GoIdentity:
         if registry_dir:
             args += ["--dir", str(registry_dir)]
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, timeout=20)
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=_go_timeout())
             payload = json.loads(proc.stdout or "")
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
@@ -396,13 +414,28 @@ class _GoLiveWorkers:
             if self._directory is not None:
                 args += ["--dir", str(self._directory)]
             try:
-                proc = subprocess.run(args, capture_output=True, text=True, timeout=20)
+                proc = subprocess.run(args, capture_output=True, text=True,
+                                      timeout=_go_timeout())
                 payload = json.loads(proc.stdout or "")
                 self._payload = payload if isinstance(payload, dict) else None
             except (OSError, ValueError, subprocess.SubprocessError):
                 self._payload = None
             self._loaded = True
         return self._payload
+
+    def _payload_for(self, directory):
+        """The payload for `directory`, reusing the cached read when it already covers it.
+
+        `heartbeat_dir()` resolves the store path from a load; passing that path straight back
+        into `cluster_reachable()` used to spawn a second `claude-wrapper live-workers`
+        process because it differed from `self._directory` (None).
+        """
+        if directory is None or directory == self._directory:
+            return self._load()
+        if (self._loaded and self._payload is not None
+                and self._payload.get("dir") == directory):
+            return self._payload
+        return _GoLiveWorkers(directory)._load()
 
     def heartbeat_dir(self):
         payload = self._load()
@@ -411,20 +444,14 @@ class _GoLiveWorkers:
         return self._directory or ""
 
     def read_live(self, directory=None):
-        if directory is not None and directory != self._directory:
-            payload = _GoLiveWorkers(directory)._load()
-        else:
-            payload = self._load()
+        payload = self._payload_for(directory)
         if payload is None or not payload.get("ok"):
             return None
         workers = payload.get("workers")
         return workers if isinstance(workers, list) else []
 
     def cluster_reachable(self, directory=None):
-        if directory is not None and directory != self._directory:
-            payload = _GoLiveWorkers(directory)._load()
-        else:
-            payload = self._load()
+        payload = self._payload_for(directory)
         if payload is None or not payload.get("ok"):
             return None
         return bool(payload.get("cluster_reachable"))
