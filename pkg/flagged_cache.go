@@ -108,6 +108,14 @@ type flaggedCacheRow struct {
 	Running           bool   `json:"running"`
 	RunningSet        bool   `json:"running_set"`
 	Stopped           bool   `json:"stopped"`
+	// Status, GoalLoop, Shipping, Target and Path mirror FlaggedRow's fields of
+	// the same name, in the same position: the conversion above is a plain struct
+	// cast, so the two must stay field-for-field identical.
+	Status   string `json:"status"`
+	GoalLoop bool   `json:"goal_loop"`
+	Shipping bool   `json:"shipping"`
+	Target   string `json:"target"`
+	Path     string `json:"path"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an

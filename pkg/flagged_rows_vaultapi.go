@@ -922,6 +922,11 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		Running:      item.Running,
 		RunningSet:   runningSet,
 		Stopped:      item.Stopped,
+		Status:       item.Status,
+		GoalLoop:     item.GoalLoop,
+		Shipping:     item.Shipping,
+		Target:       item.Target,
+		Path:         item.Path,
 	}, true, nil
 }
 

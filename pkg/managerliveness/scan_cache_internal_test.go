@@ -205,3 +205,80 @@ var _ = ginkgo.Describe("the gate scan", func() {
 		gomega.Expect(ok).To(gomega.BeTrue())
 	})
 })
+
+var _ = ginkgo.Describe("the shared transcript index", func() {
+	var projects string
+
+	ginkgo.BeforeEach(func() {
+		projects = ginkgo.GinkgoT().TempDir()
+	})
+
+	sharedRunner := func(index *TranscriptIndex) *Runner {
+		runner := newScanRunner(projects, "")
+		runner.TranscriptIndex = index
+		return runner
+	}
+
+	ginkgo.It("reuses the listing across invocations while the directories are unchanged", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+
+		age, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+
+		// A second invocation over the same unchanged directories sees the same
+		// listing: the second runner's transcriptAge answers without a rebuild.
+		age, ok = sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+	})
+
+	ginkgo.It("re-lists when a transcript is added to a project directory", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+
+		_, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		writeScanFile(filepath.Join(projects, "a", "sid2.jsonl"), "{}", stamp)
+		age, ok := sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+	})
+
+	ginkgo.It("re-lists when a project directory is added", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+
+		_, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		writeScanFile(filepath.Join(projects, "b", "sid2.jsonl"), "{}", stamp)
+		age, ok := sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+	})
+
+	ginkgo.It("reads an appended transcript's new mtime without re-listing", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		path := filepath.Join(projects, "a", "sid1.jsonl")
+		writeScanFile(path, "{}", stamp)
+		index := NewTranscriptIndex()
+
+		age, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+
+		// An append moves the file's mtime, not the directory's: the listing is
+		// reused and the mtime is stat'ed fresh by the next invocation.
+		later := stamp.Add(600 * time.Second)
+		gomega.Expect(os.Chtimes(path, later, later)).To(gomega.Succeed())
+		age, ok = sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(400))
+	})
+})

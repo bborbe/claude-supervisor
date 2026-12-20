@@ -173,6 +173,7 @@ func openRowFor(row FlaggedRow) OpenRow {
 	if row.Kind == OpenKindTask {
 		openRow.FirstStep = readinessFirstStep(row)
 	}
+	openRow.Page = row.OpenPage()
 	return openRow
 }
 

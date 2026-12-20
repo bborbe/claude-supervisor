@@ -235,12 +235,23 @@ func (e *openExecutor) openRow(
 }
 
 // openRowFacts reads the page, the live registry and (lazily) the panes.
+//
+// A caller that already holds the row's page fields (the flagged tick, from the
+// row it just read) passes them on OpenRow.Page and the vault list is not read
+// again; the path is made absolute against the vault here, exactly as
+// readOpenPage does.
 func (e *openExecutor) openRowFacts(
 	ctx context.Context,
 	vault Vault,
 	row OpenRow,
 ) OpenRowFacts {
-	page := readOpenPage(ctx, e.deps.Pages, vault, row.Kind, row.Name)
+	page := OpenPage{}
+	if row.Page != nil {
+		page = *row.Page
+		page.Path = openPagePath(vault, page.Path)
+	} else {
+		page = readOpenPage(ctx, e.deps.Pages, vault, row.Kind, row.Name)
+	}
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)

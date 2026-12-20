@@ -60,9 +60,11 @@ type TickRunner struct {
 }
 
 // eventSnapshotFor is this subject's one read of the event logs, taken when its
-// tick starts. It is per subject, not per pass, so every subject reads the feed
-// as fresh as it did before the cache: a pass over a dozen subjects runs for
-// minutes, and a pass-wide snapshot would hand the last subject a feed that old.
+// tick starts. It is per subject, not per pass, so a pass over a dozen subjects
+// does not hand the last subject a snapshot taken at its start; the cache reuses
+// one listing and stat sweep for defaultEventScanTTL (10 s), so a subject reads a
+// feed no older than that instead of every subject paying a full stat sweep of
+// the directory.
 func (r *TickRunner) eventSnapshotFor(ctx context.Context, feedDir string) *eventSnapshot {
 	if r.events == nil {
 		r.events = newEventLogCache()

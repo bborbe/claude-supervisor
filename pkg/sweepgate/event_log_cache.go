@@ -46,6 +46,22 @@ type eventLogCache struct {
 	files map[string]*eventLogFile
 	// readDir lists the feed directory. A test counts listings through it.
 	readDir func(name string) ([]os.DirEntry, error)
+	// now is the clock scanTTL is measured against; nil means time.Now.
+	now func() time.Time
+	// scanTTL bounds how often the feed directory is listed and every log stat'ed.
+	// Within the window items() answers the cached snapshot without touching the
+	// directory; zero means every call scans.
+	//
+	// ⚠️ The tick calls items() once per subject, and a pass over the armed
+	// subjects runs for about a minute. Measured 2026-12-20 on a 240 s profile:
+	// `items()` → `entry.Info()` → `os.Lstat` was 2.83 s of a 40.67 s profile —
+	// 9,595 `.events.jsonl` files stat'ed once per subject (19 subjects in a
+	// pass). The scan is now shared by every subject inside one scanTTL window,
+	// so a subject reads a feed no older than scanTTL instead of paying a full
+	// stat sweep of the directory.
+	scanTTL time.Duration
+	// scannedAt is when the last listing sweep finished. Zero before the first.
+	scannedAt time.Time
 	// merged is every file's records concatenated in item-id order — the answer
 	// items returns. It is rebuilt only when some file's fold or the entry set
 	// changed, so the subjects of one pass materialise the fold once between them
@@ -57,6 +73,11 @@ type eventLogCache struct {
 	// disappearing; the rebuild clears it.
 	dirty bool
 }
+
+// defaultEventScanTTL is how long one feed listing and stat sweep is reused
+// across subjects. Ten seconds bounds a subject's feed staleness at ten seconds
+// while collapsing a 19-subject pass's ~19 sweeps to about five.
+const defaultEventScanTTL = 10 * time.Second
 
 // eventSnapshot is one read of the event logs, handed to every consumer of one
 // subject's tick so they fold the directory once between them.
@@ -97,15 +118,28 @@ type eventLogFile struct {
 }
 
 func newEventLogCache() *eventLogCache {
-	return &eventLogCache{files: map[string]*eventLogFile{}, readDir: os.ReadDir}
+	return &eventLogCache{
+		files:   map[string]*eventLogFile{},
+		readDir: os.ReadDir,
+		now:     time.Now,
+		scanTTL: defaultEventScanTTL,
+	}
 }
 
 // items returns every log's folded items, sorted by item id — the same answer
 // logItems gives — reading only what changed since the previous call.
 //
+// Within scanTTL of the previous scan the cached snapshot is answered without
+// listing the directory; a scan in flight when the context ends leaves
+// scannedAt untouched, so the next call scans again.
+//
 // The returned slice is the cache's own and a caller must not write to it. It is
 // safe to keep: a rebuild swaps in a new slice rather than overwriting this one.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
+	if c.scanTTL > 0 && !c.scannedAt.IsZero() && c.merged != nil &&
+		c.now().Sub(c.scannedAt) < c.scanTTL {
+		return c.merged
+	}
 	entries, err := c.readDir(feedDir)
 	if err != nil {
 		return []FeedRecord{}
@@ -135,6 +169,7 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 	if c.dirty || c.merged == nil {
 		c.rebuild(ctx)
 	}
+	c.scannedAt = c.now()
 	return c.merged
 }
 
