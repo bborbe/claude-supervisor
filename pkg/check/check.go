@@ -51,6 +51,7 @@ var registry = map[string]Func{
 	"open-hand-run":            runOpenHandRun,
 	"own-parks-routing":        runOwnParksRouting,
 	"provenance-sentence":      runProvenanceSentence,
+	"py-count":                 runPyCount,
 	"recording-step":           runRecordingStep,
 	"spawn-keys":               runSpawnKeys,
 	"spawn-mode":               runSpawnMode,

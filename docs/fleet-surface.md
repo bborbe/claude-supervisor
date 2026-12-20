@@ -1295,7 +1295,9 @@ task"*): a row that goal-round row 4d **itself filed** for an undriven SC/DoD bo
 It then opens through the ordinary `To open` path — this table's rows are unchanged, because
 that path reads `phase`, never `approved_by`, and the row carries no flag. A one-way row stays
 at `todo` and rides the round's approve card; a wide-reach one gets a `### Decision:` block and
-a talk-through, never a card asking for the decision. The decision has one home,
+a talk-through, never a card asking for the decision. A manager-measurable or
+closing-restatement row never reaches this boundary: the decision returns `manager-ticks` and
+files nothing, so there is no row to approve. The decision has one home,
 `claude-wrapper undriven-plan`, and `scripts/tests/test_undriven_plan.py` § ApprovalBoundary pins
 that an operator-filed or one-way row is never approved by a manager.
 
