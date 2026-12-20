@@ -61,8 +61,8 @@ var (
 	// a command outside its fixed allowlist.
 	ErrSlashCommandNotAllowed = stderrors.New("slash command not allowlisted")
 	// ErrSlashCommandNeedsSessions is returned when a fleet run is asked to
-	// deliver `/effort` or `/model` without naming the sessions. Nothing is
-	// delivered.
+	// deliver `/effort`, `/model`, `/color` or `/rename` without naming the
+	// sessions. Nothing is delivered.
 	ErrSlashCommandNeedsSessions = stderrors.New("slash command needs named sessions")
 	// ErrFleetGoalShape is returned when the fleet goal verb is given both input
 	// shapes or neither. Nothing is delivered.
