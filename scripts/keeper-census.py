@@ -57,7 +57,12 @@ class _GoGoalsDeclaration:
         return self.goal_names_batch([front])[0]
 
     def goal_names_batch(self, fronts):
-        """`[[goal, ...], ...]` for a list of frontmatter blocks, via one `--batch` call."""
+        """`[[goal, ...], ...]` for a list of frontmatter blocks, via one `--batch` call.
+
+        ⚠️ Refuses (raises ValueError → exit 2) on a non-zero exit, spawn failure, unreadable
+        output or a short answer: an empty goal list per page reads as "no worker declares a
+        goal" and reports a green census naming the wrong keeper.
+        """
         if not fronts:
             return []
         payload = "".join(json.dumps({"frontmatter": front or ""}) + "\n" for front in fronts)
@@ -65,14 +70,22 @@ class _GoGoalsDeclaration:
             proc = subprocess.run(
                 [CLAUDE_WRAPPER, "goals-declaration", "--batch"],
                 input=payload, capture_output=True, text=True, timeout=120)
-            if proc.returncode != 0:
-                return [[] for _ in fronts]
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"claude-wrapper goals-declaration --batch failed: {exc!r}")
+        if proc.returncode != 0:
+            raise ValueError(
+                f"claude-wrapper goals-declaration --batch exited {proc.returncode}")
+        try:
             lines = [json.loads(line) for line in (proc.stdout or "").splitlines() if line.strip()]
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return [[] for _ in fronts]
+        except ValueError as exc:
+            raise ValueError(
+                f"claude-wrapper goals-declaration --batch output unreadable: {exc!r}")
+        if len(lines) < len(fronts):
+            raise ValueError(
+                f"claude-wrapper goals-declaration --batch answered {len(lines)} of {len(fronts)}")
         out = []
         for index in range(len(fronts)):
-            entry = lines[index] if index < len(lines) else {}
+            entry = lines[index] if isinstance(lines[index], dict) else {}
             out.append([str(name) for name in (entry.get("goals") or [])])
         return out
 

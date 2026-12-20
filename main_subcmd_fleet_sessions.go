@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetroster"
@@ -45,7 +46,7 @@ func runFleetSessions(argv []string, out, errOut io.Writer) int {
 	_ = flags.String("vault", "", "retired: accepted and ignored, the roster has no vault scope")
 	stampsJSON := flags.Bool("stamps-json", false,
 		"emit every stamped page's session id and path as a JSON array — the Python `_walk_task_stamps()` shape")
-	humanAge := flags.Float64("human-age", -1,
+	humanAge := flags.Float64("human-age", math.NaN(),
 		"print the roster's human age for this many seconds and exit — the Python `human_age()` shape")
 	if err := flags.Parse(argv); err != nil {
 		return 1
@@ -53,7 +54,7 @@ func runFleetSessions(argv []string, out, errOut io.Writer) int {
 	if *stampsJSON {
 		return emitFleetSessionStamps(out, errOut)
 	}
-	if *humanAge >= 0 {
+	if !math.IsNaN(*humanAge) {
 		fmt.Fprintln(out, fleetsessions.HumanAge(*humanAge))
 		return 0
 	}

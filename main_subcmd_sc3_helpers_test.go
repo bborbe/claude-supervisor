@@ -115,5 +115,11 @@ var _ = ginkgo.Describe("SC3 cleanup Go helpers", func() {
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out.String()).To(gomega.Equal("30s ago\n"))
 		})
+		ginkgo.It("formats a negative age instead of falling through to the roster", func() {
+			var out, errOut bytes.Buffer
+			code := runFleetSessions([]string{"--human-age", "-5"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal("-5s ago\n"))
+		})
 	})
 })

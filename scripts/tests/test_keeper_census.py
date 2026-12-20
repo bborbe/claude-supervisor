@@ -527,6 +527,18 @@ class CensusTest(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertEqual("", text)
 
+    def test_a_failed_goals_reader_is_a_refusal_never_a_green_census(self):
+        self.write("task", "Some Task", sid="task-sid", goals=("Some Goal",))
+        self.alive("task-sid")
+
+        def refuse(fronts):
+            raise ValueError("claude-wrapper goals-declaration --batch exited 1")
+
+        self.k.GOALS.goal_names_batch = refuse
+        code, text = self.run_census("--no-card")
+        self.assertEqual(2, code)
+        self.assertEqual("", text)
+
     def test_missing_vault_is_a_refusal(self):
         out = io.StringIO()
         with redirect_stdout(out):
