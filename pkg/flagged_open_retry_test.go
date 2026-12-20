@@ -164,7 +164,7 @@ var _ = ginkgo.Describe("injected open failure", func() {
 
 	open := func(tick *FlaggedTick) *FlaggedTickResult {
 		result := &FlaggedTickResult{}
-		tick.openPending(ctx, []FlaggedRow{row}, []bool{false}, map[string]time.Time{}, now, result)
+		tick.openPending(ctx, []FlaggedRow{row}, []bool{false}, map[string]time.Time{}, now, true, result)
 		return result
 	}
 
