@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -387,6 +388,20 @@ type VaultAPIPage struct {
 	// it when the row's SessionID is empty, so it reads the typed field here
 	// instead of the untyped Frontmatter map. Empty when the page carries none.
 	ManagerSessionID string `json:"-"`
+}
+
+// pageWikilinkRe matches one wikilink target in rendered frontmatter text.
+var pageWikilinkRe = regexp.MustCompile(`\[\[([^\[\]|#]+)(?:[#|][^\]]*)?\]\]`)
+
+// WikilinkTargets returns every `[[target]]` name the page's frontmatter values
+// carry, in no particular order. A reader that treats any frontmatter wikilink
+// as a link reads them here rather than reaching into the untyped map.
+func (p VaultAPIPage) WikilinkTargets() []string {
+	out := []string{}
+	for _, m := range pageWikilinkRe.FindAllStringSubmatch(fmt.Sprint(p.Frontmatter), -1) {
+		out = append(out, m[1])
+	}
+	return out
 }
 
 // VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
