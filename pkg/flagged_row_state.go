@@ -888,6 +888,13 @@ func (t *FlaggedTick) classifyRowStates(
 	skipped := reasonByKey(result.Skipped)
 	refused := reasonByKey(result.Refused)
 	change := t.rowStateChangeTrackerFor(ctx)
+	// One transcript index per tick: the cwd-less fallback below used to glob the
+	// project directories for every live task row, which listed all 55 project
+	// directories per row (measured 2026-12-20: 0.45 s of a 1.45 s FlaggedTick.Run
+	// in a 120 s sample). Built lazily on the first cwd-less row and shared by the
+	// rest of the tick; discarded with the tick, so a transcript created between
+	// ticks is seen on the next one.
+	var transcripts projectTranscriptIndex
 	entries := make([]RowStateEntry, 0, len(rows))
 	for _, row := range rows {
 		key := row.Key()
@@ -907,7 +914,7 @@ func (t *FlaggedTick) classifyRowStates(
 		// broken.
 		if isLiveReason(in.Reason) {
 			in.Live = true
-			in.ChangedInWindow = t.liveRowChanged(row, now, change)
+			in.ChangedInWindow = t.liveRowChangedWithIndex(row, now, change, &transcripts)
 		}
 		if in.Reason == reasonBlocked {
 			in.BlockedNonTerminal = len(row.BlockedBy) > 0 && !row.BlockedUnresolvable
@@ -943,37 +950,94 @@ func (t *FlaggedTick) classifyRowStates(
 	return entries
 }
 
+// projectTranscriptIndex maps a transcript base name (`<sid>.jsonl`) to the
+// paths of every copy across the project directories.
+//
+// It is built once per tick and shared by every row that needs the cwd-less
+// fallback. The directory listing is read with ReadDir only; a path is stat'ed
+// only when a row asks for its base name.
+type projectTranscriptIndex map[string][]string
+
+// projectTranscriptPaths returns the paths of every `<sid>.jsonl` under the
+// project directories, building the index on first use.
+//
+// ⚠️ A nil index is built here; the caller passes a pointer to the tick's own
+// value so every row of one tick shares it.
+func (t *FlaggedTick) projectTranscriptPaths(
+	sid string, index *projectTranscriptIndex,
+) ([]string, error) {
+	if *index == nil {
+		dir, err := t.projectsDir()
+		if err != nil {
+			return nil, err
+		}
+		*index = buildProjectTranscriptIndex(dir)
+	}
+	return (*index)[sid+".jsonl"], nil
+}
+
+// buildProjectTranscriptIndex lists every project directory once and indexes
+// its `.jsonl` files by base name.
+//
+// It matches what the glob `ProjectsDir/*/<sid>.jsonl` matched: every
+// subdirectory of dir (dot-named included), one level deep.
+func buildProjectTranscriptIndex(dir string) projectTranscriptIndex {
+	index := projectTranscriptIndex{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return index
+	}
+	for _, entry := range entries {
+		sub := filepath.Join(dir, entry.Name())
+		info, statErr := os.Stat(sub)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		files, readErr := os.ReadDir(sub)
+		if readErr != nil {
+			continue
+		}
+		for _, file := range files {
+			name := file.Name()
+			if !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			index[name] = append(index[name], filepath.Join(sub, name))
+		}
+	}
+	return index
+}
+
 // changeTranscriptMtime is the transcript mtime the row-state change check reads.
 //
 // It is `transcriptMtime`, plus a fallback for a row whose page records no `cwd`:
-// the session id alone names the transcript, so one glob across the project
-// directories finds it. Without the fallback the transcript arm never fired for a
-// cwd-less page, and a working live session read `broken live-no-change` (measured
-// live on v0.89.4, 2026-12-07: a transcript written 5 minutes before the tick).
+// the session id alone names the transcript, so the per-tick index finds it
+// across the project directories. Without the fallback the transcript arm never
+// fired for a cwd-less page, and a working live session read `broken
+// live-no-change` (measured live on v0.89.4, 2026-12-07: a transcript written 5
+// minutes before the tick).
 //
 // The fallback is used ONLY here. The tick's liveness decision keeps the cwd-only
 // `transcriptMtime`, because changing what the tick opens or holds is not this
 // count's business.
-func (t *FlaggedTick) changeTranscriptMtime(row FlaggedRow) (time.Time, error) {
+func (t *FlaggedTick) changeTranscriptMtime(
+	row FlaggedRow, index *projectTranscriptIndex,
+) (time.Time, error) {
 	mtime, err := t.transcriptMtime(row)
 	if err != nil || !mtime.IsZero() {
 		return mtime, err
 	}
-	// A session id is a UUID; refuse anything that would widen the glob.
+	// A session id is a UUID; refuse anything that would widen the lookup.
 	if row.SessionID == "" || strings.ContainsAny(row.SessionID, `*?[]\/`) {
 		return time.Time{}, nil
 	}
-	dir, err := t.projectsDir()
-	if err != nil {
-		return time.Time{}, err
-	}
-	matches, err := filepath.Glob(filepath.Join(dir, "*", row.SessionID+".jsonl"))
+	paths, err := t.projectTranscriptPaths(row.SessionID, index)
 	if err != nil {
 		return time.Time{}, err
 	}
 	var newest time.Time
-	for _, match := range matches {
-		info, statErr := os.Stat(match)
+	for _, path := range paths {
+		info, statErr := os.Stat(path)
 		if statErr != nil {
 			continue
 		}
@@ -998,10 +1062,20 @@ func (t *FlaggedTick) changeTranscriptMtime(row FlaggedRow) (time.Time, error) {
 func (t *FlaggedTick) liveRowChanged(
 	row FlaggedRow, now time.Time, change *rowStateChangeTracker,
 ) bool {
+	var index projectTranscriptIndex
+	return t.liveRowChangedWithIndex(row, now, change, &index)
+}
+
+// liveRowChangedWithIndex is liveRowChanged against a caller-owned transcript
+// index, so one tick builds it once for every row it classifies.
+func (t *FlaggedTick) liveRowChangedWithIndex(
+	row FlaggedRow, now time.Time, change *rowStateChangeTracker,
+	index *projectTranscriptIndex,
+) bool {
 	if row.Kind != "task" {
 		return true
 	}
-	if mtime, err := t.changeTranscriptMtime(row); err == nil && !mtime.IsZero() {
+	if mtime, err := t.changeTranscriptMtime(row, index); err == nil && !mtime.IsZero() {
 		if now.Sub(mtime) < progressStallThreshold {
 			return true
 		}
