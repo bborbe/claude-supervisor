@@ -30,6 +30,12 @@ import (
 //	                                         asks for NO decision)
 //	unsure                  -> treated as one-way-self-contained
 //	proposal re-scope       -> operator-decision (never filed: it changes an SC)
+//	manager_measurable      -> manager-ticks   (never filed: the manager measures the box
+//	                                            with the row's one read-only `proof` and
+//	                                            ticks it with the command and quoted result)
+//	closing restatement     -> manager-ticks   (refused even on `proposal: create`: a box
+//	                                            that only restates closing is the manager's
+//	                                            own tick, never a filed task)
 //
 // Three invariants the routes encode:
 //
@@ -55,21 +61,34 @@ var undrivenDoors = map[string]bool{
 	"two-way": true, "one-way-self-contained": true, "one-way-wide": true, "unsure": true,
 }
 
+// UndrivenClosingRestatements are the box phrases that restate closing itself — ticking
+// or syncing another box or page is the manager's own read, never a filed task. Matched
+// case-insensitively against the box text with backticks and repeated whitespace
+// normalized; the most specific phrase comes first so the reason names it.
+var UndrivenClosingRestatements = []string{
+	"goal page synced (vault-cli goal complete)",
+	"all success criteria checked",
+	"goal page synced",
+	"page synced",
+}
+
 // UndrivenTalkThroughOptions are the options a talk-through card carries.
 var UndrivenTalkThroughOptions = []string{"talk-through scheduled", "not now"}
 
 // UndrivenRow is one coverage row.
 type UndrivenRow struct {
-	Box         *string  `json:"box"`
-	Kind        string   `json:"kind"`
-	Order       *float64 `json:"order"`
-	Driving     string   `json:"driving"`
-	Proposal    string   `json:"proposal"`
-	Door        string   `json:"door"`
-	DoorReason  *string  `json:"door_reason"`
-	DupOf       string   `json:"dup_of"`
-	BlastRadius string   `json:"blast_radius"`
-	Rollback    string   `json:"rollback"`
+	Box               *string  `json:"box"`
+	Kind              string   `json:"kind"`
+	Order             *float64 `json:"order"`
+	Driving           string   `json:"driving"`
+	Proposal          string   `json:"proposal"`
+	Door              string   `json:"door"`
+	DoorReason        *string  `json:"door_reason"`
+	DupOf             string   `json:"dup_of"`
+	BlastRadius       string   `json:"blast_radius"`
+	Rollback          string   `json:"rollback"`
+	ManagerMeasurable bool     `json:"manager_measurable"`
+	Proof             string   `json:"proof"`
 }
 
 // UndrivenPending is one todo row already on disk.
@@ -165,6 +184,24 @@ func (e UndrivenError) Error() string { return e.Message }
 // undrivenBelowSoftCap reports whether the spawn mode has headroom.
 func undrivenBelowSoftCap(cap UndrivenCap) bool {
 	return *cap.Live < *cap.Soft
+}
+
+// undrivenNormalizedBox lowercases a box and drops backticks and repeated whitespace, so
+// a closing-restatement phrase matches whether or not the page quotes its command.
+func undrivenNormalizedBox(box string) string {
+	normalized := strings.ToLower(strings.ReplaceAll(box, "`", ""))
+	return strings.Join(strings.Fields(normalized), " ")
+}
+
+// undrivenClosingRestatement returns the matching closing-restatement phrase, or "".
+func undrivenClosingRestatement(box string) string {
+	normalized := undrivenNormalizedBox(box)
+	for _, phrase := range UndrivenClosingRestatements {
+		if strings.Contains(normalized, phrase) {
+			return phrase
+		}
+	}
+	return ""
 }
 
 // undrivenRouteFor maps a door to its route.
@@ -265,6 +302,24 @@ func UndrivenDecide(payload UndrivenPayload) (UndrivenOutput, error) {
 			return UndrivenOutput{}, UndrivenError{Message: "malformed payload entry: row names no box"}
 		}
 		box := *row.Box
+		// A box that restates closing — or one the manager marked manager-measurable —
+		// is the manager's own read-and-tick: never filed, whatever the proposal asks.
+		if phrase := undrivenClosingRestatement(box); phrase != "" {
+			out.Decisions = append(out.Decisions, UndrivenDecision{
+				Box: box, Action: "manager-ticks", Reason: "closing restatement: " + phrase})
+			continue
+		}
+		if row.ManagerMeasurable {
+			proof := strings.TrimSpace(row.Proof)
+			if proof == "" {
+				out.Decisions = append(out.Decisions, UndrivenDecision{
+					Box: box, Action: "skip", Reason: "proof-missing"})
+				continue
+			}
+			out.Decisions = append(out.Decisions, UndrivenDecision{
+				Box: box, Action: "manager-ticks", Reason: proof})
+			continue
+		}
 		if row.Proposal == "re-scope" {
 			out.Decisions = append(out.Decisions, UndrivenDecision{
 				Box: box, Action: "operator-decision", Reason: "re-scope changes an SC"})
