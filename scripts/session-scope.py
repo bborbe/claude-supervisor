@@ -282,6 +282,10 @@ class _GoGoalsDeclaration:
         ⚠️ `load()` walks every task page; a process per page would spawn tens of thousands
         of interpreters on the live gate-answer path. The Go verb's `--batch` stream answers
         them in one process, one JSON result per request line.
+
+        Returns `None` on any failure (spawn failure, non-zero exit, unreadable or short
+        answer) — NEVER an empty list per page: that would read as "no task declares a goal"
+        and narrow a manager's scope, excluding its own workers.
         """
         if not fronts:
             return []
@@ -291,21 +295,23 @@ class _GoGoalsDeclaration:
             proc = subprocess.run(
                 [CLAUDE_WRAPPER, "goals-declaration", "--batch"],
                 input=request, capture_output=True, text=True, timeout=120)
-            if proc.returncode != 0:
-                return [[] for _ in fronts]
-            lines = (proc.stdout or "").splitlines()
-            out = []
-            for index in range(len(fronts)):
-                try:
-                    payload = json.loads(lines[index]) if index < len(lines) else {}
-                except ValueError:
-                    payload = {}
-                if not isinstance(payload, dict):
-                    payload = {}
-                out.append([str(name) for name in (payload.get("goals") or [])])
-            return out
         except (OSError, ValueError, subprocess.SubprocessError):
-            return [[] for _ in fronts]
+            return None
+        if proc.returncode != 0:
+            return None
+        lines = (proc.stdout or "").splitlines()
+        if len(lines) < len(fronts):
+            return None
+        out = []
+        for index in range(len(fronts)):
+            try:
+                payload = json.loads(lines[index])
+            except ValueError:
+                return None
+            if not isinstance(payload, dict):
+                return None
+            out.append([str(name) for name in (payload.get("goals") or [])])
+        return out
 
 
 def _goals_declaration():
@@ -914,6 +920,11 @@ def load(self_id, vault_paths=None, ownership=None):
 
     task_fronts = [_frontmatter(text) for _, text in task_pages]
     declared_batch = _goals_batch(task_fronts)
+    if declared_batch is None:
+        # A failed `goals-declaration` read is NOT "no task declares a goal": that narrows
+        # every manager's scope and excludes its own workers. Return an unresolved scope,
+        # which excludes NOTHING — the fail-open direction `load()` promises.
+        return Scope({}, {}, set(), [], "claude-wrapper goals-declaration --batch failed")
     for (path, _text), front, declared in zip(task_pages, task_fronts, declared_batch):
         if not front:
             continue

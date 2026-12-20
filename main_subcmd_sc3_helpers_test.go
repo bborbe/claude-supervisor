@@ -106,6 +106,16 @@ var _ = ginkgo.Describe("SC3 cleanup Go helpers", func() {
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out.String()).To(gomega.Equal(launcher + "\tmanager-default\n"))
 		})
+		ginkgo.It("reads a trailing --default-source after the positional launcher", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			launcher := filepath.Join(dir, "cc-x")
+			gomega.Expect(os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o700)).To(gomega.Succeed())
+			var out, errOut bytes.Buffer
+			code := runManagerLauncher(
+				[]string{launcher, "--default-source", "manager-default"}, &out, &errOut)
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal(launcher + "\tmanager-default\n"))
+		})
 	})
 
 	ginkgo.Describe("fleet-sessions helper modes", func() {

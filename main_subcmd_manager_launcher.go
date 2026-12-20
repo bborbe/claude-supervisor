@@ -32,7 +32,7 @@ func runManagerLauncher(argv []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	defaultSource := fs.String("default-source", "vault",
 		"provenance of the handed-in launcher: manager-default or vault")
-	if err := fs.Parse(argv); err != nil {
+	if err := fs.Parse(flagsFirst(argv, "--default-source")); err != nil {
 		return 2
 	}
 	args := fs.Args()

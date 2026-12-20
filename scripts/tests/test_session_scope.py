@@ -495,6 +495,33 @@ class GoalsDeclarationShapes(unittest.TestCase):
         finally:
             vault.close()
 
+    def test_a_failed_goals_batch_leaves_the_scope_unresolved_and_excludes_nothing(self):
+        """A failed Go read must not read as "no task declares a goal" (fail-open)."""
+        vault = Vault()
+        try:
+            vault.goal(
+                "Some Goal",
+                "claude_session_id: 12341234-1234-4123-8123-123412341234\n",
+                ["Own Task"],
+            )
+            vault.task("Own Task", f"claude_session_id: {ME}\n")
+            vault.task("Foreign Task", f"claude_session_id: {FOREIGN_SESSION}\n"
+                                       "goals:\n    - '[[Some Goal]]'\n")
+            real_run = ss.subprocess.run
+
+            def failing_run(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and "goals-declaration" in cmd:
+                    return mock.Mock(returncode=1, stdout="")
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.object(ss.subprocess, "run", side_effect=failing_run):
+                scope = ss.load(ME, [vault.root])
+            self.assertFalse(scope.resolved)
+            self.assertIn("goals-declaration", scope.reason)
+            self.assertEqual(scope.exclusion(FOREIGN_SESSION, ME), (False, ""))
+        finally:
+            vault.close()
+
 
 class Unresolved(unittest.TestCase):
     """A scope that cannot be read must exclude NOTHING — never "nothing is mine"."""
