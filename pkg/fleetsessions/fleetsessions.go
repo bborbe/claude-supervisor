@@ -204,36 +204,99 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 			if !isDir(dir) {
 				continue
 			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			files := make([]pageFile, 0, len(entries))
-			for _, entry := range entries {
-				if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
-					continue
-				}
-				path := filepath.Join(dir, entry.Name())
-				// Stat follows a symlinked page to the file readStamped opens, so a
-				// changed target moves the fingerprint.
-				info, err := os.Stat(path)
-				if err != nil || info.IsDir() {
-					continue
-				}
-				files = append(files, pageFile{
-					path:    path,
-					name:    entry.Name(),
-					size:    info.Size(),
-					modTime: info.ModTime(),
-				})
-			}
-			// Sorted so a walk is reproducible; the Python's glob order was the
-			// directory's own, which is stable enough on APFS but not contractual.
-			sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
-			out = append(out, files...)
+			out = append(out, listPageDir(ctx, dir)...)
 		}
 	}
 	return out
+}
+
+// listPageDir lists the markdown page files directly in dir, with their size
+// and modification time. A directory named like a page is skipped, and a
+// symlinked page is resolved with os.Stat so a changed target moves the
+// fingerprint.
+func listPageDir(ctx context.Context, dir string) []pageFile {
+	entries, err := scanPageDirEntries(ctx, dir)
+	if err != nil {
+		return nil
+	}
+	files := make([]pageFile, 0, len(entries))
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return files
+		}
+		if entry.objType == vnodeTypeDir || filepath.Ext(entry.name) != ".md" {
+			continue
+		}
+		path := filepath.Join(dir, entry.name)
+		size, modTime := entry.size, entry.modTime
+		// The bulk scan reports a regular file's own size and mtime; for any
+		// other type (a symlinked page) os.Stat follows the link to the file
+		// readStamped opens, so a changed target moves the fingerprint.
+		if entry.objType != vnodeTypeReg || !entry.sizeKnown {
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			size, modTime = info.Size(), info.ModTime()
+		}
+		files = append(files, pageFile{
+			path:    path,
+			name:    entry.name,
+			size:    size,
+			modTime: modTime,
+		})
+	}
+	// Sorted so a walk is reproducible; the Python's glob order was the
+	// directory's own, which is stable enough on APFS but not contractual.
+	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	return files
+}
+
+// scanPageDirEntries lists dir's direct children with their size and
+// modification time. On darwin the metadata is read in bulk with
+// getattrlistbulk (one syscall per buffer instead of one stat per file);
+// elsewhere, or on any bulk failure, it falls back to os.ReadDir plus a stat
+// per entry. Entries are returned sorted by name.
+func scanPageDirEntries(ctx context.Context, dir string) ([]dirEntryInfo, error) {
+	entries, err := bulkListPageDir(ctx, dir)
+	if err == nil {
+		return entries, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	dirEntries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries = make([]dirEntryInfo, 0, len(dirEntries))
+	for _, entry := range dirEntries {
+		if ctx.Err() != nil {
+			return entries, nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		objType := vnodeTypeReg
+		if info.IsDir() {
+			objType = vnodeTypeDir
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			// Leave the type unresolved so listPageFiles follows the link with
+			// os.Stat, matching the bulk path's fillUnknownPageDirSizes.
+			objType = 0
+		}
+		entries = append(entries, dirEntryInfo{
+			name:      entry.Name(),
+			objType:   objType,
+			size:      info.Size(),
+			modTime:   info.ModTime(),
+			sizeKnown: objType == vnodeTypeReg || objType == vnodeTypeDir,
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
+	return entries, nil
 }
 
 // readStamped returns a page's stamp, its parsed state, and whether it is stamped.
