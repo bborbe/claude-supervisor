@@ -266,7 +266,7 @@ var _ = ginkgo.Describe("goal-stall probe-invalid", func() {
 
 var _ = ginkgo.Describe("goal-stall digest", func() {
 	ginkgo.It("is the open criteria's labels, ratings and quoted values", func() {
-		criteria, err := goalstall.BuildCriteria(goalPageFixture, rowsFixture)
+		criteria, err := goalstall.BuildCriteria(context.Background(), goalPageFixture, rowsFixture)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(criteria).To(gomega.HaveLen(3))
 		gomega.Expect(criteria[0].ID).To(gomega.Equal("SC1"))

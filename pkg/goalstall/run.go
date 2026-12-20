@@ -77,7 +77,7 @@ func runRecordMode(ctx context.Context, argv []string, out, errOut io.Writer, no
 	if strings.TrimSpace(subject) == "" {
 		subject = strings.TrimSuffix(filepath.Base(flags.goalFile), ".md")
 	}
-	criteria, code := readCriteria(flags, errOut)
+	criteria, code := readCriteria(ctx, flags, errOut)
 	if code != ExitOK {
 		return code
 	}
@@ -88,7 +88,7 @@ func runRecordMode(ctx context.Context, argv []string, out, errOut io.Writer, no
 	return recordVerdict(subject, criteria, flags, out, errOut, now)
 }
 
-func readCriteria(flags recordFlags, errOut io.Writer) ([]Criterion, int) {
+func readCriteria(ctx context.Context, flags recordFlags, errOut io.Writer) ([]Criterion, int) {
 	page, err := os.ReadFile(flags.goalFile)
 	if err != nil {
 		fmt.Fprintf(errOut, "FAILED: goal page unreadable — %v\n", err)
@@ -99,7 +99,7 @@ func readCriteria(flags recordFlags, errOut io.Writer) ([]Criterion, int) {
 		fmt.Fprintf(errOut, "FAILED: coverage rows unreadable — %v\n", err)
 		return nil, ExitUsage
 	}
-	criteria, err := BuildCriteria(string(page), string(rows))
+	criteria, err := BuildCriteria(ctx, string(page), string(rows))
 	if err != nil {
 		fmt.Fprintf(errOut, "REFUSED: %v\n", err)
 		return nil, ExitUsage

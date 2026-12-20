@@ -5,6 +5,7 @@
 package goalstall
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // Criterion is one open criterion's entry in the round's outcome measurement:
@@ -51,7 +54,7 @@ type coverageRow struct {
 // BuildCriteria maps every open closure box of the goal page to its coverage
 // row's evidence rating and quoted value. An open box with no matching row is
 // an error: the coverage run was incomplete, not shorter.
-func BuildCriteria(goalPage, coverageRows string) ([]Criterion, error) {
+func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criterion, error) {
 	boxes := openBoxes(goalPage)
 	if len(boxes) == 0 {
 		return nil, nil
@@ -61,11 +64,13 @@ func BuildCriteria(goalPage, coverageRows string) ([]Criterion, error) {
 	for _, box := range boxes {
 		row, found := matchRow(box, rows)
 		if !found {
-			return nil, fmt.Errorf("incomplete coverage: open criterion %s has no coverage row", box.id)
+			return nil, errors.Errorf(ctx,
+				"incomplete coverage: open criterion %s has no coverage row", box.id)
 		}
 		rating, value, ok := parseEvidence(row.evidence)
 		if !ok {
-			return nil, fmt.Errorf("criterion %s: unrecognized evidence rating %q", box.id, row.evidence)
+			return nil, errors.Errorf(ctx,
+				"criterion %s: unrecognized evidence rating %q", box.id, row.evidence)
 		}
 		criteria = append(criteria, Criterion{
 			ID: box.id, Label: box.label, Rating: rating, Value: value,
