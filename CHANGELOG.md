@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: port `attention-ask post`'s orchestration stage to Go (slice 5 of 6) — `Keeper`, `ManagerFirstInputs`, `PostQuestion`, `PostAndReport`, `CmdPost`, and the slice-5 parity fixtures
+- feat: **`gate-answer-check` decision arms are in Go (`pkg/gateanswercheck`).** Slice 2 of the port: `Decide` orchestration plus `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion`, hashes, freshness and option parsing, with the script-file gate stubbed fail-closed until the next slice. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
 ## v0.561.0
 
