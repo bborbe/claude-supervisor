@@ -242,6 +242,21 @@ var _ = ginkgo.Describe("disk probe", func() {
 		}
 	})
 
+	ginkgo.It("falls back to the whole-file count when the page has no gating heading", func() {
+		pathA := taskFile(twoCriteria)
+		e, out, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", pathA, "--vault", "v"})).To(gomega.Equal(0))
+		match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
+		gomega.Expect(match).NotTo(gomega.BeNil())
+		pathM := filepath.Join(ginkgo.GinkgoT().TempDir(), "M.md")
+		body := "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n"
+		gomega.Expect(os.WriteFile(pathM, []byte(body), 0o644)).To(gomega.Succeed())
+		cmd := strings.Replace(match[1], pathA, pathM, 1)
+		output, err := exec.Command("sh", "-c", cmd).CombinedOutput()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), string(output))
+		gomega.Expect(strings.TrimSpace(string(output))).To(gomega.Equal("1"))
+	})
+
 	ginkgo.It("the emitted probe classifies as manager tier, never operator", func() {
 		e, out, _ := emitter()
 		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})).To(gomega.Equal(0))

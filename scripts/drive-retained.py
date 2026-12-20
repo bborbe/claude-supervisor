@@ -111,18 +111,27 @@ def read_task(path):
     status = ""
     phase = ""
     boxes = 0
+    all_boxes = 0
     section = ""
+    gating_seen = False
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             if line.startswith("# "):
                 section = line.rstrip()
+                if section in GATING_SECTIONS:
+                    gating_seen = True
             elif not status and line.startswith("status:"):
                 status = line.split(":", 1)[1].strip()
             elif not phase and line.startswith("phase:"):
                 phase = line.split(":", 1)[1].strip()
-            elif section in GATING_SECTIONS and OPEN_BOX_RE.match(line):
-                boxes += 1
-    return status, phase, boxes
+            elif OPEN_BOX_RE.match(line):
+                all_boxes += 1
+                if section in GATING_SECTIONS:
+                    boxes += 1
+    # A page with none of the gating headings cannot be read as zero open boxes:
+    # fall back to the whole-file count so a malformed or legacy page is never
+    # classified finished by a vacuous zero.
+    return status, phase, boxes if gating_seen else all_boxes
 
 
 def session_alive(sid, script=None):

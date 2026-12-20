@@ -538,13 +538,15 @@ class TestGatingSectionBoxCount(unittest.TestCase):
         )
         self.assertEqual(drive_retained.read_task(path)[2], 1)
 
-    def test_fixture_m_missing_gating_section_reads_zero(self):
+    def test_fixture_m_missing_gating_section_falls_back_to_whole_file(self):
         path = self.write(
             "M.md",
             "---\nstatus: in_progress\nphase: execution\n---\n\n"
             "# Tasks\n\n- [ ] open task row\n",
         )
-        self.assertEqual(drive_retained.read_task(path), ("in_progress", "execution", 0))
+        self.assertEqual(drive_retained.read_task(path), ("in_progress", "execution", 1))
+        clean = self.write("M2.md", "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n")
+        self.assertEqual(drive_retained.read_task(clean), ("completed", "done", 0))
 
     def test_a_ticked_row_quoting_brackets_is_not_an_open_box(self):
         path = self.write(

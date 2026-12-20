@@ -323,10 +323,10 @@ func diskProbe(name, vault, path string) string {
 	return "And the disk probe in the latest turn: " +
 		"`vault-cli task show " + shlexQuote(name) + " --vault " + shlexQuote(vault) +
 		" | grep -E '^(Status|Phase):'` shows Status: completed, and " +
-		"`jq -Rs '(\"/\") as $d | [splits(\"(?m)^# \")] | [ .[] | select(test(\"^(Success Criteria|Definition of Done|Completion Gate)[ \\\\t\\\\r]*(\\\\n|$)\")) " +
-		"| [scan(\"(?m)^[[:space:]]*-[[:space:]]*\\\\[[ /]\\\\]\")] | length ] | add // 0' -- " +
+		"`jq -Rs '(\"/\") as $d | [splits(\"(?m)^# \")] as $c | ([ $c[] | select(test(\"^(Success Criteria|Definition of Done|Completion Gate)[ \\\\t\\\\r]*(\\\\n|$)\")) | scan(\"(?m)^[[:space:]]*-[[:space:]]*\\\\[[ /]\\\\]\") ] | length) as $g " +
+		"| ([ $c[] | select(test(\"^(Success Criteria|Definition of Done|Completion Gate)[ \\\\t\\\\r]*(\\\\n|$)\")) ] | length) as $n | if $n == 0 then ([ $c[] | scan(\"(?m)^[[:space:]]*-[[:space:]]*\\\\[[ /]\\\\]\") ] | length) else $g end' -- " +
 		shlexQuote(path) + "` prints 0.\n" +
-		"(That jq counts open boxes only under `# Success Criteria`, `# Definition of Done` and `# Completion Gate` — an open `# Tasks` or `# Progress` row does not count.)\n" +
+		"(That jq counts open boxes only under `# Success Criteria`, `# Definition of Done` and `# Completion Gate` — an open `# Tasks` or `# Progress` row does not count; a page with none of those headings falls back to counting every open box.)\n" +
 		"Live-state criteria need their own re-read command in that turn."
 }
 

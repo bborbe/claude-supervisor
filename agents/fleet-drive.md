@@ -97,7 +97,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
    ```bash
    grep -m1 '^status:' "<task file>"                               # want: completed (or aborted)
    grep -m1 '^phase:'  "<task file>"                               # want: done
-   jq -Rs '("/") as $d | [splits("(?m)^# ")] | [ .[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) | [scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]")] | length ] | add // 0' -- "<task file>"    # want: 0
+   jq -Rs '("/") as $d | [splits("(?m)^# ")] as $c | ([ $c[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) | scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]") ] | length) as $g | ([ $c[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) ] | length) as $n | if $n == 0 then ([ $c[] | scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]") ] | length) else $g end' -- "<task file>"    # want: 0
    ```
 
    A **`deferred`** row (a clock-bound park, `commands/worker-drive.md` § Park a clock-bound session) reads three facts instead of those above: `status: in_progress`, a `defer_date` after today, and a `later (on ` line in the task's `# Progress` (`grep -c 'later (on ' "<task file>"` ≥ 1), which is the park's own record (`park-event.py register` writes it). All three hold → draft no reap message and no nudge; list the row under `FREEABLE TABS` as `deferred <defer_date>`, for the round to close through `/supervisor:close` (which accepts a deferred task). Any fails → **unverifiable**.

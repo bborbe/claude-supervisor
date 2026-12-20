@@ -77,7 +77,7 @@ All three:
    so nothing downstream will stop you; the rule has to hold
    here. It is also the same distinction this release makes for subjects
    (`commands/steps/goal-closure.md` — a `hold` subject is a pause, not a closure).
-3. `jq -Rs '("/") as $d | [splits("(?m)^# ")] | [ .[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) | [scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]")] | length ] | add // 0' -- '<task file>'` prints **0**.
+3. Count open boxes only under the gating sections (`# Success Criteria` + `# Definition of Done`; the gated probe is in `agents/goal-drive.md`) and confirm it prints **0**.
 
 ⚠️ **Single-quote every board-derived value in this file, and this is the rule for all of
 them.** `task_title` and the task file path are read off the board, not authored here; inside
