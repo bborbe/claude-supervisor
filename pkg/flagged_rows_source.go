@@ -165,6 +165,16 @@ type FlaggedRow struct {
 	Shipping bool   `json:"-"`
 	Target   string `json:"-"`
 	Path     string `json:"-"`
+	// RawRole is the page's own `role` value before normaliseRole turned an
+	// unknown or empty role into `agent` (`Role` above). The open decision reads
+	// the RAW role: it refuses an invalid task role with `undecidable-role` and
+	// writes the default back, both of which a normalised value would hide.
+	RawRole string `json:"-"`
+	// PageCarried reports that the page fields above were populated from a
+	// vault-api list row (VaultAPIFlaggedRowsSource). A row from another source —
+	// the exec predicate, a fixture — carries zero values for them, so OpenPage
+	// answers nil and the executor reads the page itself.
+	PageCarried bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.
@@ -176,17 +186,18 @@ func (r FlaggedRow) Key() string {
 }
 
 // OpenPage renders the page fields the open decision reads from the row the tick
-// already holds, so the open path does not list the vault again for a row the
-// tick just read. A row whose own page could not be read answers nil, which makes
-// the executor fall back to a fresh read and refuse it the same way as before.
+// already holds, so the tick's open path does not list the vault again for a row
+// it just decided on. A row whose own page could not be read, or whose fields
+// were never populated (PageCarried false), answers nil, which makes the executor
+// fall back to a fresh read and refuse it the same way as before.
 func (r FlaggedRow) OpenPage() *OpenPage {
-	if r.RowError != "" {
+	if r.RowError != "" || !r.PageCarried {
 		return nil
 	}
 	fields := map[string]string{"flag": strconv.FormatBool(r.Flag)}
 	setFieldIfPresent(fields, "flag_set_by", r.FlagSetBy)
 	setFieldIfPresent(fields, "claude_session_id", r.SessionID)
-	setFieldIfPresent(fields, "role", r.Role)
+	setFieldIfPresent(fields, "role", r.RawRole)
 	setFieldIfPresent(fields, "mode", r.Mode)
 	setFieldIfPresent(fields, "defer_date", r.DeferDate)
 	if r.RunningSet {

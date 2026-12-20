@@ -927,6 +927,8 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		Shipping:     item.Shipping,
 		Target:       item.Target,
 		Path:         item.Path,
+		RawRole:      task.Role,
+		PageCarried:  true,
 	}, true, nil
 }
 
