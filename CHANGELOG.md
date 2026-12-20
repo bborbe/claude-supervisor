@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.568.3
 
 - perf: **the manager-liveness tick stats only the transcripts it is asked about, and the flagged tick indexes the project directories once per tick.** `pkg/managerliveness/scan_cache.go` builds its transcript index from directory listings alone (`pathsByBase`) and stats a transcript's mtime on first ask, so the 60 s tick no longer stats all 4,835 `.jsonl` files across 55 project directories (measured 2026-12-20: `indexTranscriptDir`→`mtime`→`os.Stat` was 0.84 s of a 1.19 s `ManagerLivenessJob.Run` in a 120 s daemon profile); `pkg/flagged_row_state.go` replaces the per-row `filepath.Glob(ProjectsDir/*/<sid>.jsonl)` in `changeTranscriptMtime` with a per-tick `projectTranscriptIndex` shared by every cwd-less row (0.45 s of a 1.45 s `FlaggedTick.Run` in the same profile). The verdict set is unchanged: a transcript present in two directories still resolves to the newest, a copy that cannot be stat'ed still answers `cannot tell`, and the index is still built once per invocation. Tests: `pkg/flagged_row_state_test.go` pins the per-tick index rebuild. Change set: `pkg/managerliveness/scan_cache.go`, `pkg/flagged_row_state.go`, `pkg/flagged_row_state_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 
