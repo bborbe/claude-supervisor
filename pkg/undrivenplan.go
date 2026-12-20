@@ -77,18 +77,22 @@ var UndrivenTalkThroughOptions = []string{"talk-through scheduled", "not now"}
 
 // UndrivenRow is one coverage row.
 type UndrivenRow struct {
-	Box               *string  `json:"box"`
-	Kind              string   `json:"kind"`
-	Order             *float64 `json:"order"`
-	Driving           string   `json:"driving"`
-	Proposal          string   `json:"proposal"`
-	Door              string   `json:"door"`
-	DoorReason        *string  `json:"door_reason"`
-	DupOf             string   `json:"dup_of"`
-	BlastRadius       string   `json:"blast_radius"`
-	Rollback          string   `json:"rollback"`
-	ManagerMeasurable bool     `json:"manager_measurable"`
-	Proof             string   `json:"proof"`
+	Box         *string  `json:"box"`
+	Kind        string   `json:"kind"`
+	Order       *float64 `json:"order"`
+	Driving     string   `json:"driving"`
+	Proposal    string   `json:"proposal"`
+	Door        string   `json:"door"`
+	DoorReason  *string  `json:"door_reason"`
+	DupOf       string   `json:"dup_of"`
+	BlastRadius string   `json:"blast_radius"`
+	Rollback    string   `json:"rollback"`
+	// ManagerMeasurable marks a box the manager establishes with one read-only command or
+	// vault read and ticks itself — the decision returns manager-ticks and never files it.
+	ManagerMeasurable bool `json:"manager_measurable"`
+	// Proof is the one read-only command or vault read the manager runs to establish the
+	// box; it is the manager-ticks decision's reason. Required when ManagerMeasurable.
+	Proof string `json:"proof"`
 }
 
 // UndrivenPending is one todo row already on disk.
