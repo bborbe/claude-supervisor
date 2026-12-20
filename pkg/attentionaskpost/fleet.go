@@ -62,7 +62,7 @@ func FleetState(ctx context.Context) string {
 
 // FleetManagerSID is the registered Fleet Manager session id, or "".
 //
-// Reads the registration `scripts/fleet-register.py` writes. Liveness is NOT checked
+// Reads the registration the fleet-register script writes. Liveness is NOT checked
 // here: a delivery failure is surfaced rather than swallowed.
 func FleetManagerSID() string {
 	directory := WorkerManagerDir()

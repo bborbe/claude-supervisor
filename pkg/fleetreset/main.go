@@ -54,7 +54,7 @@ type MainDeps struct {
 func Main(args Args, deps MainDeps) int {
 	if !args.DryRun && args.Confirm != ConfirmToken {
 		_, _ = fmt.Fprintf(deps.Out, "❌ fleet-reset: refusing to act without --confirm %s. "+
-			"Nothing was read and nothing was changed.\n", ConfirmToken)
+			"Nothing was changed. Run --dry-run first to see the plan.\n", ConfirmToken)
 		return 2
 	}
 	root := expandHome(args.Root)

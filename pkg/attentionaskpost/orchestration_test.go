@@ -19,7 +19,26 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpost"
+	"github.com/bborbe/claude-supervisor/pkg/decisionresolve"
 )
+
+// explodingDecisionClient fails the test if the wide-reach resolver is called:
+// an option-less card asks nothing, so the Python short-circuits before it.
+type explodingDecisionClient struct{}
+
+func (explodingDecisionClient) TaskRows(context.Context, string) ([]decisionresolve.TaskRow, error) {
+	panic("resolver must not be called for an option-less card")
+}
+
+func (explodingDecisionClient) TaskBody(context.Context, string, string) (string, error) {
+	panic("resolver must not be called for an option-less card")
+}
+
+func (explodingDecisionClient) Decisions(
+	context.Context, string,
+) ([]decisionresolve.DecisionRecord, error) {
+	panic("resolver must not be called for an option-less card")
+}
 
 var _ = ginkgo.Describe("PostQuestion", func() {
 	ginkgo.It("posts the body and returns the decoded item", func() {
@@ -124,6 +143,7 @@ var _ = ginkgo.Describe("orchestration parity fixtures", func() {
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:9")
 		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", ginkgo.GinkgoT().TempDir())
 
 		run := func(name string, args attentionaskpost.PostArgs) string {
 			var buf bytes.Buffer
@@ -151,6 +171,23 @@ var _ = ginkgo.Describe("orchestration parity fixtures", func() {
 		gomega.Expect(run("store-unreachable-ack", unreachable)).
 			To(gomega.ContainSubstring("FAILED: attention store unreachable at http://127.0.0.1:9"))
 		gomega.Expect(byName["store-unreachable-ack"].Stdout).To(gomega.ContainSubstring("FAILED: attention store unreachable"))
+	})
+})
+
+var _ = ginkgo.Describe("CmdPost wide-reach short-circuit", func() {
+	ginkgo.It("does not call the decision resolver for an option-less card", func() {
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:9")
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
+		ginkgo.GinkgoT().Setenv("CLAUDE_SESSIONS_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", ginkgo.GinkgoT().TempDir())
+		var buf bytes.Buffer
+		rc := attentionaskpost.CmdPost(context.Background(), attentionaskpost.PostArgs{
+			ProducerID: "fx-producer", DedupKey: "fx-k", Payload: "p", Mechanism: "ack",
+			DecisionClient: explodingDecisionClient{},
+		}, &buf)
+		gomega.Expect(rc).To(gomega.Equal(1))
+		gomega.Expect(buf.String()).To(gomega.ContainSubstring("FAILED: attention store unreachable"))
 	})
 })
 

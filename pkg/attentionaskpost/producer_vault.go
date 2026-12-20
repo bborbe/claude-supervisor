@@ -24,7 +24,7 @@ const dashlessUUIDLen = 32
 // `--vault` → the worker-manager registration's `vault` → the configured vault holding
 // one of `self_goals` → cwd.
 //
-// ⚠️ Never `SUPERVISOR_VAULTS_ROOT`: that is the parent of vaults, and `owner.py
+// ⚠️ Never `SUPERVISOR_VAULTS_ROOT`: that is the parent of vaults, and `owner
 // --keeper` joins `<vault>/24 Goals`, so the parent resolves nothing.
 func ResolveVault(producerID string, goals []string, explicit string) string {
 	if explicit != "" {

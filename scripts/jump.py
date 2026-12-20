@@ -50,6 +50,7 @@ def _load(name, filename):
 
 
 store_tls = _load("store_tls", "store-tls.py")
+dtach_sessions = _load("dtach_sessions", "dtach_sessions.py")
 
 WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
 WRAPPER_DEFAULT_BASE = "http://localhost:18090"
@@ -240,6 +241,11 @@ def pane_sessions(pmap):
     absent from the result is simply unidentifiable, which the caller treats as
     "no evidence", never as "mismatch".
 
+    A dtach-wrapped session's `claude` runs on the pty the dtach server allocated,
+    not on the pane's tty, so the tty join misses it; the dtach socket is the join
+    key there (claude pid -> parent dtach server argv -> socket; pane tty -> dtach
+    attach client argv -> socket).
+
     `None` when the `ps` failed — distinct from `{}`, which means the join ran and
     identified nothing. The caller's ownership filter fails open either way, but
     only `None` means the filter never ran, and it must say so: a filter that
@@ -256,22 +262,37 @@ def pane_sessions(pmap):
             continue
     if not sid_by_pid:
         return {}
-    try:
-        ps = subprocess.run(["ps", "-axo", "pid=,tty="],
-                            capture_output=True, text=True, timeout=5).stdout
-    except Exception:
+    snap = dtach_sessions.snapshot(run=subprocess.run)
+    if snap is None:
         return None
-    tty_by_pid = {}
-    for line in ps.splitlines():
-        parts = line.split()
-        if len(parts) == 2:
-            tty_by_pid[parts[0]] = parts[1]
-    sid_by_tty = {tty_by_pid[pid]: sid for pid, sid in sid_by_pid.items() if pid in tty_by_pid}
+    tty_by_pid = snap.tty_by_pid()
+    sid_by_tty = {}
+    for pid, sid in sid_by_pid.items():
+        try:
+            tty = tty_by_pid.get(int(pid))
+        except (TypeError, ValueError):
+            tty = None
+        if tty:
+            sid_by_tty[tty] = sid
+    sid_by_socket = {}
+    for pid, sid in sid_by_pid.items():
+        try:
+            socket = snap.socket_for_pid(int(pid))
+        except (TypeError, ValueError):
+            socket = None
+        if socket:
+            sid_by_socket[socket] = sid
     out = {}
     for pane, p in pmap.items():
         tty = (p.get("tty_name") or "").replace("/dev/", "")
-        if tty and tty in sid_by_tty:
+        if not tty:
+            continue
+        if tty in sid_by_tty:
             out[pane] = sid_by_tty[tty]
+            continue
+        socket = snap.socket_for_tty(tty)
+        if socket and socket in sid_by_socket:
+            out[pane] = sid_by_socket[socket]
     return out
 
 

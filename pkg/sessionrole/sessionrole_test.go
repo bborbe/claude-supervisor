@@ -74,4 +74,20 @@ var _ = ginkgo.Describe("session-role", func() {
 		dead := sessionrole.NewReader(sessionrole.Options{StoreURL: "http://127.0.0.1:1", ObsidianDir: root})
 		gomega.Expect(dead.ResolveProducerKind(context.Background(), "22222222-2222-3333-4444-555555555555", "session")).To(gomega.Equal("session"))
 	})
+
+	ginkgo.It("sends the configured headers on the ledger request", func() {
+		var gotAuth string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"role":"manager"}`))
+		}))
+		defer server.Close()
+		reader := sessionrole.NewReader(sessionrole.Options{
+			StoreURL: server.URL, ObsidianDir: ginkgo.GinkgoT().TempDir(),
+			Headers: map[string]string{"Authorization": "Bearer tok"},
+		})
+		gomega.Expect(reader.ResolveProducerKind(context.Background(), managerSID, "session")).
+			To(gomega.Equal("manager"))
+		gomega.Expect(gotAuth).To(gomega.Equal("Bearer tok"))
+	})
 })

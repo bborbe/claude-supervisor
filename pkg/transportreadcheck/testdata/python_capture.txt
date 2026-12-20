@@ -1,0 +1,34 @@
+== three-state captures — <tree>
+  wnm.wezterm_panes
+    broken        -> None
+    healthy-empty -> {}
+  wnm.live_pane_ids
+    broken        -> None
+    healthy-empty -> set()
+  jmp.wezterm_panes
+    broken        -> None
+    healthy-empty -> {}
+  jmp.pane_sessions
+    broken        -> None
+    healthy-empty -> {}
+  fs.live_processes
+    broken        -> None
+    healthy-empty -> (0, set())
+  sp.gate_processes
+    broken        -> None
+    healthy-empty -> []
+  ng.panes
+    broken        -> 'absent'
+    healthy-empty -> 'absent'
+  rw.panes
+    broken        -> None
+    healthy-empty -> []
+  rih.watchers
+    broken        -> None
+    healthy-empty -> ['[]']
+  rih.process_start
+    broken        -> None
+    healthy-empty -> '[]'
+  rw.parent_pid
+    broken        -> None
+    healthy-empty -> 0
