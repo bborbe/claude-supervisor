@@ -127,7 +127,12 @@ func runAttentionAskPost(argv []string) int {
 		// argparse cases are exit-code-only parity for exactly this reason.
 		return attentionAskPostExitRefused
 	}
-	if *values.dedupKey == "" || *values.payload == "" {
+	// argparse `required=True` checks flag PRESENCE, not emptiness: `--dedup-key ""`
+	// is accepted by the Python, a missing flag is not. A stray positional is an
+	// argparse "unrecognized arguments" error.
+	seen := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { seen[f.Name] = true })
+	if !seen["dedup-key"] || !seen["payload"] || flags.NArg() != 0 {
 		return attentionAskPostExitRefused
 	}
 	if !attentionAskMechanisms[*values.mechanism] {
@@ -157,6 +162,6 @@ func runAttentionAskPost(argv []string) int {
 		ManagerDeclined: *values.managerDeclined,
 		SessionID:       os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		DecisionClient:  newDecisionVaultClient(),
-		Now:             time.Now(),
+		Now:             time.Now().UTC(),
 	}, os.Stdout)
 }

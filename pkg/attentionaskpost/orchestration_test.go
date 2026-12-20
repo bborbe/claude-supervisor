@@ -143,6 +143,7 @@ var _ = ginkgo.Describe("orchestration parity fixtures", func() {
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:9")
 		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", ginkgo.GinkgoT().TempDir())
 
 		run := func(name string, args attentionaskpost.PostArgs) string {
 			var buf bytes.Buffer
@@ -179,6 +180,7 @@ var _ = ginkgo.Describe("CmdPost wide-reach short-circuit", func() {
 		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
 		ginkgo.GinkgoT().Setenv("CLAUDE_SESSIONS_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", ginkgo.GinkgoT().TempDir())
 		var buf bytes.Buffer
 		rc := attentionaskpost.CmdPost(context.Background(), attentionaskpost.PostArgs{
 			ProducerID: "fx-producer", DedupKey: "fx-k", Payload: "p", Mechanism: "ack",

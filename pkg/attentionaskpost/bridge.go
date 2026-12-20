@@ -7,6 +7,7 @@ package attentionaskpost
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync"
 	"time"
 
@@ -40,7 +41,10 @@ var (
 // present.
 func SessionRole() *sessionrole.Reader {
 	sessionRoleOnce.Do(func() {
-		sessionRoleReader = sessionrole.NewReader(sessionrole.Options{})
+		sessionRoleReader = sessionrole.NewReader(sessionrole.Options{
+			Headers:   Headers(nil),
+			TLSConfig: TLSConfigFor(os.Getenv("SSL_CERT_FILE"), ""),
+		})
 	})
 	return sessionRoleReader
 }
@@ -62,9 +66,6 @@ func SelfGoalsWith(ctx context.Context, producerID string, opts sessionscope.Opt
 		Probes: opts.Probes, Ownership: opts.Ownership, VaultsRoot: opts.VaultsRoot,
 		VaultAPI: opts.VaultAPI, Vaults: opts.VaultLister,
 	})
-	if scope == nil {
-		return []string{}
-	}
 	return filterSelfGoals(scope.SelfGoals)
 }
 

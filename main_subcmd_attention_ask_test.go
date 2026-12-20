@@ -155,6 +155,7 @@ var _ = ginkgo.Describe("attention-ask subcommand", func() {
 		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TOKEN", "tok")
 		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
 		ginkgo.GinkgoT().Setenv("CLAUDE_SESSIONS_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", ginkgo.GinkgoT().TempDir())
 		ginkgo.GinkgoT().Setenv("CLAUDE_CODE_SESSION_ID", "")
 		expiresAt := time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
 		stdout, stderr, code := captureAttentionAsk(func() int {
@@ -173,5 +174,33 @@ var _ = ginkgo.Describe("attention-ask subcommand", func() {
 		gomega.Expect(gotAuth).To(gomega.Equal("Bearer tok"))
 		gomega.Expect(gotBody["producer_id"]).To(gomega.Equal("fx-producer"))
 		gomega.Expect(gotBody["answer_mechanism"]).To(gomega.Equal("ack"))
+	})
+
+	ginkgo.It("matches argparse presence and stray-argument rules", func() {
+		// argparse `required=True` checks flag PRESENCE: an empty --dedup-key is
+		// accepted and reaches the store (dead here → exit 1), while a missing flag
+		// exits 2; a stray positional is an "unrecognized arguments" error (exit 2).
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", "http://127.0.0.1:9")
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_TIMEOUT", "1")
+		ginkgo.GinkgoT().Setenv("ATTENTION_STATE_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("CLAUDE_SESSIONS_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("OBSIDIAN_DIR", ginkgo.GinkgoT().TempDir())
+		ginkgo.GinkgoT().Setenv("CLAUDE_CODE_SESSION_ID", "")
+		_, _, emptyKey := captureAttentionAsk(func() int {
+			return runAttentionAsk([]string{
+				"post", "--dedup-key", "", "--payload", "p", "--producer-id", "fx-producer",
+			})
+		})
+		gomega.Expect(emptyKey).To(gomega.Equal(1))
+		_, _, missingPayload := captureAttentionAsk(func() int {
+			return runAttentionAsk([]string{"post", "--dedup-key", "k"})
+		})
+		gomega.Expect(missingPayload).To(gomega.Equal(2))
+		_, _, stray := captureAttentionAsk(func() int {
+			return runAttentionAsk([]string{
+				"post", "--dedup-key", "k", "--payload", "p", "--producer-id", "fx-producer", "extra",
+			})
+		})
+		gomega.Expect(stray).To(gomega.Equal(2))
 	})
 })

@@ -268,7 +268,7 @@ func PostAndReport(
 	out io.Writer,
 ) int {
 	if args.Now.IsZero() {
-		args.Now = time.Now()
+		args.Now = time.Now().UTC()
 	}
 	expiresAt, err := ExpiresAtOrDefault(args.ExpiresAt, args.Now)
 	if err != nil {

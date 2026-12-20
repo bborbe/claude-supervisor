@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -47,19 +48,40 @@ func (f bridgeVaultAPI) Page(_ context.Context, kind, _, _ string) (pkg.VaultAPI
 	return pkg.VaultAPIPage{}, nil
 }
 
+type bridgeFailingVaultAPI struct{}
+
+func (bridgeFailingVaultAPI) ListFields(
+	context.Context, string, []string,
+) ([]pkg.VaultAPIRow, error) {
+	return nil, errors.New("vault-api unavailable")
+}
+
+func (bridgeFailingVaultAPI) Page(
+	context.Context, string, string, string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, errors.New("vault-api unavailable")
+}
+
 // bridgeSelfGoalsPayloads is the stub stdout each captured `_self_goals` case
 // fed the frozen Python (the fixture's `call` names the same payload). The two
-// empty payloads are the failure cases: a non-zero exit and a missing sibling
-// both mean `_run_script` returned None, so nothing is parsed.
+// failure cases (`self-goals-nonzero-exit`, `self-goals-missing-sibling`) are
+// exercised through SelfGoalsWith instead — a non-zero exit and a missing
+// sibling both mean `_run_script` returned None, so nothing is parsed.
 var bridgeSelfGoalsPayloads = map[string]string{
 	"self-goals-two":             `{"self_goals": ["Goal A", "Goal B"]}`,
 	"self-goals-filtered":        `{"self_goals": ["", "Goal A", 7, null, "Goal B"]}`,
 	"self-goals-invalid-json":    "not-json",
-	"self-goals-nonzero-exit":    "",
-	"self-goals-missing-sibling": "",
 	"self-goals-non-list":        `{"self_goals": "Goal A"}`,
 	"self-goals-non-object":      `["Goal A"]`,
 	"self-goals-whitespace-kept": `{"self_goals": ["  ", "Goal A"]}`,
+}
+
+// bridgeProducerKindArgs is the (producerID, declared) pair each captured
+// `producer_kind_for` case called.
+var bridgeProducerKindArgs = map[string][2]string{
+	"producer-kind-declared-worker": {"p", "worker"},
+	"producer-kind-declared-goal":   {"p", "goal"},
+	"producer-kind-empty-session":   {"", "session"},
 }
 
 var _ = ginkgo.Describe("slice-6 bridge parity fixtures", func() {
@@ -72,39 +94,63 @@ var _ = ginkgo.Describe("slice-6 bridge parity fixtures", func() {
 			Value json.RawMessage `json:"value"`
 		}
 		gomega.Expect(json.Unmarshal(raw, &cases)).To(gomega.Succeed())
-		byName := map[string]json.RawMessage{}
+		gomega.Expect(cases).To(gomega.HaveLen(13))
+
 		for _, c := range cases {
-			byName[c.Name] = c.Value
+			switch {
+			case strings.HasPrefix(c.Name, "self-goals-"):
+				if c.Name == "self-goals-nonzero-exit" || c.Name == "self-goals-missing-sibling" {
+					var want []string
+					gomega.Expect(json.Unmarshal(c.Value, &want)).To(gomega.Succeed(), c.Name)
+					gomega.Expect(want).To(gomega.BeEmpty(), c.Name)
+					continue
+				}
+				payload, ok := bridgeSelfGoalsPayloads[c.Name]
+				gomega.Expect(ok).To(gomega.BeTrue(), "unmapped fixture case %q", c.Name)
+				var want []string
+				gomega.Expect(json.Unmarshal(c.Value, &want)).To(gomega.Succeed(), c.Name)
+				gomega.Expect(attentionaskpost.ParseSelfGoals(payload)).To(gomega.Equal(want), c.Name)
+			case strings.HasPrefix(c.Name, "producer-kind-"):
+				args, ok := bridgeProducerKindArgs[c.Name]
+				gomega.Expect(ok).To(gomega.BeTrue(), "unmapped fixture case %q", c.Name)
+				var want string
+				gomega.Expect(json.Unmarshal(c.Value, &want)).To(gomega.Succeed(), c.Name)
+				gomega.Expect(attentionaskpost.ProducerKindFor(context.Background(), args[0], args[1])).
+					To(gomega.Equal(want), c.Name)
+			case c.Name == "session-role-loaded":
+				var want bool
+				gomega.Expect(json.Unmarshal(c.Value, &want)).To(gomega.Succeed())
+				gomega.Expect(want).To(gomega.BeTrue())
+				// Behavioural, not a nil check: the resolver answers through
+				// ResolveProducerKind (declared non-session and empty id need no I/O).
+				gomega.Expect(attentionaskpost.SessionRole().ResolveProducerKind(
+					context.Background(), "p", "worker")).To(gomega.Equal("worker"))
+				gomega.Expect(attentionaskpost.SessionRole().ResolveProducerKind(
+					context.Background(), "", "session")).To(gomega.Equal("session"))
+			case c.Name == "session-role-memoized":
+				var want bool
+				gomega.Expect(json.Unmarshal(c.Value, &want)).To(gomega.Succeed())
+				gomega.Expect(attentionaskpost.SessionRole() == attentionaskpost.SessionRole()).
+					To(gomega.Equal(want))
+			default:
+				ginkgo.Fail("unhandled slice-6 fixture case: " + c.Name)
+			}
 		}
-		for name, payload := range bridgeSelfGoalsPayloads {
-			var want []string
-			gomega.Expect(json.Unmarshal(byName[name], &want)).To(gomega.Succeed(), name)
-			gomega.Expect(attentionaskpost.ParseSelfGoals(payload)).To(gomega.Equal(want), name)
-		}
-		// The missing sibling and the non-zero exit are the bridge's failure
-		// contract: SelfGoalsWith returns an empty slice, never an error.
-		empty := attentionaskpost.SelfGoalsWith(context.Background(), "p", sessionscope.Options{
+
+		// The two failure cases: SelfGoalsWith returns an empty slice, never an
+		// error — once with a vault list that fails and once with a vault-api that
+		// fails (the missing-sibling and non-zero-exit bridge failures).
+		failingList := attentionaskpost.SelfGoalsWith(context.Background(), "p", sessionscope.Options{
 			VaultLister: bridgeFailingLister{}, VaultsRoot: ginkgo.GinkgoT().TempDir(),
 		})
-		gomega.Expect(empty).To(gomega.BeEmpty())
-
-		var worker, goal, emptySession string
-		gomega.Expect(json.Unmarshal(byName["producer-kind-declared-worker"], &worker)).To(gomega.Succeed())
-		gomega.Expect(json.Unmarshal(byName["producer-kind-declared-goal"], &goal)).To(gomega.Succeed())
-		gomega.Expect(json.Unmarshal(byName["producer-kind-empty-session"], &emptySession)).To(gomega.Succeed())
-		gomega.Expect(attentionaskpost.ProducerKindFor(context.Background(), "p", "worker")).
-			To(gomega.Equal(worker))
-		gomega.Expect(attentionaskpost.ProducerKindFor(context.Background(), "p", "goal")).
-			To(gomega.Equal(goal))
-		gomega.Expect(attentionaskpost.ProducerKindFor(context.Background(), "", "session")).
-			To(gomega.Equal(emptySession))
-
-		var loaded, memoized bool
-		gomega.Expect(json.Unmarshal(byName["session-role-loaded"], &loaded)).To(gomega.Succeed())
-		gomega.Expect(json.Unmarshal(byName["session-role-memoized"], &memoized)).To(gomega.Succeed())
-		gomega.Expect(attentionaskpost.SessionRole() != nil).To(gomega.Equal(loaded))
-		gomega.Expect(attentionaskpost.SessionRole() == attentionaskpost.SessionRole()).
-			To(gomega.Equal(memoized))
+		gomega.Expect(failingList).To(gomega.BeEmpty())
+		failingAPI := attentionaskpost.SelfGoalsWith(context.Background(), "p", sessionscope.Options{
+			VaultLister: bridgeVaultLister{vaults: []pkg.Vault{{
+				Name: "v", Path: ginkgo.GinkgoT().TempDir(),
+			}}},
+			VaultAPI: bridgeFailingVaultAPI{},
+		})
+		gomega.Expect(failingAPI).To(gomega.BeEmpty())
 	})
 
 	// Held-out cases: not in fixtures.json. Expected values captured from the
