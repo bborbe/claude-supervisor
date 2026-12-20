@@ -4,9 +4,9 @@
 
 // Package podattention renders and judges an attention-store item.
 //
-// This is the first slice of `scripts/pod-attention.py`: the answer and verdict
-// shaping, which is pure. The store client, the TTL handling and the two commands
-// (`ask`, `gate`) follow in their own slice, so the `.py` stays until they land.
+// Ported from the pod-attention Python script: the answer and verdict shaping,
+// which is pure. The store client, the TTL handling and the two commands (`ask`,
+// `gate`) live in the rest of this package.
 package podattention
 
 import (

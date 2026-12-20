@@ -312,12 +312,12 @@ func findTasksDir(vault, override string) (string, error) {
 }
 
 // linkedPage is one linked task as the repair-target scan reads it: the page's
-// body, its frontmatter map, and its filed date.
+// body, its frontmatter wikilink targets, and its filed date.
 type linkedPage struct {
-	stem        string
-	body        string
-	frontmatter map[string]any
-	created     string
+	stem    string
+	body    string
+	links   []string
+	created string
 }
 
 func repairTargets(pages []linkedPage) map[string]string {
@@ -334,8 +334,8 @@ func repairTargets(pages []linkedPage) map[string]string {
 		for _, m := range wikilinkRE.FindAllStringSubmatch(page.body, -1) {
 			add(LinkName(m[1]))
 		}
-		for _, m := range wikilinkRE.FindAllStringSubmatch(fmt.Sprint(page.frontmatter), -1) {
-			add(LinkName(m[1]))
+		for _, link := range page.links {
+			add(LinkName(link))
 		}
 	}
 	return out
@@ -467,7 +467,7 @@ func sweep(
 		} else if created >= since {
 			filed++
 		}
-		pages = append(pages, linkedPage{stem: stem, body: page.Body, frontmatter: page.Frontmatter, created: created})
+		pages = append(pages, linkedPage{stem: stem, body: page.Body, links: page.WikilinkTargets(), created: created})
 	}
 	if len(flags) == 0 {
 		return nil, nil, nil, nil, &SweepError{

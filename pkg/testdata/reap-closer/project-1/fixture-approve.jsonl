@@ -1,0 +1,1 @@
+{"type": "assistant", "timestamp": "2026-12-13T10:15:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "👤 You: approve: gh pr merge 42 --merge"}]}}
