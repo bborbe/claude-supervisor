@@ -49,8 +49,12 @@ re-introducing this exact failure. The evidence is the child's next event, and n
 ## The request-id join (2026-11-29)
 
 A card's `request_id` is the only per-request identity the store carries, and `deliver` now reads
-it. A card naming a gate other than the producer's current park is refused, recorded as a `failed`
-attempt with a `…:park-gone` carrier, and dropped rather than re-watched. Before this the join was
+it. A card naming a gate other than the producer's current park is refused, recorded as a terminal
+attempt with a `…:park-gone` carrier, and dropped rather than re-watched: `expired` for a card the
+wrapper never settled (the answer did not reach the worker), `delivered` with `target_session` =
+the asking session for a card the wrapper already settled through `answer_permission`
+(`answered_by: supervisor` — the answer reached the worker, so the arm's re-read of the closed
+card is not a loss). Before this the join was
 by producer alone, so an answer for an earlier park could settle a later one — the same class of
 "recorded but not the answer that was meant". A card with no `request_id` (one that predates the
 route) keeps the freshness join (`stale` plus the tool name).

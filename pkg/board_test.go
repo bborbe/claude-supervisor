@@ -276,6 +276,49 @@ var _ = ginkgo.Describe("board delivery", func() {
 				"answer names gate req-old but the current park is req-1"))
 		})
 
+		ginkgo.It("records delivered for a park-gone card the wrapper already settled through answer_permission", func() {
+			// answer_permission settled the park in-process (the answer reached the
+			// worker) and closeSettledCard wrote answered_by: supervisor. The board
+			// arm re-reads the closed card while the session is on a newer park —
+			// recording park-gone/expired here counted a delivered answer as a
+			// live-asker loss.
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("mgr-1")
+			item.AnsweredBy = "supervisor"
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
+			gomega.Expect(store.reasons).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("still records expired for a park-gone card the wrapper never settled", func() {
+			// The never-delivered direction: a board answer whose park is gone and
+			// which the wrapper never settled stays a loss. Only a card the wrapper
+			// itself settled (answered_by: supervisor) records delivered.
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.AnsweredBy = "attention-board"
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
+		})
+
 		ginkgo.It("settles a card that names the current gate", func() {
 			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
 			item := permissionItem("")
@@ -310,6 +353,26 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
 			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
+		})
+
+		ginkgo.It("records delivered for an exited owner's park-gone card the wrapper already settled", func() {
+			// Same resolved-gate direction on the no-park branch: the wrapper settled
+			// the park through answer_permission, so the exited owner's gone park is
+			// not a delivery loss.
+			supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp", State: StateExited}}}
+			item := permissionItem("mgr-1")
+			item.AnsweredBy = "supervisor"
+			item.RequestID = "req-1"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
 		})
 
 		ginkgo.It("records NO park-gone attempt for a LIVE owner that holds no park right now", func() {
