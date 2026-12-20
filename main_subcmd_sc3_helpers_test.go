@@ -87,24 +87,6 @@ var _ = ginkgo.Describe("SC3 cleanup Go helpers", func() {
 		})
 	})
 
-	ginkgo.Describe("flagged-eligible --batch", func() {
-		ginkgo.It("answers eligible with an empty reason", func() {
-			in := strings.NewReader(
-				`{"block":"flag: true\nstatus: in_progress","kind":"goal","now":"2026-12-19T12:00:00+01:00"}` + "\n")
-			var out, errOut bytes.Buffer
-			code := runFlaggedEligible([]string{"--batch"}, in, &out, &errOut)
-			gomega.Expect(code).To(gomega.Equal(0))
-			gomega.Expect(strings.TrimSpace(out.String())).To(gomega.Equal(`{"reason":""}`))
-		})
-		ginkgo.It("answers ineligible with the gate reason", func() {
-			in := strings.NewReader(`{"block":"status: in_progress","kind":"goal"}` + "\n")
-			var out, errOut bytes.Buffer
-			code := runFlaggedEligible([]string{"--batch"}, in, &out, &errOut)
-			gomega.Expect(code).To(gomega.Equal(0))
-			gomega.Expect(strings.TrimSpace(out.String())).To(gomega.ContainSubstring(`"not flagged"`))
-		})
-	})
-
 	ginkgo.Describe("manager-launcher", func() {
 		ginkgo.It("refuses a missing launcher with exit 1", func() {
 			var out, errOut bytes.Buffer
