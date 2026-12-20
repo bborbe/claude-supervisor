@@ -435,6 +435,23 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(*page.Running).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("decodes the frontmatter wikilink targets from the typed wikilink_targets field", func() {
+		serve(http.StatusOK, `{"frontmatter":{"goals":["[[A]]","[[B]]"]},
+			"body":"Body\n","wikilink_targets":["A","B"]}`)
+
+		page, err := client.Page(ctx, "task", "abc", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.WikilinkTargets()).To(gomega.Equal([]string{"A", "B"}))
+	})
+
+	ginkgo.It("returns zero wikilink targets when the response carries no typed field", func() {
+		serve(http.StatusOK, `{"frontmatter":{"goals":["[[X]]"]},"body":"Body\n"}`)
+
+		page, err := client.Page(ctx, "task", "abc", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.WikilinkTargets()).To(gomega.Equal([]string{}))
+	})
+
 	ginkgo.It("reads running spelled as a string or number without failing the page", func() {
 		for body, want := range map[string]bool{
 			`{"frontmatter":{"running":"false"},"body":"Body\n"}`: false,
