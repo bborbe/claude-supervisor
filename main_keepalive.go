@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -398,15 +399,17 @@ func newKeepaliveProcedures(
 	// vault once; keepaliveVaultAPI itself remains only for the due-park index's
 	// all-vaults ListAll, which is a different read.
 	parkNudgeAnchor := pkg.NewVaultAPIAnchoredTaskResolver(rowCache, vaultNames)
+	holdDeps := sessionholds.DefaultDeps()
 	return []pkg.KeepaliveProcedure{
-		// The tick's own reading of the hold store: it acts on nothing, and exists so
-		// the port has a line that can prove it is wired. A hold gates the other
-		// procedures, so on a quiet tick the store was otherwise never read and
-		// `result=none` from this procedure is the healthy state.
+		// The tick's own reading of the hold store: it probes the store, then
+		// auto-releases holds on sessions whose anchored task is terminal or whose
+		// session is gone from the registry. On a quiet tick it reports `result=none`.
 		&pkg.SessionHoldsProcedure{
 			Probe: func(ctx context.Context) error {
-				return sessionholds.Probe(ctx, sessionholds.DefaultDeps())
+				return sessionholds.Probe(ctx, holdDeps)
 			},
+			AutoRelease: newSessionHoldAutoRelease(filtered, rowCache, holdDeps, logf),
+			Logf:        func(format string, args ...any) { log.Printf(format, args...) },
 		},
 		&pkg.LapsedManagerProcedure{
 			Action:  "lapsed-topic-manager",
@@ -480,6 +483,81 @@ func newKeepaliveProcedures(
 			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), rowCache, filtered),
 		},
 	}
+}
+
+// newSessionHoldAutoRelease builds the keepalive tick's auto-release sweep.
+//
+// It reads the registry's live sessions and the task rows of every filtered
+// vault once per run, then releases only the holds the classifier accepts. A
+// vault-api failure skips the sweep and keeps every hold (fail closed) without
+// erroring the tick; a registry failure keeps the unknown-session rule off and
+// still releases only holds whose anchored task is known terminal.
+func newSessionHoldAutoRelease(
+	filtered []pkg.Vault,
+	rowCache *keepaliveRowCache,
+	deps sessionholds.Deps,
+	logf func(string),
+) func(ctx context.Context) ([]sessionholds.Released, error) {
+	return func(ctx context.Context) ([]sessionholds.Released, error) {
+		live, err := sessionholds.LiveSessions(ctx, deps)
+		if err != nil {
+			logf(fmt.Sprintf(
+				"session-holds: auto-release registry read failed (keeping unknown-session holds): %v",
+				err,
+			))
+			live = nil
+		}
+		statuses, err := sessionTaskStatuses(ctx, filtered, rowCache)
+		if err != nil {
+			logf(fmt.Sprintf(
+				"session-holds: auto-release skipped (vault-api unavailable, keeping all holds): %v",
+				err,
+			))
+			return nil, nil
+		}
+		return sessionholds.AutoRelease(ctx, deps, func(sessionID string) (bool, string) {
+			decision := sessionholds.ClassifyHold(sessionID, live, statuses)
+			return decision.Release, decision.Reason
+		})
+	}
+}
+
+// sessionTaskStatuses maps every task's recorded claude_session_id to its
+// status, reading each filtered vault's task rows through the tick's shared row
+// cache. A non-terminal row wins over a terminal one when two tasks claim the
+// same session id, so the sweep fails closed and keeps the hold.
+func sessionTaskStatuses(
+	ctx context.Context,
+	filtered []pkg.Vault,
+	rowCache *keepaliveRowCache,
+) (map[string]string, error) {
+	if rowCache == nil {
+		return nil, errors.New(ctx, "keepalive row cache is nil")
+	}
+	statuses := map[string]string{}
+	seenVault := map[string]bool{}
+	for _, v := range filtered {
+		name := vaultNameOf(v.Name, v.Path)
+		if name == "" || seenVault[name] {
+			continue
+		}
+		seenVault[name] = true
+		rows, err := rowCache.ListVault(ctx, "task", name)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "list task rows for vault %s failed", name)
+		}
+		for _, row := range rows {
+			if row.SessionID == "" {
+				continue
+			}
+			if existing, present := statuses[row.SessionID]; present &&
+				!sessionholds.IsTerminalTaskStatus(existing) {
+				continue
+			}
+			statuses[row.SessionID] = row.Status
+		}
+	}
+	return statuses, nil
 }
 
 // newPaneResolver resolves a session id to its pane via the registry pid.

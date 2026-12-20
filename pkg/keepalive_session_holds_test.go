@@ -6,10 +6,13 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // The row's verification reads the tick's own line, so the line shape and its
@@ -48,5 +51,61 @@ var _ = ginkgo.Describe("SessionHoldsProcedure", func() {
 		}
 		job.TickAndLog(ctx)
 		gomega.Expect(lines[0]).To(gomega.HavePrefix("job=keepalive action=session-holds result=error"))
+	})
+
+	ginkgo.It("auto-releases and logs one line per released session", func() {
+		lines := []string{}
+		procedure := &SessionHoldsProcedure{
+			Probe: func(context.Context) error { return nil },
+			AutoRelease: func(context.Context) ([]sessionholds.Released, error) {
+				return []sessionholds.Released{
+					{SessionID: "aaa", Reason: "auto-release: task completed"},
+					{SessionID: "bbb", Reason: "auto-release: session gone from registry"},
+				}, nil
+			},
+			Logf: func(format string, args ...any) {
+				lines = append(lines, fmt.Sprintf(format, args...))
+			},
+		}
+		effect, err := procedure.Run(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultReleased,
+			SessionID: "aaa",
+			Reason:    "auto-release: task completed",
+			Count:     2,
+		}))
+		gomega.Expect(lines).To(gomega.Equal([]string{
+			"session-holds: auto-released id=aaa reason=auto-release: task completed",
+			"session-holds: auto-released id=bbb reason=auto-release: session gone from registry",
+		}))
+	})
+
+	ginkgo.It("reports none when the sweep releases nothing", func() {
+		lines := []string{}
+		procedure := &SessionHoldsProcedure{
+			Probe: func(context.Context) error { return nil },
+			AutoRelease: func(context.Context) ([]sessionholds.Released, error) {
+				return nil, nil
+			},
+			Logf: func(format string, args ...any) {
+				lines = append(lines, fmt.Sprintf(format, args...))
+			},
+		}
+		effect, err := procedure.Run(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultNone))
+		gomega.Expect(lines).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reports an auto-release failure as an error", func() {
+		procedure := &SessionHoldsProcedure{
+			Probe: func(context.Context) error { return nil },
+			AutoRelease: func(context.Context) ([]sessionholds.Released, error) {
+				return nil, os.ErrPermission
+			},
+		}
+		_, err := procedure.Run(ctx)
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
