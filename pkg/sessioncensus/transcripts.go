@@ -201,6 +201,9 @@ func ScanTranscriptEvidence(
 			continue
 		}
 		for _, file := range files {
+			if ctx.Err() != nil {
+				return TranscriptEvidenceSnapshot{unusable: true}
+			}
 			snapshot.byName[file.Name] = append(snapshot.byName[file.Name], file.Path)
 		}
 	}

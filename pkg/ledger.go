@@ -241,6 +241,7 @@ func (c *ledgerClient) Lookup(ctx context.Context, sessionID string) (*LedgerRow
 		return nil, errors.Wrapf(ctx, err, "ledger lookup for %q failed", sessionID)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	log.Printf("[ledger] lookup session=%s status=%d", sessionID, resp.StatusCode)
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil
 	}

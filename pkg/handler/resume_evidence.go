@@ -75,6 +75,10 @@ func gatherResumeEvidence(
 	batch.ledger = extras.Ledger
 	out := make(map[string]resumeEvidence, len(ids))
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			// A client that has gone gets no partial evidence map.
+			return nil
+		}
 		out[id] = batch.evidenceFor(ctx, id)
 	}
 	return out
@@ -118,6 +122,10 @@ func (b *resumeEvidenceBatch) gatherRegistry(ctx context.Context, registry pkg.S
 		return
 	}
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			b.registryErr = true
+			return
+		}
 		b.registryKnown[entry.SessionID] = struct{}{}
 	}
 	live, err := registry.Live(ctx)
@@ -126,6 +134,10 @@ func (b *resumeEvidenceBatch) gatherRegistry(ctx context.Context, registry pkg.S
 		return
 	}
 	for _, entry := range live {
+		if ctx.Err() != nil {
+			b.registryErr = true
+			return
+		}
 		b.registryLive[entry.SessionID] = struct{}{}
 	}
 }
@@ -141,6 +153,10 @@ func (b *resumeEvidenceBatch) gatherChildren(ctx context.Context, supervisor pkg
 		return
 	}
 	for _, session := range sessions {
+		if ctx.Err() != nil {
+			b.childErr = true
+			return
+		}
 		b.children[session.ID] = session.ExitCode == nil
 	}
 }
