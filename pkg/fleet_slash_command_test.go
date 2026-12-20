@@ -64,6 +64,18 @@ var _ = ginkgo.Describe("isAllowedSlashCommand", func() {
 		ginkgo.Entry("a model name with a colon and a dot", "/model provider:model-4.1"),
 		ginkgo.Entry("a router provider,model name", "/model deepseek,deepseek-v4-pro"),
 		ginkgo.Entry("a provider/model name", "/model openrouter/some-model"),
+		ginkgo.Entry("color red", "/color red"),
+		ginkgo.Entry("color blue", "/color blue"),
+		ginkgo.Entry("color green", "/color green"),
+		ginkgo.Entry("color yellow", "/color yellow"),
+		ginkgo.Entry("color purple", "/color purple"),
+		ginkgo.Entry("color orange", "/color orange"),
+		ginkgo.Entry("color pink", "/color pink"),
+		ginkgo.Entry("color cyan", "/color cyan"),
+		ginkgo.Entry("color default", "/color default"),
+		ginkgo.Entry("rename a single word", "/rename my-session"),
+		ginkgo.Entry("rename with internal spaces", "/rename Fix the Build"),
+		ginkgo.Entry("rename with punctuation", "/rename Fix: build & test (2026-12-20)"),
 	)
 
 	// The argument is a bare name token, so the line written into a pane can only
@@ -109,6 +121,29 @@ var _ = ginkgo.Describe("isAllowedSlashCommand", func() {
 		ginkgo.Entry("model with an at sign", "/model some-model@20261201"),
 		ginkgo.Entry("effort with a double space", "/effort  low"),
 		ginkgo.Entry("effort with a tab separator", "/effort\tlow"),
+		ginkgo.Entry("color with no value", "/color"),
+		ginkgo.Entry("color with a trailing space", "/color "),
+		ginkgo.Entry("a colour the harness does not list", "/color bogus"),
+		ginkgo.Entry("an uppercase colour", "/color RED"),
+		ginkgo.Entry("color with a second word", "/color red extra"),
+		ginkgo.Entry("color with a trailing newline", "/color red\n/exit"),
+		ginkgo.Entry("color with a carriage return", "/color red\r/exit"),
+		ginkgo.Entry("color with a control character", "/color red\x07"),
+		ginkgo.Entry("color with an escape sequence", "/color red\x1b[2J"),
+		ginkgo.Entry("color with a double space", "/color  red"),
+		ginkgo.Entry("color with a tab separator", "/color\tred"),
+		ginkgo.Entry("color with a leading space", " /color red"),
+		ginkgo.Entry("rename with no name", "/rename"),
+		ginkgo.Entry("rename with a trailing space", "/rename "),
+		ginkgo.Entry("rename with a leading space", "/rename  Fix"),
+		ginkgo.Entry("rename with a trailing space in the name", "/rename Fix "),
+		ginkgo.Entry("rename with a trailing newline", "/rename Fix\nthe Build"),
+		ginkgo.Entry("rename with a carriage return", "/rename Fix\r/exit"),
+		ginkgo.Entry("rename with a control character", "/rename Fix\x07"),
+		ginkgo.Entry("rename with an escape sequence", "/rename Fix\x1b[2J"),
+		ginkgo.Entry("rename with a tab separator", "/rename\tFix"),
+		ginkgo.Entry("rename with an at sign", "/rename Fix@home"),
+		ginkgo.Entry("rename with an at sign mid-name", "/rename Fix @home"),
 		ginkgo.Entry("clear", "/clear"),
 		ginkgo.Entry("exit", "/exit"),
 		ginkgo.Entry("an argument appended to a fixed command", "/compact now"),
@@ -162,11 +197,15 @@ var _ = ginkgo.Describe("RunFleetCommand", func() {
 		},
 		ginkgo.Entry("effort, no list", "/effort high", nil),
 		ginkgo.Entry("model, no list", "/model opus", nil),
+		ginkgo.Entry("color, no list", "/color cyan", nil),
+		ginkgo.Entry("rename, no list", "/rename New Name", nil),
 		ginkgo.Entry("effort, an empty list", "/effort high", []string{}),
+		ginkgo.Entry("color, an empty list", "/color cyan", []string{}),
 		// liveSessions drops blank ids, so a list of them would otherwise widen to
 		// every live session.
 		ginkgo.Entry("effort, one empty id", "/effort high", []string{""}),
 		ginkgo.Entry("model, one blank id", "/model opus", []string{" "}),
+		ginkgo.Entry("rename, one blank id", "/rename New Name", []string{" "}),
 	)
 
 	ginkgo.DescribeTable(
@@ -189,6 +228,8 @@ var _ = ginkgo.Describe("RunFleetCommand", func() {
 		},
 		ginkgo.Entry("effort", "/effort high"),
 		ginkgo.Entry("model", "/model opus"),
+		ginkgo.Entry("color", "/color cyan"),
+		ginkgo.Entry("rename", "/rename New Name"),
 	)
 
 	ginkgo.It("skips a busy or waiting session without typing into it", func() {
