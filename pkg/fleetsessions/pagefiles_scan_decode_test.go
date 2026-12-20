@@ -7,9 +7,18 @@ package fleetsessions
 import (
 	"context"
 	"encoding/binary"
-	"testing"
 	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
+
+// These specs live in package fleetsessions (not fleetsessions_test) because
+// the bulk record parser they exercise is unexported. Ginkgo's registry is
+// process-wide, so they run under TestFleetSessions in fleetsessions_test.go;
+// no second RunSpecs entrypoint may be added (Ginkgo refuses to rerun a suite
+// in one binary). Qualified ginkgo/gomega imports follow
+// pkg/pkg_suite_test.go's convention for in-package specs.
 
 // buildBulkPageRecord builds one synthetic getattrlistbulk record in the
 // kernel's wire layout: 4-byte record length, 20-byte attribute_set_t, then the
@@ -66,8 +75,28 @@ func buildBulkPageRecord(
 	return rec
 }
 
-func TestParseBulkPageDirRecord(t *testing.T) {
+// rawBulkRecord assembles a record from the returned size bits and the exact
+// bytes after the name reference, with the name placed at the end of the record
+// and no NUL terminator. It builds the malformed shapes the specs reject.
+func rawBulkRecord(name string, dirattr, fileattr uint32, afterRef []byte) []byte {
+	pos := attrRecordHeaderLen + attrReturnedSetLen
+	nameStart := pos + attrRefLen + len(afterRef)
+	rec := make([]byte, nameStart+len(name))
+	binary.LittleEndian.PutUint32(rec[0:], uint32(len(rec)))
+	ret := rec[attrRecordHeaderLen : attrRecordHeaderLen+attrReturnedSetLen]
+	binary.LittleEndian.PutUint32(ret[0:4], uint32(attrCMNName|attrCMNObjType|attrCMNModTime))
+	binary.LittleEndian.PutUint32(ret[8:12], dirattr)
+	binary.LittleEndian.PutUint32(ret[12:16], fileattr)
+	binary.LittleEndian.PutUint32(rec[pos:], uint32(nameStart-pos))
+	binary.LittleEndian.PutUint32(rec[pos+4:], uint32(len(name)))
+	copy(rec[nameStart:], name)
+	copy(rec[pos+attrRefLen:], afterRef)
+	return rec
+}
+
+var _ = ginkgo.Describe("parseBulkPageDirRecord", func() {
 	base := time.Unix(1_700_000_000, 123_456_789)
+
 	type want struct {
 		name      string
 		objType   uint32
@@ -96,107 +125,130 @@ func TestParseBulkPageDirRecord(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		ginkgo.It(tc.name, func() {
 			entry, err := parseBulkPageDirRecord(tc.rec)
-			if err != nil {
-				t.Fatalf("parse: %v", err)
-			}
-			if entry.name != tc.want.name || entry.objType != tc.want.objType ||
-				entry.size != tc.want.size || entry.sizeKnown != tc.want.sizeKnown ||
-				!entry.modTime.Equal(base) {
-				t.Fatalf("got %+v, want %+v", entry, tc.want)
-			}
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entry.name).To(gomega.Equal(tc.want.name))
+			gomega.Expect(entry.objType).To(gomega.Equal(tc.want.objType))
+			gomega.Expect(entry.size).To(gomega.Equal(tc.want.size))
+			gomega.Expect(entry.sizeKnown).To(gomega.Equal(tc.want.sizeKnown))
+			gomega.Expect(entry.modTime.Equal(base)).To(gomega.BeTrue())
 		})
 	}
-}
 
-func TestParseBulkPageDirRecordRejectsMalformed(t *testing.T) {
+	ginkgo.It("keeps a name that carries no NUL terminator", func() {
+		rec := rawBulkRecord("a.md", 0, 0, make([]byte, attrObjTypeLen+attrTimespecLen))
+		entry, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(entry.name).To(gomega.Equal("a.md"))
+	})
+
+	ginkgo.It("rejects a record shorter than the returned attribute set", func() {
+		_, err := parseBulkPageDirRecord([]byte{1, 2, 3})
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a record missing a required common attribute", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 1, false, true)
+		binary.LittleEndian.PutUint32(rec[attrRecordHeaderLen:], 0)
+		_, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a negative name-reference offset", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 1, false, true)
+		pos := attrRecordHeaderLen + attrReturnedSetLen
+		binary.LittleEndian.PutUint32(rec[pos:], uint32(0xFFFFFFFF)) // -1 as int32
+		_, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a name reference pointing outside the record", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 1, false, true)
+		pos := attrRecordHeaderLen + attrReturnedSetLen
+		binary.LittleEndian.PutUint32(rec[pos:], uint32(int32(1_000_000))) // #nosec G115 -- test fixture
+		_, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a zero-length name reference", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 1, false, true)
+		pos := attrRecordHeaderLen + attrReturnedSetLen
+		binary.LittleEndian.PutUint32(rec[pos+4:], 0)
+		_, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a record truncated before the objtype", func() {
+		_, err := parseBulkPageDirRecord(rawBulkRecord("a", 0, 0, nil))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a record truncated before the modtime", func() {
+		_, err := parseBulkPageDirRecord(rawBulkRecord("a", 0, 0, make([]byte, attrObjTypeLen)))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a record truncated before a declared file size", func() {
+		rec := rawBulkRecord(
+			"a", 0, attrFileDataLength, make([]byte, attrObjTypeLen+attrTimespecLen),
+		)
+		_, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a record truncated before a declared directory size", func() {
+		rec := rawBulkRecord(
+			"a", attrDirDataLength, 0, make([]byte, attrObjTypeLen+attrTimespecLen),
+		)
+		_, err := parseBulkPageDirRecord(rec)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+var _ = ginkgo.Describe("parseBulkPageDirBuffer", func() {
 	base := time.Unix(1_700_000_000, 0)
-	valid := func() []byte {
-		return buildBulkPageRecord("a.md", vnodeTypeReg, base, 1, false, true)
-	}
-	namePos := attrRecordHeaderLen + attrReturnedSetLen
-	retStart := attrRecordHeaderLen
-	cases := map[string]func() []byte{
-		"shorter than the returned attribute set": func() []byte { return []byte{1, 2, 3} },
-		"missing a required common attribute": func() []byte {
-			rec := valid()
-			binary.LittleEndian.PutUint32(rec[retStart:], 0)
-			return rec
-		},
-		"name reference pointing outside the record": func() []byte {
-			rec := valid()
-			binary.LittleEndian.PutUint32(rec[namePos:], uint32(int32(1_000_000))) // #nosec G115 -- test fixture
-			return rec
-		},
-		"zero-length name reference": func() []byte {
-			rec := valid()
-			binary.LittleEndian.PutUint32(rec[namePos+4:], 0)
-			return rec
-		},
-	}
-	for name, build := range cases {
-		t.Run(name, func(t *testing.T) {
-			if _, err := parseBulkPageDirRecord(build()); err == nil {
-				t.Fatal("expected error")
-			}
-		})
-	}
-}
 
-func TestParseBulkPageDirBuffer(t *testing.T) {
-	base := time.Unix(1_700_000_000, 0)
-	valid := func() []byte {
-		return buildBulkPageRecord("a.md", vnodeTypeReg, base, 10, false, true)
-	}
-
-	t.Run("decodes several concatenated records", func(t *testing.T) {
+	ginkgo.It("decodes several concatenated records", func() {
 		first := buildBulkPageRecord("a.md", vnodeTypeReg, base, 10, false, true)
 		second := buildBulkPageRecord("b.md", vnodeTypeReg, base.Add(time.Minute), 20, false, true)
 		buf := append(append([]byte{}, first...), second...)
 		entries, err := parseBulkPageDirBuffer(buf, 2)
-		if err != nil {
-			t.Fatalf("parse: %v", err)
-		}
-		if len(entries) != 2 || entries[0].name != "a.md" || entries[0].size != 10 ||
-			entries[1].name != "b.md" || entries[1].size != 20 {
-			t.Fatalf("unexpected entries: %+v", entries)
-		}
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(entries).To(gomega.HaveLen(2))
+		gomega.Expect(entries[0].name).To(gomega.Equal("a.md"))
+		gomega.Expect(entries[0].size).To(gomega.Equal(int64(10)))
+		gomega.Expect(entries[1].name).To(gomega.Equal("b.md"))
+		gomega.Expect(entries[1].size).To(gomega.Equal(int64(20)))
 	})
 
-	cases := map[string]func() []byte{
-		"record length past the buffer": func() []byte {
-			rec := valid()
-			binary.LittleEndian.PutUint32(rec[0:], uint32(len(rec)+100))
-			return rec
-		},
-		"record length below header plus returned set": func() []byte {
-			rec := valid()
-			binary.LittleEndian.PutUint32(rec[0:], uint32(attrRecordHeaderLen+attrReturnedSetLen-1))
-			return rec
-		},
-	}
-	for name, build := range cases {
-		t.Run(name+" is rejected", func(t *testing.T) {
-			if _, err := parseBulkPageDirBuffer(build(), 1); err == nil {
-				t.Fatal("expected error")
-			}
-		})
-	}
-
-	t.Run("buffer too short for the declared count is rejected", func(t *testing.T) {
-		if _, err := parseBulkPageDirBuffer(valid(), 2); err == nil {
-			t.Fatal("expected error")
-		}
+	ginkgo.It("rejects a record length that runs past the buffer", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 10, false, true)
+		binary.LittleEndian.PutUint32(rec[0:], uint32(len(rec)+100))
+		_, err := parseBulkPageDirBuffer(rec, 1)
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
-}
 
-func TestFillUnknownPageDirSizesStopsOnCancelledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	entries := []dirEntryInfo{{name: "link.md", objType: 5}}
-	result := fillUnknownPageDirSizes(ctx, t.TempDir(), entries)
-	if len(result) != 0 {
-		t.Fatalf("expected no entries after cancel, got %d", len(result))
-	}
-}
+	ginkgo.It("rejects a record length below the header plus returned set", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 10, false, true)
+		binary.LittleEndian.PutUint32(rec[0:], uint32(attrRecordHeaderLen+attrReturnedSetLen-1))
+		_, err := parseBulkPageDirBuffer(rec, 1)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("rejects a buffer too short for the declared count", func() {
+		rec := buildBulkPageRecord("a.md", vnodeTypeReg, base, 10, false, true)
+		_, err := parseBulkPageDirBuffer(rec, 2)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+var _ = ginkgo.Describe("fillUnknownPageDirSizes", func() {
+	ginkgo.It("stops on a cancelled context before resolving any entry", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		entries := []dirEntryInfo{{name: "link.md", objType: 5}}
+		result := fillUnknownPageDirSizes(ctx, ginkgo.GinkgoT().TempDir(), entries)
+		gomega.Expect(result).To(gomega.BeEmpty())
+	})
+})

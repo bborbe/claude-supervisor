@@ -262,6 +262,9 @@ func scanPageDirEntries(ctx context.Context, dir string) ([]dirEntryInfo, error)
 	if err == nil {
 		return entries, nil
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	dirEntries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err

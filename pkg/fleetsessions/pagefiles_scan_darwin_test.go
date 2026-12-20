@@ -11,98 +11,73 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-func mustMkdir(t *testing.T, path string) {
-	t.Helper()
-	if err := os.MkdirAll(path, 0o750); err != nil {
-		t.Fatalf("mkdir %s: %v", path, err)
-	}
+func mustMkdir(path string) {
+	gomega.Expect(os.MkdirAll(path, 0o750)).To(gomega.Succeed())
 }
 
-func mustWrite(t *testing.T, path, body string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
+func mustWrite(path, body string) {
+	gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
 }
 
 // buildPageDirFixture creates a page directory with a regular page, a non-page,
 // a directory named like a page and a symlinked page pointing at a target
 // outside the directory.
-func buildPageDirFixture(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
+func buildPageDirFixture() string {
+	root := ginkgo.GinkgoT().TempDir()
 	pages := filepath.Join(root, "25 Tasks")
-	mustMkdir(t, filepath.Join(pages, "sub.md"))
-	mustWrite(t, filepath.Join(pages, "a.md"), "one")
-	mustWrite(t, filepath.Join(pages, "b.txt"), "two")
+	mustMkdir(filepath.Join(pages, "sub.md"))
+	mustWrite(filepath.Join(pages, "a.md"), "one")
+	mustWrite(filepath.Join(pages, "b.txt"), "two")
 	target := filepath.Join(root, "target.md")
-	mustWrite(t, target, "target")
-	if err := os.Symlink(target, filepath.Join(pages, "link.md")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	mustWrite(target, "target")
+	gomega.Expect(os.Symlink(target, filepath.Join(pages, "link.md"))).To(gomega.Succeed())
 	return pages
 }
 
-func TestBulkListPageDirEntries(t *testing.T) {
-	pages := buildPageDirFixture(t)
-	entries, err := bulkListPageDir(context.Background(), pages)
-	if err != nil {
-		t.Fatalf("bulkListPageDir: %v", err)
-	}
-	if len(entries) != 4 {
-		t.Fatalf("expected 4 entries, got %d: %+v", len(entries), entries)
-	}
-	byName := map[string]dirEntryInfo{}
-	for _, entry := range entries {
-		byName[entry.name] = entry
-	}
-	if byName["a.md"].size != 3 || !byName["a.md"].sizeKnown ||
-		byName["a.md"].objType != vnodeTypeReg {
-		t.Fatalf("unexpected a.md: %+v", byName["a.md"])
-	}
-	if byName["sub.md"].objType != vnodeTypeDir {
-		t.Fatalf("unexpected sub.md: %+v", byName["sub.md"])
-	}
-	// The symlink is not a regular file in the bulk result, so listPageDir
-	// follows it with os.Stat — to the target's size, like the per-entry path.
-	if byName["link.md"].objType == vnodeTypeReg {
-		t.Fatalf("expected symlink objType, got %+v", byName["link.md"])
-	}
-}
-
-func TestListPageDirFollowsSymlink(t *testing.T) {
-	pages := buildPageDirFixture(t)
-	files := listPageDir(context.Background(), pages)
-	if len(files) != 2 {
-		t.Fatalf("expected 2 page files, got %d: %+v", len(files), files)
-	}
-	byFile := map[string]pageFile{}
-	for _, file := range files {
-		byFile[file.name] = file
-	}
-	if byFile["a.md"].size != 3 || byFile["link.md"].size != 6 {
-		t.Fatalf("unexpected page files: %+v", byFile)
-	}
-}
-
-func TestBulkListPageDirErrors(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("missing directory", func(t *testing.T) {
-		if _, err := bulkListPageDir(ctx, filepath.Join(t.TempDir(), "absent")); err == nil {
-			t.Fatal("expected error")
+var _ = ginkgo.Describe("bulkListPageDir", func() {
+	ginkgo.It("reads names, types and sizes of a page directory", func() {
+		pages := buildPageDirFixture()
+		entries, err := bulkListPageDir(context.Background(), pages)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(entries).To(gomega.HaveLen(4))
+		byName := map[string]dirEntryInfo{}
+		for _, entry := range entries {
+			byName[entry.name] = entry
 		}
+		gomega.Expect(byName["a.md"].size).To(gomega.Equal(int64(3)))
+		gomega.Expect(byName["a.md"].sizeKnown).To(gomega.BeTrue())
+		gomega.Expect(byName["a.md"].objType).To(gomega.Equal(vnodeTypeReg))
+		gomega.Expect(byName["sub.md"].objType).To(gomega.Equal(vnodeTypeDir))
 	})
 
-	t.Run("cancelled context", func(t *testing.T) {
-		cancelled, cancel := context.WithCancel(ctx)
+	ginkgo.It("follows a symlinked page to its target in listPageDir", func() {
+		pages := buildPageDirFixture()
+		files := listPageDir(context.Background(), pages)
+		gomega.Expect(files).To(gomega.HaveLen(2))
+		byFile := map[string]pageFile{}
+		for _, file := range files {
+			byFile[file.name] = file
+		}
+		gomega.Expect(byFile["a.md"].size).To(gomega.Equal(int64(3)))
+		gomega.Expect(byFile["link.md"].size).To(gomega.Equal(int64(6)))
+	})
+
+	ginkgo.It("returns an error for a missing directory", func() {
+		_, err := bulkListPageDir(
+			context.Background(), filepath.Join(ginkgo.GinkgoT().TempDir(), "absent"),
+		)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("stops with the context error when the context is already cancelled", func() {
+		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := bulkListPageDir(cancelled, t.TempDir())
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled, got %v", err)
-		}
+		_, err := bulkListPageDir(ctx, ginkgo.GinkgoT().TempDir())
+		gomega.Expect(errors.Is(err, context.Canceled)).To(gomega.BeTrue())
 	})
-}
+})
