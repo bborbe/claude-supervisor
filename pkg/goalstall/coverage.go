@@ -1,0 +1,211 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package goalstall
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Criterion is one open criterion's entry in the round's outcome measurement:
+// its label, its evidence rating and the quoted measured value behind it.
+type Criterion struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Rating string `json:"rating"`
+	Value  string `json:"value,omitempty"`
+}
+
+// ProbeInvalid names an open criterion whose probe could not run, with the
+// probe's own error quoted.
+type ProbeInvalid struct {
+	ID    string `json:"id"`
+	Error string `json:"error"`
+}
+
+var (
+	boxLine      = regexp.MustCompile(`^\s*[-*]\s*\[([ xX/])\]\s*(.+?)\s*$`)
+	criterionID  = regexp.MustCompile(`^((?:SC|DoD)\d+)\b`)
+	checkboxLead = regexp.MustCompile(`^\s*[-*]\s*\[[ xX/]\]\s*`)
+)
+
+// openBox is one open closure box of a goal page.
+type openBox struct {
+	id    string
+	label string
+}
+
+// coverageRow is one parsed row of the coverage agent's return.
+type coverageRow struct {
+	box      string
+	evidence string
+}
+
+// BuildCriteria maps every open closure box of the goal page to its coverage
+// row's evidence rating and quoted value. An open box with no matching row is
+// an error: the coverage run was incomplete, not shorter.
+func BuildCriteria(goalPage, coverageRows string) ([]Criterion, error) {
+	boxes := openBoxes(goalPage)
+	if len(boxes) == 0 {
+		return nil, nil
+	}
+	rows := parseRows(coverageRows)
+	criteria := make([]Criterion, 0, len(boxes))
+	for _, box := range boxes {
+		row, found := matchRow(box, rows)
+		if !found {
+			return nil, fmt.Errorf("incomplete coverage: open criterion %s has no coverage row", box.id)
+		}
+		rating, value, ok := parseEvidence(row.evidence)
+		if !ok {
+			return nil, fmt.Errorf("criterion %s: unrecognized evidence rating %q", box.id, row.evidence)
+		}
+		criteria = append(criteria, Criterion{
+			ID: box.id, Label: box.label, Rating: rating, Value: value,
+		})
+	}
+	return criteria, nil
+}
+
+// openBoxes returns the open boxes (`[ ]` or `[/]`) of the two closure
+// sections, in page order, labelled SCn / DoDn.
+func openBoxes(page string) []openBox {
+	var boxes []openBox
+	for _, section := range []struct{ heading, prefix string }{
+		{"# Success Criteria", "SC"},
+		{"# Definition of Done", "DoD"},
+	} {
+		for i, label := range sectionBoxes(page, section.heading) {
+			boxes = append(boxes, openBox{id: boxID(label, section.prefix, i+1), label: label})
+		}
+	}
+	return boxes
+}
+
+// sectionBoxes returns the labels of the open boxes under one top-level heading.
+func sectionBoxes(page, heading string) []string {
+	var labels []string
+	inSection := false
+	for _, line := range strings.Split(page, "\n") {
+		if strings.HasPrefix(line, "# ") {
+			inSection = strings.TrimSpace(line) == heading
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		match := boxLine.FindStringSubmatch(line)
+		if match == nil || (match[1] != " " && match[1] != "/") {
+			continue
+		}
+		labels = append(labels, strings.TrimSpace(match[2]))
+	}
+	return labels
+}
+
+// boxID uses the box's own SCn / DoDn label when it carries one, else its
+// position within its section.
+func boxID(label, prefix string, position int) string {
+	trimmed := strings.TrimLeft(strings.TrimSpace(label), "*` ")
+	if match := criterionID.FindStringSubmatch(trimmed); match != nil {
+		return match[1]
+	}
+	return fmt.Sprintf("%s%d", prefix, position)
+}
+
+// parseRows parses the coverage agent's rows: one per box, cells separated by
+// ` | `, evidence in the second-to-last cell.
+func parseRows(text string) []coverageRow {
+	var rows []coverageRow
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.Trim(strings.TrimSpace(line), "|")
+		cells := strings.Split(trimmed, " | ")
+		if len(cells) < 4 {
+			continue
+		}
+		evidence := strings.Trim(strings.TrimSpace(cells[len(cells)-2]), "`")
+		rows = append(rows, coverageRow{
+			box: strings.TrimSpace(cells[0]), evidence: evidence,
+		})
+	}
+	return rows
+}
+
+// matchRow finds the coverage row for one open box: by its SCn/DoDn token when
+// the row carries one, else by a normalized label prefix.
+func matchRow(box openBox, rows []coverageRow) (coverageRow, bool) {
+	for _, row := range rows {
+		if rowMatchesBox(row.box, box) {
+			return row, true
+		}
+	}
+	return coverageRow{}, false
+}
+
+func rowMatchesBox(rowBox string, box openBox) bool {
+	cleaned := strings.TrimSpace(strings.TrimLeft(
+		checkboxLead.ReplaceAllString(rowBox, ""), "*` "))
+	if match := criterionID.FindStringSubmatch(cleaned); match != nil {
+		return strings.EqualFold(match[1], box.id)
+	}
+	norm := normalizeSpace(strings.ToLower(cleaned))
+	if len([]rune(norm)) < 15 {
+		return false
+	}
+	labelNorm := normalizeSpace(strings.ToLower(box.label))
+	return strings.HasPrefix(labelNorm, norm) || strings.HasPrefix(norm, labelNorm)
+}
+
+func normalizeSpace(value string) string {
+	return strings.Join(strings.Fields(value), " ")
+}
+
+// parseEvidence reads the evidence cell: `measured(<value>)`,
+// `probe-invalid(<error>)`, `asserted` or `none`.
+func parseEvidence(cell string) (rating, value string, ok bool) {
+	trimmed := strings.TrimSpace(strings.Trim(cell, "`"))
+	lower := strings.ToLower(trimmed)
+	for _, named := range []struct{ prefix, rating string }{
+		{"measured(", RatingMeasured},
+		{"probe-invalid(", RatingProbeInvalid},
+	} {
+		if strings.HasPrefix(lower, named.prefix) && strings.HasSuffix(trimmed, ")") {
+			inner := strings.TrimSpace(trimmed[len(named.prefix) : len(trimmed)-1])
+			return named.rating, inner, true
+		}
+	}
+	switch {
+	case lower == RatingAsserted || strings.HasPrefix(lower, RatingAsserted+" "):
+		return RatingAsserted, "", true
+	case lower == RatingNone || strings.HasPrefix(lower, RatingNone+" "):
+		return RatingNone, "", true
+	}
+	return "", "", false
+}
+
+// Digest is the sha256 of the canonical JSON of the criteria sorted by id.
+func Digest(criteria []Criterion) string {
+	sorted := append([]Criterion(nil), criteria...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	body, _ := json.Marshal(sorted)
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// probeInvalid collects the open criteria whose probe could not run.
+func probeInvalid(criteria []Criterion) []ProbeInvalid {
+	var out []ProbeInvalid
+	for _, criterion := range criteria {
+		if criterion.Rating == RatingProbeInvalid {
+			out = append(out, ProbeInvalid{ID: criterion.ID, Error: criterion.Value})
+		}
+	}
+	return out
+}
