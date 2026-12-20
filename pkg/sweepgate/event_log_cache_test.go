@@ -13,6 +13,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 const (
@@ -80,19 +82,6 @@ func (c *cancelAfterDone) Err() error {
 	}
 }
 
-// newSteppingEventLogCache builds a cache whose clock moves a full scanTTL on
-// every read, so a test that edits files between items() calls sees the edit on
-// the next call without sleeping.
-func newSteppingEventLogCache() *eventLogCache {
-	cache := newEventLogCache()
-	clock := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	cache.now = func() time.Time {
-		clock = clock.Add(defaultEventScanTTL)
-		return clock
-	}
-	return cache
-}
-
 var _ = ginkgo.Describe("eventLogCache", func() {
 	var (
 		ctx   context.Context
@@ -107,7 +96,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		dir = ginkgo.GinkgoT().TempDir()
 		path = filepath.Join(dir, "s1.events.jsonl")
 		tick = time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
-		cache = newSteppingEventLogCache()
+		cache = newEventLogCache()
 	})
 
 	ginkgo.It("answers exactly what a full fold answers", func() {
@@ -334,7 +323,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		appendTo(pathA, `{"type":"close","item_id":"a","session_id":"s1","ts":1700000100}`+"\n", &tick)
 		info, err := os.Stat(pathA)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		cache.refresh(pathA, info)
+		cache.refresh(pathA, info.Size(), info.ModTime())
 		gomega.Expect(cache.dirty).To(gomega.BeTrue())
 
 		prevMerged := cache.merged
@@ -359,7 +348,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 })
 
 var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
-	ginkgo.It("lists the feed directory once per scan window, not once per subject", func() {
+	ginkgo.It("lists the feed directory once per subject and shares the read", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		cfg := Config{
 			Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
@@ -382,27 +371,19 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		gomega.Expect(os.MkdirAll(cfg.FeedDir, 0o700)).To(gomega.Succeed())
 		listings := 0
 		cache := newEventLogCache()
-		now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-		cache.now = func() time.Time { return now }
-		cache.readDir = func(name string) ([]os.DirEntry, error) {
+		cache.scanDir = func(ctx context.Context, name string) ([]bulkdir.Entry, error) {
 			if name == cfg.FeedDir {
 				listings++
 			}
-			return os.ReadDir(name)
+			return bulkdir.ScanDir(ctx, name)
 		}
 		runner := &TickRunner{Configs: []Config{cfg}, events: cache}
 
-		// Three subjects inside one scanTTL window share one listing and stat sweep.
 		subjects := 3
 		for range subjects {
 			runner.tickSubject(context.Background(), cfg, nil)
 		}
-		gomega.Expect(listings).To(gomega.Equal(1))
-
-		// Once the window has passed the next subject scans again.
-		now = now.Add(defaultEventScanTTL)
-		runner.tickSubject(context.Background(), cfg, nil)
-		gomega.Expect(listings).To(gomega.Equal(2))
+		gomega.Expect(listings).To(gomega.Equal(subjects))
 	})
 
 	ginkgo.It("hands ReadFeed and OpenCards the snapshot, not a fresh read", func() {
@@ -427,7 +408,7 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		path := filepath.Join(dir, "s1.events.jsonl")
 		tick := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 		cfg := Config{FeedDir: dir, StoreURL: "http://127.0.0.1:1"}
-		runner := &TickRunner{events: newSteppingEventLogCache()}
+		runner := &TickRunner{}
 		read := func() map[string]FeedRecord {
 			cfg.events = runner.eventSnapshotFor(context.Background(), dir)
 			feed, err := ReadFeed(context.Background(), cfg, fixedNow)
