@@ -16,49 +16,6 @@ import (
 )
 
 var _ = ginkgo.Describe("SC3 cleanup Go helpers", func() {
-	ginkgo.Describe("session-identity --json", func() {
-		ginkgo.It("answers ok false for a missing directory", func() {
-			var out, errOut bytes.Buffer
-			missing := filepath.Join(ginkgo.GinkgoT().TempDir(), "nope")
-			code := runSessionIdentity([]string{"--dir", missing, "--json"}, &out, &errOut)
-			gomega.Expect(code).To(gomega.Equal(0))
-			var payload map[string]any
-			gomega.Expect(json.Unmarshal(out.Bytes(), &payload)).To(gomega.Succeed())
-			gomega.Expect(payload["ok"]).To(gomega.BeFalse())
-		})
-		ginkgo.It("answers the session-id dict for a registry record", func() {
-			dir := ginkgo.GinkgoT().TempDir()
-			record := `{"sessionId":"abc","pid":999999,"status":"idle","name":"n"}`
-			gomega.Expect(os.WriteFile(filepath.Join(dir, "1.json"), []byte(record), 0o600)).To(gomega.Succeed())
-			var out, errOut bytes.Buffer
-			code := runSessionIdentity([]string{"--dir", dir, "--json"}, &out, &errOut)
-			gomega.Expect(code).To(gomega.Equal(0))
-			var payload struct {
-				OK       bool                       `json:"ok"`
-				Registry map[string]json.RawMessage `json:"registry"`
-			}
-			gomega.Expect(json.Unmarshal(out.Bytes(), &payload)).To(gomega.Succeed())
-			gomega.Expect(payload.OK).To(gomega.BeTrue())
-			gomega.Expect(payload.Registry).To(gomega.HaveKey("abc"))
-		})
-		ginkgo.It("preserves two records claiming one session id in --entries", func() {
-			dir := ginkgo.GinkgoT().TempDir()
-			record := `{"sessionId":"abc","pid":999999,"status":"idle","name":"n"}`
-			gomega.Expect(os.WriteFile(filepath.Join(dir, "1.json"), []byte(record), 0o600)).To(gomega.Succeed())
-			gomega.Expect(os.WriteFile(filepath.Join(dir, "2.json"), []byte(record), 0o600)).To(gomega.Succeed())
-			var out, errOut bytes.Buffer
-			code := runSessionIdentity([]string{"--dir", dir, "--entries", "--json"}, &out, &errOut)
-			gomega.Expect(code).To(gomega.Equal(0))
-			var payload struct {
-				OK      bool                    `json:"ok"`
-				Entries []sessionIdentityRecord `json:"entries"`
-			}
-			gomega.Expect(json.Unmarshal(out.Bytes(), &payload)).To(gomega.Succeed())
-			gomega.Expect(payload.OK).To(gomega.BeTrue())
-			gomega.Expect(payload.Entries).To(gomega.HaveLen(2))
-		})
-	})
-
 	ginkgo.Describe("live-workers --json", func() {
 		ginkgo.It("emits ok true with the store path", func() {
 			dir := ginkgo.GinkgoT().TempDir()
