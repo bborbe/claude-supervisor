@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.565.0
 
 - test: **`gate-answer-check` gains its Go parity and bypass regression suite.** Slice 5/5 of the port: `gateanswercheck_test.go` pins identity/usage refusals, hashes against Python values, ledger concurrency and release, permission/pick/approve/question gates, the shell script-file classifier bypass table and path confinement. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
