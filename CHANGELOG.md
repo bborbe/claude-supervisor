@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **ownership grep CI guard for the canonical PF pattern.** `pkg/check/ownership_grep_guard_test.go` fails `make go-test` / CI when a non-exempt tracked file matches the canonical frontmatter pattern `[Ff]rontmatter[A-Z][A-Za-z]*|SplitFrontmatter|ParseFrontmatter|readFrontmatter|yaml\.Unmarshal|yaml\.NewDecoder|yaml\.safe_load`, subtracting the goal's named exemption set (the dated four-file exemption, `pkg/managerpredispatch/vault.go`, the 10 `.py` readers) and carrying a dated baseline allowlist for the nine non-exempt files owned by open tasks; it adds the canonical-PF tokens the capstone's three Go-only probes do not match. Change set: `pkg/check/ownership_grep_guard_test.go`, `CHANGELOG.md`. Task: a2615f02-52fa-42ab-bd72-802ca0d7d02a
+
 ## v0.570.2
 
 - feat: **`claude-wrapper session-identity` reads the session registry behind a verb, and the restored Go specs cover `goal-standdown` and the `commands/open.md` `OPENING_ACTORS` agreement.** `main_subcmd_session_identity.go` registers the verb over `pkg/sessionidentity` (`--json`, `--dir`, `--entries`); `main_subcmd_session_identity_test.go` pins the session-id dict, the `--entries` list shape and the missing-directory `ok: false`; `main_subcmd_sc3_stop_path_test.go` restores the goal-standdown behavioural coverage (stamp writes only `running: false`, unknown/ambiguous names, the `--check` precedence of `running: true` over a stale `stopped: true`, vault path mapping, `--clear` and the failure paths); `pkg/flagged_refused_test.go` asserts `commands/open.md`'s `OPENING_ACTORS=` literal matches `pkg.OpeningActors`. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
