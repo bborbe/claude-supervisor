@@ -1320,6 +1320,44 @@ var _ = ginkgo.Describe("round-readings", func() {
 			gomega.Expect(started).To(gomega.Equal(*test.Expect.RoundStartedAt), test.Name)
 		}
 	})
+	// The floor: `round_started_at` is fractional (`UnixNano()/1e9`) while `recorded_at`
+	// is a whole second (`float64(time.Now().Unix())`), so readings stamped inside the
+	// round's own opening second read fractionally below `started`. Flooring the start to
+	// `int(started)` accepts them; a record from the previous second still predates the
+	// round.
+	ginkgo.It("accepts readings stamped inside the round's opening second", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+		target := filepath.Join(directory, "sub.readings")
+		body, err := json.Marshal(map[string]interface{}{"recorded_at": 100000.0})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(target, body, 0o600)).To(gomega.Succeed())
+		receipt, err := json.Marshal(map[string]interface{}{"round_started_at": 100000.7})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(directory, "sub.json"), receipt, 0o600)).
+			To(gomega.Succeed())
+
+		code, message := Verify("sub", target, 900, 100100.0)
+		gomega.Expect(code).To(gomega.Equal(0), message)
+	})
+
+	ginkgo.It("still refuses readings recorded before the round's opening second", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+		target := filepath.Join(directory, "sub.readings")
+		body, err := json.Marshal(map[string]interface{}{"recorded_at": 99998.5})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(target, body, 0o600)).To(gomega.Succeed())
+		receipt, err := json.Marshal(map[string]interface{}{"round_started_at": 100000.7})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(directory, "sub.json"), receipt, 0o600)).
+			To(gomega.Succeed())
+
+		code, message := Verify("sub", target, 900, 100100.0)
+		gomega.Expect(code).To(gomega.Equal(ExitRefused), message)
+		gomega.Expect(message).To(gomega.ContainSubstring("predate this round's start"))
+	})
+
 	ginkgo.It("writes the document atomically", func() {
 		directory := ginkgo.GinkgoT().TempDir()
 		target := filepath.Join(directory, "nested", "sub.readings")

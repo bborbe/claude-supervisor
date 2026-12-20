@@ -118,8 +118,9 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	// round that already ran — the exact false green the receipt exists to close.
 	if *requireReceipt {
 		if _, open := roundreadings.RoundHeadOpen(*subject); !open {
-			fmt.Fprintf(errOut, "REFUSED: no receipt window open for %q — the round head "+
-				"(manager-receipt --start --topic %q) did not run this tick, so this "+
+			fmt.Fprintf(errOut, "REFUSED: no receipt window open for %q — the receipt "+
+				"carries no open round head (`round_started_at` is missing or not "+
+				"positive; open it with `manager-receipt --start --topic %q`), so this "+
 				"leg's output could not be recorded against any round. Run the head, then "+
 				"re-dispatch this leg.\n", *subject, *subject)
 			return roundreadings.ExitRefused
