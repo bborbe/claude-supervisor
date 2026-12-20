@@ -83,9 +83,16 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
    ```
    The exit code is load-bearing: on failure the orphan section is **UNKNOWN**, never clean — say so in the digest. It seeds from `claude_session_id` (never `claude_session_started`), reads frontmatter only, filters `status: in_progress`, applies the **park filter** (future `defer_date` ∪ `created_by: recurring-task-creator`) and the **7-day upper bound only** (no lower bound). Name both filters when reporting. Then cross-check each candidate against the caller's roster: present there → alive, drop it. Quote filenames — they contain spaces.
 
-6. **Collision candidates (Step 2c).** For each pair of sessions with resolved task files, look for a shared subject: same `repo:` or `owner/repo` in both bodies · same PR number on the same repo · same parent goal in `goals:` (a prior, not a collision) · overlapping distinctive name tokens (`update-go`, `s2s`, `strimzi`, `pr-reviewer`; ignore common words) · the same Deployment/StatefulSet/topic/queue being mutated. List the pair and the shared artifact; the caller confirms it is the same artifact.
+6. **Collision candidates (Step 2c).** Pipe the step-4 session→task-file mapping to `claude-wrapper collision-candidates --stdin` (one `<name>\t<path>` line per session with a resolved task file):
+   ```bash
+   printf '%s\t%s\n' "<name>" "<path>" ... | claude-wrapper collision-candidates --stdin || {
+       echo "⚠️ COLLISION CHECK FAILED — the collision section of this sweep is UNKNOWN, not clean."
+       exit 1
+     }
+   ```
+   A pair is a **collision candidate** only when the two task bodies name the same concrete artifact: the same `repo:` or `owner/repo` **and** the same PR number on that repo, or the same Deployment/StatefulSet/topic/queue being mutated. A shared subject alone — the same repo with different PRs, a shared parent goal in `goals:` (a prior, not a collision), or overlapping distinctive name tokens (`update-go`, `s2s`, `strimzi`, `pr-reviewer`) — is **not** a collision candidate and the command emits no row for it. Each output row is `<name A> ↔ <name B> · <shared artifact>`; render the rows verbatim under `COLLISION CANDIDATES`; the caller confirms the pair is the same artifact. A non-zero exit is **UNKNOWN**, never clean — say so in the digest.
 
-7. **Unmanaged topics (Step 2d).** Primary signal: the sentence `No manager session resolves for this topic` in any pane read or gate preamble you saw. Secondary: a 2c subject group with **≥2 live workers** and no roster row resolving as that topic's manager (the ≥2 is a guess, not a measurement). For each, check the topic page exists under the vault's `topics_dir`; report topic, workers, page present/absent.
+7. **Unmanaged topics (Step 2d).** Primary signal: the sentence `No manager session resolves for this topic` in any pane read or gate preamble you saw. Secondary: a group of **≥2 live workers** whose task bodies share a topic subject and no roster row resolving as that topic's manager (the ≥2 is a guess, not a measurement). For each, check the topic page exists under the vault's `topics_dir`; report topic, workers, page present/absent.
 
 7b. **Render the jump link on every row the caller hands over — this is what keeps the per-row pane read out of the manager's context.** The manager used to resolve one pane per `ESCALATION` row itself (`${CLAUDE_PLUGIN_ROOT}/commands/steps/drive.md` Step 3b, `commands/fleet-drive.md` step 5); that read now happens here, once, using the same two scripts the sweep already has.
 
