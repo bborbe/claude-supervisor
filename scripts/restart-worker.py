@@ -34,11 +34,30 @@ CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
 )
 
 
-def _wrapper_json(args, timeout=20):
+def _go_timeout():
+    """The outer subprocess timeout for a `claude-wrapper` read, ABOVE its internal ps budget.
+
+    The Go `session-identity` read spends up to `SUPERVISOR_PS_BUDGET` seconds (default 20 s)
+    inside its own `ps` probe and answers UNKNOWN when the budget is exhausted. An outer
+    timeout equal to that budget kills the process at the same instant, before its answer is
+    printed.
+    """
+    raw = os.environ.get("SUPERVISOR_PS_BUDGET", "")
+    try:
+        budget = float(raw)
+    except ValueError:
+        budget = 20.0
+    if not (budget > 0) or budget == float("inf"):
+        budget = 20.0
+    return budget + 10.0
+
+
+def _wrapper_json(args, timeout=None):
     """`claude-wrapper <args…>` as a parsed JSON object, or None on failure."""
     try:
         proc = subprocess.run(
-            [CLAUDE_WRAPPER, *args], capture_output=True, text=True, timeout=timeout)
+            [CLAUDE_WRAPPER, *args], capture_output=True, text=True,
+            timeout=_go_timeout() if timeout is None else timeout)
         payload = json.loads(proc.stdout or "")
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
