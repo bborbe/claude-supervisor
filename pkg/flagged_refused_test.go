@@ -137,7 +137,8 @@ var _ = ginkgo.Describe("commands/open.md OPENING_ACTORS agreement", func() {
 	ginkgo.It("parses the same opening actors the Go rule admits", func() {
 		// `commands/open.md` § Step 0.5 is executable prose an agent runs, so it carries an
 		// `OPENING_ACTORS=` literal instead of calling the Go predicate; the two must agree.
-		// The deleted `scripts/tests/test_flag_opens_callers.py` asserted this from Python.
+		// The Python `scripts/tests/test_flag_opens_callers.py` (deleted in #2031) asserted
+		// this from Python; this spec keeps the agreement checked in Go.
 		raw, err := os.ReadFile("../commands/open.md")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		match := regexp.MustCompile(`(?m)^OPENING_ACTORS=\((.*)\)$`).FindSubmatch(raw)
