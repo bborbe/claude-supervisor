@@ -52,6 +52,21 @@ var _ = ginkgo.Describe("BuildGrouping", func() {
 		gomega.Expect(ok).To(gomega.BeFalse(), "no subject resolved")
 	})
 
+	ginkgo.It("makes a pink topic manager colour a manager with no resolvable subject", func() {
+		registry := fleetboard.Registry{
+			"root": {Name: "Fleet Manager"},
+			"m1":   {Name: "Whatever"},
+		}
+		g := fleetboard.BuildGrouping(
+			registry, fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{}),
+			map[string]string{"m1": "Pink"}, nil, nil,
+		)
+
+		gomega.Expect(g.RoleOf("m1")).To(gomega.Equal(fleetboard.RoleManager))
+		_, ok := g.SubjectOf("m1")
+		gomega.Expect(ok).To(gomega.BeFalse(), "no subject resolved")
+	})
+
 	ginkgo.It("parents a worker to its goal's manager, which wins over the topic", func() {
 		registry := fleetboard.Registry{
 			"root": {Name: "Fleet Manager"},

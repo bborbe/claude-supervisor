@@ -51,7 +51,7 @@
     ],
     "env": {},
     "exit": 0,
-    "stdout": "<TESTDATA>/scripts/cc-private-claude\tclaude-sibling\tmanager\tyellow\n",
+    "stdout": "<TESTDATA>/scripts/cc-private-claude\tclaude-sibling\tmanager\torange\n",
     "stderr": ""
   },
   {

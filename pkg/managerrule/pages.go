@@ -131,7 +131,7 @@ func ManagerArmWithPages(entry map[string]any, topics, goals map[string]string) 
 	path := TranscriptPath(entry)
 	if path != "" {
 		if colour, ok := BoundedLastColour(path, 262144, 8388608); ok {
-			if strings.ToLower(strings.TrimSpace(colour)) == ManagerColour {
+			if IsManagerColour(colour) {
 				return ArmColour
 			}
 		}

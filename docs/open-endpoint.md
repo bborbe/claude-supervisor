@@ -292,8 +292,10 @@ The role map is never read.
 
 ## Manager rows: goal and topic recipe
 
-Ported from `commands/open.md` Steps 2B item 4 and 2C item 4. Window `Managers.window_id`, chip
-`orange`, tab name `<subject> Manager`.
+Ported from `commands/open.md` Steps 2B item 4 and 2C item 4. Window `Managers.window_id`, tab
+name `<subject> Goal Manager` or `<subject> Topic Manager` (`pkg.ManagerName`), chip by kind:
+`pink` for a topic manager, `orange` for a goal manager (`pkg.ManagerChip`). The role map's
+`Managers` chip is not read for a manager.
 
 **Launcher.**
 
@@ -320,10 +322,11 @@ is deleted.
   ceiling from `fleet-board --manager-count`, so the two count sources can disagree — see
   `TestTopicCeilingCountsCanDisagree`.
 
-**Spawn.** The tab starts `<launcher> -n "<subject> Manager" "/color orange"`, with the existing
+**Spawn.** The tab starts `<launcher> -n "<subject> Goal Manager|Topic Manager" "/color <chip>"`
+(`/color pink` for a topic manager, `/color orange` for a goal manager), with the existing
 pane hygiene the tab client applies: exit recorder, `CLAUDE_CODE_ENTRYPOINT=cli`, and the
 inherited-session variables unset. On `resume` it starts
-`<launcher> --resume <session_id> -n "<subject> Manager" "/color orange"`.
+`<launcher> --resume <session_id> -n "<subject> Goal Manager|Topic Manager" "/color <chip>"`.
 
 **Start commands.** Every send waits on the wrapper's pane readiness verdict, the same gate
 `SendWhenReady` uses. It is never a fixed sleep. A send that never reaches a ready composer is
