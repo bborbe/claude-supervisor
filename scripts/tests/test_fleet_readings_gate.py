@@ -992,6 +992,32 @@ class ServiceTermsTests(unittest.TestCase):
             terms = self.mod._manager_state_terms(self.tmp.name)
         self.assertEqual(["mgr-state|goal|Some Goal|STALE"], terms)
 
+    def test_manager_state_terms_cover_every_goal_and_topic_page(self):
+        """The parallel state collector yields one term per goal and topic page."""
+        from unittest import mock
+        goal_dir = os.path.join(self.tmp.name, "24 Goals")
+        topic_dir = os.path.join(self.tmp.name, "23 Topics")
+        os.makedirs(goal_dir, exist_ok=True)
+        os.makedirs(topic_dir, exist_ok=True)
+        for directory, name in (
+            (goal_dir, "Goal A"), (goal_dir, "Goal B"), (topic_dir, "Topic A"),
+        ):
+            with open(os.path.join(directory, name + ".md"), "w", encoding="utf-8") as fh:
+                fh.write("---\nstatus: in_progress\n---\n")
+        proc = subprocess.CompletedProcess(
+            ["manager-liveness"], 0, stdout="WORKING\tx\tage=1s\n", stderr="",
+        )
+        with mock.patch.object(self.mod.subprocess, "run", return_value=proc):
+            terms = self.mod._manager_state_terms(self.tmp.name)
+        self.assertEqual(
+            sorted([
+                "mgr-state|goal|Goal A|WORKING",
+                "mgr-state|goal|Goal B|WORKING",
+                "mgr-state|topic|Topic A|WORKING",
+            ]),
+            sorted(terms),
+        )
+
 
 STUB_WRAPPER = """#!/usr/bin/env python3
 import json, os, sys
