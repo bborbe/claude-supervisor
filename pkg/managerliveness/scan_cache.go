@@ -21,10 +21,21 @@ import (
 // each directory once and answers every subject by map lookup, so the verdict
 // set is unchanged and only the redundant walking goes away.
 type transcriptScan struct {
-	// mtimeByBase is `<sid>.jsonl` -> the newest mtime across every non-dot
-	// project directory. The glob matched one `*` per directory, so a transcript
-	// present in two directories resolved to the newest — which is what the
-	// per-subject scan kept.
+	// pathsByBase is `<sid>.jsonl` -> the paths of every copy across the non-dot
+	// project directories. Built from the directory listings alone (ReadDir, no
+	// per-file stat), so a tick never stats a transcript no subject asks for.
+	//
+	// ⚠️ The previous index stat'ed EVERY transcript in every project directory
+	// when it was built: measured 2026-12-20 on a host with 55 project directories
+	// and 4,835 transcripts, `indexTranscriptDir`→`mtime`→`os.Stat` was 0.84 s of
+	// a 1.19 s ManagerLivenessJob.Run in a 120 s sample (two ticks). Only the
+	// ~213 subjects' own transcripts are ever asked for, so the stat moved to
+	// lookup time.
+	pathsByBase map[string][]string
+	// mtimeByBase is `<sid>.jsonl` -> the newest mtime across every path in
+	// pathsByBase, resolved on first ask. The glob matched one `*` per directory,
+	// so a transcript present in two directories resolved to the newest — which is
+	// what the per-subject scan kept.
 	mtimeByBase map[string]float64
 	// unreadable holds a base whose file exists but cannot be stat'ed. workAge
 	// answers `cannot tell` for it rather than reporting an age.
@@ -46,6 +57,7 @@ func (r *Runner) transcriptScan() *transcriptScan {
 
 func buildTranscriptScan(dir string) *transcriptScan {
 	scan := &transcriptScan{
+		pathsByBase: map[string][]string{},
 		mtimeByBase: map[string]float64{},
 		unreadable:  map[string]bool{},
 	}
@@ -78,8 +90,10 @@ func projectDirs(dir string) []string {
 	return dirs
 }
 
-// indexTranscriptDir records every transcript in one project directory, keeping
-// the newest mtime per base name.
+// indexTranscriptDir records every transcript's path in one project directory.
+//
+// No file is stat'ed here: the mtime is resolved by transcriptAge for the base
+// name a subject asks for, so the listing stays O(entries) ReadDir calls.
 func indexTranscriptDir(dir string, scan *transcriptScan) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -90,29 +104,41 @@ func indexTranscriptDir(dir string, scan *transcriptScan) {
 		if !strings.HasSuffix(name, ".jsonl") {
 			continue
 		}
-		modified, readable := mtime(filepath.Join(dir, name))
-		if !readable {
-			scan.unreadable[name] = true
-			continue
-		}
-		if newest, seen := scan.mtimeByBase[name]; !seen || modified > newest {
-			scan.mtimeByBase[name] = modified
-		}
+		scan.pathsByBase[name] = append(scan.pathsByBase[name], filepath.Join(dir, name))
 	}
 }
 
 // transcriptAge is the WORK SIGNAL read against the per-invocation index.
+//
+// The transcript's mtime is stat'ed on first ask and cached for the rest of the
+// invocation: a base with no path in the index was never seen, and any copy that
+// cannot be stat'ed answers `cannot tell` — both as the eager index did.
 func (r *Runner) transcriptAge(sid string, now float64) (int, bool) {
 	scan := r.transcriptScan()
 	base := sid + ".jsonl"
 	if scan.unreadable[base] {
 		return 0, false
 	}
-	modified, found := scan.mtimeByBase[base]
-	if !found {
+	if modified, found := scan.mtimeByBase[base]; found {
+		return int(now - modified), true
+	}
+	paths := scan.pathsByBase[base]
+	if len(paths) == 0 {
 		return 0, false
 	}
-	return int(now - modified), true
+	var newest float64
+	for _, path := range paths {
+		modified, readable := mtime(path)
+		if !readable {
+			scan.unreadable[base] = true
+			return 0, false
+		}
+		if modified > newest {
+			newest = modified
+		}
+	}
+	scan.mtimeByBase[base] = newest
+	return int(now - newest), true
 }
 
 // gateScan is one invocation's index of the detached gate's per-subject
