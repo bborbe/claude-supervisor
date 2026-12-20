@@ -125,8 +125,9 @@ not carry.
    - **`cwd`** — the row's own `cwd:` field; on a `resume`, the `cwd` the caller passed. A
      resume does **not** inherit one (`docs/fleet-surface.md` § Spawn a worker item 8).
    - **`prompt`** — `open` → `/vault-cli:work-on-task "<task>"`; `resume` → the next instruction
-     the caller supplies. A `goal_loop: true` row's prompt is the emitter's stdout, and a
-     non-zero emitter exit refuses the row (`docs/fleet-surface.md` § Spawn a worker item 10).
+     the caller supplies. A `goal_loop: true` row's prompt is the emitter's stdout
+     (`claude-wrapper goal-condition --task "<task>" --vault "<vault>"`), and a non-zero
+     emitter exit refuses the row (`docs/fleet-surface.md` § Spawn a worker item 10).
 
    ⚠️ **On a `docker` / `k8s` row the call shape is a different one, and the refusals are the
    contract:** `env`, `resume`, `policy`, `interactive`, `window_id`, `role` and `shipping` are

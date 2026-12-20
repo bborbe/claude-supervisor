@@ -27,7 +27,7 @@ func Warn(w io.Writer, msg string) {
 	_, _ = io.WriteString(w, "attention-ask: "+msg+"\n")
 }
 
-// ObsidianRoot is the Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard.py`
+// ObsidianRoot is the Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard`
 // resolves it.
 func ObsidianRoot() string {
 	return expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
@@ -36,7 +36,7 @@ func ObsidianRoot() string {
 // WorkerManagerDir is the worker-manager registration dir — the same resolution as
 // its writer.
 //
-// ⚠️ `gate-owner-filter.py`'s `WORKER_MANAGER_DIR` reads the same two overrides. A
+// ⚠️ `gate-owner-filter`'s `WORKER_MANAGER_DIR` reads the same two overrides. A
 // writer pointed at one directory while a reader reads another is a silent no-op.
 func WorkerManagerDir() string {
 	if value := os.Getenv("SUPERVISOR_WORKER_MANAGER_DIR"); value != "" {

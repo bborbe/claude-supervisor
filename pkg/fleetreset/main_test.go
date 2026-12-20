@@ -52,7 +52,9 @@ var _ = Describe("fleet-reset main", func() {
 		code := fleetreset.Main(fleetreset.Args{Root: "/r", Confirm: "wrong"}, deps(nil, nil))
 		Expect(code).To(Equal(2))
 		Expect(read).To(BeFalse(), "nothing was read")
-		Expect(out.String()).To(ContainSubstring("refusing to act"))
+		Expect(out.String()).To(ContainSubstring(
+			"❌ fleet-reset: refusing to act without --confirm fleet-reset. " +
+				"Nothing was changed. Run --dry-run first to see the plan."))
 	})
 
 	It("accepts a dry run without the token", func() {

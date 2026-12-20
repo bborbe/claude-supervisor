@@ -118,7 +118,12 @@ var _ = ginkgo.Describe("session-scope parity", func() {
 				Verdict: verdict, Reason: test.OwnerReason, Session: "LIVE", Loop: "OK",
 			}
 			var stdout, stderr bytes.Buffer
-			exit := sessionscope.Run(argv, sessionscope.Options{Ownership: ownership}, &stdout, &stderr)
+			vaultRoot := filepath.Join(root, "vault")
+			exit := sessionscope.Run(argv, sessionscope.Options{
+				Ownership:   ownership,
+				VaultAPI:    newRegressionFixtureVaultAPI(map[string]string{"vault": vaultRoot}),
+				VaultLister: regressionFixtureVaultLister{vaults: []pkg.Vault{{Name: "vault", Path: vaultRoot}}},
+			}, &stdout, &stderr)
 			for _, key := range keys {
 				if value := saved[key]; value == "" {
 					gomega.Expect(os.Unsetenv(key)).To(gomega.Succeed())

@@ -87,6 +87,18 @@ func (f *fakeBrokenBoard) ack(itemID string) {
 	}
 }
 
+// contextCheckingPoster records the context state the broken-card post ran with.
+type contextCheckingPoster struct {
+	err         error
+	hasDeadline bool
+}
+
+func (p *contextCheckingPoster) Post(ctx context.Context, _ AttentionPostRequest) (string, error) {
+	p.err = ctx.Err()
+	_, p.hasDeadline = ctx.Deadline()
+	return "item-detached", nil
+}
+
 func (f *fakeBrokenBoard) openCount(producerID string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -245,6 +257,20 @@ var _ = ginkgo.Describe("the broken-rows card", func() {
 		board.postErr = nil
 		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
 		gomega.Expect(board.pushes).To(gomega.Equal(1))
+	})
+
+	// Measured 2026-12-20: a budget-expired tick reached publishBrokenCard with
+	// its body context already done, so every broken-card POST failed with
+	// `context deadline exceeded`. The store calls must run on a detached,
+	// bounded context so the card is still posted.
+	ginkgo.It("posts on a detached bounded context when the tick's context has already expired", func() {
+		expired, cancel := context.WithCancel(context.Background())
+		cancel()
+		poster := &contextCheckingPoster{}
+		tick.Poster = poster
+		tick.publishBrokenCard(expired, broken("private-personal/task/a"))
+		gomega.Expect(poster.err).To(gomega.BeNil())
+		gomega.Expect(poster.hasDeadline).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("does nothing when no attention store is configured", func() {

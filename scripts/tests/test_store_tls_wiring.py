@@ -23,7 +23,6 @@ _SCRIPTS = os.path.dirname(_HERE)
 CLIENTS = (
     "gate-admit.py",
     "gate-answer-check.py",
-    "pod-attention.py",
     "reap-idle-headless.py",
     "restart-precheck.py",
     "liveness-oracle.py",
