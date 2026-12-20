@@ -95,6 +95,11 @@ type TranscriptIndex struct {
 	rootMtime   time.Time
 	dirMtimes   map[string]time.Time
 	pathsByBase map[string][]string
+	// scannedAt is when the cached listing was started. A directory whose
+	// recorded mtime is not strictly older than it may have changed inside the
+	// filesystem's timestamp granularity while the listing ran, so the next scan
+	// re-lists instead of trusting the unchanged value.
+	scannedAt time.Time
 }
 
 // NewTranscriptIndex creates a shared transcript name index.
@@ -109,6 +114,7 @@ func (c *TranscriptIndex) scan(dir string) *transcriptScan {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stale(dir) {
+		c.scannedAt = time.Now()
 		c.pathsByBase, c.dirMtimes, c.rootMtime = buildTranscriptListing(dir)
 		c.dir = dir
 	}
@@ -120,19 +126,21 @@ func (c *TranscriptIndex) scan(dir string) *transcriptScan {
 }
 
 // stale reports whether the cached listing no longer matches the disk: a
-// different root, an unreadable root, or any project directory whose mtime
-// moved (a transcript added or removed).
+// different root, an unreadable root, any project directory whose mtime moved (a
+// transcript added or removed), or a recorded mtime that is not strictly older
+// than the scan — a change in the same timestamp tick as the listing, which a
+// coarse-grained filesystem cannot distinguish from no change.
 func (c *TranscriptIndex) stale(dir string) bool {
 	if c.pathsByBase == nil || c.dir != dir {
 		return true
 	}
 	info, err := os.Stat(dir)
-	if err != nil || !info.ModTime().Equal(c.rootMtime) {
+	if err != nil || !info.ModTime().Equal(c.rootMtime) || !info.ModTime().Before(c.scannedAt) {
 		return true
 	}
 	for sub, modified := range c.dirMtimes {
 		subInfo, statErr := os.Stat(sub)
-		if statErr != nil || !subInfo.ModTime().Equal(modified) {
+		if statErr != nil || !subInfo.ModTime().Equal(modified) || !modified.Before(c.scannedAt) {
 			return true
 		}
 	}
