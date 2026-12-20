@@ -275,8 +275,10 @@ def role_of(sid, name, fb, index, slugs, colours):
     if fb.manager_subject(name, index, slugs):
         return "manager"
     # Signal 4 — colour. An empty census is "not recorded", never "no managers"; it
-    # costs the colour half of the rule and leaves the page half standing.
-    if (colours.get(sid) or "").strip().lower() == fb.MANAGER_COLOUR:
+    # costs the colour half of the rule and leaves the page half standing. A manager
+    # is orange (goal/fleet) or pink (topic).
+    manager_colours = {str(getattr(fb, "MANAGER_COLOUR", "orange")).strip().lower(), "pink"}
+    if (colours.get(sid) or "").strip().lower() in manager_colours:
         return "manager"
     return "worker"
 
