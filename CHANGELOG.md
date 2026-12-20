@@ -8,6 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **`gate-answer-check` gains its Go parity and bypass regression suite.** Slice 5/5 of the port: `gateanswercheck_test.go` pins identity/usage refusals, hashes against Python values, ledger concurrency and release, permission/pick/approve/question gates, the shell script-file classifier bypass table and path confinement. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+
+- feat: port `attention-ask post`'s sibling bridge to Go and wire the `claude-wrapper attention-ask post` subcommand (slice 6 of 6) — `SessionRole` (memoized `pkg/sessionrole` reader), `SelfGoals`/`ParseSelfGoals` (in-process `pkg/sessionscope`), the slice-6 bridge fixtures, and `runAttentionAskPost` handing the parsed flags to `attentionaskpost.CmdPost`
+
 ## v0.564.0
 
 - chore: **`scripts/reap-closer.py` and `scripts/tests/test_reap_closer.py` are deleted — `pkg/reapcloser` + `claude-wrapper reap-closer` are their Go home.** Its last live caller `scripts/closer-gate-lint.py` was deleted in `11d1fd129`, so no live Python or Go caller remains; the Python-captured golden `pkg/testdata/reap-closer/golden.txt` stays, and a new held-out fixture `pkg/testdata/reap-closer/held_out.txt` (captured from `reap-closer.py@4e1ea81432130154947992923a43bd15b8615614`: an `approve:` gate → PARKED and a two-closer transcript → CLOSED) is asserted by `pkg/reapcloser/reap_closer_test.go`. Change set: `scripts/reap-closer.py`, `scripts/tests/test_reap_closer.py`, `pkg/reapcloser/reap_closer_test.go`, `pkg/testdata/reap-closer/held_out.txt`, `pkg/testdata/reap-closer/project-1/fixture-approve.jsonl`, `pkg/testdata/reap-closer/project-1/fixture-two-closers.jsonl`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
@@ -17,9 +23,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: **`gate-answer-check` decision arms are in Go (`pkg/gateanswercheck`).** Slice 2 of the port: `Decide` orchestration plus `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion`, hashes, freshness and option parsing, with the script-file gate stubbed fail-closed until the next slice. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - feat: **`gate-answer-check` CLI orchestrator and `claude-wrapper gate-answer-check` are in Go.** Slice 4 of the port: `Main` loads the store, wrapper, holds, spawn ledger, allowlist and vault stamps, runs `Decide` over the four card kinds, expands session tokens, books the dedup ledger and runs the `--answer` arm, with the argparse-compatible usage refusals. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - test: **`gate-answer-check` decision-arm tests (`pkg/gateanswercheck/arms_test.go`).** Covers `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion` and `Decide` orchestration, including multi-select truthy handling and the `git push -f` force-push class. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
-- test: **`gate-answer-check` gains its Go parity and bypass regression suite.** Slice 5/5 of the port: `gateanswercheck_test.go` pins identity/usage refusals, hashes against Python values, ledger concurrency and release, permission/pick/approve/question gates, the shell script-file classifier bypass table and path confinement. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
-
-- feat: port `attention-ask post`'s sibling bridge to Go and wire the `claude-wrapper attention-ask post` subcommand (slice 6 of 6) — `SessionRole` (memoized `pkg/sessionrole` reader), `SelfGoals`/`ParseSelfGoals` (in-process `pkg/sessionscope`), the slice-6 bridge fixtures, and `runAttentionAskPost` handing the parsed flags to `attentionaskpost.CmdPost`
 
 ## v0.563.0
 
