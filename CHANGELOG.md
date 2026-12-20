@@ -12,8 +12,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: port `attention-ask post`'s orchestration stage to Go (slice 5 of 6) — `Keeper`, `ManagerFirstInputs`, `PostQuestion`, `PostAndReport`, `CmdPost`, and the slice-5 parity fixtures
 
-## v0.561.0
-
 ## v0.563.0
 
 - feat: **port `keeper-census.py`'s CLI to Go (Cluster D slice 6) — `claude-wrapper keeper-census`.** `pkg/keepercensus`: `Run` (`--vault`, `--no-card`, `--leg-file`, `--now`, argparse-shaped usage/errors, exit 0/1/2) and `CLIDeps`/`DefaultCLIDeps`; `main_subcmd_keeper_census.go` registers the subcommand. Parity: `pkg/keepercensus/testdata/cli_golden.jsonl` (10 rows captured from the Python by `pkg/keepercensus/testdata/capture_cli.py` before the port), replayed by `TestCLIParity`. Change set: `pkg/keepercensus/cli.go`, `pkg/keepercensus/cli_test.go`, `main_subcmd_keeper_census.go`, `main_subcmd_keeper_census_test.go`, `pkg/keepercensus/testdata/cli_golden.jsonl`, `pkg/keepercensus/testdata/capture_cli.py`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
