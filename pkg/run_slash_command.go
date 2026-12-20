@@ -69,13 +69,32 @@ var allowedEffortPattern = regexp.MustCompile(`^/effort (low|medium|high|xhigh|m
 // face, stays the tool that reads back which model served the next turn.
 var allowedModelPattern = regexp.MustCompile(`^/model [A-Za-z0-9][A-Za-z0-9._:,/\[\]-]*$`)
 
+// allowedColorPattern admits `/color <colour>` for exactly the harness colour
+// set the spawn path already mirrors in
+// `pkg/resolvelauncher/resolvelauncher.go` `validChips`: red, blue, green,
+// yellow, purple, orange, pink, cyan and default. It is closed here for the
+// same reason `/effort` is: the harness answers an unknown colour with a
+// message, not a refusal, so an unlisted value would otherwise report as
+// delivered. `default` resets the session to the default colour.
+var allowedColorPattern = regexp.MustCompile(`^/color (red|blue|green|yellow|purple|orange|pink|cyan|default)$`)
+
+// allowedRenamePattern admits `/rename <name>` for one non-empty printable name.
+//
+// A name is free text, so the pattern bounds what can be typed into a pane: it
+// starts and ends with a non-space printable character and may carry internal
+// spaces and punctuation. It refuses control characters (newlines included, so
+// the line cannot hold a second command) and `@` (a tab worker receives the
+// line as typed keystrokes, and `@` opens the file-mention typeahead, which can
+// swallow the Enter that should submit it).
+var allowedRenamePattern = regexp.MustCompile(`^/rename [^\x00-\x1f\x7f@\s](?:[^\x00-\x1f\x7f@]*[^\x00-\x1f\x7f@\s])?$`)
+
 // isAllowedSlashCommand reports whether command may be written into a live
 // worker. The single-session path and the fleet path both call it, so the two
 // surfaces cannot drift.
 func isAllowedSlashCommand(command string) bool {
 	return allowedSlashCommands.Contains(command) ||
 		allowedMCPReconnectPattern.MatchString(command) ||
-		isSessionSettingSlashCommand(command)
+		needsNamedSessionsSlashCommand(command)
 }
 
 // isAllowedGoalCommand reports whether command is a `/goal <condition>` line the
@@ -104,16 +123,22 @@ func isAllowedGoalCommand(command string) bool {
 	return utf8.RuneCountInString(condition) <= MaxGoalConditionLength
 }
 
-// isSessionSettingSlashCommand reports whether command changes a session's own
-// model or effort.
+// needsNamedSessionsSlashCommand reports whether command changes a single
+// session's own model, effort, name or colour.
 //
-// These two are singled out because a tab session saves the value as the
-// default for every new session ("saved as your default for new sessions"),
-// while a headless child applies it to itself only ("this session only"). A
-// fleet run with no named sessions would therefore rewrite the operator's
-// default once per idle tab, so the fleet path refuses it — see RunFleetCommand.
-func isSessionSettingSlashCommand(command string) bool {
-	return allowedEffortPattern.MatchString(command) || allowedModelPattern.MatchString(command)
+// `/effort` and `/model` are singled out because a tab session saves the value
+// as the default for every new session ("saved as your default for new
+// sessions"), while a headless child applies it to itself only ("this session
+// only"). A fleet run with no named sessions would therefore rewrite the
+// operator's default once per idle tab. `/color` and `/rename` are per-session
+// only, but applying one colour or one name to every live session is never a
+// fleet-wide intent either. All four therefore need named sessions on the fleet
+// path — see RunFleetCommand.
+func needsNamedSessionsSlashCommand(command string) bool {
+	return allowedEffortPattern.MatchString(command) ||
+		allowedModelPattern.MatchString(command) ||
+		allowedColorPattern.MatchString(command) ||
+		allowedRenamePattern.MatchString(command)
 }
 
 // allowedSlashCommandSummary renders the allowlist for a refusal message, so a
@@ -123,7 +148,10 @@ func allowedSlashCommandSummary() string {
 	return strings.Join(allowedSlashCommands, ", ") +
 		", /mcp reconnect <server> where <server> matches ^[a-z0-9][a-z0-9-]*$" +
 		", /effort <low|medium|high|xhigh|max|auto>" +
-		", /model <name> where <name> matches ^[A-Za-z0-9][A-Za-z0-9._:,/\\[\\]-]*$"
+		", /model <name> where <name> matches ^[A-Za-z0-9][A-Za-z0-9._:,/\\[\\]-]*$" +
+		", /color <red|blue|green|yellow|purple|orange|pink|cyan|default>" +
+		", /rename <name> where <name> is non-empty, has no control characters or @, " +
+		"and no leading or trailing space"
 }
 
 // slashCommandAllowlistDescription is the allowlist as the two MCP tool
@@ -131,11 +159,15 @@ func allowedSlashCommandSummary() string {
 const slashCommandAllowlistDescription = "`/compact`, `/reload-plugins`, " +
 	"`/mcp reconnect <server>` where `<server>` matches `^[a-z0-9][a-z0-9-]*$`, " +
 	"`/effort <level>` where `<level>` is one of `low`, `medium`, `high`, `xhigh`, " +
-	"`max`, `auto`, and `/model <name>` where `<name>` is one model id or alias " +
-	"with no spaces. `/effort` and `/model` apply to a headless worker for that " +
-	"session only; in a tab the harness also saves the value as the default for " +
-	"new sessions. `/model` only delivers the command; which model then served a " +
-	"turn is read back by `set_model` on the daemon's `/mcp` face, not on this one."
+	"`max`, `auto`, `/model <name>` where `<name>` is one model id or alias " +
+	"with no spaces, `/color <colour>` where `<colour>` is one of `red`, `blue`, " +
+	"`green`, `yellow`, `purple`, `orange`, `pink`, `cyan`, `default`, and " +
+	"`/rename <name>` where `<name>` is non-empty, printable, has no `@` and no " +
+	"leading or trailing space. `/effort` and `/model` apply to a headless worker " +
+	"for that session only; in a tab the harness also saves the value as the " +
+	"default for new sessions. `/model` only delivers the command; which model " +
+	"then served a turn is read back by `set_model` on the daemon's `/mcp` face, " +
+	"not on this one."
 
 // runSlashCommandToolDefinition is the MCP schema for run_slash_command.
 func runSlashCommandToolDefinition() any {
@@ -152,7 +184,8 @@ func runSlashCommandToolDefinition() any {
 			"agent_id": stringProp("id of the local worker to run the command in"),
 			"command": stringProp(
 				"exactly `/compact`, `/reload-plugins`, `/mcp reconnect <server>`, " +
-					"`/effort <level>` or `/model <name>`",
+					"`/effort <level>`, `/model <name>`, `/color <colour>` or " +
+					"`/rename <name>`",
 			),
 		},
 		"agent_id", "command")

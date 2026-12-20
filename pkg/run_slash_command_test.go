@@ -82,6 +82,14 @@ var _ = ginkgo.Describe("RosterToolServer.runSlashCommand", func() {
 		ginkgo.Entry("effort with a second word", "/effort low extra"),
 		ginkgo.Entry("model with no name", "/model"),
 		ginkgo.Entry("model with a second word", "/model a b"),
+		ginkgo.Entry("color with no value", "/color"),
+		ginkgo.Entry("a colour the harness does not list", "/color bogus"),
+		ginkgo.Entry("an uppercase colour", "/color RED"),
+		ginkgo.Entry("color with a second word", "/color red extra"),
+		ginkgo.Entry("rename with no name", "/rename"),
+		ginkgo.Entry("rename with a leading space", "/rename  Fix"),
+		ginkgo.Entry("rename with a trailing space", "/rename Fix "),
+		ginkgo.Entry("rename with an at sign", "/rename Fix@home"),
 		ginkgo.Entry("plain text", "hello"),
 		ginkgo.Entry("empty", ""),
 	)
@@ -105,6 +113,17 @@ var _ = ginkgo.Describe("RosterToolServer.runSlashCommand", func() {
 		ginkgo.Entry("reconnect of a configured MCP server", "/mcp reconnect semantic-search"),
 		ginkgo.Entry("an effort level", "/effort high"),
 		ginkgo.Entry("a model id with a context suffix", "/model claude-fable-5-2[1m]"),
+		ginkgo.Entry("color red", "/color red"),
+		ginkgo.Entry("color blue", "/color blue"),
+		ginkgo.Entry("color green", "/color green"),
+		ginkgo.Entry("color yellow", "/color yellow"),
+		ginkgo.Entry("color purple", "/color purple"),
+		ginkgo.Entry("color orange", "/color orange"),
+		ginkgo.Entry("color pink", "/color pink"),
+		ginkgo.Entry("color cyan", "/color cyan"),
+		ginkgo.Entry("color default", "/color default"),
+		ginkgo.Entry("a rename with internal spaces", "/rename Fix the Build"),
+		ginkgo.Entry("a rename with a single word", "/rename my-session"),
 	)
 
 	ginkgo.It("refuses a headless worker that is running a sequence, writing nothing", func() {
