@@ -103,6 +103,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -157,6 +158,13 @@ CHURN_FM_KEYS = ("metrics_sessions", "progress_hash", "updated", "last_updated")
 #: defer is a real `keeper-census` input and stays hashed on the page term.
 TASK_CHURN_KEYS = CHURN_FM_KEYS + ("defer_date",)
 TICK_SECONDS = 1800
+#: `_manager_state_terms` runs one `claude-wrapper manager-liveness --state` per
+#: goal/topic page; the calls fan out across threads. The gate hashes live inputs, so a
+#: slow collect widens the window in which an input can move between two checks.
+#: (Threads do NOT help the task-file reads — measured 14.1 s parallel vs 6.5 s
+#: sequential on 16,683 files — and `predispatch-api.py`'s child pipe is single-threaded,
+#: so `_task_terms` stays sequential.)
+COLLECT_WORKERS = 16
 
 
 # ------------------------------------------------------------------ loading
@@ -487,7 +495,7 @@ def _manager_state_terms(vault: str) -> list[str]:
     transition. Only the token is hashed — the detail carries a live `age=` that
     churns every second.
     """
-    terms: list[str] = []
+    subjects: list[tuple[str, str]] = []
     for dirs, branch in ((GOAL_DIRS, "goal"), (TOPIC_DIRS, "topic")):
         directory = next(
             (os.path.join(vault, d) for d in dirs if os.path.isdir(os.path.join(vault, d))),
@@ -496,17 +504,21 @@ def _manager_state_terms(vault: str) -> list[str]:
         if directory is None:
             continue
         for entry in sorted(os.listdir(directory)):
-            if not entry.endswith(".md"):
-                continue
-            name = entry[:-3]
-            proc = subprocess.run(
-                [_claude_wrapper(), "manager-liveness", "--state",
-                 "--subject", name, "--branch", branch, "--vault", vault],
-                capture_output=True, text=True, timeout=30,
-            )
-            token = (proc.stdout.split("\t") or [""])[0].strip() or "UNREADABLE"
-            terms.append(f"mgr-state|{branch}|{name}|{token}")
-    return terms
+            if entry.endswith(".md"):
+                subjects.append((branch, entry[:-3]))
+
+    def state_term(subject: tuple[str, str]) -> str:
+        branch, name = subject
+        proc = subprocess.run(
+            [_claude_wrapper(), "manager-liveness", "--state",
+             "--subject", name, "--branch", branch, "--vault", vault],
+            capture_output=True, text=True, timeout=30,
+        )
+        token = (proc.stdout.split("\t") or [""])[0].strip() or "UNREADABLE"
+        return f"mgr-state|{branch}|{name}|{token}"
+
+    with ThreadPoolExecutor(max_workers=COLLECT_WORKERS) as pool:
+        return list(pool.map(state_term, subjects))
 
 
 def _dismissal_terms() -> list[str]:
