@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -30,6 +31,12 @@ import (
 //	                                         asks for NO decision)
 //	unsure                  -> treated as one-way-self-contained
 //	proposal re-scope       -> operator-decision (never filed: it changes an SC)
+//	manager_measurable      -> manager-ticks   (never filed: the manager measures the box
+//	                                            with the row's one read-only `proof` and
+//	                                            ticks it with the command and quoted result)
+//	closing restatement     -> manager-ticks   (refused even on `proposal: create`: a box
+//	                                            that only restates closing is the manager's
+//	                                            own tick, never a filed task)
 //
 // Three invariants the routes encode:
 //
@@ -55,6 +62,21 @@ var undrivenDoors = map[string]bool{
 	"two-way": true, "one-way-self-contained": true, "one-way-wide": true, "unsure": true,
 }
 
+// UndrivenClosingRestatements are the box phrases that restate closing itself — ticking
+// or syncing another box or page is the manager's own read, never a filed task. A box
+// matches when its whole normalized text equals a phrase — never a substring — so a box
+// that merely mentions one of these phrases in passing is not refused. The most specific
+// phrase comes first so the reason names it.
+var UndrivenClosingRestatements = []string{
+	"goal page synced (vault-cli goal complete)",
+	"all success criteria checked",
+	"goal page synced",
+	"page synced",
+}
+
+// undrivenBoxLabel matches a leading box label such as "SC1:" or "DoD3:".
+var undrivenBoxLabel = regexp.MustCompile(`^(sc|dod)\s*\d+\s*:\s*`)
+
 // UndrivenTalkThroughOptions are the options a talk-through card carries.
 var UndrivenTalkThroughOptions = []string{"talk-through scheduled", "not now"}
 
@@ -70,6 +92,12 @@ type UndrivenRow struct {
 	DupOf       string   `json:"dup_of"`
 	BlastRadius string   `json:"blast_radius"`
 	Rollback    string   `json:"rollback"`
+	// ManagerMeasurable marks a box the manager establishes with one read-only command or
+	// vault read and ticks itself — the decision returns manager-ticks and never files it.
+	ManagerMeasurable bool `json:"manager_measurable"`
+	// Proof is the one read-only command or vault read the manager runs to establish the
+	// box; it is the manager-ticks decision's reason. Required when ManagerMeasurable.
+	Proof string `json:"proof"`
 }
 
 // UndrivenPending is one todo row already on disk.
@@ -165,6 +193,29 @@ func (e UndrivenError) Error() string { return e.Message }
 // undrivenBelowSoftCap reports whether the spawn mode has headroom.
 func undrivenBelowSoftCap(cap UndrivenCap) bool {
 	return *cap.Live < *cap.Soft
+}
+
+// undrivenNormalizedBox lowercases a box and drops backticks, repeated whitespace, a
+// leading SC/DoD label and trailing punctuation, so a closing-restatement phrase matches
+// the box's own wording whether or not the page quotes its command.
+func undrivenNormalizedBox(box string) string {
+	normalized := strings.ToLower(strings.ReplaceAll(box, "`", ""))
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	normalized = undrivenBoxLabel.ReplaceAllString(normalized, "")
+	return strings.TrimRight(normalized, ". ;")
+}
+
+// undrivenClosingRestatement returns the closing-restatement phrase the box restates, or
+// "" when the box is not one. The whole normalized box must equal a phrase — never a
+// substring — so a box that only mentions the phrase in passing is not refused.
+func undrivenClosingRestatement(box string) string {
+	normalized := undrivenNormalizedBox(box)
+	for _, phrase := range UndrivenClosingRestatements {
+		if normalized == phrase {
+			return phrase
+		}
+	}
+	return ""
 }
 
 // undrivenRouteFor maps a door to its route.
@@ -265,6 +316,31 @@ func UndrivenDecide(payload UndrivenPayload) (UndrivenOutput, error) {
 			return UndrivenOutput{}, UndrivenError{Message: "malformed payload entry: row names no box"}
 		}
 		box := *row.Box
+		// A manager-measurable box is the manager's own read-and-tick: never filed,
+		// whatever the proposal asks, and its supplied proof is the reason.
+		if row.ManagerMeasurable {
+			proof := strings.TrimSpace(row.Proof)
+			if proof == "" {
+				out.Decisions = append(out.Decisions, UndrivenDecision{
+					Box: box, Action: "skip", Reason: "proof-missing"})
+				continue
+			}
+			out.Decisions = append(out.Decisions, UndrivenDecision{
+				Box: box, Action: "manager-ticks", Reason: proof})
+			continue
+		}
+		// A box that restates closing is refused as manager-ticks even on proposal
+		// create: a supplied proof is the command, and without one the read is the goal
+		// page itself.
+		if phrase := undrivenClosingRestatement(box); phrase != "" {
+			reason := strings.TrimSpace(row.Proof)
+			if reason == "" {
+				reason = "closing restatement: " + phrase
+			}
+			out.Decisions = append(out.Decisions, UndrivenDecision{
+				Box: box, Action: "manager-ticks", Reason: reason})
+			continue
+		}
 		if row.Proposal == "re-scope" {
 			out.Decisions = append(out.Decisions, UndrivenDecision{
 				Box: box, Action: "operator-decision", Reason: "re-scope changes an SC"})
