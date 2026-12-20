@@ -559,6 +559,18 @@ class TestGatingSectionBoxCount(unittest.TestCase):
         path = self.write("O.md", "# Success Criteria\n\n  - [ ] indented\n")
         self.assertEqual(drive_retained.read_task(path)[2], 1)
 
+    def test_crlf_line_endings_still_count_gating_boxes(self):
+        path = self.write(
+            "CRLF.md",
+            "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n"
+            "# Success Criteria\r\n\r\n- [x] sc\r\n\r\n"
+            "# Definition of Done\r\n\r\n- [x] dod\r\n\r\n"
+            "# Tasks\r\n\r\n- [ ] open task row\r\n",
+        )
+        self.assertEqual(drive_retained.read_task(path), ("completed", "done", 0))
+        open_path = self.write("CRLF2.md", "# Success Criteria\r\n\r\n- [ ] open\r\n")
+        self.assertEqual(drive_retained.read_task(open_path)[2], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -73,7 +73,7 @@ Verify against disk this run, per task:
 ```bash
 grep -m1 '^status:' <task-file>                                   # → completed
 grep -m1 '^phase:'  <task-file>                                   # → done
-grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' <task-file>        # → 0
+jq -Rs '("/") as $d | [splits("(?m)^# ")] | [ .[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) | [scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]")] | length ] | add // 0' -- <task-file>        # → 0
 ```
 
 ⚠️ **Three things this must never be taken from:**

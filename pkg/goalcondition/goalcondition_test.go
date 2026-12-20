@@ -6,6 +6,7 @@ package goalcondition_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,6 +199,36 @@ var _ = ginkgo.Describe("disk probe", func() {
 					"# Tasks\n\n- [ ] open task row\n",
 				want: "1",
 			},
+			{
+				name: "fixture C: one open Definition of Done box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [x] sc\n\n" +
+					"# Definition of Done\n\n- [ ] dod open\n",
+				want: "1",
+			},
+			{
+				name: "fixture D: one in-progress Success Criteria box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [/] SC1: in progress\n\n" +
+					"# Definition of Done\n\n- [x] dod\n",
+				want: "1",
+			},
+			{
+				name: "fixture A with CRLF line endings",
+				body: "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n" +
+					"# Success Criteria\r\n\r\n- [x] SC1: done\r\n\r\n" +
+					"# Definition of Done\r\n\r\n- [x] dod\r\n\r\n" +
+					"# Tasks\r\n\r\n- [ ] open task row\r\n\r\n" +
+					"# Progress\r\n\r\n- [ ] open progress row\r\n",
+				want: "0",
+			},
+			{
+				name: "fixture B with CRLF line endings",
+				body: "---\r\nstatus: in_progress\r\nphase: execution\r\n---\r\n\r\n" +
+					"# Success Criteria\r\n\r\n- [ ] SC1: open\r\n\r\n" +
+					"# Definition of Done\r\n\r\n- [x] dod\r\n",
+				want: "1",
+			},
 		}
 		for _, fixture := range fixtures {
 			e, out, _ := emitter()
@@ -209,5 +240,21 @@ var _ = ginkgo.Describe("disk probe", func() {
 			gomega.Expect(err).NotTo(gomega.HaveOccurred(), fixture.name)
 			gomega.Expect(strings.TrimSpace(string(output))).To(gomega.Equal(fixture.want), fixture.name)
 		}
+	})
+
+	ginkgo.It("the emitted probe classifies as manager tier, never operator", func() {
+		e, out, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})).To(gomega.Equal(0))
+		match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
+		gomega.Expect(match).NotTo(gomega.BeNil())
+		cmd := exec.Command("python3", "../../scripts/permission-tier.py", "--tool", "Bash", "--input", "-")
+		cmd.Stdin = strings.NewReader(match[1])
+		output, err := cmd.CombinedOutput()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), string(output))
+		var verdict struct {
+			Tier string `json:"tier"`
+		}
+		gomega.Expect(json.Unmarshal(output, &verdict)).To(gomega.Succeed(), string(output))
+		gomega.Expect(verdict.Tier).NotTo(gomega.Equal("operator"), string(output))
 	})
 })
