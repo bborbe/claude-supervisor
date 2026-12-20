@@ -546,6 +546,19 @@ class TestGatingSectionBoxCount(unittest.TestCase):
         )
         self.assertEqual(drive_retained.read_task(path), ("in_progress", "execution", 0))
 
+    def test_a_ticked_row_quoting_brackets_is_not_an_open_box(self):
+        path = self.write(
+            "N.md",
+            "# Success Criteria\n\n"
+            "- [x] done — the old probe was `[ ]` in prose\n"
+            "- [x] done — see [/] note\n",
+        )
+        self.assertEqual(drive_retained.read_task(path)[2], 0)
+
+    def test_an_indented_open_box_counts(self):
+        path = self.write("O.md", "# Success Criteria\n\n  - [ ] indented\n")
+        self.assertEqual(drive_retained.read_task(path)[2], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

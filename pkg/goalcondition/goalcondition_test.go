@@ -162,6 +162,10 @@ var _ = ginkgo.Describe("disk probe", func() {
 		gomega.Expect(condition).To(gomega.ContainSubstring("# Definition of Done"))
 		gomega.Expect(condition).To(gomega.ContainSubstring("# Completion Gate"))
 		gomega.Expect(condition).NotTo(gomega.ContainSubstring("grep -cE"))
+		// The shipped approval policy refuses `awk` (system() runs a shell), so the
+		// probe must use an allowlisted command — jq is on the list, awk is not.
+		gomega.Expect(condition).To(gomega.ContainSubstring("`jq -Rs "))
+		gomega.Expect(condition).NotTo(gomega.ContainSubstring("awk "))
 	})
 
 	ginkgo.It("the emitted probe returns 0 on open tracking rows and 1 on an open gating box", func() {
@@ -199,7 +203,7 @@ var _ = ginkgo.Describe("disk probe", func() {
 			e, out, _ := emitter()
 			gomega.Expect(e.Run([]string{"--file", taskFile(fixture.body), "--vault", "v"})).
 				To(gomega.Equal(0), fixture.name)
-			match := regexp.MustCompile("`(awk [^`]+)`").FindStringSubmatch(out.String())
+			match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
 			gomega.Expect(match).NotTo(gomega.BeNil(), fixture.name)
 			output, err := exec.Command("sh", "-c", match[1]).CombinedOutput()
 			gomega.Expect(err).NotTo(gomega.HaveOccurred(), fixture.name)

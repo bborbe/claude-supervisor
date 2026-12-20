@@ -31,6 +31,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -93,6 +94,11 @@ def read_ledger(script=None):
 # `# Tasks` or `# Progress` is tracking, never a completion box.
 GATING_SECTIONS = ("# Success Criteria", "# Definition of Done", "# Completion Gate")
 
+#: The vault's own open-box convention, anchored the way the Go `openBoxRe`
+#: matches it (`^\s*-\s*\[[ /]\]`): `- [ ]` unchecked, `- [/]` in progress. An
+#: unanchored substring test would count a ticked row that merely quotes `[ ]`.
+OPEN_BOX_RE = re.compile(r"^\s*-\s*\[[ /]\]")
+
 
 def read_task(path):
     """(status, phase, open_boxes) from a task file. Raises OSError when absent.
@@ -114,11 +120,7 @@ def read_task(path):
                 status = line.split(":", 1)[1].strip()
             elif not phase and line.startswith("phase:"):
                 phase = line.split(":", 1)[1].strip()
-            elif (
-                section in GATING_SECTIONS
-                and line.lstrip().startswith("- [")
-                and ("[ ]" in line or "[/]" in line)
-            ):
+            elif section in GATING_SECTIONS and OPEN_BOX_RE.match(line):
                 boxes += 1
     return status, phase, boxes
 
