@@ -5,6 +5,7 @@
 package collisioncandidates_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,7 +37,7 @@ func candidatesFor(tasks []struct{ name, frontmatter, body string }) []collision
 		path := writeTask(dir, task.name, task.frontmatter, task.body)
 		sessions = append(sessions, collisioncandidates.Session{Name: task.name, Path: path})
 	}
-	found, err := collisioncandidates.FindCandidates(sessions)
+	found, err := collisioncandidates.FindCandidates(context.Background(), sessions)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	return found
 }
@@ -166,6 +167,15 @@ var _ = ginkgo.Describe("Comparison", func() {
 		gomega.Expect(found).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("pairs a repeated repo token with its own occurrence position", func() {
+		found := candidatesFor([]struct{ name, frontmatter, body string }{
+			{"Alpha Task", "", "`bborbe/vault-ui` PR #401 vs `bborbe/attention-controller` PR #589 and `bborbe/vault-ui` PR #402."},
+			{"Beta Task", "", "`bborbe/vault-ui` PR #402 is reviewed."},
+		})
+		gomega.Expect(found).To(gomega.HaveLen(1))
+		gomega.Expect(found[0].Artifacts).To(gomega.Equal([]string{"bborbe/vault-ui#402"}))
+	})
+
 	ginkgo.It("reports a lowercase topic artifact when identifier-shaped", func() {
 		found := candidatesFor([]struct{ name, frontmatter, body string }{
 			{"Alpha Task", "", "The topic alerts-fire is lagging."},
@@ -201,7 +211,7 @@ var _ = ginkgo.Describe("Comparison", func() {
 	})
 
 	ginkgo.It("yields no candidates for empty input", func() {
-		found, err := collisioncandidates.FindCandidates(nil)
+		found, err := collisioncandidates.FindCandidates(context.Background(), nil)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeEmpty())
 	})

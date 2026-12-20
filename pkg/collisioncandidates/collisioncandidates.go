@@ -20,6 +20,7 @@
 package collisioncandidates
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/bborbe/errors"
 )
 
 var (
@@ -258,11 +261,17 @@ func isRepoBoundaryChar(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '/' || r == '.' || r == '-'
 }
 
-// repoTokenMatches returns the boundary-checked repo tokens in a line. Go's
-// regexp has no lookbehind/lookahead, so the boundary is checked here.
-func repoTokenMatches(line string) []string {
+type repoTokenMatch struct {
+	pos   int
+	token string
+}
+
+// repoTokenMatches returns the boundary-checked repo tokens in a line with
+// their byte offsets. Go's regexp has no lookbehind/lookahead, so the boundary
+// is checked here.
+func repoTokenMatches(line string) []repoTokenMatch {
 	runes := []rune(line)
-	out := []string{}
+	out := []repoTokenMatch{}
 	for _, loc := range repoTokenRE.FindAllStringIndex(line, -1) {
 		start := len([]rune(line[:loc[0]]))
 		end := len([]rune(line[:loc[1]]))
@@ -272,7 +281,7 @@ func repoTokenMatches(line string) []string {
 		if end < len(runes) && isRepoBoundaryChar(runes[end]) {
 			continue
 		}
-		out = append(out, line[loc[0]:loc[1]])
+		out = append(out, repoTokenMatch{pos: loc[0], token: line[loc[0]:loc[1]]})
 	}
 	return out
 }
@@ -321,10 +330,10 @@ func parseTask(text, title string) parsedTask {
 				repoPositions = append(repoPositions, repoPosition{pos: loc[2], repo: repo})
 			}
 		}
-		for _, token := range repoTokenMatches(line) {
-			if repo, ok := CleanRepo(token); ok {
+		for _, match := range repoTokenMatches(line) {
+			if repo, ok := CleanRepo(match.token); ok {
 				repoPositions = append(repoPositions,
-					repoPosition{pos: strings.Index(line, token), repo: repo})
+					repoPosition{pos: match.pos, repo: repo})
 			}
 		}
 		for _, position := range repoPositions {
@@ -357,10 +366,17 @@ func parseTask(text, title string) parsedTask {
 			foundBefore := false
 			for _, position := range repoPositions {
 				if position.pos < match[0] {
-					chosen = position
+					if !foundBefore || position.pos > chosen.pos {
+						chosen = position
+					}
 					foundBefore = true
-				} else if !foundBefore && position.pos < chosen.pos {
-					chosen = position
+				}
+			}
+			if !foundBefore {
+				for _, position := range repoPositions {
+					if position.pos < chosen.pos {
+						chosen = position
+					}
 				}
 			}
 			parsed.prs[prKey{repo: chosen.repo, number: number}] = struct{}{}
@@ -394,8 +410,8 @@ func parseTask(text, title string) parsedTask {
 		}
 		for line := range strings.SplitSeq(text, "\n") {
 			lineHasRepo := false
-			for _, token := range repoTokenMatches(line) {
-				if _, ok := CleanRepo(token); ok {
+			for _, match := range repoTokenMatches(line) {
+				if _, ok := CleanRepo(match.token); ok {
 					lineHasRepo = true
 					break
 				}
@@ -416,12 +432,12 @@ func parseTask(text, title string) parsedTask {
 }
 
 // FindCandidates returns the same-artifact pairs for the given sessions.
-func FindCandidates(sessions []Session) ([]Candidate, error) {
+func FindCandidates(ctx context.Context, sessions []Session) ([]Candidate, error) {
 	parsed := make([]parsedTask, 0, len(sessions))
 	for _, session := range sessions {
 		raw, err := os.ReadFile(session.Path)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", session.Path, err)
+			return nil, errors.Wrapf(ctx, err, "read task file %s", session.Path)
 		}
 		title := filepath.Base(session.Path)
 		title = strings.TrimSuffix(title, ".md")

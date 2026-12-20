@@ -6,10 +6,13 @@ package collisioncandidates
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 const programName = "collision-candidates"
@@ -127,6 +130,11 @@ func parseArgs(argv []string) parsedArgs {
 
 // Run is `collision-candidates [--stdin] [--task NAME=PATH]... [--json]`.
 func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
+	return RunContext(context.Background(), argv, stdin, out, errOut)
+}
+
+// RunContext is Run with an explicit context for the file reads.
+func RunContext(ctx context.Context, argv []string, stdin io.Reader, out, errOut io.Writer) int {
 	usageError := func(message string) int {
 		fmt.Fprintln(out, unknownLine)
 		fmt.Fprint(errOut, usageLine)
@@ -149,18 +157,18 @@ func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "   %v\n", err)
 		return 2
 	}
-	sessions, err := readFlags(parsed.tasks)
+	sessions, err := readFlags(ctx, parsed.tasks)
 	if err != nil {
 		return fail(err)
 	}
 	if parsed.stdin {
-		fromStdin, readErr := readStdin(stdin)
+		fromStdin, readErr := readStdin(ctx, stdin)
 		if readErr != nil {
 			return fail(readErr)
 		}
 		sessions = append(sessions, fromStdin...)
 	}
-	found, err := FindCandidates(sessions)
+	found, err := FindCandidates(ctx, sessions)
 	if err != nil {
 		return fail(err)
 	}
@@ -179,7 +187,7 @@ func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
 	return 0
 }
 
-func readStdin(stdin io.Reader) ([]Session, error) {
+func readStdin(ctx context.Context, stdin io.Reader) ([]Session, error) {
 	sessions := []Session{}
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -189,7 +197,7 @@ func readStdin(stdin io.Reader) ([]Session, error) {
 			continue
 		}
 		if !strings.Contains(line, "\t") {
-			return nil, fmt.Errorf("expected <name>\\t<path>, got: %q", line)
+			return nil, errors.Errorf(ctx, "expected <name>\\t<path>, got: %q", line)
 		}
 		name, path, _ := strings.Cut(line, "\t")
 		sessions = append(sessions, Session{
@@ -198,17 +206,17 @@ func readStdin(stdin io.Reader) ([]Session, error) {
 		})
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, errors.Wrap(ctx, err, "read stdin")
 	}
 	return sessions, nil
 }
 
-func readFlags(values []string) ([]Session, error) {
+func readFlags(ctx context.Context, values []string) ([]Session, error) {
 	sessions := []Session{}
 	for _, value := range values {
 		name, path, ok := strings.Cut(value, "=")
 		if !ok {
-			return nil, fmt.Errorf("expected NAME=PATH, got: %q", value)
+			return nil, errors.Errorf(ctx, "expected NAME=PATH, got: %q", value)
 		}
 		sessions = append(sessions, Session{
 			Name: strings.TrimSpace(name),
