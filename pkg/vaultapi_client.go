@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -388,20 +387,23 @@ type VaultAPIPage struct {
 	// it when the row's SessionID is empty, so it reads the typed field here
 	// instead of the untyped Frontmatter map. Empty when the page carries none.
 	ManagerSessionID string `json:"-"`
+	// WikilinkLinks is the `wikilink_targets` field vault-api computes from the
+	// page's frontmatter values: every `[[target]]` name they carry, deduplicated.
+	// A vault-api that does not serve the field decodes it to nil, so
+	// WikilinkTargets returns an empty list rather than parsing the untyped
+	// Frontmatter map itself.
+	WikilinkLinks []string `json:"wikilink_targets"`
 }
 
-// pageWikilinkRe matches one wikilink target in rendered frontmatter text.
-var pageWikilinkRe = regexp.MustCompile(`\[\[([^\[\]|#]+)(?:[#|][^\]]*)?\]\]`)
-
 // WikilinkTargets returns every `[[target]]` name the page's frontmatter values
-// carry, in no particular order. A reader that treats any frontmatter wikilink
-// as a link reads them here rather than reaching into the untyped map.
+// carry, as vault-api serves them in `wikilink_targets`. A reader that treats
+// any frontmatter wikilink as a link reads them here rather than reaching into
+// the untyped map.
 func (p VaultAPIPage) WikilinkTargets() []string {
-	out := []string{}
-	for _, m := range pageWikilinkRe.FindAllStringSubmatch(fmt.Sprint(p.Frontmatter), -1) {
-		out = append(out, m[1])
+	if p.WikilinkLinks == nil {
+		return []string{}
 	}
-	return out
+	return p.WikilinkLinks
 }
 
 // VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
@@ -931,9 +933,10 @@ func (c HTTPVaultAPIClient) Page(
 		return VaultAPIPage{}, err
 	}
 	var payload struct {
-		Fm      map[string]any `json:"frontmatter"`
-		Body    string         `json:"body"`
-		Members []string       `json:"members"`
+		Fm              map[string]any `json:"frontmatter"`
+		Body            string         `json:"body"`
+		Members         []string       `json:"members"`
+		WikilinkTargets []string       `json:"wikilink_targets"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page body")
@@ -957,6 +960,7 @@ func (c HTTPVaultAPIClient) Page(
 		Running:          decodePageRunning(typed.Fm.Running),
 		Created:          decodePageString(typed.Fm.Created),
 		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
+		WikilinkLinks:    payload.WikilinkTargets,
 	}, nil
 }
 
