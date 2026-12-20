@@ -227,7 +227,7 @@ func (e *openExecutor) openRow(
 		return e.finish(verdict)
 	}
 
-	facts := e.openRowFacts(ctx, *vault, row)
+	facts := e.openRowFacts(ctx, *vault, row, mode)
 	decision := DecideOpen(facts)
 	return e.finish(
 		e.applyOpenDecision(ctx, sideCtx, *vault, row, facts.Page, decision, mode, callerSessionID),
@@ -235,12 +235,25 @@ func (e *openExecutor) openRow(
 }
 
 // openRowFacts reads the page, the live registry and (lazily) the panes.
+//
+// In tick mode a row may carry the page the tick decided on (OpenRow.Page, from
+// the row it read): the tick opens the rows it decided on from its own snapshot,
+// so the vault list is not read again and the path is made absolute against the
+// vault here, exactly as readOpenPage does. A request-mode open always reads the
+// page fresh — a caller outside the tick must see the page as it is now.
 func (e *openExecutor) openRowFacts(
 	ctx context.Context,
 	vault Vault,
 	row OpenRow,
+	mode openCallerMode,
 ) OpenRowFacts {
-	page := readOpenPage(ctx, e.deps.Pages, vault, row.Kind, row.Name)
+	page := OpenPage{}
+	if mode == openModeTick && row.Page != nil {
+		page = *row.Page
+		page.Path = openPagePath(vault, page.Path)
+	} else {
+		page = readOpenPage(ctx, e.deps.Pages, vault, row.Kind, row.Name)
+	}
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)
