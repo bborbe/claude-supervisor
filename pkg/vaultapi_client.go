@@ -346,6 +346,23 @@ type VaultAPIRow struct {
 	// ManagerAtApproval is the approved-not-started scan's task-page field;
 	// vault-api serves it typed on TaskItem as a string.
 	ManagerAtApproval string `json:"manager_at_approval,omitempty"`
+	// Objective and Objectives are a goal page's `objective:` / `objectives:`
+	// entries, raw as written (a `[[wikilink]]` keeps its brackets), served on
+	// vault-api's GoalItem since v0.93.0. next-focus traces a goal to its
+	// objective from these instead of parsing the page.
+	Objective  []string `json:"objective"`
+	Objectives []string `json:"objectives"`
+	// StatedShare is an objective page's `stated_share:` value as written (e.g.
+	// "10.0%"), served on vault-api's ObjectiveItem since v0.93.0.
+	StatedShare string `json:"stated_share"`
+	// DueDate is the task page's `due_date:` rendered as YYYY-MM-DD or RFC3339,
+	// nil when absent, served on TaskItem. next-focus's due-today rule reads it.
+	DueDate *string `json:"due_date"`
+	// FlagYAML is the page's `flag:` as a strict YAML boolean — a quoted `"true"`
+	// reads false, unlike Flag's GetBool — served by vault-api since v0.93.0 so a
+	// consumer whose approval rule is the strict rule (pkg.FlagAdmits) reads it
+	// off the row.
+	FlagYAML bool `json:"flag_yaml"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -454,6 +471,8 @@ func vaultAPIKindPath(kind string) (string, bool) {
 		return "goals", true
 	case "topic":
 		return "topics", true
+	case "objective":
+		return "objectives", true
 	}
 	return "", false
 }
