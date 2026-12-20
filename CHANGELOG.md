@@ -17,6 +17,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: **`gate-answer-check` decision arms are in Go (`pkg/gateanswercheck`).** Slice 2 of the port: `Decide` orchestration plus `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion`, hashes, freshness and option parsing, with the script-file gate stubbed fail-closed until the next slice. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - feat: **`gate-answer-check` CLI orchestrator and `claude-wrapper gate-answer-check` are in Go.** Slice 4 of the port: `Main` loads the store, wrapper, holds, spawn ledger, allowlist and vault stamps, runs `Decide` over the four card kinds, expands session tokens, books the dedup ledger and runs the `--answer` arm, with the argparse-compatible usage refusals. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 - test: **`gate-answer-check` decision-arm tests (`pkg/gateanswercheck/arms_test.go`).** Covers `DecidePermission`, `DecidePick`, `DecideApprove`, `DecideQuestion` and `Decide` orchestration, including multi-select truthy handling and the `git push -f` force-push class. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+- test: **`gate-answer-check` gains its Go parity and bypass regression suite.** Slice 5/5 of the port: `gateanswercheck_test.go` pins identity/usage refusals, hashes against Python values, ledger concurrency and release, permission/pick/approve/question gates, the shell script-file classifier bypass table and path confinement. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
 ## v0.563.0
 
