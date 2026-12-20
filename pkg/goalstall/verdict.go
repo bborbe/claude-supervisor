@@ -35,10 +35,8 @@ type Verdict struct {
 	ProbeInvalid []ProbeInvalid `json:"probe_invalid,omitempty"`
 }
 
-// Evaluate records the round's entry into the state and returns the trigger
-// verdict. A probe-invalid criterion triggers on the first round with its
-// error quoted; otherwise the trigger fires when the digest is identical for
-// threshold consecutive rounds ending at this round's entry.
+// Evaluate records the round's entry and returns the trigger verdict: a
+// probe-invalid criterion triggers at once; else unchanged for N rounds does.
 func Evaluate(state *State, subject string, entry Entry, threshold int) Verdict {
 	state.Subject = subject
 	state.Upsert(entry)

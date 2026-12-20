@@ -17,8 +17,7 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// Criterion is one open criterion's entry in the round's outcome measurement:
-// its label, its evidence rating and the quoted measured value behind it.
+// Criterion is one open criterion's entry: label, evidence rating, quoted value.
 type Criterion struct {
 	ID     string `json:"id"`
 	Label  string `json:"label"`
@@ -54,9 +53,8 @@ type coverageRow struct {
 // minPrefixRunes is the shortest normalized label a prefix fallback may match.
 const minPrefixRunes = 15
 
-// BuildCriteria maps every open closure box of the goal page to its coverage
-// row's evidence rating and quoted value. An open box with no matching row is
-// an error: the coverage run was incomplete, not shorter.
+// BuildCriteria maps every open closure box to its coverage row's evidence
+// rating and quoted value; a box with no row is an incomplete-coverage error.
 func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criterion, error) {
 	boxes := openBoxes(goalPage)
 	if len(boxes) == 0 {
@@ -83,9 +81,8 @@ func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criter
 	return criteria, nil
 }
 
-// matchRows pairs each open box with one coverage row: token or exact label
-// matches first across every box, then a long-enough normalized prefix match
-// for the boxes still unmatched. A row is consumed once.
+// matchRows pairs each box with one consumed coverage row: token or exact label
+// match first across every box, then a long-enough prefix fallback.
 func matchRows(boxes []openBox, rows []coverageRow) []int {
 	matches := make([]int, len(boxes))
 	for i := range matches {
@@ -136,9 +133,8 @@ func openBoxes(page string) []openBox {
 	return boxes
 }
 
-// sectionBoxes returns every closure checkbox under one top-level heading with
-// its position among all boxes of that section — closed boxes included, so a
-// positional id matches the box's own place on the page.
+// sectionBoxes returns every closure checkbox under one heading with its
+// position among all boxes of that section — closed boxes included.
 func sectionBoxes(page, heading string) []sectionBox {
 	var boxes []sectionBox
 	inSection := false
@@ -173,9 +169,8 @@ func boxID(label, prefix string, position int) string {
 	return fmt.Sprintf("%s%d", prefix, position)
 }
 
-// parseRows parses the coverage agent's rows: one per box, cells separated by
-// ` | ` — box, driving item, evidence, proposal. The evidence cell is the join
-// of the middle cells, so a ` | ` inside a probe command does not split it.
+// parseRows parses the coverage rows (`box | driving | evidence | proposal`);
+// the evidence cell joins the middle cells so a ` | ` in a command survives.
 func parseRows(text string) []coverageRow {
 	var rows []coverageRow
 	for _, line := range strings.Split(text, "\n") {

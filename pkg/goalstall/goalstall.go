@@ -3,16 +3,10 @@
 // license that can be found in the LICENSE file.
 
 // Package goalstall is the `claude-wrapper goal-stall` helper — the goal
-// round's stall detector. It records each round's outcome-measurement digest
-// into a durable per-goal history and answers with a trigger verdict when the
-// digest is unchanged for N consecutive rounds or a criterion's probe is
-// invalid.
-//
-// The trigger is the outcome measurement, never an unticked box: the digest is
-// the open criteria's labels plus each criterion's evidence rating and quoted
-// measured value from the round's coverage rows. The state lives outside the
-// vault (`~/.claude/state/goal-stall/<slug>.json`), so a round never writes the
-// vault to measure it.
+// round's stall detector: it records each round's outcome-measurement digest
+// (the open criteria's labels, evidence ratings and quoted values from the
+// round's coverage rows) into `~/.claude/state/goal-stall/<slug>.json` and
+// triggers when it is unchanged for N rounds or a criterion's probe is invalid.
 package goalstall
 
 import (
@@ -41,8 +35,7 @@ const (
 	StoreURLEnv            = "ATTENTION_STORE_URL"
 )
 
-// Rating is the evidence rating one open criterion carries in a round's
-// coverage rows.
+// Rating is one open criterion's evidence rating.
 type Rating string
 
 // Evidence ratings.
@@ -63,9 +56,7 @@ func Slug(value string) string {
 	return strings.Trim(slugSeparators.ReplaceAllString(strings.ToLower(value), "-"), "-")
 }
 
-// slugOrHash is Slug with a stable hash fallback for a value carrying no ASCII
-// alphanumerics — an empty slug would make distinct names share one state file
-// or dedup key.
+// slugOrHash is Slug with a hash fallback, so distinct names never share a slug.
 func slugOrHash(value string) string {
 	if slug := Slug(value); slug != "" {
 		return slug
@@ -89,8 +80,7 @@ func expandUser(path string) string {
 	return filepath.Join(home, path[2:])
 }
 
-// StateDir resolves the stall state directory: the explicit flag, then the
-// environment, then the default.
+// StateDir resolves the stall state directory: flag, then environment, then default.
 func StateDir(flag string, lookup func(string) (string, bool)) string {
 	if strings.TrimSpace(flag) != "" {
 		return expandUser(flag)
@@ -106,8 +96,7 @@ func StatePath(dir, subject string) string {
 	return filepath.Join(dir, slugOrHash(subject)+".json")
 }
 
-// StoreURL resolves the attention store URL: the explicit flag, then the
-// environment, then the local default.
+// StoreURL resolves the attention store URL: flag, then environment, then default.
 func StoreURL(flag string, lookup func(string) (string, bool)) string {
 	if strings.TrimSpace(flag) != "" {
 		return strings.TrimRight(strings.TrimSpace(flag), "/")

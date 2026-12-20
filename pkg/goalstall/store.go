@@ -27,8 +27,7 @@ type State struct {
 	Rounds  []Entry `json:"rounds"`
 }
 
-// LoadState reads a goal's state file. An absent file is an empty history; an
-// unreadable file is an error, never a silent reset.
+// LoadState reads a goal's state file: absent is empty, unreadable is an error.
 func LoadState(path string) (*State, error) {
 	body, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -45,8 +44,7 @@ func LoadState(path string) (*State, error) {
 }
 
 // LockState takes the state file's sidecar lock so a round's load-modify-save
-// is serialised across concurrent goal-stall invocations for one goal. The
-// returned function unlocks and closes the lock file.
+// is serialised; the returned function unlocks and closes the lock file.
 func LockState(path string) (func(), error) {
 	lockPath := path + ".lock"
 	if dir := filepath.Dir(lockPath); dir != "" && dir != "." {
@@ -68,9 +66,8 @@ func LockState(path string) (func(), error) {
 	}, nil
 }
 
-// SaveState writes the state atomically so a reader never sees a half-written
-// file. The temporary file is unique per writer, so two concurrent saves cannot
-// rename each other's partial write.
+// SaveState writes the state atomically through a per-writer temp file, so a
+// reader never sees a half-written state and two writers cannot collide.
 func SaveState(path string, state *State) error {
 	dir := filepath.Dir(path)
 	if dir == "" || dir == "." {
@@ -104,8 +101,7 @@ func SaveState(path string, state *State) error {
 	return nil
 }
 
-// Upsert appends the entry, or replaces the existing entry with the same round
-// id — one entry per round, keyed by round id.
+// Upsert appends the entry, or replaces the entry with the same round id.
 func (s *State) Upsert(entry Entry) {
 	for i := range s.Rounds {
 		if s.Rounds[i].Round == entry.Round {
@@ -126,8 +122,7 @@ func (s *State) IndexOf(round string) int {
 	return -1
 }
 
-// UnchangedAt counts the consecutive entries ending at index whose digest
-// equals that entry's digest. An empty reading never counts.
+// UnchangedAt counts consecutive entries ending at index with the same digest.
 func (s *State) UnchangedAt(index int) int {
 	if index < 0 || index >= len(s.Rounds) {
 		return 0
