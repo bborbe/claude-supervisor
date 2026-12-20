@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/goalcondition"
 )
 
@@ -42,6 +44,28 @@ func loadGoalConditionCases() []goalConditionCase {
 	return cases
 }
 
+// goalConditionRow derives the typed row the vault index would serve for a
+// captured fixture task: the fixture stores only the page text, so its
+// `mode:` / `target:` lines become the row's typed fields here — tests are the
+// one place frontmatter may still be parsed.
+func goalConditionRow(task string) pkg.VaultAPIRow {
+	var row pkg.VaultAPIRow
+	for _, line := range strings.Split(task, "\n") {
+		name, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		value = strings.Trim(strings.TrimSpace(value), `'"`)
+		switch strings.TrimSpace(name) {
+		case "mode":
+			row.Mode = value
+		case "target":
+			row.Target = value
+		}
+	}
+	return row
+}
+
 // runGoalCondition writes the fixture task to a temp dir and runs the emitter
 // against it with the pinned clock. The fixture invokes `--file Task.md`, so the
 // emitter runs from inside that temp dir.
@@ -56,9 +80,12 @@ func runGoalCondition(task string, args []string) (string, string, int) {
 	var out, errOut bytes.Buffer
 	emitter := &goalcondition.Emitter{
 		VaultCLI: func(string, string) ([]byte, error) { return []byte(`{}`), nil },
-		Now:      func() time.Time { return fixedGoalConditionNow },
-		Out:      &out,
-		Err:      &errOut,
+		Row: func(context.Context, string, string) (pkg.VaultAPIRow, error) {
+			return goalConditionRow(task), nil
+		},
+		Now: func() time.Time { return fixedGoalConditionNow },
+		Out: &out,
+		Err: &errOut,
 	}
 	code := emitter.Run(args)
 	return out.String(), errOut.String(), code
@@ -108,7 +135,7 @@ var _ = ginkgo.Describe("goal-condition", func() {
 				name: "probe",
 				args: []string{
 					"--file", "Task.md", "--vault", "test-vault",
-					"--compact-at", "1", "--max-chars", "700",
+					"--compact-at", "1", "--max-chars", "1300",
 				},
 				form: "probe",
 			},

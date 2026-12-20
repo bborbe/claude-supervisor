@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -148,10 +150,49 @@ var _ = ginkgo.Describe("round-readings head guard", func() {
 		gomega.Expect(code).To(gomega.Equal(roundreadings.ExitRefused))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("REFUSED: no receipt window open"))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("manager-receipt --start"))
+		// The message names the condition the guard actually checks — an open round head,
+		// `round_started_at` — not a freshness claim about whether the head ran this tick.
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("round_started_at"))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("open round head"))
+		gomega.Expect(stderr.String()).NotTo(gomega.ContainSubstring("did not run this tick"))
 		// The refusal must leave no document behind: a readings file the sweep reader would
 		// then verify is exactly the false green this guard exists to prevent.
 		_, err := os.Stat(outPath)
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
+	})
+
+	// The positive control: an open window whose `round_started_at` is 76 s old is
+	// accepted — the guard tests only that the round head is open (`round_started_at > 0`),
+	// with no `--start` freshness check.
+	ginkgo.It("admits an open window whose round_started_at is 76 s old", func() {
+		root, tracked, outPath := fixture()
+		receipts := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", receipts)
+		server := attentionStore()
+		defer server.Close()
+
+		started := float64(time.Now().Unix() - 76)
+		receipt := filepath.Join(receipts, roundreadings.Slug("head-guard-spec")+".json")
+		gomega.Expect(os.WriteFile(receipt,
+			fmt.Appendf(nil, `{"round_started_at": %.0f}`, started), 0o600)).
+			To(gomega.Succeed())
+
+		var stdout, stderr bytes.Buffer
+		code := runRoundReadings([]string{
+			"--subject", "head-guard-spec",
+			"--tracked", tracked,
+			"--vault", root,
+			"--out", outPath,
+			"--endpoint", server.URL,
+			"--require-receipt",
+		}, &stdout, &stderr)
+
+		gomega.Expect(code).To(gomega.Equal(0), stderr.String())
+		body, err := os.ReadFile(outPath)
+		gomega.Expect(err).To(gomega.BeNil())
+		var document roundreadings.Document
+		gomega.Expect(json.Unmarshal(body, &document)).To(gomega.Succeed())
+		gomega.Expect(document.RoundStartedAt).To(gomega.Equal(started))
 	})
 
 	// The defect this guard had (measured 2026-12-14): `fields` is where every SUBSEQUENT
