@@ -389,6 +389,12 @@ var preFlagCommands = map[string]func(argv []string) int{
 	},
 }
 
+// subcommandContext returns the context a one-shot subcommand runs under for
+// its lifetime.
+func subcommandContext() context.Context {
+	return context.Background()
+}
+
 func main() {
 	// A registered subcommand name is a one-shot helper, never the daemon. It runs
 	// before flag.Parse so the helper's own flags never reach the global flag set.
