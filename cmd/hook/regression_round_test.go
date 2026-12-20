@@ -14,6 +14,7 @@ import (
 func TestRunRegressionSweepRound(t *testing.T) {
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
+	defer wireHookFixture(vault)()
 	if err := os.MkdirAll(filepath.Join(vault, "23 Topics"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -1133,6 +1133,9 @@ func newMux(
 	mux.Handle("/api/1.0/panes", handler.Panes(paneDriver))
 	mux.Handle("/api/1.0/panes/", handler.Pane(paneDriver))
 	mux.Handle("/api/1.0/tabs/", handler.Tab(paneDriver))
+	// The dtach socket surface: a detached dtach-wrapped session has no pane to
+	// address by pane id, so its text is read and typed through its dtach socket.
+	mux.Handle("/api/1.0/dtach/", handler.Dtach(paneDriver))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.

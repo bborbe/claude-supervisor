@@ -375,8 +375,38 @@ func wrapperBase() string {
 	}
 	return strings.TrimRight(base, "/")
 }
+
+// dtachTargetPrefix marks a paneFor answer that is a dtach socket rather than a
+// WezTerm pane id: a detached dtach-wrapped session has no pane, and its socket
+// is the terminal the text routes address.
+const dtachTargetPrefix = "dtach:"
+
+func dtachSocketOf(target string) (string, bool) {
+	if !strings.HasPrefix(target, dtachTargetPrefix) {
+		return "", false
+	}
+	socket := strings.TrimPrefix(target, dtachTargetPrefix)
+	return socket, socket != ""
+}
+
+// realDtachSocketForSession resolves the dtach socket hosting the session's
+// claude process: registry pid → parent dtach server argv → socket. "" when the
+// session is not dtach-wrapped.
+func realDtachSocketForSession(sessionID string) string {
+	snap, err := pkg.ReadDtachSnapshot(context.Background())
+	if err != nil {
+		return ""
+	}
+	for _, pid := range sessionPids(sessionID) {
+		if socket := snap.SocketForPID(pid); socket != "" {
+			return socket
+		}
+	}
+	return ""
+}
+
 func realPaneForSession(sessionID string) (string, string) {
-	return pkg.ResolvePane(context.Background(), sessionID, pkg.PaneLookupEffects{
+	pane, reason := pkg.ResolvePane(context.Background(), sessionID, pkg.PaneLookupEffects{
 		PaneList: func(ctx context.Context) []pkg.PaneInfo {
 			list, err := paneclient.FromEnv().List(ctx)
 			if err != nil {
@@ -397,8 +427,25 @@ func realPaneForSession(sessionID string) (string, string) {
 			return strings.TrimSpace(string(out)), true
 		},
 	})
+	if pane != "" {
+		return pane, reason
+	}
+	// A dtach-wrapped session's claude runs on the dtach server's pty, not on a
+	// pane tty, so the pid → tty → pane join misses it (and a detached session
+	// has no pane at all). Its dtach socket is the addressable terminal.
+	if socket := realDtachSocketForSession(sessionID); socket != "" {
+		return dtachTargetPrefix + socket, ""
+	}
+	return pane, reason
 }
 func paneRead(paneID string) (string, bool) {
+	if socket, ok := dtachSocketOf(paneID); ok {
+		out, err := paneclient.FromEnv().DtachReadText(context.Background(), socket)
+		if err != nil {
+			return "", false
+		}
+		return out, true
+	}
 	id, err := strconv.Atoi(paneID)
 	if err != nil {
 		return "", false
@@ -410,6 +457,12 @@ func paneRead(paneID string) (string, bool) {
 	return out, true
 }
 func paneSendText(paneID, payload string) (bool, string) {
+	if socket, ok := dtachSocketOf(paneID); ok {
+		if err := paneclient.FromEnv().DtachSend(context.Background(), socket, payload); err != nil {
+			return false, "send-text failed: " + err.Error()
+		}
+		return true, ""
+	}
 	id, err := strconv.Atoi(paneID)
 	if err != nil {
 		return false, "send-text failed: " + err.Error()
@@ -455,7 +508,62 @@ func submissionConfirmed(screen string, ok bool, message string) bool {
 	}
 	return false
 }
+
+// dtachSubmissionConfirmed reports whether the session text carries the
+// message's first line. The dtach read is the transcript tail, which has no
+// prompt glyph, so the marker itself is the confirmation.
+func dtachSubmissionConfirmed(screen string, ok bool, message string) bool {
+	head := submissionHead(message)
+	if head == "" || !ok {
+		return false
+	}
+	for _, line := range splitLines(screen) {
+		if strings.Contains(pkg.StripANSI(line), head) {
+			return true
+		}
+	}
+	return false
+}
+
+// realDtachDeliver delivers one message to a dtach-wrapped session through its
+// socket: `dtach -p` writes the text and a carriage return, and the transcript
+// tail confirms the turn started. There is no composer glyph to wait for — a
+// detached session has no pane rendering one.
+func realDtachDeliver(socket, text string) (string, string) {
+	target := dtachTargetPrefix + socket
+	if ok, why := paneSendText(target, text); !ok {
+		return "refused", why
+	}
+	time.Sleep(paneSubmitDelay)
+	if ok, why := paneSendText(target, "\r"); !ok {
+		return "unknown", why
+	}
+	sends := 1
+	for {
+		deadline := time.Now().Add(paneConfirmTimout)
+		for time.Now().Before(deadline) {
+			screen, ok := paneRead(target)
+			if dtachSubmissionConfirmed(screen, ok, text) {
+				return "delivered", ""
+			}
+			time.Sleep(panePollInterval)
+		}
+		if sends >= paneSendAttempts {
+			break
+		}
+		if ok, why := paneSendText(target, "\r"); !ok {
+			return "unknown", why
+		}
+		sends++
+	}
+	return "unknown", fmt.Sprintf(
+		"dtach session %s never showed the message as submitted after %d send attempts", socket, sends)
+}
+
 func realPaneDeliver(paneID, text string) (string, string) {
+	if socket, ok := dtachSocketOf(paneID); ok {
+		return realDtachDeliver(socket, text)
+	}
 	deadline := time.Now().Add(paneReadyTimeout)
 	for {
 		screen, ok := paneRead(paneID)

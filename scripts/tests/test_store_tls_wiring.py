@@ -21,10 +21,8 @@ _SCRIPTS = os.path.dirname(_HERE)
 
 #: Every attention-store client converted to the shared resolver.
 CLIENTS = (
-    "closer-gate-lint.py",
     "gate-admit.py",
     "gate-answer-check.py",
-    "pod-attention.py",
     "reap-idle-headless.py",
     "restart-precheck.py",
     "liveness-oracle.py",

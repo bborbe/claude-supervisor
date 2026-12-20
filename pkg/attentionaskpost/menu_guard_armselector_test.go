@@ -101,6 +101,19 @@ var _ = ginkgo.Describe("ManagerArm", func() {
 		)).To(gomega.Equal(attentionaskpost.ArmColour))
 	})
 
+	ginkgo.It("returns colour when the transcript's last agent-color is pink (topic manager)", func() {
+		projects := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(projects, "-x")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "s3.jsonl"),
+			[]byte("{\"type\":\"agent-color\",\"agentColor\":\"pink\"}\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Setenv("CLAUDE_PROJECTS_DIR", projects)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("CLAUDE_PROJECTS_DIR") }()
+		gomega.Expect(attentionaskpost.ManagerArm(
+			map[string]any{"name": "Nobody", "sessionId": "s3", "cwd": "/x"}, topics, nil,
+		)).To(gomega.Equal(attentionaskpost.ArmColour))
+	})
+
 	ginkgo.It("finds an agent-color record straddling the read-window boundary", func() {
 		projects := ginkgo.GinkgoT().TempDir()
 		dir := filepath.Join(projects, "-x")
