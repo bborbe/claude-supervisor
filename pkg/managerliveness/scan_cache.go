@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // transcriptScan is one invocation's index of the session transcripts the WORK
@@ -21,6 +22,10 @@ import (
 // each directory once and answers every subject by map lookup, so the verdict
 // set is unchanged and only the redundant walking goes away.
 type transcriptScan struct {
+	// mu guards the maps below: the mtime and unreadable caches are filled on
+	// first ask (transcriptAge), which can run from a second goroutine once any
+	// caller classifies concurrently.
+	mu sync.Mutex
 	// pathsByBase is `<sid>.jsonl` -> the paths of every copy across the non-dot
 	// project directories. Built from the directory listings alone (ReadDir, no
 	// per-file stat), so a tick never stats a transcript no subject asks for.
@@ -115,6 +120,8 @@ func indexTranscriptDir(dir string, scan *transcriptScan) {
 // cannot be stat'ed answers `cannot tell` — both as the eager index did.
 func (r *Runner) transcriptAge(sid string, now float64) (int, bool) {
 	scan := r.transcriptScan()
+	scan.mu.Lock()
+	defer scan.mu.Unlock()
 	base := sid + ".jsonl"
 	if scan.unreadable[base] {
 		return 0, false
