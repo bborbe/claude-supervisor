@@ -8,11 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 // eventLogCache folds every `<sid>.events.jsonl` across reads, retaining only
@@ -44,8 +45,8 @@ import (
 // It is owned by one TickRunner and is not safe for concurrent use.
 type eventLogCache struct {
 	files map[string]*eventLogFile
-	// readDir lists the feed directory. A test counts listings through it.
-	readDir func(name string) ([]os.DirEntry, error)
+	// scanDir lists the feed directory. A test counts listings through it.
+	scanDir func(ctx context.Context, dir string) ([]bulkdir.Entry, error)
 	// merged is every file's records concatenated in item-id order — the answer
 	// items returns. It is rebuilt only when some file's fold or the entry set
 	// changed, so the subjects of one pass materialise the fold once between them
@@ -97,7 +98,7 @@ type eventLogFile struct {
 }
 
 func newEventLogCache() *eventLogCache {
-	return &eventLogCache{files: map[string]*eventLogFile{}, readDir: os.ReadDir}
+	return &eventLogCache{files: map[string]*eventLogFile{}, scanDir: bulkdir.ScanDir}
 }
 
 // items returns every log's folded items, sorted by item id — the same answer
@@ -106,7 +107,7 @@ func newEventLogCache() *eventLogCache {
 // The returned slice is the cache's own and a caller must not write to it. It is
 // safe to keep: a rebuild swaps in a new slice rather than overwriting this one.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
-	entries, err := c.readDir(feedDir)
+	entries, err := c.scanDir(ctx, feedDir)
 	if err != nil {
 		return []FeedRecord{}
 	}
@@ -115,16 +116,12 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 		if ctx.Err() != nil {
 			return c.snapshot()
 		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".events.jsonl") {
+		if entry.IsDir || !strings.HasSuffix(entry.Name, ".events.jsonl") {
 			continue
 		}
-		path := filepath.Join(feedDir, entry.Name())
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
+		path := filepath.Join(feedDir, entry.Name)
 		seen[path] = true
-		c.refresh(path, info)
+		c.refresh(path, entry.Size, entry.ModTime)
 	}
 	for path := range c.files {
 		if !seen[path] {
@@ -267,8 +264,7 @@ func (c *eventLogCache) reindex(ctx context.Context, out []FeedRecord) (map[stri
 // An unchanged file is served from cache without being opened. A changed file is
 // re-folded from byte zero: the fold is cheap relative to the parse, and a
 // whole-file re-fold cannot keep an item a rewrite removed.
-func (c *eventLogCache) refresh(path string, info os.FileInfo) {
-	size, modTime := info.Size(), info.ModTime()
+func (c *eventLogCache) refresh(path string, size int64, modTime time.Time) {
 	if file, ok := c.files[path]; ok && file.size == size && file.modTime.Equal(modTime) {
 		return
 	}
