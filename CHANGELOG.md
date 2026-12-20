@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.570.1
 
 - perf: **the sweep-gate event-log cache lists the feed directory with `getattrlistbulk` on darwin, and the bulk directory scan moves into a shared `pkg/bulkdir`.** Under the busy fleet the daemon's largest cost was the sweep-gate tick's per-subject `eventLogCache.items`, which `os.ReadDir` + `entry.Info()` stat'ed every one of ~10k `.events.jsonl` files per subject (1.43 s `os.Lstat` + 0.49 s `os.ReadDir` of a 5.68 s 30 s profile). `pkg/bulkdir.ScanDir` reads name/type/size/mtime with one `getattrlistbulk` syscall per buffer on darwin (per-entry `os.ReadDir`+`Info` fallback elsewhere or on any bulk failure), and `eventLogCache.items` now calls it instead of `os.ReadDir` + `entry.Info()`. The scan shared by `pkg/fleetsessions` (the task-index walk, PR #2018) now lives in `pkg/bulkdir` too, so the parser has one home. Change set: `pkg/bulkdir/`, `pkg/fleetsessions/fleetsessions.go`, `pkg/fleetsessions/listpagedir_test.go`, `pkg/sweepgate/event_log_cache.go`, `pkg/sweepgate/event_log_cache_test.go`, `.github/workflows/ci.yml`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
 
