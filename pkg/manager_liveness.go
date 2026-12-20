@@ -9,12 +9,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
 // The manager-liveness tick reports a lapsed manager loop to the operator, and
@@ -46,7 +49,21 @@ const (
 	// maxPublishRunes bounds the escalation message, so one bad poll cannot
 	// produce an unbounded payload.
 	maxPublishRunes = 1000
+	// ManagerLivenessProducerID names this tick's lapse cards on the attention
+	// board. The producer is also the dedupe scope.
+	ManagerLivenessProducerID = "claude-wrapper-manager-liveness"
+	// ManagerLivenessCardPrefix namespaces one lapse card's dedup key by slug, so
+	// a goal and a topic sharing a name never collapse onto one card.
+	ManagerLivenessCardPrefix = "manager-lapse|"
+	// lapseCardTimeout bounds every attention-store call the tick makes, on a
+	// detached context so a budget-expired tick still posts or clears its card.
+	lapseCardTimeout = 5 * time.Second
 )
+
+// OpenCardLister lists the attention store's open cards. BoardStore satisfies it.
+type OpenCardLister interface {
+	Open(ctx context.Context) ([]BoardItem, error)
+}
 
 // LapseCheck runs the checker and reports its output and exit code.
 //
@@ -79,6 +96,24 @@ type ManagerLivenessJob struct {
 	Now libtime.CurrentDateTimeGetter
 	// Logf writes the job's lines. Nil means log.Printf.
 	Logf func(line string)
+	// Poster posts one attention card per LAPSED subject. Nil disables carding.
+	Poster AttentionPoster
+	// Cards finds an already-open card by producer and dedup key. Nil falls back
+	// to the in-process record only.
+	Cards CardLookup
+	// CardCloser withdraws a lapse card once the manager next arms. Nil leaves
+	// the card on the board.
+	CardCloser AttentionCloser
+	// OpenCards lists the producer's open cards, so a card posted before a daemon
+	// restart is still cleared when its manager arms. Nil skips that sweep.
+	OpenCards OpenCardLister
+	// SessionID returns the session id for a slug. Nil reads the `<slug>.session`
+	// marker from the liveness state dir.
+	SessionID func(slug string) string
+
+	// carded remembers slug -> item id this process posted. Written only from the
+	// tick goroutine (RunTick is serial), so it needs no lock.
+	carded map[string]string
 }
 
 // Run ticks until ctx is done.
@@ -124,10 +159,191 @@ func (j *ManagerLivenessJob) Tick(ctx context.Context) ([]string, string, error)
 	if code == lapseOwedExitCode && len(slugs) > 0 {
 		notified = j.deliver(ctx, slugs, output)
 	}
+	j.reconcileLapseCards(ctx, output)
 	if recordErr := j.record(ctx, code, output, notified); recordErr != nil {
 		return slugs, notified, errors.Wrap(ctx, recordErr, "record liveness row failed")
 	}
 	return slugs, notified, nil
+}
+
+// lapsedSubject is one LAPSED line of the checker's output: its slug and the
+// detail that carries the age.
+type lapsedSubject struct {
+	slug   string
+	detail string
+}
+
+// lapsedSubjects pulls the slug and detail from every LAPSED line. Only LAPSED
+// lines get a card: a STALE reading keeps its existing escalation and no card.
+func lapsedSubjects(output string) []lapsedSubject {
+	var lapsed []lapsedSubject
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "LAPSED" {
+			continue
+		}
+		detail := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0]))
+		detail = strings.TrimSpace(strings.TrimPrefix(detail, fields[1]))
+		lapsed = append(lapsed, lapsedSubject{slug: fields[1], detail: detail})
+	}
+	return lapsed
+}
+
+// reconcileLapseCards keeps exactly one attention card per LAPSED subject: it
+// posts a card naming the subject, its session and its age on the first tick the
+// subject reads LAPSED, posts nothing on the ticks after while the card stays
+// open, and withdraws the card when the manager next arms (the subject no longer
+// reads LAPSED).
+//
+// A failure never changes the tick's verdict: the card is a report, and an
+// unreachable store must not stop the liveness poll.
+func (j *ManagerLivenessJob) reconcileLapseCards(ctx context.Context, output string) {
+	if j.Poster == nil {
+		return
+	}
+	// Detach from the tick's body deadline: a budget-expired tick reaches this
+	// call with ctx already done, and a card posted on it fails every time.
+	cardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lapseCardTimeout)
+	defer cancel()
+	lapsed := lapsedSubjects(output)
+	current := make(map[string]bool, len(lapsed))
+	for _, l := range lapsed {
+		current[l.slug] = true
+		if j.hasOpenLapseCard(cardCtx, l.slug) {
+			continue
+		}
+		itemID, err := j.Poster.Post(cardCtx, AttentionPostRequest{
+			ProducerID:      ManagerLivenessProducerID,
+			ProducerKind:    "cron",
+			LivenessRef:     "owner:" + ManagerLivenessProducerID,
+			DedupKey:        ManagerLivenessCardPrefix + l.slug,
+			InterruptClass:  "routine",
+			Payload:         managerLapsePayload(l.slug, l.detail, j.sessionID(l.slug)),
+			AnswerMechanism: "ack",
+		})
+		if err != nil {
+			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+				"slug", l.slug, "outcome", "post-failed", "error", err.Error()))
+			continue
+		}
+		if j.carded == nil {
+			j.carded = map[string]string{}
+		}
+		j.carded[l.slug] = itemID
+		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+			"slug", l.slug, "outcome", "posted", "card", itemID))
+	}
+	j.closeClearedLapseCards(cardCtx, current)
+}
+
+// hasOpenLapseCard reports whether the subject already has an open lapse card.
+// A lookup error answers true: posting on a lookup error would stack one card per
+// tick during a store outage.
+func (j *ManagerLivenessJob) hasOpenLapseCard(ctx context.Context, slug string) bool {
+	if j.Cards != nil {
+		existing, err := j.Cards.ExistingCard(ctx,
+			ManagerLivenessProducerID, ManagerLivenessCardPrefix+slug)
+		if err != nil {
+			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+				"slug", slug, "outcome", "lookup-failed", "error", err.Error()))
+			return true
+		}
+		return existing != ""
+	}
+	return j.carded[slug] != ""
+}
+
+// closeClearedLapseCards withdraws every open lapse card whose subject is no
+// longer LAPSED — the manager re-armed, so the card is cleared. The in-process
+// record is closed first; the store listing catches a card posted before a daemon
+// restart.
+func (j *ManagerLivenessJob) closeClearedLapseCards(ctx context.Context, lapsed map[string]bool) {
+	if j.CardCloser == nil {
+		return
+	}
+	for slug, itemID := range j.carded {
+		if lapsed[slug] {
+			continue
+		}
+		if err := j.CardCloser.Close(ctx, itemID); err != nil {
+			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+				"slug", slug, "outcome", "close-failed", "card", itemID, "error", err.Error()))
+			continue
+		}
+		delete(j.carded, slug)
+		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+			"slug", slug, "outcome", "cleared", "card", itemID))
+	}
+	if j.OpenCards == nil {
+		return
+	}
+	items, err := j.OpenCards.Open(ctx)
+	if err != nil {
+		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+			"outcome", "list-failed", "error", err.Error()))
+		return
+	}
+	for _, item := range items {
+		if item.ProducerID != ManagerLivenessProducerID ||
+			!strings.HasPrefix(item.DedupKey, ManagerLivenessCardPrefix) {
+			continue
+		}
+		slug := strings.TrimPrefix(item.DedupKey, ManagerLivenessCardPrefix)
+		if lapsed[slug] {
+			continue
+		}
+		if err := j.CardCloser.Close(ctx, item.ItemID); err != nil {
+			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+				"slug", slug, "outcome", "close-failed", "card", item.ItemID, "error", err.Error()))
+			continue
+		}
+		delete(j.carded, slug)
+		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+			"slug", slug, "outcome", "cleared", "card", item.ItemID))
+	}
+}
+
+// lapseAgePattern pulls the age the checker printed (`age=<n>s`) out of a
+// LAPSED line's detail.
+var lapseAgePattern = regexp.MustCompile(`\bage=(\d+)s\b`)
+
+// managerLapsePayload renders one lapse card: the subject, the session id and
+// the age, then the checker's own detail.
+func managerLapsePayload(slug, detail, sessionID string) string {
+	age := "unknown"
+	if match := lapseAgePattern.FindStringSubmatch(detail); len(match) == 2 {
+		age = match[1] + "s"
+	}
+	session := sessionID
+	if session == "" {
+		session = "unknown"
+	}
+	return "Manager loop lapsed: " + slug + " — session " + session +
+		" is live but has not re-armed, age " + age + " (" + detail + ")"
+}
+
+// sessionID resolves the session id for a slug, reading the `<slug>.session`
+// marker the last `--arm` wrote when no resolver is injected.
+func (j *ManagerLivenessJob) sessionID(slug string) string {
+	if j.SessionID != nil {
+		return j.SessionID(slug)
+	}
+	return managerLivenessSessionID(slug)
+}
+
+// managerLivenessSessionID reads `<slug>.session` from the liveness state dir. A
+// slug carrying a path separator or a parent reference is refused, so a malformed
+// record cannot read outside the state dir.
+func managerLivenessSessionID(slug string) string {
+	if slug == "" || strings.ContainsAny(slug, `/\`) || strings.Contains(slug, "..") {
+		return ""
+	}
+	dir := managerliveness.ConfigFromEnv(os.LookupEnv).StateDir
+	raw, err := os.ReadFile(filepath.Join(dir, slug+".session"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // deliver reports the lapses and acks them only on a successful send.
@@ -218,8 +434,10 @@ func isOwedKind(word string) bool {
 }
 
 // isLapseKind is a lapse: the loop stopped and was not stood down deliberately.
+// LAPSED is the checker's own verdict for a manager that has not re-armed past
+// the hard cap while its transcript still moves.
 func isLapseKind(word string) bool {
-	return word == "STALE" || word == "INVALID" || word == "RECOVERED-PENDING"
+	return word == "STALE" || word == "INVALID" || word == "RECOVERED-PENDING" || word == "LAPSED"
 }
 
 // isStoodDownKind is a deliberate stand-down. It is owed a report but is NOT a

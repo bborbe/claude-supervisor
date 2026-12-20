@@ -50,6 +50,17 @@ so live-but-lapsed cannot be established.
   Exit `2` is REFUSED (an unreadable state dir, vault folder, page or board) and must never be
   read as "no crashed managers".
 
+## The notify tick's lapse card
+
+`manager-liveness --check` reports a `LAPSED` subject as owed (same as `STALE` / `INVALID`), so
+the wrapper daemon's `manager-liveness-notify` tick counts it in its `lapses=` line and raises
+**one attention card per lapsed subject** (`producer_id` `claude-wrapper-manager-liveness`, dedup
+key `manager-lapse|<slug>`). The payload names the subject, the session id and the age. The card
+is withdrawn on the tick after the manager next arms (the subject no longer reads `LAPSED`).
+A `STALE` reading keeps its existing escalation and raises no card; `WORKING`, `IDLE`, `OK`,
+`SLEEPING`, a stood-down manager (`.reset` record or legacy `.stopped` marker) and a terminal
+subject raise nothing.
+
 ## Scope
 
 Card only where no keep-alive covers the manager (operator decision 2026-10-29). A goal

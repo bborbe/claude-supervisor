@@ -511,14 +511,40 @@ func (r *Runner) emitLapse(state, subject, detail string, entry *pendingEntry) {
 	fmt.Fprintf(r.Out, "%s %s %s crossing=%s%s\n", state, subject, detail, iso(entry.DetectedAt), retry)
 }
 
-// standDownAge is the age of this subject's `.stopped` marker, from its mtime.
+// standDownAge is the age of this subject's stand-down record, from its mtime.
+//
+// `--stop` records the `.reset` epoch (consumed by the next `--arm`) and no
+// longer writes a `.stopped` marker; a legacy marker is still read as a fallback.
+// The newest record present is the stand-down instant.
 func (r *Runner) standDownAge(s string, now float64) (int, bool) {
-	marker, _ := r.resolve(s, "stopped")
-	modified, ok := mtime(marker)
-	if !ok {
+	newest, found := r.standDownAt(s)
+	if !found {
 		return 0, false
 	}
-	return int(now - modified), true
+	return int(now - newest), true
+}
+
+// standDownAt is the mtime of the subject's newest stand-down record, or false
+// when it carries none.
+func (r *Runner) standDownAt(s string) (float64, bool) {
+	var newest float64
+	found := false
+	for _, ext := range []string{"stopped", "reset"} {
+		target, _ := r.resolve(s, ext)
+		modified, ok := mtime(target)
+		if ok && (!found || modified > newest) {
+			newest, found = modified, true
+		}
+	}
+	return newest, found
+}
+
+// stoodDown reports whether the subject carries a stand-down record in the state
+// dir. `--check` reads no pages, so this record is the only deliberate-stop
+// signal it has — a subject stopped on its page must not read STALE/LAPSED here.
+func (r *Runner) stoodDown(s string) bool {
+	_, found := r.standDownAt(s)
+	return found
 }
 
 // check reports every subject that TURNED stale (or recovered) since the last
@@ -565,8 +591,14 @@ func (r *Runner) check(ctx context.Context, now float64) (int, error) {
 	still := map[string]bool{}
 	for _, s := range names {
 		state, detail := r.classify(ctx, s, now, nil, false)
+		// `--check` reads no pages, so the stand-down record (`.reset` epoch or
+		// legacy `.stopped` marker) is the deliberate-stop signal it honours: a
+		// stood-down manager must never read as a lapse here.
+		if state != "SLEEPING" && state != "INVALID" && r.stoodDown(s) {
+			state, detail = "STOPPED", "stand-down record present"
+		}
 		switch {
-		case state == "STALE" || state == "INVALID":
+		case state == "STALE" || state == "INVALID" || state == "LAPSED":
 			still[s] = true
 			// A pending entry recorded BEFORE the subject's last re-arm describes a
 			// lapse the manager has already come back from; the newer one supersedes.
