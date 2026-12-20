@@ -27,6 +27,23 @@ func enforceSpawnCaps(
 	manager func(ctx context.Context) (kind string, roots []string),
 	operatorNamed bool,
 ) (string, error) {
+	return enforceSpawnCapsExcluding(ctx, caps, mode, manager, operatorNamed, "")
+}
+
+// enforceSpawnCapsExcluding is enforceSpawnCaps with ONE session left out of the
+// census: the restart target. It is still live at preflight time and is about to be
+// killed and replaced by the resumed session, so it is the same population before
+// and after — counting it against the cap refused a restart at the cap with the
+// target itself occupying the last slot. An empty excludeSessionID is the plain
+// census every spawn uses.
+func enforceSpawnCapsExcluding(
+	ctx context.Context,
+	caps SpawnCaps,
+	mode string,
+	manager func(ctx context.Context) (kind string, roots []string),
+	operatorNamed bool,
+	excludeSessionID string,
+) (string, error) {
 	if caps == nil {
 		return "", nil
 	}
@@ -43,7 +60,7 @@ func enforceSpawnCaps(
 	// charge the worker cap for a population the manager is not in.
 	reservation := ""
 	if manager == nil {
-		id, err := admitWorker(ctx, caps, workerMode, workerMode, operatorNamed)
+		id, err := admitWorker(ctx, caps, workerMode, workerMode, operatorNamed, excludeSessionID)
 		if err != nil {
 			return "", err
 		}
@@ -96,11 +113,12 @@ func admitWorker(
 	checkMode string,
 	reserveMode string,
 	operatorNamed bool,
+	excludeSessionID string,
 ) (string, error) {
 	if admitter, ok := caps.(interface {
-		admit(context.Context, string, string, bool) (string, error)
+		admit(context.Context, string, string, bool, string) (string, error)
 	}); ok {
-		return admitter.admit(ctx, checkMode, reserveMode, operatorNamed)
+		return admitter.admit(ctx, checkMode, reserveMode, operatorNamed, excludeSessionID)
 	}
 	return "", caps.CheckWorker(ctx, checkMode, operatorNamed)
 }

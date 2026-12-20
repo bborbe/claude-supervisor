@@ -255,10 +255,6 @@ type RosterToolServer struct {
 	// KillProcess terminates a pid for restart_session. Nil uses SIGTERM, the same
 	// signal the script it replaces sent.
 	KillProcess func(pid int) error
-	// LoadPathCandidates lists the files a resumed session would load, for the
-	// restart's stale-load-path guard. Nil uses the plugin cache and the vault's
-	// launcher; a test injects a fixed list so the guard is exercisable.
-	LoadPathCandidates func(ctx context.Context, cwd string) []string
 }
 
 // currentDateTime returns the clock the pane polls run on.
@@ -1327,6 +1323,11 @@ type spawnAgentArgs struct {
 	// it before killing the target, so a refused resume cannot leave a dead
 	// session). startHeadless then skips the guards and the slot reservation.
 	PreflightDone bool `json:"-"`
+	// ExcludeFromCensus names a session id the cap census leaves out — the restart
+	// target, still live at preflight time and about to be killed and replaced by
+	// the resumed session, so it must not occupy a slot against itself. It is never
+	// decoded from the wire — `json:"-"` — so no MCP caller can set it.
+	ExcludeFromCensus string `json:"-"`
 }
 
 // spawnAgent creates a worker on an a2a-worker-controller, in a WezTerm tab, or
@@ -1581,7 +1582,9 @@ func (s *RosterToolServer) enforceCaps(
 			return ManagerKindForLabel(body.Label, roots, FileExists), roots
 		}
 	}
-	return enforceSpawnCaps(ctx, s.Caps, mode, manager, body.OperatorNamed)
+	return enforceSpawnCapsExcluding(
+		ctx, s.Caps, mode, manager, body.OperatorNamed, body.ExcludeFromCensus,
+	)
 }
 // enforceWorkerCaps runs the worker cap and reserves a start slot.
 //
@@ -1605,7 +1608,7 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	if reserveMode == "" {
 		reserveMode = "a2a"
 	}
-	reservation, err := admitWorker(ctx, s.Caps, mode, reserveMode, body.OperatorNamed)
+	reservation, err := admitWorker(ctx, s.Caps, mode, reserveMode, body.OperatorNamed, "")
 	if err != nil {
 		return "", err
 	}

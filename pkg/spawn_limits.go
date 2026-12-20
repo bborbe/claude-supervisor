@@ -312,10 +312,11 @@ func (c *spawnCaps) admit(
 	checkMode string,
 	reserveMode string,
 	operatorNamed bool,
+	excludeSessionID string,
 ) (string, error) {
 	c.admissionMu.Lock()
 	defer c.admissionMu.Unlock()
-	if err := c.CheckWorker(ctx, checkMode, operatorNamed); err != nil {
+	if err := c.checkWorkerExcluding(ctx, checkMode, operatorNamed, excludeSessionID); err != nil {
 		return "", err
 	}
 	if c.reservations == nil {
@@ -349,6 +350,20 @@ func (c *spawnCaps) releaseReservation(id string) {
 // because it is the backstop — it refuses everyone, so answering it early would
 // replace a specific, actionable refusal with a generic one.
 func (c *spawnCaps) CheckWorker(ctx context.Context, mode string, operatorNamed bool) error {
+	return c.checkWorkerExcluding(ctx, mode, operatorNamed, "")
+}
+
+// checkWorkerExcluding is CheckWorker with ONE session left out of the census —
+// the restart target, which is still live at preflight time and is about to be
+// killed and replaced by the resumed session, so it is the same population before
+// and after and must not occupy a slot against itself. An empty excludeSessionID
+// is the plain census every spawn uses.
+func (c *spawnCaps) checkWorkerExcluding(
+	ctx context.Context,
+	mode string,
+	operatorNamed bool,
+	excludeSessionID string,
+) error {
 	file, path, err := c.config(ctx)
 	if err != nil {
 		return err
@@ -362,7 +377,7 @@ func (c *spawnCaps) CheckWorker(ctx context.Context, mode string, operatorNamed 
 	if axes.Worker.Limit == nil && axes.Session.Limit == nil && !modeHasCap(axes, mode) {
 		return nil
 	}
-	counts, countErr := c.countWorkersByMode(ctx)
+	counts, countErr := c.countWorkersByModeExcluding(ctx, excludeSessionID)
 	refusal := workerAxesRefusal(axes, mode, counts, countErr, operatorNamed, path)
 	if refusal != "" {
 		return errors.Errorf(ctx, "%s", refusal)
@@ -659,6 +674,19 @@ func (c workerModeCounts) forMode(mode string) int {
 // — the resume used to be skipped, which is what made the cap blind to every
 // session a sweep revived.
 func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, error) {
+	return c.countWorkersByModeExcluding(ctx, "")
+}
+
+// countWorkersByModeExcluding is countWorkersByMode with ONE session left out of
+// the count — the restart target, still live at preflight time and about to be
+// killed and replaced by the resumed session. Excluding it means a restart at the
+// cap is admitted; every other session is counted exactly as before. A bound
+// reservation for the excluded session is released, not charged, because the
+// excluded session is the same population before and after the restart.
+func (c *spawnCaps) countWorkersByModeExcluding(
+	ctx context.Context,
+	excludeSessionID string,
+) (workerModeCounts, error) {
 	cen, err := c.census(ctx)
 	if err != nil {
 		return workerModeCounts{}, err
@@ -675,6 +703,9 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 			if row.SessionID == "" {
 				continue
 			}
+			if row.SessionID == excludeSessionID {
+				continue
+			}
 			if _, ok := cen.live[row.SessionID]; !ok {
 				continue
 			}
@@ -684,6 +715,11 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 				continue
 			}
 			counts.addMode(row.Mode)
+		}
+		if excludeSessionID != "" {
+			// The excluded session's own bound reservation is released, not charged:
+			// the session is about to be killed and resumed, so it stays one session.
+			counted[excludeSessionID] = struct{}{}
 		}
 		c.addReservations(&counts, counted)
 		return counts, nil
@@ -697,6 +733,9 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 		cen.source(), cen.degraded(),
 	)
 	for sessionID := range cen.live {
+		if sessionID == excludeSessionID {
+			continue
+		}
 		if cen.childRoles[sessionID] == RoleManager {
 			counts.Managers++
 			continue
