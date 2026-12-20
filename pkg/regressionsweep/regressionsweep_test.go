@@ -6,15 +6,22 @@ package regressionsweep_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/regressionsweep"
 )
 
@@ -24,6 +31,163 @@ func TestRegressionSweep(t *testing.T) {
 }
 
 func lines(s string) []string { return strings.Split(s, "\n") }
+
+// fixtureVaultAPI serves a temp vault tree through the vault-api row and page
+// shapes the sweep reads, and an outage on demand. It is test code: the fixture
+// pages are parsed here, in a _test.go file.
+type fixtureVaultAPI struct {
+	root         string
+	vaultName    string
+	rowsOverride map[string][]pkg.VaultAPIRow
+	rowsErr      error
+	pageErr      error
+}
+
+func (f *fixtureVaultAPI) ListAll(
+	_ context.Context, kind string,
+) ([]pkg.VaultAPIRow, error) {
+	return f.rows(kind)
+}
+
+func (f *fixtureVaultAPI) ListFields(
+	_ context.Context, kind string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	return f.rows(kind)
+}
+
+func (f *fixtureVaultAPI) rows(kind string) ([]pkg.VaultAPIRow, error) {
+	if f.rowsErr != nil {
+		return nil, f.rowsErr
+	}
+	if override, ok := f.rowsOverride[kind]; ok {
+		return override, nil
+	}
+	folder := map[string]string{"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}[kind]
+	entries, err := os.ReadDir(filepath.Join(f.root, folder))
+	if err != nil {
+		return []pkg.VaultAPIRow{}, nil
+	}
+	out := []pkg.VaultAPIRow{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(f.root, folder, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		fm, _ := fixtureSplit(text)
+		stem := strings.TrimSuffix(entry.Name(), ".md")
+		row := pkg.VaultAPIRow{
+			ID:     stem,
+			Title:  stem,
+			Path:   folder + "/" + entry.Name(),
+			Vault:  f.vaultName,
+			Status: fixtureScalar(fm, "status"),
+			Goals:  fixtureList(fm, "goals"),
+		}
+		if createdDate := fixtureScalar(fm, "created_date"); createdDate != "" {
+			value := createdDate
+			row.CreatedDate = &value
+		}
+		out = append(out, row)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+func (f *fixtureVaultAPI) Page(
+	_ context.Context, kind, id, _ string,
+) (pkg.VaultAPIPage, error) {
+	if f.pageErr != nil {
+		return pkg.VaultAPIPage{}, f.pageErr
+	}
+	folder := map[string]string{"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}[kind]
+	path := filepath.Join(f.root, folder, id+".md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return pkg.VaultAPIPage{}, errors.New("no such page")
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	fm, body := fixtureSplit(text)
+	page := pkg.VaultAPIPage{Body: body, Frontmatter: map[string]any{}}
+	_ = yaml.Unmarshal([]byte(fm), &page.Frontmatter)
+	if kind == "topic" {
+		page.Members = fixtureMembers(body)
+	}
+	page.Created = fixtureScalar(fm, "created")
+	return page, nil
+}
+
+type fixtureVaultLister struct{ vault pkg.Vault }
+
+func (l fixtureVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return []pkg.Vault{l.vault}, nil
+}
+
+var fixtureFrontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
+
+func fixtureSplit(text string) (string, string) {
+	match := fixtureFrontmatterRe.FindStringSubmatchIndex(text)
+	if match == nil {
+		return "", text
+	}
+	return text[match[2]:match[3]], text[match[1]:]
+}
+
+func fixtureScalar(block, key string) string {
+	match := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`).FindStringSubmatch(block)
+	if match == nil {
+		return ""
+	}
+	value := strings.TrimSpace(match[1])
+	value = strings.Trim(value, `"`)
+	value = strings.Trim(value, `'`)
+	return value
+}
+
+func fixtureList(block, key string) []string {
+	out := []string{}
+	collecting := false
+	heading := regexp.MustCompile(`^` + regexp.QuoteMeta(key) + `:\s*$`)
+	item := regexp.MustCompile(`^\s+-\s+(.*)$`)
+	for _, line := range strings.Split(block, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if heading.MatchString(line) {
+			collecting = true
+			continue
+		}
+		if collecting {
+			if match := item.FindStringSubmatch(line); match != nil {
+				value := strings.TrimSpace(match[1])
+				value = strings.Trim(value, `"`)
+				value = strings.Trim(value, `'`)
+				out = append(out, value)
+			} else if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, " ") {
+				break
+			}
+		}
+	}
+	return out
+}
+
+var fixtureGoalsSection = regexp.MustCompile(`(?ms)^## Goals\s*\n(.*?)(?:\n## |\n# |\z)`)
+var fixtureGoalsItem = regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`)
+
+func fixtureMembers(body string) []string {
+	match := fixtureGoalsSection.FindStringSubmatch(body)
+	if match == nil {
+		return []string{}
+	}
+	members := []string{}
+	for _, line := range strings.Split(match[1], "\n") {
+		if hit := fixtureGoalsItem.FindStringSubmatch(line); hit != nil {
+			members = append(members, strings.TrimSpace(hit[1]))
+		}
+	}
+	return members
+}
 
 var _ = Describe("regressionsweep", func() {
 	Describe("HasMetric", func() {
@@ -81,11 +245,13 @@ var _ = Describe("regressionsweep", func() {
 		})
 		cfg := func(out, errOut *bytes.Buffer) regressionsweep.Config {
 			return regressionsweep.Config{
-				Env:     func(string) string { return "" },
-				HomeDir: func() (string, error) { return root, nil },
-				Now:     func() time.Time { return time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC) },
-				Stdout:  out,
-				Stderr:  errOut,
+				Env:      func(string) string { return "" },
+				HomeDir:  func() (string, error) { return root, nil },
+				Now:      func() time.Time { return time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC) },
+				Stdout:   out,
+				Stderr:   errOut,
+				VaultAPI: &fixtureVaultAPI{root: vault, vaultName: "vault"},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "vault", Path: vault}},
 			}
 		}
 
@@ -155,6 +321,95 @@ var _ = Describe("regressionsweep", func() {
 			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
 			Expect(out.String()).To(ContainSubstring("[NO HISTORY"))
 			Expect(out.String()).NotTo(ContainSubstring("already recorded — skip"))
+		})
+
+		It("answers from the client even when an on-disk page says otherwise", func() {
+			// The on-disk task links goal G; the client row links a different goal,
+			// so the task drops out of the population and the sweep refuses with
+			// exit 3 rather than reading the disk page.
+			var out, errOut bytes.Buffer
+			code := regressionsweep.Main([]string{
+				"--topic", "T", "--vault", vault,
+			}, regressionsweep.Config{
+				Env:     func(string) string { return "" },
+				HomeDir: func() (string, error) { return root, nil },
+				Now:     func() time.Time { return time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC) },
+				Stdout:  &out,
+				Stderr:  &errOut,
+				VaultAPI: &fixtureVaultAPI{
+					root: vault, vaultName: "vault",
+					rowsOverride: map[string][]pkg.VaultAPIRow{
+						"task": {{
+							ID: "A", Title: "A", Path: "25 Tasks/A.md", Vault: "vault",
+							Status: "next", Goals: []string{"[[Other]]"},
+						}},
+					},
+				},
+				Vaults: fixtureVaultLister{vault: pkg.Vault{Name: "vault", Path: vault}},
+			})
+			Expect(code).To(Equal(3))
+			Expect(errOut.String()).To(ContainSubstring("links any of the 1 goals"))
+		})
+
+		It("fails closed on a vault-api outage", func() {
+			var out, errOut bytes.Buffer
+			code := regressionsweep.Main([]string{
+				"--topic", "T", "--vault", vault,
+			}, regressionsweep.Config{
+				Env:      func(string) string { return "" },
+				HomeDir:  func() (string, error) { return root, nil },
+				Now:      func() time.Time { return time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC) },
+				Stdout:   &out,
+				Stderr:   &errOut,
+				VaultAPI: &fixtureVaultAPI{root: vault, vaultName: "vault", rowsErr: pkg.ErrVaultAPIUnavailable},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "vault", Path: vault}},
+			})
+			Expect(code).To(Equal(1))
+			Expect(errOut.String()).To(ContainSubstring("vault-api unavailable"))
+		})
+
+		It("refuses a bad receipt and reports a vault error before reading the vault-api", func() {
+			var out, errOut bytes.Buffer
+			outPath := filepath.Join(root, "o.json")
+			broken := regressionsweep.Config{
+				Env: func(string) string { return "" }, HomeDir: func() (string, error) { return root, nil },
+				Now:    func() time.Time { return time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC) },
+				Stdout: &out, Stderr: &errOut,
+				VaultAPI: &fixtureVaultAPI{root: vault, vaultName: "vault", rowsErr: pkg.ErrVaultAPIUnavailable},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "other", Path: "/elsewhere"}},
+			}
+			Expect(regressionsweep.Main([]string{"--topic", "T", "--vault", vault, "--round-receipt", filepath.Join(root, "r.json")}, broken)).To(Equal(2))
+			Expect(regressionsweep.Main([]string{"--topic", "T", "--vault", vault, "--out", outPath}, broken)).To(Equal(1))
+			written, err := os.ReadFile(outPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(written)).To(ContainSubstring(`"error"`))
+		})
+
+		It("counts a frontmatter-only wikilink as a repair target", func() {
+			Expect(os.Remove(filepath.Join(tasksDir, "A.md"))).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(tasksDir, "B.md"), []byte(
+				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\n# Regression metric\n\n**Command:**\n\n```\nrun x\n```\n\n**Reading:** 12 rows\n",
+			), 0o644)).To(Succeed())
+			history := filepath.Join(root, "history")
+			outPath := filepath.Join(root, "o.json")
+			args := []string{"--topic", "T", "--vault", vault, "--out", outPath, "--history-dir", history}
+			var out, errOut bytes.Buffer
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			for _, name := range []string{"A", "C", "D", "E"} {
+				Expect(os.WriteFile(filepath.Join(tasksDir, name+".md"), []byte(
+					"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
+				), 0o644)).To(Succeed())
+			}
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			Expect(os.WriteFile(filepath.Join(tasksDir, "R.md"), []byte(
+				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[C]]'\nblocked_by: '[[A]] [[D]]'\nrelated: '[[E]]'\n---\nRepair.\n",
+			), 0o644)).To(Succeed())
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			written, err := os.ReadFile(outPath)
+			Expect(err).NotTo(HaveOccurred())
+			var reading map[string]any
+			Expect(json.Unmarshal(written, &reading)).To(Succeed())
+			Expect(reading["caught"]).To(Equal([]any{"A", "C", "D", "E"}))
 		})
 	})
 })

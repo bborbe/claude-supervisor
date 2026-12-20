@@ -1,13 +1,13 @@
-# `closer-gate-lint.py` reasons — which ones mean "session-bound observable"
+# `claude-wrapper closer-gate-lint` reasons — which ones mean "session-bound observable"
 
 The canonical classification behind the daily SC4 reading
 (`claude-wrapper closer-daily-reading`). SC4 reads *"no worker closer's `⏰ Ends:`
 observable is a session-bound mechanism (background sub-agent, `Monitor`,
 `run_in_background` shell, `ScheduleWakeup`, `CronCreate`) over a 7-day
 window"*, so the reading has to know exactly which record values answer that
-question. Everything below is read from `scripts/closer-gate-lint.py` as it
-stands at v0.367.6; line numbers drift between releases, the reason strings do
-not.
+question. Everything below is read from `claude-wrapper closer-gate-lint`
+(`pkg/closergatelint`); line numbers drift between releases, the reason strings
+do not.
 
 ## Exactly one reason is session-bound
 

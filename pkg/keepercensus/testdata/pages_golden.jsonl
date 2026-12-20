@@ -1,0 +1,41 @@
+{"fn": "_read", "name": "read-existing", "text": "---\nstatus: next\n---\n", "want": "---\nstatus: next\n---\n"}
+{"fn": "_read", "name": "read-missing", "want": ""}
+{"fn": "frontmatter", "name": "frontmatter-basic", "text": "---\nstatus: in_progress\nphase: execution\n---\nbody", "want": "status: in_progress\nphase: execution"}
+{"fn": "frontmatter", "name": "frontmatter-crlf", "text": "---\r\nstatus: next\r\n---\r\nbody", "want": "status: next"}
+{"fn": "frontmatter", "name": "frontmatter-absent", "text": "no frontmatter here", "want": ""}
+{"fn": "frontmatter", "name": "frontmatter-unterminated", "text": "---\nstatus: next\n", "want": ""}
+{"fn": "frontmatter", "name": "frontmatter-midfile-not-a-block", "text": "body\n---\nstatus: next\n---\n", "want": ""}
+{"fn": "frontmatter", "name": "frontmatter-empty-block", "text": "---\n---\nbody", "want": ""}
+{"fm": "status: in_progress\nphase: execution", "fn": "scalar", "key": "status", "name": "scalar-plain", "want": "in_progress"}
+{"fm": "name: \"Alpha\"", "fn": "scalar", "key": "name", "name": "scalar-quoted-double", "want": "Alpha"}
+{"fm": "name: 'Alpha'", "fn": "scalar", "key": "name", "name": "scalar-quoted-single", "want": "Alpha"}
+{"fm": "claude_session_id: null", "fn": "scalar", "key": "claude_session_id", "name": "scalar-null-word", "want": ""}
+{"fm": "claude_session_id: ~", "fn": "scalar", "key": "claude_session_id", "name": "scalar-tilde", "want": ""}
+{"fm": "claude_session_id: none", "fn": "scalar", "key": "claude_session_id", "name": "scalar-none-word", "want": ""}
+{"fm": "claude_session_id: nil", "fn": "scalar", "key": "claude_session_id", "name": "scalar-nil-word", "want": ""}
+{"fm": "status: NULL", "fn": "scalar", "key": "status", "name": "scalar-null-uppercase", "want": ""}
+{"fm": "phase:\nstatus: in_progress", "fn": "scalar", "key": "phase", "name": "scalar-empty-value", "want": ""}
+{"fm": "status: next", "fn": "scalar", "key": "phase", "name": "scalar-missing-key", "want": ""}
+{"fm": "status: in_progress  # note", "fn": "scalar", "key": "status", "name": "scalar-inline-comment-kept", "want": "in_progress  # note"}
+{"fm": "topics: ['[[A]]', '[[B|alias]]']", "fn": "links", "key": "topics", "name": "links-inline", "want": ["A", "B"]}
+{"fm": "topics:\n  - '[[Alpha]]'\n  - '[[Beta#h]]'", "fn": "links", "key": "topics", "name": "links-block", "want": ["Alpha", "Beta"]}
+{"fm": "status: next", "fn": "links", "key": "topics", "name": "links-absent", "want": []}
+{"fm": "goals:\n    - '[[Goal One]]'\n    - '[[Goal Two]]'", "fn": "links", "key": "goals", "name": "links-goals-block", "want": ["Goal One", "Goal Two"]}
+{"fn": "section_links", "heading": "Goals", "name": "section-goals-h2", "text": "## Goals\n- [[A]]\n- [[B]]\n## Split\n- [[C]]\n", "want": ["A", "B"]}
+{"fn": "section_links", "heading": "Goals", "name": "section-goals-eof", "text": "## Goals\n- [[A]]\n* [[B]]\n", "want": ["A", "B"]}
+{"fn": "section_links", "heading": "Goals", "name": "section-goals-ends-at-h1", "text": "## Goals\n- [[A]]\n# Split\n- [[B]]\n", "want": ["A"]}
+{"fn": "section_links", "heading": "Goals", "name": "section-absent", "text": "# Title\n- [[A]]\n", "want": []}
+{"fn": "section_links", "heading": "Goals", "name": "section-aliased", "text": "## Goals\n- [[A|alias]]\n- [[B#h]]\n", "want": ["A", "B"]}
+{"fn": "section_links", "heading": "Goals", "name": "section-empty", "text": "## Goals\n## Split\n- [[C]]\n", "want": []}
+{"dirs": ["23 Topics", "24 Goals"], "fn": "page_dirs", "name": "page-dirs-some", "want": ["23 Topics", "24 Goals"]}
+{"dirs": [], "fn": "page_dirs", "name": "page-dirs-empty", "want": []}
+{"fm": "claude_session_id: abc-123\nstatus: in_progress", "fn": "session_ids", "name": "sids-primary", "want": ["abc-123"]}
+{"fm": "metrics_sessions:\n    - session_id: s1\n      started_at: x\n    - session_id: s2\n      started_at: y", "fn": "session_ids", "name": "sids-metrics", "want": ["s1", "s2"]}
+{"fm": "claude_session_id: abc-123\nmetrics_sessions:\n    - session_id: s1\n", "fn": "session_ids", "name": "sids-both", "want": ["abc-123", "s1"]}
+{"fm": "claude_session_id:\nstatus: next", "fn": "session_ids", "name": "sids-empty-primary", "want": []}
+{"fm": "claude_session_id: null", "fn": "session_ids", "name": "sids-null-primary", "want": []}
+{"fm": "metrics_sessions:\n    - session_id: null\n    - session_id: s2", "fn": "session_ids", "name": "sids-null-in-metrics", "want": ["s2"]}
+{"fm": "status: in_progress", "fn": "session_ids", "name": "sids-absent", "want": []}
+{"fm": "metrics_sessions:\n    - session_id: \"s1\"\n", "fn": "session_ids", "name": "sids-quoted-metrics", "want": ["s1"]}
+{"fm": "metrics_sessions:\n- session_id: s9\n", "fn": "session_ids", "name": "sids-dash-line", "want": []}
+{"files": {"23 Topics/Topic A.md": "---\npage_type: topic\nstatus: in_progress\nphase: execution\nclaude_session_id: topic-sid\n---\n## Goals\n- [[Goal One]]\n- [[Goal Two]]\n", "24 Goals/Goal One.md": "---\npage_type: goal\nstatus: in_progress\nphase: execution\nclaude_session_id: goal-sid\ntopics:\n    - '[[Topic A]]'\n---\nbody\n", "24 Goals/Goal Two.md": "---\npage_type: goal\nstatus: next\nphase: todo\n---\nbody\n", "25 Tasks/Task Done.md": "---\npage_type: task\nstatus: completed\nclaude_session_id: dead-sid\n---\n", "25 Tasks/Task W.md": "---\npage_type: task\nstatus: in_progress\nphase: execution\ngoals:\n    - '[[Goal One]]'\nmetrics_sessions:\n    - session_id: w1\n      started_at: x\n---\nbody\n", "25 Tasks/notes.txt": "not a page\n"}, "fn": "scan", "name": "scan-basic", "want": {"by_name": ["topic:Topic A", "goal:Goal One", "goal:Goal Two", "task:Task W"], "by_session": {"goal-sid": ["goal:Goal One"], "topic-sid": ["topic:Topic A"], "w1": ["task:Task W"]}, "goal_topics": {"Goal One": ["Topic A"], "Goal Two": ["Topic A"]}, "pages": [{"fm": "page_type: topic\nstatus: in_progress\nphase: execution\nclaude_session_id: topic-sid", "goals": [], "kind": "topic", "name": "Topic A", "phase": "execution", "sids": ["topic-sid"], "status": "in_progress", "topics": []}, {"fm": "page_type: goal\nstatus: in_progress\nphase: execution\nclaude_session_id: goal-sid\ntopics:\n    - '[[Topic A]]'", "goals": [], "kind": "goal", "name": "Goal One", "phase": "execution", "sids": ["goal-sid"], "status": "in_progress", "topics": ["Topic A"]}, {"fm": "page_type: goal\nstatus: next\nphase: todo", "goals": [], "kind": "goal", "name": "Goal Two", "phase": "todo", "sids": [], "status": "next", "topics": []}, {"fm": "page_type: task\nstatus: in_progress\nphase: execution\ngoals:\n    - '[[Goal One]]'\nmetrics_sessions:\n    - session_id: w1\n      started_at: x", "goals": ["Goal One"], "kind": "task", "name": "Task W", "phase": "execution", "sids": ["w1"], "status": "in_progress", "topics": []}]}}

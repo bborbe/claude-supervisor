@@ -65,7 +65,7 @@ func KindOfKey(cardKey string) string {
 
 // UnquotePayload is the raw payload text, un-shell-quoted when the store kept the quoted form.
 //
-// `next-focus.py` shell-quotes the payload so a round can paste it bare into a command line, so
+// `claude-wrapper next-focus` shell-quotes the payload so a round can paste it bare into a command line, so
 // two shapes reach the store and they need different handling: the whole payload still quoted
 // (one token — strip the quotes), and the outer quoting stripped by the shell while
 // `shlex.quote`'s own apostrophe escape survives literally (unwrap `'"'"'`).
