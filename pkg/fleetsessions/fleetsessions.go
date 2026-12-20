@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 // probeDirs is probed only for vaults absent from the vault-cli config (e.g. the
@@ -215,7 +216,7 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 // symlinked page is resolved with os.Stat so a changed target moves the
 // fingerprint.
 func listPageDir(ctx context.Context, dir string) []pageFile {
-	entries, err := scanPageDirEntries(ctx, dir)
+	entries, err := bulkdir.ScanDir(ctx, dir)
 	if err != nil {
 		return nil
 	}
@@ -224,15 +225,15 @@ func listPageDir(ctx context.Context, dir string) []pageFile {
 		if ctx.Err() != nil {
 			return files
 		}
-		if entry.objType == vnodeTypeDir || filepath.Ext(entry.name) != ".md" {
+		if entry.IsDir || filepath.Ext(entry.Name) != ".md" {
 			continue
 		}
-		path := filepath.Join(dir, entry.name)
-		size, modTime := entry.size, entry.modTime
+		path := filepath.Join(dir, entry.Name)
+		size, modTime := entry.Size, entry.ModTime
 		// The bulk scan reports a regular file's own size and mtime; for any
 		// other type (a symlinked page) os.Stat follows the link to the file
 		// readStamped opens, so a changed target moves the fingerprint.
-		if entry.objType != vnodeTypeReg || !entry.sizeKnown {
+		if !entry.IsRegular || !entry.SizeKnown {
 			info, err := os.Stat(path)
 			if err != nil || info.IsDir() {
 				continue
@@ -241,7 +242,7 @@ func listPageDir(ctx context.Context, dir string) []pageFile {
 		}
 		files = append(files, pageFile{
 			path:    path,
-			name:    entry.name,
+			name:    entry.Name,
 			size:    size,
 			modTime: modTime,
 		})
@@ -250,53 +251,6 @@ func listPageDir(ctx context.Context, dir string) []pageFile {
 	// directory's own, which is stable enough on APFS but not contractual.
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
 	return files
-}
-
-// scanPageDirEntries lists dir's direct children with their size and
-// modification time. On darwin the metadata is read in bulk with
-// getattrlistbulk (one syscall per buffer instead of one stat per file);
-// elsewhere, or on any bulk failure, it falls back to os.ReadDir plus a stat
-// per entry. Entries are returned sorted by name.
-func scanPageDirEntries(ctx context.Context, dir string) ([]dirEntryInfo, error) {
-	entries, err := bulkListPageDir(ctx, dir)
-	if err == nil {
-		return entries, nil
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
-	}
-	dirEntries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	entries = make([]dirEntryInfo, 0, len(dirEntries))
-	for _, entry := range dirEntries {
-		if ctx.Err() != nil {
-			return entries, nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		objType := vnodeTypeReg
-		if info.IsDir() {
-			objType = vnodeTypeDir
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			// Leave the type unresolved so listPageFiles follows the link with
-			// os.Stat, matching the bulk path's fillUnknownPageDirSizes.
-			objType = 0
-		}
-		entries = append(entries, dirEntryInfo{
-			name:      entry.Name(),
-			objType:   objType,
-			size:      info.Size(),
-			modTime:   info.ModTime(),
-			sizeKnown: objType == vnodeTypeReg || objType == vnodeTypeDir,
-		})
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
-	return entries, nil
 }
 
 // readStamped returns a page's stamp, its parsed state, and whether it is stamped.
