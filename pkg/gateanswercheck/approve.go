@@ -73,20 +73,31 @@ func ManagerSubjectsFor(goalTitles, topicTitles []string, isFleetManager bool) m
 
 // ApproveInput is everything the approve clauses read.
 type ApproveInput struct {
-	Item           map[string]any
-	GoalTitles     []string
-	TopicTitles    []string
+	// Item is the store card.
+	Item map[string]any
+	// GoalTitles are the goals this manager owns.
+	GoalTitles []string
+	// TopicTitles are the topics this manager owns.
+	TopicTitles []string
+	// IsFleetManager is true when this manager is the fleet manager.
 	IsFleetManager bool
-	Entries        []permissiontier.AllowlistEntry
-	TaskFiles      []string
-	Producer       string
-	Why            string
-	MaxTier        string
+	// Entries is the manager allowlist the classifier reads.
+	Entries []permissiontier.AllowlistEntry
+	// TaskFiles are the vault pages stamping the producer.
+	TaskFiles []string
+	// Producer is the producing session id.
+	Producer string
+	// Why is the ownership verdict's reason.
+	Why string
+	// MaxTier is the caller's ceiling.
+	MaxTier string
 }
 
 // DecideApprove runs the approve widening's clauses 2–4 and returns the verdict dict. Clause
 // 1 (the key) is enforced at the routing site, before ownership; ownership still gates every
 // clause, so a manager only answers a card raised by a worker in its own subject.
+//
+//nolint:funlen // one clause-per-block approve gate
 func DecideApprove(in ApproveInput) map[string]any {
 	out := map[string]any{
 		"kind": "approve", "verdict": Skip, "why": "", "target": nil, "tier": nil, "form": nil,
@@ -151,19 +162,15 @@ func DecideApprove(in ApproveInput) map[string]any {
 	}
 	out["recommended"] = choice
 	out["options"] = OptionLabels(in.Item)
-	out["payload"] = truncate(payload, PickTextCap)
+	out["payload"] = truncateRunes(payload, PickTextCap)
 	context, _ := in.Item["context"].(string)
-	out["context"] = truncate(context, PickTextCap)
+	out["context"] = truncateRunes(context, PickTextCap)
 
 	if in.TaskFiles == nil {
 		return done(Escalate, "brief unreadable: vault pages could not be walked")
 	}
 	if len(in.TaskFiles) != 1 {
-		prefix := in.Producer
-		if len(prefix) > 8 {
-			prefix = prefix[:8]
-		}
-		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(in.TaskFiles), prefix))
+		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(in.TaskFiles), truncateRunes(in.Producer, 8)))
 	}
 	out["task_file"] = in.TaskFiles[0]
 	return done(Answerable, fmt.Sprintf("%s; approve card, target matches, %s tier, one recommended option", in.Why, tier))

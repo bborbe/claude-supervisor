@@ -13,10 +13,10 @@ import (
 // CommandCap is the longest command shown in full; anything longer is not judgeable.
 const CommandCap = 2000
 
-// UnattendedTools are the tools a manager may settle. Every `mcp__*`, `WebFetch`, `Agent`
+// unattendedTools are the tools a manager may settle. Every `mcp__*`, `WebFetch`, `Agent`
 // and the like is the operator's, because the tier classifier cannot read what an MCP call
 // reaches.
-var UnattendedTools = map[string]bool{
+var unattendedTools = map[string]bool{
 	"Bash": true, "Write": true, "Edit": true, "MultiEdit": true, "Read": true, "NotebookRead": true,
 }
 
@@ -50,11 +50,17 @@ type PermissionInput struct {
 //
 // ⚠️ Every refusal is an ESCALATE (or a SKIP for the ceiling), never an allow: an answer
 // this session cannot justify is the act the answerer exists never to take.
+//
+//nolint:funlen,gocognit // one gate-after-gate permission check
 func DecidePermission(in PermissionInput) map[string]any {
+	cwd := any(nil)
+	if in.Cwd != "" {
+		cwd = in.Cwd
+	}
 	out := map[string]any{
 		"kind": "permission", "verdict": Skip, "why": "", "tier": nil, "form": nil,
 		"tool": nil, "command": nil, "command_truncated": false, "file_path": nil,
-		"session_id": in.Producer, "task_file": nil, "cwd": in.Cwd, "expect": nil,
+		"session_id": in.Producer, "task_file": nil, "cwd": cwd, "expect": nil,
 	}
 	done := func(verdict, why string) map[string]any {
 		out["verdict"], out["why"] = verdict, why
@@ -69,7 +75,7 @@ func DecidePermission(in PermissionInput) map[string]any {
 	}
 	tool, _ := in.Question["tool_name"].(string)
 	out["tool"] = tool
-	if !UnattendedTools[tool] {
+	if !unattendedTools[tool] {
 		named := tool
 		if named == "" {
 			named = "unnamed"
@@ -93,8 +99,8 @@ func DecidePermission(in PermissionInput) map[string]any {
 	} else {
 		out["command"] = text
 	}
-	if path, ok := questionInput["file_path"].(string); ok {
-		out["file_path"] = path
+	if raw, ok := questionInput["file_path"]; ok && truthy(raw) {
+		out["file_path"] = fmt.Sprint(raw)
 	}
 
 	// The tier is read from BOTH the parked call and the card payload, the stricter winning:
@@ -120,11 +126,7 @@ func DecidePermission(in PermissionInput) map[string]any {
 		return done(Escalate, "brief unreadable: vault pages could not be walked")
 	}
 	if len(in.TaskFiles) != 1 {
-		prefix := in.Producer
-		if len(prefix) > 8 {
-			prefix = prefix[:8]
-		}
-		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(in.TaskFiles), prefix))
+		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(in.TaskFiles), truncateRunes(in.Producer, 8)))
 	}
 	out["task_file"] = in.TaskFiles[0]
 	out["expect"] = QuestionHash(in.Question)
@@ -136,8 +138,14 @@ func DecidePermission(in PermissionInput) map[string]any {
 	// nothing else to join on. Without these two an answer for an EARLIER park releases THIS
 	// one. Placed after the reason-bearing gates so a card that is also operator-tier,
 	// truncated or a script still reports THAT reason; either way it is refused.
-	parkRequestID, _ := in.Question["request_id"].(string)
-	cardRequestID, _ := in.Item["request_id"].(string)
+	cardRequestID := ""
+	if raw, ok := in.Item["request_id"]; ok && truthy(raw) {
+		cardRequestID = fmt.Sprint(raw)
+	}
+	parkRequestID := ""
+	if raw, ok := in.Question["request_id"]; ok && raw != nil {
+		parkRequestID = fmt.Sprint(raw)
+	}
 	if mismatch := RequestIDMismatch(cardRequestID, parkRequestID); mismatch != "" {
 		return done(Escalate, mismatch)
 	}
@@ -160,14 +168,24 @@ func tierMap(verdict permissiontier.Verdict) map[string]any {
 }
 
 // commandText is the command shown in full, from the park's own input.
+//
+//nolint:nestif // one Python-parity type switch over the parked input
 func commandText(question map[string]any) string {
-	input, _ := question["input"].(map[string]any)
-	if tool, _ := question["tool_name"].(string); tool == "Bash" {
-		command, _ := input["command"].(string)
-		return command
-	}
-	if input == nil {
+	raw, present := question["input"]
+	if !present || raw == nil {
 		return ""
 	}
-	return pythonDumps(input)
+	if tool, _ := question["tool_name"].(string); tool == "Bash" {
+		if input, ok := raw.(map[string]any); ok {
+			command, exists := input["command"]
+			if !exists || command == nil {
+				return ""
+			}
+			if text, ok := command.(string); ok {
+				return text
+			}
+			return fmt.Sprint(command)
+		}
+	}
+	return pythonDumps(raw)
 }
