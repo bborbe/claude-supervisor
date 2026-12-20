@@ -521,6 +521,7 @@ func main() {
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
 		libtime.NewCurrentDateTime(),
+		*f.attentionURL,
 	)
 
 	startFleetFaces(
@@ -1110,6 +1111,7 @@ func newMux(
 	listen string,
 	mcpTurnTimeout time.Duration,
 	now libtime.CurrentDateTimeGetter,
+	attentionURL string,
 ) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.Healthz())
@@ -1130,6 +1132,11 @@ func newMux(
 		Transcripts: pkg.NewTranscriptReader(now),
 		Joiner:      pkg.NewWeztermPaneJoiner(""),
 		Tabs:        pkg.NewTabClient(""),
+		// The resume evidence on the batched activity route: the process table
+		// for holders and the spawn ledger for the session's origin. Both
+		// degrade to unknown on a read failure rather than to absent.
+		PS:     pkg.NewPsReader(pkg.OraclePsTimeout),
+		Ledger: pkg.NewLedgerLookup(attentionURL, nil, now),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
 	// The batched activity read: the same definition of activity the per-session

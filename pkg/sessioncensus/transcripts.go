@@ -133,3 +133,109 @@ func (i *transcriptIndex) newest(sessionID string) (transcriptHit, bool) {
 	}
 	return newest, found
 }
+
+// Transcript evidence statuses for the resume-evidence lookup.
+const (
+	// TranscriptStatusFound means exactly one <id>.jsonl was found and its
+	// modification time read.
+	TranscriptStatusFound = "found"
+	// TranscriptStatusMissing means a COMPLETE scan of every project directory
+	// found no <id>.jsonl.
+	TranscriptStatusMissing = "missing"
+	// TranscriptStatusAmbiguous means more than one <id>.jsonl matched, or a
+	// match was found beside a project directory that could not be listed.
+	TranscriptStatusAmbiguous = "ambiguous"
+	// TranscriptStatusUnknown means the scan could not complete: the projects
+	// directory or a project directory could not be listed, or the context was
+	// cancelled.
+	TranscriptStatusUnknown = "unknown"
+)
+
+// TranscriptEvidence is one session's transcript fact for the resume evidence.
+type TranscriptEvidence struct {
+	Status string     `json:"status"`
+	Mtime  *time.Time `json:"mtime,omitempty"`
+}
+
+// TranscriptEvidenceSnapshot is ONE complete scan of the project directories
+// under a projects dir, answering exact-filename lookups for many session ids.
+//
+// It reads the same pkg.TranscriptLister and matches the same exact file name
+// (<id>.jsonl) as the transcriptIndex above, but it deliberately does NOT serve
+// from that index's cached listings: the index keeps a directory's previous
+// listing when a read fails, which is right for a census and wrong for a proof
+// of absence — a cached listing would let "missing" be returned for a directory
+// that could not be read. Every directory is listed once per scan and any
+// failure is recorded, so Lookup answers unknown or ambiguous instead of a
+// confident missing.
+type TranscriptEvidenceSnapshot struct {
+	byName     map[string][]string
+	unreadable bool
+	unusable   bool
+}
+
+// ScanTranscriptEvidence lists every project directory and its files once.
+func ScanTranscriptEvidence(
+	ctx context.Context,
+	lister pkg.TranscriptLister,
+	projectsDir string,
+) TranscriptEvidenceSnapshot {
+	if lister == nil {
+		lister = pkg.NewTranscriptLister()
+	}
+	if projectsDir == "" {
+		return TranscriptEvidenceSnapshot{unusable: true}
+	}
+	dirs, err := lister.Dirs(ctx, projectsDir)
+	if err != nil {
+		return TranscriptEvidenceSnapshot{unusable: true}
+	}
+	snapshot := TranscriptEvidenceSnapshot{byName: map[string][]string{}}
+	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			return TranscriptEvidenceSnapshot{unusable: true}
+		}
+		files, readErr := lister.Files(ctx, dir.Path)
+		if readErr != nil {
+			snapshot.unreadable = true
+			continue
+		}
+		for _, file := range files {
+			if ctx.Err() != nil {
+				return TranscriptEvidenceSnapshot{unusable: true}
+			}
+			snapshot.byName[file.Name] = append(snapshot.byName[file.Name], file.Path)
+		}
+	}
+	return snapshot
+}
+
+// Lookup answers one session id's transcript evidence from the scan.
+//
+// More than one match, or one match beside an unreadable directory, is
+// ambiguous; a failed scan is unknown; "missing" is returned only when every
+// directory was listed and none holds <id>.jsonl.
+func (s TranscriptEvidenceSnapshot) Lookup(
+	ctx context.Context,
+	sessionID string,
+) TranscriptEvidence {
+	if s.unusable || sessionID == "" || ctx.Err() != nil {
+		return TranscriptEvidence{Status: TranscriptStatusUnknown}
+	}
+	paths := s.byName[sessionID+".jsonl"]
+	if len(paths) > 1 || (len(paths) == 1 && s.unreadable) {
+		return TranscriptEvidence{Status: TranscriptStatusAmbiguous}
+	}
+	if len(paths) == 0 {
+		if s.unreadable {
+			return TranscriptEvidence{Status: TranscriptStatusUnknown}
+		}
+		return TranscriptEvidence{Status: TranscriptStatusMissing}
+	}
+	info, err := os.Stat(paths[0])
+	if err != nil {
+		return TranscriptEvidence{Status: TranscriptStatusUnknown}
+	}
+	mtime := info.ModTime()
+	return TranscriptEvidence{Status: TranscriptStatusFound, Mtime: &mtime}
+}
