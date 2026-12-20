@@ -8,52 +8,46 @@ import (
 	"context"
 	"os"
 	"sort"
-	"strings"
-	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// TestLiveWikilinkTargets is a one-shot live probe: it reads the
-// VaultAPIPage.WikilinkTargets of the task page
+// The live probe reads the VaultAPIPage.WikilinkTargets of the task page
 // "VaultAPIPage WikilinkTargets Reads Untyped Frontmatter, Leaving Capstone
 // Probe 1 at One" from the live vault-api and asserts the exact target list.
 // It is skipped unless CLAUDE_SUPERVISOR_LIVE=1 so ordinary test runs never
 // depend on a running vault-api.
-func TestLiveWikilinkTargets(t *testing.T) {
-	if os.Getenv("CLAUDE_SUPERVISOR_LIVE") != "1" {
-		t.Skip("set CLAUDE_SUPERVISOR_LIVE=1 to run against the live vault-api")
-	}
-	ctx := context.Background()
-	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
-	rows, err := client.ListFields(ctx, "task", []string{"id", "path"})
-	if err != nil {
-		t.Fatalf("list task rows: %v", err)
-	}
-	const pagePath = "25 Tasks/VaultAPIPage WikilinkTargets Reads Untyped Frontmatter, Leaving Capstone Probe 1 at One.md"
-	id := ""
-	for _, row := range rows {
-		if row.Path == pagePath {
-			id = row.ID
-			break
+var _ = Describe("TestLiveWikilinkTargets", func() {
+	It("resolves the task page's frontmatter wikilink targets from the live vault-api", func() {
+		if os.Getenv("CLAUDE_SUPERVISOR_LIVE") != "1" {
+			Skip("set CLAUDE_SUPERVISOR_LIVE=1 to run against the live vault-api")
 		}
-	}
-	if id == "" {
-		t.Fatalf("no task row with path %q", pagePath)
-	}
-	page, err := client.Page(ctx, "task", id, "private-personal")
-	if err != nil {
-		t.Fatalf("read page %s: %v", id, err)
-	}
-	got := append([]string(nil), page.WikilinkTargets()...)
-	sort.Strings(got)
-	want := []string{
-		"Fleet Services Have One Owner Each",
-		"attention-controller and claude-wrapper Share No Files and Read the Vault Only Through vault-api",
-	}
-	sort.Strings(want)
-	t.Logf("WikilinkTargets=%q", got)
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("WikilinkTargets = %q, want %q", got, want)
-	}
-}
+		ctx := context.Background()
+		client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+		rows, err := client.ListFields(ctx, "task", []string{"id", "path"})
+		Expect(err).To(BeNil())
+		const pagePath = "25 Tasks/VaultAPIPage WikilinkTargets Reads Untyped Frontmatter, Leaving Capstone Probe 1 at One.md"
+		id := ""
+		for _, row := range rows {
+			if row.Path == pagePath {
+				id = row.ID
+				break
+			}
+		}
+		Expect(id).NotTo(BeEmpty(), "no task row with path %q", pagePath)
+		page, err := client.Page(ctx, "task", id, "private-personal")
+		Expect(err).To(BeNil())
+		got := append([]string(nil), page.WikilinkTargets()...)
+		sort.Strings(got)
+		want := []string{
+			"Fleet Services Have One Owner Each",
+			"attention-controller and claude-wrapper Share No Files and Read the Vault Only Through vault-api",
+		}
+		sort.Strings(want)
+		GinkgoWriter.Printf("WikilinkTargets=%q\n", got)
+		Expect(got).To(Equal(want))
+	})
+})
