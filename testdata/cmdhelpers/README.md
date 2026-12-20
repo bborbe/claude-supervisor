@@ -46,7 +46,10 @@ deliberately — never to make a failing Go test pass.
   `MISS`, `STALE`, and the `measured` / `unmeasured` counts.
 - `undriven_plan.json` — one payload per branch (no change, open below cap, held at
   cap, talk-through, re-scope, dedup, card, card already open, one file per round,
-  pending approval, and malformed payloads).
+  pending approval, and malformed payloads). The `manager_ticks`,
+  `closing_restatement*` and `manager_measurable_no_proof` cases were added after
+  the Python was deleted, so no Python oracle exists for them: their expected
+  output is written by hand from the `pkg/undrivenplan.go` rule, not captured.
 - `closure_name_safe.json` — one `recordedRun` per name: `SAFE:` / `UNSAFE:` on
   stdout, the exit code (0 safe, 1 unsafe), and Python's `repr` of the name.
 - `pane_less_report.json` — the round plan, each round's stdout and exit, and the

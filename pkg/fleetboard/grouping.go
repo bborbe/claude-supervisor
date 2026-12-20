@@ -15,9 +15,22 @@ import (
 const (
 	// RootName is the Fleet Manager session's registry name.
 	RootName = "Fleet Manager"
-	// ManagerColour is the colour that alone makes a session a manager.
+	// ManagerColour is a goal or fleet manager's colour.
 	ManagerColour = "orange"
+	// TopicManagerColour is a topic manager's colour. Pink is free for the topic
+	// tier because an agent never opens a tab (role-mode matrix Rule 2).
+	TopicManagerColour = "pink"
 )
+
+// IsManagerColour reports whether colour is a manager accent: orange for goal
+// and fleet managers, pink for topic managers.
+func IsManagerColour(colour string) bool {
+	switch strings.ToLower(strings.TrimSpace(colour)) {
+	case ManagerColour, TopicManagerColour:
+		return true
+	}
+	return false
+}
 
 // LoopExts are the sweep-gate file extensions that evidence a manager loop.
 var LoopExts = []string{"cadence", "stopped"}
@@ -230,7 +243,7 @@ func assignManagers(
 			continue
 		}
 		kind, title, found := ManagerSubject(name, index, slugs)
-		if !found && strings.ToLower(strings.TrimSpace(colours[sid])) != ManagerColour {
+		if !found && !IsManagerColour(colours[sid]) {
 			continue
 		}
 		roles[sid] = RoleManager

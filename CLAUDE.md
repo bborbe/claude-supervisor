@@ -138,6 +138,17 @@ Every worker blocker — a permission prompt, a question, a stall — is a recor
 
 `SUPERVISOR_INCIDENT_DEADLINE_SECONDS` (default 900) pins the deadline so `escalate` has one reproducible clock.
 
+## No new Python
+
+**No new Python script lands in this repo.** The Python that remains under `scripts/` is a list being ported to Go and deleted; it only ever shrinks.
+
+- **New logic is Go** — a `claude-wrapper` subcommand or a package under `pkg/`, tested in Go.
+- **An existing script is ported and deleted, never extended with a sibling.** A change that needs more than a small fix to a `.py` file ports that script to Go in the same change. Do not add a helper `.py`, a module another script imports, or a `scripts/tests/test_*.py` for a script that did not exist before.
+- **Fixture generators are the one exception**, and only under a `testdata/` directory.
+- **A reviewer rejects a diff that adds a `.py` file outside `testdata/`.** Check a branch with `git diff --diff-filter=A --name-only origin/master... -- '*.py' | grep -vE '(^|/)testdata/'` — it prints nothing.
+
+Why: Python runs as one interpreter start per call on a loaded host, and these helpers are called every round. Between 2026-12-06 and 2026-12-20 fourteen new scripts landed under `scripts/` while the existing ones were being ported, so the count could not reach zero.
+
 ## Layout
 
 ```

@@ -68,7 +68,15 @@ func Verify(subject, path string, interval, now float64) (int, string) {
 	// The round's own start is the authority when a receipt exists: readings taken
 	// BEFORE the round opened belong to the previous round, and an age bound alone
 	// cannot tell those apart from a fresh file on a slow tick.
-	if started, found := RoundStartedAt(subject); found && recorded < started {
+	//
+	// The floor: `round_started_at` is fractional (`UnixNano()/1e9`), while
+	// `recorded_at` is written as a whole second (`float64(time.Now().Unix())`), so
+	// readings stamped inside the round's own opening second can read fractionally
+	// below `started` and were refused as predating the round. `int(started)` floors
+	// the start to that opening second — the same tolerance the Python applied at six
+	// sites in `manager-receipt.py` — while a record from the previous second still
+	// predates the round.
+	if started, found := RoundStartedAt(subject); found && recorded < float64(int(started)) {
 		return ExitRefused, fmt.Sprintf(
 			"REFUSED: readings for %s predate this round's start (recorded %d, "+
 				"round opened %d) — step 2 did not run this tick",

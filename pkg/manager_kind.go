@@ -51,6 +51,18 @@ var ManagerKinds = []string{
 	ManagerKindFleet, ManagerKindTopic, ManagerKindGoal, ManagerKindUnresolved,
 }
 
+// ManagerChip is the `/color` a manager of kind opens with.
+//
+// A topic manager is pink; every other manager — goal, fleet, unresolved — stays
+// orange. Pink is free for the topic tier because an agent never opens a tab
+// (role-mode matrix Rule 2), so no other tab session carries it.
+func ManagerChip(kind string) string {
+	if kind == ManagerKindTopic {
+		return "pink"
+	}
+	return "orange"
+}
+
 // FleetManagerLabel is the root's registry name, excluded from the manager caps.
 const FleetManagerLabel = "Fleet Manager"
 

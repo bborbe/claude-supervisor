@@ -313,7 +313,7 @@ func registerFleetSlashCommandFlags() fleetSlashCommandFlags {
 			"POST one allowlisted slash command to every live session and exit (one-shot client)"),
 		sessions: flag.String("fleet-sessions", "",
 			"comma-separated session ids to scope --fleet-slash-command to; empty means every live "+
-				"session, and is refused for /effort and /model"),
+				"session, and is refused for /effort, /model, /color and /rename"),
 	}
 }
 
@@ -387,6 +387,12 @@ var preFlagCommands = map[string]func(argv []string) int{
 	"send-delivery-drill": func(argv []string) int {
 		return senddeliverydrill.New().Run(argv)
 	},
+}
+
+// subcommandContext returns the context a one-shot subcommand runs under for
+// its lifetime.
+func subcommandContext() context.Context {
+	return context.Background()
 }
 
 func main() {

@@ -124,6 +124,8 @@ YAML_TRUE = ("true", "True", "TRUE", "yes", "Yes", "YES",
 #: Rule 2), so there is no window to resolve and no `Agents` key exists in the map
 #: (removed from ~/.config/wezterm 2026-11-12).
 ROLE_MAP_KEY = {"manager": "Managers", "human": "Direct"}
+#: Role defaults; a manager's chip is kind-dependent (see `chip_for`: topic pink,
+#: goal/fleet orange), so `manager` here is the non-topic default only.
 ROLE_CHIP = {"agent": "pink", "manager": "orange", "human": "cyan"}
 MISSING_MAP_CHIP = "pink"
 
@@ -1269,7 +1271,7 @@ def _finish_row(vault, kind, path, ctx, block, name, page_kind, role, role_sourc
         "launcher_source": launcher_source,
         "window": window,
         "window_id": entry.get("window_id"),
-        "chip": entry.get("chip") or MISSING_MAP_CHIP,
+        "chip": chip_for(role, page_kind, entry),
         "session_id": sid,
         "liveness": live,
         "branch": branch,
@@ -1277,6 +1279,19 @@ def _finish_row(vault, kind, path, ctx, block, name, page_kind, role, role_sourc
         "blocked_by": blocked_by_of(block, os.path.dirname(path) if kind == "task" else None),
         "refused": refused,
     }
+
+
+def chip_for(role, page_kind, entry):
+    """The accent chip a row opens with.
+
+    A manager's chip follows its tier: a topic manager is pink, a goal or fleet
+    manager stays orange. The role map's Managers chip is not read for a
+    manager. Every other role reads its window's chip from the role map, falling
+    back to MISSING_MAP_CHIP.
+    """
+    if role == "manager":
+        return "pink" if page_kind == "topic" else "orange"
+    return entry.get("chip") or MISSING_MAP_CHIP
 
 
 def role_map(path):

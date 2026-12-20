@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 // probeDirs is probed only for vaults absent from the vault-cli config (e.g. the
@@ -204,36 +205,52 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 			if !isDir(dir) {
 				continue
 			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			files := make([]pageFile, 0, len(entries))
-			for _, entry := range entries {
-				if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
-					continue
-				}
-				path := filepath.Join(dir, entry.Name())
-				// Stat follows a symlinked page to the file readStamped opens, so a
-				// changed target moves the fingerprint.
-				info, err := os.Stat(path)
-				if err != nil || info.IsDir() {
-					continue
-				}
-				files = append(files, pageFile{
-					path:    path,
-					name:    entry.Name(),
-					size:    info.Size(),
-					modTime: info.ModTime(),
-				})
-			}
-			// Sorted so a walk is reproducible; the Python's glob order was the
-			// directory's own, which is stable enough on APFS but not contractual.
-			sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
-			out = append(out, files...)
+			out = append(out, listPageDir(ctx, dir)...)
 		}
 	}
 	return out
+}
+
+// listPageDir lists the markdown page files directly in dir, with their size
+// and modification time. A directory named like a page is skipped, and a
+// symlinked page is resolved with os.Stat so a changed target moves the
+// fingerprint.
+func listPageDir(ctx context.Context, dir string) []pageFile {
+	entries, err := bulkdir.ScanDir(ctx, dir)
+	if err != nil {
+		return nil
+	}
+	files := make([]pageFile, 0, len(entries))
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return files
+		}
+		if entry.IsDir || filepath.Ext(entry.Name) != ".md" {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name)
+		size, modTime := entry.Size, entry.ModTime
+		// The bulk scan reports a regular file's own size and mtime; for any
+		// other type (a symlinked page) os.Stat follows the link to the file
+		// readStamped opens, so a changed target moves the fingerprint.
+		if !entry.IsRegular || !entry.SizeKnown {
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			size, modTime = info.Size(), info.ModTime()
+		}
+		files = append(files, pageFile{
+			path:    path,
+			name:    entry.Name,
+			size:    size,
+			modTime: modTime,
+		})
+	}
+	// Sorted so a walk is reproducible; the Python's glob order was the
+	// directory's own, which is stable enough on APFS but not contractual.
+	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	return files
 }
 
 // readStamped returns a page's stamp, its parsed state, and whether it is stamped.

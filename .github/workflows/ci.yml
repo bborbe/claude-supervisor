@@ -34,6 +34,11 @@ jobs:
           cache: true
       - name: Run the Go suite
         run: make go-test
+      # The darwin-only files (e.g. pkg/bulkdir/scan_darwin.go) are never
+      # compiled by the linux test run; a cross-compile catches a build break
+      # there before the release.
+      - name: Cross-compile for darwin
+        run: GOOS=darwin go build ./... && GOOS=darwin go test -c -o /dev/null ./pkg/bulkdir/ && GOOS=darwin go test -c -o /dev/null ./pkg/fleetsessions/
       # A built binary must answer `--version`. This is a regression net, NOT the
       # quarantine fix: a CI artifact is never quarantined, so it stays green on a
       # binary that blocks before `main` on a user's machine — that guard lives in

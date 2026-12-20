@@ -373,7 +373,7 @@ other side.
 | `/supervisor:worker-drive` | worker — drives its own anchored task | any manager — a manager moves workers with `goal-drive`, never by driving a task itself |
 | `/supervisor:restart` | fleet manager, topic manager — restarts ONE worker or ONE manager, in its own role colour, and tells a manager to re-arm its loop | worker — resuming a session is dispatch, and the script refuses `busy-target` for a session restarting itself |
 | `/supervisor:worker-restart` | fleet manager, topic manager — **DEPRECATED alias for `/supervisor:restart`, and the one exception to the prefix rule: `worker-` names the TARGET, not the invoker** | worker — same as `/supervisor:restart` |
-| `/supervisor:slash` | fleet manager, topic manager, and any tab session the operator types it in — delivers one allowlisted slash command (`/reload-plugins`, `/compact`, `/mcp reconnect`, `/effort`, `/model`) to named sessions or `--all` | worker — changing a peer session's model, effort or context is dispatch |
+| `/supervisor:slash` | fleet manager, topic manager, and any tab session the operator types it in — delivers one allowlisted slash command (`/reload-plugins`, `/compact`, `/mcp reconnect`, `/effort`, `/model`, `/color`, `/rename`) to named sessions or `--all` | worker — changing a peer session's model, effort, colour, name or context is dispatch |
 | `/supervisor:read-guides` | any | — |
 | `/supervisor:jump` | any | — |
 | `/supervisor:close` | any | — |
@@ -466,5 +466,11 @@ output — the fleet table.
   is approved `--by manager` and opens through the ordinary `To open` path; a one-way row
   waits on the round's approve card; a wide-reach row gets a `### Decision:` block and a
   talk-through. Every other `phase: todo` row stays the operator's —
-  `docs/fleet-surface.md` § Approval provenance owns the boundary.
+  `docs/fleet-surface.md` § Approval provenance owns the boundary. A **manager-measurable**
+  box — one whose proof is a single read-only command or vault read the manager runs itself
+  (a count, a measurement, "All Success Criteria checked", "Goal page synced") — is never
+  filed: the decision returns `manager-ticks` and the manager measures and ticks it with the
+  command and quoted result on the box line, and a row whose whole box text restates closing
+  (`UndrivenClosingRestatements` in `pkg/undrivenplan.go`) is refused even when the payload
+  asks for `proposal: create`.
 - **No tier starts a goal manager.** It is opened by the wrapper's flagged tick, on an operator flag. The topic manager drives each declared goal's rows through the goal-drive act leg — skipping any goal whose manager reads `owner` (§ The nearest-live-manager chain), and taking over only the OPEN workers of a goal whose manager is gone. The old `topic-spawn` goal-start path (`/supervisor:open --goal`, the five refusals `goal-not-in-scope` / `goal-not-startable` / `goal-terminal` / `goal-unflagged` / `manager-cap`, and the per-topic N ranking) is retired, as is the flag-gates-the-open rule it enforced — there is no open to gate.

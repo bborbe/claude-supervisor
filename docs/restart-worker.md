@@ -137,7 +137,7 @@ All four of `build_grouping()` Rule 1's signals are honoured:
    topic/goal title slugs to the same value.
 3. **`manager_subject()` Source 2** — the registry `name`, or the name with a
    `<X> Manager` suffix stripped, matches a topic/goal title exactly and case-insensitively.
-4. **Colour** — the session's colour is orange (`MANAGER_COLOUR`).
+4. **Colour** — the session's colour is orange (`MANAGER_COLOUR`) for a goal or fleet manager, or pink for a topic manager (`pkg.ManagerChip`).
 
 A predicate covering only signals 2 and 3 would classify the root manager as a worker and
 restart it. Note also that the colour comes from `claude-wrapper fleet-colours` (the `Census` read), which reads

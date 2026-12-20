@@ -142,8 +142,13 @@ func (s *tabSpawner) Spawn(
 	if err := refuseAgentTabUnlessOverridden(ctx, request); err != nil {
 		return nil, err
 	}
+	// A fresh spawn needs an opening turn: a tab with no prompt is a worker that
+	// drives nothing. A RESUME replays the session's own conversation, so an empty
+	// prompt is legitimate — the spawner refused one with `prompt is required` AFTER
+	// restart_session had already killed the target (a role: human row composes no
+	// prompt), leaving the session dead.
 	prompt := strings.TrimSpace(request.Prompt)
-	if prompt == "" {
+	if prompt == "" && strings.TrimSpace(request.Resume) == "" {
 		return nil, errors.Wrapf(ctx, ErrInvalidSpawnOptions, "prompt is required")
 	}
 	vaults, err := s.vaults.List(ctx)
@@ -222,7 +227,7 @@ func (s *tabSpawner) Spawn(
 	// The colour is a separate submit AFTER the composer is up, and it never
 	// carries the task prompt with it: `/color` takes the whole trimmed argument,
 	// so `/color pink\n<task>` fails validation.
-	if chip := ChipForRole(role, target.Vault); chip != "" {
+	if chip := tabChip(role, label, target.Vault, vaults); chip != "" {
 		result.Color = chip
 		// Reported, not assumed: the node server logs a failed colour and still
 		// reports the spawn, because a worker in the wrong colour is usable and a
@@ -234,6 +239,29 @@ func (s *tabSpawner) Spawn(
 	result.AgentID = result.SessionID
 	s.postLedger(tailCtx, request.SpawnerSessionID, result, request.Resume)
 	return result, nil
+}
+
+// tabChip returns the `/color` chip a tab spawn sends, or "" for none.
+//
+// A manager's chip follows its kind — a topic manager is pink, goal and fleet
+// managers stay orange — resolved from the label against the vault's topic/goal
+// pages. Every other role keeps the role-map chip.
+func tabChip(role *RoleResolution, label, vault string, vaults []Vault) string {
+	if role.Role == RoleManager {
+		return ManagerChip(ManagerKindForLabel(label, vaultRootsFrom(vaults), FileExists))
+	}
+	return ChipForRole(role, vault)
+}
+
+// vaultRootsFrom lists the configured vault paths for a manager-kind lookup.
+func vaultRootsFrom(vaults []Vault) []string {
+	roots := make([]string, 0, len(vaults))
+	for _, vault := range vaults {
+		if vault.Path != "" {
+			roots = append(roots, vault.Path)
+		}
+	}
+	return roots
 }
 
 // refuseAgentTabUnlessOverridden applies Rule 2's agent-tab refusal, except on
