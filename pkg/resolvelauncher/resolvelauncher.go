@@ -24,8 +24,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/golang/glog"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const usageLine = "Usage: resolve-launcher.py <session-id> --cwd <cwd>"
@@ -154,7 +155,7 @@ func resolve(ctx context.Context, sessionID, cwd string, deps Deps) (string, str
 		return "", reason, "", "", reason
 	}
 	role = safeRole(role)
-	chip, _ := chipFor(role, roleMap(deps))
+	chip, _ := chipFor(role, subject, roleMap(deps))
 	return launcher, launcherSource, role, chip, ""
 }
 
@@ -187,7 +188,18 @@ func safeRole(role string) string {
 }
 
 // chipFor returns the chip and its source for a resolved role.
-func chipFor(role string, mapping map[string]map[string]any) (string, string) {
+//
+// A manager's chip follows its subject kind — a topic manager is pink, a goal
+// manager stays orange (pkg.ManagerChip). A manager with no subject page (the
+// page-less root, which resumeRole reads as `agent`) never reaches this arm.
+func chipFor(role string, subject *subjectRef, mapping map[string]map[string]any) (string, string) {
+	if role == "manager" {
+		kind := ""
+		if subject != nil {
+			kind = subject.kind
+		}
+		return pkg.ManagerChip(kind), "manager-kind"
+	}
 	if entry, ok := mapping[roleMapKey[role]]; ok {
 		if chip, ok := entry["chip"].(string); ok {
 			chip = strings.ToLower(strings.TrimSpace(chip))
