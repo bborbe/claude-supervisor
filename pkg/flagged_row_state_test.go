@@ -273,12 +273,33 @@ var _ = ginkgo.Describe("row state", func() {
 				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeFalse())
 			})
 
+			ginkgo.It("shares one transcript index across a tick and rebuilds it next tick", func() {
+				// The index is built on the first cwd-less lookup of a tick; a
+				// transcript that appears after that is invisible to the rest of the
+				// tick and found by the next tick's fresh index.
+				var index projectTranscriptIndex
+				mtime, err := tick.changeTranscriptMtime(task, &index)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(mtime.IsZero()).To(gomega.BeTrue())
+
+				writeTranscript(now.Add(-5 * time.Minute))
+				mtime, err = tick.changeTranscriptMtime(task, &index)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(mtime.IsZero()).To(gomega.BeTrue())
+
+				var next projectTranscriptIndex
+				mtime, err = tick.changeTranscriptMtime(task, &next)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(mtime.IsZero()).To(gomega.BeFalse())
+			})
+
 			ginkgo.It("refuses a session id that would widen the glob", func() {
 				writeTranscript(now.Add(-5 * time.Minute))
 				// Asked of the lookup itself: a new key would be a first sighting, which
 				// the change clock reads as changed by design.
 				task.SessionID = "*"
-				mtime, err := tick.changeTranscriptMtime(task)
+				var index projectTranscriptIndex
+				mtime, err := tick.changeTranscriptMtime(task, &index)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 				gomega.Expect(mtime.IsZero()).To(gomega.BeTrue())
 			})

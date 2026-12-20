@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -117,7 +118,33 @@ func (f *fixtureVaultAPI) Page(
 		page.Members = fixtureMembers(body)
 	}
 	page.Created = fixtureScalar(fm, "created")
+	page.WikilinkLinks = fixtureWikilinkTargets(page.Frontmatter)
 	return page, nil
+}
+
+var fixtureWikilinkRe = regexp.MustCompile(`\[\[([^\[\]|#]+)(?:[#|][^\]]*)?\]\]`)
+
+// fixtureWikilinkTargets mirrors the `wikilink_targets` field vault-api serves:
+// every `[[target]]` name the frontmatter values carry, deduplicated in key
+// order.
+func fixtureWikilinkTargets(fm map[string]any) []string {
+	out := []string{}
+	seen := map[string]struct{}{}
+	keys := make([]string, 0, len(fm))
+	for key := range fm {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		for _, m := range fixtureWikilinkRe.FindAllStringSubmatch(fmt.Sprint(fm[key]), -1) {
+			if _, ok := seen[m[1]]; ok {
+				continue
+			}
+			seen[m[1]] = struct{}{}
+			out = append(out, m[1])
+		}
+	}
+	return out
 }
 
 type fixtureVaultLister struct{ vault pkg.Vault }
@@ -173,6 +200,7 @@ func fixtureList(block, key string) []string {
 }
 
 var fixtureGoalsSection = regexp.MustCompile(`(?ms)^## Goals\s*\n(.*?)(?:\n## |\n# |\z)`)
+
 var fixtureGoalsItem = regexp.MustCompile(`^\s*-\s*\[\[(.+?)\]\]`)
 
 func fixtureMembers(body string) []string {
@@ -410,6 +438,33 @@ var _ = Describe("regressionsweep", func() {
 			var reading map[string]any
 			Expect(json.Unmarshal(written, &reading)).To(Succeed())
 			Expect(reading["caught"]).To(Equal([]any{"A", "C", "D", "E"}))
+		})
+
+		It("resolves named frontmatter wikilinks from the typed wikilink_targets field as repair targets", func() {
+			Expect(os.Remove(filepath.Join(tasksDir, "A.md"))).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(tasksDir, "M.md"), []byte(
+				"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\n# Regression metric\n\n**Command:**\n\n```\nrun x\n```\n\n**Reading:** 12 rows\n",
+			), 0o644)).To(Succeed())
+			history := filepath.Join(root, "history")
+			outPath := filepath.Join(root, "o.json")
+			args := []string{"--topic", "T", "--vault", vault, "--out", outPath, "--history-dir", history}
+			var out, errOut bytes.Buffer
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			for _, name := range []string{"A", "B"} {
+				Expect(os.WriteFile(filepath.Join(tasksDir, name+".md"), []byte(
+					"---\ncreated_date: \"2026-11-01\"\ngoals:\n    - '[[G]]'\n---\nNo metric.\n",
+				), 0o644)).To(Succeed())
+			}
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			Expect(os.WriteFile(filepath.Join(tasksDir, "R.md"), []byte(
+				"---\ncreated_date: \"2026-12-18\"\ngoals:\n    - '[[G]]'\n    - '[[A]]'\n    - '[[B]]'\n---\nRepair.\n",
+			), 0o644)).To(Succeed())
+			Expect(regressionsweep.Main(args, cfg(&out, &errOut))).To(Equal(0))
+			written, err := os.ReadFile(outPath)
+			Expect(err).NotTo(HaveOccurred())
+			var reading map[string]any
+			Expect(json.Unmarshal(written, &reading)).To(Succeed())
+			Expect(reading["caught"]).To(Equal([]any{"A", "B"}))
 		})
 	})
 })
