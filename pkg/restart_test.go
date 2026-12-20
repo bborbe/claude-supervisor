@@ -201,31 +201,36 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalTaskHandedOff))
 	})
 
-	ginkgo.It("refuses a restart that would load nothing newer than the session", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		old := filepath.Join(dir, "old")
-		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
-		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
+	ginkgo.It("admits a restart of a freshly-started session whose load path predates its start", func() {
+		// Before 2026-12-20 the stale-load-path guard refused this restart: the session
+		// started AFTER every load-path candidate (launcher and plugin cache), so
+		// "nothing would load differently" — and the manager had to `touch` the launcher
+		// to get past it. A restart is also a recovery and a reload of runtime state,
+		// not only a way to pick up newer code, so the guard is gone: a fresh session
+		// restarts without touching the launcher.
+		var killed []int
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				// Already running headless, so a carried restart changes nothing — the
-				// refusal is for the unchanged mode, not for an unknown entrypoint.
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
+				{PID: 999999999, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
-					SpawnedAt: "2026-01-01T00:00:00Z"},
+					SpawnedAt: time.Now().UTC().Format(time.RFC3339)},
 			}},
-			Supervisor:         &toolSupervisor{live: make(chan Event, 8)},
-			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
-			KillProcess:        func(int) error { return nil },
+			Supervisor: supervisor,
+			KillProcess: func(pid int) error {
+				killed = append(killed, pid)
+				return nil
+			},
 		}
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",
 			"prompt":     "continue",
 		}), "caller")
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalStaleLoadPath))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(killed).To(gomega.Equal([]int{999999999}))
+		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
 	})
 
 	ginkgo.It("refuses a mode override from an agent caller", func() {
@@ -266,70 +271,6 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		}), "caller")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalOverrideNotPermitted))
-	})
-
-	ginkgo.It("skips stale-load-path when the resolved mode differs from the running entrypoint", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		old := filepath.Join(dir, "old")
-		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
-		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
-		server := &RosterToolServer{
-			Registry: &fakeRegistry{live: []RegistryEntry{
-				// A tab (entrypoint cli) whose recorded ledger mode already says headless:
-				// the mismatched-mode population the conversion targets.
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "cli"},
-			}},
-			Ledger: &fakeLedger{rows: []LedgerRow{
-				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
-					SpawnedAt: "2026-01-01T00:00:00Z"},
-				{SessionID: "caller", Mode: SpawnModeInteractive, Role: RoleManager},
-			}},
-			Supervisor:         &toolSupervisor{live: make(chan Event, 8)},
-			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
-			KillProcess:        func(int) error { return nil },
-		}
-		// Converting the tab to headless changes what the session is, so "nothing would
-		// load differently" is false: the restart must get past stale-load-path. It may
-		// still fail later in the resume (this fake wires no spawner), but never as
-		// stale-load-path.
-		_, err := server.restartSession(ctx, restartArgs(map[string]any{
-			"session_id": "s1",
-			"mode":       RestartModeHeadless,
-			"prompt":     "continue",
-		}), "caller")
-		if err != nil {
-			gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalStaleLoadPath))
-		}
-	})
-
-	ginkgo.It("still refuses stale-load-path when the resolved mode matches the running entrypoint", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		old := filepath.Join(dir, "old")
-		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
-		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
-		server := &RosterToolServer{
-			Registry: &fakeRegistry{live: []RegistryEntry{
-				// Already headless (sdk-cli), so an explicit headless is a no-op.
-				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp", Entrypoint: "sdk-cli"},
-			}},
-			Ledger: &fakeLedger{rows: []LedgerRow{
-				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
-					SpawnedAt: "2026-01-01T00:00:00Z"},
-				{SessionID: "caller", Mode: SpawnModeInteractive, Role: RoleManager},
-			}},
-			Supervisor:         &toolSupervisor{live: make(chan Event, 8)},
-			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
-			KillProcess:        func(int) error { return nil },
-		}
-		// An explicit headless on a session already running headless changes nothing,
-		// so the stale-load-path guard must still refuse it.
-		_, err := server.restartSession(ctx, restartArgs(map[string]any{
-			"session_id": "s1",
-			"mode":       RestartModeHeadless,
-			"prompt":     "continue",
-		}), "caller")
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalStaleLoadPath))
 	})
 
 	ginkgo.It("reports a failed kill instead of resuming", func() {
@@ -680,6 +621,49 @@ var _ = ginkgo.Describe("restartSession caps", func() {
 			"operator_named": true,
 		}), "caller")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("admits a restart at the interactive cap by excluding the target session from the census", func() {
+		// Measured 2026-12-20: spawn.maxInteractiveSoft=10 with ten live interactive
+		// sessions including the target — the preflight counted the target itself and
+		// refused the restart. The target is killed and replaced by the resumed
+		// session, so it is the same population before and after and must not occupy
+		// the last slot against itself.
+		path := writeSpawnConfig(`{"spawn":{"maxConcurrent":2,"maxConcurrentHard":6,` +
+			`"maxInteractive":2,"maxInteractiveHard":4,"maxHeadless":0,"maxStartsPerMinute":0}}`)
+		rows := []LedgerRow{
+			{SessionID: "a", Mode: SpawnModeInteractive, Role: RoleAgent},
+			{SessionID: "b", Mode: SpawnModeInteractive, Role: RoleAgent, Label: "task"},
+		}
+		spawner := &fakeRestartSpawner{}
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 999999999, SessionID: "b", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: rows},
+			Caps: testCaps(
+				&rosterLedger{rows: rows},
+				&stubHeartbeats{rows: []HeartbeatRow{liveBeat("a"), liveBeat("b")}},
+				path,
+				ginkgo.GinkgoT().TempDir(),
+			),
+			Spawner:     spawner,
+			KillProcess: func(int) error { return nil },
+		}
+		// The cap still binds an ordinary spawn at this count — the exclusion is the
+		// target's alone, not a loosened cap.
+		_, err := server.spawnAgent(ctx, json.RawMessage(`{"prompt":"x","role":"human"}`), "spawner")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(
+			"the worker interactive cap is reached: 2 live, 2 allowed"))
+
+		// The restart of one of the two counted sessions is admitted.
+		_, err = server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "b",
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(spawner.called).To(gomega.BeTrue())
+		gomega.Expect(spawner.request.Resume).To(gomega.Equal("b"))
 	})
 })
 
