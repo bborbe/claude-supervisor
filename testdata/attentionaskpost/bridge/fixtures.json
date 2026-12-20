@@ -1,0 +1,76 @@
+[
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing {\"self_goals\": [\"Goal A\", \"Goal B\"]}",
+    "name": "self-goals-two",
+    "value": [
+      "Goal A",
+      "Goal B"
+    ]
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing {\"self_goals\": [\"\", \"Goal A\", 7, null, \"Goal B\"]}",
+    "name": "self-goals-filtered",
+    "value": [
+      "Goal A",
+      "Goal B"
+    ]
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing not-json",
+    "name": "self-goals-invalid-json",
+    "value": []
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing {\"self_goals\": [\"Goal A\"]} and exiting 1",
+    "name": "self-goals-nonzero-exit",
+    "value": []
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py absent",
+    "name": "self-goals-missing-sibling",
+    "value": []
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing {\"self_goals\": \"Goal A\"}",
+    "name": "self-goals-non-list",
+    "value": []
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing [\"Goal A\"]",
+    "name": "self-goals-non-object",
+    "value": []
+  },
+  {
+    "call": "_self_goals(\"p\") with session-scope.py printing {\"self_goals\": [\"  \", \"Goal A\"]}",
+    "name": "self-goals-whitespace-kept",
+    "value": [
+      "  ",
+      "Goal A"
+    ]
+  },
+  {
+    "call": "producer_kind_for(\"p\", \"worker\")",
+    "name": "producer-kind-declared-worker",
+    "value": "worker"
+  },
+  {
+    "call": "producer_kind_for(\"p\", \"goal\")",
+    "name": "producer-kind-declared-goal",
+    "value": "goal"
+  },
+  {
+    "call": "producer_kind_for(\"\", \"session\")",
+    "name": "producer-kind-empty-session",
+    "value": "session"
+  },
+  {
+    "call": "session_role() is not None and hasattr(session_role(), \"resolve_producer_kind\")",
+    "name": "session-role-loaded",
+    "value": true
+  },
+  {
+    "call": "session_role() is session_role()",
+    "name": "session-role-memoized",
+    "value": true
+  }
+]

@@ -20,15 +20,13 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
-	"github.com/bborbe/claude-supervisor/pkg/sessionrole"
-	"github.com/bborbe/claude-supervisor/pkg/sessionscope"
 )
 
 // ProducerKindFor is the Python's `producer_kind_for`, wired to the Go
-// `pkg/sessionrole` (the `session-role.py` port).
+// `pkg/sessionrole` (the `session-role` port) through the memoized
+// `SessionRole()` reader (`session_role`).
 func ProducerKindFor(ctx context.Context, producerID, declared string) string {
-	reader := sessionrole.NewReader(sessionrole.Options{})
-	return reader.ResolveProducerKind(ctx, producerID, declared)
+	return SessionRole().ResolveProducerKind(ctx, producerID, declared)
 }
 
 // SubjectLiveFor answers whether subject is live, via the in-process Go liveness
@@ -46,19 +44,6 @@ func SubjectLiveFor(ctx context.Context, subject string) *bool {
 		return nil
 	}
 	return SubjectLive(subject, rows)
-}
-
-// SelfGoals is the Python's `_self_goals`: the goals a session declares, resolved
-// in-process through `pkg/sessionscope` (the `session-scope.py --self --json` port).
-func SelfGoals(ctx context.Context, producerID string) []string {
-	scope := sessionscope.Load(ctx, producerID, nil, sessionscope.LoadOptions{})
-	out := make([]string, 0, len(scope.SelfGoals))
-	for _, goal := range scope.SelfGoals {
-		if goal != "" {
-			out = append(out, goal)
-		}
-	}
-	return out
 }
 
 // StoreHTTPError is a non-2xx response from the attention store — the Python's
@@ -143,7 +128,7 @@ func AsStoreHTTPError(err error) (StoreHTTPError, bool) {
 	return StoreHTTPError{}, false
 }
 
-// Keeper is the Python's `_keeper`: `(tier, manager_sid)` from `owner.py --keeper`,
+// Keeper is the Python's `_keeper`: `(tier, manager_sid)` from `owner --keeper`,
 // or `("", "")`. `cannot-tell` maps to `("unknown", "")`.
 func Keeper(ctx context.Context, goals []string, vault string) (string, string) {
 	if vault == "" || len(goals) == 0 {
@@ -418,10 +403,14 @@ func CmdPost(ctx context.Context, args PostArgs, out io.Writer) int {
 		return 2
 	}
 	var wideReach *string
-	if args.DecisionClient != nil {
-		wideReach = WideReachRefusal(options, ResolveForSession(ctx, args.DecisionClient, producerID, ""), true)
-	} else {
-		wideReach = WideReachRefusal(options, ResolverResult{}, false)
+	if len(options) > 0 {
+		// The Python short-circuits `if not options: return None` before calling
+		// the resolver: an option-less card asks nothing and never touches vault-api.
+		if args.DecisionClient != nil {
+			wideReach = WideReachRefusal(options, ResolveForSession(ctx, args.DecisionClient, producerID, ""), true)
+		} else {
+			wideReach = WideReachRefusal(options, ResolverResult{}, false)
+		}
 	}
 	if wideReach != nil && !args.Force {
 		fmt.Fprintf(out, "REFUSED: %s\n", *wideReach)
