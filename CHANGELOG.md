@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.568.1
 
 - docs: **no new Python script lands in this repo.** `CLAUDE.md` § No new Python states the rule: new logic is Go (`claude-wrapper` or `pkg/`), an existing script is ported and deleted and never extended with a sibling, fixture generators under `testdata/` are the one exception, and a reviewer rejects a diff that adds a `.py` file elsewhere.
 
