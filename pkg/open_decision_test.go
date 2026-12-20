@@ -410,7 +410,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 			path := filepath.Join(ginkgo.GinkgoT().TempDir(), "absent.json")
 			entries, err := NewRoleMapReader(path).Read(ctx)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			_, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, err)
+			_, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, err)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonRoleMapKeyMissing))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Direct"))
@@ -421,7 +421,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 				"Managers": {WindowID: new(14)},
 				"Hold":     {WindowID: new(2)},
 			}
-			_, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, nil)
+			_, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, nil)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonRoleMapKeyMissing))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Direct"))
@@ -431,7 +431,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 			entries := map[string]RoleMapEntry{
 				"Direct": {Chip: new("cyan")},
 			}
-			_, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, nil)
+			_, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, nil)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonRoleMapKeyMissing))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Direct"))
@@ -443,7 +443,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 			gomega.Expect(os.WriteFile(path, []byte("{not json"), 0o600)).To(gomega.Succeed())
 			entries, err := NewRoleMapReader(path).Read(ctx)
 			gomega.Expect(err).To(gomega.HaveOccurred())
-			_, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, err)
+			_, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, err)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonRoleMapKeyMissing))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Direct"))
@@ -455,7 +455,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 				"Direct": {WindowID: new(12)},
 				"Hold":   {WindowID: new(2)},
 			}
-			_, refusal := ResolveOpenWindow(RoleManager, "private-personal", entries, nil)
+			_, refusal := ResolveOpenWindow(RoleManager, OpenKindGoal, "private-personal", entries, nil)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonRoleMapKeyMissing))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Managers"))
@@ -468,7 +468,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 				"Direct": {WindowID: new(2)},
 				"Hold":   {WindowID: new(2)},
 			}
-			_, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, nil)
+			_, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, nil)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonHoldWindow))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Direct"))
@@ -480,7 +480,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 				"Managers": {WindowID: new(2)},
 				"Hold":     {WindowID: new(2)},
 			}
-			_, refusal := ResolveOpenWindow(RoleManager, "private-personal", entries, nil)
+			_, refusal := ResolveOpenWindow(RoleManager, OpenKindGoal, "private-personal", entries, nil)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonHoldWindow))
 			gomega.Expect(refusal.Message).To(gomega.ContainSubstring("Managers"))
@@ -492,7 +492,7 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 				"Direct": {WindowID: new(12)},
 				"Hold":   {WindowID: new(2)},
 			}
-			window, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, nil)
+			window, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, nil)
 			gomega.Expect(refusal).To(gomega.BeNil())
 			gomega.Expect(window.Key).To(gomega.Equal("Direct"))
 			gomega.Expect(window.ID).To(gomega.Equal(12))
@@ -505,25 +505,34 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 				"Direct": {Chip: new("pink"), WindowID: new(12)},
 				"Hold":   {WindowID: new(2)},
 			}
-			window, refusal := ResolveOpenWindow(RoleHuman, "private-personal", entries, nil)
+			window, refusal := ResolveOpenWindow(RoleHuman, OpenKindTask, "private-personal", entries, nil)
 			gomega.Expect(refusal).To(gomega.BeNil())
 			gomega.Expect(window.Chip).To(gomega.Equal("cyan"))
 		})
 
-		ginkgo.It("gives a manager orange from the Managers chip", func() {
+		ginkgo.It("gives a goal manager orange from the Managers chip", func() {
 			entries := map[string]RoleMapEntry{
 				"Managers": {Chip: new("orange"), WindowID: new(14)},
 			}
-			window, refusal := ResolveOpenWindow(RoleManager, "private-personal", entries, nil)
+			window, refusal := ResolveOpenWindow(RoleManager, OpenKindGoal, "private-personal", entries, nil)
 			gomega.Expect(refusal).To(gomega.BeNil())
 			gomega.Expect(window.Chip).To(gomega.Equal("orange"))
+		})
+
+		ginkgo.It("gives a topic manager pink", func() {
+			entries := map[string]RoleMapEntry{
+				"Managers": {Chip: new("orange"), WindowID: new(14)},
+			}
+			window, refusal := ResolveOpenWindow(RoleManager, OpenKindTopic, "private-personal", entries, nil)
+			gomega.Expect(refusal).To(gomega.BeNil())
+			gomega.Expect(window.Chip).To(gomega.Equal("pink"))
 		})
 
 		ginkgo.It("gives a manager orange even when its entry chip is pink", func() {
 			entries := map[string]RoleMapEntry{
 				"Managers": {Chip: new("pink"), WindowID: new(14)},
 			}
-			window, refusal := ResolveOpenWindow(RoleManager, "private-personal", entries, nil)
+			window, refusal := ResolveOpenWindow(RoleManager, OpenKindGoal, "private-personal", entries, nil)
 			gomega.Expect(refusal).To(gomega.BeNil())
 			gomega.Expect(window.Chip).To(gomega.Equal("orange"))
 		})
@@ -532,13 +541,13 @@ var _ = ginkgo.Describe("ResolveOpenWindow", func() {
 			entries := map[string]RoleMapEntry{
 				"Managers": {WindowID: new(14)},
 			}
-			window, refusal := ResolveOpenWindow(RoleManager, "private-personal", entries, nil)
+			window, refusal := ResolveOpenWindow(RoleManager, OpenKindGoal, "private-personal", entries, nil)
 			gomega.Expect(refusal).To(gomega.BeNil())
 			gomega.Expect(window.Chip).To(gomega.Equal("orange"))
 		})
 
 		ginkgo.It("refuses an agent tab", func() {
-			_, refusal := ResolveOpenWindow(RoleAgent, "private-personal", nil, nil)
+			_, refusal := ResolveOpenWindow(RoleAgent, OpenKindTask, "private-personal", nil, nil)
 			gomega.Expect(refusal).NotTo(gomega.BeNil())
 			gomega.Expect(refusal.Reason).To(gomega.Equal(OpenReasonSpawnRefused))
 			gomega.Expect(refusal.Message).To(gomega.Equal(agentTabRefusal))

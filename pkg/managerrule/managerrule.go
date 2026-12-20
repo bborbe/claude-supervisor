@@ -32,8 +32,14 @@ const (
 // RootName is the fleet manager's registry label, matched exactly.
 const RootName = "Fleet Manager"
 
-// ManagerColour is the operator's manager signal.
+// ManagerColour is the operator's manager signal for goal and fleet managers.
 const ManagerColour = "orange"
+
+// IsManagerColour reports whether colour is a manager accent: orange for goal
+// and fleet managers, pink for topic managers.
+func IsManagerColour(colour string) bool {
+	return fleetboard.IsManagerColour(colour)
+}
 
 // SessionsDir is the session registry directory.
 func SessionsDir() string {
@@ -116,7 +122,7 @@ func ManagerArm(entry map[string]any, index *fleetboard.VaultIndex) Arm {
 	path := TranscriptPath(entry)
 	if path != "" {
 		if colour, ok := fleetcolours.LastColour(path); ok {
-			if strings.ToLower(strings.TrimSpace(colour)) == ManagerColour {
+			if IsManagerColour(colour) {
 				return ArmColour
 			}
 		}

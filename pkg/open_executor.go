@@ -539,7 +539,7 @@ func (e *openExecutor) openTabRow(
 		verdict.WindowKey = key
 	}
 	entries, readErr := e.readRoleMap(ctx)
-	window, refusal := ResolveOpenWindow(routingRole, row.Vault, entries, readErr)
+	window, refusal := ResolveOpenWindow(routingRole, row.Kind, row.Vault, entries, readErr)
 	if refusal != nil {
 		verdict.refuse(*refusal)
 		return verdict

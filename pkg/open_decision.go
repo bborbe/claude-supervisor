@@ -706,6 +706,7 @@ func refuseOpen(decision *OpenDecision, reason, message string) bool {
 // key or window (spec Non-goals: no fallback window).
 func ResolveOpenWindow(
 	role string,
+	kind string,
 	vault string,
 	entries map[string]RoleMapEntry,
 	readErr error,
@@ -743,17 +744,18 @@ func ResolveOpenWindow(
 			),
 		)
 	}
-	return OpenWindow{Key: key, ID: *entry.WindowID, Chip: openWindowChip(role, key, entry, vault)}, nil
+	return OpenWindow{Key: key, ID: *entry.WindowID, Chip: openWindowChip(role, kind, key, entry, vault)}, nil
 }
 
 // openWindowChip returns the `/color` argument for a resolved tab.
 //
-// A manager is always orange (spec AC7, § Manager rows); the Managers entry's
-// own chip is not read. A human takes the vault family's chip through
-// ChipForRole, falling back to the Direct entry's chip.
-func openWindowChip(role, key string, entry RoleMapEntry, vault string) string {
+// A manager's chip follows its kind — topic managers are pink, goal and every
+// other manager stay orange (ManagerChip); the Managers entry's own chip is not
+// read. A human takes the vault family's chip through ChipForRole, falling back
+// to the Direct entry's chip.
+func openWindowChip(role, kind, key string, entry RoleMapEntry, vault string) string {
 	if role != RoleHuman {
-		return "orange"
+		return ManagerChip(kind)
 	}
 	entryChip := ""
 	if entry.Chip != nil {
