@@ -67,7 +67,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
 
    Report it as `✓ running: false — <name>`. No `stopped`/`stop_date` page field is written — `running: false` is the whole page write. ⚠️ A write failure here is reported, never swallowed: the stop has not taken effect for the reopen path if the field was not written.
 
-   ⚠️ **The per-kind helpers write the same single field.** When the resolved branch is `task`, `claude-wrapper task-standdown --subject "<name>"` clears `running` on the page (`stopped` verdict); when it is `goal`, `goal-standdown.py --subject "<name>" --vault "<vault-name>"` does the same (`stopped` verdict). A `no-task`/`no-goal`/`ambiguous`/`cannot-tell` verdict means the page was not cleared — say which verdict and still do the `vault-cli` clear above. ⚠️ **`cannot-tell` is a failure verdict, not a success**: it covers an unreadable vault config, a `--vault` that disagrees with the page's own vault, and a failed write.
+   ⚠️ **The per-kind helpers write the same single field.** When the resolved branch is `task`, `claude-wrapper task-standdown --subject "<name>"` clears `running` on the page (`stopped` verdict); when it is `goal`, `claude-wrapper goal-standdown --subject "<name>" --vault "<vault-name>"` does the same (`stopped` verdict). A `no-task`/`no-goal`/`ambiguous`/`cannot-tell` verdict means the page was not cleared — say which verdict and still do the `vault-cli` clear above. ⚠️ **`cannot-tell` is a failure verdict, not a success**: it covers an unreadable vault config, a `--vault` that disagrees with the page's own vault, and a failed write.
 
 5. **Print the report** — the header form `⏹️ STOP — <subject> (<branch> · <vault>) · session <sid8>` that `<process>` step 3 owns, then only the rows this run can actually fill:
 
@@ -80,7 +80,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
        ● ledger <path> — <n> open of <m>, unchanged by this command
    ```
 
-   ⚠️ **The bare form's `Left running` rows do not appear here** — `● gate loop`, `● tick file` and `● gate ledger` all come from `stop-probe.py`, which this path never runs; `<error_handling>` forbids printing a slot whose read did not happen, and a fabricated `●` line reads as "checked and clean". ⚠️ **`Restart:` is `/supervisor:goal-loop "<subject>"` for a goal or topic and is omitted for a task** — nothing re-arms a worker, so offering a restart line would name a verb that does not exist for that tier.
+   ⚠️ **The bare form's `Left running` rows do not appear here** — `● gate loop`, `● tick file` and `● gate ledger` all come from `claude-wrapper stop-probe`, which this path never runs; `<error_handling>` forbids printing a slot whose read did not happen, and a fabricated `●` line reads as "checked and clean". ⚠️ **`Restart:` is `/supervisor:goal-loop "<subject>"` for a goal or topic and is omitted for a task** — nothing re-arms a worker, so offering a restart line would name a verb that does not exist for that tier.
 </by_name>
 
 <process>
@@ -103,7 +103,7 @@ Run this section for the **bare** form only.
 2. **Probe the state `stop` must not change** — read-only; the probe writes nothing and signals nothing:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/stop-probe.py
+   claude-wrapper stop-probe
    ```
 
    It prints the session id; the subject with its branch and vault; **one line per gate loop found**, each with its pid, uptime and command; the tick file's path, mtime and age; the gate ledger's path, last line and age; and the session ledger's open count. The report below has a slot for every one of those — if a line has no slot, that is this template's defect, not a value to drop. ⚠️ **One line is a directive rather than a fact to report** — the `⚠️ no registration for this session …` hint the probe prints when it resolves no subject. It is step 2b's trigger, not a slot: act on it there, and do not carry it into the report as a value.
@@ -120,7 +120,7 @@ Run this section for the **bare** form only.
 
    ⚠️ **The worker limb IS the probe — there is no separate dry-run, and there must not be one.** `claude-wrapper task-standdown --session` writes when it resolves, which is exactly what a worker needs; adding a read-only probe would duplicate the resolution and give the two copies room to disagree. The only case that pays a wasted call is the manager whose registration is missing, and it pays one `no-task`.
 
-   ⚠️ **Do not use the probe's gate-loop line as the second limb, and an earlier version of this step did.** `stop-probe.py` matches every `sweep-gate.py` process **on the machine**, not per session, and its launchd check derives the heartbeat path from the session's *own subject* — which is precisely what is absent when the registration is missing. So on the normal launchd-hosted setup, a manager whose registration is missing reads `heartbeat UNRESOLVED — no subject record` and `gate NONE`, would be classed a **worker**, and its loop would stay armed — the measured `(none recorded)` case the fallback exists for. In the other direction one live detached gate process would class every worker as a manager, and no task would ever be stamped.
+   ⚠️ **Do not use the probe's gate-loop line as the second limb, and an earlier version of this step did.** `claude-wrapper stop-probe` matches every `sweep-gate.py` process **on the machine**, not per session, and its launchd check derives the heartbeat path from the session's *own subject* — which is precisely what is absent when the registration is missing. So on the normal launchd-hosted setup, a manager whose registration is missing reads `heartbeat UNRESOLVED — no subject record` and `gate NONE`, would be classed a **worker**, and its loop would stay armed — the measured `(none recorded)` case the fallback exists for. In the other direction one live detached gate process would class every worker as a manager, and no task would ever be stamped.
 
    ⚠️ **The fall-through default is the manager limb, not the worker limb.** A worker with no anchored task has nothing to stamp, so reaching the manager limb costs it a `no-task` verdict — while the reverse default silently leaves a manager's loop armed, which is the failure this command exists to prevent. The cost is asymmetric, so it decides the direction.
 
@@ -138,9 +138,9 @@ Run this section for the **bare** form only.
    claude-wrapper manager-liveness --stop --subject "<subject>" --branch "<branch>"
    ```
 
-   It records `<branch>--<base>.reset` (the epoch the next arm consumes to start a fresh cadence sample) and writes no `.stopped` marker. `/supervisor:goal-loop` — whose step 3 arms with `--resume` — consumes the epoch, and `goal-standdown.py --clear` / `claude-wrapper task-standdown --clear` (through `--clear-standdown`) remove any leftover legacy `.stopped` marker. Report it as a `✓ stop — <slug>` line under `Disarmed`. ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`: a branch-less call defaults to `goal` and marks the wrong record.
+   It records `<branch>--<base>.reset` (the epoch the next arm consumes to start a fresh cadence sample) and writes no `.stopped` marker. `/supervisor:goal-loop` — whose step 3 arms with `--resume` — consumes the epoch, and `claude-wrapper goal-standdown --clear` / `claude-wrapper task-standdown --clear` (through `--clear-standdown`) remove any leftover legacy `.stopped` marker. Report it as a `✓ stop — <slug>` line under `Disarmed`. ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`: a branch-less call defaults to `goal` and marks the wrong record.
 
-   ⚠️ **When the branch is `goal` or `topic`, also clear that page's `running`** — for `goal`, `goal-standdown.py --subject "<subject>" --vault "<vault>"` writes `running: false`; for `topic`, `vault-cli --vault "<vault-name>" topic set -- "<subject>" running false`. Report it as a `✓ running: false — <name>` line under `Disarmed`, with the same verdict handling as `<by_name>` step 4.
+   ⚠️ **When the branch is `goal` or `topic`, also clear that page's `running`** — for `goal`, `claude-wrapper goal-standdown --subject "<subject>" --vault "<vault>"` writes `running: false`; for `topic`, `vault-cli --vault "<vault-name>" topic set -- "<subject>" running false`. Report it as a `✓ running: false — <name>` line under `Disarmed`, with the same verdict handling as `<by_name>` step 4.
 
    ⚠️ **When the probe prints `subject  (none recorded)` and the tier is manager, fall back to the subject *this session* is managing — never skip the stop.** The probe resolves a subject only from `~/.claude/state/worker-manager/<session-id>.json`, and that registration is written by the manager command's own recording step; when it is missing while the loop is genuinely armed, following the old *"skip and say so; there is no slug to mark"* line left those arms to go stale and be reported as a lapsed manager. Measured 2026-09-30: the probe printed `(none recorded)` while `~/.claude/state/sweep-gate/<slug>.arms` and `.cadence` were both on disk, written by the two `--arm` calls. **The session knows what it armed** — its own subject is in its context, not an inference from a file that may never have been written — so that is the source. Run the stop with it, and name which source it came from:
 
