@@ -81,15 +81,17 @@ func RunFleetCommand(
 		)
 	}
 	// A tab saves `/effort` and `/model` as the default for new sessions, so an
-	// unscoped run would rewrite that default once per idle tab. The caller has
-	// to name the sessions it means. Counted after toSet, the filter
-	// liveSessions itself applies: a list of blank ids is no list.
-	if isSessionSettingSlashCommand(command) && len(toSet(only)) == 0 {
+	// unscoped run would rewrite that default once per idle tab; `/color` and
+	// `/rename` change one session's own presentation, so applying one value to
+	// every live session is never the intent either. The caller has to name the
+	// sessions it means. Counted after toSet, the filter liveSessions itself
+	// applies: a list of blank ids is no list.
+	if needsNamedSessionsSlashCommand(command) && len(toSet(only)) == 0 {
 		return FleetCommandReport{}, errors.Wrapf(
 			ctx,
 			ErrSlashCommandNeedsSessions,
-			"command %q changes a session's own setting, and a tab saves it as the "+
-				"default for new sessions — name the sessions to deliver it to",
+			"command %q changes a single session's own setting — name the sessions "+
+				"to deliver it to",
 			command,
 		)
 	}
@@ -213,15 +215,15 @@ func fleetSlashCommandToolDefinition() any {
 			"refused. `delivered` means "+
 			"the command reached the session, not that its effect was observed. "+
 			"Same allowlist as run_slash_command: "+slashCommandAllowlistDescription+
-			" `/effort` and `/model` are refused unless `sessions` names the "+
-			"sessions, so a fleet run cannot rewrite that default by accident.",
+			" `/effort`, `/model`, `/color` and `/rename` are refused unless "+
+			"`sessions` names the sessions.",
 		map[string]any{
 			"command": stringProp("the allowlisted command to deliver to every session"),
 			"sessions": map[string]any{
 				"type":  "array",
 				"items": map[string]any{"type": "string"},
 				"description": "session ids to scope the run to; empty means every live " +
-					"session, and is refused for `/effort` and `/model`",
+					"session, and is refused for `/effort`, `/model`, `/color` and `/rename`",
 			},
 		},
 		"command")
