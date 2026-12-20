@@ -6,13 +6,17 @@ package openitems
 
 import (
 	"encoding/json"
-	"fmt"
+	stderrors "errors"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
+
+// ErrRootUnresolved is returned when the service state root cannot be resolved,
+// so no ledger path can be built.
+var ErrRootUnresolved = stderrors.New("open-items root unresolved")
 
 // Root is where session ledgers live: this service's own state root
 // (`$XDG_STATE_HOME/claude-supervisor/open-items`, else
@@ -70,7 +74,7 @@ func Save(data map[string]any, now func() string) error {
 	sid, _ := data["session_id"].(string)
 	path := PathFor(sid)
 	if path == "" {
-		return fmt.Errorf("open-items root unresolved")
+		return ErrRootUnresolved
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -117,7 +121,7 @@ func Save(data map[string]any, now func() string) error {
 func Load(sid string, now func() string) (map[string]any, error) {
 	path := PathFor(sid)
 	if path == "" {
-		return nil, fmt.Errorf("open-items root unresolved")
+		return nil, ErrRootUnresolved
 	}
 	if _, statErr := os.Stat(path); os.IsNotExist(statErr) &&
 		LegacyRoot != "" && LegacyRoot != Root {
