@@ -7,7 +7,9 @@ package goalcondition_test
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -147,5 +149,61 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(utf8.RuneCountInString(condition)).NotTo(gomega.Equal(len(condition)))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring(
 			"chars=" + strconv.Itoa(utf8.RuneCountInString(condition))))
+	})
+})
+
+var _ = ginkgo.Describe("disk probe", func() {
+	ginkgo.It("emits a scoped box probe naming the gating sections, not a whole-file grep", func() {
+		e, out, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})).To(gomega.Equal(0))
+		condition := out.String()
+		gomega.Expect(condition).To(gomega.ContainSubstring("Success Criteria|Definition of Done|Completion Gate"))
+		gomega.Expect(condition).To(gomega.ContainSubstring("# Success Criteria"))
+		gomega.Expect(condition).To(gomega.ContainSubstring("# Definition of Done"))
+		gomega.Expect(condition).To(gomega.ContainSubstring("# Completion Gate"))
+		gomega.Expect(condition).NotTo(gomega.ContainSubstring("grep -cE"))
+	})
+
+	ginkgo.It("the emitted probe returns 0 on open tracking rows and 1 on an open gating box", func() {
+		fixtures := []struct {
+			name string
+			body string
+			want string
+		}{
+			{
+				name: "fixture A: open # Tasks and # Progress rows, gating boxes ticked",
+				body: "---\nstatus: completed\nphase: done\n---\n\n" +
+					"# Success Criteria\n\n- [x] SC1: done\n\n" +
+					"# Definition of Done\n\n- [x] dod\n\n" +
+					"# Tasks\n\n- [ ] open task row\n\n" +
+					"# Progress\n\n- [ ] open progress row\n",
+				want: "0",
+			},
+			{
+				name: "fixture B: one open Success Criteria box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [ ] SC1: open\n\n" +
+					"# Definition of Done\n\n- [x] dod\n",
+				want: "1",
+			},
+			{
+				name: "fixture T: one open Completion Gate box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [x] sc\n\n" +
+					"# Completion Gate\n\n- [ ] gate open\n\n" +
+					"# Tasks\n\n- [ ] open task row\n",
+				want: "1",
+			},
+		}
+		for _, fixture := range fixtures {
+			e, out, _ := emitter()
+			gomega.Expect(e.Run([]string{"--file", taskFile(fixture.body), "--vault", "v"})).
+				To(gomega.Equal(0), fixture.name)
+			match := regexp.MustCompile("`(awk [^`]+)`").FindStringSubmatch(out.String())
+			gomega.Expect(match).NotTo(gomega.BeNil(), fixture.name)
+			output, err := exec.Command("sh", "-c", match[1]).CombinedOutput()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), fixture.name)
+			gomega.Expect(strings.TrimSpace(string(output))).To(gomega.Equal(fixture.want), fixture.name)
+		}
 	})
 })

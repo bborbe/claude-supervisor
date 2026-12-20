@@ -316,8 +316,10 @@ func diskProbe(name, vault, path string) string {
 	return "And the disk probe in the latest turn: " +
 		"`vault-cli task show " + shlexQuote(name) + " --vault " + shlexQuote(vault) +
 		" | grep -E '^(Status|Phase):'` shows Status: completed, and " +
-		"`grep -cE '^[[:space:]]*-[[:space:]]*\\[( |/)\\]' -- " + shlexQuote(path) + "` prints 0.\n" +
-		"(That grep exits 1 when the count is 0 — a non-zero exit there is the done case.)\n" +
+		"`awk '/^# /{sec=$0} sec ~ /^# (Success Criteria|Definition of Done|Completion Gate)[[:space:]]*$/ " +
+		"{if ($0 ~ /^[[:space:]]*-[[:space:]]*\\[[ \\/]\\]/) n++} END{print n+0}' " +
+		shlexQuote(path) + "` prints 0.\n" +
+		"(That awk counts open boxes only under `# Success Criteria`, `# Definition of Done` and `# Completion Gate` — an open `# Tasks` or `# Progress` row does not count.)\n" +
 		"Live-state criteria need their own re-read command in that turn."
 }
 

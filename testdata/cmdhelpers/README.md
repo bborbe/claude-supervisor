@@ -248,3 +248,6 @@ deliberately — never to make a failing Go test pass.
   unnumbered criterion ids, the abbreviation and `?` sentence cuts, the shell-hostile
   name/vault quoting, and the exit-1 / exit-3 / exit-4 refusals. The Go parity test sets
   `Emitter.Now` to the same instant and compares stdout, stderr and exit byte for byte.
+  Re-baselined 2026-12-20: the disk-probe clause is now the gating-section awk probe
+  (`# Success Criteria`, `# Definition of Done`, `# Completion Gate`) instead of the
+  whole-file `grep -cE`, so the expected stdout and char counts reflect that change.

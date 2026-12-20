@@ -88,23 +88,37 @@ def read_ledger(script=None):
         return None, "drive-ledger read emitted unparseable JSON: %s" % exc
 
 
+# The sections whose open boxes gate completion: Success Criteria and Definition
+# of Done for a task or goal, plus Completion Gate for a topic. An open row under
+# `# Tasks` or `# Progress` is tracking, never a completion box.
+GATING_SECTIONS = ("# Success Criteria", "# Definition of Done", "# Completion Gate")
+
+
 def read_task(path):
     """(status, phase, open_boxes) from a task file. Raises OSError when absent.
 
     Deliberately line-based and order-independent: the frontmatter keys are read
     before the body's checkboxes, and an ISO date inside a quoted scalar cannot be
-    mistaken for either.
+    mistaken for either. Open boxes count only under the gating sections, so an
+    open `# Tasks` or `# Progress` row never reads as an open completion box.
     """
     status = ""
     phase = ""
     boxes = 0
+    section = ""
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            if not status and line.startswith("status:"):
+            if line.startswith("# "):
+                section = line.rstrip()
+            elif not status and line.startswith("status:"):
                 status = line.split(":", 1)[1].strip()
             elif not phase and line.startswith("phase:"):
                 phase = line.split(":", 1)[1].strip()
-            elif line.lstrip().startswith("- [") and ("[ ]" in line or "[/]" in line):
+            elif (
+                section in GATING_SECTIONS
+                and line.lstrip().startswith("- [")
+                and ("[ ]" in line or "[/]" in line)
+            ):
                 boxes += 1
     return status, phase, boxes
 
