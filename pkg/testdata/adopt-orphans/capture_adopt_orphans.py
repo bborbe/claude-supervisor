@@ -108,7 +108,23 @@ GOLDEN = [
             {"session_id": "p1"},
             {"session_id": "w1", "spawner_session_id": "p1"},
         ],
-        "live": ["w1", "p1"],
+        "live": ["w1"],
+    }),
+    row("stranded_workers:duplicate-session-id-last-record-wins", "stranded_workers", {
+        "ledger": [
+            {"session_id": "m1", "role": "manager"},
+            {"session_id": "w1", "spawner_session_id": "m1"},
+            {"session_id": "w1", "spawner_session_id": "m1"},
+        ],
+        "live": ["w1"],
+    }),
+    row("stranded_workers:duplicate-manager-last-record-wins", "stranded_workers", {
+        "ledger": [
+            {"session_id": "m1", "role": "manager"},
+            {"session_id": "m1"},
+            {"session_id": "w1", "spawner_session_id": "m1"},
+        ],
+        "live": ["w1"],
     }),
     row("stranded_workers:dead-worker", "stranded_workers", {
         "ledger": [
@@ -213,6 +229,14 @@ HELD_OUT = [
             {"session_id": "wq", "spawner_session_id": "gone"},
         ],
         "live": ["wq"],
+    }),
+    row("held_out:stranded_workers:duplicate-session-id-last-record-wins", "stranded_workers", {
+        "ledger": [
+            {"session_id": "mg", "role": "manager"},
+            {"session_id": "wk", "spawner_session_id": "mg"},
+            {"session_id": "wk", "spawner_session_id": "mg"},
+        ],
+        "live": ["wk"],
     }),
     row("held_out:already_owned:holder-live", "already_owned", {
         "worker": "wq", "claims": {"wq": "mq"}, "live": ["mq"],

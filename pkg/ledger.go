@@ -52,8 +52,10 @@ type LedgerRow struct {
 	// a worker spawned by another session visible here at all.
 	SpawnerSessionID string `json:"spawner_session_id"`
 	// ParentSessionID is the file ledger's legacy spelling of the same edge; the
-	// adopt helper falls back to it when SpawnerSessionID is empty.
-	ParentSessionID string `json:"parent_session"`
+	// adopt helper falls back to it when SpawnerSessionID is empty. `omitempty`
+	// is load-bearing: `ledgerClient.Post` marshals this struct onto the wire,
+	// and the endpoint's vocabulary is `spawner_session_id` only.
+	ParentSessionID string `json:"parent_session,omitempty"`
 	Location        string `json:"location"`
 	// PaneID is the WezTerm pane a tab worker runs in, and the only handle a
 	// follow-up message can be typed into. Empty for a headless worker.

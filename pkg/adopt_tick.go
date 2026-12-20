@@ -199,15 +199,24 @@ func (t *AdoptTick) adoptWorker(
 // role reads as a worker, and an absent record is the common case for a manager
 // opened in a plain tab, which writes no ledger row.
 func strandedWorkers(rows []LedgerAdoptRow, live map[string]bool) map[string][]string {
+	// The Python helper walks a dict keyed by session id: a repeated id keeps
+	// its first position and its last record. Mirror that, so duplicate ledger
+	// rows neither double-count a worker nor read a stale role.
+	order := make([]string, 0, len(rows))
 	bySessionID := make(map[string]LedgerAdoptRow, len(rows))
 	for _, row := range rows {
-		if row.SessionID != "" {
-			bySessionID[row.SessionID] = row
+		if row.SessionID == "" {
+			continue
 		}
+		if _, seen := bySessionID[row.SessionID]; !seen {
+			order = append(order, row.SessionID)
+		}
+		bySessionID[row.SessionID] = row
 	}
 	out := map[string][]string{}
-	for _, row := range rows {
-		if row.SessionID == "" || !live[row.SessionID] {
+	for _, sessionID := range order {
+		row := bySessionID[sessionID]
+		if !live[sessionID] {
 			continue
 		}
 		parent := row.SpawnerSessionID
@@ -220,7 +229,7 @@ func strandedWorkers(rows []LedgerAdoptRow, live map[string]bool) map[string][]s
 		if !isManagerRow(bySessionID, parent) {
 			continue
 		}
-		out[parent] = append(out[parent], row.SessionID)
+		out[parent] = append(out[parent], sessionID)
 	}
 	for parent := range out {
 		sort.Strings(out[parent])

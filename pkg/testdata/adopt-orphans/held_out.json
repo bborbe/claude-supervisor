@@ -44,6 +44,34 @@
   "name": "held_out:stranded_workers:spawner-absent-from-ledger"
  },
  {
+  "fn": "stranded_workers",
+  "got": {
+   "mg": [
+    "wk"
+   ]
+  },
+  "input": {
+   "ledger": [
+    {
+     "role": "manager",
+     "session_id": "mg"
+    },
+    {
+     "session_id": "wk",
+     "spawner_session_id": "mg"
+    },
+    {
+     "session_id": "wk",
+     "spawner_session_id": "mg"
+    }
+   ],
+   "live": [
+    "wk"
+   ]
+  },
+  "name": "held_out:stranded_workers:duplicate-session-id-last-record-wins"
+ },
+ {
   "fn": "already_owned",
   "got": true,
   "input": {
