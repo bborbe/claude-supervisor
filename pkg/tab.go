@@ -235,6 +235,13 @@ func BuildTabInner(options TabSpawnOptions) string {
 		builder.WriteString(strings.Join(inheritedSessionVars, " "))
 		builder.WriteString("; export CLAUDE_CODE_ENTRYPOINT='cli'; ")
 	}
+	// A resume the supervisor drives (restart_session, the open endpoint's resume)
+	// marks the pane so the launcher's cc_hold_hand_resume skips the operator
+	// hand-resume hold: the wrapper already owns the session, and a hold makes
+	// close-worker refuse `held-session` on the session the supervisor just resumed.
+	if options.Resume != "" {
+		builder.WriteString("export CC_SUPERVISOR_RESUME=1; ")
+	}
 	for name, value := range options.Env {
 		builder.WriteString("export ")
 		builder.WriteString(name)
@@ -314,6 +321,9 @@ var reservedEnvNames = map[string]string{
 	"SUPERVISOR_WORKER_MODE_SOURCE": "the server owns a worker's spawn mode and hands " +
 		"it to the worker itself. A caller setting it would misreport where the " +
 		"mode came from",
+	"CC_SUPERVISOR_RESUME": "the server sets it itself on a resume tab so the launcher's " +
+		"cc_hold_hand_resume skips the operator hand-resume hold. A caller setting it " +
+		"would suppress that hold on a hand-resume it does not own",
 }
 
 // ValidateTabEnv refuses an env map the pane cannot safely export.
