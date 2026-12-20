@@ -382,21 +382,21 @@
     {
       "env": {},
       "expected": {
-        "exit": 0,
+        "exit": 2,
         "records": [
           {
-            "decision": "allow",
-            "manager": false,
-            "manager_arm": null,
+            "decision": "deny",
+            "manager": true,
+            "manager_arm": "colour",
             "prompt": null,
-            "reason": "non-manager",
+            "reason": "manager-owned-action",
             "session_id": "worker-1",
             "verbs": [
               "open"
             ]
           }
         ],
-        "stderr": ""
+        "stderr": "DENIED: '⚙ Prove the Spawn Ledger End to End' is a manager session, and this AskUserQuestion offers a manager-owned action as a menu option: open.\nManager-owned actions — opening or resuming an approved row, readying a row, filing a task, repairing a page box — are the manager's own work: execute them and report them as a table line, never as a menu.\nExecute the action instead (e.g. /supervisor:open \"<name>\" for an approved row), then report the result. The modal is reserved for the operator-only decisions — a `phase: todo` approval, a production-touching or irreversible action, a TDR.\nManager-owned verbs: open · resume · ready · file · repair · create · relay · re-scope · nudge · abort · flag · clear · retire · disposition · unlink · add · fix · unpark · split · sync · re-measure · settle — adding to this list is an operator decision, not a manager one.\nRule: commands/goal-loop.md § Manager contract; commands/steps/goal-drive.md § Drive.\nKill switch: SUPERVISOR_MANAGER_MENU_GUARD=off\n"
       },
       "files": {
         "obsidian/Personal/23 Topics/Sentry Agent.md": "",

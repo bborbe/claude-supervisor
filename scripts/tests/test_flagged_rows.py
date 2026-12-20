@@ -992,6 +992,26 @@ class WindowIdIsNeverStale(unittest.TestCase):
         self.assertEqual(row["chip"], fr.MISSING_MAP_CHIP)
 
 
+class ChipByManagerKind(unittest.TestCase):
+    """A manager's chip follows its tier; the role map's Managers chip is not read."""
+
+    MANAGERS = {"Managers": {"chip": "orange", "window_id": 0},
+                "Direct": {"chip": "cyan", "window_id": 1}}
+
+    def test_a_topic_manager_is_pink(self):
+        self.assertEqual(fr.chip_for("manager", "topic", self.MANAGERS["Managers"]), "pink")
+
+    def test_a_goal_manager_is_orange(self):
+        self.assertEqual(fr.chip_for("manager", "goal", self.MANAGERS["Managers"]), "orange")
+
+    def test_a_goal_manager_is_orange_even_when_the_map_chip_differs(self):
+        entry = {"chip": "red", "window_id": 0}
+        self.assertEqual(fr.chip_for("manager", "goal", entry), "orange")
+
+    def test_a_human_keeps_the_role_map_chip(self):
+        self.assertEqual(fr.chip_for("human", "task", self.MANAGERS["Direct"]), "cyan")
+
+
 class PerKindRefusal(unittest.TestCase):
     """The provenance rule is UNIFORM across the three subjects (operator ruling 2026-11-10).
 
