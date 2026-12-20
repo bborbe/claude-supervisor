@@ -470,6 +470,7 @@ output — the fleet table.
   box — one whose proof is a single read-only command or vault read the manager runs itself
   (a count, a measurement, "All Success Criteria checked", "Goal page synced") — is never
   filed: the decision returns `manager-ticks` and the manager measures and ticks it with the
-  command and quoted result on the box line, and a row whose box text restates closing is
-  refused even when the payload asks for `proposal: create`.
+  command and quoted result on the box line, and a row whose whole box text restates closing
+  (`UndrivenClosingRestatements` in `pkg/undrivenplan.go`) is refused even when the payload
+  asks for `proposal: create`.
 - **No tier starts a goal manager.** It is opened by the wrapper's flagged tick, on an operator flag. The topic manager drives each declared goal's rows through the goal-drive act leg — skipping any goal whose manager reads `owner` (§ The nearest-live-manager chain), and taking over only the OPEN workers of a goal whose manager is gone. The old `topic-spawn` goal-start path (`/supervisor:open --goal`, the five refusals `goal-not-in-scope` / `goal-not-startable` / `goal-terminal` / `goal-unflagged` / `manager-cap`, and the per-topic N ranking) is retired, as is the flag-gates-the-open rule it enforced — there is no open to gate.

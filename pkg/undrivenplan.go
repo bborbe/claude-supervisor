@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -62,15 +63,19 @@ var undrivenDoors = map[string]bool{
 }
 
 // UndrivenClosingRestatements are the box phrases that restate closing itself — ticking
-// or syncing another box or page is the manager's own read, never a filed task. Matched
-// case-insensitively against the box text with backticks and repeated whitespace
-// normalized; the most specific phrase comes first so the reason names it.
+// or syncing another box or page is the manager's own read, never a filed task. A box
+// matches when its whole normalized text equals a phrase — never a substring — so a box
+// that merely mentions one of these phrases in passing is not refused. The most specific
+// phrase comes first so the reason names it.
 var UndrivenClosingRestatements = []string{
 	"goal page synced (vault-cli goal complete)",
 	"all success criteria checked",
 	"goal page synced",
 	"page synced",
 }
+
+// undrivenBoxLabel matches a leading box label such as "SC1:" or "DoD3:".
+var undrivenBoxLabel = regexp.MustCompile(`^(sc|dod)\s*\d+\s*:\s*`)
 
 // UndrivenTalkThroughOptions are the options a talk-through card carries.
 var UndrivenTalkThroughOptions = []string{"talk-through scheduled", "not now"}
@@ -190,18 +195,23 @@ func undrivenBelowSoftCap(cap UndrivenCap) bool {
 	return *cap.Live < *cap.Soft
 }
 
-// undrivenNormalizedBox lowercases a box and drops backticks and repeated whitespace, so
-// a closing-restatement phrase matches whether or not the page quotes its command.
+// undrivenNormalizedBox lowercases a box and drops backticks, repeated whitespace, a
+// leading SC/DoD label and trailing punctuation, so a closing-restatement phrase matches
+// the box's own wording whether or not the page quotes its command.
 func undrivenNormalizedBox(box string) string {
 	normalized := strings.ToLower(strings.ReplaceAll(box, "`", ""))
-	return strings.Join(strings.Fields(normalized), " ")
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	normalized = undrivenBoxLabel.ReplaceAllString(normalized, "")
+	return strings.TrimRight(normalized, ". ;")
 }
 
-// undrivenClosingRestatement returns the matching closing-restatement phrase, or "".
+// undrivenClosingRestatement returns the closing-restatement phrase the box restates, or
+// "" when the box is not one. The whole normalized box must equal a phrase — never a
+// substring — so a box that only mentions the phrase in passing is not refused.
 func undrivenClosingRestatement(box string) string {
 	normalized := undrivenNormalizedBox(box)
 	for _, phrase := range UndrivenClosingRestatements {
-		if strings.Contains(normalized, phrase) {
+		if normalized == phrase {
 			return phrase
 		}
 	}
@@ -306,13 +316,8 @@ func UndrivenDecide(payload UndrivenPayload) (UndrivenOutput, error) {
 			return UndrivenOutput{}, UndrivenError{Message: "malformed payload entry: row names no box"}
 		}
 		box := *row.Box
-		// A box that restates closing — or one the manager marked manager-measurable —
-		// is the manager's own read-and-tick: never filed, whatever the proposal asks.
-		if phrase := undrivenClosingRestatement(box); phrase != "" {
-			out.Decisions = append(out.Decisions, UndrivenDecision{
-				Box: box, Action: "manager-ticks", Reason: "closing restatement: " + phrase})
-			continue
-		}
+		// A manager-measurable box is the manager's own read-and-tick: never filed,
+		// whatever the proposal asks, and its supplied proof is the reason.
 		if row.ManagerMeasurable {
 			proof := strings.TrimSpace(row.Proof)
 			if proof == "" {
@@ -322,6 +327,18 @@ func UndrivenDecide(payload UndrivenPayload) (UndrivenOutput, error) {
 			}
 			out.Decisions = append(out.Decisions, UndrivenDecision{
 				Box: box, Action: "manager-ticks", Reason: proof})
+			continue
+		}
+		// A box that restates closing is refused as manager-ticks even on proposal
+		// create: a supplied proof is the command, and without one the read is the goal
+		// page itself.
+		if phrase := undrivenClosingRestatement(box); phrase != "" {
+			reason := strings.TrimSpace(row.Proof)
+			if reason == "" {
+				reason = "closing restatement: " + phrase
+			}
+			out.Decisions = append(out.Decisions, UndrivenDecision{
+				Box: box, Action: "manager-ticks", Reason: reason})
 			continue
 		}
 		if row.Proposal == "re-scope" {
