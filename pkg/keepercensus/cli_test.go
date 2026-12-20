@@ -7,7 +7,9 @@ package keepercensus
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -172,7 +174,7 @@ func runCLIRow(t *testing.T, row cliFixtureRow) {
 		}},
 	}
 	var stdout, stderr bytes.Buffer
-	code := Run(argv, &stdout, &stderr, deps)
+	code := Run(context.Background(), argv, &stdout, &stderr, deps)
 	normalise := func(text string) string {
 		text = strings.ReplaceAll(text, vault, "<VAULT>")
 		return strings.ReplaceAll(text, tmp, "<TMP>")
@@ -191,5 +193,65 @@ func runCLIRow(t *testing.T, row cliFixtureRow) {
 	}
 	if !reflect.DeepEqual(posts, row.Want.Posts) {
 		t.Fatalf("posts = %v, want %v", posts, row.Want.Posts)
+	}
+}
+
+// TestRunScanRefusal covers the vault-api refusal paths: a scan that cannot
+// resolve the vault or read its rows exits 2 with the reason on stderr, never a
+// fleet of zero.
+func TestRunScanRefusal(t *testing.T) {
+	vault := t.TempDir()
+	for _, dir := range []string{"23 Topics", "24 Goals", "25 Tasks"} {
+		if err := os.MkdirAll(filepath.Join(vault, dir), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	cases := []struct {
+		name   string
+		client VaultAPI
+		vaults pkg.VaultLister
+		want   string
+	}{
+		{
+			name: "vault-api failure",
+			client: &fixtureVaultAPI{
+				root: vault, vault: "fixture-vault", err: errors.New("vault-api down"),
+			},
+			vaults: fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}},
+			want:   "vault-api down",
+		},
+		{
+			name:   "unresolvable vault",
+			client: &fixtureVaultAPI{root: vault, vault: "fixture-vault"},
+			vaults: fixtureVaultLister{vault: pkg.Vault{
+				Name: "fixture-vault", Path: "/somewhere-else",
+			}},
+			want: "resolve vault",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run(
+				context.Background(),
+				[]string{"--vault", vault, "--no-card"},
+				&stdout, &stderr,
+				CLIDeps{
+					ReadLive: func() (map[string]map[string]any, bool) {
+						return map[string]map[string]any{}, true
+					},
+					FleetSession: func() string { return "" },
+					VaultAPI:     tc.client,
+					Vaults:       tc.vaults,
+				},
+			)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2 (stderr %q)", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "keeper-census: refused") ||
+				!strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("stderr = %q, want refusal naming %q", stderr.String(), tc.want)
+			}
+		})
 	}
 }

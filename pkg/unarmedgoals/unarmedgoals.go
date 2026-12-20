@@ -280,7 +280,7 @@ type args struct {
 // Run is `unarmed-goals --vault V --tasks-dir D [--registry-dir D] [--heartbeat-dir D]
 // [--json]`. The exit codes are the Python's: 1 for a missing tasks dir, 2 for an
 // unreadable registry, 0 otherwise.
-func Run(argv []string, out, errOut io.Writer, deps Deps) int {
+func Run(ctx context.Context, argv []string, out, errOut io.Writer, deps Deps) int {
 	parsed := &args{}
 	for index := 0; index < len(argv); index++ {
 		switch argv[index] {
@@ -330,7 +330,6 @@ func Run(argv []string, out, errOut io.Writer, deps Deps) int {
 	if lister == nil {
 		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
 	}
-	ctx := context.Background()
 	vaultConfig, vaultErr := pkg.VaultForPath(ctx, lister, parsed.vault)
 	if vaultErr != nil {
 		fmt.Fprintln(out, "unarmed goals: unknown")

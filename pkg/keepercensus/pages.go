@@ -155,9 +155,6 @@ func Scan(
 	}
 	rowsByKind := map[string][]pkg.VaultAPIRow{}
 	for _, kd := range pageKinds {
-		if _, loaded := rowsByKind[kd.kind]; loaded {
-			continue
-		}
 		rows, listErr := client.ListVault(ctx, kd.kind, vaultConfig.Name)
 		if listErr != nil {
 			return result, errors.Wrapf(

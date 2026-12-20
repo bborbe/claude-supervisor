@@ -6,6 +6,8 @@ package unarmedgoals_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +31,7 @@ func TestUnarmedGoals(t *testing.T) {
 var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 	ginkgo.It("refuses a missing --tasks-dir", func() {
 		var stdout, stderr bytes.Buffer
-		exit := unarmedgoals.Run(
+		exit := unarmedgoals.Run(context.Background(),
 			[]string{"--vault", "/tmp"}, &stdout, &stderr, unarmedgoals.Deps{})
 		gomega.Expect(exit).To(gomega.Equal(2))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("required: --tasks-dir"))
@@ -37,7 +39,7 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 
 	ginkgo.It("refuses a missing --vault", func() {
 		var stdout, stderr bytes.Buffer
-		exit := unarmedgoals.Run(
+		exit := unarmedgoals.Run(context.Background(),
 			[]string{"--tasks-dir", ginkgo.GinkgoT().TempDir()}, &stdout, &stderr, unarmedgoals.Deps{})
 		gomega.Expect(exit).To(gomega.Equal(2))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("required: --vault"))
@@ -45,7 +47,7 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 
 	ginkgo.It("refuses an unknown flag instead of ignoring it", func() {
 		var stdout, stderr bytes.Buffer
-		exit := unarmedgoals.Run(
+		exit := unarmedgoals.Run(context.Background(),
 			[]string{"--vault", "/tmp", "--tasks-dir", ginkgo.GinkgoT().TempDir(), "--task-dir", "x"},
 			&stdout, &stderr, unarmedgoals.Deps{})
 		gomega.Expect(exit).To(gomega.Equal(2))
@@ -57,7 +59,7 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 		gomega.Expect(os.WriteFile(filepath.Join(tasksDir, "a.md"),
 			[]byte("---\nstatus: in_progress\n---\n"), 0o600)).To(gomega.Succeed())
 		var stdout, stderr bytes.Buffer
-		exit := unarmedgoals.Run(
+		exit := unarmedgoals.Run(context.Background(),
 			[]string{"--vault", "/tmp", "--tasks-dir", tasksDir}, &stdout, &stderr,
 			unarmedgoals.Deps{
 				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) { return nil, false },
@@ -74,7 +76,7 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 			[]byte("---\nstatus: in_progress\nclaude_session_id: abc\ngoals:\n  - \"[[G]]\"\n---\n"),
 			0o600)).To(gomega.Succeed())
 		var stdout, stderr bytes.Buffer
-		exit := unarmedgoals.Run(
+		exit := unarmedgoals.Run(context.Background(),
 			[]string{"--vault", "/tmp", "--tasks-dir", tasksDir, "--json"}, &stdout, &stderr,
 			unarmedgoals.Deps{
 				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
@@ -93,5 +95,47 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"unarmed_goals"`))
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"count": 1`))
+	})
+
+	ginkgo.It("reports an unresolvable vault as unknown, never as zero", func() {
+		tasksDir := ginkgo.GinkgoT().TempDir()
+		var stdout, stderr bytes.Buffer
+		exit := unarmedgoals.Run(
+			context.Background(),
+			[]string{"--vault", "/tmp", "--tasks-dir", tasksDir}, &stdout, &stderr,
+			unarmedgoals.Deps{
+				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
+					return []unarmedgoals.LiveRecord{}, true
+				},
+				VaultAPI: &fixtureVaultAPI{root: tasksDir, vault: "fixture-vault"},
+				Vaults: fixtureVaultLister{vault: pkg.Vault{
+					Name: "fixture-vault", Path: "/somewhere-else",
+				}},
+			},
+		)
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stdout.String()).To(gomega.Equal("unarmed goals: unknown\n"))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("could not be resolved"))
+	})
+
+	ginkgo.It("reports a vault-api failure as unknown, never as zero", func() {
+		tasksDir := ginkgo.GinkgoT().TempDir()
+		var stdout, stderr bytes.Buffer
+		exit := unarmedgoals.Run(
+			context.Background(),
+			[]string{"--vault", "/tmp", "--tasks-dir", tasksDir}, &stdout, &stderr,
+			unarmedgoals.Deps{
+				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
+					return []unarmedgoals.LiveRecord{}, true
+				},
+				VaultAPI: &fixtureVaultAPI{
+					root: tasksDir, vault: "fixture-vault", err: errors.New("vault-api down"),
+				},
+				Vaults: fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: "/tmp"}},
+			},
+		)
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stdout.String()).To(gomega.Equal("unarmed goals: unknown\n"))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("vault-api task list failed"))
 	})
 })

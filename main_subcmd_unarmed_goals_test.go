@@ -215,7 +215,7 @@ var _ = ginkgo.Describe("unarmed-goals parity", func() {
 			}
 
 			var stdout, stderr bytes.Buffer
-			exit := unarmedgoals.Run(args, &stdout, &stderr, deps)
+			exit := unarmedgoals.Run(context.Background(), args, &stdout, &stderr, deps)
 
 			scrub := func(text string) string {
 				return strings.ReplaceAll(text, root, "<ROOT>")

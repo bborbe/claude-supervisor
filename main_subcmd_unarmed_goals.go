@@ -40,7 +40,9 @@ func init() {
 // runUnarmedGoals is `unarmed-goals --vault V --tasks-dir D [--registry-dir D]
 // [--heartbeat-dir D] [--json]`.
 func runUnarmedGoals(argv []string, out, errOut *os.File) int {
-	return unarmedgoals.Run(argv, out, errOut, unarmedGoalsDeps())
+	ctx, cancel := signalContext()
+	defer cancel()
+	return unarmedgoals.Run(ctx, argv, out, errOut, unarmedGoalsDeps())
 }
 
 // unarmedGoalsDeps wires the two instruments the report rests on.

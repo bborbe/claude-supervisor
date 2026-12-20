@@ -199,7 +199,7 @@ func splitCLIFlag(arg string) (name, value string, hasValue bool) {
 
 // Run is the `claude-wrapper keeper-census` CLI: the port of
 // `keeper-census.py`'s `main()`/`_main()`. It returns the process exit code.
-func Run(argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
+func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
 	deps = deps.withDefaults()
 	opts, code, done := parseCLIArgs(argv, stdout, stderr)
 	if done {
@@ -231,7 +231,7 @@ func Run(argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
 			opts.vault, strings.Join(looked, ", "))
 		return 2
 	}
-	scan, scanErr := Scan(context.Background(), opts.vault, deps.VaultAPI, deps.Vaults)
+	scan, scanErr := Scan(ctx, opts.vault, deps.VaultAPI, deps.Vaults)
 	if scanErr != nil {
 		fmt.Fprintf(stderr, "keeper-census: refused — %v\n", scanErr)
 		return 2
@@ -248,7 +248,7 @@ func Run(argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
 		Fleet:          deps.FleetSession(),
 	}
 	PrefetchOwners(world)
-	rows, mismatches := Census(context.Background(), world)
+	rows, mismatches := Census(ctx, world)
 	card := ""
 	if !opts.noCard {
 		card = RaiseCard(rows, now, deps.EpisodesPath, deps.Notify)

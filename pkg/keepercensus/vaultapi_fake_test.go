@@ -21,6 +21,9 @@ import (
 type fixtureVaultAPI struct {
 	root  string
 	vault string
+	// err, when set, is returned by ListVault so a test can drive the
+	// vault-api failure path.
+	err error
 }
 
 // fixtureVaultLister answers the configured vault list with the fixture vault.
@@ -56,6 +59,9 @@ func fixtureKindDirs(kind string) []string {
 func (f *fixtureVaultAPI) ListVault(
 	_ context.Context, kind, vault string,
 ) ([]pkg.VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	if vault != f.vault {
 		return []pkg.VaultAPIRow{}, nil
 	}
@@ -71,7 +77,7 @@ func (f *fixtureVaultAPI) ListVault(
 			}
 			raw, readErr := os.ReadFile(filepath.Join(f.root, dir, entry.Name()))
 			if readErr != nil {
-				continue
+				return nil, readErr
 			}
 			block := fixtureBlock(string(raw))
 			stem := strings.TrimSuffix(entry.Name(), ".md")
