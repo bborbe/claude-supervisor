@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.566.0
 
 - chore: **`scripts/session-role.py` and `scripts/tests/test_session_role.py` are deleted — `pkg/sessionrole` is the Go home.** `pkg/sessionrole` (`sessionrole.NewReader`) landed in #1881 while the script stayed; the script has no CLI (`main`/`argparse`/`__main__` absent) and no caller, so `scripts/tests/test_store_tls_wiring.py` drops `session-role.py` from `CLIENTS`. Change set: `scripts/session-role.py` (deleted), `scripts/tests/test_session_role.py` (deleted), `scripts/tests/test_store_tls_wiring.py`, `CHANGELOG.md`. Task: d1533e9f-dd32-4205-b694-0879f020f674
 
