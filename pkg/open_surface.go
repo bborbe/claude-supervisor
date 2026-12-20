@@ -27,9 +27,6 @@ const (
 	DefaultAttentionAskBin = "~/.local/bin/attention-ask"
 )
 
-// ScriptPython is the interpreter claude-supervisor's scripts run under.
-const ScriptPython = openPython
-
 // MaxOpenBody is the open request's body cap — the same 1 MiB the MCP faces enforce.
 const MaxOpenBody = maxMCPBody
 
