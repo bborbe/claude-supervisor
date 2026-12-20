@@ -261,8 +261,31 @@ var _ = ginkgo.Describe("tabSpawner.Spawn", func() {
 		tabs.onSpawn = func() { registry.names["⚙ v1"] = []string{"s1"} }
 		result, err := spawner.Spawn(ctx, TabSpawnRequest{Vault: "v1", Prompt: "do it", Role: RoleManager})
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(tabs.texts).To(gomega.ContainElement("/color pink"))
+		// An unresolved manager label keeps the goal/fleet orange; the fixture's
+		// pink Managers chip is not read.
+		gomega.Expect(tabs.texts).To(gomega.ContainElement("/color orange"))
 		gomega.Expect(result.ColorApplied).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("colours a topic manager pink and a goal manager orange", func() {
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "23 Topics"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "24 Goals"), 0o755)).To(gomega.Succeed())
+		for _, name := range []string{"23 Topics/Some Topic.md", "24 Goals/Some Goal.md"} {
+			gomega.Expect(os.WriteFile(filepath.Join(dir, name), []byte("---\npage_type: topic\n---\n"), 0o644)).
+				To(gomega.Succeed())
+		}
+
+		topic, err := spawner.Spawn(ctx, TabSpawnRequest{
+			Vault: "v1", Prompt: "do it", Role: RoleManager, Label: "Some Topic Topic Manager",
+		})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(topic.Color).To(gomega.Equal("pink"))
+
+		goal, err := spawner.Spawn(ctx, TabSpawnRequest{
+			Vault: "v1", Prompt: "do it", Role: RoleManager, Label: "Some Goal Goal Manager",
+		})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(goal.Color).To(gomega.Equal("orange"))
 	})
 
 	ginkgo.It("does not adopt a session that already held the tab name", func() {
