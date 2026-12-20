@@ -10,7 +10,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: port `attention-ask post`'s orchestration stage to Go (slice 5 of 6) — `Keeper`, `ManagerFirstInputs`, `PostQuestion`, `PostAndReport`, `CmdPost`, and the slice-5 parity fixtures
+
 - feat: **dtach-wrapped sessions are found, driven and closed by the supervisor verbs.** Since the `cc-env.sh` `CC_DETACH` gate, claude runs on the dtach server's pty (not the pane tty), so the pid → tty → pane joins missed it. `pkg/dtach.go` resolves the socket both ways (`dtach -A <socket>` argv from the parent server / the attach client on the pane tty), sends through `dtach -p`, closes a session (SIGTERM the claude under the server, wait for the socket to disappear) and reads its transcript; `pkg/pane_join.go` `PanesForPIDs`, `pkg/fleetcolours` `Read` and `scripts/jump.py` `pane_sessions` join through the socket; `scripts/who-needs-me.py` `pane_table_implausible` compares the attach client's pane tty; `pkg/pane_driver.go` `Kill` closes the dtach session before killing its pane and `TypeText` writes through `dtach -p`; `pkg/managerfleet/close_worker.go` closes a detached dtach session by socket; `pkg/restart.go` waits for the dead socket before resuming; `pkg/delivermessage` delivers to a detached dtach session through its socket (transcript-confirmed) and the new `/api/1.0/dtach/text` route + `claude-wrapper pane-text --socket` read it back. Change set: `pkg/dtach.go`, `pkg/dtach_test.go`, `pkg/pane_join.go`, `pkg/fleetcolours/fleetcolours.go`, `pkg/fleetcolours/fleetcolours_test.go`, `pkg/pane_driver.go`, `pkg/handler/dtach.go`, `pkg/handler/panes_test.go`, `pkg/paneclient/paneclient.go`, `pkg/delivermessage/delivermessage.go`, `pkg/managerfleet/close_worker.go`, `pkg/restart.go`, `main.go`, `main_subcmd_pane_read.go`, `scripts/dtach_sessions.py`, `scripts/jump.py`, `scripts/who-needs-me.py`, `scripts/tests/test_jump.py`, `scripts/tests/test_who_needs_me.py`, `interaction_table_test.go`, `CHANGELOG.md`. Task: 8882d8f8-83d1-45ad-8d40-ce3b171f8e4b
+
+## v0.561.0
 
 ## v0.563.0
 
