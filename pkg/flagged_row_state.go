@@ -308,11 +308,19 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 		}
 		return RowStateGone, reasonSessionStoreGone
 	}
+	// The tick admitted this row into its open batch but the body budget expired
+	// before its open attempt started. Nothing on the row failed — it is queued
+	// behind the tick's time budget and the next tick can open it — so it waits,
+	// not broken. Measured 2026-12-20: ~25 admitted rows per tick read
+	// `unconsidered` and the default arm filed them as broken, so vault-ui showed
+	// a rotating red "broken" badge for rows that were never evaluated.
+	if in.Reason == reasonUnconsidered {
+		return RowStateWaiting, reasonUnconsidered
+	}
 	// Everything else has no observable that can move it without an operator or a
-	// fix: `progress-stalled`, `caps refused`, `unconsidered`, `row budget`,
-	// `admission-capped`, `recently-spawned`, `stopped`, the provenance refusals,
-	// the unreadable stores, the page/config defects, and a `parked-*` whose probe
-	// errored.
+	// fix: `progress-stalled`, `caps refused`, `row budget`, `admission-capped`,
+	// `recently-spawned`, `stopped`, the provenance refusals, the unreadable
+	// stores, the page/config defects, and a `parked-*` whose probe errored.
 	return RowStateBroken, brokenReason(in.Reason)
 }
 
