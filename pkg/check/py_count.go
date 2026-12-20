@@ -20,9 +20,8 @@ const (
 	// pyCountBaseline is the committed baseline of the production .py files.
 	pyCountBaseline = "scripts/py-count-baseline.json"
 
-	// pyCountTestdataSegment is the one excluded directory segment — the SC7 probe's
-	// `grep -v '\(^\|/\)testdata/'`. Fixture generators and inputs under testdata/ are not
-	// production scripts.
+	// pyCountTestdataSegment is the one excluded directory segment: a `.py` path carrying a
+	// `testdata/` segment is a fixture generator or input, not a production script.
 	pyCountTestdataSegment = "testdata"
 
 	// pyCountBaselineNote documents the file in place.
@@ -67,10 +66,9 @@ func pyCountWriteBaseline(root string, files []string) error {
 	return os.WriteFile(filepath.Join(root, pyCountBaseline), append(data, '\n'), 0o644)
 }
 
-// pyCountExcluded reports whether a repo-relative .py path carries a `testdata/` segment,
-// matching the SC7 probe's `(^|/)testdata/` anchor: `testdata/x.py`,
-// `pkg/check/testdata/probe.py` and `scripts/tests/testdata/x.py` are excluded,
-// `mytestdata/x.py` is not.
+// pyCountExcluded reports whether a repo-relative .py path carries a `testdata/` segment:
+// `testdata/x.py`, `pkg/check/testdata/probe.py` and `scripts/tests/testdata/x.py` are
+// excluded, `mytestdata/x.py` is not.
 func pyCountExcluded(rel string) bool {
 	segments := strings.Split(rel, "/")
 	return slices.Contains(segments[:len(segments)-1], pyCountTestdataSegment)
@@ -114,8 +112,8 @@ func pyCountProductionFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-// runPyCount is the production .py count ratchet: the count may not grow back while the
-// SC7 checklist drains to 0. `--update` rewrites the baseline from the checked-out tree.
+// runPyCount is the production .py count ratchet: the count may not grow back. `--update`
+// rewrites the baseline from the checked-out tree.
 func runPyCount(root string, args []string, stdout, stderr io.Writer) int {
 	update := false
 	for _, a := range args {

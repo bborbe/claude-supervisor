@@ -111,9 +111,9 @@ check-topic-goal-row-legend: $(CHECK_BIN)
 check-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) budget
 
-# The production .py count ratchet (parent goal SC7): fails when the production .py count
-# rises above the committed baseline. Counts the checked-out tree (not origin/master, which
-# a CI pull-request checkout may lack) and excludes any path with a `testdata/` segment.
+# The production .py count ratchet: fails when the production .py count rises above the
+# committed baseline. Counts the checked-out tree (not origin/master, which a CI
+# pull-request checkout may lack) and excludes any path with a `testdata/` segment.
 check-py-count: $(CHECK_BIN)
 	@$(CHECK_BIN) py-count
 
