@@ -46,8 +46,8 @@ defer_date: "2026-12-11"
 `)
 
 		index := fleetsessions.BuildTaskIndex(context.Background(), fleetsessions.Config{
-			ObsidianDir:   root,
-			VaultDirs:     map[string][]string{filepath.Join(root, "private-personal"): {"25 Tasks"}},
+			ObsidianDir: root,
+			VaultDirs:   map[string][]string{filepath.Join(root, "private-personal"): {"25 Tasks"}},
 		})
 
 		sid := "589ae29d-8ae3-4007-9c0b-65f11ff3355d"
@@ -115,6 +115,33 @@ defer_date: "2026-12-11"
 		})
 		gomega.Expect(index.Titles).To(gomega.BeEmpty())
 		gomega.Expect(index.Meta).To(gomega.BeEmpty())
+	})
+
+	// The bulk directory scan reports a symlink without its target's size, so the
+	// walk must follow the link with os.Stat exactly as the per-entry path does:
+	// a symlinked page is indexed under its target's stamp, and a directory named
+	// like a page is skipped rather than read.
+	ginkgo.It("follows a symlinked page and skips a directory named like a page", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(root, "v")
+		tasks := filepath.Join(vault, "25 Tasks")
+		writePage(filepath.Join(root, "elsewhere"), "Real.md",
+			"claude_session_id: 11111111-2222-3333-4444-555555555555\nstatus: in_progress\n")
+		gomega.Expect(os.MkdirAll(tasks, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(
+			filepath.Join(root, "elsewhere", "Real.md"),
+			filepath.Join(tasks, "Linked.md"),
+		)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(tasks, "Dir.md"), 0o750)).To(gomega.Succeed())
+
+		index := fleetsessions.BuildTaskIndex(context.Background(), fleetsessions.Config{
+			ObsidianDir: root,
+			VaultDirs:   map[string][]string{vault: {"25 Tasks"}},
+		})
+
+		sid := "11111111-2222-3333-4444-555555555555"
+		gomega.Expect(index.Titles[sid]).To(gomega.Equal([]string{"Linked"}))
+		gomega.Expect(index.Meta[sid].Status).To(gomega.Equal("in_progress"))
 	})
 })
 
