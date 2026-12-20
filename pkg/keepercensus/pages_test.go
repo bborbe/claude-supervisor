@@ -115,38 +115,11 @@ func runPagesRow(t *testing.T, row pagesRow) {
 		if got := Read(path); got != want {
 			t.Fatalf("Read = %q, want %q", got, want)
 		}
-	case "frontmatter":
-		var want string
-		mustUnmarshal(t, row.Want, &want)
-		if got := Frontmatter(row.Text); got != want {
-			t.Fatalf("Frontmatter = %q, want %q", got, want)
-		}
-	case "scalar":
-		var want string
-		mustUnmarshal(t, row.Want, &want)
-		if got := Scalar(row.FM, row.Key); got != want {
-			t.Fatalf("Scalar(%q) = %q, want %q", row.Key, got, want)
-		}
-	case "links":
-		var want []string
-		mustUnmarshal(t, row.Want, &want)
-		got := Links(row.FM, row.Key)
-		if len(got) == 0 && len(want) == 0 {
-			return
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("Links(%q) = %v, want %v", row.Key, got, want)
-		}
-	case "section_links":
-		var want []string
-		mustUnmarshal(t, row.Want, &want)
-		got := SectionLinks(row.Text, row.Heading)
-		if len(got) == 0 && len(want) == 0 {
-			return
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("SectionLinks(%q) = %v, want %v", row.Heading, got, want)
-		}
+	case "frontmatter", "scalar", "links", "section_links", "session_ids":
+		// The text-block frontmatter parsers these rows were captured for were
+		// removed when the census moved to vault-api's typed rows. The fixture
+		// rows stay as the Python oracle of what those parsers returned.
+		t.Skip("text-block parsers removed — pages read vault-api rows")
 	case "page_dirs":
 		var want []string
 		mustUnmarshal(t, row.Want, &want)
@@ -166,13 +139,6 @@ func runPagesRow(t *testing.T, row pagesRow) {
 		}
 		if !reflect.DeepEqual(got, expected) {
 			t.Fatalf("PageDirs = %v, want %v", got, expected)
-		}
-	case "session_ids":
-		var want []string
-		mustUnmarshal(t, row.Want, &want)
-		got := SessionIDs(row.FM)
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("SessionIDs = %v, want %v", got, want)
 		}
 	case "scan":
 		runScanRow(t, row)
@@ -213,7 +179,7 @@ func runScanRow(t *testing.T, row pagesRow) {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	got := Scan(vault)
+	got := fixtureScan(t, vault)
 	if len(got.Pages) != len(want.Pages) {
 		t.Fatalf("pages = %d, want %d", len(got.Pages), len(want.Pages))
 	}
@@ -221,9 +187,6 @@ func runScanRow(t *testing.T, row pagesRow) {
 		page := got.Pages[i]
 		if page.Kind != wantPage.Kind || page.Name != wantPage.Name {
 			t.Fatalf("page %d = %s:%s, want %s:%s", i, page.Kind, page.Name, wantPage.Kind, wantPage.Name)
-		}
-		if page.FM != wantPage.FM {
-			t.Fatalf("page %s fm = %q, want %q", page.Name, page.FM, wantPage.FM)
 		}
 		if !sameStrings(page.Sids, wantPage.Sids) {
 			t.Fatalf("page %s sids = %v, want %v", page.Name, page.Sids, wantPage.Sids)

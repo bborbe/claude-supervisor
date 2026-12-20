@@ -122,7 +122,7 @@ func buildKeepersWorld(t *testing.T, row keepersRow) *World {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	scan := Scan(vault)
+	scan := fixtureScan(t, vault)
 	live := map[string]map[string]any{}
 	for _, sid := range row.Live {
 		live[sid] = map[string]any{"sessionId": sid, "name": sid}

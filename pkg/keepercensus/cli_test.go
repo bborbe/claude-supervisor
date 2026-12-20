@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // cliFixtureRow is one captured row from scripts/keeper-census.py's CLI.
@@ -164,6 +166,10 @@ func runCLIRow(t *testing.T, row cliFixtureRow) {
 		},
 		Now:          func() float64 { return 0 },
 		EpisodesPath: filepath.Join(tmp, "episodes.json"),
+		VaultAPI:     &fixtureVaultAPI{root: vault, vault: "fixture-vault"},
+		Vaults: fixtureVaultLister{vault: pkg.Vault{
+			Name: "fixture-vault", Path: vault,
+		}},
 	}
 	var stdout, stderr bytes.Buffer
 	code := Run(argv, &stdout, &stderr, deps)

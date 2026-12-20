@@ -13,6 +13,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/unarmedgoals"
 )
 
@@ -85,6 +86,8 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 					}
 					return "", false
 				},
+				VaultAPI: &fixtureVaultAPI{root: tasksDir, vault: "fixture-vault"},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: "/tmp"}},
 			},
 		)
 		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())

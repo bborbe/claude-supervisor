@@ -7,7 +7,6 @@ package keepercensus
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -60,20 +59,15 @@ var precedence = map[string]int{"topic": 0, "goal": 1, "task": 2, "fleet": 3, "n
 // emptyIDs are every spelling of "no id recorded", compared case-insensitively.
 var emptyIDs = map[string]bool{"": true, "[]": true, "null": true, "~": true}
 
-var ownerScalarRE = regexp.MustCompile(`(?m)^claude_session_id:[ \t]*(.*)$`)
-
-// PageSessionID is the manager a goal, topic or task page records, or "" — the
-// port of `owner.py`'s `page_session_id()`.
+// pageSessionID is the manager a goal, topic or task page records, or "" — the
+// port of `owner.py`'s `page_session_id()`, read from the row's typed
+// `claude_session_id`.
 //
 // ⚠️ Every spelling of "no id" is `""` here, and this is the only place that
 // decides it: `claude_session_id: null` must not reach a liveness probe as the
 // four-character string `null`, which answers ABSENT and licenses a resume.
-func PageSessionID(fm string) string {
-	match := ownerScalarRE.FindStringSubmatch(fm)
-	value := ""
-	if match != nil {
-		value = strings.Trim(strings.TrimSpace(match[1]), `"'`)
-	}
+func pageSessionID(value string) string {
+	value = strings.Trim(strings.TrimSpace(value), `"'`)
 	value = strings.TrimSpace(value)
 	if emptyIDs[strings.ToLower(value)] {
 		return ""
@@ -117,7 +111,7 @@ func (w *World) ownerUncached(kind, name string) OwnerVerdict {
 			Why:     fmt.Sprintf("no %s page named %s", kind, name),
 		}
 	}
-	sid := PageSessionID(page.FM)
+	sid := pageSessionID(page.Row.SessionID)
 	session := pkg.SessionVerdictNone
 	if sid != "" {
 		if _, ok := w.Live[sid]; ok {
@@ -160,8 +154,8 @@ func PageFor(sid string, bySession map[string][]*Page) *Page {
 // the port of `keeper-census.py`'s `flagged_tick_keeps(page, world)`.
 //
 // ⚠️ Eligibility and provenance are two gates and both are required:
-// `FlaggedEligible` asks only whether the flag is SET, and `FlagAdmits` is the
-// one place that decides whether a SET flag opens anything.
+// `flaggedRowIneligible` asks only whether the flag is SET, and `FlagAdmitsRow`
+// is the one place that decides whether a SET flag opens anything.
 func FlaggedTickKeeps(ctx context.Context, page *Page, w *World) bool {
 	if !w.Legs["goal"] {
 		return false
@@ -172,10 +166,31 @@ func FlaggedTickKeeps(ctx context.Context, page *Page, w *World) bool {
 	}
 	// The CURRENT INSTANT, not today's date: a date reads as local midnight, which
 	// would park a defer that already came due today for another full day.
-	if pkg.FlaggedEligible(ctx, page.FM, "goal", now, nil) != "" {
+	if flaggedRowIneligible(ctx, page.Row, now) {
 		return false
 	}
-	return pkg.FlagAdmits(page.FM, "goal")
+	return pkg.FlagAdmitsRow(page.Row)
+}
+
+// flaggedRowIneligible reports whether the row's flag does not make it eligible —
+// the row-keyed twin of `pkg.FlaggedEligible`: the flag is set, the status is
+// `in_progress`, and the defer date is neither deferred nor unreadable.
+func flaggedRowIneligible(ctx context.Context, row pkg.VaultAPIRow, now time.Time) bool {
+	if !row.Flag {
+		return true
+	}
+	if strings.TrimSpace(row.Status) != "in_progress" {
+		return true
+	}
+	if row.DeferDateInvalid {
+		return true
+	}
+	deferValue := row.DeferDateRaw
+	if deferValue == "" {
+		deferValue = row.DeferDate
+	}
+	state, _, err := pkg.DeferState(ctx, deferValue, now)
+	return err != nil || state == pkg.DeferDeferred || state == pkg.DeferInvalid
 }
 
 // KeepersOf returns (keepers, why, cannot) — who keeps this page's session

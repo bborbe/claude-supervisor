@@ -209,7 +209,7 @@ type OpenPage struct {
 	ReadErr error
 	// Path is the page's absolute path; set when Found.
 	Path string
-	// Fields are the page's top-level frontmatter scalars (readFrontmatter).
+	// Fields are the page's top-level frontmatter scalars.
 	Fields map[string]string
 }
 

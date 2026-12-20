@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 	"github.com/bborbe/claude-supervisor/pkg/unarmedgoals"
 )
@@ -44,9 +45,12 @@ func runUnarmedGoals(argv []string, out, errOut *os.File) int {
 
 // unarmedGoalsDeps wires the two instruments the report rests on.
 func unarmedGoalsDeps() unarmedgoals.Deps {
+	client := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	return unarmedgoals.Deps{
 		ReadLive: unarmedReadLive,
 		State:    unarmedManagerState,
+		VaultAPI: client,
+		Vaults:   pkg.NewVaultAPILister(client),
 	}
 }
 

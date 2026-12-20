@@ -19,11 +19,13 @@
 //     `unarmed goals: unknown` and exits non-zero, because "no unarmed goals" and "I could
 //     not ask" must not render the same.
 //   - **Frontmatter only.** Task bodies quote these keys in prose, so a whole-file scan
-//     reads a task as goal-bearing on the strength of a sentence.
+//     reads a task as goal-bearing on the strength of a sentence. The rows come from
+//     vault-api, which serves the parsed frontmatter fields.
 package unarmedgoals
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,6 +35,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // LiveStatuses are the non-terminal scheduling states. A completed, aborted, on-hold or
@@ -83,67 +87,17 @@ type Deps struct {
 	// the subject resolves no page and no record (a dangling `goals:` link is not a
 	// manager gap).
 	State func(goal, vault string) (string, bool)
+	// VaultAPI reads the task rows. nil uses the local vault-api index.
+	VaultAPI VaultAPI
+	// Vaults resolves --vault to its configured vault. nil uses the local vault-api
+	// index's vault list.
+	Vaults pkg.VaultLister
 }
 
-// frontmatterPattern matches the frontmatter block, and only at the very start of the file.
-var frontmatterPattern = regexp.MustCompile(`(?s)\A---\n(.*?)\n---\n`)
-
-// crlfPattern normalises the universal newlines a Python text-mode read performs. Without
-// it a CRLF task page reads as "no frontmatter" — the same trap `sessionids` carries.
-var crlfPattern = regexp.MustCompile(`\r\n`)
-
-// normaliseNewlines mirrors Python's text-mode read: CRLF becomes LF before the regex runs.
-func normaliseNewlines(text string) string {
-	return crlfPattern.ReplaceAllString(text, "\n")
-}
-
-// Frontmatter returns the frontmatter block, or "" when the file has none.
-func Frontmatter(text string) string {
-	match := frontmatterPattern.FindStringSubmatch(normaliseNewlines(text))
-	if match == nil {
-		return ""
-	}
-	return match[1]
-}
-
-// Field returns the first value of a scalar frontmatter key, or ok=false.
-func Field(block, key string) (string, bool) {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`)
-	match := pattern.FindStringSubmatch(block)
-	if match == nil {
-		return "", false
-	}
-	return trimQuotes(strings.TrimSpace(match[1])), true
-}
-
-// trimQuotes mirrors the Python's `.strip('"').strip("'")`.
-func trimQuotes(value string) string {
-	return strings.Trim(strings.Trim(value, `"`), "'")
-}
-
-// ListField returns the items of a YAML block list under `key`, or an empty slice.
-func ListField(block, key string) []string {
-	header := regexp.MustCompile(`^` + regexp.QuoteMeta(key) + `:\s*$`)
-	item := regexp.MustCompile(`^\s+-\s+(.*)$`)
-	out := []string{}
-	collecting := false
-	for _, line := range strings.Split(block, "\n") {
-		if header.MatchString(line) {
-			collecting = true
-			continue
-		}
-		if !collecting {
-			continue
-		}
-		if match := item.FindStringSubmatch(line); match != nil {
-			out = append(out, trimQuotes(strings.TrimSpace(match[1])))
-			continue
-		}
-		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, " ") {
-			break
-		}
-	}
-	return out
+// VaultAPI is the vault-api surface the report reads task rows through: one vault's
+// task rows. HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListVault(ctx context.Context, kind, vault string) ([]pkg.VaultAPIRow, error)
 }
 
 // Links turns `[[Name]]` into `Name` for each item, leaving bare names alone.
@@ -161,32 +115,21 @@ func Links(items []string) []string {
 	return out
 }
 
-// SessionIDs returns every session id the task records: `claude_session_id` plus each
-// `metrics_sessions` entry, all lowercased and de-duplicated.
-func SessionIDs(block string) map[string]bool {
+// sessionIDsFromRow returns every session id the task row records:
+// `claude_session_id` plus each `metrics_sessions` entry, all lowercased and
+// de-duplicated.
+func sessionIDsFromRow(row pkg.VaultAPIRow) map[string]bool {
 	ids := map[string]bool{}
-	if primary, ok := Field(block, "claude_session_id"); ok && primary != "" {
-		ids[strings.ToLower(primary)] = true
-	}
-	header := regexp.MustCompile(`^metrics_sessions:\s*$`)
-	entry := regexp.MustCompile(`\bsession_id:\s*(\S+)`)
-	collecting := false
-	for _, line := range strings.Split(block, "\n") {
-		if header.MatchString(line) {
-			collecting = true
-			continue
-		}
-		if !collecting {
-			continue
-		}
-		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, " ") {
-			break
-		}
-		if match := entry.FindStringSubmatch(line); match != nil {
-			ids[strings.ToLower(trimQuotes(strings.TrimSpace(match[1])))] = true
+	add := func(value string) {
+		value = strings.ToLower(strings.Trim(strings.TrimSpace(value), `'"`))
+		if value != "" {
+			ids[value] = true
 		}
 	}
-	delete(ids, "")
+	add(row.SessionID)
+	for _, id := range row.MetricsSessions {
+		add(id)
+	}
 	return ids
 }
 
@@ -203,19 +146,15 @@ func liveIDs(live []LiveRecord) map[string]bool {
 	return ids
 }
 
-// Collect walks the task directory and returns the rows. `live` is never nil here — the
-// caller refuses before this runs, so an unreadable registry can never reach the point where
-// it looks like an empty fleet.
+// Collect builds the report rows from the task rows vault-api serves. `live` is never
+// nil here — the caller refuses before this runs, so an unreadable registry can never
+// reach the point where it looks like an empty fleet.
 func Collect(
-	tasksDir string,
+	rows []pkg.VaultAPIRow,
 	live []LiveRecord,
 	state func(goal, vault string) (string, bool),
 	vault string,
-) ([]Row, []NoSubject, error) {
-	entries, err := os.ReadDir(tasksDir)
-	if err != nil {
-		return nil, nil, err
-	}
+) ([]Row, []NoSubject) {
 	alive := liveIDs(live)
 	type accumulator struct {
 		tasks    []string
@@ -223,25 +162,13 @@ func Collect(
 	}
 	goals := map[string]*accumulator{}
 	noSubject := []NoSubject{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".md") {
-			continue
-		}
-		body, readErr := os.ReadFile(filepath.Join(tasksDir, name))
-		if readErr != nil {
-			continue
-		}
-		block := Frontmatter(string(body))
-		if block == "" {
-			continue
-		}
-		status, _ := Field(block, "status")
+	for _, row := range rows {
+		status := strings.TrimSpace(row.Status)
 		if !LiveStatuses[status] {
 			continue
 		}
 		owning := []string{}
-		for id := range SessionIDs(block) {
+		for id := range sessionIDsFromRow(row) {
 			if alive[id] {
 				owning = append(owning, id)
 			}
@@ -250,9 +177,9 @@ func Collect(
 			continue // no live session on this task
 		}
 		sort.Strings(owning)
-		taskName := strings.TrimSuffix(name, ".md")
-		named := Links(ListField(block, "goals"))
-		topics := Links(ListField(block, "topics"))
+		taskName := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+		named := Links(row.Goals)
+		topics := Links(row.Topics)
 		if len(named) > 0 {
 			for _, goal := range named {
 				row, ok := goals[goal]
@@ -294,7 +221,7 @@ func Collect(
 		unarmed = append(unarmed, Row{Goal: goal, Tasks: tasks, Sessions: sessions})
 	}
 	sort.Slice(noSubject, func(i, j int) bool { return noSubject[i].Task < noSubject[j].Task })
-	return unarmed, noSubject, nil
+	return unarmed, noSubject
 }
 
 // Render is the round's line, plus the rows beneath it. The wording is the Python's, byte
@@ -395,11 +322,33 @@ func Run(argv []string, out, errOut io.Writer, deps Deps) int {
 		return 2
 	}
 
-	unarmed, noSubject, err := Collect(parsed.tasksDir, live, deps.State, parsed.vault)
-	if err != nil {
-		fmt.Fprintf(errOut, "❌ %v\n", err)
-		return 1
+	client := deps.VaultAPI
+	if client == nil {
+		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	}
+	lister := deps.Vaults
+	if lister == nil {
+		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
+	}
+	ctx := context.Background()
+	vaultConfig, vaultErr := pkg.VaultForPath(ctx, lister, parsed.vault)
+	if vaultErr != nil {
+		fmt.Fprintln(out, "unarmed goals: unknown")
+		fmt.Fprintf(errOut, "⚠️ vault %s could not be resolved: %v\n", parsed.vault, vaultErr)
+		return 2
+	}
+	rows, listErr := client.ListVault(ctx, "task", vaultConfig.Name)
+	if listErr != nil {
+		// A failed read is `unknown`, never `0` — the same contract the registry
+		// read obeys above.
+		fmt.Fprintln(out, "unarmed goals: unknown")
+		fmt.Fprintf(errOut, "⚠️ vault-api task list failed — cannot tell which goals carry "+
+			"live sessions; this is not a count of 0: %v\n", listErr)
+		return 2
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
+
+	unarmed, noSubject := Collect(rows, live, deps.State, parsed.vault)
 
 	if parsed.json {
 		payload := Report{
