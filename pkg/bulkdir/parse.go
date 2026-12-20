@@ -2,15 +2,12 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package fleetsessions
+package bulkdir
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"errors"
-	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -18,7 +15,10 @@ const (
 	// attrRecordHeaderLen is the leading uint32 record length getattrlistbulk
 	// writes at the start of every entry group.
 	attrRecordHeaderLen = 4
-	// attrReturnedSetLen is sizeof(attribute_set_t): five attrgroup_t fields.
+	// attrReturnedSetLen is sizeof(attribute_set_t). macOS <sys/attr.h> lines
+	// 93–99 define five attrgroup_t (u_int32_t) fields — commonattr, volattr,
+	// dirattr, fileattr, forkattr — so the struct is 20 bytes with dirattr at
+	// offset 8 and fileattr at 12.
 	attrReturnedSetLen = 20
 	// attrRefLen is sizeof(attrreference_t): int32 offset + uint32 length.
 	attrRefLen = 8
@@ -29,8 +29,8 @@ const (
 	// attrOffLen is sizeof(off_t).
 	attrOffLen = 8
 
-	// vnodeTypeReg and vnodeTypeDir are the enum vtype values the kernel reports
-	// for a regular file and a directory.
+	// vnodeTypeReg and vnodeTypeDir are the enum vtype values the kernel
+	// reports for a regular file and a directory.
 	vnodeTypeReg uint32 = 1
 	vnodeTypeDir uint32 = 2
 
@@ -45,24 +45,14 @@ const (
 
 	// attrDirDataLength is ATTR_DIR_DATALENGTH from <sys/attr.h>. The macOS SDK
 	// header defines ATTR_DIR_MOUNTSTATUS = 0x00000004 and ATTR_DIR_DATALENGTH =
-	// 0x00000020 (verified against <sys/attr.h> lines 527 and 530); x/sys exposes
-	// the ATTR_FILE_* group but not the ATTR_DIR_* group.
+	// 0x00000020 (<sys/attr.h> lines 527 and 530); x/sys exposes the ATTR_FILE_*
+	// group but not the ATTR_DIR_* group.
 	attrDirDataLength = 0x20
 )
 
-// dirEntryInfo is one direct child of a page directory as the bulk scan reports
-// it: name, vnode type, and the size and modification time of a regular file.
-type dirEntryInfo struct {
-	name      string
-	objType   uint32
-	size      int64
-	modTime   time.Time
-	sizeKnown bool
-}
-
-// parseBulkPageDirBuffer decodes count entries from one getattrlistbulk buffer.
-func parseBulkPageDirBuffer(buf []byte, count int) ([]dirEntryInfo, error) {
-	entries := make([]dirEntryInfo, 0, count)
+// parseBulkBuffer decodes count entries from one getattrlistbulk buffer.
+func parseBulkBuffer(buf []byte, count int) ([]Entry, error) {
+	entries := make([]Entry, 0, count)
 	offset := 0
 	for i := 0; i < count; i++ {
 		if offset+attrRecordHeaderLen > len(buf) {
@@ -73,7 +63,7 @@ func parseBulkPageDirBuffer(buf []byte, count int) ([]dirEntryInfo, error) {
 			offset+recordLen > len(buf) {
 			return nil, errors.New("record invalid length")
 		}
-		entry, err := parseBulkPageDirRecord(buf[offset : offset+recordLen])
+		entry, err := parseBulkRecord(buf[offset : offset+recordLen])
 		if err != nil {
 			return nil, err
 		}
@@ -83,10 +73,10 @@ func parseBulkPageDirBuffer(buf []byte, count int) ([]dirEntryInfo, error) {
 	return entries, nil
 }
 
-// parseBulkPageDirRecord decodes one record: length, returned attribute set,
-// then the present attributes in kernel order (common, dir, file).
-func parseBulkPageDirRecord(record []byte) (dirEntryInfo, error) {
-	var entry dirEntryInfo
+// parseBulkRecord decodes one record: length, returned attribute set, then the
+// present attributes in kernel order (common, dir, file).
+func parseBulkRecord(record []byte) (Entry, error) {
+	var entry Entry
 	if len(record) < attrRecordHeaderLen+attrReturnedSetLen {
 		return entry, errors.New("record shorter than returned attribute set")
 	}
@@ -100,48 +90,50 @@ func parseBulkPageDirRecord(record []byte) (dirEntryInfo, error) {
 	}
 	pos := attrRecordHeaderLen + attrReturnedSetLen
 
-	name, next, err := parseBulkPageDirName(record, pos)
+	name, next, err := parseBulkName(record, pos)
 	if err != nil {
 		return entry, err
 	}
-	entry.name = name
+	entry.Name = name
 	pos = next
 
 	if pos+attrObjTypeLen > len(record) {
 		return entry, errors.New("record truncated objtype")
 	}
-	entry.objType = binary.LittleEndian.Uint32(record[pos:])
+	objType := binary.LittleEndian.Uint32(record[pos:])
+	entry.IsDir = objType == vnodeTypeDir
+	entry.IsRegular = objType == vnodeTypeReg
 	pos += attrObjTypeLen
 
-	modTime, next, err := parseBulkPageDirModTime(record, pos)
+	modTime, next, err := parseBulkModTime(record, pos)
 	if err != nil {
 		return entry, err
 	}
-	entry.modTime = modTime
+	entry.ModTime = modTime
 	pos = next
 
 	if dirattr&attrDirDataLength != 0 {
-		size, next, err := parseBulkPageDirInt64(record, pos)
+		size, next, err := parseBulkInt64(record, pos)
 		if err != nil {
 			return entry, err
 		}
-		entry.size = size
-		entry.sizeKnown = true
+		entry.Size = size
+		entry.SizeKnown = true
 		pos = next
 	}
 	if fileattr&attrFileDataLength != 0 {
-		size, _, err := parseBulkPageDirInt64(record, pos)
+		size, _, err := parseBulkInt64(record, pos)
 		if err != nil {
 			return entry, err
 		}
-		entry.size = size
-		entry.sizeKnown = true
+		entry.Size = size
+		entry.SizeKnown = true
 	}
 	return entry, nil
 }
 
-// parseBulkPageDirName decodes the ATTR_CMN_NAME attrreference and its string.
-func parseBulkPageDirName(record []byte, pos int) (string, int, error) {
+// parseBulkName decodes the ATTR_CMN_NAME attrreference and its string.
+func parseBulkName(record []byte, pos int) (string, int, error) {
 	if pos+attrRefLen > len(record) {
 		return "", pos, errors.New("record truncated name reference")
 	}
@@ -159,8 +151,8 @@ func parseBulkPageDirName(record []byte, pos int) (string, int, error) {
 	return string(name), pos + attrRefLen, nil
 }
 
-// parseBulkPageDirModTime decodes the ATTR_CMN_MODTIME timespec.
-func parseBulkPageDirModTime(record []byte, pos int) (time.Time, int, error) {
+// parseBulkModTime decodes the ATTR_CMN_MODTIME timespec.
+func parseBulkModTime(record []byte, pos int) (time.Time, int, error) {
 	if pos+attrTimespecLen > len(record) {
 		return time.Time{}, pos, errors.New("record truncated modtime")
 	}
@@ -171,56 +163,12 @@ func parseBulkPageDirModTime(record []byte, pos int) (time.Time, int, error) {
 	return time.Unix(sec, nsec), pos + attrTimespecLen, nil
 }
 
-// parseBulkPageDirInt64 decodes one off_t attribute value.
-func parseBulkPageDirInt64(record []byte, pos int) (int64, int, error) {
+// parseBulkInt64 decodes one off_t attribute value.
+func parseBulkInt64(record []byte, pos int) (int64, int, error) {
 	if pos+attrOffLen > len(record) {
 		return 0, pos, errors.New("record truncated size")
 	}
 	raw := binary.LittleEndian.Uint64(record[pos:])
 	value := int64(raw) // #nosec G115 -- off_t is a signed 64-bit field on the wire
 	return value, pos + attrOffLen, nil
-}
-
-// fillUnknownPageDirSizes completes entries for which the bulk scan returned no
-// size (symlinks and other non-regular, non-directory objects) with a single
-// os.Stat, following the symlink like the per-entry path does. A vanished or
-// unresolvable entry is skipped, as the per-entry path skips a failed os.Stat.
-func fillUnknownPageDirSizes(
-	ctx context.Context,
-	dir string,
-	entries []dirEntryInfo,
-) []dirEntryInfo {
-	anyUnknown := false
-	for _, entry := range entries {
-		if !entry.sizeKnown {
-			anyUnknown = true
-			break
-		}
-	}
-	if !anyUnknown {
-		return entries
-	}
-	result := entries[:0]
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return result
-		}
-		if entry.sizeKnown {
-			result = append(result, entry)
-			continue
-		}
-		info, err := os.Stat(filepath.Join(dir, entry.name))
-		if err != nil {
-			continue
-		}
-		entry.objType = vnodeTypeReg
-		if info.IsDir() {
-			entry.objType = vnodeTypeDir
-		}
-		entry.size = info.Size()
-		entry.modTime = info.ModTime()
-		entry.sizeKnown = true
-		result = append(result, entry)
-	}
-	return result
 }

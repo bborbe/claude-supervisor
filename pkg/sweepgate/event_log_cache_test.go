@@ -13,6 +13,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 const (
@@ -321,7 +323,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		appendTo(pathA, `{"type":"close","item_id":"a","session_id":"s1","ts":1700000100}`+"\n", &tick)
 		info, err := os.Stat(pathA)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		cache.refresh(pathA, info)
+		cache.refresh(pathA, info.Size(), info.ModTime())
 		gomega.Expect(cache.dirty).To(gomega.BeTrue())
 
 		prevMerged := cache.merged
@@ -369,11 +371,11 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		gomega.Expect(os.MkdirAll(cfg.FeedDir, 0o700)).To(gomega.Succeed())
 		listings := 0
 		cache := newEventLogCache()
-		cache.readDir = func(name string) ([]os.DirEntry, error) {
+		cache.scanDir = func(ctx context.Context, name string) ([]bulkdir.Entry, error) {
 			if name == cfg.FeedDir {
 				listings++
 			}
-			return os.ReadDir(name)
+			return bulkdir.ScanDir(ctx, name)
 		}
 		runner := &TickRunner{Configs: []Config{cfg}, events: cache}
 
