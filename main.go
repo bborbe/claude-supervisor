@@ -313,7 +313,7 @@ func registerFleetSlashCommandFlags() fleetSlashCommandFlags {
 			"POST one allowlisted slash command to every live session and exit (one-shot client)"),
 		sessions: flag.String("fleet-sessions", "",
 			"comma-separated session ids to scope --fleet-slash-command to; empty means every live "+
-				"session, and is refused for /effort and /model"),
+				"session, and is refused for /effort, /model, /color and /rename"),
 	}
 }
 
