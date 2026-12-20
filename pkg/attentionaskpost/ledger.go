@@ -7,14 +7,12 @@ package attentionaskpost
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
-	bberrors "github.com/bborbe/errors"
 )
 
 // RecordAsked is the Python's `record_asked`: stamp that ONE question was routed to a
@@ -89,9 +87,7 @@ func FetchItem(ctx context.Context, itemID string) (map[string]any, error) {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, bberrors.Wrapf(ctx,
-			stderrors.New("store returned "+itoa(resp.StatusCode)),
-			"fetch item %s: %s", itemID, strings.TrimSpace(string(body)))
+		return nil, StoreHTTPError{Code: resp.StatusCode, Body: strings.TrimSpace(string(body))}
 	}
 	var item map[string]any
 	if err := json.Unmarshal(body, &item); err != nil {

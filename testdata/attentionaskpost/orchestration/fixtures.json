@@ -1,0 +1,74 @@
+[
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--producer-id",
+      "fx-producer",
+      "--payload",
+      "p",
+      "--mechanism",
+      "ack",
+      "--option",
+      "yes"
+    ],
+    "exit": 2,
+    "name": "ack-with-option",
+    "stderr": "",
+    "stdout": "REFUSED: --mechanism ack asks nothing, so --option and --recommend are not allowed \u2014 post the card with no choices, or drop the --mechanism flag to ask a message question.\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--producer-id",
+      "fx-producer",
+      "--payload",
+      "p",
+      "--option",
+      ""
+    ],
+    "exit": 2,
+    "name": "empty-option-label",
+    "stderr": "",
+    "stdout": "REFUSED: --option must not be empty\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--producer-id",
+      "fx-producer",
+      "--payload",
+      "p",
+      "--option",
+      "a",
+      "--recommend",
+      "b"
+    ],
+    "exit": 2,
+    "name": "recommend-not-in-options",
+    "stderr": "",
+    "stdout": "REFUSED: --recommend 'b' is not one of the --option labels\n"
+  },
+  {
+    "argv": [
+      "post",
+      "--dedup-key",
+      "fx-k",
+      "--producer-id",
+      "fx-producer",
+      "--payload",
+      "p",
+      "--mechanism",
+      "ack"
+    ],
+    "exit": 1,
+    "name": "store-unreachable-ack",
+    "stderr": "",
+    "stdout": "FAILED: attention store unreachable at http://127.0.0.1:9 ([Errno 61] Connection refused)\n"
+  }
+]
