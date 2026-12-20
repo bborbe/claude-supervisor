@@ -9,80 +9,75 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 )
 
-const usageLine = "usage: transport-read-check [-h] [--capture] [tree]"
+const usageLine = "usage: transport-read-check [-h] [--capture]"
 
-// Main is the `transport-read-check` CLI. Same arguments, stdout and exit codes as
-// the Python: an optional tree path (the label in the output line), and --capture
-// to print each site's raw three-state values and exit 0.
+// Main is the `transport-read-check` CLI. It takes no tree argument: the check
+// drives the Go accessors compiled into the binary, so there is no tree to read.
+// Exit codes match the Python: 0 when every site distinguishes the three states,
+// 1 on any failure or a cancelled context, 2 on a usage error.
 func Main(ctx context.Context, stdout io.Writer, args []string) int {
-	tree, capture, exit := parseArgs(ctx, stdout, args)
+	capture, exit := parseArgs(ctx, stdout, args)
 	if exit >= 0 {
 		return exit
 	}
-	if tree == "" {
-		if wd, err := os.Getwd(); err == nil {
-			tree = wd
-		}
-	}
 	if capture {
-		return printCapture(ctx, stdout, tree)
+		return printCapture(ctx, stdout)
 	}
 	checked, failures := Check(ctx)
 	if len(failures) > 0 {
-		return printFailures(ctx, stdout, tree, checked, failures)
+		return printFailures(ctx, stdout, checked, failures)
 	}
-	fmt.Fprintf(stdout, "✅ %d/%d checks passed against %s\n", checked, checked, tree)
+	fmt.Fprintf(stdout, "✅ %d/%d checks passed\n", checked, checked)
 	return 0
 }
 
 // parseArgs parses the CLI arguments. exit is -1 when the caller should run the
 // check, otherwise the exit code to return.
-func parseArgs(ctx context.Context, stdout io.Writer, args []string) (tree string, capture bool, exit int) {
+func parseArgs(ctx context.Context, stdout io.Writer, args []string) (capture bool, exit int) {
 	for _, arg := range args {
 		select {
 		case <-ctx.Done():
-			return "", false, 2
+			return false, 1
 		default:
 		}
-		switch {
-		case arg == "--capture":
+		switch arg {
+		case "--capture":
 			capture = true
-		case arg == "-h" || arg == "--help":
+		case "-h", "--help":
 			printUsage(stdout)
-			return "", false, 0
-		case strings.HasPrefix(arg, "-"):
-			fmt.Fprintln(os.Stderr, usageLine)
-			return "", false, 2
-		case tree == "":
-			tree = arg
+			return false, 0
 		default:
 			fmt.Fprintln(os.Stderr, usageLine)
-			return "", false, 2
+			return false, 2
 		}
 	}
-	return tree, capture, -1
+	return capture, -1
 }
 
-func printCapture(ctx context.Context, stdout io.Writer, tree string) int {
-	fmt.Fprintf(stdout, "== three-state captures — %s\n", tree)
+func printCapture(ctx context.Context, stdout io.Writer) int {
+	fmt.Fprintln(stdout, "== three-state captures")
 	for _, row := range Capture(ctx) {
 		select {
 		case <-ctx.Done():
-			return 0
+			fmt.Fprintf(stdout, "❌ cancelled: %v\n", ctx.Err())
+			return 1
 		default:
 		}
 		fmt.Fprintf(stdout, "  %s\n", row.Name)
 		fmt.Fprintf(stdout, "    broken        -> %s\n", row.Broken)
 		fmt.Fprintf(stdout, "    healthy-empty -> %s\n", row.Empty)
 	}
+	if err := ctx.Err(); err != nil {
+		fmt.Fprintf(stdout, "❌ cancelled: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
-func printFailures(ctx context.Context, stdout io.Writer, tree string, checked int, failures []Failure) int {
-	fmt.Fprintf(stdout, "❌ %d/%d checks failed against %s\n\n", len(failures), checked, tree)
+func printFailures(ctx context.Context, stdout io.Writer, checked int, failures []Failure) int {
+	fmt.Fprintf(stdout, "❌ %d/%d checks failed\n\n", len(failures), checked)
 	for _, failure := range failures {
 		select {
 		case <-ctx.Done():
@@ -99,12 +94,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Drives each Go transport-read accessor into the three states a transport read")
 	fmt.Fprintln(w, "can be in — broken, healthy-empty, healthy-with-content — and asserts the")
-	fmt.Fprintln(w, "accessor tells them apart.")
+	fmt.Fprintln(w, "accessor tells them apart. It takes no tree argument: the accessors are")
+	fmt.Fprintln(w, "compiled into the binary.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, usageLine)
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "positional arguments:")
-	fmt.Fprintln(w, "  tree         label for the tree the check runs against (default: current directory)")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "options:")
 	fmt.Fprintln(w, "  -h, --help   show this help message and exit")

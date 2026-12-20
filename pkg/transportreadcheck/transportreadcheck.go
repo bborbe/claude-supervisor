@@ -12,9 +12,23 @@
 // "nothing"), healthy-with-content — and asserts each accessor tells them apart.
 // A site that collapses broken into empty fails here.
 //
-// The pane-route accessors are driven through the claude-wrapper pane route
-// (`SUPERVISOR_WRAPPER_URL`); `sweepgate.WeztermPanes` reads WezTerm directly, so
-// it is driven through a `wezterm` stub on `PATH`.
+// The check takes no tree argument: it drives the Go accessors compiled into the
+// binary, so there is no tree to read. The sites are every exported Go
+// transport-read accessor that has a transport seam:
+//
+//   - wnmsurface.WeztermPanes, notifygate.ReadPanes, fleetboard.WeztermPanes —
+//     the claude-wrapper pane route (`SUPERVISOR_WRAPPER_URL`);
+//   - sweepgate.WeztermPanes — a `wezterm` stub on `PATH` (it reads WezTerm
+//     directly);
+//   - pkg.PsReader.Table — a `ps` stub on `PATH`;
+//   - pkg.PaneJoiner.PanesForPIDs — the pane route plus a `ps` stub;
+//   - wnmsurface.IsLive — the nil-vs-empty pane map contract.
+//
+// The Python check's remaining sites are Python accessors with no Go accessor
+// yet (`who-needs-me.py` live_pane_ids, `jump.py`, `fleet-sessions.py`
+// live_processes, `stop-probe.py` gate_processes, `restart-worker.py` panes /
+// parent_pid, `reap-idle-headless.py` watchers / process_start, `who-needs-me.py`
+// pane_for). They join this table as their ports land.
 //
 // The rule the check enforces: docs/pane-reads.md.
 package transportreadcheck
@@ -28,7 +42,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/notifygate"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
@@ -55,11 +71,31 @@ var paneRouteBody = map[State]string{
 	HealthyContent: `{"panes":[{"pane_id":204,"window_id":11,"title":"✳ t"}]}`,
 }
 
-// weztermListing is the `wezterm cli list --format json` answer each healthy state
-// serves to the accessors that read WezTerm directly.
+// paneRouteTTYBody adds `tty_name` so the PaneJoiner's pid → tty → pane join
+// finds a pane.
+var paneRouteTTYBody = map[State]string{
+	HealthyEmpty:   `{"panes":[]}`,
+	HealthyContent: `{"panes":[{"pane_id":204,"window_id":11,"title":"✳ t","tty_name":"ttys001"}]}`,
+}
+
+// weztermListing is the `wezterm cli list --format json` answer each healthy
+// state serves to the accessor that reads WezTerm directly.
 var weztermListing = map[State]string{
 	HealthyEmpty:   `[]`,
 	HealthyContent: `[{"pane_id":204,"title":"✳ t"}]`,
+}
+
+// psBody is the `ps -A -o pid=,command=` answer each healthy state serves to the
+// process-table reader.
+var psBody = map[State]string{
+	HealthyEmpty:   "",
+	HealthyContent: "101 claude --resume x\n",
+}
+
+// psTTYBody is the `ps -o pid=,tty=` answer the PaneJoiner's join matches.
+var psTTYBody = map[State]string{
+	HealthyEmpty:   "",
+	HealthyContent: "1 ttys001\n",
 }
 
 // Site is one enumerated Go transport-read accessor.
@@ -75,10 +111,30 @@ type Site struct {
 // Sites returns the enumerated Go transport-read accessors.
 func Sites() []Site {
 	return []Site{
-		{Name: "wnmsurface.WeztermPanes", Probe: viaPaneRoute(probeWnmsurfacePanes)},
-		{Name: "notifygate.ReadPanes", Probe: viaPaneRoute(probeNotifygatePanes)},
-		{Name: "fleetboard.WeztermPanes", Probe: viaPaneRoute(probeFleetboardPanes)},
-		{Name: "sweepgate.WeztermPanes", Probe: viaWeztermStub(probeSweepgatePanes)},
+		{Name: "wnmsurface.WeztermPanes", Probe: func(ctx context.Context, state State) (any, bool) {
+			return withPaneRoute(ctx, state, paneRouteBody, probeWnmsurfacePanes)
+		}},
+		{Name: "notifygate.ReadPanes", Probe: func(ctx context.Context, state State) (any, bool) {
+			return withPaneRoute(ctx, state, paneRouteBody, probeNotifygatePanes)
+		}},
+		{Name: "fleetboard.WeztermPanes", Probe: func(ctx context.Context, state State) (any, bool) {
+			return withPaneRoute(ctx, state, paneRouteBody, probeFleetboardPanes)
+		}},
+		{Name: "sweepgate.WeztermPanes", Probe: func(ctx context.Context, state State) (any, bool) {
+			return withBinaryStub("wezterm", state, weztermListing, func() (any, bool) {
+				return probeSweepgatePanes(ctx)
+			})
+		}},
+		{Name: "pkg.PsReader.Table", Probe: func(ctx context.Context, state State) (any, bool) {
+			return withBinaryStub("ps", state, psBody, func() (any, bool) {
+				return probePsReader(ctx)
+			})
+		}},
+		{Name: "pkg.PaneJoiner.PanesForPIDs", Probe: func(ctx context.Context, state State) (any, bool) {
+			return withBinaryStub("ps", state, psTTYBody, func() (any, bool) {
+				return withPaneRoute(ctx, state, paneRouteTTYBody, probePaneJoiner)
+			})
+		}},
 	}
 }
 
@@ -141,6 +197,31 @@ func probeSweepgatePanes(ctx context.Context) (any, bool) {
 	return out, false
 }
 
+func probePsReader(ctx context.Context) (any, bool) {
+	table, err := pkg.NewPsReader(time.Second).Table(ctx)
+	if err != nil {
+		return nil, true
+	}
+	out := make([][]string, 0, len(table))
+	for _, row := range table {
+		select {
+		case <-ctx.Done():
+			return nil, true
+		default:
+		}
+		out = append(out, []string{row[0], row[1]})
+	}
+	return out, false
+}
+
+func probePaneJoiner(ctx context.Context) (any, bool) {
+	joined, err := pkg.NewWeztermPaneJoiner("").PanesForPIDs(ctx, []int{1})
+	if err != nil {
+		return nil, true
+	}
+	return joined, false
+}
+
 // Failure is one failed assertion.
 type Failure struct {
 	Label  string
@@ -149,6 +230,7 @@ type Failure struct {
 
 // Check drives every site into the three states and the consumer half the Python
 // check asserted, and returns the number of assertions run and the failed ones.
+// A cancelled context is a failure, never a green run.
 func Check(ctx context.Context) (checked int, failures []Failure) {
 	expect := func(label string, ok bool, detail string) {
 		checked++
@@ -160,6 +242,7 @@ func Check(ctx context.Context) (checked int, failures []Failure) {
 	for _, site := range Sites() {
 		select {
 		case <-ctx.Done():
+			failures = append(failures, Failure{Label: "context", Detail: ctx.Err().Error()})
 			return checked, failures
 		default:
 		}
@@ -192,6 +275,11 @@ func Check(ctx context.Context) (checked int, failures []Failure) {
 				format(content),
 			),
 		)
+	}
+
+	if err := ctx.Err(); err != nil {
+		failures = append(failures, Failure{Label: "context", Detail: err.Error()})
+		return checked, failures
 	}
 
 	// The consumer half: a nil pane map is an UNREADABLE pane list and keeps the
@@ -241,60 +329,64 @@ func Capture(ctx context.Context) []CaptureRow {
 	return rows
 }
 
-// viaPaneRoute drives the probe with the claude-wrapper pane route answering the
+// withPaneRoute drives the probe with the claude-wrapper pane route answering the
 // given state.
-func viaPaneRoute(probe func(ctx context.Context) (any, bool)) func(context.Context, State) (any, bool) {
-	return func(ctx context.Context, state State) (any, bool) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if state == Broken {
-				http.Error(w, "mux wedged", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(paneRouteBody[state]))
-		}))
-		defer server.Close()
-		previous, had := os.LookupEnv(paneclient.EnvBaseURL)
-		_ = os.Setenv(paneclient.EnvBaseURL, server.URL)
-		defer func() {
-			if had {
-				_ = os.Setenv(paneclient.EnvBaseURL, previous)
-				return
-			}
-			_ = os.Unsetenv(paneclient.EnvBaseURL)
-		}()
-		return probe(ctx)
-	}
+func withPaneRoute(
+	ctx context.Context,
+	state State,
+	bodies map[State]string,
+	probe func(ctx context.Context) (any, bool),
+) (any, bool) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if state == Broken {
+			http.Error(w, "mux wedged", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(bodies[state]))
+	}))
+	defer server.Close()
+	previous, had := os.LookupEnv(paneclient.EnvBaseURL)
+	_ = os.Setenv(paneclient.EnvBaseURL, server.URL)
+	defer restoreEnv(paneclient.EnvBaseURL, previous, had)
+	return probe(ctx)
 }
 
-// viaWeztermStub drives the probe with a `wezterm` executable on PATH answering
-// the given state.
-func viaWeztermStub(probe func(ctx context.Context) (any, bool)) func(context.Context, State) (any, bool) {
-	return func(ctx context.Context, state State) (any, bool) {
-		dir, err := os.MkdirTemp("", "transport-read-check-wezterm-")
-		if err != nil {
-			return nil, true
-		}
-		defer os.RemoveAll(dir)
-		body := "exit 1\n"
-		if state != Broken {
-			body = fmt.Sprintf("printf '%%s' '%s'\n", weztermListing[state])
-		}
-		script := "#!/bin/sh\n" + body
-		if writeErr := os.WriteFile(filepath.Join(dir, "wezterm"), []byte(script), 0o700); writeErr != nil { //nolint:gosec // the stub must be executable for exec.LookPath to pick it up
-			return nil, true
-		}
-		previous, had := os.LookupEnv("PATH")
-		_ = os.Setenv("PATH", dir+string(os.PathListSeparator)+previous)
-		defer func() {
-			if had {
-				_ = os.Setenv("PATH", previous)
-				return
-			}
-			_ = os.Unsetenv("PATH")
-		}()
-		return probe(ctx)
+// withBinaryStub drives the probe with an executable <name> on PATH answering the
+// given state.
+func withBinaryStub(
+	name string,
+	state State,
+	bodies map[State]string,
+	probe func() (any, bool),
+) (any, bool) {
+	dir, err := os.MkdirTemp("", "transport-read-check-"+name+"-")
+	if err != nil {
+		return nil, true
 	}
+	defer os.RemoveAll(dir)
+	body := "exit 1\n"
+	if state != Broken {
+		body = fmt.Sprintf("printf '%%s' '%s'\n", bodies[state])
+	}
+	script := "#!/bin/sh\n" + body
+	path := filepath.Join(dir, name)
+	//nolint:gosec // the stub must be executable for exec.LookPath to pick it up.
+	if writeErr := os.WriteFile(path, []byte(script), 0o700); writeErr != nil {
+		return nil, true
+	}
+	previous, had := os.LookupEnv("PATH")
+	_ = os.Setenv("PATH", dir+string(os.PathListSeparator)+previous)
+	defer restoreEnv("PATH", previous, had)
+	return probe()
+}
+
+func restoreEnv(name, previous string, had bool) {
+	if had {
+		_ = os.Setenv(name, previous)
+		return
+	}
+	_ = os.Unsetenv(name)
 }
 
 // isEmpty reports whether value is nil or an empty map/slice.

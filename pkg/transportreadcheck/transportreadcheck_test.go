@@ -25,29 +25,42 @@ var _ = ginkgo.Describe("transport-read-check", func() {
 
 	ginkgo.It("prints the pass line through Main", func() {
 		var out bytes.Buffer
-		code := transportreadcheck.Main(context.Background(), &out, []string{"/tmp/tree"})
+		code := transportreadcheck.Main(context.Background(), &out, nil)
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(out.String()).To(gomega.HavePrefix("✅ "))
-		gomega.Expect(out.String()).To(gomega.ContainSubstring(" checks passed against /tmp/tree"))
+		gomega.Expect(out.String()).To(gomega.HaveSuffix(" checks passed\n"))
 	})
 
 	ginkgo.It("prints the capture output shape", func() {
 		var out bytes.Buffer
-		code := transportreadcheck.Main(context.Background(), &out, []string{"--capture", "/tmp/tree"})
+		code := transportreadcheck.Main(context.Background(), &out, []string{"--capture"})
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(out.String()).To(gomega.HavePrefix(
-			"== three-state captures — /tmp/tree\n" +
+			"== three-state captures\n" +
 				"  wnmsurface.WeztermPanes\n" +
 				"    broken        -> None\n" +
 				"    healthy-empty -> {}\n",
 		))
 	})
 
-	ginkgo.It("prints help and rejects unknown flags", func() {
+	ginkgo.It("prints help and rejects unknown flags and a tree argument", func() {
 		var out bytes.Buffer
 		gomega.Expect(transportreadcheck.Main(context.Background(), &out, []string{"--help"})).To(gomega.Equal(0))
 		gomega.Expect(out.String()).To(gomega.ContainSubstring("usage: transport-read-check"))
 		gomega.Expect(transportreadcheck.Main(context.Background(), &out, []string{"--bogus"})).To(gomega.Equal(2))
+		// The check drives compiled-in Go accessors, so it takes no tree argument.
+		gomega.Expect(transportreadcheck.Main(context.Background(), &out, []string{"/tmp/tree"})).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("treats a cancelled context as a failure, never a green run", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, failures := transportreadcheck.Check(ctx)
+		gomega.Expect(failures).ToNot(gomega.BeEmpty())
+		var out bytes.Buffer
+		gomega.Expect(transportreadcheck.Main(ctx, &out, nil)).To(gomega.Equal(1))
+		gomega.Expect(out.String()).ToNot(gomega.ContainSubstring("✅"))
+		gomega.Expect(transportreadcheck.Main(ctx, &out, []string{"--capture"})).To(gomega.Equal(1))
 	})
 
 	// TestParityWithPythonCapture replays the Python check's --capture output
@@ -61,9 +74,9 @@ var _ = ginkgo.Describe("transport-read-check", func() {
 		pythonText := string(captured)
 		passText := strings.TrimSpace(string(passLine))
 
-		// The Python check's pass line shape is what the Go check reproduces.
+		// The captured Python artifacts keep the Python's own output shape.
 		gomega.Expect(passText).To(gomega.HavePrefix("✅ "))
-		gomega.Expect(passText).To(gomega.ContainSubstring(" checks passed against <tree>"))
+		gomega.Expect(passText).To(gomega.ContainSubstring(" checks passed"))
 
 		// Every Python site with a Go accessor must be covered by a Go site, and
 		// the shared sites render the same three-state shape.
