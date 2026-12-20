@@ -130,6 +130,12 @@ type FlaggedRowSnapshot struct {
 	DeferredRows []FlaggedRow
 	DeferredRead bool
 	DeferredErr  error
+	// ReadAt is when this row set was read from the source. The tick's row cache
+	// sets it to the live read's start or to a persisted set's read time; zero
+	// means unknown. The open path carries a row's page only while the snapshot
+	// is within the served-set bound, so an old cached set or a stale read after
+	// predicate failures cannot bypass the open refusals.
+	ReadAt time.Time
 	// The unfiltered task projection is deliberately NOT a field here. It was one
 	// — `TaskRows []VaultAPIRow` — and the tick's row cache then held the whole
 	// task list of every vault between refreshes (97.14 MiB on v0.493.0, profile
@@ -925,6 +931,13 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		Running:      item.Running,
 		RunningSet:   runningSet,
 		Stopped:      item.Stopped,
+		Status:       item.Status,
+		GoalLoop:     item.GoalLoop,
+		Shipping:     item.Shipping,
+		Target:       item.Target,
+		Path:         item.Path,
+		RawRole:      task.Role,
+		PageCarried:  true,
 	}, true, nil
 }
 
