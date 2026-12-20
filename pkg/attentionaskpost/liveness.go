@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// ParseLivenessRows parses the `session-liveness.py --list --json` stdout into rows.
+// ParseLivenessRows parses the `session-liveness --list --json` stdout into rows.
 //
 // The render prints a `rows=… registry_live=… degraded=…` header before the JSON body,
 // so parsing starts at the first `[` rather than at the whole stdout.
@@ -62,7 +62,7 @@ func stringField(v any) string {
 	return s
 }
 
-// ListPayload builds the `session-liveness.py --list --json` payload from the identity
+// ListPayload builds the `session-liveness --list --json` payload from the identity
 // registry and the endpoint's live rows.
 //
 // ⚠️ A session the endpoint holds no `live: true` row for is DEGRADED, not omitted — an
