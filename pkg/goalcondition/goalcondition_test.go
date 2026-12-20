@@ -6,6 +6,7 @@ package goalcondition_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/goalcondition"
 )
 
@@ -43,6 +45,11 @@ func taskFile(body string) string {
 	path := filepath.Join(ginkgo.GinkgoT().TempDir(), "Task.md")
 	gomega.Expect(os.WriteFile(path, []byte(body), 0o644)).To(gomega.Succeed())
 	return path
+}
+
+// typedRow returns a row seam answering with the given typed row.
+func typedRow(row pkg.VaultAPIRow) goalcondition.Row {
+	return func(string, string) (pkg.VaultAPIRow, error) { return row, nil }
 }
 
 const twoCriteria = "---\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] SC1: the thing works\n- [ ] second criterion\n\n# Definition of Done\n\n- [ ] done\n"
@@ -80,16 +87,59 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(code).To(gomega.Equal(3))
 	})
 
-	ginkgo.It("exits 4 for a headless row", func() {
-		e, _, _ := emitter()
-		code := e.Run([]string{"--file", taskFile("---\nmode: headless\n---\n\n# Success Criteria\n\n- [ ] x\n"), "--vault", "v"})
+	ginkgo.It("exits 4 for a headless row read from the typed vault-api row", func() {
+		e, _, errOut := emitter()
+		e.Row = typedRow(pkg.VaultAPIRow{Mode: "headless"})
+		// The task file carries no mode/target frontmatter: only the typed row
+		// can drive the exit code.
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})
 		gomega.Expect(code).To(gomega.Equal(4))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("mode: headless"))
 	})
 
-	ginkgo.It("exits 4 for a cluster target", func() {
+	ginkgo.DescribeTable("exits 4 for a cluster target read from the typed vault-api row",
+		func(target string) {
+			e, _, errOut := emitter()
+			e.Row = typedRow(pkg.VaultAPIRow{Target: target})
+			code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})
+			gomega.Expect(code).To(gomega.Equal(4))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("target: " + target))
+		},
+		ginkgo.Entry("docker", "docker"),
+		ginkgo.Entry("k8s", "k8s"),
+		ginkgo.Entry("namespaced k8s", "k8s:prod"),
+	)
+
+	ginkgo.DescribeTable("exits 0 for a non-matching typed row",
+		func(row pkg.VaultAPIRow) {
+			e, _, _ := emitter()
+			e.Row = typedRow(row)
+			code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})
+			gomega.Expect(code).To(gomega.Equal(0))
+		},
+		ginkgo.Entry("interactive mode", pkg.VaultAPIRow{Mode: "interactive"}),
+		ginkgo.Entry("local target", pkg.VaultAPIRow{Target: "local"}),
+		ginkgo.Entry("absent mode and target", pkg.VaultAPIRow{}),
+	)
+
+	ginkgo.It("reads the typed row by task name and vault", func() {
 		e, _, _ := emitter()
-		code := e.Run([]string{"--file", taskFile("---\ntarget: docker\n---\n\n# Success Criteria\n\n- [ ] x\n"), "--vault", "v"})
-		gomega.Expect(code).To(gomega.Equal(4))
+		e.Row = func(name, vault string) (pkg.VaultAPIRow, error) {
+			gomega.Expect(name).To(gomega.Equal("Task"))
+			gomega.Expect(vault).To(gomega.Equal("my-vault"))
+			return pkg.VaultAPIRow{Mode: "headless"}, nil
+		}
+		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "my-vault"})).To(gomega.Equal(4))
+	})
+
+	ginkgo.It("exits 2 when the vault-api row read fails", func() {
+		e, _, errOut := emitter()
+		e.Row = func(string, string) (pkg.VaultAPIRow, error) {
+			return pkg.VaultAPIRow{}, errors.New("vault-api unavailable")
+		}
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot read task row"))
 	})
 
 	ginkgo.It("exits 2 for an unreadable file", func() {
