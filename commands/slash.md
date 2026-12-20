@@ -1,5 +1,5 @@
 ---
-description: "Run one allowlisted slash command in other sessions — `/reload-plugins`, `/compact`, `/mcp reconnect <server>`, `/effort <level>`, `/model <name>` — in one named session, several, or `--all`. Headless and tab sessions alike; `/effort` and `/model` need named sessions."
+description: "Run one allowlisted slash command in other sessions — `/reload-plugins`, `/compact`, `/mcp reconnect <server>`, `/effort <level>`, `/model <name>`, `/color <colour>`, `/rename <name>` — in one named session, several, or `--all`. Headless and tab sessions alike; `/effort`, `/model`, `/color` and `/rename` need named sessions."
 argument-hint: "<command> [<session-id>… | --all]"
 allowed-tools: mcp__supervisor__fleet_slash_command, mcp__supervisor__list_agents
 ---
@@ -26,6 +26,8 @@ it:
 | `/mcp reconnect <server>` | one server name |
 | `/effort <level>` | one of `low`, `medium`, `high`, `xhigh`, `max`, `auto` |
 | `/model <name>` | one model id or alias, no spaces |
+| `/color <colour>` | one of `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, `cyan`, `default` |
+| `/rename <name>` | one non-empty printable name, internal spaces allowed, no `@`, no leading or trailing space |
 
 Everything after it is the target: one or more session ids, or the literal `--all`.
 
@@ -43,13 +45,14 @@ No command in the arguments: print the table above and stop.
 - **No target**: stop and say a target is required. This command never defaults to the
   whole fleet.
 
-⚠️ **`/effort` and `/model` need named sessions.** A headless worker applies them to itself
-only. A tab session also saves the value as the default for every new session, so one fleet
-run would rewrite the operator's default once per idle tab. With `--all` or no target, refuse
-before calling any tool:
+⚠️ **`/effort`, `/model`, `/color` and `/rename` need named sessions.** A headless worker
+applies them to itself only. A tab session also saves `/effort` and `/model` as the default
+for every new session, so one fleet run would rewrite the operator's default once per idle
+tab; `/color` and `/rename` change one session's own presentation, so one value across every
+live session is never the intent. With `--all` or no target, refuse before calling any tool:
 
 ```
-❌ /effort and /model need named sessions: a tab saves the value as the default for new sessions.
+❌ /effort, /model, /color and /rename need named sessions.
 ```
 
 ## 3. Call the tool
