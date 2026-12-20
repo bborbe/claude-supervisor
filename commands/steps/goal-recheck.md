@@ -51,14 +51,17 @@ Take a fresh reading this tick — run the criterion's proof / probe read-only a
 **Only the operator relaxes a threshold, changes an exclusion, waives evidence or redefines the intent.** When any criterion's verdict is RELAX, DROP, MERGE or REFRAME — a decision that needs one of those — post **exactly ONE** attention card for the round, carrying the exact proposed wording:
 
 ```bash
+claude-wrapper closure-name-safe '<goal>' && \
 claude-wrapper goal-stall card \
-  --subject "<goal>" --criterion "<SCn|DoDn>" \
+  --subject '<goal>' --criterion "<SCn|DoDn>" \
   --payload "<the exact proposed wording, verbatim>" \
   --context "<goal> recheck: <verdict> — <the stalled reading>" \
   --option "adopt the wording" --option "keep as written" \
   --recommend "adopt the wording" \
   --producer-id "$CLAUDE_CODE_SESSION_ID"
 ```
+
+⚠️ **Single-quote the goal name** — `closure-name-safe '<goal>'` is the gate (single quotes; exit 1 holds the card) and `--subject '<goal>'` carries the same safe name, so a `$`, backtick or quote in a goal title never reaches the shell.
 
 - The dedup key is `goal-recheck-<goal-slug>-<criterion>` and the subcommand owns it: it reads the attention store's open cards first — an open card with that key prints `card: <key> — open <item_id>` and posts nothing; otherwise it posts one card and prints `card: <key> — posted <item_id>`. ⚠️ **Never post with `attention-ask post` directly here** — a hand-rolled post can stack a second card while the first is unanswered.
 - **At most one card per round.** When several criteria need an operator decision, carry them in the one card's `--payload` — never a second card in the same round.

@@ -51,6 +51,9 @@ type coverageRow struct {
 	evidence string
 }
 
+// minPrefixRunes is the shortest normalized label a prefix fallback may match.
+const minPrefixRunes = 15
+
 // BuildCriteria maps every open closure box of the goal page to its coverage
 // row's evidence rating and quoted value. An open box with no matching row is
 // an error: the coverage run was incomplete, not shorter.
@@ -60,25 +63,49 @@ func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criter
 		return nil, nil
 	}
 	rows := parseRows(coverageRows)
-	used := make([]bool, len(rows))
+	matches := matchRows(boxes, rows)
 	criteria := make([]Criterion, 0, len(boxes))
-	for _, box := range boxes {
-		index, found := matchRow(box, rows, used)
-		if !found {
+	for i, box := range boxes {
+		if matches[i] < 0 {
 			return nil, errors.Errorf(ctx,
 				"incomplete coverage: open criterion %s has no coverage row", box.id)
 		}
-		used[index] = true
-		rating, value, ok := parseEvidence(rows[index].evidence)
+		evidence := rows[matches[i]].evidence
+		rating, value, ok := parseEvidence(evidence)
 		if !ok {
 			return nil, errors.Errorf(ctx,
-				"criterion %s: unrecognized evidence rating %q", box.id, rows[index].evidence)
+				"criterion %s: unrecognized or empty evidence rating %q", box.id, evidence)
 		}
 		criteria = append(criteria, Criterion{
 			ID: box.id, Label: box.label, Rating: rating, Value: value,
 		})
 	}
 	return criteria, nil
+}
+
+// matchRows pairs each open box with one coverage row: token or exact label
+// matches first across every box, then a long-enough normalized prefix match
+// for the boxes still unmatched. A row is consumed once.
+func matchRows(boxes []openBox, rows []coverageRow) []int {
+	matches := make([]int, len(boxes))
+	for i := range matches {
+		matches[i] = -1
+	}
+	used := make([]bool, len(rows))
+	for i, box := range boxes {
+		if index, found := matchRow(box, rows, used, false); found {
+			matches[i], used[index] = index, true
+		}
+	}
+	for i, box := range boxes {
+		if matches[i] >= 0 {
+			continue
+		}
+		if index, found := matchRow(box, rows, used, true); found {
+			matches[i], used[index] = index, true
+		}
+	}
+	return matches
 }
 
 // sectionBox is one closure checkbox under a section heading.
@@ -147,7 +174,8 @@ func boxID(label, prefix string, position int) string {
 }
 
 // parseRows parses the coverage agent's rows: one per box, cells separated by
-// ` | `, evidence in the second-to-last cell.
+// ` | ` — box, driving item, evidence, proposal. The evidence cell is the join
+// of the middle cells, so a ` | ` inside a probe command does not split it.
 func parseRows(text string) []coverageRow {
 	var rows []coverageRow
 	for _, line := range strings.Split(text, "\n") {
@@ -156,7 +184,8 @@ func parseRows(text string) []coverageRow {
 		if len(cells) < 4 {
 			continue
 		}
-		evidence := strings.Trim(strings.TrimSpace(cells[len(cells)-2]), "`")
+		evidence := strings.Trim(strings.TrimSpace(
+			strings.Join(cells[2:len(cells)-1], " | ")), "`")
 		rows = append(rows, coverageRow{
 			box: strings.TrimSpace(cells[0]), evidence: evidence,
 		})
@@ -164,32 +193,38 @@ func parseRows(text string) []coverageRow {
 	return rows
 }
 
-// matchRow finds the coverage row for one open box: by its SCn/DoDn token when
-// the row carries one, else by a normalized label prefix. A row already matched
-// to another box is never matched again, so two boxes cannot share one row.
-func matchRow(box openBox, rows []coverageRow, used []bool) (int, bool) {
+// matchRow finds one unused coverage row for one open box: by its SCn/DoDn
+// token or exact normalized label, or — when prefix is true — by a normalized
+// prefix at least minPrefixRunes long on both sides.
+func matchRow(box openBox, rows []coverageRow, used []bool, prefix bool) (int, bool) {
 	for i, row := range rows {
 		if used[i] {
 			continue
 		}
-		if rowMatchesBox(row.box, box) {
+		if rowMatchesBox(row.box, box, prefix) {
 			return i, true
 		}
 	}
 	return 0, false
 }
 
-func rowMatchesBox(rowBox string, box openBox) bool {
+func rowMatchesBox(rowBox string, box openBox, prefix bool) bool {
 	cleaned := strings.TrimSpace(strings.TrimLeft(
 		checkboxLead.ReplaceAllString(rowBox, ""), "*` "))
 	if match := criterionID.FindStringSubmatch(cleaned); match != nil {
 		return strings.EqualFold(match[1], box.id)
 	}
 	norm := normalizeSpace(strings.ToLower(cleaned))
-	if len([]rune(norm)) < 15 {
+	labelNorm := normalizeSpace(strings.ToLower(box.label))
+	if norm == "" || labelNorm == "" {
 		return false
 	}
-	labelNorm := normalizeSpace(strings.ToLower(box.label))
+	if !prefix {
+		return norm == labelNorm
+	}
+	if len([]rune(norm)) < minPrefixRunes || len([]rune(labelNorm)) < minPrefixRunes {
+		return false
+	}
 	return strings.HasPrefix(labelNorm, norm) || strings.HasPrefix(norm, labelNorm)
 }
 
@@ -211,6 +246,9 @@ func parseEvidence(cell string) (Rating, string, bool) {
 	} {
 		if strings.HasPrefix(lower, named.prefix) && strings.HasSuffix(trimmed, ")") {
 			inner := strings.TrimSpace(trimmed[len(named.prefix) : len(trimmed)-1])
+			if inner == "" {
+				return "", "", false
+			}
 			return named.rating, inner, true
 		}
 	}

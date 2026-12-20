@@ -97,7 +97,11 @@ func SaveState(path string, state *State) error {
 		_ = os.Remove(name)
 		return err
 	}
-	return os.Rename(name, path)
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // Upsert appends the entry, or replaces the existing entry with the same round
