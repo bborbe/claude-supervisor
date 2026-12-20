@@ -324,7 +324,7 @@ grep -cE '^# (Success Criteria|Definition of Done|Tasks)' <row file>   # → 3
 - `ticked` — the row's trace names a criterion already ticked → **hold**, reason `criterion <n> already met`; never open.
 - `covered` — a live task's row already names that same criterion → **hold**, reason `criterion <n> already covered`; never open.
 - `untraced` — the goal's row for the task carries no `— closes SC<n>` / `DoD<n>` → report `untraced — run /unblock` once this round; never open, never skip silently.
-- `criteria-met` — every SC and DoD box on the goal is ticked → never open; the row is a leftover and `commands/steps/goal-closure.md` Step 0b aborts it with a reason.
+- `criteria-met` — every SC and DoD box on the goal is ticked → never open; the row is a leftover — the goal closes on its own SC + DoD, leaving the task untouched.
 
 ⚠️ **The reason to start is the open criterion, not the approval.** Approval means a row is ALLOWED to start, not that it SHOULD start now — the operator's rule, recorded on the vault page [[Development Pipeline Throughput]] § What We Improve and How We Measure: *"a manager's job is to complete the goal — every SC and DoD ticked"* and *"criteria drive the work, not the task list."* Before this clause the criterion a row served was used only for ranking, never for opening, so an approved row that closed nothing still started. It does not now. The gate is one pure function with its own fixtures (`pkg/criteriagate`), not prose a run can narrate and then ignore.
 
