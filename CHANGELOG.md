@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- chore: **`scripts/reap-closer.py` and `scripts/tests/test_reap_closer.py` are deleted — `pkg/reapcloser` + `claude-wrapper reap-closer` are their Go home.** Its last live caller `scripts/closer-gate-lint.py` was deleted in `11d1fd129`, so no live Python or Go caller remains; the Python-captured golden `pkg/testdata/reap-closer/golden.txt` stays, and a new held-out fixture `pkg/testdata/reap-closer/held_out.txt` (captured from `reap-closer.py@4e1ea81432130154947992923a43bd15b8615614`: an `approve:` gate → PARKED and a two-closer transcript → CLOSED) is asserted by `pkg/reapcloser/reap_closer_test.go`. Change set: `scripts/reap-closer.py`, `scripts/tests/test_reap_closer.py`, `pkg/reapcloser/reap_closer_test.go`, `pkg/testdata/reap-closer/held_out.txt`, `pkg/testdata/reap-closer/project-1/fixture-approve.jsonl`, `pkg/testdata/reap-closer/project-1/fixture-two-closers.jsonl`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+
 - fix: **`pkg/regressionsweep` reads frontmatter wikilinks through `VaultAPIPage.WikilinkTargets()` instead of reaching into the page's frontmatter map, so the reader adds no untyped `.Frontmatter` access.** The helper renders the frontmatter map once and extracts every `[[target]]` name; repair-target extraction is unchanged. Change set: `pkg/vaultapi_client.go`, `pkg/regressionsweep/regressionsweep.go`, `CHANGELOG.md`. Task: 97f84f68-b05a-4747-a9ef-03d80374726d
 
 - feat: port `attention-ask post`'s orchestration stage to Go (slice 5 of 6) — `Keeper`, `ManagerFirstInputs`, `PostQuestion`, `PostAndReport`, `CmdPost`, and the slice-5 parity fixtures
