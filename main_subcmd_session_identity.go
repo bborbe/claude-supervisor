@@ -29,8 +29,19 @@ func init() {
 
 // sessionIdentityEntry is one registry record as the Python `read_registry()` dict returns
 // it: `{pid, status, name, formerNames, cwd, nameSource, alive}`.
+//
+// Shape contract, pinned by `main_subcmd_session_identity_test.go`:
+//   - `formerNames` is ALWAYS an array — `[]` when the record carries none, never null
+//     (the Python built it from `rec.get("formerNames") or []`).
+//   - `pid` is `null` when the record carried no integer pid.
+//   - `alive` is three-state: `true` (pid occupied and the record's procStart matches),
+//     `false` (pid gone or held by another process), `null` (cannot tell — either the pid
+//     is occupied without a usable procStart, or the record carried no integer pid).
+//     The Python emitted `false` for a missing pid; `pkg/sessionidentity` deliberately
+//     models no-pid as cannot-tell, so a caller reads `null` as unknown, never as dead
+//     (liveness-oracle.py: `alive is not False`; who-needs-me.py: `alive is True`).
 type sessionIdentityEntry struct {
-	PID         int      `json:"pid"`
+	PID         *int     `json:"pid"`
 	Status      string   `json:"status"`
 	Name        string   `json:"name"`
 	FormerNames []string `json:"formerNames"`
@@ -41,11 +52,13 @@ type sessionIdentityEntry struct {
 
 // sessionIdentityPayload is the `--json` answer. `ok` is the Python's `None`/`{}`
 // distinction: false means the registry could not be read, true with an empty map means it
-// was read and holds nothing.
+// was read and holds nothing. Neither `registry` nor `entries` carries `omitempty`: a
+// readable empty registry must emit `"registry":{}` / `"entries":[]` so the key is present
+// for callers that read or iterate it.
 type sessionIdentityPayload struct {
 	OK       bool                            `json:"ok"`
-	Registry map[string]sessionIdentityEntry `json:"registry,omitempty"`
-	Entries  []sessionIdentityRecord         `json:"entries,omitempty"`
+	Registry map[string]sessionIdentityEntry `json:"registry"`
+	Entries  []sessionIdentityRecord         `json:"entries"`
 }
 
 // sessionIdentityRecord is one `--entries` row: the path and the RAW record the file carried.
@@ -87,11 +100,20 @@ func runSessionIdentity(argv []string, out, errOut io.Writer) int {
 	if ok {
 		payload.Registry = make(map[string]sessionIdentityEntry, len(read))
 		for sid, entry := range read {
+			formerNames := entry.FormerNames
+			if formerNames == nil {
+				formerNames = []string{}
+			}
+			var pid *int
+			if entry.PID != 0 {
+				p := entry.PID
+				pid = &p
+			}
 			payload.Registry[sid] = sessionIdentityEntry{
-				PID:         entry.PID,
+				PID:         pid,
 				Status:      entry.Status,
 				Name:        entry.Name,
-				FormerNames: entry.FormerNames,
+				FormerNames: formerNames,
 				CWD:         entry.CWD,
 				NameSource:  entry.NameSource,
 				Alive:       entry.Alive,
