@@ -7,13 +7,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -168,8 +168,11 @@ func gateLoopStateDir() (string, error) {
 		return expandHome(dir), nil
 	}
 	home, err := statehome.HomeDir()
-	if err != nil || home == "" {
-		return "", errors.New("resolve home dir failed")
+	if err != nil {
+		return "", errors.Wrapf(context.Background(), err, "resolve home dir")
+	}
+	if home == "" {
+		return "", errors.Errorf(context.Background(), "resolve home dir: empty home")
 	}
 	return filepath.Join(home, "Library", "Application Support", "attention-controller", "sweep-gate-loop"), nil
 }
