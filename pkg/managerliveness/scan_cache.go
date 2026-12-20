@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // transcriptScan is one invocation's index of the session transcripts the WORK
@@ -55,21 +56,122 @@ type transcriptScan struct {
 // load.
 func (r *Runner) transcriptScan() *transcriptScan {
 	r.transcriptsOnce.Do(func() {
+		if r.TranscriptIndex != nil {
+			r.transcripts = r.TranscriptIndex.scan(r.Config.ProjectsDir)
+			return
+		}
 		r.transcripts = buildTranscriptScan(r.Config.ProjectsDir)
 	})
 	return r.transcripts
 }
 
 func buildTranscriptScan(dir string) *transcriptScan {
-	scan := &transcriptScan{
-		pathsByBase: map[string][]string{},
+	pathsByBase, _, _ := buildTranscriptListing(dir)
+	return &transcriptScan{
+		pathsByBase: pathsByBase,
 		mtimeByBase: map[string]float64{},
 		unreadable:  map[string]bool{},
 	}
-	for _, sub := range projectDirs(dir) {
-		indexTranscriptDir(sub, scan)
+}
+
+// TranscriptIndex is the transcript name index shared across liveness ticks.
+//
+// ⚠️ A Runner is built per invocation (pkg/manager_liveness_inproc.go), so the
+// per-invocation transcriptScan is rebuilt every tick. Measured 2026-12-20 on a
+// 240 s profile: `buildTranscriptScan` → `os.ReadDir` was 0.37 s over four ticks
+// (55 project directories, 4,835 entries, ≈98 ms per tick) — the largest part
+// left in ManagerLivenessJob.Run after the per-transcript stat moved to lookup
+// time. The daemon passes one TranscriptIndex to every Runner it builds; a tick
+// reuses the listing while the projects root and every project directory's mtime
+// are unchanged, and re-lists only when one of them changed (a transcript added
+// or removed). A transcript's own mtime is still stat'ed lazily by transcriptAge,
+// so an appended transcript is seen on the tick that asks about it.
+type TranscriptIndex struct {
+	mu sync.Mutex
+	// dir is the projects root the cached listing was built from.
+	dir string
+	// rootMtime and dirMtimes are the projects root's and each project
+	// directory's mtime at the last listing. Any change triggers a rebuild.
+	rootMtime   time.Time
+	dirMtimes   map[string]time.Time
+	pathsByBase map[string][]string
+	// scannedAt is when the cached listing was started. A directory whose
+	// recorded mtime is not strictly older than it may have changed inside the
+	// filesystem's timestamp granularity while the listing ran, so the next scan
+	// re-lists instead of trusting the unchanged value.
+	scannedAt time.Time
+}
+
+// NewTranscriptIndex creates a shared transcript name index.
+func NewTranscriptIndex() *TranscriptIndex {
+	return &TranscriptIndex{}
+}
+
+// scan returns one invocation's scan view over the shared index, rebuilding the
+// listing only when the projects root or any project directory changed since
+// the previous listing.
+func (c *TranscriptIndex) scan(dir string) *transcriptScan {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stale(dir) {
+		c.scannedAt = time.Now()
+		c.pathsByBase, c.dirMtimes, c.rootMtime = buildTranscriptListing(dir)
+		c.dir = dir
 	}
-	return scan
+	return &transcriptScan{
+		pathsByBase: c.pathsByBase,
+		mtimeByBase: map[string]float64{},
+		unreadable:  map[string]bool{},
+	}
+}
+
+// stale reports whether the cached listing no longer matches the disk: a
+// different root, an unreadable root, any project directory whose mtime moved (a
+// transcript added or removed), or a recorded mtime that is not strictly older
+// than the scan — a change in the same timestamp tick as the listing, which a
+// coarse-grained filesystem cannot distinguish from no change.
+func (c *TranscriptIndex) stale(dir string) bool {
+	if c.pathsByBase == nil || c.dir != dir {
+		return true
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.ModTime().Equal(c.rootMtime) || !info.ModTime().Before(c.scannedAt) {
+		return true
+	}
+	for sub, modified := range c.dirMtimes {
+		subInfo, statErr := os.Stat(sub)
+		if statErr != nil || !subInfo.ModTime().Equal(modified) || !modified.Before(c.scannedAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildTranscriptListing lists every project directory once and returns the
+// paths-by-base index plus the mtimes it was built from.
+//
+// Each directory's mtime is read BEFORE it is listed: a transcript added while
+// the listing is in progress moves the directory's mtime past the recorded value,
+// so the next scan sees the difference and rebuilds instead of absorbing the add
+// into a snapshot whose recorded mtime already covers it.
+func buildTranscriptListing(
+	dir string,
+) (map[string][]string, map[string]time.Time, time.Time) {
+	pathsByBase := map[string][]string{}
+	dirMtimes := map[string]time.Time{}
+	rootMtime := time.Time{}
+	if info, err := os.Stat(dir); err == nil {
+		rootMtime = info.ModTime()
+	}
+	for _, sub := range projectDirs(dir) {
+		subMtime := time.Time{}
+		if info, err := os.Stat(sub); err == nil {
+			subMtime = info.ModTime()
+		}
+		indexTranscriptDir(sub, &transcriptScan{pathsByBase: pathsByBase})
+		dirMtimes[sub] = subMtime
+	}
+	return pathsByBase, dirMtimes, rootMtime
 }
 
 // projectDirs lists the project directories under dir.
