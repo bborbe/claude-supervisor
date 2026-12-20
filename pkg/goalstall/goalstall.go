@@ -56,7 +56,7 @@ func Slug(value string) string {
 	return strings.Trim(slugSeparators.ReplaceAllString(strings.ToLower(value), "-"), "-")
 }
 
-// slugOrHash is Slug with a hash fallback, so distinct names never share a slug.
+// slugOrHash is Slug with a hash fallback for a name whose slug is empty.
 func slugOrHash(value string) string {
 	if slug := Slug(value); slug != "" {
 		return slug

@@ -33,8 +33,7 @@ type recordFlags struct {
 	asJSON          bool
 }
 
-// Run executes one `goal-stall` invocation and returns its exit code. argv
-// excludes the program name.
+// Run executes one `goal-stall` invocation (argv excludes the program name).
 func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	return run(ctx, argv, out, errOut, time.Now)
 }
@@ -206,8 +205,7 @@ func isRecordFlag(name string) bool {
 	return false
 }
 
-// applyRecordFlag sets one validated flag. accepted=false carries the usage
-// error message.
+// applyRecordFlag sets one validated flag; accepted=false carries the error.
 func applyRecordFlag(flags *recordFlags, name, value string) (string, bool) {
 	switch name {
 	case "--goal-file":

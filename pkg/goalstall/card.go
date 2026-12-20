@@ -33,9 +33,7 @@ type cardOptions struct {
 	asJSON     bool
 }
 
-// runCard posts one recheck card unless a card with the same dedup key is
-// already open. It owns the dedup check, so the round never stacks a second
-// card while the first is unanswered.
+// runCard posts one recheck card unless a card with the same dedup key is open.
 func runCard(ctx context.Context, opts cardOptions, now time.Time, out, errOut io.Writer) int {
 	key := DedupKey(opts.subject, opts.criterion)
 	open, err := pkg.NewBoardStore(opts.storeURL, nil).Open(ctx)

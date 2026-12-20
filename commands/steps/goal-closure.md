@@ -47,8 +47,9 @@ inline citation on the same line. Never change the box's own text.
 - **Where a citation may come from.** Only from a link already on the page (the box line, its
   `# Tasks` list, its `# Progress`, `# Results` or `# Pull Requests` section) or, on the goal tier,
   from a tracked task. Never search the wider vault or GitHub for something that might fit.
-  The one exception is the linked-tasks box (Step 0b): its evidence is the loop's own scan,
-  not a link.
+  The exceptions are the linked-tasks box (Step 0b), whose evidence is the loop's own scan,
+  and the recheck step's `recheck reading` (§ Step 0 table), whose evidence is a fresh probe
+  run — neither is a page link.
 - **The evidence must match the box's claim, not just exist.** A merged PR proves only the
   claim it implements. A `[[task]]` or `[[goal]]` proves a box only when its own Success Criteria
   restate that box's outcome. If you cannot match them, the box has no evidence.

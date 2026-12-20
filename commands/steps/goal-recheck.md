@@ -54,17 +54,17 @@ Take a fresh reading this tick — run the criterion's proof / probe read-only a
 claude-wrapper closure-name-safe '<goal>' && \
 claude-wrapper goal-stall card \
   --subject '<goal>' --criterion "<SCn|DoDn>" \
-  --payload "<the exact proposed wording, verbatim>" \
-  --context "<goal> recheck: <verdict> — <the stalled reading>" \
+  --payload '<the exact proposed wording, verbatim>' \
+  --context '<goal> recheck: <verdict> — <the stalled reading>' \
   --option "adopt the wording" --option "keep as written" \
   --recommend "adopt the wording" \
   --producer-id "$CLAUDE_CODE_SESSION_ID"
 ```
 
-⚠️ **Single-quote the goal name** — `closure-name-safe '<goal>'` is the gate (single quotes; exit 1 holds the card) and `--subject '<goal>'` carries the same safe name, so a `$`, backtick or quote in a goal title never reaches the shell.
+⚠️ **Single-quote the goal name and the payload; a literal `'` is a name you do not card.** `closure-name-safe '<goal>'` is the gate (single quotes; exit 1 holds the card) and `--subject '<goal>'` carries the same name. `closure-name-safe` rejects `$`, a backtick, `"` and `\` but **not `'`** — a literal `'` closes the single-quoting during shell parsing before the gate runs, so escape it as `'\''` (the same rule as `commands/steps/goal-closure.md` § Step 1) and treat a goal name needing that as one you do not card: report it instead. The same single-quoting applies to `--payload` and `--context`, which carry goal-page text — never double-quote them, or a `$` or backtick in a criterion would expand.
 
 - The dedup key is `goal-recheck-<goal-slug>-<criterion>` and the subcommand owns it: it reads the attention store's open cards first — an open card with that key prints `card: <key> — open <item_id>` and posts nothing; otherwise it posts one card and prints `card: <key> — posted <item_id>`. ⚠️ **Never post with `attention-ask post` directly here** — a hand-rolled post can stack a second card while the first is unanswered.
-- **At most one card per round.** When several criteria need an operator decision, carry them in the one card's `--payload` — never a second card in the same round.
+- **At most one card per round, keyed on the first decision-needing criterion.** When several criteria need an operator decision, the one card carries them all in `--payload`, and `--criterion` is the first of them in page order (lowest `SCn`/`DoDn` id) — so the same set of open decisions computes the same dedup key every round and the next round finds the card open instead of stacking a second one. Never key the round's card on a later criterion while the first one is still open.
 - ⚠️ **The manager never rewrites the criterion, threshold, exclusion, evidence requirement or intent itself.** The card carries the exact proposed wording; the operator decides and lands it.
 
 ## Reporting

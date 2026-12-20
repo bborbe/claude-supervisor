@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// runCardMode parses `goal-stall card` and posts (or reports) the one recheck
-// card for a goal + criterion.
+// runCardMode parses `goal-stall card` and posts (or reports) the one card.
 func runCardMode(
 	ctx context.Context,
 	argv []string,
@@ -111,6 +110,10 @@ func validateCardArgs(opts cardOptions, errOut io.Writer) (int, bool) {
 	if len(missing) > 0 {
 		return usageError(errOut,
 			"the following arguments are required: "+strings.Join(missing, ", ")), false
+	}
+	if len(opts.options) == 0 {
+		return usageError(errOut,
+			"at least one --option is required — a pick card needs selectable labels"), false
 	}
 	if opts.recommend != "" && !containsLabel(opts.options, opts.recommend) {
 		return usageError(errOut,
