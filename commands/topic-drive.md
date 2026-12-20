@@ -117,6 +117,6 @@ round, and never by the act leg. A goal that no manager owns is a **row**, not a
   the terminal guard. ⚠️ **Tick only on a resolved citation (Step 0); never set `status` to close**
   — closure follows the evidence, and a close that would need
   `--force` is one you do not make. A member goal, closable or not, is routed to its own
-  manager (it runs Step 0b), never closed from here.
+  manager (it closes it on its own SC + DoD), never closed from here.
 - **Never claim an act the script reported it could not perform.** If a tool failed to bind,
   carry that through rather than smoothing it.
