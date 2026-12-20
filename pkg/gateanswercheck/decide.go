@@ -41,7 +41,9 @@ func FreshnessRefusal(item, question map[string]any) string {
 
 // QuestionOption is one option of an AskUserQuestion park.
 type QuestionOption struct {
-	Label       string
+	// Label is the option's display label.
+	Label string
+	// Recommended is true when the option carries the recommended flag.
 	Recommended bool
 }
 
@@ -86,7 +88,7 @@ func DecideQuestion(question, item map[string]any, out map[string]any, ownWhy st
 	if !ok {
 		return done(Escalate, "question park holds 1 questions — exactly one is answerable")
 	}
-	if multi, _ := first["multiSelect"].(bool); multi {
+	if truthy(first["multiSelect"]) {
 		return done(Escalate, "multi-select question — no single answer")
 	}
 	pairs := QuestionOptions(question)
@@ -96,9 +98,11 @@ func DecideQuestion(question, item map[string]any, out map[string]any, ownWhy st
 	}
 	out["options"] = labels
 	questionText, _ := first["question"].(string)
-	out["payload"] = truncateRunes(questionText, PickTextCap)
+	payload := truncateRunes(questionText, PickTextCap)
+	out["payload"] = payload
 	itemPayload, _ := item["payload"].(string)
-	out["context"] = truncateRunes(itemPayload, PickTextCap)
+	contextText := truncateRunes(itemPayload, PickTextCap)
+	out["context"] = contextText
 	var flagged []string
 	for _, pair := range pairs {
 		if pair.Recommended {
@@ -116,18 +120,14 @@ func DecideQuestion(question, item map[string]any, out map[string]any, ownWhy st
 		return done(Escalate, fmt.Sprintf("question carries %d recommended options", len(flagged)))
 	}
 	out["recommended"] = flagged[0]
-	if hit := PickDenyRefusal([]string{questionText, itemPayload}, labels); hit != "" {
+	if hit := pickDenyRefusal([]string{payload, contextText}, labels); hit != "" {
 		return done(Escalate, "question "+hit)
 	}
 	if taskFiles == nil {
 		return done(Escalate, "brief unreadable: vault pages could not be walked")
 	}
 	if len(taskFiles) != 1 {
-		prefix := producer
-		if len(prefix) > 8 {
-			prefix = prefix[:8]
-		}
-		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(taskFiles), prefix))
+		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(taskFiles), truncateRunes(producer, 8)))
 	}
 	out["task_file"] = taskFiles[0]
 	return done(Answerable, ownWhy+"; one recommended option, no operator-only class")
@@ -135,30 +135,53 @@ func DecideQuestion(question, item map[string]any, out map[string]any, ownWhy st
 
 // DecideInput is every input one verdict reads. A nil map/slice means unreadable, not empty.
 type DecideInput struct {
-	ItemID         string
-	Item           map[string]any
-	SelfID         string
-	Ledger         pkg.SpawnLedger
-	Claims         map[string]string
-	Holds          map[string]bool
-	Sessions       []map[string]any
-	TaskFiles      []string
-	GoalTitles     []string
-	TopicTitles    []string
+	// ItemID is the store item id.
+	ItemID string
+	// Item is the store card; nil when unreadable, empty when absent.
+	Item map[string]any
+	// SelfID is this manager's session id.
+	SelfID string
+	// Ledger is the spawn ledger.
+	Ledger pkg.SpawnLedger
+	// Claims maps a producer to the session that adopted it.
+	Claims map[string]string
+	// Holds maps a held session to true.
+	Holds map[string]bool
+	// Sessions is the wrapper's session list.
+	Sessions []map[string]any
+	// TaskFiles are the vault pages stamping the producer.
+	TaskFiles []string
+	// GoalTitles are the goals this manager owns.
+	GoalTitles []string
+	// TopicTitles are the topics this manager owns.
+	TopicTitles []string
+	// IsFleetManager is true when this manager is the fleet manager.
 	IsFleetManager bool
-	Allowlist      []permissiontier.AllowlistEntry
-	Live           map[string]bool
-	Seen           map[string]Entry
+	// Allowlist is the manager allowlist the classifier reads.
+	Allowlist []permissiontier.AllowlistEntry
+	// Live maps a session id to liveness.
+	Live map[string]bool
+	// Seen is this manager's dedup ledger.
+	Seen map[string]Entry
+	// SeenUnreadable is true when the dedup ledger could not be read.
 	SeenUnreadable bool
-	Answering      bool
-	Expect         string
-	MaxTier        string
-	RoleHuman      bool
-	SpawnEdge      SpawnEdge
+	// Answering is the `--answer` re-check.
+	Answering bool
+	// Expect is the hash the caller handed back.
+	Expect string
+	// MaxTier is the caller's ceiling.
+	MaxTier string
+	// RoleHuman is true when the producer's ledger entry says `role: human`.
+	RoleHuman bool
+	// SpawnEdge is the spawn-edge probe; nil fails closed.
+	SpawnEdge SpawnEdge
+	// ScopeAdmission decides whether the producer falls in this manager's subject.
 	ScopeAdmission func(producer, target string) (bool, string)
 }
 
 // Decide returns one verdict dict in the Python's shape.
+//
+//nolint:funlen,gocognit,gocyclo,maintidx,nestif // one verdict dispatch over approve, pick, question and permission arms
 func Decide(in DecideInput) map[string]any {
 	out := map[string]any{
 		"item_id": in.ItemID, "kind": nil, "verdict": Skip, "why": "", "tier": nil,
@@ -369,10 +392,7 @@ func mergeVerdict(out, result map[string]any) map[string]any {
 }
 
 func shortID(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
+	return truncateRunes(id, 8)
 }
 
 func truncateRunes(value string, limit int) string {

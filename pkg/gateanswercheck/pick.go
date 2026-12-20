@@ -16,19 +16,19 @@ const PickTextCap = 1500
 // PickDisabledWhy is the verdict reason while automated pick answering is switched off.
 const PickDisabledWhy = "pick answering disabled by the PICK_ANSWERING_ENABLED kill switch"
 
-// DenyClass is one operator-only class and the pattern that names it.
-type DenyClass struct {
+// denyClass is one operator-only class and the pattern that names it.
+type denyClass struct {
 	Name    string
 	Pattern *regexp.Regexp
 }
 
-// PickDeny binds over the payload and the context as well as the labels: an action named in
+// pickDeny binds over the payload and the context as well as the labels: an action named in
 // the brief is the operator's wherever it appears.
-var PickDeny = []DenyClass{
+var pickDeny = []denyClass{
 	{"prod/deploy", regexp.MustCompile(`(?i)\bprod(uction)?\b|-prod\b|\bdeploy|make (apply|buca)|nuke-deploy|\brollout\b`)},
 	{"merge/release", regexp.MustCompile(`(?i)\bmerg(e|es|ed|ing)\b|\brelease`)},
 	{"delete", regexp.MustCompile(`(?i)\bdelet|\brm\s+-|\bdrop\b|\bpurge|\bwipe|\bdestroy`)},
-	{"force-push", regexp.MustCompile(`(?i)force[-_ ]?push|--force|reset --hard`)},
+	{"force-push", regexp.MustCompile(`(?i)force[-_ ]?push|--force|reset --hard|\bpush\s+-\w*f\b`)},
 	{"secrets", regexp.MustCompile(`(?i)secret|credential|password|\btokens?\b|api[-_ ]?key|teamvault|keychain|\.env\b`)},
 	{"live-trade", regexp.MustCompile(`(?i)\btrad(e|es|ing)\b|live account|\bbroker`)},
 	{"tdr", regexp.MustCompile(`(?i)\bTDR\b|40 Decisions`)},
@@ -36,9 +36,9 @@ var PickDeny = []DenyClass{
 	{"runtime", regexp.MustCompile(`(?i)kubectl|launchctl|\brestart|\bkill`)},
 }
 
-// PickDenyOption binds over the LABELS only: a payload that mentions `push` is prose, while
+// pickDenyOption binds over the LABELS only: a payload that mentions `push` is prose, while
 // an option offering `push` is the operator being asked to do it.
-var PickDenyOption = []DenyClass{
+var pickDenyOption = []denyClass{
 	{"outbound", regexp.MustCompile(`(?i)\bcomment|\be-?mail|\bpost(s|ed|ing)?\b|\brepl(y|ies|ied)\b|\bsend|\bpush`)},
 	{"disposition", regexp.MustCompile(`(?i)\babort|\bcomplet(e|es|ed|ing)\b|\bhold\b|\bdefer`)},
 	{"release", regexp.MustCompile(`(?i)\btag\b|\bpublish`)},
@@ -118,8 +118,8 @@ func optionLabel(option any) string {
 	return ""
 }
 
-// PickDenyClass returns the first class in `patterns` any text names, or "".
-func PickDenyClass(texts []string, patterns []DenyClass) string {
+// pickDenyClass returns the first class in `patterns` any text names, or "".
+func pickDenyClass(texts []string, patterns []denyClass) string {
 	joined := strings.Join(texts, "\n")
 	for _, class := range patterns {
 		if class.Pattern.MatchString(joined) {
@@ -129,16 +129,16 @@ func PickDenyClass(texts []string, patterns []DenyClass) string {
 	return ""
 }
 
-// PickDenyRefusal reports why a pick is operator-only, or "" when it is answerable.
+// pickDenyRefusal reports why a pick is operator-only, or "" when it is answerable.
 //
-// Two passes, because the classes differ in WHERE they bind: `PickDeny` over the payload and
-// the context as well as the labels, `PickDenyOption` over the labels only.
-func PickDenyRefusal(texts, labels []string) string {
+// Two passes, because the classes differ in WHERE they bind: `pickDeny` over the payload and
+// the context as well as the labels, `pickDenyOption` over the labels only.
+func pickDenyRefusal(texts, labels []string) string {
 	all := append(append([]string{}, texts...), labels...)
-	if hit := PickDenyClass(all, PickDeny); hit != "" {
+	if hit := pickDenyClass(all, pickDeny); hit != "" {
 		return fmt.Sprintf("touches an operator-only class: %s", hit)
 	}
-	if hit := PickDenyClass(labels, PickDenyOption); hit != "" {
+	if hit := pickDenyClass(labels, pickDenyOption); hit != "" {
 		return fmt.Sprintf("offers an operator-only action: %s", hit)
 	}
 	return ""
@@ -151,7 +151,7 @@ func DecidePick(item map[string]any, producer, ownWhy string, taskFiles []string
 	context, _ := item["context"].(string)
 	out := map[string]any{
 		"kind": "pick", "verdict": Skip, "why": "", "options": labels,
-		"payload": truncate(payload, PickTextCap), "context": truncate(context, PickTextCap),
+		"payload": truncateRunes(payload, PickTextCap), "context": truncateRunes(context, PickTextCap),
 		"recommended": nil, "session_id": producer, "task_file": nil,
 	}
 	done := func(verdict, why string) map[string]any {
@@ -163,18 +163,14 @@ func DecidePick(item map[string]any, producer, ownWhy string, taskFiles []string
 		return done(Escalate, "no single recommended option")
 	}
 	out["recommended"] = choice
-	if hit := PickDenyRefusal([]string{payload, context}, labels); hit != "" {
+	if hit := pickDenyRefusal([]string{payload, context}, labels); hit != "" {
 		return done(Escalate, "pick "+hit)
 	}
 	if taskFiles == nil {
 		return done(Escalate, "brief unreadable: vault pages could not be walked")
 	}
 	if len(taskFiles) != 1 {
-		prefix := producer
-		if len(prefix) > 8 {
-			prefix = prefix[:8]
-		}
-		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(taskFiles), prefix))
+		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(taskFiles), truncateRunes(producer, 8)))
 	}
 	out["task_file"] = taskFiles[0]
 	return done(Answerable, ownWhy+"; one recommended option, no operator-only class")
@@ -195,9 +191,4 @@ func truthy(value any) bool {
 	default:
 		return true
 	}
-}
-
-// truncate clips a string to `limit` runes, matching Python's slicing.
-func truncate(value string, limit int) string {
-	return truncateRunes(value, limit)
 }
