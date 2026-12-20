@@ -4,15 +4,15 @@
 
 //go:build !darwin
 
-package fleetsessions
+package bulkdir
 
 import (
 	"context"
 	"errors"
 )
 
-// bulkListPageDir reports that no bulk directory scan exists on this platform;
-// scanPageDirEntries then falls back to the per-entry path.
-func bulkListPageDir(_ context.Context, _ string) ([]dirEntryInfo, error) {
+// bulkScanDirPlatform reports that no bulk directory scan exists on this
+// platform; ScanDir then falls back to the per-entry path.
+func bulkScanDirPlatform(_ context.Context, _ string) ([]Entry, error) {
 	return nil, errors.New("bulk directory scan unsupported")
 }
