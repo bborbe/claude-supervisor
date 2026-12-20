@@ -950,6 +950,7 @@ func (c *flaggedRowCache) storeSnapshot(
 		c.lastErr = err
 		return
 	}
+	snap.ReadAt = at
 	c.snap, c.lastErr, c.set, c.rowsAt = snap, nil, true, at
 	c.fromDisk = false
 }
@@ -971,7 +972,7 @@ func (c *flaggedRowCache) seedFromDisk(rows []FlaggedRow, readAt time.Time) {
 	// DeferredRead stay false: the first tick after a start falls back to the
 	// source for those two, exactly as it did before the snapshot existed. Only
 	// the steady-state tick is served from one download.
-	c.snap = FlaggedRowSnapshot{Rows: rows}
+	c.snap = FlaggedRowSnapshot{Rows: rows, ReadAt: readAt}
 	c.persistedAt, c.fromDisk, c.set, c.rowsAt = readAt, true, true, readAt
 }
 
@@ -1322,6 +1323,7 @@ func (t *FlaggedTick) Tick(ctx context.Context) (FlaggedTickResult, error) {
 	if err != nil {
 		return FlaggedTickResult{}, err
 	}
+	snap.ReadAt = t.now()
 	return t.tickFromRowsWith(ctx, snap, true), nil
 }
 
@@ -1733,7 +1735,13 @@ func (t *FlaggedTick) tickFromRowsWith(
 			result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
 		}
 	} else {
-		t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+		// The carried page is used only while the served row set is within the
+		// served-set bound: a persisted set or a stale read after predicate failures
+		// is older than that, and its page must be read fresh so a page change since
+		// the read still reaches the open refusals.
+		pageFresh := !snap.ReadAt.IsZero() &&
+			now.Sub(snap.ReadAt) <= servedSetMaxAge(t.intervalOrDefault())
+		t.openPending(ctx, pending, pendingRetry, ended, now, pageFresh, &result)
 	}
 	// Publish the per-row verdicts now that the whole pass has run, so the
 	// read-only route answers from them instead of re-running the gate.
@@ -1752,6 +1760,7 @@ func (t *FlaggedTick) openPending(
 	retry []bool,
 	ended map[string]time.Time,
 	now time.Time,
+	pageFresh bool,
 	result *FlaggedTickResult,
 ) {
 	if len(pending) == 0 {
@@ -1779,7 +1788,7 @@ func (t *FlaggedTick) openPending(
 			t.recordOpenFailure(row, "spawn failed", openFailOnceMessage, result)
 			continue
 		}
-		batch = append(batch, openRowFor(row))
+		batch = append(batch, openRowFor(row, pageFresh))
 		batchIdx = append(batchIdx, i)
 	}
 	if len(batch) == 0 {
