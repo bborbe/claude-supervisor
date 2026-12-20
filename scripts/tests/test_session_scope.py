@@ -467,6 +467,34 @@ class GoalsDeclarationShapes(unittest.TestCase):
         finally:
             vault.close()
 
+    def test_load_reads_every_task_page_in_one_batch_call(self):
+        """One `--batch` call, not a process per task page — the walk spans tens of thousands."""
+        vault = Vault()
+        try:
+            vault.goal(
+                "Some Goal",
+                "claude_session_id: 12341234-1234-4123-8123-123412341234\n",
+                ["Manager Task", "Other Task", "Third Task"],
+            )
+            vault.task("Manager Task", f"claude_session_id: {ME}\ngoals:\n    - Some Goal\n")
+            vault.task("Other Task", "goals:\n    - Some Goal\n")
+            vault.task("Third Task", "goals:\n    - Some Goal\n")
+            real_run = ss.subprocess.run
+            calls = []
+
+            def counting_run(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and "goals-declaration" in cmd:
+                    calls.append(list(cmd))
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.object(ss.subprocess, "run", side_effect=counting_run):
+                scope = ss.load(ME, [vault.root])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("--batch", calls[0])
+            self.assertEqual(scope.self_goals, ["Some Goal"])
+        finally:
+            vault.close()
+
 
 class Unresolved(unittest.TestCase):
     """A scope that cannot be read must exclude NOTHING — never "nothing is mine"."""

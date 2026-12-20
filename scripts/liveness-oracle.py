@@ -1702,7 +1702,7 @@ def _list_payload(identity, live_rows):
                 "pid": ident.get("pid"),
                 "status": ident.get("status", ""),
                 "name": ident.get("name", ""),
-                "formerNames": ident.get("formerNames", []),
+                "formerNames": ident.get("formerNames") or [],
                 "cwd": ident.get("cwd", ""),
                 "nameSource": ident.get("nameSource", ""),
                 "alive": True,

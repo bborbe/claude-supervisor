@@ -276,6 +276,37 @@ class _GoGoalsDeclaration:
         except (OSError, ValueError, subprocess.SubprocessError):
             return []
 
+    def goal_names_batch(self, fronts):
+        """`goal_names()` for many frontmatter blocks in ONE `--batch` call, order-preserving.
+
+        ⚠️ `load()` walks every task page; a process per page would spawn tens of thousands
+        of interpreters on the live gate-answer path. The Go verb's `--batch` stream answers
+        them in one process, one JSON result per request line.
+        """
+        if not fronts:
+            return []
+        request = "".join(
+            json.dumps({"frontmatter": front or ""}) + "\n" for front in fronts)
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "goals-declaration", "--batch"],
+                input=request, capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                return [[] for _ in fronts]
+            lines = (proc.stdout or "").splitlines()
+            out = []
+            for index in range(len(fronts)):
+                try:
+                    payload = json.loads(lines[index]) if index < len(lines) else {}
+                except ValueError:
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                out.append([str(name) for name in (payload.get("goals") or [])])
+            return out
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return [[] for _ in fronts]
+
 
 def _goals_declaration():
     """The shared `goals:` reader — `claude-wrapper goals-declaration`.
@@ -302,6 +333,11 @@ def _goals(front):
     which is the shape a previous regex here regressed on.
     """
     return _goals_declaration().goal_names(front)
+
+
+def _goals_batch(fronts):
+    """`_goals()` for many frontmatter blocks in one `claude-wrapper` process."""
+    return _goals_declaration().goal_names_batch(fronts)
 
 
 def _task_links(text):
@@ -876,12 +912,12 @@ def load(self_id, vault_paths=None, ownership=None):
         if all(other.title != entry.title for other in bucket):
             bucket.append(entry)
 
-    for path, text in task_pages:
-        front = _frontmatter(text)
+    task_fronts = [_frontmatter(text) for _, text in task_pages]
+    declared_batch = _goals_batch(task_fronts)
+    for (path, _text), front, declared in zip(task_pages, task_fronts, declared_batch):
         if not front:
             continue
         title = os.path.splitext(os.path.basename(path))[0]
-        declared = _goals(front)
         entry = Entry(title, "task", declared, os.path.dirname(os.path.dirname(path)))
         for goal in declared:
             declaring.setdefault(goal, set()).add(title)
