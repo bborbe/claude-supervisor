@@ -54,6 +54,11 @@ var stopProbeExec = func(
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(cmdCtx, name, args...).Output()
+	if cmdCtx.Err() != nil {
+		// A deadline or cancel kill is not an answer: the Python original treats
+		// TimeoutExpired as a failed read (None), never as empty output.
+		return "", 0, false
+	}
 	if err == nil {
 		return string(out), 0, true
 	}

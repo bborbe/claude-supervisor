@@ -872,7 +872,7 @@ class TestCliRefusals(unittest.TestCase):
         self.store_panes = {"panes": [
             {"pane_id": 238, "tab_id": 1, "window_id": 0, "title": "", "tty_name": "/dev/ttys042"}
         ]}
-        self._shim("ps", 'echo "%d ttys042"' % pid)
+        self._shim("ps", 'echo "%d 1 ttys042 claude"' % pid)
         done = self._run(bin_dir=bin_dir, home=home)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(

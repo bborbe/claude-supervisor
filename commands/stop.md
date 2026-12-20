@@ -7,6 +7,7 @@ allowed-tools:
   - TaskStop
   - Bash(python3:*)
   - Bash(vault-cli:*)
+  - Bash(claude-wrapper:*)
   - Bash(find:*)
 argument-hint: "[<topic|goal|task name>] [--task|--goal|--topic] [--vault <name>]"
 ---

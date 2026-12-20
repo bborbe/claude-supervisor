@@ -51,6 +51,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
@@ -111,6 +112,9 @@ type Config struct {
 	PIDTTYs func(ctx context.Context) (map[int]string, bool)
 	// PaneTitles overrides the pane list route probe, for tests.
 	PaneTitles func(ctx context.Context) (map[string]int, bool)
+	// Dtach overrides the dtach probe, for tests. It returns {claude pid: dtach
+	// socket} and {dtach socket: pane tty name}, and whether the read ran.
+	Dtach func(ctx context.Context) (map[int]string, map[string]string, bool)
 }
 
 // Counts returns the colour histogram over rows.
@@ -148,11 +152,13 @@ func PanedCount(rows []Row) int {
 func Read(ctx context.Context, cfg Config, sessionPrefix string) Census {
 	ttys, ttysOK := probePIDTTYs(ctx, cfg)
 	panes, panesOK := probePaneTitles(ctx, cfg)
+	dtachSocketByPID, dtachTTYBySocket, dtachOK := probeDtach(ctx, cfg)
 	// Both halves of pid → tty → pane must have been read. A failed `ps` leaves the
 	// tty map unknown, which makes every row's pane unknown too — so the pane count
 	// is not a measurement, and reporting one would be the same false zero the pane
-	// half was fixed for.
-	census := Census{PanesRead: panesOK && ttysOK}
+	// half was fixed for. The dtach probe is part of the same `ps` read: a failed
+	// dtach read would leave every dtach-wrapped session looking headless.
+	census := Census{PanesRead: panesOK && ttysOK && dtachOK}
 	for _, rec := range readRegistry(cfg.SessionsDir) {
 		if sessionPrefix != "" && !strings.HasPrefix(rec.SessionID, sessionPrefix) {
 			continue
@@ -177,6 +183,19 @@ func Read(ctx context.Context, cfg Config, sessionPrefix string) Census {
 			if tty, ok := ttys[*rec.PID]; ok {
 				if pane, ok := panes[tty]; ok {
 					row.Pane = &pane
+				}
+			}
+		}
+		// dtach fallback: a dtach-wrapped claude's tty is the dtach server's pty,
+		// not the pane tty, so the tty join misses it. The socket is the join key —
+		// claude pid → parent dtach server argv → socket; socket → the pane whose
+		// tty hosts the dtach attach client.
+		if row.Pane == nil && rec.PID != nil {
+			if socket, ok := dtachSocketByPID[*rec.PID]; ok {
+				if tty, ok := dtachTTYBySocket[socket]; ok {
+					if pane, ok := panes[tty]; ok {
+						row.Pane = &pane
+					}
 				}
 			}
 		}
@@ -407,6 +426,45 @@ func parsePSTtys(out []byte) map[int]string {
 		ttys[pid] = tty
 	}
 	return ttys
+}
+
+// probeDtach returns the dtach half of the join: {claude pid: dtach socket} and
+// {dtach socket: pane tty name}, and whether the read ran.
+//
+// ⚠️ false, never an empty pair, for a failed query: a failed `ps` cannot prove a
+// session is not dtach-wrapped any more than it can prove it is, so no caller may
+// read it as "no dtach sessions". An empty pair is reserved for a `ps` that
+// answered with no dtach process — a real empty answer.
+func probeDtach(
+	ctx context.Context,
+	cfg Config,
+) (map[int]string, map[string]string, bool) {
+	if cfg.Dtach != nil {
+		return cfg.Dtach(ctx)
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	snap, err := pkg.ReadDtachSnapshot(timeoutCtx)
+	if err != nil {
+		return nil, nil, false
+	}
+	ttyBySocket := map[string]string{}
+	for _, proc := range snap {
+		socket := pkg.ParseDtachSocket(proc.Args)
+		if socket == "" || proc.TTY == "" || proc.TTY == "??" {
+			continue
+		}
+		if _, ok := ttyBySocket[socket]; !ok {
+			ttyBySocket[socket] = "/dev/" + proc.TTY
+		}
+	}
+	socketByPID := map[int]string{}
+	for _, proc := range snap {
+		if socket := snap.SocketForPID(proc.PID); socket != "" {
+			socketByPID[proc.PID] = socket
+		}
+	}
+	return socketByPID, ttyBySocket, true
 }
 
 // probePaneTitles returns tty_name → pane id for every pane the wrapper reports, and
