@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/goalclosureread"
 )
 
 // Criterion is one open criterion's entry: label, evidence rating, quoted value.
@@ -25,17 +27,17 @@ type Criterion struct {
 	Value  string `json:"value,omitempty"`
 }
 
-// ProbeInvalid names an open criterion whose probe could not run, with the
-// probe's own error quoted.
+// ProbeInvalid names an open criterion whose probe could not run.
 type ProbeInvalid struct {
 	ID    string `json:"id"`
 	Error string `json:"error"`
 }
 
 var (
-	boxLine      = regexp.MustCompile(`^\s*[-*]\s*\[([ xX/])\]\s*(.+?)\s*$`)
+	// boxLine mirrors goalclosureread's boxPattern: only `x`/`X` closes a box.
+	boxLine      = regexp.MustCompile(`^[ \t]*[-*+][ \t]*\[(.)\][ \t]*(.*)$`)
 	criterionID  = regexp.MustCompile(`^((?:SC|DoD)\d+)\b`)
-	checkboxLead = regexp.MustCompile(`^\s*[-*]\s*\[[ xX/]\]\s*`)
+	checkboxLead = regexp.MustCompile(`^\s*[-*+]\s*\[(.)\]\s*`)
 )
 
 // openBox is one open closure box of a goal page.
@@ -56,7 +58,10 @@ const minPrefixRunes = 15
 // BuildCriteria maps every open closure box to its coverage row's evidence
 // rating and quoted value; a box with no row is an incomplete-coverage error.
 func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criterion, error) {
-	boxes := openBoxes(goalPage)
+	boxes, err := openBoxes(ctx, goalPage)
+	if err != nil {
+		return nil, err
+	}
 	if len(boxes) == 0 {
 		return nil, nil
 	}
@@ -81,8 +86,8 @@ func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criter
 	return criteria, nil
 }
 
-// matchRows pairs each box with one consumed coverage row: token or exact label
-// match first across every box, then a long-enough prefix fallback.
+// matchRows pairs each box with one consumed row: token or exact label match
+// first across every box, then a long-enough prefix fallback.
 func matchRows(boxes []openBox, rows []coverageRow) []int {
 	matches := make([]int, len(boxes))
 	for i := range matches {
@@ -112,35 +117,46 @@ type sectionBox struct {
 	position int
 }
 
-// openBoxes returns the open boxes (`[ ]` or `[/]`) of the two closure
-// sections, in page order, labelled SCn / DoDn.
-func openBoxes(page string) []openBox {
+// openBoxes returns the open boxes of the two closure sections, labelled SCn /
+// DoDn. Fences are stripped via goalclosureread; a missing or empty section is
+// an error — an unmeasurable page is never "no open criteria".
+func openBoxes(ctx context.Context, page string) ([]openBox, error) {
+	stripped, ok := goalclosureread.StripFences(goalclosureread.Normalise(page))
+	if !ok {
+		return nil, errors.Errorf(ctx, "goal page has an unclosed code fence")
+	}
 	var boxes []openBox
 	for _, section := range []struct{ heading, prefix string }{
 		{"# Success Criteria", "SC"},
 		{"# Definition of Done", "DoD"},
 	} {
-		for _, candidate := range sectionBoxes(page, section.heading) {
-			if !candidate.open {
-				continue
+		candidates, found := sectionBoxes(stripped, section.heading)
+		if !found {
+			return nil, errors.Errorf(ctx, "goal page has no %s section", section.heading)
+		}
+		if len(candidates) == 0 {
+			return nil, errors.Errorf(ctx, "%s carries no closure box", section.heading)
+		}
+		for _, candidate := range candidates {
+			if candidate.open {
+				boxes = append(boxes, openBox{
+					id:    boxID(candidate.label, section.prefix, candidate.position),
+					label: candidate.label,
+				})
 			}
-			boxes = append(boxes, openBox{
-				id:    boxID(candidate.label, section.prefix, candidate.position),
-				label: candidate.label,
-			})
 		}
 	}
-	return boxes
+	return boxes, nil
 }
 
-// sectionBoxes returns every closure checkbox under one heading with its
-// position among all boxes of that section — closed boxes included.
-func sectionBoxes(page, heading string) []sectionBox {
+// sectionBoxes returns every closure box under one heading, with its position.
+func sectionBoxes(page, heading string) ([]sectionBox, bool) {
 	var boxes []sectionBox
-	inSection := false
+	inSection, found := false, false
 	for _, line := range strings.Split(page, "\n") {
 		if strings.HasPrefix(line, "# ") {
 			inSection = strings.TrimSpace(line) == heading
+			found = found || inSection
 			continue
 		}
 		if !inSection {
@@ -151,16 +167,14 @@ func sectionBoxes(page, heading string) []sectionBox {
 			continue
 		}
 		boxes = append(boxes, sectionBox{
-			label:    strings.TrimSpace(match[2]),
-			open:     match[1] == " " || match[1] == "/",
+			label: strings.TrimSpace(match[2]), open: match[1] != "x" && match[1] != "X",
 			position: len(boxes) + 1,
 		})
 	}
-	return boxes
+	return boxes, found
 }
 
-// boxID uses the box's own SCn / DoDn label when it carries one, else its
-// position within its section.
+// boxID uses the box's own SCn / DoDn label, else its position in the section.
 func boxID(label, prefix string, position int) string {
 	trimmed := strings.TrimLeft(strings.TrimSpace(label), "*` ")
 	if match := criterionID.FindStringSubmatch(trimmed); match != nil {
@@ -169,8 +183,8 @@ func boxID(label, prefix string, position int) string {
 	return fmt.Sprintf("%s%d", prefix, position)
 }
 
-// parseRows parses the coverage rows (`box | driving | evidence | proposal`);
-// the evidence cell joins the middle cells so a ` | ` in a command survives.
+// parseRows parses `box | driving | evidence | proposal`; evidence joins the
+// middle cells so a ` | ` in a command survives.
 func parseRows(text string) []coverageRow {
 	var rows []coverageRow
 	for _, line := range strings.Split(text, "\n") {
@@ -188,9 +202,8 @@ func parseRows(text string) []coverageRow {
 	return rows
 }
 
-// matchRow finds one unused coverage row for one open box: by its SCn/DoDn
-// token or exact normalized label, or — when prefix is true — by a normalized
-// prefix at least minPrefixRunes long on both sides.
+// matchRow finds one unused row: token or exact label, or with prefix=true a
+// normalized prefix at least minPrefixRunes long on both sides.
 func matchRow(box openBox, rows []coverageRow, used []bool, prefix bool) (int, bool) {
 	for i, row := range rows {
 		if used[i] {
@@ -227,8 +240,7 @@ func normalizeSpace(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
 
-// parseEvidence reads the evidence cell: `measured(<value>)`,
-// `probe-invalid(<error>)`, `asserted` or `none`.
+// parseEvidence reads `measured(<value>)`, `probe-invalid(<error>)`, `asserted`, `none`.
 func parseEvidence(cell string) (Rating, string, bool) {
 	trimmed := strings.TrimSpace(strings.Trim(cell, "`"))
 	lower := strings.ToLower(trimmed)

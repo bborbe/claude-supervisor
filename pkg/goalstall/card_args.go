@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// runCardMode parses `goal-stall card` and posts (or reports) the one card.
 func runCardMode(
 	ctx context.Context,
 	argv []string,
@@ -34,7 +33,6 @@ func runCardMode(
 	return runCard(ctx, opts, now().UTC(), out, errOut)
 }
 
-// parseCardArgs parses the card-mode flags. ok=false carries the exit code.
 func parseCardArgs(argv []string, out, errOut io.Writer) (cardOptions, int, bool) {
 	var opts cardOptions
 	for i := 0; i < len(argv); i++ {

@@ -22,7 +22,6 @@ const usageLine = `usage: claude-wrapper goal-stall --goal-file PATH --coverage 
                           [--context TEXT] [--option TEXT]... [--recommend TEXT]
                           [--producer-id ID] [--store-url URL] [--json]`
 
-// recordFlags is the parsed `goal-stall` record invocation.
 type recordFlags struct {
 	goalFile        string
 	subject         string
@@ -162,7 +161,6 @@ func printVerdict(out io.Writer, verdict Verdict, asJSON bool) {
 	fmt.Fprintln(out, string(body))
 }
 
-// parseRecordArgs parses the record-mode flags. ok=false carries the exit code.
 func parseRecordArgs(argv []string, out, errOut io.Writer) (recordFlags, int, bool) {
 	flags := recordFlags{unchangedRounds: DefaultUnchangedRounds}
 	for i := 0; i < len(argv); i++ {

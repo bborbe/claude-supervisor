@@ -20,7 +20,6 @@ func DedupKey(subject, criterion string) string {
 	return "goal-recheck-" + slugOrHash(subject) + "-" + slugOrHash(criterion)
 }
 
-// cardOptions is the parsed `goal-stall card` invocation.
 type cardOptions struct {
 	subject    string
 	criterion  string

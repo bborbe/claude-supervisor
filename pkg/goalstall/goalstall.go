@@ -18,7 +18,6 @@ import (
 	"strings"
 )
 
-// Exit codes.
 const (
 	ExitOK      = 0
 	ExitError   = 1
@@ -26,7 +25,6 @@ const (
 	ExitTrigger = 10
 )
 
-// Defaults and environment variables.
 const (
 	DefaultUnchangedRounds = 3
 	DefaultStateDir        = "~/.claude/state/goal-stall"
@@ -38,7 +36,6 @@ const (
 // Rating is one open criterion's evidence rating.
 type Rating string
 
-// Evidence ratings.
 const (
 	RatingMeasured     Rating = "measured"
 	RatingAsserted     Rating = "asserted"
