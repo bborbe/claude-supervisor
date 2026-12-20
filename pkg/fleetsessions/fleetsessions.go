@@ -158,14 +158,6 @@ func HumanAge(seconds float64) string {
 	}
 }
 
-// vnodeTypeReg and vnodeTypeDir are the enum vtype values the kernel reports
-// for a regular file and a directory (used by the darwin bulk scan and the
-// per-entry fallback alike).
-const (
-	vnodeTypeReg uint32 = 1
-	vnodeTypeDir uint32 = 2
-)
-
 // pageFile is one candidate page the walk reads.
 type pageFile struct {
 	path    string
@@ -212,7 +204,7 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 			if !isDir(dir) {
 				continue
 			}
-			out = append(out, listPageDir(dir)...)
+			out = append(out, listPageDir(ctx, dir)...)
 		}
 	}
 	return out
@@ -222,13 +214,16 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 // and modification time. A directory named like a page is skipped, and a
 // symlinked page is resolved with os.Stat so a changed target moves the
 // fingerprint.
-func listPageDir(dir string) []pageFile {
-	entries, err := scanPageDirEntries(dir)
+func listPageDir(ctx context.Context, dir string) []pageFile {
+	entries, err := scanPageDirEntries(ctx, dir)
 	if err != nil {
 		return nil
 	}
 	files := make([]pageFile, 0, len(entries))
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return files
+		}
 		if entry.objType == vnodeTypeDir || filepath.Ext(entry.name) != ".md" {
 			continue
 		}
@@ -262,8 +257,8 @@ func listPageDir(dir string) []pageFile {
 // getattrlistbulk (one syscall per buffer instead of one stat per file);
 // elsewhere, or on any bulk failure, it falls back to os.ReadDir plus a stat
 // per entry. Entries are returned sorted by name.
-func scanPageDirEntries(dir string) ([]dirEntryInfo, error) {
-	entries, err := bulkListPageDir(dir)
+func scanPageDirEntries(ctx context.Context, dir string) ([]dirEntryInfo, error) {
+	entries, err := bulkListPageDir(ctx, dir)
 	if err == nil {
 		return entries, nil
 	}
@@ -273,6 +268,9 @@ func scanPageDirEntries(dir string) ([]dirEntryInfo, error) {
 	}
 	entries = make([]dirEntryInfo, 0, len(dirEntries))
 	for _, entry := range dirEntries {
+		if ctx.Err() != nil {
+			return entries, nil
+		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
