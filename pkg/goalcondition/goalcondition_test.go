@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -202,6 +204,127 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(utf8.RuneCountInString(condition)).NotTo(gomega.Equal(len(condition)))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring(
 			"chars=" + strconv.Itoa(utf8.RuneCountInString(condition))))
+	})
+})
+
+var _ = ginkgo.Describe("disk probe", func() {
+	ginkgo.It("emits a scoped box probe naming the gating sections, not a whole-file grep", func() {
+		e, out, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})).To(gomega.Equal(0))
+		condition := out.String()
+		gomega.Expect(condition).To(gomega.ContainSubstring("Success Criteria|Definition of Done|Completion Gate"))
+		gomega.Expect(condition).To(gomega.ContainSubstring("# Success Criteria"))
+		gomega.Expect(condition).To(gomega.ContainSubstring("# Definition of Done"))
+		gomega.Expect(condition).To(gomega.ContainSubstring("# Completion Gate"))
+		gomega.Expect(condition).NotTo(gomega.ContainSubstring("grep -cE"))
+		// The shipped approval policy refuses `awk` (system() runs a shell), so the
+		// probe must use an allowlisted command — jq is on the list, awk is not.
+		gomega.Expect(condition).To(gomega.ContainSubstring("`jq -Rs "))
+		gomega.Expect(condition).NotTo(gomega.ContainSubstring("awk "))
+	})
+
+	ginkgo.It("the emitted probe returns 0 on open tracking rows and 1 on an open gating box", func() {
+		fixtures := []struct {
+			name string
+			body string
+			want string
+		}{
+			{
+				name: "fixture A: open # Tasks and # Progress rows, gating boxes ticked",
+				body: "---\nstatus: completed\nphase: done\n---\n\n" +
+					"# Success Criteria\n\n- [x] SC1: done\n\n" +
+					"# Definition of Done\n\n- [x] dod\n\n" +
+					"# Tasks\n\n- [ ] open task row\n\n" +
+					"# Progress\n\n- [ ] open progress row\n",
+				want: "0",
+			},
+			{
+				name: "fixture B: one open Success Criteria box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [ ] SC1: open\n\n" +
+					"# Definition of Done\n\n- [x] dod\n",
+				want: "1",
+			},
+			{
+				name: "fixture T: one open Completion Gate box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [x] sc\n\n" +
+					"# Completion Gate\n\n- [ ] gate open\n\n" +
+					"# Tasks\n\n- [ ] open task row\n",
+				want: "1",
+			},
+			{
+				name: "fixture C: one open Definition of Done box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [x] sc\n\n" +
+					"# Definition of Done\n\n- [ ] dod open\n",
+				want: "1",
+			},
+			{
+				name: "fixture D: one in-progress Success Criteria box",
+				body: "---\nstatus: in_progress\nphase: execution\n---\n\n" +
+					"# Success Criteria\n\n- [/] SC1: in progress\n\n" +
+					"# Definition of Done\n\n- [x] dod\n",
+				want: "1",
+			},
+			{
+				name: "fixture A with CRLF line endings",
+				body: "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n" +
+					"# Success Criteria\r\n\r\n- [x] SC1: done\r\n\r\n" +
+					"# Definition of Done\r\n\r\n- [x] dod\r\n\r\n" +
+					"# Tasks\r\n\r\n- [ ] open task row\r\n\r\n" +
+					"# Progress\r\n\r\n- [ ] open progress row\r\n",
+				want: "0",
+			},
+			{
+				name: "fixture B with CRLF line endings",
+				body: "---\r\nstatus: in_progress\r\nphase: execution\r\n---\r\n\r\n" +
+					"# Success Criteria\r\n\r\n- [ ] SC1: open\r\n\r\n" +
+					"# Definition of Done\r\n\r\n- [x] dod\r\n",
+				want: "1",
+			},
+		}
+		for _, fixture := range fixtures {
+			e, out, _ := emitter()
+			gomega.Expect(e.Run([]string{"--file", taskFile(fixture.body), "--vault", "v"})).
+				To(gomega.Equal(0), fixture.name)
+			match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
+			gomega.Expect(match).NotTo(gomega.BeNil(), fixture.name)
+			output, err := exec.Command("sh", "-c", match[1]).CombinedOutput()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(), fixture.name)
+			gomega.Expect(strings.TrimSpace(string(output))).To(gomega.Equal(fixture.want), fixture.name)
+		}
+	})
+
+	ginkgo.It("falls back to the whole-file count when the page has no gating heading", func() {
+		pathA := taskFile(twoCriteria)
+		e, out, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", pathA, "--vault", "v"})).To(gomega.Equal(0))
+		match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
+		gomega.Expect(match).NotTo(gomega.BeNil())
+		pathM := filepath.Join(ginkgo.GinkgoT().TempDir(), "M.md")
+		body := "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n"
+		gomega.Expect(os.WriteFile(pathM, []byte(body), 0o644)).To(gomega.Succeed())
+		cmd := strings.Replace(match[1], pathA, pathM, 1)
+		output, err := exec.Command("sh", "-c", cmd).CombinedOutput()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), string(output))
+		gomega.Expect(strings.TrimSpace(string(output))).To(gomega.Equal("1"))
+	})
+
+	ginkgo.It("the emitted probe classifies as manager tier, never operator", func() {
+		e, out, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})).To(gomega.Equal(0))
+		match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
+		gomega.Expect(match).NotTo(gomega.BeNil())
+		cmd := exec.Command("python3", "../../scripts/permission-tier.py", "--tool", "Bash", "--input", "-")
+		cmd.Stdin = strings.NewReader(match[1])
+		output, err := cmd.CombinedOutput()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), string(output))
+		var verdict struct {
+			Tier string `json:"tier"`
+		}
+		gomega.Expect(json.Unmarshal(output, &verdict)).To(gomega.Succeed(), string(output))
+		gomega.Expect(verdict.Tier).NotTo(gomega.Equal("operator"), string(output))
 	})
 })
 
