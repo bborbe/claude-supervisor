@@ -26,6 +26,8 @@ const (
 	ArmColour Arm = "colour"
 
 	// RootName and ManagerColour are the Python's `ROOT_NAME` / `MANAGER_COLOUR`.
+	// ManagerColour is a goal/fleet manager's accent; a topic manager is pink and
+	// managerrule.IsManagerColour accepts both.
 	RootName      = "Fleet Manager"
 	ManagerColour = "orange"
 )
@@ -150,7 +152,7 @@ func ManagerArm(entry map[string]any, topics, goals map[string]string) Arm {
 	if kind, _ := ManagerSubject(name, topics, goals); kind != "" {
 		return ArmName
 	}
-	if strings.ToLower(strings.TrimSpace(lastColour(transcriptPath(entry)))) == ManagerColour {
+	if managerrule.IsManagerColour(lastColour(transcriptPath(entry))) {
 		return ArmColour
 	}
 	return ""

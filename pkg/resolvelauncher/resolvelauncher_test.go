@@ -294,6 +294,21 @@ var _ = Describe("vault-api rows", func() {
 		Expect(stderr.String()).To(BeEmpty())
 	})
 
+	It("gives a topic manager the pink chip and a goal manager orange", func() {
+		client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"topic": {{
+			Vault: "v", Path: "23 Topics/ManagerTopic.md", Title: "ManagerTopic",
+			SessionID: "t1", ManagerLauncher: "cc-custom",
+		}}}}
+		deps, vaultPath, scriptPath, stdout, stderr := tempVaultDeps(client)
+		Expect(os.MkdirAll(filepath.Join(vaultPath, "23 Topics"), 0o755)).To(Succeed())
+		customLauncher := filepath.Join(filepath.Dir(scriptPath), "cc-custom")
+		Expect(os.WriteFile(customLauncher, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		code := resolvelauncher.Main([]string{"t1", "--cwd", vaultPath}, deps)
+		Expect(code).To(Equal(0))
+		Expect(stdout.String()).To(Equal(customLauncher + "\tsubject\tmanager\tpink\n"))
+		Expect(stderr.String()).To(BeEmpty())
+	})
+
 	It("matches a session recorded under metrics_sessions", func() {
 		client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"task": {{
 			Vault: "v", Path: "25 Tasks/MetricsRow.md", Title: "MetricsRow",
