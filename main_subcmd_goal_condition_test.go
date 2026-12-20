@@ -135,7 +135,7 @@ var _ = ginkgo.Describe("goal-condition", func() {
 				name: "probe",
 				args: []string{
 					"--file", "Task.md", "--vault", "test-vault",
-					"--compact-at", "1", "--max-chars", "700",
+					"--compact-at", "1", "--max-chars", "1300",
 				},
 				form: "probe",
 			},
