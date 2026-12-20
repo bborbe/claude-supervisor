@@ -108,33 +108,32 @@ func sectionEnd(body string) int {
 	}
 }
 
-// GoalsOf is the goal names a task page's `goals:` declares, as a set.
-//
-// ⚠️ **The frontmatter slice stays HERE because it is this file's own concern:** `text` is
-// the WHOLE page, and a `goals:` line quoted inside a `# Progress` entry must never be read
-// as a declaration. The parsing itself is the shared module's.
-func GoalsOf(text string) map[string]bool {
-	frontmatter := ""
-	if strings.HasPrefix(text, "---") {
-		if at := strings.Index(text, "\n---"); at >= 0 {
-			frontmatter = text[:at]
-		}
-	}
-	out := map[string]bool{}
-	for _, name := range goalsdeclaration.GoalNames(frontmatter) {
-		out[name] = true
-	}
-	return out
+// TaskRow is one task page's tracked-set inputs as vault-api serves them: the
+// page's name and the raw `goals:` entries the list projection carries.
+type TaskRow struct {
+	// Name is the task page name — the file's base name without its `.md` suffix.
+	Name string
+	// Goals is the page's `goals:` list as vault-api serves it: each entry keeps
+	// its `[[wikilink]]` brackets when the page wrote one, or is a bare name.
+	Goals []string
+}
+
+// GoalNames normalises a task row's raw `goals:` entries to goal names through
+// the shared goalsdeclaration normaliser — wikilink brackets, alias/heading
+// splits, quote/list-marker stripping, YAML escapes and de-duplication stay in
+// one place so the row reader and the frontmatter reader cannot disagree.
+func GoalNames(entries []string) []string {
+	return goalsdeclaration.GoalNamesFromEntries(entries)
 }
 
 // TrackedDeps are the reads the tracked-set computation needs.
 type TrackedDeps struct {
 	// MembersOf reads a topic page's declared members.
 	MembersOf func(page string) ([]string, error)
-	// TaskFiles lists the task markdown paths, sorted.
-	TaskFiles func(dir string) []string
-	// ReadFile reads a task page.
-	ReadFile func(path string) (string, error)
+	// TaskRows returns the vault's task rows from the vault-api projection. An
+	// error is a failed read, never "no tasks" — the caller must not report an
+	// empty tracked set on an outage.
+	TaskRows func() ([]TaskRow, error)
 }
 
 // TrackedSet is the tasks a subject tracks, and the report lines.
@@ -143,8 +142,9 @@ type TrackedDeps struct {
 // names one of the members. Missing the second arm would silently shrink the tracked set for
 // every task that declares its goal rather than being listed on it.
 //
-// ⚠️ **The WHOLE file is read, not just its head**, because a long `metrics_sessions` block
-// can push `goals:` far down the page.
+// ⚠️ **Goals come from the vault-api row projection, never from the page text.** A
+// `goals:` line quoted inside a `# Progress` entry is body text, not a declaration,
+// and the index's typed `goals` field carries only the frontmatter declaration.
 func TrackedSet(
 	subject, branch, page string, cfg VaultConfig, deps TrackedDeps,
 ) ([]string, error) {
@@ -161,18 +161,18 @@ func TrackedSet(
 		memberSet[name] = true
 	}
 	tasksDir := filepath.Join(expandHome(cfg.Path), cfg.TasksDir)
+	rows, err := deps.TaskRows()
+	if err != nil {
+		return nil, err
+	}
 	var direct, viaGoals []string
-	for _, path := range deps.TaskFiles(tasksDir) {
-		name := strings.TrimSuffix(filepath.Base(path), ".md")
+	for _, row := range rows {
+		name := row.Name
 		if memberSet[name] {
 			direct = append(direct, name)
 			continue
 		}
-		text, err := deps.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		for goal := range GoalsOf(text) {
+		for _, goal := range GoalNames(row.Goals) {
 			if memberSet[goal] {
 				viaGoals = append(viaGoals, name)
 				break

@@ -19,7 +19,10 @@
 // One table, many readers. Neither instrument may re-type this list: a second
 // copy drifts silently and the two then disagree about the same card.
 //
-// Ported from `scripts/attention_operator_words.py`.
+// Ported from the former Python operator-word helper; this package is now the
+// only copy. The out-of-repo Personal-vault consumer
+// (`.claude/scripts/attention-placement.py`) already inlines its own copy of the
+// pattern and no longer loads the Python module.
 package operatorwords
 
 import "regexp"

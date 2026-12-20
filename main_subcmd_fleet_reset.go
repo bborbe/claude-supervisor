@@ -5,11 +5,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/bborbe/errors"
+	"github.com/golang/glog"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetreset"
 )
 
@@ -75,13 +83,14 @@ func fleetResetDeps(pattern *regexp.Regexp) fleetreset.MainDeps {
 		},
 		Kill0: killZero,
 	}
+	vaultAPI := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	return fleetreset.MainDeps{
 		Stores: fleetreset.NewStores,
 		Lock: func(stores fleetreset.Stores, dryRun bool) (func(), error) {
 			return fleetreset.Lock(fleetreset.LockDeps{Acquire: acquireLock}, stores.Lock, dryRun)
 		},
-		TaskDirs: func(explicit []string) []string {
-			return fleetreset.TaskDirs(explicit, fleetreset.TaskDirDeps{
+		TaskVaults: func(explicit []string) []fleetreset.VaultRef {
+			return fleetreset.TaskVaults(explicit, fleetreset.TaskDirDeps{
 				Override: os.Getenv("SUPERVISOR_VAULT_CONFIG"),
 				Run: func(args []string) (string, int, error) {
 					return runVaultCLI(args)
@@ -129,11 +138,41 @@ func fleetResetDeps(pattern *regexp.Regexp) fleetreset.MainDeps {
 			state.Snapshot(ids)
 			return state
 		},
-		Strip: func(dirs []string, dryRun bool, state *fleetreset.LinkState) (int, int, int, error) {
-			return fleetreset.StripTaskLinks(dirs, dryRun, state)
+		Sessions: func(ctx context.Context, vaults []fleetreset.VaultRef) ([]string, error) {
+			return fleetreset.AllSessionIDs(ctx, vaultAPI, vaults)
+		},
+		Strip: func(ctx context.Context, vaults []fleetreset.VaultRef, dryRun bool, state *fleetreset.LinkState) (int, int, int, error) {
+			return fleetreset.StripTaskLinks(ctx, vaultAPI, vaults, dryRun, state, clearTaskField)
 		},
 		Out: os.Stdout,
 	}
+}
+
+// clearTaskField clears one frontmatter key on one task page through vault-cli.
+//
+// The strip's write half goes through vault-cli rather than rewriting the page
+// itself: the vault has one writer, and `task clear` removes the key and its
+// indented block while leaving every other line untouched.
+func clearTaskField(ctx context.Context, vault, taskName, key string) error {
+	start := time.Now()
+	// `--` terminates flag parsing, so a vault-controlled task name starting with
+	// `-` is a positional argument and never a flag to vault-cli.
+	output, err := exec.CommandContext(
+		ctx, "vault-cli", "--vault", vault, "task", "clear", "--", taskName, key,
+	).CombinedOutput()
+	if err != nil {
+		glog.Warningf(
+			"exec vault-cli task clear vault=%q task=%q key=%q elapsed_ms=%d err=%v",
+			vault, taskName, key, time.Since(start).Milliseconds(), err,
+		)
+		return errors.Wrapf(ctx, err, "vault-cli task clear %q %q on vault %q: %s",
+			taskName, key, vault, strings.TrimSpace(string(output)))
+	}
+	glog.Infof(
+		"exec vault-cli task clear vault=%q task=%q key=%q elapsed_ms=%d",
+		vault, taskName, key, time.Since(start).Milliseconds(),
+	)
+	return nil
 }
 
 // fleetResetPattern is SUPERVISOR_FLEET_RESET_PROC_PATTERN, defaulting to `claude`.

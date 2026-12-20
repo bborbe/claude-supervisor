@@ -7,9 +7,6 @@ package pkg
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -37,13 +34,6 @@ import (
 // port has no caller for that path; adding it would be an untested branch with
 // no consumer. `manager-receipt` keeps its own contract for the round.
 
-// topicKeepaliveDirs are the default subject directories, per tier. A vault may
-// rename them; the caller passes Dir when it knows better.
-var topicKeepaliveDirs = map[string]string{
-	"goal":  "24 Goals",
-	"topic": "23 Topics",
-}
-
 // SessionLivenessProbe answers `liveness-oracle.py --check <id>`'s verdict:
 // LIVE / ABSENT / UNKNOWN / AMBIGUOUS / MALFORMED. An error means the probe could
 // not answer, which the decider reads as UNKNOWN — never death.
@@ -65,6 +55,57 @@ type LoopStateProbe func(
 // answer that licenses an open, so a probe that failed must be undecidable rather
 // than empty. An unreadable roster reads as `cannot-tell` and opens nothing.
 type LiveSessionNamesProbe func(ctx context.Context) (names []string, readable bool, err error)
+
+// TopicKeepaliveRowProbe reads the subject page's typed vault-api row — the
+// page's recorded `claude_session_id` and its operator flag.
+//
+// found=false with a detail line is the "no page resolves" answer, which the
+// decider turns into `cannot-tell` with that detail. An error is an index
+// outage, which the decider also folds to `cannot-tell`: an outage must never
+// read as "no session recorded" (which opens a manager) nor as an absent session
+// (which resumes one).
+type TopicKeepaliveRowProbe func(
+	ctx context.Context,
+) (row VaultAPIRow, found bool, detail string, err error)
+
+// NewTopicKeepaliveVaultAPIRowProbe builds the row probe over the vault-api list
+// projection: the vault is resolved from vaultPath, and the row is the one whose
+// title equals the subject (case-insensitively) in the branch's kind.
+func NewTopicKeepaliveVaultAPIRowProbe(
+	client VaultRowFileLister,
+	lister VaultLister,
+	vaultPath, subject, branch string,
+) TopicKeepaliveRowProbe {
+	kind := branch
+	if kind != "goal" && kind != "topic" {
+		kind = "topic"
+	}
+	requested := "no goal page at " + subject
+	return func(ctx context.Context) (VaultAPIRow, bool, string, error) {
+		if client == nil || lister == nil {
+			return VaultAPIRow{}, false, "", ErrVaultAPIUnavailable
+		}
+		vault, err := VaultForPath(ctx, lister, vaultPath)
+		if err != nil {
+			return VaultAPIRow{}, false, "", err
+		}
+		vaultName := vaultNameForSource(vault)
+		if vaultName == "" {
+			return VaultAPIRow{}, false, requested, nil
+		}
+		rows, err := client.ListVaultFields(ctx, kind, vaultName, nil)
+		if err != nil {
+			return VaultAPIRow{}, false, "", err
+		}
+		want := strings.TrimSpace(subject)
+		for _, row := range rows {
+			if strings.EqualFold(strings.TrimSpace(row.Title), want) {
+				return row, true, "", nil
+			}
+		}
+		return VaultAPIRow{}, false, requested, nil
+	}
+}
 
 // TopicKeepaliveDecision is the verdict token on the first line of the script's
 // stdout, the detail line after it, and the session the page records.
@@ -89,14 +130,16 @@ type TopicKeepaliveDecider struct {
 	Subject string
 	// Branch is the tier: `goal` or `topic`.
 	Branch string
-	// Dir overrides the subject directory. Empty means topicKeepaliveDirs[Branch].
-	Dir string
 	// Session, Loop and Names are the probes. Session and Loop are required; Names
 	// is required for the no-session-id branch, where an absent probe reads as an
 	// unreadable roster and therefore cannot-tell.
 	Session SessionLivenessProbe
 	Loop    LoopStateProbe
 	Names   LiveSessionNamesProbe
+	// Row reads the subject's typed vault-api row (its recorded session id and
+	// operator flag). nil answers cannot-tell — the decider never reads the page
+	// off disk.
+	Row TopicKeepaliveRowProbe
 	// Store is the resume ledger, claim and marker. Nil builds the default.
 	Store *TopicKeepaliveStore
 }
@@ -129,12 +172,15 @@ func (d *TopicKeepaliveDecider) Decide(ctx context.Context) (TopicKeepaliveDecis
 		return TopicKeepaliveDecision{}, errors.New(ctx, "topic keepalive needs both probes")
 	}
 	store := d.store()
-	block, detail := d.pageBlock()
-	if block == nil {
+	row, found, detail, rowErr := d.pageRow(ctx)
+	if rowErr != nil {
+		return TopicKeepaliveDecision{Verdict: "cannot-tell", Detail: rowErr.Error()}, nil
+	}
+	if !found {
 		return TopicKeepaliveDecision{Verdict: "cannot-tell", Detail: detail}, nil
 	}
 
-	sessionID := pageSessionID(string(block))
+	sessionID := strings.TrimSpace(row.SessionID)
 	loop, loopDetail := d.loopState(ctx)
 	session := SessionVerdictNone
 	if sessionID != "" {
@@ -150,7 +196,7 @@ func (d *TopicKeepaliveDecider) Decide(ctx context.Context) (TopicKeepaliveDecis
 	// cleared. This is a TRANSITION detector: an admitted flag writes a marker,
 	// and a later round that finds the page no longer admitted prints the
 	// stand-down. A subject never seen flagged is untouched.
-	flagged := FlagAdmits(string(block), "goal")
+	flagged := FlagAdmitsRow(row)
 	if verdict, decided := d.standDownDecision(ctx, store, sessionID, flagged); decided {
 		return verdict, nil
 	}
@@ -318,41 +364,13 @@ func (d *TopicKeepaliveDecider) store() *TopicKeepaliveStore {
 	return NewTopicKeepaliveStore(d.VaultPath, d.Subject, d.Branch)
 }
 
-// pageBlock returns the subject page's frontmatter block, or nil and the
-// `cannot-tell` detail when no page resolves.
-func (d *TopicKeepaliveDecider) pageBlock() ([]byte, string) {
-	dir := d.Dir
-	if dir == "" {
-		dir = topicKeepaliveDirs[d.Branch]
+// pageRow reads the subject page's typed vault-api row, or the `cannot-tell`
+// detail when no page resolves.
+func (d *TopicKeepaliveDecider) pageRow(ctx context.Context) (VaultAPIRow, bool, string, error) {
+	if d.Row == nil {
+		return VaultAPIRow{}, false, "no vault-api row probe wired", nil
 	}
-	// ⚠️ `Dir` may be ABSOLUTE. The keep-alive tick resolves a vault's folder
-	// through `resolve-folders.py`, which prints `filepath.Join(vaultRoot, folder)`,
-	// and hands that value straight through. Joining it again would nest it
-	// (`/vault/vault/23 Topics`), `os.ReadDir` would fail, and the verdict would be
-	// `cannot-tell` for a page that exists — the silent wrong answer this field
-	// exists to remove. A relative value keeps the original meaning, so both forms
-	// are accepted.
-	directory := dir
-	if !filepath.IsAbs(directory) {
-		directory = filepath.Join(d.VaultPath, dir)
-	}
-	requested := filepath.Join(directory, d.Subject+".md")
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return nil, "no goal page at " + requested
-	}
-	target := strings.ToLower(d.Subject) + ".md"
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) != target {
-			continue
-		}
-		raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
-		if readErr != nil {
-			return nil, "no goal page at " + requested
-		}
-		return []byte(topicFrontmatter(string(raw))), ""
-	}
-	return nil, "no goal page at " + requested
+	return d.Row(ctx)
 }
 
 // loopState reads the loop probe, folding a failed or unknown answer to
@@ -389,58 +407,6 @@ func (d *TopicKeepaliveDecider) sessionVerdict(ctx context.Context, sessionID st
 // decision builds a decision.
 func topicDecision(verdict, detail, sessionID string) TopicKeepaliveDecision {
 	return TopicKeepaliveDecision{Verdict: verdict, Detail: detail, SessionID: sessionID}
-}
-
-// topicFrontmatter is the block between the first two `---` lines, matching the
-// source's `frontmatter()` byte for byte.
-func topicFrontmatter(text string) string {
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	end := strings.Index(text[3:], "\n---")
-	if end == -1 {
-		return ""
-	}
-	return text[3 : 3+end]
-}
-
-// topicScalarPattern is one frontmatter scalar read.
-//
-// ⚠️ `[ \t]*`, never `\s*`: `\s` matches the newline, so an EMPTY value makes the
-// pattern swallow the line break and return the NEXT key's line as this key's
-// value. A page carrying `claude_session_id:` with no id would then read as
-// having one — and the decider would resume a session that does not exist
-// instead of reporting an open.
-var topicScalarPattern = regexp.MustCompile(`^([A-Za-z0-9_]+):[ \t]*(.*)$`)
-
-// topicScalar reads one frontmatter scalar with quotes stripped, or "".
-func topicScalar(block, key string) string {
-	for _, line := range strings.Split(block, "\n") {
-		match := topicScalarPattern.FindStringSubmatch(line)
-		if match == nil || match[1] != key {
-			continue
-		}
-		return strings.Trim(strings.TrimSpace(match[2]), `"'`)
-	}
-	return ""
-}
-
-// topicEmptySessionIDs is every spelling of "no id recorded".
-var topicEmptySessionIDs = []string{"", "[]", "null", "~"}
-
-// pageSessionID is the manager a goal or topic page records, or "" for every
-// spelling of "none recorded".
-//
-// ⚠️ Folded here, never in topicScalar: `defer_date: null` must keep reaching its
-// reader as the unreadable value that parks a row, not as "no defer".
-func pageSessionID(block string) string {
-	value := strings.TrimSpace(topicScalar(block, "claude_session_id"))
-	for _, empty := range topicEmptySessionIDs {
-		if strings.EqualFold(value, empty) {
-			return ""
-		}
-	}
-	return value
 }
 
 // liveNames reads the roster, folding a failed or absent probe to unreadable.
@@ -486,7 +452,7 @@ const truncationMinPrefix = 20
 // normalizeSessionName is a casefolded, decoration-stripped session label.
 //
 // A registry label carries the `⚙ ` status marker a page title does not, so a raw
-// equality test never matches. This mirrors `fleet-board.py`'s helper of the same
+// equality test never matches. This mirrors the Python board's helper of the same
 // name, so every name fallback agrees about what a name IS.
 func normalizeSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))

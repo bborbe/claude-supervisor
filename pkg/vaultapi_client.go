@@ -45,6 +45,16 @@ var ErrVaultAPIUnavailable = stderrors.New("vault-api unavailable")
 // tick instead.
 var ErrVaultAPIFilterUnsupported = stderrors.New("vault-api filter unsupported")
 
+// ErrVaultAPIUnknownField reports that vault-api refused a projection field it
+// does not serve (`400 unknown_field`).
+//
+// It is distinct from ErrVaultAPIFilterUnsupported: a filter refusal falls back
+// to the unfiltered list, while an unknown projection field means the build
+// predates a typed field and the caller must decide its own fallback. Retrying
+// on any other error (a timeout, a 5xx, a transport failure) is wrong — those
+// are faults, and a second read doubles their cost.
+var ErrVaultAPIUnknownField = stderrors.New("vault-api unknown field")
+
 // ErrVaultAPITimeout reports that a vault-api request did not answer within the
 // client's timeout. It is deliberately NOT ErrVaultAPIUnavailable: a timeout
 // says the service is up and slow, while "unavailable" says it could not be
@@ -134,14 +144,36 @@ type VaultAPIRow struct {
 	// no provenance — which the task rule refuses. Before that release the field
 	// was absent for goals and topics and had to be read as UNKNOWN.
 	FlagSetBy string `json:"flag_set_by"`
+	// FlagSetAt is the page's `flag_set_at`, nil when absent or unparseable.
+	// vault-api serves it on `TaskItem`, `GoalItem` and (since v0.91.0)
+	// `TopicItem`, so the keepalive deciders, the standdown-order predicate and
+	// `flag-provenance --kind topic` read it off the row instead of parsing the
+	// page's frontmatter block.
+	FlagSetAt *time.Time `json:"flag_set_at,omitempty"`
 	// Role, Mode, DeferDate, BlockedBy are the per-kind enrichment a consumer
 	// needs and a task's record endpoint already served. Goals and topics carry
 	// them since v0.31.0; without them the tick applied the task defaults, so a
 	// future-deferred goal opened its manager early.
-	Role      string   `json:"role"`
-	Mode      string   `json:"mode"`
-	DeferDate string   `json:"defer_date"`
-	BlockedBy []string `json:"blocked_by"`
+	Role      string `json:"role"`
+	Mode      string `json:"mode"`
+	DeferDate string `json:"defer_date"`
+	// DeferDateRaw is the page's `defer_date` as the string a defer-date parser
+	// expects (the written scalar, or a date-only / RFC3339 rendering), and
+	// DeferDateInvalid reports a non-empty unparseable value. vault-api serves
+	// both on TaskItem: a consumer with its own defer-date grammar (date-only
+	// means local midnight) reads these rather than the parsed DeferDate.
+	DeferDateRaw     string   `json:"defer_date_raw,omitempty"`
+	DeferDateInvalid bool     `json:"defer_date_invalid,omitempty"`
+	BlockedBy        []string `json:"blocked_by"`
+	// BlockedByScalar reports a non-empty scalar `blocked_by` (the legacy
+	// malformed shape the list projection drops), served on task, goal and topic
+	// rows.
+	BlockedByScalar bool `json:"blocked_by_scalar"`
+	// BlockedByRaw is the scalar's text when BlockedByScalar is true, served on
+	// task, goal and topic rows. A consumer that extracts `[[...]]` targets from a
+	// legacy scalar reads it here — the list projection drops the scalar, so
+	// without it every scalar row reads as an unparsed blocker.
+	BlockedByRaw string `json:"blocked_by_raw,omitempty"`
 	// Cwd and ManagedBy are the two task-page fields the flagged tick reads and
 	// vault-api serves on the TaskItem projection. Served on the same terms as
 	// Role/Mode: projected from the same parsed page, so a consumer reads them off
@@ -170,26 +202,38 @@ type VaultAPIRow struct {
 	// stand in for absence.
 	ProgressHash *string `json:"progress_hash,omitempty"`
 	Met          *string `json:"met,omitempty"`
-	// Stopped and StopDate are a goal's deliberate stand-down, served by vault-api
-	// on the goal projection. A task's stop lives on its record endpoint and is
-	// read through taskFields; a goal's is served here. Without them the tick had
-	// no input for a goal — it populated Stopped only for `kind == "task"` — so a
-	// deliberately stood-down goal manager was resumed on ABSENT.
+	// Stopped and StopDate are the page's deliberate stand-down (`stopped:` +
+	// `stop_date:`), served by vault-api on task, goal and topic rows. The
+	// standdown-order predicate and the open-queue guard read them off the row
+	// instead of parsing the page's frontmatter block.
 	Stopped  bool       `json:"stopped"`
 	StopDate *time.Time `json:"stop_date,omitempty"`
-	// Phase is a goal's or topic's `phase:` frontmatter, served raw on the list
-	// projection (vault-api `GoalItem` / `TopicItem`) — a legacy page may carry a
-	// non-canonical value, so never treat a mismatch with "execution" as proof of
-	// a non-running subject. A task's phase is read through taskFields instead.
-	// Without it every goal and topic row read an empty phase, so the
-	// approval-inbox hold (heldStateReason) never saw a `todo` goal that the
-	// absent-manager admission path had cleared of its provenance refusal.
+	// Phase is the page's `phase:` frontmatter, served on the list projection for
+	// every kind (vault-api `TaskItem` / `GoalItem` / `TopicItem`) — a legacy page
+	// may carry a non-canonical value, so never treat a mismatch with "execution"
+	// as proof of a non-running subject. Without it every goal and topic row read
+	// an empty phase, so the approval-inbox hold (heldStateReason) never saw a
+	// `todo` goal that the absent-manager admission path had cleared of its
+	// provenance refusal.
 	Phase string `json:"phase"`
+	// PhaseRaw carries the page's `phase:` verbatim when vault-api could not
+	// normalise it (a legacy value such as `in_progress` or `completed`), and is
+	// empty otherwise. A reader that classifies the value the page actually said
+	// reads PhaseRaw first.
+	PhaseRaw string `json:"phase_raw,omitempty"`
+	// PhaseSet reports whether the page carries a `phase` key at all. vault-api
+	// serves it as `phase_set` on task, goal and topic rows (like `running_set`):
+	// Phase alone cannot tell a page with `phase: ""` from one that never wrote
+	// the key, since both project an empty Phase.
+	PhaseSet bool `json:"phase_set"`
 	// Priority is the page's frontmatter priority as an integer, 0 when absent.
 	// vault-api serves it on every list projection (`model.go`), so a consumer can
 	// order rows without reading the page. The bounded admission path uses it to
 	// pick which absent goal managers a tick may resume.
 	Priority int `json:"priority"`
+	// PrioritySet reports whether the page carries a `priority` key at all, so an
+	// explicit `priority: 0` stays distinct from an absent key.
+	PrioritySet bool `json:"priority_set"`
 	// Running is the page's `running:` frontmatter — "a session should be alive on
 	// this page". A row carrying it is reopened when no session is live, flagged or
 	// not. vault-api serves it from v0.53.1 and has NO `running=` list filter (it
@@ -209,6 +253,11 @@ type VaultAPIRow struct {
 	// managerquiet reads the reason off the row instead of the page frontmatter
 	// map.
 	QuietCheckExempt string `json:"quiet_check_exempt,omitempty"`
+	// CardID is the page's `card_id` — the attention card id recorded on the
+	// page — empty when none. vault-api serves it typed on TaskItem, GoalItem and
+	// TopicItem, so the close path's uncarded-gate check reads it off the row
+	// instead of the page frontmatter map.
+	CardID string `json:"card_id,omitempty"`
 	// UpdatedAt is the page's last-modified time, which vault-api serves from the
 	// file's mtime (vault-cli's `FileMetadata.ModifiedDate`). It is a pointer
 	// because a page the storage layer reported no mtime for must be
@@ -227,6 +276,10 @@ type VaultAPIRow struct {
 	// launcher script is never executed. vault-api serves it as a typed TaskItem
 	// field; before it did, the spawn path read the task page off disk to find it.
 	Launcher string `json:"launcher"`
+	// Repo is the page's `repo:` checkout path, carried verbatim (empty when
+	// absent). vault-api serves it on `TaskItem` (v0.87.0); the worker keep-alive
+	// reads HEAD from that checkout to detect commit progress.
+	Repo string `json:"repo,omitempty"`
 	// MetricsSessions is the page's `metrics_sessions[].session_id` set, in page
 	// order and de-duplicated by vault-api. With SessionID it is a task's WHOLE id
 	// set — the answer both the handed-off check and `claude-wrapper session-ids`
@@ -234,11 +287,11 @@ type VaultAPIRow struct {
 	// it. Empty on a row with no recorded sessions, which is not the same as a row
 	// that has a session: SessionID carries that one.
 	MetricsSessions []string `json:"metrics_sessions"`
-	// Topics is the page's `topics:` list, served by vault-api on the GoalItem
-	// projection since v0.82.0 (`TopicItem` carries no `Topics` field). A
-	// `[[wikilink]]` entry keeps its brackets, like Goals. Before it existed the
-	// defer-teardown path read the page's frontmatter map for `topics:` — the
-	// last untyped read on that path.
+	// Topics is the page's `topics:` list, served by vault-api on the TaskItem
+	// projection since v0.86.0 and the GoalItem projection since v0.82.0
+	// (`TopicItem` carries no `Topics` field). A `[[wikilink]]` entry keeps its
+	// brackets, like Goals. Before it existed the defer-teardown path read the
+	// page's frontmatter map for `topics:` — the last untyped read on that path.
 	Topics []string `json:"topics"`
 	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
 	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
@@ -269,6 +322,30 @@ type VaultAPIRow struct {
 	GoalLoop bool   `json:"goal_loop"`
 	Target   string `json:"target"`
 	Shipping bool   `json:"shipping"`
+	// ApprovedAt, ReapprovedAt and CompletedDate are the task-page timestamps
+	// decision-park reads: the approval must postdate the session's last turn,
+	// reapproved_at is the most recent approval act, and a dependency's
+	// completed_date must postdate it. vault-api serves them typed on TaskItem.
+	ApprovedAt    string `json:"approved_at,omitempty"`
+	ReapprovedAt  string `json:"reapproved_at,omitempty"`
+	CompletedDate string `json:"completed_date,omitempty"`
+	// ManagerLauncher is the page's `manager_launcher:` — the per-subject
+	// launcher override resolvelauncher reads for a goal or topic manager.
+	// vault-api serves it typed on GoalItem and TopicItem; a task row carries no
+	// such field, so callers project it only for those two kinds.
+	ManagerLauncher string `json:"manager_launcher,omitempty"`
+	// Assignee is the task page's `assignee:` — served typed on vault-api's
+	// TaskItem, so manager-predispatch and approved-not-started read it off the
+	// row instead of parsing the page.
+	Assignee string `json:"assignee"`
+	// PageType is the page's `page_type:` — "topic" on a topic page — served typed
+	// on vault-api's `TopicItem` since v0.88.0. manager-predispatch's subject
+	// resolution gates a topic on `page_type == "topic"`; before it was served the
+	// reader parsed the page frontmatter.
+	PageType string `json:"page_type,omitempty"`
+	// ManagerAtApproval is the approved-not-started scan's task-page field;
+	// vault-api serves it typed on TaskItem as a string.
+	ManagerAtApproval string `json:"manager_at_approval,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -288,6 +365,28 @@ type VaultAPIPage struct {
 	// body: the list projection's `goals` field is populated for 1 of 37 topics,
 	// while every topic declares its membership in the body.
 	Members []string `json:"members"`
+	// CardID and Running are the record endpoint's typed view of two page
+	// frontmatter fields, decoded from the same `frontmatter` object vault-api
+	// serves. They exist for the close path's legacy fallback: a vault-api that
+	// does not serve `card_id` (or `running_set` on tasks) on the row projection
+	// still answers the record endpoint, and these typed fields let the fallback
+	// read the same signal the untyped map carries without a caller touching the
+	// map. Running is nil when the page carries no parseable `running`.
+	CardID  string `json:"-"`
+	Running *bool  `json:"-"`
+	// Created is the record's frontmatter `created:` value — the legacy filed
+	// date some task pages carry instead of `created_date:`, which the task list
+	// projection serves only as `created_date`. It is the typed read for the
+	// callers that fall back to `created` (regression-sweep's filed-date rule),
+	// so they do not reach into the untyped Frontmatter map. Empty when the page
+	// carries none.
+	Created string `json:"-"`
+	// ManagerSessionID is the record's legacy `manager_session_id:` frontmatter
+	// value — the session a goal or topic manager was recorded under before the
+	// projection carried `claude_session_id`. The subject-reap scan falls back to
+	// it when the row's SessionID is empty, so it reads the typed field here
+	// instead of the untyped Frontmatter map. Empty when the page carries none.
+	ManagerSessionID string `json:"-"`
 }
 
 // VaultAPIDecision is one `40 Decisions` record as GET /api/v1/decisions/{name}
@@ -424,6 +523,16 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 // EMPTY base URL fails every read, which the close path reports as
 // `task-unresolved` for every target.
 const DefaultVaultAPIURL = "http://localhost:9091/api/v1"
+
+// VaultAPIURL is the configured vault-api root: VAULT_API_URL when set, else
+// DefaultVaultAPIURL. Every caller that builds a client for the live index uses
+// it so one read never mixes two vault-api roots.
+func VaultAPIURL() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return DefaultVaultAPIURL
+}
 
 // DefaultVaultAPITimeout bounds one request to the local index.
 //
@@ -802,11 +911,87 @@ func (c HTTPVaultAPIClient) Page(
 	if vault != "" {
 		path += "?vault=" + url.QueryEscape(vault)
 	}
-	var page VaultAPIPage
-	if err := c.get(ctx, path, &page); err != nil {
+	var raw json.RawMessage
+	if err := c.get(ctx, path, &raw); err != nil {
 		return VaultAPIPage{}, err
 	}
-	return page, nil
+	var payload struct {
+		Fm      map[string]any `json:"frontmatter"`
+		Body    string         `json:"body"`
+		Members []string       `json:"members"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page body")
+	}
+	var typed struct {
+		Fm struct {
+			CardID           string          `json:"card_id"`
+			Running          json.RawMessage `json:"running"`
+			Created          json.RawMessage `json:"created"`
+			ManagerSessionID json.RawMessage `json:"manager_session_id"`
+		} `json:"frontmatter"`
+	}
+	if err := json.Unmarshal(raw, &typed); err != nil {
+		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page frontmatter")
+	}
+	return VaultAPIPage{
+		Frontmatter:      payload.Fm,
+		Body:             payload.Body,
+		Members:          payload.Members,
+		CardID:           typed.Fm.CardID,
+		Running:          decodePageRunning(typed.Fm.Running),
+		Created:          decodePageString(typed.Fm.Created),
+		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
+	}, nil
+}
+
+// decodePageString reads one record-frontmatter scalar tolerantly: a JSON string
+// is unquoted, any other non-null value keeps its literal text, and absent or
+// null is "". It exists so a page's `created:` date — written quoted or as a
+// YAML date — never fails the whole page decode.
+func decodePageString(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return ""
+	}
+	var word string
+	if err := json.Unmarshal(raw, &word); err == nil {
+		return word
+	}
+	return text
+}
+
+// decodePageRunning reads the record's `running` value tolerantly, the way the
+// deleted frontmatter reader did: a page may spell a boolean as bool, number,
+// or string ("true"/"yes"/"1"/"false"/"no"/"0"), and a strict *bool decode
+// would fail the whole page for every caller. nil means absent or unparseable
+// — never a stand-down.
+func decodePageRunning(raw json.RawMessage) *bool {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return nil
+	}
+	var flag bool
+	if err := json.Unmarshal(raw, &flag); err == nil {
+		return &flag
+	}
+	var number float64
+	if err := json.Unmarshal(raw, &number); err == nil {
+		value := number != 0
+		return &value
+	}
+	var word string
+	if err := json.Unmarshal(raw, &word); err == nil {
+		switch strings.ToLower(strings.TrimSpace(word)) {
+		case "true", "yes", "1":
+			value := true
+			return &value
+		case "false", "no", "0":
+			value := false
+			return &value
+		}
+	}
+	return nil
 }
 
 // Row returns one goal or topic row as the record endpoint projects it.
@@ -921,6 +1106,19 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 			return errors.Wrapf(
 				ctx,
 				ErrVaultAPIFilterUnsupported,
+				"vault-api answered 400 for %s after %s: %s",
+				path,
+				time.Since(started).Round(time.Millisecond),
+				text,
+			)
+		}
+		if response.StatusCode == http.StatusBadRequest && strings.Contains(text, "unknown_field") {
+			// A projection field this vault-api build does not serve. Callers
+			// that can fall back to a smaller projection check for this sentinel;
+			// every other caller still sees a refusal.
+			return errors.Wrapf(
+				ctx,
+				ErrVaultAPIUnknownField,
 				"vault-api answered 400 for %s after %s: %s",
 				path,
 				time.Since(started).Round(time.Millisecond),

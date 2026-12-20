@@ -40,7 +40,8 @@ var _ = ginkgo.Describe("PositiveFloatEnv", func() {
 
 	// ⚠️ Empty is the case the helper exists for: `VAR= cmd` is what an unset shell
 	// variable expands to, and it must not be an error.
-	ginkgo.It("returns the default when the variable is present but empty", func() {		gomega.Expect(os.Setenv("ATTENTION_ASK_TTL_HOURS", "")).To(gomega.Succeed())
+	ginkgo.It("returns the default when the variable is present but empty", func() {
+		gomega.Expect(os.Setenv("ATTENTION_ASK_TTL_HOURS", "")).To(gomega.Succeed())
 		value, err := attentionaskpost.PositiveFloatEnv("ATTENTION_ASK_TTL_HOURS", 24, 8760)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(value).To(gomega.Equal(24.0))
@@ -262,7 +263,8 @@ var _ = ginkgo.Describe("SubjectOf", func() {
 	})
 
 	// ⚠️ A page title routinely contains colons, so the split must keep them.
-	ginkgo.It("keeps colons inside the page name", func() {		subject, err := attentionaskpost.SubjectOf("task:v:Re: the 2026-12-09 probe")
+	ginkgo.It("keeps colons inside the page name", func() {
+		subject, err := attentionaskpost.SubjectOf("task:v:Re: the 2026-12-09 probe")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(subject).To(gomega.Equal(&attentionaskpost.Subject{
 			Kind: "task", Vault: "v", Name: "Re: the 2026-12-09 probe",

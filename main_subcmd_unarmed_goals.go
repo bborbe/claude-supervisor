@@ -6,13 +6,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/livenessoracle"
 	"github.com/bborbe/claude-supervisor/pkg/unarmedgoals"
 )
 
@@ -49,38 +50,26 @@ func unarmedGoalsDeps() unarmedgoals.Deps {
 	}
 }
 
-// unarmedReadLive asks `liveness-oracle.py --list --json` for the live session records.
+// unarmedReadLive asks `liveness-oracle --list --json` (in-process) for the live session
+// records.
 //
-// ⚠️ **Exec'd, not re-derived.** The roster read is an identity read of the attention
-// store, and `liveness-oracle.py` owns it; a second implementation here would be a second
-// definition of "which sessions exist". An unrunnable or unparseable read is `ok=false`,
+// ⚠️ **The oracle, not a re-derivation.** The roster read is an identity read of the
+// attention store, and `pkg/livenessoracle` owns it; a second implementation here would be a
+// second definition of "which sessions exist". An unrunnable or unparseable read is `ok=false`,
 // never an empty fleet — the caller renders that as `unknown`.
 func unarmedReadLive(registryDir, heartbeatDir string) ([]unarmedgoals.LiveRecord, bool) {
-	script := expandHome(pkg.SupervisorScriptsDir + "/liveness-oracle.py")
-	args := []string{script, "--list", "--json"}
+	args := []string{"--list", "--json"}
 	if registryDir != "" {
 		args = append(args, "--dir", registryDir)
 	}
 	if heartbeatDir != "" {
 		args = append(args, "--heartbeat-dir", heartbeatDir)
 	}
-	command := exec.Command(pkg.PythonBin, args...) //nolint:gosec // fixed interpreter, fixed script
+	ctx, cancel := context.WithTimeout(context.Background(), unarmedProbeTimeout)
+	defer cancel()
 	var stdout bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &bytes.Buffer{}
-	if err := command.Start(); err != nil {
-		return nil, false
-	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			return nil, false
-		}
-	case <-time.After(unarmedProbeTimeout):
-		_ = command.Process.Kill()
-		<-done
+	code := livenessoracle.Run(ctx, args, &stdout, &bytes.Buffer{})
+	if code != 0 {
 		return nil, false
 	}
 	var records []unarmedgoals.LiveRecord

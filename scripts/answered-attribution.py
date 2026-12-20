@@ -126,7 +126,7 @@ def was_acted_on(item):
     word** — since 2026-10-28 both reach `NOT_OPERATOR_ANSWERED:`, and they are
     separated by the `ANSWERED_BY:` line, which an acknowledgement carries and a
     reap cannot. ⚠️ **This docstring said the opposite until then** — that a reap
-    "reads as OPEN" — and `attention-ask.py`'s `cmd_poll` keyed its OPEN branch
+    "reads as OPEN" — and `attention-ask`'s `cmd_poll` keyed its OPEN branch
     on it, so a reaped close printed the same word as a live gate. That is why
     the branch is now keyed on `state == "open"`: OPEN is the one terminal that
     means "still unanswered", and no close of any kind can support it.
@@ -185,21 +185,28 @@ def classify(item):
     to re-derive it.
     """
     item = item or {}
-    # ⚠️ **An OPEN item is a live gate, whatever answer fields it still carries.**
-    # `attention-controller`'s `ReopenAfterFailedDelivery` reopens a card whose
-    # answer was stored but never delivered, and it KEEPS `answered_by` and
-    # `answered_at` — so the rules below read it as ATTRIBUTED and `poll` printed
-    # `ANSWERED: (no answer content recorded; item is open)`: a line claiming the
-    # gate is settled and open at once, on a card whose worker is still parked.
-    # Measured 2026-12-13 on a permission card reopened by the delivery bound.
+    # ⚠️ **An OPEN item is a live gate — EXCEPT a HELD card, which is an answer
+    # recorded and awaiting delivery.** The two shapes are told apart by the
+    # store's own `answer_delivery` marker, not by the stale answer fields:
+    #   - HELD (state open + answered_at set, answer_delivery absent) — the
+    #     operator's live answer, delivery pending: fall through to the
+    #     attribution rules below so the polling producer reads ANSWERED.
+    #   - REOPENED after a failed delivery (`answer_delivery ==
+    #     "failed_returned"`, or no answered_at) — the card is a live gate
+    #     again: NOTHING, so `poll` prints OPEN.
+    # Measured 2026-12-13: a card reopened by the delivery bound was read as
+    # ATTRIBUTED and `poll` printed `ANSWERED: (no answer content recorded;
+    # item is open)` on a card whose worker was still parked — that guard stays
+    # for the reopened shape only.
     if item.get("state") == OPEN:
-        return (
-            NOTHING,
-            "the card was reopened after its answer failed to deliver (state open), "
-            "so the asking session is still parked",
-        )
+        if item.get("answer_delivery") == "failed_returned" or not item.get("answered_at"):
+            return (
+                NOTHING,
+                "the card was reopened after its answer failed to deliver (state open), "
+                "so the asking session is still parked",
+            )
     if not was_acted_on(item):
-        # ⚠️ **Never default this to `OPEN`.** `attention-ask.py`'s poll gates its
+        # ⚠️ **Never default this to `OPEN`.** `attention-ask`'s poll gates its
         # `OPEN` terminal on `state == "open"`, so a record with no readable
         # state is deliberately NOT claimed as open there. A fallback of `OPEN`
         # here made the reason line contradict that gate on the same record —

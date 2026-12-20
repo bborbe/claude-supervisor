@@ -10,7 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,58 +39,6 @@ var classLabels = map[string]string{
 	Orphaned:     "orphaned",
 }
 
-var frontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---\n`)
-
-// frontmatter returns the frontmatter block, or "" when the file has none.
-func frontmatter(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	match := frontmatterRe.FindStringSubmatch(text)
-	if match == nil {
-		return ""
-	}
-	return match[1]
-}
-
-// field returns the first value of a scalar frontmatter key, or nil.
-func field(block, key string) *string {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`)
-	match := pattern.FindStringSubmatch(block)
-	if match == nil {
-		return nil
-	}
-	value := strings.TrimSpace(match[1])
-	value = strings.Trim(value, `"`)
-	value = strings.Trim(value, `'`)
-	return &value
-}
-
-// listField returns the items of a YAML block list under key, or [].
-func listField(block, key string) []string {
-	out := []string{}
-	collecting := false
-	heading := regexp.MustCompile(`^` + regexp.QuoteMeta(key) + `:\s*$`)
-	item := regexp.MustCompile(`^\s+-\s+(.*)$`)
-	for _, line := range strings.Split(block, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if heading.MatchString(line) {
-			collecting = true
-			continue
-		}
-		if collecting {
-			if match := item.FindStringSubmatch(line); match != nil {
-				value := strings.TrimSpace(match[1])
-				value = strings.Trim(value, `"`)
-				value = strings.Trim(value, `'`)
-				out = append(out, value)
-			} else if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, " ") {
-				break
-			}
-		}
-	}
-	return out
-}
-
 // parseISO parses an ISO-8601 frontmatter date, or nil when absent/unparseable.
 func parseISO(value *string) *time.Time {
 	if value == nil || *value == "" {
@@ -108,6 +56,14 @@ func parseISO(value *string) *time.Time {
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02",
+		// vault-api renders a timestamp it decoded as a YAML date through Go's
+		// time.Time.String(): `approved_at` arrives as
+		// "2026-12-04 18:39:41.913507 +0100 +0100" and `created_date` as
+		// "2026-11-24 00:00:00 +0000 UTC". The raw page carries RFC3339, so the
+		// row-served spelling must parse to the same instant or every approved row
+		// is dropped by the caller's unparseable-timestamp rule.
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05.999999999 -0700 -0700",
 	}
 	for _, layout := range layouts {
 		if parsed, err := time.Parse(layout, text); err == nil {
@@ -196,28 +152,51 @@ func loadClaims(tasksDir string) (map[string]any, bool) {
 	return out, true
 }
 
-// identifiersByName maps task_identifier to task name over every task file.
-func identifiersByName(tasksDir string) map[string]string {
+// identifiersByName maps task_identifier to task name over every task row.
+func identifiersByName(rows []pkg.VaultAPIRow) map[string]string {
 	out := map[string]string{}
-	entries, err := os.ReadDir(tasksDir)
-	if err != nil {
-		return out
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".md") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(tasksDir, name))
-		if err != nil {
-			continue
-		}
-		ident := field(frontmatter(string(raw)), "task_identifier")
-		if ident != nil && *ident != "" {
-			out[*ident] = strings.TrimSuffix(name, ".md")
+	for _, row := range rows {
+		if row.TaskIdentifier != "" {
+			out[row.TaskIdentifier] = taskNameFromRow(row)
 		}
 	}
 	return out
+}
+
+// taskNameFromRow is the page's filename without `.md`, falling back to the title.
+func taskNameFromRow(row pkg.VaultAPIRow) string {
+	if row.Path != "" {
+		return strings.TrimSuffix(filepath.Base(row.Path), ".md")
+	}
+	return row.Title
+}
+
+// optionalField reads a typed row field as the optional string the JSON output
+// carries: nil when the page carries no value.
+func optionalField(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+// approvalInstant is pkg.ApprovalInstant over a typed row: the raw timestamp the
+// approval took effect at, or nil when the row is not approved. A `legacy` flag
+// predates `flag_set_at` and returns "" — the caller picks its fallback.
+func approvalInstant(row pkg.VaultAPIRow) *string {
+	if row.ApprovedAt != "" {
+		at := row.ApprovedAt
+		return &at
+	}
+	if row.Flag && slices.Contains(pkg.OpeningActors, row.FlagSetBy) {
+		if row.FlagSetAt != nil {
+			at := row.FlagSetAt.UTC().Format(time.RFC3339Nano)
+			return &at
+		}
+		empty := ""
+		return &empty
+	}
+	return nil
 }
 
 // Row is one approved-not-started row.
@@ -237,6 +216,7 @@ type Row struct {
 
 // collectOptions are the readers one collect pass composes.
 type collectOptions struct {
+	rows     []pkg.VaultAPIRow
 	tasksDir string
 	liveIDs  map[string]bool
 	now      time.Time
@@ -280,76 +260,57 @@ func (o *collectOptions) managerFor(goals []string, managedBy *string) *string {
 	return nil
 }
 
-// collect returns every approved-not-started row, oldest first. An unreadable
-// tasks directory is an error, never an empty result.
+// collect returns every approved-not-started row, oldest first, from the vault's
+// typed task rows. The caller reads the rows through vault-api; an outage is
+// handled there as an error, never as an empty vault.
 func collect(o collectOptions) ([]Row, error) {
 	rows := []Row{}
-	entries, err := os.ReadDir(o.tasksDir)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".md") {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	for _, entry := range names {
-		path := filepath.Join(o.tasksDir, entry)
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		block := frontmatter(string(raw))
-		if block == "" {
-			continue
-		}
-		instant := pkg.ApprovalInstant(&block, "task")
+	apiRows := make([]pkg.VaultAPIRow, len(o.rows))
+	copy(apiRows, o.rows)
+	sort.SliceStable(apiRows, func(i, j int) bool {
+		return taskNameFromRow(apiRows[i]) < taskNameFromRow(apiRows[j])
+	})
+	for _, apiRow := range apiRows {
+		instant := approvalInstant(apiRow)
 		if instant == nil {
 			continue
 		}
 		approved := parseISO(instant)
 		if approved == nil {
-			if approvedAt := field(block, "approved_at"); approvedAt != nil && *approvedAt != "" {
+			if apiRow.ApprovedAt != "" {
 				continue
 			}
-			approved = parseISO(field(block, "created_date"))
+			approved = parseISO(apiRow.CreatedDate)
 			if approved == nil {
-				info, statErr := os.Stat(path)
-				if statErr != nil {
+				mtime, ok := taskFileMtime(o.tasksDir, apiRow)
+				if !ok {
 					continue
 				}
-				mtime := info.ModTime().UTC()
 				approved = &mtime
 			}
 		}
-		status := ""
-		if value := field(block, "status"); value != nil {
-			status = *value
-		}
-		if !LiveStatuses[status] {
+		if !LiveStatuses[apiRow.Status] {
 			continue
 		}
-		sid := ""
-		if value := field(block, "claude_session_id"); value != nil {
-			sid = strings.ToLower(strings.TrimSpace(*value))
-		}
+		sid := strings.ToLower(strings.TrimSpace(apiRow.SessionID))
 		if sid != "" && o.liveIDs[sid] {
 			continue
 		}
-		goals := listField(block, "goals")
+		goals := apiRow.Goals
+		if goals == nil {
+			goals = []string{}
+		}
 		row := Row{
-			Name:              strings.TrimSuffix(entry, ".md"),
+			Name:              taskNameFromRow(apiRow),
 			ApprovedAt:        pythonISO(*approved),
 			AgeSeconds:        pythonFloat(o.now.Sub(*approved).Seconds()),
-			Manager:           o.managerFor(goals, field(block, "managed_by")),
+			Manager:           o.managerFor(goals, optionalField(apiRow.ManagedBy)),
 			Class:             NeverStarted,
-			Assignee:          field(block, "assignee"),
-			Role:              field(block, "role"),
-			TaskIdentifier:    field(block, "task_identifier"),
+			Assignee:          optionalField(apiRow.Assignee),
+			Role:              optionalField(apiRow.Role),
+			TaskIdentifier:    optionalField(apiRow.TaskIdentifier),
 			Goals:             goals,
-			ManagerAtApproval: field(block, "manager_at_approval"),
+			ManagerAtApproval: optionalField(apiRow.ManagerAtApproval),
 			Claim:             nil,
 		}
 		if sid != "" {
@@ -366,6 +327,22 @@ func collect(o collectOptions) ([]Row, error) {
 		return rows[i].AgeSeconds > rows[j].AgeSeconds
 	})
 	return rows, nil
+}
+
+// taskFileMtime is the page file's own mtime — the legacy-flag approval fallback
+// the disk reader used. vault-api's UpdatedAt is the index-build stamp, not the
+// page mtime (pkg/vaultapi_client.go documents it), so the file is stat-ed here.
+// A page that cannot be stat-ed is skipped, the same answer the disk reader gave.
+func taskFileMtime(tasksDir string, row pkg.VaultAPIRow) (time.Time, bool) {
+	name := filepath.Base(row.Path)
+	if row.Path == "" || name == "." || name == string(filepath.Separator) {
+		name = taskNameFromRow(row) + ".md"
+	}
+	info, err := os.Stat(filepath.Join(tasksDir, name))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return info.ModTime().UTC(), true
 }
 
 // pythonISO renders a time like Python's aware datetime.isoformat(): six

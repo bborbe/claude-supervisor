@@ -78,7 +78,7 @@ tier down. The sweep is the product; everything else is delegated.
    ⚠️ **The sweep loop is bounded by a wall clock, checked BEFORE every dispatch.** Read
    the act leg's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, before each goal's
    sweep dispatch, run
-   `python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/topic-sweep-budget.py"
+   `claude-wrapper check topic-sweep-budget --value
    --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" …
    --dispatch-seconds "<the previous dispatch's measured duration>"` — one
    `--remaining` per goal still unswept, so the `TERMINAL:` line names every one — and
@@ -94,9 +94,10 @@ tier down. The sweep is the product; everything else is delegated.
    the loop stops when `elapsed + dispatch-seconds` would cross the bound, so a slow
    dispatch cannot consume the next goal's window. The `TERMINAL:` line names the
    overshoot and the last dispatch's duration — quote them on the report.
-   The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
-   `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
-   rationale.
+   The bound's value is the `topicSweepBudgetDefaultSeconds` constant in
+   `pkg/check/topic_sweep_budget_value.go` and nowhere else — the
+   `claude-wrapper check topic-sweep-budget --value` call above reads it;
+   `docs/topic-sweep-budget.md` is the rationale.
    - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**
      `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>" --predicate`.
 

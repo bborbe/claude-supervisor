@@ -114,7 +114,7 @@ when **all** hold:
 | 4 | the session has no `BLOCKED` row **other than the closer under test** — a permission prompt or an open question is a gate; a `BLOCKED` row whose text is this same `approve:` closer is not a second gate | the section, both rows quoted |
 
 ⚠️ **Test 3 is a different instrument from the lint, and the two are not in conflict.**
-`closer-gate-lint.py` blocks the stop on an allow-listed verb, so that closer never reaches
+`claude-wrapper closer-gate-lint` blocks the stop on an allow-listed verb, so that closer never reaches
 this sweep at all; since the operator decision of 2026-10-30 that now covers
 `/vault-cli:session-close` and the plain `gh pr merge`. The `merge` and `session-close`
 entries stay in test 3 regardless: a `gh pr merge --admin` closer and any session-close the

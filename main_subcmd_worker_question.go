@@ -169,7 +169,7 @@ func recordWorkerQuestion(dir string, entry map[string]any) {
 // writeWorkerQuestionMarker records WHO answered, where the worker's own attention hook reads it.
 //
 // ⚠️ **A FRESH marker is never overwritten**, and the write MERGES into the existing dict rather
-// than replacing it: the same path also holds `attention-ask.py`'s manager-first carrier
+// than replacing it: the same path also holds `attention-ask`'s manager-first carrier
 // (`{"answers": …}`), and a clobber would break the gate that reads those answers.
 func writeWorkerQuestionMarker(sessionID, answerer string) bool {
 	if !workerquestion.ValidSessionID(sessionID) {

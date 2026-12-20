@@ -294,10 +294,10 @@ var _ = ginkgo.Describe("board delivery", func() {
 		})
 
 		ginkgo.It("records a terminal park-gone attempt when the owner holds no park — park-gone reason and expired outcome", func() {
-			// The park the card answers is gone: the session exists here but holds
+			// The park the card answers is gone: the session has EXITED and holds
 			// no question. A silent drop is indistinguishable from an answer no
 			// carrier tried, so the refusal must be recorded.
-			supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp"}}}
+			supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp", State: StateExited}}}
 			item := permissionItem("")
 			item.RequestID = "req-1"
 			store := &fakeBoardStore{}
@@ -310,6 +310,25 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
 			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
+		})
+
+		ginkgo.It("records NO park-gone attempt for a LIVE owner that holds no park right now", func() {
+			// A live session between parks (a headless worker running a turn) is
+			// not a gone park: the answer stays deliverable by the headless arm,
+			// and recording park-gone/expired for a live owner is the defect.
+			for _, state := range []State{StateStarting, StateGenerating, StateIdle} {
+				supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp", State: state}}}
+				item := permissionItem("")
+				item.RequestID = "req-1"
+				store := &fakeBoardStore{}
+				delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+				err := delivery.deliver(context.Background(), item, "permission")
+
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+				gomega.Expect(store.attempts).To(gomega.BeEmpty(), "state=%s", state)
+			}
 		})
 
 		ginkgo.It("stays silent when the session is not this process's", func() {

@@ -11,50 +11,37 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
 // activityGlyph is the decoration WezTerm puts in front of a pane title (one or two non-word
 // characters and a space). Decoration on the title, never part of the name.
 var activityGlyph = regexp.MustCompile(`^[^[:alnum:]_[:space:]]{1,2}[[:space:]]+`)
 
-// ReadPanes lists every WezTerm pane.
+// ReadPanes lists every WezTerm pane through the claude-wrapper pane route.
 //
-// ⚠️ **`ok=false` is a FAILED query, never an empty list.** A failed `wezterm cli list` cannot
+// ⚠️ **`ok=false` is a FAILED query, never an empty list.** A failed pane-list read cannot
 // prove a pane is gone any more than it can prove one is live, so the caller must treat it as the
 // unanswered third state. An EMPTY list with `ok=true` is reserved for a transport that answered
-// with zero panes and for a machine with no `wezterm` binary at all — an absent transport has no
-// panes, and the Hold window is a WezTerm concept. Only a missing binary reads that way; any
-// other failure stays `ok=false`.
-func ReadPanes(ctx context.Context, runner Runner) ([]Pane, bool) {
-	result, err := runner(ctx, "wezterm", []string{"cli", "list", "--format", "json"}, "")
+// with zero panes — and for an absent daemon (connection refused), the absent-transport case
+// of docs/pane-reads.md; any other failure stays `ok=false`.
+func ReadPanes(ctx context.Context) ([]Pane, bool) {
+	list, err := paneclient.FromEnv().List(ctx)
 	if err != nil {
-		// A missing binary is the ordinary "no wezterm here" case.
-		if os.IsNotExist(err) {
+		if errors.Is(err, paneclient.ErrPaneTransportAbsent) {
 			return []Pane{}, true
 		}
 		return nil, false
 	}
-	if result.ExitCode != 0 {
-		return nil, false
-	}
-	var raw any
-	if unmarshalErr := json.Unmarshal([]byte(result.Stdout), &raw); unmarshalErr != nil {
-		return nil, false
-	}
-	list, isList := raw.([]any)
-	if !isList {
-		return nil, false
-	}
 	panes := make([]Pane, 0, len(list))
-	for _, entry := range list {
-		object, isObject := entry.(map[string]any)
-		if !isObject {
-			continue
-		}
+	for _, row := range list {
 		panes = append(panes, Pane{
-			PaneID:   object["pane_id"],
-			WindowID: object["window_id"],
-			Title:    stringOrEmpty(object["title"]),
+			PaneID:   row.PaneID,
+			WindowID: row.WindowID,
+			Title:    row.Title,
 		})
 	}
 	return panes, true

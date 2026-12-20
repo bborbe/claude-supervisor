@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const (
@@ -318,21 +320,30 @@ func runBlockedVerdicts(ctx context.Context, vault, subject string, stdout, stde
 			names = append(names, trimmed)
 		}
 	}
-	tasksDir := filepath.Join(vault, tasksDirname)
-	index := taskIndex(tasksDir)
+	client := vaultAPIClient()
+	vaultName := vaultNameOf(vault)
+	rows, listErr := client.ListVault(ctx, "task", vaultName)
+	if listErr != nil {
+		rows = nil
+	}
+	byName := taskRowsByName(rows)
+	byTitle := map[string]pkg.VaultAPIRow{}
+	for _, row := range rows {
+		byTitle[strings.ToLower(taskNameFromRow(row))] = row
+	}
 	for _, name := range names {
-		rowPath := resolveTaskFile(tasksDir, name, index)
-		rowData, readErr := os.ReadFile(rowPath)
-		fm := ""
-		fmOK := false
-		if readErr == nil {
-			fm, fmOK = splitFrontmatter(string(rowData))
+		row, ok := byName[strings.ToLower(name+".md")]
+		if !ok {
+			row, ok = byName[strings.ToLower(name)]
 		}
-		if !fmOK {
+		if !ok {
+			row, ok = byTitle[strings.ToLower(name)]
+		}
+		if !ok {
 			fmt.Fprintf(stdout, "%s\tunreadable\t\t\n", cell(name))
 			continue
 		}
-		verdict := blockedByVerdict(ctx, fm, tasksDir, index)
+		verdict := blockedByVerdictFromRow(row, byName)
 		state := "ready"
 		if verdict.Blocked {
 			state = "blocked"

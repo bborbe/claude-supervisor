@@ -3,12 +3,12 @@
 // license that can be found in the LICENSE file.
 
 // Package paneclient reaches WezTerm panes through the claude-wrapper HTTP
-// routes: GET /api/1.0/panes, POST /api/1.0/panes/{id}/activate and
-// GET/POST /api/1.0/panes/{id}/text.
+// routes: GET /api/1.0/panes, POST /api/1.0/panes/{id}/activate,
+// POST /api/1.0/panes/{id}/kill and GET/POST /api/1.0/panes/{id}/text.
 //
 // The wrapper daemon is the single owner of the WezTerm CLI, so every caller
-// that lists, activates, reads or types into a pane goes through these routes
-// instead of shelling out to WezTerm itself.
+// that lists, activates, kills, reads or types into a pane goes through these
+// routes instead of shelling out to WezTerm itself.
 package paneclient
 
 import (
@@ -21,6 +21,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -49,11 +50,18 @@ var ErrPaneNotFound = errors.New(context.Background(), "pane not found")
 // retries on this error rather than reporting the socket as unreadable.
 var ErrPaneReadTimeout = errors.New(context.Background(), "pane read timed out")
 
+// ErrPaneTransportAbsent marks a wrapper that is not listening at all (the
+// connection was refused). A host with no claude-wrapper daemon has no panes —
+// the absent-transport case of docs/pane-reads.md, distinct from a daemon that
+// answered badly.
+var ErrPaneTransportAbsent = errors.New(context.Background(), "pane transport absent")
+
 // Pane is one entry of the wrapper's pane listing.
 type Pane struct {
-	PaneID  int    `json:"pane_id"`
-	Title   string `json:"title"`
-	TTYName string `json:"tty_name"`
+	WindowID int    `json:"window_id"`
+	PaneID   int    `json:"pane_id"`
+	Title    string `json:"title"`
+	TTYName  string `json:"tty_name"`
 }
 
 // Client calls the claude-wrapper pane routes.
@@ -139,6 +147,15 @@ func (c *Client) Activate(ctx context.Context, paneID int) error {
 	return nil
 }
 
+// Kill closes the pane through the wrapper's kill route.
+func (c *Client) Kill(ctx context.Context, paneID int) error {
+	path := "/api/1.0/panes/" + strconv.Itoa(paneID) + "/kill"
+	if _, err := c.request(ctx, http.MethodPost, path, nil); err != nil {
+		return err
+	}
+	return nil
+}
+
 // ReadText returns the pane's visible text, with its SGR/OSC escapes when
 // escapes is set.
 func (c *Client) ReadText(ctx context.Context, paneID int, escapes bool) (string, error) {
@@ -146,6 +163,23 @@ func (c *Client) ReadText(ctx context.Context, paneID int, escapes bool) (string
 	if escapes {
 		path += "?escapes=1"
 	}
+	body, err := c.request(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return "", err
+	}
+	var envelope struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return "", errors.Wrap(ctx, err, "parse pane text failed")
+	}
+	return envelope.Text, nil
+}
+
+// ReadTextScrollback returns the pane's text including scrollback lines above
+// the visible screen — the `?scrollback=N` form of the text route.
+func (c *Client) ReadTextScrollback(ctx context.Context, paneID int, scrollback int) (string, error) {
+	path := "/api/1.0/panes/" + strconv.Itoa(paneID) + "/text?scrollback=" + strconv.Itoa(scrollback)
 	body, err := c.request(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return "", err
@@ -205,6 +239,10 @@ func (c *Client) request(
 	if err != nil {
 		glog.V(2).Infof("pane route %s %s elapsed_ms=%d err=%v",
 			method, path, time.Since(start).Milliseconds(), err)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, errors.Wrapf(ctx, ErrPaneTransportAbsent,
+				"pane request %s %s failed: %v", method, path, err)
+		}
 		return nil, errors.Wrapf(ctx, err, "pane request %s %s failed", method, path)
 	}
 	defer func() { _ = resp.Body.Close() }()

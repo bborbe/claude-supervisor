@@ -60,7 +60,7 @@ inline citation on the same line. Never change the box's own text.
   reads `completed`, `aborted`, `hold` or `backlog` — and boxes are still unevidenced, post
   **one** notice, then record it on the page so later ticks do not re-post:
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-ask.py" post \
+  attention-ask post \
     --mechanism ack --dedup-key "closure-evidence-<page-slug>" \
     --payload "<page>: all tracked work is terminal but <n> closure box(es) have no evidence: <box texts>" \
     --producer-id "<your session id>" --producer-kind manager

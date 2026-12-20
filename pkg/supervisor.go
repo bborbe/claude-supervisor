@@ -331,7 +331,15 @@ type supervisor struct {
 	// Nil means the foreign-live check in reserve is skipped, which is the
 	// correct degradation for a supervisor built without a probe.
 	liveness Liveness
-	pending  Pending
+	// ps reads the process table so a resume of a session held by a live process
+	// outside this daemon (a hand-resumed tab) is refused. Nil means the
+	// process-holder check in reserve is skipped.
+	ps PsReader
+	// hold answers whether the operator holds a session id — the durable mark a
+	// hand-resume writes before exec. Nil means the hold check in reserve is
+	// skipped.
+	hold    ResumeHold
+	pending Pending
 	// transcripts reads a child's conversation from disk. It is what reconciles a
 	// park restored from a session record against the prompt that record described:
 	// the record says a question was open when the previous daemon died, the

@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 )
 
 // Default script paths: the deployed marketplace clone the running fleet
@@ -21,12 +22,10 @@ const (
 	// DefaultPermissionTierScript classifies a parked permission prompt's tier, so
 	// answer_permission can refuse an operator-tier gate instead of settling it.
 	DefaultPermissionTierScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/permission-tier.py"
-	// DefaultAttentionAskScript posts a card to the operator's attention board.
-	DefaultAttentionAskScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/attention-ask.py"
+	// DefaultAttentionAskBin posts a card to the operator's attention board — the
+	// attention-controller attention-ask binary that replaced attention-ask.
+	DefaultAttentionAskBin = "~/.local/bin/attention-ask"
 )
-
-// ScriptPython is the interpreter claude-supervisor's scripts run under.
-const ScriptPython = openPython
 
 // MaxOpenBody is the open request's body cap — the same 1 MiB the MCP faces enforce.
 const MaxOpenBody = maxMCPBody
@@ -46,6 +45,16 @@ type OpenResponseBody struct {
 type OpenSurface struct {
 	Executor OpenExecutor
 	Vaults   VaultLister
+	// TimeoutRecordPath overrides where a request that outlives
+	// OpenRequestBudget writes its failure record. Empty means the daemon's
+	// default state path (OpenTimeoutRecordPath).
+	TimeoutRecordPath string
+	// Pages resolves a timed-out row's task identifier for the failure record.
+	// Nil leaves the record's task_identifier empty; the row key still names it.
+	Pages VaultScopedTaskLister
+	// Now supplies the timestamp written into timeout failure records. Nil
+	// falls back to the wall clock.
+	Now libtime.CurrentDateTimeGetter
 }
 
 // Serve decodes body, validates every row, opens them in request mode and
@@ -75,8 +84,10 @@ func (s *OpenSurface) Serve(
 	if err := ValidateOpenRows(ctx, request.Rows, vaults); err != nil {
 		return nil, err
 	}
-	// Only ever OpenRequest: neither surface can select tick mode.
-	verdicts := s.Executor.OpenRequest(ctx, request.Rows, callerSessionID)
+	// Only ever OpenRequest: neither surface can select tick mode. The wait is
+	// bounded by OpenRequestBudget so the caller always gets a verdict inside its
+	// own tool-call timeout; see open_budget.go.
+	verdicts := s.openWithBudget(ctx, request.Rows, callerSessionID)
 	encoded, err := json.Marshal(OpenResponseBody{Verdicts: verdicts})
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "marshal open verdicts failed")

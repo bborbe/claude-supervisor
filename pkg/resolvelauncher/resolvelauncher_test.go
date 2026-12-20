@@ -63,7 +63,135 @@ func fixtureDeps(overrides map[string]string) resolvelauncher.Deps {
 		}
 		return vaults, true
 	}
+	deps.VaultAPI = fixtureVaultAPI(td)
 	return deps
+}
+
+// fixtureVaultAPI serves the fixture vault's pages as vault-api rows — the
+// same pages the parity cases were captured against, projected the way the
+// list endpoint serves them.
+func fixtureVaultAPI(td string) *fakeVaultAPI {
+	byKind := map[string][]pkg.VaultAPIRow{}
+	vaultRoot := filepath.Join(td, "vault")
+	for _, group := range []struct {
+		kind string
+		dirs []string
+	}{
+		{"topic", []string{"23 Topics"}},
+		{"goal", []string{"24 Goals", "23 Goals"}},
+		{"task", []string{"25 Tasks", "24 Tasks", "tasks"}},
+	} {
+		for _, dir := range group.dirs {
+			entries, err := os.ReadDir(filepath.Join(vaultRoot, dir))
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if !strings.HasSuffix(entry.Name(), ".md") {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join(vaultRoot, dir, entry.Name()))
+				if err != nil {
+					continue
+				}
+				scalars, sessions := fixturePageFields(string(raw))
+				byKind[group.kind] = append(byKind[group.kind], pkg.VaultAPIRow{
+					Vault:           "v",
+					Title:           strings.TrimSuffix(entry.Name(), ".md"),
+					Path:            dir + "/" + entry.Name(),
+					SessionID:       scalars["claude_session_id"],
+					MetricsSessions: sessions,
+					Role:            scalars["role"],
+					Launcher:        scalars["launcher"],
+					ManagerLauncher: scalars["manager_launcher"],
+				})
+			}
+		}
+	}
+	return &fakeVaultAPI{byKind: byKind}
+}
+
+// fixturePageFields reads a fixture page's frontmatter scalars and its
+// metrics_sessions session ids. Test-only: the fixture vault is the input the
+// fake vault-api serves.
+func fixturePageFields(text string) (map[string]string, []string) {
+	scalars := map[string]string{}
+	sessions := []string{}
+	normalised := strings.ReplaceAll(text, "\r\n", "\n")
+	if !strings.HasPrefix(normalised, "---\n") {
+		return scalars, sessions
+	}
+	rest := normalised[4:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return scalars, sessions
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "- session_id:") {
+			value := strings.TrimSpace(strings.TrimPrefix(trimmed, "- session_id:"))
+			value = strings.Trim(value, `"'`)
+			if value != "" {
+				sessions = append(sessions, value)
+			}
+			continue
+		}
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "-") {
+			continue
+		}
+		idx := strings.Index(line, ":")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:idx])
+		value := strings.TrimSpace(line[idx+1:])
+		if comment := strings.Index(value, " #"); comment >= 0 {
+			value = strings.TrimSpace(value[:comment])
+		}
+		value = strings.Trim(value, `"'`)
+		if key != "" {
+			scalars[key] = value
+		}
+	}
+	return scalars, sessions
+}
+
+// fakeVaultAPI serves rows from an in-memory map, or returns err on every list.
+type fakeVaultAPI struct {
+	byKind map[string][]pkg.VaultAPIRow
+	err    error
+	calls  []string
+}
+
+func (f *fakeVaultAPI) List(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return f.ListFields(ctx, kind, nil)
+}
+
+func (f *fakeVaultAPI) ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return f.ListFields(ctx, kind, nil)
+}
+
+func (f *fakeVaultAPI) ListFields(
+	_ context.Context,
+	kind string,
+	_ []string,
+) ([]pkg.VaultAPIRow, error) {
+	f.calls = append(f.calls, kind)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.byKind[kind], nil
+}
+
+func (f *fakeVaultAPI) ListRunning(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return f.ListFields(ctx, kind, nil)
+}
+
+func (f *fakeVaultAPI) Page(
+	_ context.Context,
+	_, _, _ string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, pkg.ErrVaultAPIUnavailable
 }
 
 func replayCases(filename string) {
@@ -96,5 +224,108 @@ var _ = Describe("resolve-launcher", func() {
 
 	It("matches the held-out Python golden", func() {
 		replayCases("held_out.json")
+	})
+})
+
+// tempVaultDeps builds a registered vault on disk (one task folder, one
+// launcher script) wired to the given vault-api client.
+func tempVaultDeps(
+	client pkg.VaultAPIClient,
+) (resolvelauncher.Deps, string, string, *bytes.Buffer, *bytes.Buffer) {
+	base, err := os.MkdirTemp("", "resolvelauncher-*")
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(os.RemoveAll, base)
+	vaultPath := filepath.Join(base, "vault")
+	Expect(os.MkdirAll(filepath.Join(vaultPath, "25 Tasks"), 0o755)).To(Succeed())
+	scriptPath := filepath.Join(base, "cc-private")
+	Expect(os.WriteFile(scriptPath, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+	env := map[string]string{
+		"SUPERVISOR_VAULT_CONFIG": "/tmp/present",
+		"SUPERVISOR_ROLE_MAP":     filepath.Join(base, "missing-role-map.json"),
+	}
+	var stdout, stderr bytes.Buffer
+	deps := resolvelauncher.DefaultDeps()
+	deps.Context = context.Background()
+	deps.Stdout = &stdout
+	deps.Stderr = &stderr
+	deps.Getenv = func(key string) string { return env[key] }
+	deps.VaultConfigs = func(context.Context) ([]pkg.Vault, bool) {
+		return []pkg.Vault{{Name: "v", Path: vaultPath, ClaudeScript: scriptPath}}, true
+	}
+	deps.VaultAPI = client
+	return deps, vaultPath, scriptPath, &stdout, &stderr
+}
+
+var _ = Describe("vault-api rows", func() {
+	It("takes the client's role over a disagreeing page on disk", func() {
+		client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"task": {{
+			Vault: "v", Path: "25 Tasks/ClientRow.md", Title: "ClientRow",
+			SessionID: "s1", Role: "agent",
+		}}}}
+		deps, vaultPath, scriptPath, stdout, stderr := tempVaultDeps(client)
+		Expect(os.WriteFile(
+			filepath.Join(vaultPath, "25 Tasks", "OnDiskRow.md"),
+			[]byte("---\nclaude_session_id: s1\nrole: human\n---\nbody\n"),
+			0o644,
+		)).To(Succeed())
+		code := resolvelauncher.Main([]string{"s1", "--cwd", vaultPath}, deps)
+		Expect(code).To(Equal(0))
+		Expect(stdout.String()).To(Equal(scriptPath + "\tvault\tagent\tpink\n"))
+		Expect(stderr.String()).To(BeEmpty())
+	})
+
+	It("takes the client's manager_launcher over a disagreeing page on disk", func() {
+		client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"goal": {{
+			Vault: "v", Path: "24 Goals/ManagerGoal.md", Title: "ManagerGoal",
+			SessionID: "m1", ManagerLauncher: "cc-custom",
+		}}}}
+		deps, vaultPath, scriptPath, stdout, stderr := tempVaultDeps(client)
+		Expect(os.MkdirAll(filepath.Join(vaultPath, "24 Goals"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(
+			filepath.Join(vaultPath, "24 Goals", "ManagerGoal.md"),
+			[]byte("---\nclaude_session_id: m1\nmanager_launcher: on-disk\n---\nbody\n"),
+			0o644,
+		)).To(Succeed())
+		customLauncher := filepath.Join(filepath.Dir(scriptPath), "cc-custom")
+		Expect(os.WriteFile(customLauncher, []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		code := resolvelauncher.Main([]string{"m1", "--cwd", vaultPath}, deps)
+		Expect(code).To(Equal(0))
+		Expect(stdout.String()).To(Equal(customLauncher + "\tsubject\tmanager\torange\n"))
+		Expect(stderr.String()).To(BeEmpty())
+	})
+
+	It("matches a session recorded under metrics_sessions", func() {
+		client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"task": {{
+			Vault: "v", Path: "25 Tasks/MetricsRow.md", Title: "MetricsRow",
+			MetricsSessions: []string{"s9"}, Role: "human",
+		}}}}
+		deps, vaultPath, scriptPath, stdout, stderr := tempVaultDeps(client)
+		code := resolvelauncher.Main([]string{"s9", "--cwd", vaultPath}, deps)
+		Expect(code).To(Equal(0))
+		Expect(stdout.String()).To(Equal(scriptPath + "\tvault\thuman\tcyan\n"))
+		Expect(stderr.String()).To(BeEmpty())
+	})
+
+	It("fails closed when vault-api is unavailable", func() {
+		client := &fakeVaultAPI{err: pkg.ErrVaultAPIUnavailable}
+		deps, vaultPath, _, stdout, stderr := tempVaultDeps(client)
+		code := resolvelauncher.Main([]string{"s1", "--cwd", vaultPath}, deps)
+		Expect(code).To(Equal(1))
+		Expect(stdout.String()).To(BeEmpty())
+		Expect(stderr.String()).To(ContainSubstring("vault-api unavailable"))
+	})
+
+	It("answers the vault launcher on an empty row set for a registered vault", func() {
+		client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{}}
+		deps, vaultPath, scriptPath, stdout, stderr := tempVaultDeps(client)
+		Expect(os.WriteFile(
+			filepath.Join(vaultPath, "25 Tasks", "OnDiskRow.md"),
+			[]byte("---\nclaude_session_id: s1\nrole: human\n---\nbody\n"),
+			0o644,
+		)).To(Succeed())
+		code := resolvelauncher.Main([]string{"s1", "--cwd", vaultPath}, deps)
+		Expect(code).To(Equal(0))
+		Expect(stdout.String()).To(Equal(scriptPath + "\tvault\tagent\tpink\n"))
+		Expect(stderr.String()).To(BeEmpty())
 	})
 })

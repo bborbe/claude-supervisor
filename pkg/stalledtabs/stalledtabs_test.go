@@ -158,7 +158,7 @@ func (w *fakeWorld) run(
 		w.calls = append(w.calls, parityCall{Script: "restart", Argv: rest})
 		spec, _ := w.control["restart"].(map[string]any)[key].(map[string]any)
 		return strings.Join(stringsOf(spec["out"]), "\n"), "", intOf(spec["rc"]), nil
-	case "attention-ask.py":
+	case "attention-ask":
 		w.calls = append(w.calls, parityCall{Script: "ask", Argv: rest})
 		if len(rest) == 0 {
 			return "", "", 2, nil
@@ -173,7 +173,7 @@ func (w *fakeWorld) run(
 			if item == "" {
 				item = fmt.Sprintf("item-%d", w.counter)
 			}
-			return "ITEM_ID: " + item + "\nPOLL: python3 attention-ask.py poll " + item + "\n", "", 0, nil
+			return "ITEM_ID: " + item + "\nPOLL: attention-ask poll " + item + "\n", "", 0, nil
 		}
 		return "", "", 2, nil
 	case "fake-holds.py":
@@ -265,7 +265,7 @@ var _ = ginkgo.Describe("the ported leg", func() {
 			gomega.Expect(os.WriteFile(holdsPath, []byte("#!/bin/sh\n"), 0o600)).To(gomega.Succeed())
 			restartPath := filepath.Join(root, "restart-worker.py")
 			gomega.Expect(os.WriteFile(restartPath, []byte("#!/bin/sh\n"), 0o600)).To(gomega.Succeed())
-			askPath := filepath.Join(root, "attention-ask.py")
+			askPath := filepath.Join(root, "attention-ask")
 			gomega.Expect(os.WriteFile(askPath, []byte("#!/bin/sh\n"), 0o600)).To(gomega.Succeed())
 
 			world := &fakeWorld{control: specs[0].control}
@@ -275,7 +275,6 @@ var _ = ginkgo.Describe("the ported leg", func() {
 				AskPath:       askPath,
 				Wrapper:       restartPath,
 				HoldsCmd:      []string{holdsPath},
-				PythonBin:     "python3",
 				SnapshotPath:  filepath.Join(root, "fleet-snapshot.json"),
 				Run:           world.run,
 				PollCard:      world.pollCard,

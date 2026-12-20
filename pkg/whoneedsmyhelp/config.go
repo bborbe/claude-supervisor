@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
@@ -36,6 +37,10 @@ type Config struct {
 	PostedCloserTTL     float64
 	SessionID           string
 	Now                 func() time.Time
+	// VaultAPI answers the vault-api task projection the anchored-task status
+	// lookup reads. nil (a test that does not exercise the lookup) answers no
+	// rows, which reads as "unresolvable" and keeps the gate open.
+	VaultAPI pkg.VaultAPIClient
 }
 
 // ConfigFromEnv resolves the config the way the Python resolves its module
@@ -86,7 +91,17 @@ func ConfigFromEnv() Config {
 		PostedCloserTTL:     postedCloserTTLFromEnv(),
 		SessionID:           os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Now:                 time.Now,
+		VaultAPI:            pkg.VaultAPIClientFromEnv(vaultAPIURLFromEnv()),
 	}
+}
+
+// vaultAPIURLFromEnv resolves the vault-api root the way cmd/close-worker does:
+// VAULT_API_URL overrides the local index's default.
+func vaultAPIURLFromEnv() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return pkg.DefaultVaultAPIURL
 }
 
 // envOr returns the environment value when set and non-empty, else fallback.

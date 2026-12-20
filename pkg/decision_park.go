@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -92,8 +93,10 @@ type DecisionParkDecider struct {
 	// VaultPath is the vault ROOT path — the resume store is keyed on its realpath
 	// basename, exactly as the Python's `resume_path` is.
 	VaultPath string
-	// TasksDir is the directory holding the task pages this leg scans.
-	TasksDir string
+	// Vault is the registered vault name the row lookup asks vault-api for.
+	Vault string
+	// Rows lists the vault's task rows through vault-api. Nil reads as unreadable.
+	Rows VaultScopedTaskLister
 	// ResumesDir overrides the resume store root. Empty means the store default
 	// (`$MANAGER_RESUMES_STATE_DIR` then `~/.claude/state/manager-resumes`).
 	ResumesDir string
@@ -115,29 +118,47 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 		Rows:   []DecisionParkRow{},
 		Unread: []DecisionParkUnread{},
 	}
-	entries, err := os.ReadDir(d.TasksDir)
+	rows, err := d.taskRows(ctx)
 	if err != nil {
 		return DecisionParkReadings{
 			OK:     false,
-			Reason: "tasks dir unreadable: " + err.Error(),
+			Reason: "task rows unreadable: " + err.Error(),
 			Rows:   []DecisionParkRow{},
 			Unread: []DecisionParkUnread{},
 		}
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".md") {
+	byName := make(map[string]VaultAPIRow, len(rows))
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		name := strings.TrimSuffix(filepath.Base(row.Path), ".md")
+		if name == "" || name == "." {
+			name = strings.TrimSpace(row.Title)
+		}
+		if name == "" {
 			continue
 		}
-		task := strings.TrimSuffix(name, ".md")
-		text, readErr := os.ReadFile(filepath.Join(d.TasksDir, name))
-		if readErr != nil {
-			readings.Unread = append(readings.Unread, DecisionParkUnread{Task: task, Reason: "task file unreadable"})
-			continue
+		if _, seen := byName[name]; !seen {
+			names = append(names, name)
 		}
-		fm := frontmatterBlock(string(text))
-		sid := pageSessionID(fm)
-		if sid == "" || !decisionParkLiveStatus[topicScalar(fm, "status")] {
+		byName[name] = row
+	}
+	sort.Strings(names)
+	// One listing of the transcript tree for the whole round, built on the first
+	// candidate: the glob path listed every project folder once per candidate
+	// session (measured 2026-12-19: 1.01 s of a 300 s CPU profile).
+	var transcripts map[string][]string
+	for _, task := range names {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return DecisionParkReadings{
+				OK:     false,
+				Reason: "task rows read cancelled: " + ctxErr.Error(),
+				Rows:   []DecisionParkRow{},
+				Unread: []DecisionParkUnread{},
+			}
+		}
+		row := byName[task]
+		sid := decisionParkSessionID(row.SessionID)
+		if sid == "" || !decisionParkLiveStatus[row.Status] {
 			continue
 		}
 		verdict := d.sessionVerdict(ctx, sid)
@@ -150,9 +171,12 @@ func (d *DecisionParkDecider) Decide(ctx context.Context) DecisionParkReadings {
 		}
 
 		readings.Candidates++
-		turn, turnOK := d.lastTurn(ctx, sid)
-		approved := decisionParkApprovalCleared(ctx, topicScalar(fm, "approved_at"), topicScalar(fm, "reapproved_at"), turn, turnOK)
-		blocked := d.blockedByCleared(ctx, decisionParkBlockedBy(fm), turn, turnOK)
+		if transcripts == nil {
+			transcripts = d.transcriptIndex()
+		}
+		turn, turnOK := d.lastTurn(ctx, sid, transcripts)
+		approved := decisionParkApprovalCleared(ctx, row.ApprovedAt, row.ReapprovedAt, turn, turnOK)
+		blocked := d.blockedByCleared(ctx, decisionParkBlockedByRow(row.BlockedBy), byName, turn, turnOK)
 
 		// ⚠️ Per-wait, never all-or-nothing: one unreadable wait must not strand a row
 		// whose other wait DID clear — that turns a partial read into a silent no-op.
@@ -224,17 +248,15 @@ func (d *DecisionParkDecider) spent(task string) int {
 // instant. Never the file mtime: `who-needs-me.py:session_transcript_age` reads
 // mtime and says the two answer different questions on purpose. `ok` is false when
 // no transcript can be read, which the callers read as "cannot compare".
-func (d *DecisionParkDecider) lastTurn(ctx context.Context, sid string) (time.Time, bool) {
-	dir := d.TranscriptDir
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return time.Time{}, false
-		}
-		dir = filepath.Join(home, ".claude", "projects")
-	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*", sid+".jsonl"))
-	for _, path := range matches {
+//
+// transcripts is the round's one index of the projects tree (see transcriptIndex);
+// it holds every match filepath.Glob would have returned for sid, in the same order.
+func (d *DecisionParkDecider) lastTurn(
+	ctx context.Context,
+	sid string,
+	transcripts map[string][]string,
+) (time.Time, bool) {
+	for _, path := range transcripts[sid] {
 		lines, ok := decisionParkTailLines(path)
 		if !ok {
 			return time.Time{}, false
@@ -260,6 +282,49 @@ func (d *DecisionParkDecider) lastTurn(ctx context.Context, sid string) (time.Ti
 		}
 	}
 	return time.Time{}, false
+}
+
+// transcriptIndex lists the transcript projects directory once: session id →
+// every `<sid>.jsonl` under a non-dot project entry, in the order filepath.Glob
+// returns them.
+//
+// The glob path read the projects directory once per candidate session. A listing
+// that fails answers an empty index, which reads as no transcript — the same as a
+// glob that matched nothing.
+func (d *DecisionParkDecider) transcriptIndex() map[string][]string {
+	index := map[string][]string{}
+	dir := d.TranscriptDir
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return index
+		}
+		dir = filepath.Join(home, ".claude", "projects")
+	}
+	projects, err := os.ReadDir(dir)
+	if err != nil {
+		return index
+	}
+	for _, project := range projects {
+		// filepath.Glob's `*` skips dot-names; match it exactly.
+		if strings.HasPrefix(project.Name(), ".") {
+			continue
+		}
+		projectDir := filepath.Join(dir, project.Name())
+		files, err := os.ReadDir(projectDir)
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			name := file.Name()
+			if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			sid := strings.TrimSuffix(name, ".jsonl")
+			index[sid] = append(index[sid], filepath.Join(projectDir, name))
+		}
+	}
+	return index
 }
 
 // decisionParkTailLines reads the last 8192 bytes of a transcript and returns its
@@ -314,11 +379,36 @@ func decisionParkApprovalCleared(ctx context.Context, approved, reapproved strin
 	return &cleared
 }
 
+// taskRows lists the vault's task rows through vault-api.
+func (d *DecisionParkDecider) taskRows(ctx context.Context) ([]VaultAPIRow, error) {
+	if d.Rows == nil {
+		return nil, errors.New(ctx, "no vault-api row source")
+	}
+	return d.Rows.ListVault(ctx, "task", d.Vault)
+}
+
+// decisionParkSessionID reads a row's claude_session_id, mapping every spelling
+// of "no id recorded" to "".
+func decisionParkSessionID(raw string) string {
+	value := strings.TrimSpace(raw)
+	switch strings.ToLower(value) {
+	case "", "[]", "null", "~":
+		return ""
+	}
+	return strings.Trim(value, `"'`)
+}
+
 // blockedByCleared is kind (d). An EMPTY set is not a cleared wait. Completion
 // alone is not the event either — ordering is: the latest dependency
 // `completed_date` must be later than the session's last turn. nil = could not
 // compare.
-func (d *DecisionParkDecider) blockedByCleared(ctx context.Context, names []string, turn time.Time, turnOK bool) *bool {
+func (d *DecisionParkDecider) blockedByCleared(
+	ctx context.Context,
+	names []string,
+	rows map[string]VaultAPIRow,
+	turn time.Time,
+	turnOK bool,
+) *bool {
 	if len(names) == 0 {
 		notCleared := false
 		return &notCleared
@@ -326,16 +416,15 @@ func (d *DecisionParkDecider) blockedByCleared(ctx context.Context, names []stri
 	var latest time.Time
 	haveLatest := false
 	for _, name := range names {
-		text, err := os.ReadFile(filepath.Join(d.TasksDir, name+".md"))
-		if err != nil {
+		row, ok := rows[name]
+		if !ok {
 			return nil
 		}
-		fm := frontmatterBlock(string(text))
-		if !decisionParkDependencyMet[topicScalar(fm, "status")] {
+		if !decisionParkDependencyMet[row.Status] {
 			notCleared := false
 			return &notCleared
 		}
-		stamp, parseErr := decisionParkParseISO(ctx, topicScalar(fm, "completed_date"))
+		stamp, parseErr := decisionParkParseISO(ctx, row.CompletedDate)
 		if parseErr != nil {
 			return nil
 		}
@@ -351,24 +440,26 @@ func (d *DecisionParkDecider) blockedByCleared(ctx context.Context, names []stri
 	return &cleared
 }
 
-// decisionParkBlockedBy parses the `blocked_by` members. `[]` and an empty value
-// are BOTH "no dependencies". Members arrive either as a YAML block (`- [[Name]]`)
-// or inline.
-func decisionParkBlockedBy(fm string) []string {
-	raw := strings.TrimSpace(topicScalar(fm, "blocked_by"))
-	if raw == "" || raw == "[]" {
-		return nil
-	}
+// decisionParkBlockedByRow parses the `blocked_by` members off the typed row.
+// `[]` and an empty value are BOTH "no dependencies". Members arrive either as
+// wikilinks or as bare names.
+func decisionParkBlockedByRow(values []string) []string {
 	names := []string{}
-	for _, chunk := range strings.FieldsFunc(raw, func(r rune) bool {
-		return r == '[' || r == ']' || r == '\n'
-	}) {
-		name := strings.TrimSpace(chunk)
-		name = strings.TrimLeft(name, "-")
-		name = strings.TrimSpace(name)
-		name = strings.Trim(name, `'"`)
-		if name != "" {
-			names = append(names, name)
+	for _, value := range values {
+		raw := strings.TrimSpace(value)
+		if raw == "" || raw == "[]" {
+			continue
+		}
+		for _, chunk := range strings.FieldsFunc(raw, func(r rune) bool {
+			return r == '[' || r == ']' || r == '\n'
+		}) {
+			name := strings.TrimSpace(chunk)
+			name = strings.TrimLeft(name, "-")
+			name = strings.TrimSpace(name)
+			name = strings.Trim(name, `'"`)
+			if name != "" {
+				names = append(names, name)
+			}
 		}
 	}
 	return names

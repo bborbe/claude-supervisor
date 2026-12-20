@@ -33,8 +33,9 @@ absolute cap tuned at one cadence starves the sweep on a longer tick and starves
 leg on a shorter one. A share of the round's own limit tracks it.
 
 This is the one place the fleet tier deliberately diverges from the topic tier.
-`scripts/topic-sweep-budget.py` uses an absolute (`DEFAULT_BUDGET_SECONDS`) because its act
-leg loops over goals with **no round limit to take a share of**. The fleet sweep has one, so
+`claude-wrapper check topic-sweep-budget --value` uses an absolute
+(`topicSweepBudgetDefaultSeconds`) because its act leg loops over goals with **no round
+limit to take a share of**. The fleet sweep has one, so
 it takes a share. The divergence is a fit decision, not an inconsistency.
 
 **The bound can only ever shorten a sweep.** It admits no pass the reader would have

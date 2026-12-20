@@ -25,6 +25,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -52,7 +53,19 @@ OWNER = _load("owner", "owner.py")
 GOALS = _load("goals_declaration", "goals-declaration.py")
 
 SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
-ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
+
+
+def _attention_ask_bin():
+    """The attention-ask client: $ATTENTION_ASK_BIN, PATH, then ~/.local/bin."""
+    override = os.environ.get("ATTENTION_ASK_BIN", "").strip()
+    if override:
+        return override
+    return shutil.which("attention-ask") or os.path.expanduser(
+        "~/.local/bin/attention-ask"
+    )
+
+
+ATTENTION_ASK = _attention_ask_bin()
 
 #: Where a keeper leg is declared: every `commands/steps/keepalive*.md`. Globbing is the point —
 #: a leg added in a new step file is picked up without editing this list. The round's keep-alive
@@ -99,6 +112,7 @@ def _legacy_episodes():
     return os.path.expanduser("~/.claude/state/keeper-census/episodes.json")
 
 #: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask.py`
+#: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask`
 #: REFUSES the post (the trap `fleet-keeper` documents).
 PRODUCER_ID = "keeper-census"
 
@@ -329,7 +343,7 @@ def notify(dedup_key, payload, options, context=""):
     # `not_deliverable` instead of `failed` (the target `keeper-census` is not a
     # session id) and keeps the answer from being held open waiting for a
     # delivery arm that can never run.
-    argv = [sys.executable, ATTENTION_ASK, "post",
+    argv = [ATTENTION_ASK, "post",
             "--producer-id", PRODUCER_ID, "--producer-kind", "cron",
             "--dedup-key", dedup_key, "--payload", payload]
     if context:

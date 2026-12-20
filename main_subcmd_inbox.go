@@ -29,36 +29,33 @@ func init() {
 // inboxDeps wires the entry point to the real vaults.
 func inboxDeps() inbox.MainDeps {
 	return inbox.MainDeps{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		Context: context.Background(),
 		LoadVaults: func() ([]inbox.Vault, error) {
 			return inbox.LoadVaults(func() (string, error) {
 				return runVaultConfigListQuiet()
 			})
 		},
-		Scan: func(vaults []inbox.Vault, only string, inboxOnly bool) ([]inbox.ScannedRow, []string) {
-			return inbox.Scan(vaults, only, inboxOnly, inbox.ScanDeps{
-				IsDir: func(path string) bool {
-					info, err := os.Stat(path)
-					return err == nil && info.IsDir()
+		Scan: func(ctx context.Context, vaults []inbox.Vault, only string, inboxOnly bool) ([]inbox.ScannedRow, []string) {
+			client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
+			return inbox.Scan(ctx, vaults, only, inboxOnly, inbox.ScanDeps{
+				Rows: func(vault inbox.Vault) ([]pkg.VaultAPIRow, error) {
+					return client.ListVaultFields(
+						ctx, "task", vault.Name,
+						[]string{
+							"id", "vault", "path", "title", "status", "phase", "flag",
+							"flag_set_by", "recurring", "topics", "goals", "blocked_by",
+							"blocked_by_scalar", "blocked_by_raw",
+						},
+					)
 				},
-				ListDir: func(path string) ([]string, error) {
-					entries, err := os.ReadDir(path)
+				Body: func(vault inbox.Vault, row pkg.VaultAPIRow) (string, error) {
+					page, err := client.Page(ctx, "task", row.ID, vault.Name)
 					if err != nil {
-						return nil, err
+						return "", err
 					}
-					names := make([]string, 0, len(entries))
-					for _, entry := range entries {
-						names = append(names, entry.Name())
-					}
-					return names, nil
-				},
-				ReadFile: func(path string) (string, error) {
-					raw, err := os.ReadFile(path)
-					return string(raw), err
-				},
-				Approved: func(rawFrontmatter string) bool {
-					return pkg.FlagAdmits(rawFrontmatter, "task")
+					return page.Body, nil
 				},
 			})
 		},

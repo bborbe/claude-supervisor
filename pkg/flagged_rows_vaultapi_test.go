@@ -920,4 +920,21 @@ var _ = ginkgo.Describe("VaultAPIRow decodes the wire shape vault-api serves", f
 		gomega.Expect(row.Running).To(gomega.BeFalse())
 		gomega.Expect(row.SessionID).To(gomega.Equal("sid-1"))
 	})
+
+	ginkgo.It("decodes the decision-park timestamps and blocked_by wire keys", func() {
+		const wire = `{
+			"id": "task-2", "title": "Parked", "path": "25 Tasks/Parked.md",
+			"status": "in_progress", "claude_session_id": "sid-2",
+			"approved_at": "2026-11-06T00:00:00Z",
+			"reapproved_at": "2026-11-07T00:00:00Z",
+			"completed_date": "2026-11-06T00:00:00Z",
+			"blocked_by": ["[[Dep Done]]"]
+		}`
+		var row VaultAPIRow
+		gomega.Expect(json.Unmarshal([]byte(wire), &row)).To(gomega.Succeed())
+		gomega.Expect(row.ApprovedAt).To(gomega.Equal("2026-11-06T00:00:00Z"))
+		gomega.Expect(row.ReapprovedAt).To(gomega.Equal("2026-11-07T00:00:00Z"))
+		gomega.Expect(row.CompletedDate).To(gomega.Equal("2026-11-06T00:00:00Z"))
+		gomega.Expect(row.BlockedBy).To(gomega.Equal([]string{"[[Dep Done]]"}))
+	})
 })

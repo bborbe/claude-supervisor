@@ -9,6 +9,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/orphancandidates"
 )
 
@@ -24,15 +27,89 @@ func TestOrphanCandidates(t *testing.T) {
 	ginkgo.RunSpecs(t, "orphancandidates suite")
 }
 
+// fixtureVaultAPI serves a temp tasks directory through the vault-api row shape,
+// and an outage on demand. It is test code: the fixture pages are parsed here,
+// in a _test.go file.
+type fixtureVaultAPI struct {
+	root     string
+	tasksDir string
+	err      error
+	override []pkg.VaultAPIRow
+}
+
+var fixtureFrontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
+
+func (f *fixtureVaultAPI) ListFields(
+	_ context.Context, _ string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.override != nil {
+		return f.override, nil
+	}
+	entries, err := os.ReadDir(f.tasksDir)
+	if err != nil {
+		return nil, err
+	}
+	rows := []pkg.VaultAPIRow{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(f.tasksDir, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		match := fixtureFrontmatterRe.FindStringSubmatch(string(raw))
+		if match == nil {
+			continue
+		}
+		block := match[1]
+		rel, relErr := filepath.Rel(f.root, filepath.Join(f.tasksDir, entry.Name()))
+		if relErr != nil {
+			continue
+		}
+		rows = append(rows, pkg.VaultAPIRow{
+			ID:           strings.TrimSuffix(entry.Name(), ".md"),
+			Title:        strings.TrimSuffix(entry.Name(), ".md"),
+			Path:         filepath.ToSlash(rel),
+			Vault:        "v",
+			Status:       fixtureScalar(block, "status"),
+			DeferDateRaw: fixtureScalar(block, "defer_date"),
+			CreatedBy:    fixtureScalar(block, "created_by"),
+			SessionID:    fixtureScalar(block, "claude_session_id"),
+		})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
+	return rows, nil
+}
+
+func fixtureScalar(block, key string) string {
+	match := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.+)$`).FindStringSubmatch(block)
+	if match == nil {
+		return ""
+	}
+	value := strings.TrimSpace(match[1])
+	value = strings.Trim(value, `"`)
+	value = strings.Trim(value, `'`)
+	return value
+}
+
+type fixtureVaultLister struct{ vault pkg.Vault }
+
+func (l fixtureVaultLister) List(context.Context) ([]pkg.Vault, error) {
+	return []pkg.Vault{l.vault}, nil
+}
+
+func wireFixture(d orphancandidates.Deps, tasksDir string) orphancandidates.Deps {
+	root := filepath.Dir(tasksDir)
+	d.VaultAPI = &fixtureVaultAPI{root: root, tasksDir: tasksDir}
+	d.Vaults = fixtureVaultLister{vault: pkg.Vault{Name: "v", Path: root}}
+	return d
+}
+
 var _ = ginkgo.Describe("helpers", func() {
-	ginkgo.It("reads frontmatter fields only", func() {
-		text := "---\nstatus: in_progress\n---\n\nstatus: completed\n"
-		gomega.Expect(orphancandidates.Frontmatter(text)).To(gomega.Equal("status: in_progress"))
-		gomega.Expect(orphancandidates.Frontmatter("# none\n")).To(gomega.BeEmpty())
-		block := "defer_date: \"2026-09-19\"\nstatus: in_progress"
-		gomega.Expect(orphancandidates.Field(block, "defer_date")).To(gomega.Equal("2026-09-19"))
-		gomega.Expect(orphancandidates.Field(block, "missing")).To(gomega.BeEmpty())
-	})
 	ginkgo.It("extracts recent live ids only", func() {
 		ids := orphancandidates.ParseLiveIDs(
 			"32d5e57c 5m ago\ncccc3333 2h ago\ndddd4444 5h ago\nno id here\n")
@@ -42,14 +119,11 @@ var _ = ginkgo.Describe("helpers", func() {
 	})
 	ginkgo.It("parks future and recurring, not due-today", func() {
 		now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-		parked, _ := orphancandidates.IsParked(context.Background(),
-			"defer_date: \"2026-12-18\"", now)
+		parked, _ := orphancandidates.IsParked(context.Background(), "2026-12-18", "", now)
 		gomega.Expect(parked).To(gomega.Equal("defer_date"))
-		parked, _ = orphancandidates.IsParked(context.Background(),
-			"defer_date: \"2026-12-17\"", now)
+		parked, _ = orphancandidates.IsParked(context.Background(), "2026-12-17", "", now)
 		gomega.Expect(parked).To(gomega.BeEmpty())
-		parked, _ = orphancandidates.IsParked(context.Background(),
-			"created_by: recurring-task-creator", now)
+		parked, _ = orphancandidates.IsParked(context.Background(), "", "recurring-task-creator", now)
 		gomega.Expect(parked).To(gomega.Equal("created_by"))
 	})
 	ginkgo.It("rounds half to even like Python", func() {
@@ -91,7 +165,7 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		free := "bbbbbbbb-1111-2222-3333-444444444444"
 		gomega.Expect(os.WriteFile(filepath.Join(tasks, "held.md"), []byte("---\nstatus: in_progress\nclaude_session_id: "+held+"\n---\n"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(filepath.Join(tasks, "free.md"), []byte("---\nstatus: in_progress\nclaude_session_id: "+free+"\n---\n"), 0o600)).To(gomega.Succeed())
-		d := deps("deadbeef 1m ago\n")
+		d := wireFixture(deps("deadbeef 1m ago\n"), tasks)
 		d.RoleMapPath = roleMap
 		d.RegistryNames = func() map[string]string { return map[string]string{"⚙ held": held} }
 		d.Panes = func() ([]orphancandidates.Pane, bool) {
@@ -112,7 +186,7 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		gomega.Expect(os.WriteFile(filepath.Join(tasks, "free.md"), []byte("---\nstatus: in_progress\nclaude_session_id: "+free+"\n---\n"), 0o600)).To(gomega.Succeed())
 		legacy := filepath.Join(dir, "legacy-holds.json")
 		gomega.Expect(os.WriteFile(legacy, []byte(`{"holds":{"`+held+`":{"reason":"operator"}}}`), 0o600)).To(gomega.Succeed())
-		d := deps("deadbeef 1m ago\n")
+		d := wireFixture(deps("deadbeef 1m ago\n"), tasks)
 		d.HoldsPath = filepath.Join(dir, "missing-holds.json")
 		d.LegacyHoldsPath = legacy
 		exit, out, _ := runOrphan(d, "--tasks-dir", tasks, "--fleet-sessions", "/dev/null")
@@ -126,7 +200,7 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
 		name := "A & <B> é.md"
 		gomega.Expect(os.WriteFile(filepath.Join(tasks, name), []byte("---\nstatus: in_progress\nclaude_session_id: cafebabe-1\n---\n"), 0o600)).To(gomega.Succeed())
-		d := deps("deadbeef 1m ago\n")
+		d := wireFixture(deps("deadbeef 1m ago\n"), tasks)
 		d.Now = func() time.Time { return time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC) }
 		exit, out, _ := runOrphan(d, "--tasks-dir", tasks, "--fleet-sessions", "/dev/null", "--json", "--max-age-days", "0")
 		gomega.Expect(exit).To(gomega.Equal(0))
@@ -138,6 +212,60 @@ var _ = ginkgo.Describe("Hold window and unreadable dir", func() {
 		var stderr strings.Builder
 		_, err := orphancandidates.Candidates(context.Background(), deps(""), notDir, time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC), 7, map[string]bool{}, &stderr)
 		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+	ginkgo.It("answers from the client even when an on-disk page says otherwise", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		tasks := filepath.Join(dir, "tasks")
+		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
+		// The disk page is an in_progress orphan; the client row is completed, so
+		// the task must not be a candidate.
+		gomega.Expect(os.WriteFile(filepath.Join(tasks, "A.md"),
+			[]byte("---\nstatus: in_progress\nclaude_session_id: cafebabe-1\n---\n"), 0o600)).To(gomega.Succeed())
+		d := wireFixture(deps("deadbeef 1m ago\n"), tasks)
+		d.VaultAPI = &fixtureVaultAPI{
+			root: dir, tasksDir: tasks,
+			override: []pkg.VaultAPIRow{{
+				ID: "A", Title: "A", Path: "tasks/A.md", Vault: "v",
+				Status: "completed", SessionID: "cafebabe-1",
+			}},
+		}
+		var stderr strings.Builder
+		found, err := orphancandidates.Candidates(context.Background(), d, tasks,
+			time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC), 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeEmpty())
+	})
+	ginkgo.It("matches rows when --tasks-dir is relative or symlinked", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		tasks := filepath.Join(dir, "tasks")
+		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(tasks, "A.md"),
+			[]byte("---\nstatus: in_progress\nclaude_session_id: cafebabe-1\n---\n"), 0o600)).To(gomega.Succeed())
+		link := filepath.Join(dir, "link")
+		gomega.Expect(os.Symlink(tasks, link)).To(gomega.Succeed())
+		now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+		var stderr strings.Builder
+		found, err := orphancandidates.Candidates(context.Background(), wireFixture(deps("deadbeef 1m ago\n"), tasks), link, now, 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.HaveLen(1))
+		old, err := os.Getwd()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chdir(tasks)).To(gomega.Succeed())
+		defer func() { _ = os.Chdir(old) }()
+		found, err = orphancandidates.Candidates(context.Background(), wireFixture(deps("deadbeef 1m ago\n"), tasks), ".", now, 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.HaveLen(1))
+	})
+	ginkgo.It("fails closed on a vault-api outage", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		tasks := filepath.Join(dir, "tasks")
+		gomega.Expect(os.MkdirAll(tasks, 0o700)).To(gomega.Succeed())
+		d := wireFixture(deps("deadbeef 1m ago\n"), tasks)
+		d.VaultAPI = &fixtureVaultAPI{root: dir, tasksDir: tasks, err: pkg.ErrVaultAPIUnavailable}
+		var stderr strings.Builder
+		_, err := orphancandidates.Candidates(context.Background(), d, tasks,
+			time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC), 7, map[string]bool{}, &stderr)
+		gomega.Expect(err).To(gomega.MatchError(pkg.ErrVaultAPIUnavailable))
 	})
 })
 var _ = ginkgo.Describe("CLI surface", func() {
@@ -168,7 +296,8 @@ var _ = ginkgo.Describe("CLI surface", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		script := filepath.Join(dir, "fleet-sessions.py")
 		gomega.Expect(os.WriteFile(script, []byte(""), 0o600)).To(gomega.Succeed())
-		exit, out, errOut := runOrphan(deps(""),
+		d := wireFixture(deps(""), dir)
+		exit, out, errOut := runOrphan(d,
 			"--tasks-dir="+dir, "--fleet-sessions="+script, "--json")
 		gomega.Expect(exit).To(gomega.Equal(0), errOut)
 		gomega.Expect(strings.TrimSpace(out)).To(gomega.Equal("[]"))

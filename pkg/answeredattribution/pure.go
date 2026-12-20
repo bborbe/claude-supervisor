@@ -107,13 +107,24 @@ type Verdict struct {
 // uses.
 func Classify(item map[string]any) Verdict {
 	if state, _ := item["state"].(string); state == Open {
-		// ⚠️ **An OPEN item is a live gate, whatever answer fields it still carries.**
-		// The controller reopens a card whose answer was stored but never delivered and
-		// KEEPS `answered_by`/`answered_at`, so the rules below would read it as
-		// attributed — a line claiming the gate is settled and open at once, on a card
-		// whose worker is still parked.
-		return Verdict{Nothing, "the card was reopened after its answer failed to deliver " +
-			"(state open), so the asking session is still parked"}
+		// ⚠️ **An OPEN item is a live gate — EXCEPT a HELD card, which is an answer
+		// recorded and awaiting delivery.** The two shapes are told apart by the
+		// store's own `answer_delivery` marker, not by the stale answer fields:
+		//   - HELD (state open + answered_at set, answer_delivery != failed_returned) —
+		//     the operator's live answer, delivery pending: fall through to the
+		//     attribution rules below so the polling producer reads ANSWERED.
+		//   - REOPENED after a failed delivery (`answer_delivery == "failed_returned"`,
+		//     or no answered_at) — the card is a live gate again: NOTHING, so `poll`
+		//     prints OPEN.
+		// Measured 2026-12-13: a card reopened by the delivery bound was read as
+		// ATTRIBUTED and `poll` printed `ANSWERED: (no answer content recorded;
+		// item is open)` on a card whose worker was still parked — that guard stays
+		// for the reopened shape only.
+		delivery, _ := item["answer_delivery"].(string)
+		if delivery == "failed_returned" || !actedOn(item["answered_at"]) {
+			return Verdict{Nothing, "the card was reopened after its answer failed to deliver " +
+				"(state open), so the asking session is still parked"}
+		}
 	}
 	if !WasActedOn(item) {
 		// ⚠️ **Never default this to `open`.** A record with no readable state is

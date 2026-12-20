@@ -40,13 +40,17 @@ const (
 func uncardedAnchor(
 	status, deferDate string, frontmatter map[string]any, body string,
 ) *managerfleet.VaultAnchor {
+	cardID, _ := frontmatter["card_id"].(string)
 	return &managerfleet.VaultAnchor{
 		Client: fakeVault{
 			rows: map[string][]pkg.VaultAPIRow{
-				"task": {{ID: "t1", SessionID: uncardedSID, Status: status, DeferDate: deferDate}},
+				"task": {{
+					ID: "t1", SessionID: uncardedSID, Status: status,
+					DeferDate: deferDate, CardID: cardID,
+				}},
 			},
 			pages: map[string]pkg.VaultAPIPage{
-				"t1": {Frontmatter: frontmatter, Body: body},
+				"t1": {Body: body},
 			},
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local) },

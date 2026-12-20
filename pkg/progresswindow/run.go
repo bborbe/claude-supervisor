@@ -8,8 +8,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// vaultAPIURLFromEnv resolves the vault-api root the way cmd/close-worker does:
+// VAULT_API_URL overrides the local index's default.
+func vaultAPIURLFromEnv() string {
+	if value := strings.TrimSpace(os.Getenv("VAULT_API_URL")); value != "" {
+		return value
+	}
+	return pkg.DefaultVaultAPIURL
+}
 
 const usageLine = "usage: claude-wrapper progress-window [-h] --session SESSION --anchor ANCHOR [--since SINCE] [--until UNTIL] [--coverage COVERAGE] [--claim CLAIM] [--json]"
 
@@ -89,6 +101,7 @@ func Run(argv []string, out, errOut io.Writer) int {
 	if !ok {
 		return exit
 	}
+	opts.VaultAPI = pkg.VaultAPIClientFromEnv(vaultAPIURLFromEnv())
 	report, err := Measure(opts)
 	if err != nil {
 		return reportUnknown(opts, err, out, errOut)

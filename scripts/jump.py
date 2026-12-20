@@ -17,12 +17,13 @@ one. A skipped session comes back by itself when the cooldown lapses, or at once
 if it raises a NEW gate in the meantime. Nothing is ever dropped permanently.
   jump.py --dry-run       print the resolved target, activate nothing
 
-The executor for the `wezterm cli activate-tab --tab-id N` lines that
-/fleet-status, /fleet-loop, /topic-status and /topic-manager print but never run.
+The executor for the tab-activation lines that /fleet-status, /fleet-loop,
+/topic-status and /topic-manager print but never run.
 
 Attention data is reused from who-needs-me.py (same hook-written state), not re-derived.
 """
 import argparse, base64, glob, importlib.util, json, os, re, subprocess, sys, time
+import urllib.error, urllib.parse, urllib.request
 
 # Plugin-relative when running as an installed plugin; falls back to ~/.claude so the
 # script still runs standalone (mirrors coding/scripts/validate-citations.sh).
@@ -37,6 +38,62 @@ VISITED_PATH = os.path.expanduser(os.environ.get("JUMP_VISITED_PATH") or os.path
     "jump-visited.json",
 ))
 COOLDOWN_DEFAULT_MIN = 15
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    """Import a sibling script by path — the filenames carry hyphens."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+store_tls = _load("store_tls", "store-tls.py")
+
+WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
+WRAPPER_DEFAULT_BASE = "http://localhost:18090"
+WRAPPER_TIMEOUT = 20
+
+
+def _wrapper_base():
+    raw = (os.environ.get(WRAPPER_BASE_ENV) or WRAPPER_DEFAULT_BASE).strip()
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or host not in ("localhost", "127.0.0.1", "::1")
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return WRAPPER_DEFAULT_BASE
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _wrapper_get(path, timeout=WRAPPER_TIMEOUT):
+    """GET one claude-wrapper pane route, returning (status, text)."""
+    req = urllib.request.Request(_wrapper_base() + path, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+
+
+def _wrapper_post(path, body=None, timeout=WRAPPER_TIMEOUT):
+    """POST one claude-wrapper pane route, returning (status, text)."""
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["content-type"] = "application/json"
+    req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
 
 
 def load_wnm():
@@ -50,17 +107,16 @@ def load_wnm():
 def wezterm_panes():
     """{pane_id(str): {tab_id, window_id, title}}, or `None` when the query failed.
 
-    ⚠️ `None`, never `{}`: a failed `wezterm cli list` cannot prove a pane is gone any
+    ⚠️ `None`, never `{}`: a failed pane list cannot prove a pane is gone any
     more than it can prove one is live, so no caller may read it as "no panes exist".
     `{}` is reserved for a WezTerm that answered with zero panes — a real empty answer
     that must keep working. Same convention as `who-needs-me.py`'s `wezterm_panes()`.
     """
     try:
-        r = subprocess.run(["wezterm", "cli", "list", "--format", "json"],
-                           capture_output=True, text=True, timeout=5)
-        if r.returncode != 0:
+        status, body = _wrapper_get("/api/1.0/panes", timeout=5)
+        if status != 200:
             return None
-        return {str(p["pane_id"]): p for p in json.loads(r.stdout)}
+        return {str(p["pane_id"]): p for p in json.loads(body)["panes"]}
     except Exception:
         return None
 
@@ -86,9 +142,10 @@ def current_window():
     if not pane:
         return None
     try:
-        raw = subprocess.run(["wezterm", "cli", "list", "--format", "json"],
-                             capture_output=True, text=True, timeout=5).stdout
-        for p in json.loads(raw):
+        status, body = _wrapper_get("/api/1.0/panes", timeout=5)
+        if status != 200:
+            return None
+        for p in json.loads(body)["panes"]:
             if str(p.get("pane_id")) == str(pane):
                 return p.get("window_id")
     except Exception:
@@ -109,7 +166,7 @@ def clean_title(title):
 def raise_pane(pane_id, pmap):
     """Focus a pane AND raise its OS window.
 
-    `wezterm cli activate-tab` / `activate-pane` cannot cross OS windows, and macOS
+    WezTerm's own `activate-tab` / `activate-pane` cannot cross OS windows, and macOS
     Accessibility cannot focus WezTerm's windows (AXRaise / AXMain / AXFocused /
     `activate` all measured as no-ops, 2026-09-18). The raise therefore happens
     inside WezTerm: writing an OSC 1337 SetUserVar to the pane's tty fires the
@@ -156,7 +213,11 @@ def activate_tab(tab_id, tabs, dry_run, pmap=None):
         if raise_pane(tab_focus_pane(tab_id, tabs, pmap), pmap):
             return 0
     # Fallback — same-window only; the report() warning covers the cross-window case.
-    return subprocess.call(["wezterm", "cli", "activate-tab", "--tab-id", str(tab_id)])
+    try:
+        status, _ = _wrapper_post(f"/api/1.0/tabs/{tab_id}/activate")
+    except Exception:
+        return 1
+    return 0 if 200 <= status < 300 else 1
 
 
 def report(tab_id, tabs, dry_run, raised=True):
@@ -374,7 +435,10 @@ def activate_pane_by_id(pane, tabs, pmap, dry_run):
         return 0
     raised = raise_pane(pane, pmap)
     if not raised:
-        subprocess.call(["wezterm", "cli", "activate-pane", "--pane-id", pane])
+        try:
+            _wrapper_post(f"/api/1.0/panes/{pane}/activate")
+        except Exception:
+            pass
     report(tid, tabs, False, raised)
     return 0
 
@@ -455,7 +519,7 @@ def main():
         # `is None`, never `not pmap`: a reachable WezTerm holding no panes is a real
         # empty answer and must keep working. Only a failed read is a refusal — and it
         # is the read that failed, not the fleet that is empty, so say so.
-        print("❌ `wezterm cli list` unreadable — the pane list failed, so no pane can "
+        print("❌ `pane list` unreadable — the pane list failed, so no pane can "
               "be resolved. Is this session inside WezTerm, and is "
               "WEZTERM_UNIX_SOCKET set correctly?", file=sys.stderr)
         return 1
@@ -503,7 +567,10 @@ def main():
         # The attention row names the exact pane — raise that, not the tab's guess.
         raised = a.dry_run or raise_pane(pane, pmap)
         if not raised:
-            subprocess.call(["wezterm", "cli", "activate-pane", "--pane-id", pane])
+            try:
+                _wrapper_post(f"/api/1.0/panes/{pane}/activate")
+            except Exception:
+                pass
         if not a.dry_run:
             record_visit(rec.get("session_id"), visited)
         report(tid, tabs, a.dry_run, raised)
